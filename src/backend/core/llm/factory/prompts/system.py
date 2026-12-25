@@ -64,7 +64,7 @@ def _attach_progressive_plugins(
         cache_class="capability_set", version="1", sensitive=True,
     )
     plugin_runtime: Dict[str, Any] = {
-        "activated_slugs": set(activated_slugs) if activated_slugs is not None else set(),
+        "activated_slugs": set(activated_slugs or ()),
         "connected_keys": set(enabled_mcp_keys),
         "toolkit": None, "permission_context": None, "close_list": None,
         "loader": loader, "allowed_skill_dirs": allowed_skill_dirs,
@@ -131,8 +131,8 @@ async def system_prompt(
         elif (mode_prompt_kind := getattr(request.mode_spec, "prompt_kind", None)) and mode_prompt_kind != "turbo":
             mode_prompt = await run_db(prompt_rendering.render_kind_segment, mode_prompt_kind, fs_fallback=False)
 
-    if (request.turbo_mode and not _turbo_code_exec) or mode_prompt:
-        is_turbo = request.turbo_mode and not _turbo_code_exec
+    is_turbo = request.turbo_mode and not _turbo_code_exec
+    if is_turbo or mode_prompt:
         prompt = _maybe_desktop_text((mode_prompt or await run_db(prompt_rendering.render_turbo_system_prompt)) if is_turbo else mode_prompt)
         slug = (getattr(request.mode_spec, "slug", None) or "turbo") if is_turbo else getattr(request.mode_spec, "slug", "configured")
         _manifest_builder.add_prompt_section(

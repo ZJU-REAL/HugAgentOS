@@ -1,4 +1,3 @@
-"""mcp validation responsibilities."""
 from __future__ import annotations
 import re
 from typing import Any, Dict, List
@@ -58,9 +57,7 @@ def normalize_auth_config(
     if credential_mode not in {"auto", "installer", "admin"}:
         credential_mode = "auto"
     return {
-        "default_method": default_method,
-        "methods": normalized,
-        "credential_mode": credential_mode,
+        "default_method": default_method, "methods": normalized, "credential_mode": credential_mode,
     }
 
 
@@ -91,13 +88,9 @@ def installs_admin_published_endpoint(
 ) -> bool:
     """Whether an install still targets the exact endpoint an admin put on the shelf.
 
-    Admin publishing already vets the endpoint and may legitimately point at the
-    deployment's own network (the built-in MCP container, a LAN service).  The
-    SSRF boundary exists for endpoints the *installer* supplies, so it must key
-    on the endpoint's provenance rather than on who is installing: an unchanged
-    admin-published host stays trusted for everyone who installs it, while a
-    URL-target credential that redirects the install elsewhere is checked
-    strictly, whoever submits it.
+    An admin-published endpoint is vetted and may point at the deployment's own network. The
+    SSRF boundary exists for endpoints the *installer* supplies, so it keys on provenance, not
+    on who installs: a URL-target credential that redirects elsewhere is checked strictly.
     """
     if item.source != "admin":
         return False
@@ -116,16 +109,10 @@ def credential_free_connection(row: AdminMcpServer) -> tuple[str, List[Dict[str,
         credential_key = f"QUERY_{normalized or 'SECRET'}"
         if looks_secret and value:
             if credential_key not in known_keys:
-                auth_schema.append(
-                    {
-                        "key": credential_key,
-                        "label": name,
-                        "target": "query",
-                        "name": name,
-                        "required": True,
-                        "secret": True,
-                    }
-                )
+                auth_schema.append({
+                    "key": credential_key, "label": name, "target": "query",
+                    "name": name, "required": True, "secret": True,
+                })
                 known_keys.add(credential_key)
             continue
         public_query.append((name, value))
@@ -175,7 +162,5 @@ def source_slug(db: Session, row: AdminMcpServer, owner_user_id: str) -> str:
 
 
 def safe_origin(url: str) -> str:
-    from urllib.parse import urlparse
-
     parsed = urlparse(url or "")
     return f"{parsed.scheme}://{parsed.netloc}" if parsed.scheme and parsed.netloc else ""

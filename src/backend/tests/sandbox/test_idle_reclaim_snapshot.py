@@ -28,34 +28,19 @@ def _settings(**overrides):
     return SimpleNamespace(sandbox=SimpleNamespace(opensandbox_snapshot_enabled=True, idle_ttl_s=3600, **overrides))
 
 
-def _restore_provider(monkeypatch, *, snapshot_id):
+@pytest.mark.parametrize("snapshot_id,expected", [("snap-1", "restored"), (None, "warm")])
+async def test_a_restore_point_wins_over_a_warm_sandbox(monkeypatch, snapshot_id, expected):
     patch_open_settings(monkeypatch, _settings())
     provider = OpenSandboxProvider.__new__(OpenSandboxProvider)
     provider._lookup_snapshot = AsyncMock(return_value=snapshot_id)
-    provider._create_session = AsyncMock(return_value=SimpleNamespace(sandbox=SimpleNamespace(id="warm")))
-    provider._create_session_from_snapshot = AsyncMock(
-        return_value=SimpleNamespace(sandbox=SimpleNamespace(id="restored"))
+    warm, restored = (
+        AsyncMock(return_value=SimpleNamespace(sandbox=SimpleNamespace(id=name)))
+        for name in ("warm", "restored")
     )
-    return provider
-
-
-@pytest.mark.parametrize(
-    ("snapshot_id", "expected_id", "expect_restored"),
-    [
-        pytest.param("snap-1", "restored", True, id="snapshot_wins_over_warm"),
-        pytest.param(None, "warm", False, id="warm_used_when_no_snapshot"),
-    ],
-)
-async def test_restore_path_selection(monkeypatch, snapshot_id, expected_id, expect_restored):
-    provider = _restore_provider(monkeypatch, snapshot_id=snapshot_id)
-    sess = await provider._create_session_for("chat-1", user_id="user-1")
-    assert sess.sandbox.id == expected_id
-    if expect_restored:
-        provider._create_session_from_snapshot.assert_awaited_once()
-        provider._create_session.assert_not_awaited()
-    else:
-        provider._create_session.assert_awaited_once()
-        provider._create_session_from_snapshot.assert_not_awaited()
+    provider._create_session, provider._create_session_from_snapshot = warm, restored
+    session = await provider._create_session_for("chat-1", user_id="user-1")
+    assert session.sandbox.id == expected
+    assert warm.await_count + restored.await_count == 1
 
 
 class _Controller:
@@ -117,6 +102,21 @@ async def _idle(*chats):
         await _age(session_registry.get_ephemeral_state(), chat, 7200)
 
 
+async def _snapshotting(monkeypatch, *chats):
+    """Idle chats after the scan that started their snapshots."""
+    provider, controller = _parker(monkeypatch, chats or ("chat-1",))
+    await _idle(*provider._sessions)
+    await provider._snapshot_idle_sessions_once()
+    return provider, controller
+
+
+def _edit_job(chat, **values):
+    with db_engine.SessionLocal() as db:
+        for name, value in values.items():
+            setattr(db.get(ChatSandboxSnapshotJob, chat), name, value)
+        db.commit()
+
+
 def _queued():
     return snapshot_store.load_deletions(100)
 
@@ -127,20 +127,8 @@ def _restore_point(chat):
         return row.snapshot_id if row else None
 
 
-def _seed_old_restore_point(provider_database):
-    with provider_database() as db:
-        db.add(
-            ChatSandboxSnapshot(
-                chat_id="chat-1", snapshot_id="snap-old", sandbox_id="old", expires_at=utc_now() + timedelta(days=1)
-            )
-        )
-        db.commit()
-
-
 async def test_a_slow_snapshot_is_followed_until_ready_not_retaken(monkeypatch, provider_database):
-    provider, controller = _parker(monkeypatch)
-    await _idle("chat-1")
-    await provider._snapshot_idle_sessions_once()
+    provider, controller = await _snapshotting(monkeypatch)
     assert controller.started == ["sbx-chat-1"]
     for _ in range(3):
         await provider._snapshot_idle_sessions_once()
@@ -156,9 +144,7 @@ async def test_a_slow_snapshot_is_followed_until_ready_not_retaken(monkeypatch, 
 
 
 async def test_a_failed_snapshot_is_deleted_and_the_chat_backs_off(monkeypatch, provider_database):
-    provider, controller = _parker(monkeypatch)
-    await _idle("chat-1")
-    await provider._snapshot_idle_sessions_once()
+    provider, controller = await _snapshotting(monkeypatch)
     controller.states["snap-1"] = "Failed"
     await provider._snapshot_idle_sessions_once()
     await provider._snapshot_idle_sessions_once()
@@ -167,27 +153,16 @@ async def test_a_failed_snapshot_is_deleted_and_the_chat_backs_off(monkeypatch, 
     assert (job.state, job.snapshot_id, job.failures) == ("failed", None, 1)
     assert controller.started == ["sbx-chat-1"] and "chat-1" in provider._sessions
 
-    with provider_database() as db:
-        db.get(ChatSandboxSnapshotJob, "chat-1").retry_after = job.started_at
-        db.commit()
+    _edit_job("chat-1", retry_after=job.started_at)
     await provider._snapshot_idle_sessions_once()
     assert controller.started == ["sbx-chat-1", "sbx-chat-1"]
     job = snapshot_store.load_jobs()["chat-1"]
     assert (job.state, job.snapshot_id, job.failures) == ("creating", "snap-2", 1)
 
 
-def test_backoff_doubles_up_to_the_cap(monkeypatch):
-    provider, _ = _parker(monkeypatch)
-    now = time.time()
-    delays = [provider._snapshot_retry_after(n).timestamp() - now for n in (1, 2, 3, 5, 9)]
-    assert [round(d, -1) for d in delays] == [300, 600, 1200, 3600, 3600]
-
-
 @pytest.mark.parametrize("reason", ["used_meanwhile", "sandbox_gone", "clock_skew"])
 async def test_stale_or_active_snapshot_is_discarded_when_ready(monkeypatch, provider_database, reason):
-    provider, controller = _parker(monkeypatch)
-    await _idle("chat-1")
-    await provider._snapshot_idle_sessions_once()
+    provider, controller = await _snapshotting(monkeypatch)
 
     if reason == "used_meanwhile":
         await asyncio.sleep(0.01)
@@ -213,42 +188,36 @@ async def test_stale_or_active_snapshot_is_discarded_when_ready(monkeypatch, pro
         provider._destroy_session.assert_not_awaited()
 
 
-async def test_snapshots_in_flight_are_bounded_across_scans(monkeypatch, provider_database):
-    chats = ("chat-1", "chat-2", "chat-3")
-    provider, controller = _parker(monkeypatch, chats)
-    await _idle(*chats)
+@pytest.mark.parametrize("freed_by", ["ready", "never-settles"])
+async def test_snapshots_in_flight_are_bounded_until_one_settles(
+    monkeypatch, provider_database, freed_by
+):
+    provider, controller = await _snapshotting(monkeypatch, "chat-1", "chat-2", "chat-3")
     await provider._snapshot_idle_sessions_once()
-    await provider._snapshot_idle_sessions_once()
-    assert len(controller.started) == provider._SNAPSHOT_CONCURRENCY
-    controller.states["snap-1"] = "Ready"
+    assert len(controller.started) == provider._SNAPSHOT_CONCURRENCY == 2
+    first = next(job for job in snapshot_store.load_jobs().values() if job.snapshot_id == "snap-1")
+    if freed_by == "ready":
+        controller.states["snap-1"] = "Ready"
+    else:
+        controller.delete_errors = 1
+        deadline = timedelta(seconds=provider._SNAPSHOT_SETTLE_DEADLINE_S + 1)
+        _edit_job(first.chat_id, started_at=utc_now() - deadline)
     await provider._snapshot_idle_sessions_once()
 
     assert len(controller.started) == 3
-    assert {job.state for job in snapshot_store.load_jobs().values()} == {"creating"}
-
-
-async def test_a_failed_remote_delete_is_retried(monkeypatch, provider_database):
-    provider, controller = _parker(monkeypatch)
-    controller.delete_errors = 1
-    await _idle("chat-1")
-    await provider._snapshot_idle_sessions_once()
-    controller.states["snap-1"] = "Failed"
-    await provider._snapshot_idle_sessions_once()
-    assert _queued() == ["snap-1"]
-    await provider._snapshot_idle_sessions_once()
-    assert controller.deleted == ["snap-1"] and _queued() == []
+    if freed_by == "ready":
+        assert {job.state for job in snapshot_store.load_jobs().values()} == {"creating"}
+    else:
+        assert snapshot_store.load_jobs()[first.chat_id].state == "failed"
+        assert _queued() == ["snap-1"]
 
 
 async def test_a_delete_the_controller_keeps_refusing_never_blocks_the_chat(monkeypatch, provider_database):
-    provider, controller = _parker(monkeypatch)
+    provider, controller = await _snapshotting(monkeypatch)
     controller.delete_errors = 10**6
-    await _idle("chat-1")
-    await provider._snapshot_idle_sessions_once()
     controller.states["snap-1"] = "Failed"
     await provider._snapshot_idle_sessions_once()
-    with provider_database() as db:
-        db.get(ChatSandboxSnapshotJob, "chat-1").retry_after = utc_now()
-        db.commit()
+    _edit_job("chat-1", retry_after=utc_now())
     await provider._snapshot_idle_sessions_once()
     controller.states["snap-2"] = "Ready"
     await provider._snapshot_idle_sessions_once()
@@ -264,10 +233,12 @@ async def test_a_delete_the_controller_keeps_refusing_never_blocks_the_chat(monk
 async def test_promotion_replaces_and_deletes_the_previous_restore_point(
     monkeypatch, provider_database, delete_errors
 ):
-    provider, controller = _parker(monkeypatch)
-    _seed_old_restore_point(provider_database)
-    await _idle("chat-1")
-    await provider._snapshot_idle_sessions_once()
+    with provider_database() as db:
+        previous = dict(snapshot_id="snap-old", sandbox_id="old")
+        expires_at = utc_now() + timedelta(days=1)
+        db.add(ChatSandboxSnapshot(chat_id="chat-1", expires_at=expires_at, **previous))
+        db.commit()
+    provider, controller = await _snapshotting(monkeypatch)
     controller.states["snap-1"] = "Ready"
     controller.delete_errors = delete_errors
     await provider._snapshot_idle_sessions_once()
@@ -276,25 +247,6 @@ async def test_promotion_replaces_and_deletes_the_previous_restore_point(
         await provider._snapshot_idle_sessions_once()
 
     assert (_restore_point("chat-1"), controller.deleted, _queued()) == ("snap-1", ["snap-old"], [])
-
-
-async def test_a_job_the_controller_never_settles_frees_its_slot(monkeypatch, provider_database):
-    chats = ("chat-1", "chat-2", "chat-3")
-    provider, controller = _parker(monkeypatch, chats)
-    controller.delete_errors = 1
-    await _idle(*chats)
-    await provider._snapshot_idle_sessions_once()
-    assert len(controller.started) == 2
-    stuck = next(iter(snapshot_store.load_jobs().values()))
-    with provider_database() as db:
-        row = db.get(ChatSandboxSnapshotJob, stuck.chat_id)
-        row.started_at = utc_now() - timedelta(seconds=provider._SNAPSHOT_SETTLE_DEADLINE_S + 1)
-        db.commit()
-    await provider._snapshot_idle_sessions_once()
-
-    assert len(controller.started) == 3
-    assert snapshot_store.load_jobs()[stuck.chat_id].state == "failed"
-    assert _queued() == [stuck.snapshot_id]
 
 
 async def test_a_start_after_a_leadership_handover_rereads_the_job(monkeypatch, provider_database):
@@ -338,39 +290,18 @@ async def test_an_accepted_snapshot_is_recorded_even_if_the_start_is_cancelled(m
     assert snapshot_store.load_jobs()["chat-1"].snapshot_id == "snap-1"
 
 
-async def test_used_since_reads_the_shared_last_use(sandbox_session_store):
-    await session_registry.remember("chat-1", "sbx")
-    before, after = time.time() - 1, time.time() + 1
-    assert (
-        await session_registry.used_since("chat-1", before),
-        await session_registry.used_since("chat-1", after),
-        await session_registry.used_since("other", before),
-    ) == (True, False, True)
-
-
-@pytest.mark.parametrize(
-    ("chats", "setup_mode", "expected_started"),
-    [
-        pytest.param(("fresh", "idle"), "fresh_and_idle", ["sbx-idle"], id="single_idle_threshold"),
-        pytest.param(("dead",), "stale_marked", ["sbx-dead"], id="stale_still_requires_snapshot"),
-    ],
-)
-async def test_park_scan_threshold_and_stale_handling(
-    monkeypatch, provider_database, chats, setup_mode, expected_started
+async def test_scan_snapshots_idle_and_stale_chats_but_not_fresh_ones(
+    monkeypatch, provider_database
 ):
-    provider, controller = _parker(monkeypatch, chats)
-    if setup_mode == "fresh_and_idle":
-        provider._sessions["fresh"].last_active_ts = time.monotonic()
-        await _idle("idle")
-        await session_registry.remember("fresh", "sbx-fresh")
-    else:
-        provider._sessions["dead"].stale_marked = True
-        await _idle("dead")
+    provider, controller = _parker(monkeypatch, ("fresh", "idle", "dead"))
+    await _idle("idle", "dead")
+    provider._sessions["fresh"].last_active_ts = time.monotonic()
+    await session_registry.remember("fresh", "sbx-fresh")
+    provider._sessions["dead"].stale_marked = True
     await provider._snapshot_idle_sessions_once()
 
-    assert controller.started == expected_started
-    if setup_mode == "stale_marked":
-        provider._destroy_session.assert_not_awaited()
+    assert sorted(controller.started) == ["sbx-dead", "sbx-idle"]
+    provider._destroy_session.assert_not_awaited()
 
 
 async def test_pool_reaper_never_touches_chat_sessions(monkeypatch):

@@ -121,4 +121,3 @@
 /* 分块和引用里的配图 */
 .jx-kbAssetThumbs{display:flex;flex-wrap:wrap;gap:8px;padding:8px 0 0;}
 .jx-kbAssetThumbs-item{width:120px;height:90px;object-fit:cover;border:1px solid var(--color-border);border-radius:10px;background:var(--color-bg-gray);cursor:zoom-in;}
-.jx-kbAssetThumbs--compact .jx-kbAssetThumbs-item{width:72px;height:54px;border-radius:6px;}

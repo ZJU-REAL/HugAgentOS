@@ -52,7 +52,6 @@ interface PersonalSideProps {
   onError: (exc: unknown) => void;
 }
 
-/** What the agent is doing and what it works with, one subject at a time. */
 export function PersonalSide({ tab, onTab, attention, floating, onClose, monitor, name, conversations, selectedChatId, onSelectChat, binding, onBinding, pairing, onPairing, device, onDevice, sessions, onOpenTask, onNewSchedule, onRefresh, onError }: PersonalSideProps) {
   const working = monitor?.tasks.find(task => task.status === 'running');
   const views: Record<SideTab, ReactNode> = {
@@ -143,7 +142,6 @@ function ending(task: PersonalTask): string {
   return task.status === 'cancelled' ? t('已取消') : when(task.updated_at);
 }
 
-/** What waits for you, what is being done, and what is done. A task opens as its full conversation. */
 function TaskList({ tasks, onOpen, onDone, onError }: TaskListProps) {
   const [expanded, setExpanded] = useState(false);
   const [asking, setAsking] = useState<string>();

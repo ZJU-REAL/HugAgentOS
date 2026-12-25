@@ -4,38 +4,18 @@ import asyncio
 
 import httpx
 import pytest
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-from tests.features.hosted_apps.test_application_hosting import create, data, hosted, table
-from tests.db_support import share_factory
+from tests.features.hosted_apps.test_application_hosting import create, data, hosted, mcp_tool, table
+
+
+def rpc(method, params=None):
+    return {"jsonrpc": "2.0", "id": 1, "method": method, **({"params": params} if params else {})}
 
 
 @pytest.fixture
-def personal(hosted, tmp_path, monkeypatch):
+def personal(hosted, monkeypatch):
     from features.hosted_apps.api import application_transports
-    from core.db.engine import get_db
-    from core.db.models import AdminMcpServer
 
-    client, app_engine = hosted
-    platform = create_engine(
-        "sqlite:///" + str(tmp_path / "personal-platform.db"),
-        connect_args={"check_same_thread": False},
-    )
-    from core.db.engine import Base
-    from core.db.models import UserShadow
-
-    Base.metadata.create_all(platform)
-    factory = sessionmaker(platform)
-    with factory() as db:
-        db.add(UserShadow(user_id="owner", username="owner", email="owner@example.com"))
-        db.commit()
-
-    def db_dependency():
-        with factory() as db:
-            yield db
-
-    client.app.dependency_overrides[get_db] = db_dependency
-    share_factory(monkeypatch, factory)
+    client, _ = hosted
     client.app.include_router(application_transports.internal_router)
     client.app.include_router(application_transports.mcp_router)
     monkeypatch.setattr('features.sites.api.internal_site_auth._check_internal_token', lambda _: None)
@@ -54,31 +34,20 @@ def personal(hosted, tmp_path, monkeypatch):
             base_url="http://testserver",
             headers=headers,
         ) as transport:
-            init = await transport.post(
-                row.url,
-                json={
-                    "jsonrpc": "2.0",
-                    "id": 1,
-                    "method": "initialize",
-                    "params": {
-                        "protocolVersion": "2025-03-26",
-                        "capabilities": {},
-                        "clientInfo": {"name": "test", "version": "1"},
-                    },
-                },
-            )
+            params = {
+                "protocolVersion": "2025-03-26", "capabilities": {},
+                "clientInfo": {"name": "test", "version": "1"},
+            }
+            init = await transport.post(row.url, json=rpc("initialize", params))
             if init.status_code != 200:
                 return False, "protocol initialize failed"
-            tools = await transport.post(
-                row.url, json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"}
-            )
+            tools = await transport.post(row.url, json=rpc("tools/list"))
             row.tools_json = tools.json()["result"]["tools"]
         return True, ""
 
     monkeypatch.setattr('core.capabilities.mcp.management.probe_mcp_connectivity', probe)
     monkeypatch.setattr('core.capabilities.mcp.management.refresh_mcp_caches', lambda: None)
-    yield client, factory
-    platform.dispose()
+    return client, client.app.state.sessions
 
 
 def publish(client, app_id, **changes):
@@ -87,15 +56,7 @@ def publish(client, app_id, **changes):
         json={
             "user_id": "owner",
             "app_id": app_id,
-            "tools": [
-                {
-                    "name": "find_entries",
-                    "description": "Find records",
-                    "table": "entries",
-                    "fields": ["name"],
-                    "filters": ["name"],
-                }
-            ],
+            "tools": [mcp_tool("find_entries")],
             **changes,
         },
     )
@@ -127,12 +88,7 @@ def test_conversation_publishes_private_mcp_and_updates_same_entry(personal):
     response = client.post(
         first["url"],
         headers={**auth, "Accept": "application/json, text/event-stream"},
-        json={
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "tools/call",
-            "params": {"name": "find_entries", "arguments": {}},
-        },
+        json=rpc("tools/call", {"name": "find_entries", "arguments": {}}),
     )
     assert response.status_code == 200
     assert response.json()["result"]["isError"] is False
@@ -194,15 +150,7 @@ def test_manual_updates_and_rollback_refresh_personal_credentials(personal):
     table(client, app_id)
     receipt = data(publish(client, app_id))
     body = {
-        "tools": [
-            {
-                "name": "read_names",
-                "description": "Read names",
-                "table": "entries",
-                "fields": ["name"],
-                "filters": [],
-            }
-        ]
+        "tools": [mcp_tool("read_names", filters=())]
     }
     updated = data(client.post(f"/v1/applications/{app_id}/mcp", json=body))
     with factory() as db:
@@ -226,35 +174,6 @@ def test_publish_tool_has_typed_tools_and_requires_injected_identity(monkeypatch
     assert asyncio.run(publish_mcp("a" * 32, [])) == {"error": "Current user identity is required"}
 
 
-def test_publish_tool_forwards_only_injected_identity_and_typed_tools(monkeypatch):
-    from features.hosted_apps.schema import ToolDefinition
-    from extensions.mcp_servers.site_publish_mcp import server
-
-    calls = []
-    monkeypatch.setattr(server, "_identity", lambda _: {"user_id": "owner", "chat_id": "chat"})
-
-    async def call(path, payload, *, timeout):
-        calls.append((path, payload, timeout))
-        return {"installed": True, "connection_verified": True}
-
-    monkeypatch.setattr(server.impl, "_call_backend", call)
-    tool = ToolDefinition(name="find", description="Find", table="names", fields=["name"])
-    result = asyncio.run(server.publish_mcp("a" * 32, [tool]))
-    assert result["installed"] is True
-    assert calls == [
-        (
-            "/v1/internal/applications/publish-mcp",
-            {
-                "user_id": "owner",
-                "chat_id": "chat",
-                "app_id": "a" * 32,
-                "tools": [tool.model_dump()],
-            },
-            60.0,
-        )
-    ]
-
-
 def test_legacy_conversation_publish_uses_personal_flow_without_token(personal):
     client, _ = personal
     app_id = create(client)
@@ -265,16 +184,7 @@ def test_legacy_conversation_publish_uses_personal_flow_without_token(personal):
             "user_id": "owner",
             "action": "publish_mcp",
             "app_id": app_id,
-            "payload": {
-                "tools": [
-                    {
-                        "name": "find_entries",
-                        "description": "Find",
-                        "table": "entries",
-                        "fields": ["name"],
-                    }
-                ]
-            },
+            "payload": {"tools": [mcp_tool("find_entries", filters=())]},
         },
     )
     receipt = data(response)
@@ -323,7 +233,7 @@ def test_concurrent_publications_keep_one_connection_with_latest_credentials(per
     result = client.post(
         receipts[0]["url"],
         headers={**auth, "Accept": "application/json, text/event-stream"},
-        json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+        json=rpc("tools/list"),
     )
     assert result.status_code == 200
     assert result.json()["result"]["tools"][0]["name"] == "find_entries"

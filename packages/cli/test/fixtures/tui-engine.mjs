@@ -2,7 +2,6 @@
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 export class FakeEngine {
   calls=[]; closed=false; connected=false; mode='ask'; next=0; queued=[]; followups=[];
-  compactResult={compacted:true,tokensBefore:48210,tokensAfter:6120};
   constructor(mode='local',{speed=0,cwd='/demo'}={}) {
     this.speed=speed;
     this.info={mode,label:mode==='local'?`local · ${cwd}`:'cloud · agent.example.com',server:'https://agent.example.com',workspace:mode==='local'?cwd:undefined,canAccessCwd:mode==='local'};
@@ -16,7 +15,7 @@ export class FakeEngine {
   async listModels(){return [{providerId:'qwen',modelName:'qwen',label:'Qwen',current:true},{providerId:'deepseek',modelName:'deepseek-reasoner',label:'DeepSeek Reasoner'}];}
   async getPermissionMode(){return this.mode;}
   async setPermissionMode(mode){this.mode=mode;}
-  async compact(id){this.record('compact',id);await sleep(this.speed*500);return this.compactResult;}
+  async compact(id){this.record('compact',id);await sleep(this.speed*500);return {compacted:true,tokensBefore:48210,tokensAfter:6120};}
   async activeRun(){return null;}
   async cancel(id){this.record('cancel',id);this.cancelled=true;this.wake?.();}
   async confirm(...args){this.record('confirm',...args);this.decision=args[2];this.wake?.();}

@@ -3,12 +3,13 @@ from __future__ import annotations
 from typing import Any, Dict, List
 from core.evolution.evidence.credit import aggregate_finding, confidence_from_evidence
 from core.evolution.constants import ASSET_SKILL, RISK_HIGH, RISK_MEDIUM, T_ORCHESTRATION
-from core.evolution.ir import EvolutionIR, InvariantViolation, Rollback, validate_ir
+from core.evolution.ir import EvolutionIR, Rollback
 import logging
 import math
 from core.evolution.cycle import candidate_records
 
 logger = logging.getLogger(__name__)
+
 
 def decremental_candidates(extras: Dict[str, Any], *, dry_run: bool) -> List[Dict[str, Any]]:
     """Retirement and merge findings, as candidates rather than as a list.
@@ -34,11 +35,13 @@ def decremental_candidates(extras: Dict[str, Any], *, dry_run: bool) -> List[Dic
             created.append({"kind": "needs_rewrite", "asset_id": asset_id, **item})
             continue
 
+        explanation = str(item.get("explanation") or item.get("reason") or "")
+        offers = int(item.get("offers", 0) or 0)
         decision = aggregate_finding(
             target=ASSET_SKILL,
-            explanation=str(item.get("explanation") or item.get("reason") or ""),
-            confidence=confidence_from_evidence(int(item.get("offers", 0) or 0), saturates_at=20),
-            evidence_count=int(item.get("offers", 0) or 0),
+            explanation=explanation,
+            confidence=confidence_from_evidence(offers, saturates_at=20),
+            evidence_count=offers,
         )
         if not decision.may_produce_candidate:
             continue
@@ -48,7 +51,7 @@ def decremental_candidates(extras: Dict[str, Any], *, dry_run: bool) -> List[Dic
             target_asset_id=asset_id,
             base_version="current",
             operation="deprecate",
-            hypothesis=str(item.get("explanation") or item.get("reason") or ""),
+            hypothesis=explanation,
             changes=[
                 {
                     "retire_reason": item.get("reason"),
@@ -68,29 +71,15 @@ def decremental_candidates(extras: Dict[str, Any], *, dry_run: bool) -> List[Dic
             rollback=Rollback(version_id="current", triggers=["manual"]),
             evaluation_plan={"replay_set": "auto_holdout", "primary_metric": "task_success"},
         )
-        try:
-            validate_ir(ir, credit_decision=decision.to_dict())
-        except InvariantViolation as violation:
-            logger.info("[evolution-loop] retirement rejected: %s", violation.code)
-            continue
-        if dry_run:
-            created.append({"dry_run": True, "kind": "retirement", "asset_id": asset_id})
-            continue
-        candidate_id = candidate_records.persist_candidate(
+        created += candidate_records.submit_candidate(
             ir,
-            credit=decision.to_dict(),
+            decision=decision,
             proposer="decremental_engine",
-            evidence_refs=[asset_id],
+            label="retirement",
+            entry={"kind": "retirement", "asset_id": asset_id},
+            created_extra={"reason": item.get("reason")},
+            dry_run=dry_run,
         )
-        if candidate_id:
-            created.append(
-                {
-                    "candidate_id": candidate_id,
-                    "kind": "retirement",
-                    "asset_id": asset_id,
-                    "reason": item.get("reason"),
-                }
-            )
     return created
 
 
@@ -119,8 +108,7 @@ def orchestration_candidates(
     )
     created: List[Dict[str, Any]] = []
 
-    task_types = sorted({p.task_type for p in proposals})
-    for task_type in task_types:
+    for task_type in sorted({p.task_type for p in proposals}):
         task_proposals = [p for p in proposals if p.task_type == task_type]
         profile = profile_from_proposals(
             task_proposals, task_type=task_type, base=builtin_profile()
@@ -130,14 +118,13 @@ def orchestration_candidates(
             logger.info("[evolution-loop] profile %s rejected: %s", profile.profile_id, problems)
             continue
 
+        rationale = "；".join(p.rationale for p in task_proposals)
         evidence = [ref for p in task_proposals for ref in p.evidence_refs][:20]
-        # An observation across the corpus, not a failure attributed to one run.
-        # Inventing failure features to make the attributor return "workflow"
-        # is what put "过程停滞：重复动作、无产出增量" in front of reviewers for a
-        # candidate whose actual reason was "eight tools were never used".
+        # An observation across the corpus, not a failure attributed to one run:
+        # inventing failure features would show reviewers a reason that never applied.
         decision = aggregate_finding(
             target=T_ORCHESTRATION,
-            explanation="；".join(p.rationale for p in task_proposals),
+            explanation=rationale,
             confidence=confidence_from_evidence(sum(p.support for p in task_proposals)),
             evidence_count=len(evidence),
         )
@@ -148,7 +135,7 @@ def orchestration_candidates(
             target_asset_id=profile.profile_id,
             base_version="builtin",
             operation="new",
-            hypothesis="；".join(p.rationale for p in task_proposals),
+            hypothesis=rationale,
             changes=[
                 {
                     "profile": profile.to_dict(),
@@ -162,24 +149,15 @@ def orchestration_candidates(
             rollback=Rollback(version_id="builtin", triggers=["success -3pp"]),
             evaluation_plan={"replay_set": "auto_holdout", "primary_metric": "task_success"},
         )
-        try:
-            validate_ir(ir, credit_decision=decision.to_dict(), base_tools=base_tools)
-        except InvariantViolation as violation:
-            logger.info("[evolution-loop] profile candidate rejected: %s", violation.code)
-            continue
-        if dry_run:
-            created.append({"dry_run": True, "kind": "agent_profile", "task_type": task_type})
-            continue
-        candidate_id = candidate_records.persist_candidate(
+        created += candidate_records.submit_candidate(
             ir,
-            credit=decision.to_dict(),
+            decision=decision,
             proposer="orchestration_engine",
-            evidence_refs=evidence,
+            label="profile candidate",
+            entry={"kind": "agent_profile", "task_type": task_type},
+            dry_run=dry_run,
+            base_tools=base_tools,
         )
-        if candidate_id:
-            created.append(
-                {"candidate_id": candidate_id, "kind": "agent_profile", "task_type": task_type}
-            )
 
     for subagent in subagents:
         decision = aggregate_finding(
@@ -190,14 +168,13 @@ def orchestration_candidates(
         )
         if not decision.may_produce_candidate:
             continue
-        payload = subagent.to_dict()
         ir = EvolutionIR(
             target_kind="subagent",
             target_asset_id=subagent.agent_id,
             base_version="v0",
             operation="new",
             hypothesis=subagent.rationale,
-            changes=[payload],
+            changes=[subagent.to_dict()],
             evidence_refs=subagent.evidence_refs,
             requested_tools=list(subagent.tools_allowlist),
             # Creating an agent is the widest-reaching change this system can
@@ -207,22 +184,13 @@ def orchestration_candidates(
             rollback=Rollback(version_id="v0", triggers=["manual"]),
             evaluation_plan={"replay_set": "auto_holdout", "primary_metric": "task_success"},
         )
-        try:
-            validate_ir(ir, credit_decision=decision.to_dict(), base_tools=base_tools)
-        except InvariantViolation as violation:
-            logger.info("[evolution-loop] subagent candidate rejected: %s", violation.code)
-            continue
-        if dry_run:
-            created.append({"dry_run": True, "kind": "subagent", "name": subagent.name})
-            continue
-        candidate_id = candidate_records.persist_candidate(
+        created += candidate_records.submit_candidate(
             ir,
-            credit=decision.to_dict(),
+            decision=decision,
             proposer="orchestration_engine",
-            evidence_refs=subagent.evidence_refs,
+            label="subagent candidate",
+            entry={"kind": "subagent", "name": subagent.name},
+            dry_run=dry_run,
+            base_tools=base_tools,
         )
-        if candidate_id:
-            created.append(
-                {"candidate_id": candidate_id, "kind": "subagent", "name": subagent.name}
-            )
     return created

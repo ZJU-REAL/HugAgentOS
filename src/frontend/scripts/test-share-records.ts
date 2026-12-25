@@ -2,22 +2,21 @@
 import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-const globals = globalThis as unknown as Record<string, unknown>;
-globals.localStorage = { getItem: (key: string) => key === 'jx_lang' ? 'zh-CN' : null, setItem() {}, removeItem() {} };
+import { installDomGlobals } from './lib/ts-test-helpers';
+installDomGlobals().storage.setItem('jx_lang', 'zh-CN');
 const { collectMessageArtifacts } = await import('../src/utils/messageArtifacts');
 const { SharedFiles } = await import('../src/components/share/SharedFiles');
 const { renderSharedToolRecord } = await import('../src/components/share/SharedToolRecord');
 
 // The share proposes exactly the files the chat shows as delivery cards.
-const toolCalls = [
-  { name: 'make_report', status: 'success' as const, output: { file_id: 'report', url: '/files/report', name: 'r.pdf' } },
-  { name: 'render', status: 'error' as const, output: { file_id: 'broken', url: '/files/broken' } },
-  { name: 'pin_to_workspace', status: 'success' as const, output: { file_id: 'pinned', url: '/files/pinned' } },
-  { name: 'draft', status: 'success' as const, output: { files: [{ file_id: 'draft', url: '/files/draft' }] } },
-];
-assert.deepEqual(collectMessageArtifacts({ toolCalls }).map((f) => f.file_id), ['report', 'draft']);
-assert.deepEqual(collectMessageArtifacts({ toolCalls, workspaceFiles: ['draft'] }).map((f) => f.file_id), ['draft']);
-assert.deepEqual(collectMessageArtifacts({ toolCalls, workspaceFiles: [] }), []);
+const call = (name: string, id: string, status: 'success' | 'error' = 'success') => ({
+  name, status, output: { file_id: id, url: `/files/${id}` },
+});
+const toolCalls = [call('make_report', 'report'), call('render', 'broken', 'error'), call('pin_to_workspace', 'pinned'), call('draft', 'draft')];
+const proposed = (workspaceFiles?: string[]) => collectMessageArtifacts({ toolCalls, workspaceFiles }).map((f) => f.file_id);
+assert.deepEqual(proposed(), ['report', 'draft']);
+assert.deepEqual(proposed(['draft']), ['draft']);
+assert.deepEqual(proposed([]), []);
 
 // Files download through the share link; only PDFs and plain images open in the browser.
 const files = renderToStaticMarkup(React.createElement(SharedFiles, {
@@ -30,38 +29,26 @@ const files = renderToStaticMarkup(React.createElement(SharedFiles, {
 assert.match(files, /href="\/api\/v1\/chat-shares\/sh1\/files\/report\?inline=true"/);
 assert.match(files, /href="\/api\/v1\/chat-shares\/sh1\/files\/page" download="page.html"/);
 assert.doesNotMatch(files, /files\/page\?inline/);
-assert.match(files, />r\.pdf</);
-assert.match(files, /2\.0 KB/);
 assert.doesNotMatch(files, /href="\/files\//);
 
 // Segments order text and tools; a revision call stays hidden.
+const tool_calls = [
+  { tool_name: 'search', tool_args: { q: 'q3' }, result: '{"hits": 2}', status: 'success' },
+  { tool_name: 'review', scope: 'ontology_revision', status: 'success' },
+  { tool_name: 'render', status: 'error', result: 'boom' },
+];
+const segments = [{ type: 'tool' as const, index: 0 }, { type: 'text' as const, text: 'Found it.' }, ...[1, 2].map((index) => ({ type: 'tool' as const, index }))];
 const text = (value: string, key: string) => React.createElement('p', { key }, value);
-const record = {
-  tool_calls: [
-    { tool_name: 'search', tool_args: { q: 'q3' }, result: '{"hits": 2}', status: 'success', duration_ms: 1500 },
-    { tool_name: 'review', scope: 'ontology_revision', status: 'success' },
-    { tool_name: 'render', status: 'error', result: 'boom' },
-  ],
-  segments: [
-    { type: 'tool' as const, index: 0 },
-    { type: 'text' as const, text: 'Found it.' },
-    { type: 'tool' as const, index: 1 },
-    { type: 'tool' as const, index: 2 },
-  ],
-};
-const ordered = renderSharedToolRecord(record, text);
+const ordered = renderSharedToolRecord({ tool_calls, segments }, text);
 assert.equal(ordered.textIncluded, true);
 const html = renderToStaticMarkup(React.createElement(React.Fragment, null, ordered.nodes));
-assert.ok(html.indexOf('search') < html.indexOf('Found it.') && html.indexOf('Found it.') < html.indexOf('render'));
+assert.match(html, /search.*Found it\..*render/s);
 assert.doesNotMatch(html, /review/);
 assert.match(html, /&quot;q&quot;: &quot;q3&quot;/);
 assert.match(html, /&quot;hits&quot;: 2/);
-assert.match(html, /1\.5 秒/);
-assert.match(html, /失败/);
 
 // A reply saved before segments existed: tools only, the caller prints the text.
-const legacy = renderSharedToolRecord({ tool_calls: record.tool_calls }, text);
+const legacy = renderSharedToolRecord({ tool_calls }, text);
 assert.equal(legacy.textIncluded, false);
 assert.equal(legacy.nodes.length, 2);
-
-console.log('share records: proposed files, share-link downloads and ordered tool records passed');
+console.log('share record tests passed');

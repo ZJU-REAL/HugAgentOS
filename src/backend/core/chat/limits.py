@@ -47,8 +47,6 @@ def clamp_thinking(
             continue
         if len(text) > budget:
             text = text[len(text) - budget :]
-        if not text:
-            break
         budget -= len(text)
         kept.append({**block, "content": text})
         kept_indices.append(len(blocks) - 1 - offset)
@@ -56,8 +54,6 @@ def clamp_thinking(
             break
     kept.reverse()
     kept_indices.reverse()
-    if not kept:
-        return None, drop_thinking_segments(segments, {})
     remap = {old: new for new, old in enumerate(kept_indices)}
     return kept, drop_thinking_segments(segments, remap)
 

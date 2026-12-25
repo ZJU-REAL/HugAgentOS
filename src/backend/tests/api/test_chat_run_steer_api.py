@@ -7,6 +7,7 @@ import pytest
 from api.routes.v1 import chat_runs
 from core.chat.operations import commands
 from core.auth.backend import UserContext
+from fastapi import HTTPException
 
 
 def _user(user_id: str = "user-1") -> UserContext:
@@ -63,17 +64,13 @@ async def test_followup_request_reaches_durable_adapter(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_queue_status_query_is_owner_scoped(monkeypatch):
+    items = [{"queue_id": "queue-1", "status": "claimed"}]
     run = SimpleNamespace(run_id="run-1", user_id="user-1")
     monkeypatch.setattr(runtime, "get_run", lambda _run_id: run)
-    monkeypatch.setattr(
-        chat_runs,
-        "list_run_steers",
-        lambda _run_id: [{"queue_id": "queue-1", "status": "claimed"}],
-    )
+    monkeypatch.setattr(chat_runs, "list_run_steers", lambda _run_id: items)
 
     result = await chat_runs.list_chat_run_steers("run-1", _user())
-
-    assert result["data"] == {
-        "run_id": "run-1",
-        "items": [{"queue_id": "queue-1", "status": "claimed"}],
-    }
+    assert result["data"] == {"run_id": "run-1", "items": items}
+    with pytest.raises(HTTPException) as denied:
+        await chat_runs.list_chat_run_steers("run-1", _user("user-2"))
+    assert denied.value.status_code == 403

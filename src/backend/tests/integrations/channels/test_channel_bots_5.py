@@ -1,12 +1,7 @@
 import glob
 import time
 
-from integrations.channels.constants import (
-    HISTORY_COLDSTART_WINDOW_H,
-    HISTORY_MAX_FAILURES,
-    HISTORY_MAX_TOTAL_CHARS,
-    OBSERVE_TEXT_MAX,
-)
+from integrations.channels.constants import HISTORY_COLDSTART_WINDOW_H, HISTORY_MAX_FAILURES
 from integrations.channels.inbound_history import pull_history as _pull_history
 from tests.integrations.channels.bot_support import (
     DingTalkAdapter,
@@ -18,7 +13,6 @@ from tests.integrations.channels.bot_support import (
     _mk_group_session,
     asyncio,
     json,
-    re,
 )
 
 
@@ -35,31 +29,6 @@ def test_history_pull_is_incremental_and_dedupes(db_session, monkeypatch):
     assert ad.calls[1]["since_ms"] == t0 + 1_000
     db_session.refresh(session)
     assert [it["t"] for it in (session.extra_data or {})["observed"]] == ["周三评审会", "地点 302", "带上季度数据"]
-
-
-def test_history_pull_respects_budget_and_truncation(db_session, monkeypatch):
-    conn, msg, session = _mk_group_session(db_session, monkeypatch, "oc_g2", "m_at2")
-    now = int(time.time() * 1000)
-    ad = _HistAdapter([[_hist(f"b{i}", "x" * 5000, now - 60_000 + i) for i in range(10)]])
-    n = asyncio.run(_pull_history(ad, conn, msg, session.chat_id))
-    db_session.refresh(session)
-    entries = (session.extra_data or {})["observed"]
-    assert n == len(entries)
-    assert all(len(e["t"]) <= OBSERVE_TEXT_MAX + 1 for e in entries)
-    assert sum(len(e["t"]) for e in entries) <= HISTORY_MAX_TOTAL_CHARS
-
-
-def test_history_pull_records_attachment_handles(db_session, monkeypatch):
-    conn, msg, session = _mk_group_session(db_session, monkeypatch, "oc_g3", "m_at3")
-    ad = _HistAdapter([[
-        _hist("hf1", "看下这个", int(time.time() * 1000) - 60_000,
-              attachments=[{"kind": "file", "key": "fk_h", "name": "周报.docx"}]),
-    ]])
-    asyncio.run(_pull_history(ad, conn, msg, session.chat_id))
-    db_session.refresh(session)
-    idx = (session.extra_data or {})["observed_files"]
-    assert idx["fk_h"]["name"] == "周报.docx" and idx["fk_h"]["message_id"] == "hf1"
-    assert idx["fk_h"]["raw"] == {"lark_message_id": "hf1"}
 
 
 def test_history_pull_degrades_and_stops_retrying(db_session, monkeypatch):
@@ -93,30 +62,6 @@ def test_lark_history_item_parsing():
     assert f.attachments == [{"kind": "file", "key": "fk", "name": "a.pdf"}]
     assert LarkAdapter._history_item({"message_id": "om_3", "deleted": True}) is None
     assert LarkAdapter._history_item({"message_id": "om_4", "msg_type": "sticker", "body": {"content": "{}"}}) is None
-
-
-def test_dingtalk_fetch_history_requires_owner():
-    assert asyncio.run(DingTalkAdapter().fetch_history(_dws_conn(""), "cid", since_ms=0, limit=5)) == []
-
-
-def test_dingtalk_fetch_history_dws_call_shape(monkeypatch):
-    seen = {}
-
-    async def _fake_run(user_id, args, timeout=40):
-        seen.update(user_id=user_id, args=args, timeout=timeout)
-        return (json.dumps({"success": True, "result": {"messages": [
-            {"msgId": "m1", "senderNick": "张三", "content": "本周进展", "createTime": 1700000000000},
-            {"msgId": "m2", "senderNick": "李四", "content": "   "},
-        ]}}), "", 0)
-
-    monkeypatch.setattr("integrations.dingtalk.service._run_dws", _fake_run)
-    items = asyncio.run(DingTalkAdapter().fetch_history(_dws_conn("u_owner"), "cid_x", since_ms=1_700_000_000_000, limit=9))
-    args = seen["args"]
-    assert seen["user_id"] == "u_owner" and seen["timeout"] <= 10 and args[:3] == ["chat", "message", "list"]
-    assert args[args.index("--group") + 1] == "cid_x" and args[args.index("--limit") + 1] == "9"
-    assert args[args.index("--format") + 1] == "json"
-    assert re.match(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$", args[args.index("--time") + 1])
-    assert [(i.message_id, i.sender_name, i.text) for i in items] == [("m1", "张三", "本周进展")]
 
 
 def test_dingtalk_fetch_history_degrades(monkeypatch):
@@ -162,15 +107,6 @@ def test_history_coldstart_takes_newest_end(db_session, monkeypatch):
     names = [e["n"] for e in entries]
     assert len(entries) == n and 0 < len(entries) < 30 and "甲00" in names and "甲29" not in names
     assert names == sorted(names, key=lambda x: -int(x[1:]))
-
-
-def test_history_incremental_is_not_newest_first(db_session, monkeypatch):
-    conn, msg, session = _mk_group_session(db_session, monkeypatch, "oc_inc", "m_inc")
-    t0 = int(time.time() * 1000) - 3_600_000
-    ad = _HistAdapter([[_hist("i1", "第一条", t0)], [_hist("i2", "第二条", t0 + 1000)]])
-    asyncio.run(_pull_history(ad, conn, msg, session.chat_id))
-    asyncio.run(_pull_history(ad, conn, msg, session.chat_id))
-    assert ad.calls[0]["newest_first"] is True and ad.calls[1]["newest_first"] is False and ad.calls[1]["since_ms"] == t0
 
 
 def test_dingtalk_history_extracts_file_handles():

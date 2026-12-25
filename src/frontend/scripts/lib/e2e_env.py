@@ -6,7 +6,7 @@ import sys
 import time
 import urllib.request
 
-ROOT = Path(__file__).resolve().parents[4]
+_ROOT = Path(__file__).resolve().parents[4]
 
 def _docker(*args, check=True):
     return subprocess.run(["docker", *args], capture_output=True, text=True, check=check).stdout.strip()
@@ -54,16 +54,16 @@ def run_e2e_cli(
     def up():
         if any(_exists(name) for name in names):
             raise RuntimeError("Test containers already exist; run down first.")
-        work = ROOT / ".scratch" / work_dir_name
+        work = _ROOT / ".scratch" / work_dir_name
         work.mkdir(parents=True, exist_ok=True)
         (work / "nginx.conf").write_text(conf)
-        html_root = prepare_html_root(ROOT, work) if prepare_html_root else (ROOT / "src/frontend/dist")
-        if not (ROOT / "src/frontend/dist/index.html").exists():
+        html_root = prepare_html_root(_ROOT, work) if prepare_html_root else (_ROOT / "src/frontend/dist")
+        if not (_ROOT / "src/frontend/dist/index.html").exists():
             raise RuntimeError("Build the frontend before starting the test environment.")
         _docker("network", "create", "--label", label + "=true", network)
         common = ["run", "-d", "--label", label + "=true", "--network", network]
         _docker(*common, "--name", names[3], "--network-alias", "redis", "redis:7-alpine")
-        _docker(*common, *model_extra_args, "--name", names[2], "--network-alias", "model", "--entrypoint", "python", "-v", f"{ROOT / 'src/frontend/scripts' / model_script}:/tmp/model.py:ro", "hugagent-backend", "/tmp/model.py")
+        _docker(*common, *model_extra_args, "--name", names[2], "--network-alias", "model", "--entrypoint", "python", "-v", f"{_ROOT / 'src/frontend/scripts' / model_script}:/tmp/model.py:ro", "hugagent-backend", "/tmp/model.py")
         env = {
             "DATABASE_URL": "sqlite:////app/storage/e2e.db", "AUTH_MODE": "session",
             "LOCAL_AUTH_ENABLED": "false", "SSO_MOCK_ENABLED": "true",
@@ -75,7 +75,7 @@ def run_e2e_cli(
             "ENABLE_SUMMARY": "false", "SANDBOX_TOOLS_ENABLED": "false",
             "STORAGE_TYPE": "local", "STORAGE_PATH": "/app/storage",
         }
-        args = [*common, "--name", names[1], "--network-alias", backend_alias, "-p", f"127.0.0.1:{backend_port}:3001", "--tmpfs", "/app/storage:mode=1777", "-v", f"{ROOT / 'src/backend'}:/app/src/backend:ro"]
+        args = [*common, "--name", names[1], "--network-alias", backend_alias, "-p", f"127.0.0.1:{backend_port}:3001", "--tmpfs", "/app/storage:mode=1777", "-v", f"{_ROOT / 'src/backend'}:/app/src/backend:ro"]
         for k, v in env.items():
             args.extend(["-e", f"{k}={v}"])
         _docker(*args, "hugagent-backend")

@@ -6,7 +6,7 @@ from dataclasses import replace
 
 from fastapi.testclient import TestClient
 from tests.features.hosted_apps.application_hosting_support import hosted  # noqa: F401
-from tests.features.hosted_apps.test_application_hosting import data, table
+from tests.features.hosted_apps.test_application_hosting import create_mcp, data, mcp_tool, table
 from tests.features.hosted_apps.test_application_projects import projects  # noqa: F401
 
 
@@ -36,15 +36,12 @@ class Toolkit:
 
     def append(self, tool):
         function = tool._func
-        kwargs = {"func_description": tool.description, "permission": getattr(tool, "dispatch_spec", None)}
         self.functions[function.__name__] = function
 
 
 def test_immediate_file_tool_edit_is_published_without_registration_delay(
     projects, tmp_path, monkeypatch
 ):
-    from contextlib import asynccontextmanager
-
     from core.config.settings import settings
     from core.infra.ephemeral import LocalEphemeralState
     from core.llm.tools.edit_tool import register_edit
@@ -59,21 +56,14 @@ def test_immediate_file_tool_edit_is_published_without_registration_delay(
         sandbox=replace(settings.sandbox, provider="opensandbox"),
     )
     monkeypatch.setattr("core.config.settings.settings", config)
-    monkeypatch.setattr("core.config.settings.settings", config)
     monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: False)
     ephemeral = LocalEphemeralState()
     monkeypatch.setattr("core.infra.ephemeral.get_ephemeral_state", lambda: ephemeral)
 
     with TestClient(projects.app) as client:
-        app = data(client.post("/v1/applications", json={"title": "工具查询", "kind": "mcp"}))
+        app = create_mcp(client)
         table(client, app["id"])
-        tool = {
-            "name": "find_entries",
-            "description": "Original description",
-            "table": "entries",
-            "fields": ["name"],
-            "filters": [],
-        }
+        tool = mcp_tool("find_entries", filters=(), description="Original description")
         data(client.post(f"/v1/applications/{app['id']}/mcp", json={"tools": [tool]}))
         editor = data(client.post(f"/v1/applications/{app['id']}/editor"))
         project = data(client.get(f"/v1/projects/{editor['project_id']}"))
@@ -83,18 +73,10 @@ def test_immediate_file_tool_edit_is_published_without_registration_delay(
             editor["project_id"], "personal", project["linked_folder_id"], project["folder_name"]
         )
         toolkit = Toolkit()
-        register_read(
-            toolkit,
-            user_id="owner",
-            project_folder_name=project["folder_name"],
-            scope=scope,
-        )
-        register_edit(
-            toolkit,
-            user_id="owner",
-            project_folder_name=project["folder_name"],
-            scope=scope,
-        )
+        for register in (register_read, register_edit):
+            register(
+                toolkit, user_id="owner", project_folder_name=project["folder_name"], scope=scope,
+            )
         path = "/myspace/" + project["folder_name"] + "/mcp.json"
 
         async def edit():

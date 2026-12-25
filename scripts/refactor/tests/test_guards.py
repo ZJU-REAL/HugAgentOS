@@ -1,6 +1,4 @@
 """Behavioral checks for the refactoring gates."""
-from pathlib import Path
-
 from scripts.refactor.check_ce_paths import path_errors
 
 
@@ -37,8 +35,6 @@ def test_ce_required_overlay_and_prune_input_are_different_phases(tmp_path):
 
 
 
-
-
 def test_deleted_tracked_file_cannot_satisfy_ce_path_gate(tmp_path):
     manifest = {"overlay": "overlay", "exclude": ["src/business.py"]}
     assert path_errors(tmp_path, manifest, ["src/business.py"]) == [
@@ -47,7 +43,6 @@ def test_deleted_tracked_file_cannot_satisfy_ce_path_gate(tmp_path):
 
 
 def test_ce_overlay_cannot_restore_moved_repository_exports(tmp_path):
-    from scripts.refactor.check_ce_paths import path_errors
     path = tmp_path / "overlay/src/backend/core/db/repository/__init__.py"
     path.parent.mkdir(parents=True)
     path.write_text("from integrations.email.repository import EmailConnectionRepository\n")

@@ -1,10 +1,7 @@
-"""parser semantic responsibilities."""
 from __future__ import annotations
 import math
 from typing import Callable, Optional
-from features.knowledge import parser_chunks
-from features.knowledge import parser_tokens
-from features.knowledge import parser_types
+from features.knowledge import parser_chunks, parser_tokens, parser_types
 from features.knowledge.constants import RECURSIVE_SEPARATORS
 
 def cosine_similarity(a: list[float], b: list[float]) -> float:
@@ -26,9 +23,7 @@ def build_embedding_semantic_chunks(
 ) -> list[parser_types.ParentChunk]:
     """Semantic chunking based on embedding similarity between adjacent blocks."""
     if embed_fn is None:
-        # Fallback to structured chunking when no embed function available
         return parser_chunks.build_structured_chunks(paragraphs, parent_size, child_size, overlap)
-    # Step 1: Merge paragraphs into minimum-size blocks (~50 tokens)
     MIN_BLOCK_TOKENS = 50
     blocks: list[str] = []
     current_block = ""
@@ -46,59 +41,33 @@ def build_embedding_semantic_chunks(
     if current_block:
         blocks.append(current_block)
     if len(blocks) <= 1:
-        # Single block — just use structured
         return parser_chunks.build_structured_chunks(paragraphs, parent_size, child_size, overlap)
-    # Step 2: Batch embed
     embeddings = embed_fn(blocks)
-    # Step 3: Compute adjacent cosine similarities
-    similarities: list[float] = []
-    for i in range(len(embeddings) - 1):
-        sim = cosine_similarity(embeddings[i], embeddings[i + 1])
-        similarities.append(sim)
+    similarities = [cosine_similarity(a, b) for a, b in zip(embeddings, embeddings[1:])]
     if not similarities:
         return parser_chunks.build_structured_chunks(paragraphs, parent_size, child_size, overlap)
-    # Step 4: Find breakpoints
     sorted_sims = sorted(similarities)
     p25_idx = max(0, len(sorted_sims) // 4 - 1)
     p25_threshold = sorted_sims[p25_idx]
     breakpoints: set[int] = set()
     for i, sim in enumerate(similarities):
-        # Below P25 threshold
-        if sim <= p25_threshold:
+        is_local_min = not (
+            (i > 0 and sim >= similarities[i - 1])
+            or (i < len(similarities) - 1 and sim >= similarities[i + 1])
+        )
+        if sim <= p25_threshold or (is_local_min and sim < p25_threshold * 1.2):
             breakpoints.add(i)
-            continue
-        # Local minimum: lower than both neighbors
-        is_local_min = True
-        if i > 0 and sim >= similarities[i - 1]:
-            is_local_min = False
-        if i < len(similarities) - 1 and sim >= similarities[i + 1]:
-            is_local_min = False
-        if is_local_min and sim < p25_threshold * 1.2:
-            breakpoints.add(i)
-    # Step 5: Merge blocks between breakpoints into parent chunks
     result: list[parser_types.ParentChunk] = []
     segment_start = 0
-    sorted_breaks = sorted(breakpoints)
-    # Add an artificial breakpoint at the end
-    sorted_breaks.append(len(blocks) - 1)
-    for bp in sorted_breaks:
-        segment_blocks = blocks[segment_start:bp + 1]
-        parent_text = "\n".join(segment_blocks).strip()
+    for bp in [*sorted(breakpoints), len(blocks) - 1]:
+        parent_text = "\n".join(blocks[segment_start:bp + 1]).strip()
         segment_start = bp + 1
         if not parent_text:
             continue
-        # Step 6: If parent is too large, use recursive split as fallback
+        segments = [parent_text]
         if parser_tokens.count_tokens(parent_text) > parent_size * 1.5:
-            sub_segments = parser_chunks.recursive_split(parent_text, separators or RECURSIVE_SEPARATORS, parent_size)
-            for sub in sub_segments:
-                sub = sub.strip()
-                if sub:
-                    result.append(parser_chunks.make_parent_chunk(sub, parser_chunks.split_into_children(sub, child_size, overlap)))
-        else:
-            result.append(parser_chunks.make_parent_chunk(parent_text, parser_chunks.split_into_children(parent_text, child_size, overlap)))
-    # Handle remaining blocks
-    if segment_start < len(blocks):
-        remaining = "\n".join(blocks[segment_start:]).strip()
-        if remaining:
-            result.append(parser_chunks.make_parent_chunk(remaining, parser_chunks.split_into_children(remaining, child_size, overlap)))
+            segments = parser_chunks.recursive_split(parent_text, separators or RECURSIVE_SEPARATORS, parent_size)
+        for segment in map(str.strip, segments):
+            if segment:
+                result.append(parser_chunks.make_parent_chunk(segment, parser_chunks.split_into_children(segment, child_size, overlap)))
     return result

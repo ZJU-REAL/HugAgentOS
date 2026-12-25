@@ -13,12 +13,7 @@ def test_mcp_exposes_typed_application_payload():
     tool = next(item for item in tools if item.name == "manage_application")
     definitions = tool.input_schema.get("$defs", {})
     assert definitions["ColumnDefinition"]["properties"]["type"]["enum"] == [
-        "text",
-        "integer",
-        "number",
-        "boolean",
-        "date",
-        "json",
+        "text", "integer", "number", "boolean", "date", "json",
     ]
     assert "TableDefinition" in definitions
     assert "IndustryImport" not in definitions

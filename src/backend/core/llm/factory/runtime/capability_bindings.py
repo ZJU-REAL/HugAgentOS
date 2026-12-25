@@ -75,10 +75,8 @@ async def device_bindings(
             enabled_servers,
             _capability_mcp_resolution[0] if _capability_mcp_resolution else None,
         )
-
-    if _prepared_capabilities is not None:
         _dependency_plugins = [
-            *list(getattr(request.user_agent, "plugin_ids", None) or []),
+            *(getattr(request.user_agent, "plugin_ids", None) or []),
             *sticky.plugin_ids,
             *_mode_plugin_ids,
         ]

@@ -12,16 +12,19 @@ from core.harness.run_overrides import records_logs
 
 logger = get_logger(__name__)
 
+
+def _fill_context_ids(record: Dict[str, Any]) -> None:
+    for key, value in log_context.context_ids().items():
+        record.setdefault(key, value)
+    record.setdefault("message_id", log_context.current_message_id.get())
+
+
 async def write_tool_call(record: Dict[str, Any]) -> None:
     if not records_logs():  # a shadow run leaves no call logs
         return
     record.setdefault("source", log_context.current_source())
     record.setdefault("subagent_log_id", log_context.current_subagent_log_id())
-    ctx = log_context.context_ids()
-    record.setdefault("trace_id", ctx["trace_id"])
-    record.setdefault("user_id", ctx["user_id"])
-    record.setdefault("chat_id", ctx["chat_id"])
-    record.setdefault("message_id", log_context.current_message_id.get())
+    _fill_context_ids(record)
     # Sandbox-type tools: resolve the sandbox instance id they run in (session
     # key default = chat_id). Awaiting in place on this async path — provider
     # reads its active-session table (synchronous in-memory read, no side
@@ -48,11 +51,7 @@ async def start_subagent_log(record: Dict[str, Any]) -> str:
     record["id"] = log_id
     if not harness_constants.SUBAGENT_LOG_ENABLED or not records_logs():
         return log_id
-    ctx = log_context.context_ids()
-    record.setdefault("trace_id", ctx["trace_id"])
-    record.setdefault("user_id", ctx["user_id"])
-    record.setdefault("chat_id", ctx["chat_id"])
-    record.setdefault("message_id", log_context.current_message_id.get())
+    _fill_context_ids(record)
     record.setdefault("parent_subagent_log_id", log_context.current_subagent_log_id())
     record.setdefault("run_id", run_id_var.get())  # numbers the call under its run's task number
     record.setdefault("started_at", log_context.now_utc())
@@ -97,11 +96,7 @@ async def write_skill_call(record: Dict[str, Any]) -> str:
     record["id"] = log_id
     if not records_logs():  # a shadow run leaves no call logs
         return log_id
-    ctx = log_context.context_ids()
-    record.setdefault("trace_id", ctx["trace_id"])
-    record.setdefault("user_id", ctx["user_id"])
-    record.setdefault("chat_id", ctx["chat_id"])
-    record.setdefault("message_id", log_context.current_message_id.get())
+    _fill_context_ids(record)
     # Skill script execution (run_script) = running code in the sandbox → write a security audit (independent of the skill log switch).
     if harness_constants.SANDBOX_AUDIT_ENABLED and record.get("invocation_type") == "run_script":
         if not record.get("sandbox_id"):

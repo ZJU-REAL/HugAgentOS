@@ -154,7 +154,7 @@ HUGAGENT_SERVER_BASE=https://你的后端 npm run dev
 4. electron-builder（`electron-builder.config.cjs`），输出到 `release/`（`update` 包为 `release-update/`）；
 5. 更新包签名：为 `*-setup.exe`、`*.app.tar.gz`、`*.AppImage`写 minisign `.sig`。
 
-包内资源位于 `resources/`：`web/`、`shared/`、`server-ce.zip`、
+包内资源位于 `resources/`：`web/`、`shared/`、`icons/`（托盘图标）、`server-ce.zip`、
 `server-ce-manifest.json`、`runtime-core.tar.gz`、`runtime-manifest.json`，另加
 `bundle-flavor.json` 与 `native/hugagent_native.node`。应用标识
 `com.hugagent.desktop`、产品名（`JX_BRAND_NAME`，默认 `HugAgentOS`）、`hugagent://` 协议、

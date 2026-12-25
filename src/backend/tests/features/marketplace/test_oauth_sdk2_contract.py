@@ -29,7 +29,7 @@ async def test_callback_issuer_reaches_sdk_validation(monkeypatch, cross_worker,
     monkeypatch.setattr(oauth, "decrypt_secret", lambda value: value.removeprefix("encrypted:"))
     share_session(monkeypatch, SimpleNamespace(rollback=lambda: None, close=lambda: None))
     monkeypatch.setattr(oauth, "validate_remote_mcp_url", AsyncMock())
-    monkeypatch.setattr(oauth, "market_dependency_materialize_mcp_http_connection", lambda url, headers: (url, headers))
+    monkeypatch.setattr(oauth, "materialize_mcp_http_connection", lambda url, headers: (url, headers))
     version = SimpleNamespace(auth_config={}, auth_schema=[], url="https://mcp.example.test/mcp", transport="streamable_http")
     monkeypatch.setattr(oauth, "get_version", lambda db, slug: (SimpleNamespace(display_name="OAuth test", description=""), version))
     installed = AsyncMock(return_value={"installed": True})

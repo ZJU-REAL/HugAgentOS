@@ -77,6 +77,13 @@ class LocalUserService:
             return "邮箱已被使用"
         return None
 
+    def _insert_local_shadow(self, user_id: str, username: str, email: Optional[str]) -> None:
+        self.db.add(UserShadow(
+            user_id=user_id, user_center_id=user_id, username=username, email=email,
+            avatar_url=None, extra_data={"auth_source": "local"}, last_sync_at=utc_now(),
+        ))
+        self.db.flush()
+
     def _insert_local_user(
         self, *, user_id: str, password: str, nickname: str,
         real_name: Optional[str], phone: Optional[str], status: str, invited_by_code: Optional[str],
@@ -123,11 +130,7 @@ class LocalUserService:
 
         user_id = f"user_{uuid.uuid4().hex[:16]}"
         try:
-            self.db.add(UserShadow(
-                user_id=user_id, user_center_id=user_id, username=username, email=email,
-                avatar_url=None, extra_data={"auth_source": "local"}, last_sync_at=utc_now(),
-            ))
-            self.db.flush()
+            self._insert_local_shadow(user_id, username, email)
             cred_id = registration_credential_id(invite)
             self._insert_local_user(
                 user_id=user_id, password=password, nickname=nickname,
@@ -174,11 +177,7 @@ class LocalUserService:
 
         user_id = f"user_{uuid.uuid4().hex[:16]}"
         try:
-            self.db.add(UserShadow(
-                user_id=user_id, user_center_id=user_id, username=username, email=email,
-                avatar_url=None, extra_data={"auth_source": "local"}, last_sync_at=utc_now(),
-            ))
-            self.db.flush()
+            self._insert_local_shadow(user_id, username, email)
             self._insert_local_user(
                 user_id=user_id, password=password, nickname=nickname,
                 real_name=real_name, phone=phone, status=status, invited_by_code=None,

@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 
 from sqlalchemy import select
 
-from core.db.models import ChatMessage, ChatRun, ChatSession
+from core.db.models import ChatMessage, ChatRun
 from personal_agent.models import PersonalAgent, PersonalAssignment, PersonalWorkItem
 from personal_agent.worker import inputs
 from personal_agent.constants import CONTEXT_ONLY, INPUTS_BATCH
@@ -152,7 +152,6 @@ def accept(db, act, owner):
     from core.chat.operations.session_context import load_session_messages
     from core.chat.sequencer import ChatSequencer
     from core.chat.service import ChatService
-    from personal_agent.tasks.task_threads import append
     asg = db.get(PersonalAssignment, act.assignment_id)
     task = db.scalar(select(PersonalWorkItem).where(PersonalWorkItem.id == act.task_id).with_for_update())
     if asg is None or asg.status != "running" or asg.owner != owner or task.status != "running" or task.run_id != asg.id:
@@ -160,13 +159,9 @@ def accept(db, act, owner):
         return None
     agent = db.get(PersonalAgent, task.agent_id)
     context = run_context(db, task, agent, act.chat_id, asg.id)
-    session = db.get(ChatSession, act.chat_id)
     notes = [*act.notes, *([act.attachments.strip()] if act.attachments.strip() else [])]
     if notes:
-        text = "\n\n".join(notes)
-        append(db, session, "user", text, {"hidden_in_chat": True, "context_only": True,
-            "personal_input": "brief" if act.first else "note", "work_item_id": task.id,
-            **inputs.context_metadata(text, "personal_agent:" + ("brief" if act.first else "note"))})
+        inputs.inject(db, task, "\n\n".join(notes), kind="brief" if act.first else "note")
     payload = {"kind": "chat", "wake_reason": "personal_task", "chat_id": act.chat_id,
                "chat_mode": context["chat_mode"], "enable_thinking": context["enable_thinking"]}
 

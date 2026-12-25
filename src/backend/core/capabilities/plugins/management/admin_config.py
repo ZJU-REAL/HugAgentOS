@@ -2,71 +2,50 @@
 
 from __future__ import annotations
 
-import logging
+import json
 from typing import Any, Dict, List, Optional
 
 from core.infra.exceptions import BadRequestError, ResourceNotFoundError
 from core.capabilities.plugins.packaging import sources as plugin_sources
-from core.capabilities.plugins.packaging.importer import ext_or_top as _ext_or_top, manifest_extensions, normalize_plugin_dir
-
-logger = logging.getLogger(__name__)
+from core.capabilities.plugins.packaging.importer import ext_or_top as _ext_or_top, manifest_extensions, normalize_admin_config
 
 
-def _admin_config_for_slug(slug: str) -> Optional[Dict[str, Any]]:
-    """Locate the plugin bundle by slug and read its admin_config declaration; None if absent."""
-    plugin_dir = plugin_sources.resolve_plugin_dir(slug)
-    if plugin_dir is None:
-        return None
-    try:
-        return normalize_plugin_dir(plugin_dir).admin_config
-    except Exception:  # noqa: BLE001
-        return None
+def _bundle_manifest(slug: str) -> Dict[str, Any]:
+    """The bundled plugin.json, without reading the rest of the package.
 
-
-def connection_for_slug(slug: str) -> Optional[str]:
-    """Read a plugin's account connection type by slug (e.g. dingtalk / lark); None if absent.
-
-    Like admin_config, read live from the bundle at detail-view time, not
-    stored in a DB column — imported plugins (whose bundle no longer exists)
-    naturally return None without affecting display.
+    Imported plugins have no bundle on disk and yield an empty manifest.
     """
     plugin_dir = plugin_sources.resolve_plugin_dir(slug)
     if plugin_dir is None:
-        return None
+        return {}
     try:
-        import json
+        manifest = json.loads((plugin_dir / "plugin.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return manifest if isinstance(manifest, dict) else {}
 
-        m = json.loads((plugin_dir / "plugin.json").read_text(encoding="utf-8"))
-        conn = _ext_or_top(m, manifest_extensions(m), "connection")
-        return str(conn).strip() if conn else None
-    except Exception:  # noqa: BLE001
-        return None
+
+def _admin_config_for_slug(slug: str) -> Optional[Dict[str, Any]]:
+    """The admin_config declaration of a bundled plugin; None if absent."""
+    manifest = _bundle_manifest(slug)
+    return normalize_admin_config(manifest, manifest_extensions(manifest))
+
+
+def _bundle_manifest_value(slug: str, key: str) -> Any:
+    """One platform field of the bundled manifest."""
+    manifest = _bundle_manifest(slug)
+    return _ext_or_top(manifest, manifest_extensions(manifest), key)
+
+
+def connection_for_slug(slug: str) -> Optional[str]:
+    """Read a plugin's account connection type by slug (e.g. dingtalk / lark); None if absent."""
+    conn = _bundle_manifest_value(slug, "connection")
+    return str(conn).strip() if conn else None
 
 
 def _has_admin_config_for_slug(slug: str) -> bool:
-    """Lightweight check for whether a plugin declares admin_config (reads only plugin.json, no full normalize)."""
-    plugin_dir = plugin_sources.resolve_plugin_dir(slug)
-    if plugin_dir is None:
-        return False
-    try:
-        import json
-
-        m = json.loads((plugin_dir / "plugin.json").read_text(encoding="utf-8"))
-        ac = _ext_or_top(m, manifest_extensions(m), "admin_config")
-        return isinstance(ac, dict) and bool(ac.get("fields"))
-    except Exception:  # noqa: BLE001
-        return False
-
-
-def _is_set(val: Optional[str]) -> bool:
-    return bool((val or "").strip())
-
-
-def _admin_config_configured(mode: str, sets: List[bool]) -> bool:
-    """mode=any → ready if any field is set; mode=all → all fields must be set."""
-    if not sets:
-        return False
-    return any(sets) if mode == "any" else all(sets)
+    ac = _bundle_manifest_value(slug, "admin_config")
+    return isinstance(ac, dict) and bool(ac.get("fields"))
 
 
 def _admin_config_view(
@@ -74,11 +53,8 @@ def _admin_config_view(
 ) -> Optional[Dict[str, Any]]:
     """Compute the current admin_config state.
 
-    with_values=False (user side, read-only): returns only is_set +
-    configured, **never real values**.
-    with_values=True (admin editing): includes current values — a set secret
-    returns the mask ``****``, an unset one returns empty; non-secrets return
-    real values for the admin to view/edit.
+    with_values=False (user side): only is_set + configured, **never real values**.
+    with_values=True (admin editing): adds current values, a set secret as ``****``.
     """
     if not admin_config:
         return None
@@ -86,27 +62,26 @@ def _admin_config_view(
 
     svc = SystemConfigService.get_instance()
     fields: List[Dict[str, Any]] = []
-    sets: List[bool] = []
     for f in admin_config.get("fields") or []:
         raw = svc.get(f["key"])
-        s = _is_set(raw)
-        sets.append(s)
+        is_set = bool((raw or "").strip())
         item = {
             "key": f["key"],
             "label": f["label"],
             "secret": f["secret"],
             "description": f["description"],
-            "is_set": s,
+            "is_set": is_set,
         }
         if with_values:
-            item["value"] = ("****" if s else "") if f["secret"] else (raw or "")
+            item["value"] = ("****" if is_set else "") if f["secret"] else (raw or "")
         fields.append(item)
     mode = admin_config.get("mode") or "all"
+    ready = any if mode == "any" else all
     return {
         "mode": mode,
         "group": admin_config.get("group") or "",
         "hint": admin_config.get("hint") or "",
-        "configured": _admin_config_configured(mode, sets),
+        "configured": bool(fields) and ready(f["is_set"] for f in fields),
         "fields": fields,
     }
 

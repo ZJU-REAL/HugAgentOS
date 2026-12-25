@@ -1,11 +1,10 @@
 """Cold SQLite initialization must allow catalog configuration to seed independently."""
-from core.config.store import system_config
-from core.config import constants as config_constants
 from types import SimpleNamespace
 
 from sqlalchemy import create_engine, select
 from sqlalchemy.pool import NullPool
 
+from core.config import constants as config_constants
 from core.db.engine import Base
 from core.db.models import ChatSession, SystemConfig, UserShadow
 from personal_agent.identity.service import IdentityService

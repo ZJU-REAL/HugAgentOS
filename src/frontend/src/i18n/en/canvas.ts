@@ -1,6 +1,5 @@
 export const CANVAS_EN: Record<string, string> = {
   '团队空间': 'Team Space',
-  '刷新预览': 'Refresh preview',
   '分屏': 'Split',
   '合并分屏': 'Merge panes',
   '左侧分屏': 'Left pane',
@@ -25,9 +24,7 @@ export const CANVAS_EN: Record<string, string> = {
   '新建标签页': 'New tab',
   '适应宽度': 'Fit width',
   '双击在适应窗口与 100% 之间切换': 'Double-click to switch between fit and 100%',
-  // Canvas viewers: pdf.js, code view, find bar, outline
   '第 {page} 页，共 {total} 页': 'Page {page} of {total}',
-  '自动换行': 'Wrap lines',
   '正在查找…': 'Searching…',
   '在文件中查找': 'Find in file',
   '查找': 'Find',
@@ -37,13 +34,11 @@ export const CANVAS_EN: Record<string, string> = {
   '关闭查找': 'Close find',
   '目录': 'Outline',
 
-  // ── Canvas selection → chat ──────────────────────────────────────────
   '解释': 'Explain',
   '解释这段内容': 'Explain this passage',
   '改写这段内容，让表达更清晰流畅': 'Rewrite this passage so it reads more clearly',
   '翻译这段内容：中文译成英文，其他语言译成中文': 'Translate this passage: Chinese into English, any other language into Chinese',
   '选中的内容超过 {n} 字，请缩小范围后再引用': 'The selection is over {n} characters — select less and quote again',
-  // Run monitor rail
   '运行监控': 'Run monitor',
   '上下文': 'Context',
   '{n} 运行中': '{n} running',

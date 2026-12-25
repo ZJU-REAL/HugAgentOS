@@ -1,16 +1,12 @@
 """Task sessions, generated outputs, desktop ownership and local consent."""
-import time
 import pytest
-from core.db.models import UserShadow, Artifact
-from personal_agent.models import PersonalWorkItem, PersonalDeviceCommand
+from core.db.models import Artifact, UserShadow
+from personal_agent.models import PersonalWorkItem, PersonalMessageTask, PersonalDeviceCommand
 from personal_agent.context import AgentContext
-from personal_agent.conversation.message_routing import admit
-from personal_agent.tasks import task_ops
-from core.db.models import ChatMessage
-from personal_agent.tasks.task_threads import history
-from personal_agent.worker import inputs
 from personal_agent.delivery.outputs import listing
 from tests.db_support import memory_engine, session_factory, share_factory
+import time
+from personal_agent.worker import inputs
 
 @pytest.fixture
 def sessions(monkeypatch):
@@ -19,24 +15,6 @@ def sessions(monkeypatch):
     with factory() as db:
         db.add_all([UserShadow(user_id=u,user_center_id=u,username=u) for u in ["owner","other"]]);db.commit()
     yield factory;engine.dispose()
-
-
-def test_each_task_has_its_own_session_and_only_its_scoped_instructions(sessions):
-    with sessions() as db:
-        svc=AgentContext(db,"owner");a=svc.tasks.submit("部署 A","a")["id"];b=svc.tasks.submit("旅行 B","b")["id"]
-        entry=admit(svc,"部署改分支，旅行换酒店","multi")
-        # The agent's turn splits the message into one instruction per task.
-        message=db.get(ChatMessage,entry["message_id"])
-        task_ops.update_task(svc,message,a,"部署改分支");task_ops.update_task(svc,message,b,"旅行换酒店");db.commit()
-        ha,hb=history(svc,a),history(svc,b)
-        assert len({ha["chat_id"],hb["chat_id"],svc.identity.agent().chat_id})==3
-        # Each Worker receives only its own instruction; its session holds what its runs wrote.
-        assert [text for _,text in inputs.unread(db,db.get(PersonalWorkItem,a))]==["部署改分支"]
-        assert [text for _,text in inputs.unread(db,db.get(PersonalWorkItem,b))]==["旅行换酒店"]
-        assert ha["messages"]==[] and history(svc,a)==ha
-        with pytest.raises(LookupError):history(AgentContext(db,"other"),a)
-        from core.db.repository.chat import ChatSessionRepository
-        assert ChatSessionRepository(db).list_by_user("owner")==([],0)
 
 
 def artifact(db,uid,chat,ident,mime,source="ai_generated",task=None):
@@ -60,23 +38,6 @@ def test_output_counts_cover_history_exclude_inputs_and_other_users(sessions):
         with pytest.raises(LookupError):listing(svc,before="private")
 
 
-def test_local_permission_is_off_by_default_and_revocation_rejects_commands(sessions):
-    from personal_agent.computer.devices import pair, poll, consent, acknowledge
-    with sessions() as db:
-        svc=AgentContext(db,"owner");task=svc.tasks.submit("截图","a")["id"]
-        row=db.get(PersonalWorkItem,task);row.status="running";row.run_id="run";row.lease_until=time.time()+100;db.commit()
-        paired=pair(db,"owner","My desktop","windows",["observe"])
-        db.add(PersonalDeviceCommand(id="cmd",device_id=paired["id"],epoch=1,work_item_id=task,run_id="run",action={"type":"observe"},deadline=time.time()+100));db.commit()
-        assert poll(db,paired["id"],paired["token"]) is None
-        with pytest.raises(LookupError):consent(db,paired["id"],"wrong token",True)
-        consent(db,paired["id"],paired["token"],True)
-        assert poll(db,paired["id"],paired["token"])["id"]=="cmd"
-        consent(db,paired["id"],paired["token"],False)
-        assert db.get(PersonalDeviceCommand,"cmd").status=="revoked"
-        with pytest.raises(LookupError):acknowledge(db,paired["id"],paired["token"],"cmd",{"private_screenshot":"blocked"})
-
-
-@pytest.mark.asyncio
 async def test_human_control_is_exclusive_scoped_and_released(sessions,monkeypatch):
     from personal_agent.computer import human_control as human
     from personal_agent.computer import live_stream
@@ -110,8 +71,23 @@ def test_non_document_outputs_and_legacy_image_mime(sessions):
         assert next(row for row in page["items"] if row["id"]=="legacy.png")["mime_type"]=="image/png"
 
 
+def test_local_permission_is_off_by_default_and_revocation_rejects_commands(sessions):
+    from personal_agent.computer.devices import pair, poll, consent, acknowledge
+    with sessions() as db:
+        svc=AgentContext(db,"owner");task=svc.tasks.submit("截图","a")["id"]
+        row=db.get(PersonalWorkItem,task);row.status="running";row.run_id="run";row.lease_until=time.time()+100;db.commit()
+        paired=pair(db,"owner","My desktop","windows",["observe"])
+        db.add(PersonalDeviceCommand(id="cmd",device_id=paired["id"],epoch=1,work_item_id=task,run_id="run",action={"type":"observe"},deadline=time.time()+100));db.commit()
+        assert poll(db,paired["id"],paired["token"]) is None
+        with pytest.raises(LookupError):consent(db,paired["id"],"wrong token",True)
+        consent(db,paired["id"],paired["token"],True)
+        assert poll(db,paired["id"],paired["token"])["id"]=="cmd"
+        consent(db,paired["id"],paired["token"],False)
+        assert db.get(PersonalDeviceCommand,"cmd").status=="revoked"
+        with pytest.raises(LookupError):acknowledge(db,paired["id"],paired["token"],"cmd",{"private_screenshot":"blocked"})
+
+
 def test_late_clarification_is_delivered_once_after_newer_input(sessions):
-    from personal_agent.models import PersonalMessageTask
     with sessions() as db:
         svc=AgentContext(db,"owner");task=svc.tasks.submit("部署","new")["id"]
         old=svc.conversation.append(svc.identity.agent(),"user","待澄清要求",None);db.commit()

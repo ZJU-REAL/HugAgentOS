@@ -114,7 +114,7 @@ SSE 流式不走 `api.ts` 的 JSON 通道，由 `hooks/useStreaming.ts` 直接�
 
 Markdown 转 HTML 后复用 DOMPurify 清理可执行属性和链接，同时保留外链的新标签页行为。
 
-验证入口为 npm run test:grapheme-reveal。完整应用测试使用 scripts/grapheme-e2e-environment.py 创建独立 Docker 网络、Redis、临时 SQLite、测试模型和 Nginx，再运行 npm run test:grapheme-reveal-app。测试环境不读取真实 .env；完成后用该脚本的 down 命令移除带测试标签的容器。
+验证入口为 npm run test:grapheme-reveal。
 
 ## 样式与其他目录
 

@@ -1,59 +1,23 @@
 import { create } from 'zustand';
-
+import { getFavoriteChats, updateSession } from '../api';
+import { t } from '../i18n';
+import { navigateTo,pathForPanel,subsFromPath } from '../routing/navigation';
+import { mySpaceTabFromSubs } from '../routing/subPages';
 import type {
   AutomationTask,
   MySpaceTab,
-  PersonalFolderNode,
   ResourceItem,
 } from '../types';
-import {
-  copyArtifactToPersonalFolder,
-  createPersonalFolder,
-  deleteArtifact,
-  deletePersonalFolder,
-  getArtifacts,
-  getFavoriteChats,
-  listPersonalFolderTree,
-  moveArtifactToPersonalFolder,
-  renamePersonalFolder,
-  updateSession,
-  uploadFile,
-} from '../api';
-import { t } from '../i18n';
-import { navigateTo, pathForPanel, subsFromPath } from '../routing/navigation';
-import { mySpaceTabFromSubs } from '../routing/subPages';
-import { AUTOMATION_FAVORITE_CHAT_PREFIX, AUTOMATION_FAVORITE_ITEM_PREFIX, LIST_PAGE_SIZE, ROOT_FOLDER_SENTINEL } from '../constants/workspace';
-import { childrenOfFolder, findFolderById } from '../utils/folderTree';
+import { AUTOMATION_FAVORITE_CHAT_PREFIX, AUTOMATION_FAVORITE_ITEM_PREFIX, LIST_PAGE_SIZE } from '../constants/workspace';
 import { useAutomationChatStore } from './automationChatStore';
 import { useAutomationStore } from './automationStore';
-
-export type AssetFilter = 'document' | 'image';
-type SourceFilter = 'all' | 'user_upload' | 'ai_generated';
-type PersonalScope = { kind: 'personal'; folderId: string | null };
-
-const MY_SPACE_RAIL_STORAGE_KEY = 'hugagent_my_space_rail_collapsed';
-
-function loadRailCollapsed(): boolean {
-  if (typeof window === 'undefined') return false;
-  try {
-    return window.localStorage.getItem(MY_SPACE_RAIL_STORAGE_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-/** 打开页面时当前是哪个模块，由地址说了算。 */
-function activeMySpaceTab(): MySpaceTab {
-  return mySpaceTabFromSubs(subsFromPath());
-}
 
 function isAutomationFavoriteChatId(chatId: string): boolean {
   return chatId.startsWith(AUTOMATION_FAVORITE_CHAT_PREFIX);
 }
 
 function isAutomationFavoriteItem(item: ResourceItem): boolean {
-  return typeof item.source_chat_id === 'string'
-    && isAutomationFavoriteChatId(item.source_chat_id);
+  return typeof item.source_chat_id === 'string' && isAutomationFavoriteChatId(item.source_chat_id);
 }
 
 function toTime(value?: string): number {
@@ -62,46 +26,53 @@ function toTime(value?: string): number {
   return Number.isNaN(parsed) ? 0 : parsed;
 }
 
-function taskTitle(task: AutomationTask): string {
+function getAutomationTaskTitle(task: AutomationTask): string {
   const promptTitle = task.prompt?.trim();
   return task.name?.trim()
     || (promptTitle ? promptTitle.slice(0, 48) : '')
     || t('定时任务');
 }
 
-function taskPreview(task: AutomationTask): string {
-  return task.description?.trim()
-    || task.prompt?.trim()
-    || t('已执行 {n} 次', { n: task.run_count });
+function getAutomationTaskPreview(task: AutomationTask): string {
+  const description = task.description?.trim();
+  const prompt = task.prompt?.trim();
+  if (description) return description;
+  if (prompt) return prompt;
+  return t('已执行 {n} 次', { n: task.run_count });
 }
 
-function matchesKeyword(item: ResourceItem, keyword?: string): boolean {
-  const query = keyword?.trim().toLowerCase();
-  if (!query) return true;
+function matchesAutomationFavoriteKeyword(item: ResourceItem, keyword?: string): boolean {
+  if (!keyword) return true;
+  const q = keyword.trim().toLowerCase();
+  if (!q) return true;
   return [item.name, item.source_chat_title, item.content_preview]
     .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
-    .some((value) => value.toLowerCase().includes(query));
+    .some((value) => value.toLowerCase().includes(q));
 }
 
-function dedupeAndSort(items: ResourceItem[]): ResourceItem[] {
+function dedupeAndSortFavorites(items: ResourceItem[]): ResourceItem[] {
   const deduped = new Map<string, ResourceItem>();
   items.forEach((item) => deduped.set(item.id, item));
   return Array.from(deduped.values()).sort(
-    (left, right) => toTime(right.created_at) - toTime(left.created_at),
+    (a, b) => toTime(b.created_at) - toTime(a.created_at),
   );
 }
 
-async function loadAutomationFavorites(keyword?: string): Promise<ResourceItem[]> {
+async function loadAutomationFavoriteItems(keyword?: string): Promise<ResourceItem[]> {
   const automationStore = useAutomationChatStore.getState();
-  const favoriteIds = Object.entries(automationStore.sidebarPrefs)
-    .filter(([, preference]) => preference.favorite)
+  const favoriteTaskIds = Object.entries(automationStore.sidebarPrefs)
+    .filter(([, pref]) => pref.favorite)
     .map(([taskId]) => taskId);
-  if (favoriteIds.length === 0) return [];
+
+  if (favoriteTaskIds.length === 0) {
+    return [];
+  }
 
   let tasksById = new Map(
     useAutomationStore.getState().tasks.map((task) => [task.task_id, task] as const),
   );
-  if (favoriteIds.some((taskId) => !tasksById.has(taskId))) {
+
+  if (favoriteTaskIds.some((taskId) => !tasksById.has(taskId))) {
     try {
       await useAutomationStore.getState().fetchTasks();
       const remoteTasks = useAutomationStore.getState().tasks;
@@ -111,301 +82,155 @@ async function loadAutomationFavorites(keyword?: string): Promise<ResourceItem[]
     }
   }
 
-  return favoriteIds
+  return favoriteTaskIds
     .map((taskId) => tasksById.get(taskId))
     .filter((task): task is AutomationTask => !!task)
     .map((task) => {
-      const title = taskTitle(task);
+      const title = getAutomationTaskTitle(task);
       return {
         id: `${AUTOMATION_FAVORITE_ITEM_PREFIX}${task.task_id}`,
         type: 'favorite' as const,
         name: title,
         source_chat_id: `${AUTOMATION_FAVORITE_CHAT_PREFIX}${task.task_id}`,
         source_chat_title: title,
-        content_preview: taskPreview(task),
+        content_preview: getAutomationTaskPreview(task),
         created_at: task.last_run_at || task.updated_at || task.created_at,
       };
     })
-    .filter((item) => matchesKeyword(item, keyword));
+    .filter((item) => matchesAutomationFavoriteKeyword(item, keyword));
 }
 
 interface MySpaceState {
-  resources: ResourceItem[];
   favorites: ResourceItem[];
   loading: boolean;
   tab: MySpaceTab;
+  /** 会话收藏列表的筛选词 */
   searchKeyword: string;
-  railCollapsed: boolean;
+  /** 搜索弹窗是否打开——形态对齐左侧边栏的全局搜索，不占用 Tab */
   searchOpen: boolean;
+  /** 搜索弹窗的关键词：跨云文档 / 知识库 / 会话收藏 / 分享记录，与 searchKeyword 互不影响 */
   globalQuery: string;
-  assetFilter: AssetFilter;
-  sourceFilter: SourceFilter;
-  page: number;
-  total: number;
-  hasMore: boolean;
   favPage: number;
   favTotal: number;
   favHasMore: boolean;
+  /** File-assets inner sub-Tab: personal files / team folders */
   assetScope: 'personal' | 'team';
-  selectedScope: PersonalScope;
-  pendingFolder: { space: string; path: string } | null;
-  openSpaceFolder: (space: string, path: string) => void;
-  clearPendingFolder: () => void;
-  personalFolderTree: PersonalFolderNode[];
-  personalChildFolders: PersonalFolderNode[];
   /** `sub` 是该模块内的下级页（知识库的公共 / 私有），要随这一次跳转一起给出。 */
   setTab: (tab: MySpaceTab, sub?: string) => void;
-  /** 地址已经是目标模块时（直接打开链接、前进后退）只把数据切过去，不再跳一次。 */
+  /** 地址已经是目标模块时（直接打开链接、前进后退）只把数据切过去，不再跳一次——
+   *  再跳会丢掉地址里更下一级的段（`/my-space/kb/private` → `/my-space/kb`）。 */
   syncTab: (tab: MySpaceTab) => void;
   setSearchKeyword: (keyword: string) => void;
   setGlobalQuery: (query: string) => void;
   openSearch: () => void;
   closeSearch: () => void;
-  toggleRail: () => void;
-  setAssetScope: (scope: 'personal' | 'team') => void;
-  setAssetFilter: (value: AssetFilter) => void;
-  setSourceFilter: (value: SourceFilter) => void;
-  fetchResources: (reset?: boolean) => Promise<void>;
   fetchFavorites: (reset?: boolean) => Promise<void>;
-  deleteResource: (id: string) => Promise<void>;
   unfavoriteChat: (chatId: string) => Promise<void>;
   removeFavorite: (chatId: string) => void;
   loadMore: () => Promise<void>;
-  loadPersonalFolderTree: () => Promise<void>;
-  enterPersonalFolder: (folderId: string | null) => Promise<void>;
-  createPersonalFolderAction: (name: string, parentFolderId: string | null) => Promise<string | null>;
-  renamePersonalFolderAction: (folderId: string, name: string) => Promise<void>;
-  deletePersonalFolderAction: (folderId: string) => Promise<number>;
-  moveArtifactsToPersonalFolderAction: (artifactIds: string[], folderId: string | null) => Promise<number>;
-  copyArtifactsToPersonalFolderAction: (artifactIds: string[], folderId: string | null) => Promise<number>;
-  uploadPersonalFile: (file: File) => Promise<void>;
+  setAssetScope: (scope: 'personal' | 'team') => void;
+  /** A folder another view asked My Space to open; the file browser consumes it. */
+  pendingFolder: { space: string; path: string } | null;
+  /** Jump to the files tab with this space and folder open. */
+  openSpaceFolder: (space: string, path: string) => void;
+  clearPendingFolder: () => void;
 }
 
 export const useMySpaceStore = create<MySpaceState>((set, get) => ({
-  resources: [],
   favorites: [],
   loading: false,
-  tab: activeMySpaceTab(),
+  // 初值取自地址（`/my-space/<模块>`）；浏览器里不再存第二份
+  tab: mySpaceTabFromSubs(subsFromPath()),
   searchKeyword: '',
-  railCollapsed: loadRailCollapsed(),
-  searchOpen: false,
-  globalQuery: '',
-  assetFilter: 'document',
-  sourceFilter: 'all',
-  page: 1,
-  total: 0,
-  hasMore: false,
   favPage: 1,
   favTotal: 0,
   favHasMore: false,
   assetScope: 'personal',
-  selectedScope: { kind: 'personal', folderId: null },
   pendingFolder: null,
-  personalFolderTree: [],
-  personalChildFolders: [],
-
+  globalQuery: '',
+  setGlobalQuery: (query) => set({ globalQuery: query }),
+  searchOpen: false,
+  openSearch: () => set({ searchOpen: true }),
+  // 关掉就把关键词一并清掉，下次打开是干净的
+  closeSearch: () => set({ searchOpen: false, globalQuery: '' }),
   setTab: (tab, sub) => {
     navigateTo(pathForPanel('my_space', tab, sub));
     get().syncTab(tab);
   },
-
   syncTab: (tab) => {
-    set({ tab, page: 1, favPage: 1, resources: [], favorites: [], hasMore: false, favHasMore: false });
+    set({ tab, favPage: 1, favorites: [], favHasMore: false });
     if (tab === 'favorites') void get().fetchFavorites(true);
-    if (tab === 'assets') void get().fetchResources(true);
   },
-  setSearchKeyword: (searchKeyword) => set({ searchKeyword }),
-  setGlobalQuery: (globalQuery) => set({ globalQuery }),
-  openSearch: () => set({ searchOpen: true }),
-  closeSearch: () => set({ searchOpen: false, globalQuery: '' }),
-  toggleRail: () => set((state) => {
-    const next = !state.railCollapsed;
-    try {
-      window.localStorage.setItem(MY_SPACE_RAIL_STORAGE_KEY, next ? '1' : '0');
-    } catch {
-      // localStorage unavailable
-    }
-    return { railCollapsed: next };
-  }),
+
+  setSearchKeyword: (keyword) => set({ searchKeyword: keyword }),
+
   openSpaceFolder: (space, path) => {
-    if (space !== 'personal') throw new Error('Personal space is required');
     set({ pendingFolder: { space, path } });
-    get().setAssetScope('personal');
+    get().setAssetScope(space === 'personal' ? 'personal' : 'team');
     get().setTab('assets');
   },
   clearPendingFolder: () => set({ pendingFolder: null }),
 
-  setAssetScope: () => {
-    set({ assetScope: 'personal' });
-    void get().fetchResources(true);
-  },
-  setAssetFilter: (assetFilter) => {
-    if (get().assetFilter === assetFilter) return;
-    set({ assetFilter, page: 1, resources: [], hasMore: false });
-    void get().fetchResources(true);
-  },
-  setSourceFilter: (sourceFilter) => {
-    if (get().sourceFilter === sourceFilter) return;
-    set({ sourceFilter, page: 1, resources: [], hasMore: false });
-    void get().fetchResources(true);
-  },
-
-  fetchResources: async (reset = false) => {
-    const { selectedScope, searchKeyword, page, resources, assetFilter, sourceFilter } = get();
-    const currentPage = reset ? 1 : page;
-    set({ loading: true });
-    try {
-      const result = await getArtifacts({
-        type: assetFilter,
-        source_kind: sourceFilter === 'all' ? undefined : sourceFilter,
-        keyword: searchKeyword || undefined,
-        scope: 'personal',
-        folder_id: selectedScope.folderId ?? ROOT_FOLDER_SENTINEL,
-        page: currentPage,
-        page_size: LIST_PAGE_SIZE,
-      });
-      const items = result.items || [];
-      set({
-        resources: reset ? items : [...resources, ...items],
-        total: result.total,
-        page: currentPage,
-        hasMore: result.has_more,
-        loading: false,
-      });
-    } catch (error) {
-      console.error('Failed to fetch personal files:', error);
-      set({ loading: false });
-    }
-  },
-
-  loadPersonalFolderTree: async () => {
-    try {
-      const tree = await listPersonalFolderTree();
-      set({ personalFolderTree: tree });
-      set({ personalChildFolders: childrenOfFolder(tree, get().selectedScope.folderId) });
-    } catch (error) {
-      console.error('Failed to load personal folder tree:', error);
-    }
-  },
-
-  enterPersonalFolder: async (folderId) => {
-    if (get().selectedScope.folderId === folderId) return;
-    set({
-      selectedScope: { kind: 'personal', folderId },
-      personalChildFolders: childrenOfFolder(get().personalFolderTree, folderId),
-      resources: [],
-      page: 1,
-      hasMore: false,
-    });
-    await get().fetchResources(true);
-  },
-
-  createPersonalFolderAction: async (name, parentFolderId) => {
-    const result = await createPersonalFolder(name, parentFolderId);
-    await get().loadPersonalFolderTree();
-    return result.folder_id;
-  },
-  renamePersonalFolderAction: async (folderId, name) => {
-    await renamePersonalFolder(folderId, name);
-    await get().loadPersonalFolderTree();
-  },
-  deletePersonalFolderAction: async (folderId) => {
-    const result = await deletePersonalFolder(folderId);
-    const { selectedScope, personalFolderTree } = get();
-    let onDeletedPath = false;
-    let current = selectedScope.folderId;
-    while (current) {
-      if (current === folderId) {
-        onDeletedPath = true;
-        break;
-      }
-      current = findFolderById(personalFolderTree, current)?.parent_folder_id ?? null;
-    }
-    await get().loadPersonalFolderTree();
-    if (onDeletedPath) await get().enterPersonalFolder(null);
-    else await get().fetchResources(true);
-    return result.artifacts_affected;
-  },
-  moveArtifactsToPersonalFolderAction: async (artifactIds, folderId) => {
-    const results = await Promise.allSettled(
-      artifactIds.map((artifactId) => moveArtifactToPersonalFolder(artifactId, folderId)),
-    );
-    const moved = results.filter((result) => result.status === 'fulfilled').length;
-    if (moved > 0) await get().fetchResources(true);
-    return moved;
-  },
-  copyArtifactsToPersonalFolderAction: async (artifactIds, folderId) => {
-    const results = await Promise.allSettled(
-      artifactIds.map((artifactId) => copyArtifactToPersonalFolder(artifactId, folderId)),
-    );
-    const copied = results.filter((result) => result.status === 'fulfilled').length;
-    if (copied > 0) await get().fetchResources(true);
-    return copied;
-  },
-  uploadPersonalFile: async (file) => {
-    await uploadFile(file, undefined, get().selectedScope.folderId);
-    await get().fetchResources(true);
-  },
+  setAssetScope: (scope) => set({ assetScope: scope }),
 
   fetchFavorites: async (reset = false) => {
     const { searchKeyword, favPage, favorites } = get();
     const currentPage = reset ? 1 : favPage;
     set({ loading: true });
     try {
-      const [result, automationItems] = await Promise.all([
-        getFavoriteChats({ keyword: searchKeyword || undefined, page: currentPage, page_size: LIST_PAGE_SIZE }),
-        loadAutomationFavorites(searchKeyword || undefined),
+      const [res, automationItems] = await Promise.all([
+        getFavoriteChats({
+          keyword: searchKeyword || undefined,
+          page: currentPage,
+          page_size: LIST_PAGE_SIZE,
+        }),
+        loadAutomationFavoriteItems(searchKeyword || undefined),
       ]);
-      const existing = reset ? [] : favorites.filter((item) => !isAutomationFavoriteItem(item));
+      const items = res.items || [];
+      const existingBackendItems = reset
+        ? []
+        : favorites.filter((item) => !isAutomationFavoriteItem(item));
       set({
-        favorites: dedupeAndSort([...automationItems, ...existing, ...(result.items || [])]),
-        favTotal: result.total + automationItems.length,
+        favorites: dedupeAndSortFavorites([...automationItems, ...existingBackendItems, ...items]),
+        favTotal: res.total + automationItems.length,
         favPage: currentPage,
-        favHasMore: result.has_more,
+        favHasMore: res.has_more,
         loading: false,
       });
-    } catch (error) {
-      console.error('Failed to fetch favorites:', error);
+    } catch (e) {
+      console.error('Failed to fetch favorites:', e);
       set({ loading: false });
     }
   },
-  deleteResource: async (id) => {
-    try {
-      await deleteArtifact(id);
-      set((state) => ({
-        resources: state.resources.filter((resource) => resource.id !== id),
-        total: Math.max(0, state.total - 1),
-      }));
-    } catch (error) {
-      console.error('Failed to delete artifact:', error);
-    }
-  },
+
   unfavoriteChat: async (chatId) => {
-    if (isAutomationFavoriteChatId(chatId)) {
-      useAutomationChatStore.getState().setSidebarFavorite(
-        chatId.slice(AUTOMATION_FAVORITE_CHAT_PREFIX.length),
-        false,
-      );
-      return;
+    try {
+      if (isAutomationFavoriteChatId(chatId)) {
+        const taskId = chatId.slice(AUTOMATION_FAVORITE_CHAT_PREFIX.length);
+        useAutomationChatStore.getState().setSidebarFavorite(taskId, false);
+        return;
+      }
+      await updateSession(chatId, { favorite: false });
+    } catch (e) {
+      console.error('Failed to unfavorite chat:', e);
+      throw e;
     }
-    await updateSession(chatId, { favorite: false });
   },
-  removeFavorite: (chatId) => set((state) => {
-    const exists = state.favorites.some((item) => item.source_chat_id === chatId);
-    return {
-      favorites: state.favorites.filter((item) => item.source_chat_id !== chatId),
-      favTotal: exists ? Math.max(0, state.favTotal - 1) : state.favTotal,
-    };
-  }),
+
+  removeFavorite: (chatId) => {
+    set((state) => {
+      const exists = state.favorites.some((item) => item.source_chat_id === chatId);
+      return {
+        favorites: state.favorites.filter((item) => item.source_chat_id !== chatId),
+        favTotal: exists ? Math.max(0, state.favTotal - 1) : state.favTotal,
+      };
+    });
+  },
+
   loadMore: async () => {
-    const state = get();
-    if (state.loading) return;
-    if (state.tab === 'favorites' && state.favHasMore) {
-      set({ favPage: state.favPage + 1 });
-      await state.fetchFavorites();
-    } else if (state.tab === 'assets' && state.hasMore) {
-      set({ page: state.page + 1 });
-      await state.fetchResources();
-    }
+    const { tab, favPage, favHasMore, loading, fetchFavorites } = get();
+    if (loading || tab !== 'favorites' || !favHasMore) return; // prevent concurrent fetches from rapid scroll
+    set({ favPage: favPage + 1 });
+    await fetchFavorites();
   },
 }));

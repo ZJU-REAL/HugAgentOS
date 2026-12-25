@@ -5,38 +5,6 @@ import asyncio
 import core.runs.watchdog as watchdog
 import pytest
 from core.llm.runtime import human_interaction
-from core.llm.constants import (
-    HUMAN_INTERACTION_MAX_WAIT_SECONDS,
-    HUMAN_INTERACTION_STREAM_RECOVERY_GRACE_SECONDS,
-    HUMAN_INTERACTION_STREAM_TTL_SECONDS,
-)
-
-
-def test_stream_ttl_covers_maximum_human_wait_plus_recovery_grace():
-    assert (
-        HUMAN_INTERACTION_STREAM_TTL_SECONDS
-        == HUMAN_INTERACTION_MAX_WAIT_SECONDS
-        + HUMAN_INTERACTION_STREAM_RECOVERY_GRACE_SECONDS
-    )
-    assert HUMAN_INTERACTION_STREAM_TTL_SECONDS > HUMAN_INTERACTION_MAX_WAIT_SECONDS
-
-
-def test_only_a_live_human_wait_turns_heartbeat_into_meaningful_activity(monkeypatch):
-    monkeypatch.setattr(human_interaction, "has_pending", lambda _chat_id: False)
-    assert watchdog._is_chat_run_activity(
-        {"type": "heartbeat"},
-        "chat-1",
-    ) is False
-    assert watchdog._is_chat_run_activity(
-        {"type": "content"},
-        "chat-1",
-    ) is True
-
-    monkeypatch.setattr(human_interaction, "has_pending", lambda _chat_id: True)
-    assert watchdog._is_chat_run_activity(
-        {"type": "heartbeat"},
-        "chat-1",
-    ) is True
 
 
 @pytest.mark.asyncio

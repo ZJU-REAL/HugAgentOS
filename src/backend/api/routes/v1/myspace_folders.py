@@ -1,17 +1,7 @@
 """My Space · personal folders API.
 
-All routes operate on the current logged-in user's personal space and take the user via
-Depends(get_current_user); accepting user_id from path/body is forbidden.
-
-Endpoints:
-  GET    /v1/myspace/folders                  → tree or flat
-  GET    /v1/myspace/folders/breadcrumb       → breadcrumb
-  POST   /v1/myspace/folders                  → create
-  PATCH  /v1/myspace/folders/{folder_id}      → rename / move
-  DELETE /v1/myspace/folders/{folder_id}      → cascade soft-delete
-  GET    /v1/myspace/folders/{folder_id}/affected-count
-  POST   /v1/myspace/folders/move-artifact    → move a personal file into a folder (folder_id=None means root)
-  POST   /v1/myspace/folders/copy-artifact    → copy a personal file into a folder (keep original, create a copy)
+Every route acts on the logged-in user's own space, taken from Depends(get_current_user);
+accepting user_id from path/body is forbidden.
 """
 
 from __future__ import annotations
@@ -48,6 +38,20 @@ class MoveArtifactBody(BaseModel):
     folder_id: Optional[str] = None  # null = root directory
 
 
+def _service_owning(db: Session, folder_id: str, user_id: str) -> UserFolderService:
+    """The folder service, once ``folder_id`` is known to belong to the user (404 otherwise)."""
+    service = UserFolderService(db)
+    if service.get_owned(folder_id, user_id) is None:
+        raise AppException(code=40001, message="文件夹不存在", status_code=404)
+    return service
+
+
+def _ensure_ok(result) -> None:
+    """Every failure is a 400, so the frontend toast can show the service message as is."""
+    if not result.ok:
+        raise BadRequestError(result.message)
+
+
 @router.get("", summary="我的文件夹列表")
 def list_folders(
     as_: Optional[str] = Query("tree", alias="as", description="tree | flat"),
@@ -58,7 +62,6 @@ def list_folders(
     service = UserFolderService(db)
     user_id = str(user.user_id)
     if as_ == "flat":
-        folders = service.list_by_user(user_id)
         return success_response(
             data={
                 "items": [
@@ -69,7 +72,7 @@ def list_folders(
                         "name": f.name,
                         "created_at": f.created_at.isoformat() if f.created_at else None,
                     }
-                    for f in folders
+                    for f in service.list_by_user(user_id)
                 ]
             }
         )
@@ -83,11 +86,8 @@ def get_breadcrumb(
     db: Session = Depends(get_db),
 ):
     """返回指定个人文件夹从根到该节点的面包屑路径。仅限本人文件夹。"""
-    service = UserFolderService(db)
     user_id = str(user.user_id)
-    folder = service.get_owned(folder_id, user_id)
-    if folder is None:
-        raise AppException(code=40001, message="文件夹不存在", status_code=404)
+    service = _service_owning(db, folder_id, user_id)
     return success_response(data={"breadcrumb": service.get_breadcrumb(folder_id, user_id)})
 
 
@@ -127,8 +127,7 @@ def create_folder(
         name=body.name,
         actor=user_id,
     )
-    if not result.ok:
-        raise BadRequestError(result.message)
+    _ensure_ok(result)
     return success_response(data={"folder_id": result.folder_id}, message=result.message)
 
 
@@ -141,20 +140,13 @@ def update_folder(
 ):
     """重命名个人文件夹或移动到新父文件夹（parent_folder_id=null 表示移到根）。仅限本人文件夹。"""
     user_id = str(user.user_id)
-    service = UserFolderService(db)
-    folder = service.get_owned(folder_id, user_id)
-    if folder is None:
-        raise AppException(code=40001, message="文件夹不存在", status_code=404)
+    service = _service_owning(db, folder_id, user_id)
 
     if body.name is not None:
-        res = service.rename_folder(folder_id, body.name, actor=user_id)
-        if not res.ok:
-            raise BadRequestError(res.message)
+        _ensure_ok(service.rename_folder(folder_id, body.name, actor=user_id))
 
     if "parent_folder_id" in body.model_fields_set:
-        res = service.move_folder(folder_id, body.parent_folder_id, actor=user_id)
-        if not res.ok:
-            raise BadRequestError(res.message)
+        _ensure_ok(service.move_folder(folder_id, body.parent_folder_id, actor=user_id))
 
     return success_response(data={"folder_id": folder_id}, message="已更新")
 
@@ -167,13 +159,9 @@ def delete_folder(
 ):
     """级联软删除个人文件夹及其内含文件，返回受影响文件数。仅限本人文件夹。"""
     user_id = str(user.user_id)
-    service = UserFolderService(db)
-    folder = service.get_owned(folder_id, user_id)
-    if folder is None:
-        raise AppException(code=40001, message="文件夹不存在", status_code=404)
+    service = _service_owning(db, folder_id, user_id)
     result, affected = service.delete_folder(folder_id, actor=user_id)
-    if not result.ok:
-        raise BadRequestError(result.message)
+    _ensure_ok(result)
     return success_response(
         data={"folder_id": folder_id, "artifacts_affected": affected},
         message="文件夹及其内容已删除",
@@ -188,10 +176,7 @@ def affected_count(
 ):
     """预检文件夹级联删除会影响多少文件（给前端 Modal 提示用）。"""
     user_id = str(user.user_id)
-    service = UserFolderService(db)
-    folder = service.get_owned(folder_id, user_id)
-    if folder is None:
-        raise AppException(code=40001, message="文件夹不存在", status_code=404)
+    service = _service_owning(db, folder_id, user_id)
     return success_response(data={"count": service.count_affected_artifacts(folder_id, user_id)})
 
 
@@ -202,12 +187,10 @@ def move_artifact_to_folder(
     db: Session = Depends(get_db),
 ):
     """把个人 artifact 移动到指定个人文件夹（folder_id=null → 根目录）。"""
-    user_id = str(user.user_id)
-    service = UserFolderService(db)
-    result = service.move_artifact(body.artifact_id, body.folder_id, actor=user_id)
-    if not result.ok:
-        # Distinguishing 401/404/400 adds little value; use a uniform 400 so the frontend toast passes through message
-        raise BadRequestError(result.message)
+    result = UserFolderService(db).move_artifact(
+        body.artifact_id, body.folder_id, actor=str(user.user_id)
+    )
+    _ensure_ok(result)
     return success_response(
         data={"artifact_id": body.artifact_id, "folder_id": body.folder_id}, message=result.message
     )
@@ -220,11 +203,10 @@ def copy_artifact_to_folder(
     db: Session = Depends(get_db),
 ):
     """把个人 artifact **复制**到指定个人文件夹（folder_id=null → 根目录），保留原件。"""
-    user_id = str(user.user_id)
-    service = UserFolderService(db)
-    result = service.copy_artifact(body.artifact_id, body.folder_id, actor=user_id)
-    if not result.ok:
-        raise BadRequestError(result.message)
+    result = UserFolderService(db).copy_artifact(
+        body.artifact_id, body.folder_id, actor=str(user.user_id)
+    )
+    _ensure_ok(result)
     return success_response(
         data={"artifact_id": result.artifact_id, "folder_id": body.folder_id},
         message=result.message,

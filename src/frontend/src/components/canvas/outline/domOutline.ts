@@ -1,3 +1,4 @@
+import { flashElement } from '../../../utils/scroll';
 import { scrollIntoPane, type OutlineNode } from '../canvasDocument';
 import { HEADING_CANDIDATES } from '../../../constants/chat';
 
@@ -19,9 +20,7 @@ export function headingLevel(el: Element): number | null {
 
 /** One-shot tint on the heading a jump landed on, so the jump reads even when nothing had to scroll. */
 function flash(el: Element) {
-  el.classList.remove('jx-anim-flash');
-  void (el as HTMLElement).offsetWidth; // restart the animation on repeated clicks
-  el.classList.add('jx-anim-flash');
+  flashElement(el as HTMLElement);
   el.addEventListener('animationend', () => el.classList.remove('jx-anim-flash'), { once: true });
 }
 

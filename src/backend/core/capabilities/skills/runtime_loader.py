@@ -41,8 +41,6 @@ class RuntimeNamedSkillLoader(SkillLoaderBase):
         from core.harness.registry.capability_runtime import validate
         from core.harness.capability_errors import CapabilityError
 
-        # Keep authorization outside the parse-error handling: it must fail the
-        # whole enumeration, never quietly omit a revoked or modified skill.
         try:
             validate(self.capability_run, only_skill=self.runtime_name)
         except (OSError, CapabilityError):
@@ -51,10 +49,7 @@ class RuntimeNamedSkillLoader(SkillLoaderBase):
         try:
             entry = Path(self.directory) / SKILL_MD_NAME
             updated_at = entry.stat().st_mtime
-            text = entry.read_text(encoding="utf-8")
-            parsed = (
-                _cached_runtime_skill(text) if len(text) <= 262144 else _parse_runtime_skill(text)
-            )
+            parsed = parse_runtime_skill(entry.read_text(encoding="utf-8"))
             if parsed is None:
                 return []
             _, description, markdown = parsed
@@ -80,10 +75,8 @@ class RuntimeNamedSkillLoader(SkillLoaderBase):
         from core.harness.registry.capability_runtime import validate
 
         if self.capability_run is not None:
-            # Re-check only this loader's own skill (authorization + fresh hash),
-            # not the whole run. N loaders each re-hashing all N skills — twice
-            # per assembly — was O(N²) filesystem work and the dominant cost of
-            # desktop agent setup; scoping to one skill makes it O(N).
+            # Re-check only this loader's own skill (authorization + fresh hash): N loaders
+            # each re-hashing all N skills would dominate desktop agent setup.
             from core.harness.capability_errors import CapabilityError
 
             try:

@@ -1,26 +1,13 @@
 """The device link's session operations, end to end over a real loopback socket.
 
-The cloud Personal Agent runs session operations on a desktop through
-``personal_agent.device_link``: the desktop's own backend calls its loopback HTTP
-API as the signed-in cloud account, with the desktop bridge headers. Every other
-test of that chain replaces ``local_api.execute``, ``_bridge_headers`` and
-``current_account``, so a wrong port, a renamed route or a broken auth header
-shipped unnoticed. This test replaces none of them.
+Every other test of that chain replaces ``local_api.execute``, ``_bridge_headers`` and
+``current_account``, so a wrong port, a renamed route or a broken auth header shipped
+unnoticed. This test replaces none of them: it starts the real backend in the desktop local
+profile on an ephemeral port and runs each operation through it.
 
-It starts the real backend in the desktop local profile (SQLite under a tmp
-``HUGAGENT_HOME``, ``HUGAGENT_DESKTOP_BRIDGE_SECRET`` set) on an ephemeral port,
-pushes a shell identity the way the desktop shell does, and runs each operation
-through the real ``local_api.execute`` with headers from the real
-``runner.current_account`` + ``runner._bridge_headers``, in the server's own event
-loop, as the device link does in production.
-
-The scenario runs in a child process: ``core.config.settings`` snapshots the
-environment on first import, and the pytest process has already imported it with
-the test profile. Running this file as a script is that child.
-
-Hermetic: no network (the cloud base is ``*.invalid``), no MCP or script_runner
-sidecars (``start_local_sidecars`` is the one thing replaced), ports chosen by the
-OS, everything under a tmp dir. ``chat.send`` is not covered: it needs a model.
+The scenario runs in a child process (this file as a script): ``core.config.settings``
+snapshots the environment on first import. No network, no sidecars, everything under a tmp
+dir. ``chat.send`` is not covered: it needs a model.
 """
 
 import json
@@ -29,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -39,9 +27,6 @@ CLOUD = "https://cloud.test.invalid"
 CLOUD_USER = "dl_loopback"
 # What the shared receipt protocol (hugagent_cli.contract) guarantees for a failure.
 FAILURE_FLAGS = ("not_executed", "outcome_unknown")
-
-
-# ── child process ────────────────────────────────────────────────────────────────────────
 
 
 def _free_port() -> int:
@@ -137,7 +122,7 @@ def _child() -> None:
                 out["expected_account"] = expected
                 out["current_account"] = list(runner.current_account() or [])
                 # The shell's own first request creates the account's shadow user on this computer.
-                shell = types_ns(user_center_id=expected, username=CLOUD_USER, email=None, avatar_url=None)
+                shell = SimpleNamespace(user_center_id=expected, username=CLOUD_USER, email=None, avatar_url=None)
                 first = await client.get("/v1/chats", headers=bridge_headers(shell))
                 out["shell_first_request"] = first.status_code
                 headers = await asyncio.to_thread(runner._bridge_headers, expected)
@@ -205,16 +190,8 @@ def _child() -> None:
             mailbox.journal.close()
         return result
 
-    def types_ns(**kwargs):
-        import types
-
-        return types.SimpleNamespace(**kwargs)
-
     asyncio.run(scenario())
     print(RESULT_MARKER + json.dumps(out, default=str), flush=True)
-
-
-# ── tests ────────────────────────────────────────────────────────────────────────────────
 
 
 @pytest.fixture(scope="module")
@@ -245,15 +222,11 @@ def loopback():
         yield json.loads(lines[-1][len(RESULT_MARKER):])
 
 
-def test_local_api_targets_the_port_the_server_listens_on(loopback):
+def test_shell_identity_resolves_on_the_port_the_server_listens_on(loopback):
     assert loopback["settings_port"] == loopback["port"]
-
-
-def test_shell_identity_resolves_to_the_linked_account(loopback):
-    assert 200 <= loopback["identity_push"] < 300
     assert loopback["current_account"] == [loopback["expected_account"], CLOUD]
-    assert 200 <= loopback["shell_first_request"] < 300
-    assert 200 <= loopback["project_create"] < 300
+    for step in ("identity_push", "shell_first_request", "project_create"):
+        assert 200 <= loopback[step] < 300, step
 
 
 @pytest.mark.parametrize(
@@ -282,24 +255,15 @@ def test_operation_succeeds_over_loopback(loopback, operation, keys):
 
 
 def test_writes_took_effect(loopback):
-    assert loopback["chat_id"]
     created = loopback["ops"]["chat.create"]["value"]
     assert created["project_id"] == loopback["ops"]["project.get"]["value"]["project_id"]
     updated = loopback["ops"]["chat.update"]["value"]
     assert updated["title"] == "Loopback renamed" and updated["pinned"] is True
 
 
-def _assert_receipt_shape(receipt):
-    assert receipt["ok"], f"perform raised instead of returning a receipt: {receipt}"
-    assert receipt["type"] == "dict" and "error" in receipt["keys"], receipt
-    flags = [flag for flag in FAILURE_FLAGS if receipt["value"].get(flag)]
-    assert len(flags) == 1, f"a failure receipt carries exactly one of {FAILURE_FLAGS}: {receipt}"
-
-
 def test_mailbox_perform_succeeds_through_real_auth(loopback):
     receipt = loopback["receipts"]["ok_read"]
-    assert receipt["ok"] and receipt["type"] == "dict", receipt
-    assert "error" not in receipt["keys"] and "items" in receipt["keys"], receipt
+    assert receipt["ok"] and "error" not in receipt["keys"] and "items" in receipt["keys"], receipt
 
 
 # Refusals that happen before the request reaches the loopback route. A "missing" case that
@@ -310,7 +274,8 @@ REFUSED_BEFORE_ROUTE = {"permission_revoked", "account_changed", "operation_revo
 @pytest.mark.parametrize("case", ["missing_read", "missing_write", "unsupported"])
 def test_mailbox_failure_receipts_follow_the_protocol(loopback, case):
     receipt = loopback["receipts"][case]
-    _assert_receipt_shape(receipt)
+    assert receipt["ok"] and "error" in receipt["keys"], receipt
+    assert sum(bool(receipt["value"].get(flag)) for flag in FAILURE_FLAGS) == 1, receipt
     if case.startswith("missing"):
         assert not any(refusal in receipt["value"]["error"] for refusal in REFUSED_BEFORE_ROUTE), receipt
 

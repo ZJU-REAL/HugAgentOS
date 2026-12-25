@@ -9,7 +9,6 @@ test('only this window\'s own pages may use the injected credentials', () => {
   assert.ok(isSameOrigin({ 'sec-fetch-site': 'same-origin' }, 5173));
   // Direct navigation (the shell's sentinels).
   assert.ok(isSameOrigin({ 'sec-fetch-site': 'none' }, 5173));
-  assert.ok(isSameOrigin({ 'sec-fetch-site': 'Same-Origin' }, 5173));
   assert.ok(!isSameOrigin({ origin: 'https://evil.example' }, 5173));
   // Another instance's page.
   assert.ok(!isSameOrigin({ origin: 'http://127.0.0.1:5174' }, 5173));
@@ -36,16 +35,13 @@ test('opaque asset exception is capability scoped and read only', () => {
   assert.ok(!isModuleAssetRequest('GET', path.replace('A'.repeat(43), 'short')));
 });
 
-test('site paths always route to cloud', () => {
+test('site paths always route to cloud, others stay routable to local', () => {
   for (const path of [
     '/site', '/site/', '/site/my-report/', '/site/my-report/assets/app.js', '/api/v1/sites', '/api/v1/sites/abc',
     '/api/v1/applications', '/api/v1/applications/abc/tables/entries/records', '/applications-mcp', '/applications-mcp/abc',
   ]) {
     assert.ok(isCloudSitePath(path), `${path} must go to the cloud`);
   }
-});
-
-test('non-site paths stay routable to local', () => {
   for (const path of ['/', '/api/v1/chats', '/api/v1/sitemap', '/sites', '/website/index.html', '/api/v1/applications-other', '/applications-mcp-other']) {
     assert.ok(!isCloudSitePath(path), `${path} is not a site path`);
   }

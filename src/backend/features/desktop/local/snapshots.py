@@ -1,4 +1,4 @@
-"""Write-back snapshots + rollback for desktop local files (ticket #08)."""
+"""Write-back snapshots + rollback for desktop local files."""
 
 from __future__ import annotations
 from core.infra.time import utc_now
@@ -27,7 +27,6 @@ def _dir_for(real_path: str) -> Path:
     return _snap_root() / _key(real_path)
 
 def snapshot(real_path: str) -> Optional[str]:
-    """Copy the current content of ``real_path`` into the snapshot store."""
     try:
         real = os.path.realpath(os.path.expanduser(real_path))
         if not os.path.isfile(real):
@@ -54,10 +53,7 @@ def _prune(d: Path) -> None:
 
 def list_snapshots(real_path: str) -> List[str]:
     real = os.path.realpath(os.path.expanduser(real_path))
-    d = _dir_for(real)
-    if not d.is_dir():
-        return []
-    return [p.stem for p in sorted(d.glob("*.bak"))]
+    return [p.stem for p in sorted(_dir_for(real).glob("*.bak"))]
 
 def rollback(real_path: str) -> bool:
     """Restore ``real_path`` to its most recent snapshot. Returns True on success."""
@@ -102,8 +98,7 @@ def maybe_snapshot_local(physical_path: str) -> None:
         from core.config.local_mode import local_mode_enabled
         if not local_mode_enabled():
             return
-        real = os.path.realpath(physical_path)
-        snapshot(real)
+        snapshot(os.path.realpath(physical_path))
     except Exception:
         pass
 

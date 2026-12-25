@@ -6,6 +6,7 @@ import asyncio
 import logging
 
 from core.config.settings import settings
+from core.db.threads import run_db
 from orchestration.workers._worker_base import DailyCronScheduler, acquire_day_lock
 
 logger = logging.getLogger(__name__)
@@ -26,6 +27,11 @@ class EvolutionCronScheduler(DailyCronScheduler):
         return ENABLED, CRON_EXPRESSION, CRON_TIMEZONE
 
     async def _fire_once(self) -> None:
+        from core.evolution.cycle.trigger import loop_enabled
+
+        if not await run_db(loop_enabled):
+            logger.info("[evolution-cron] the learning loop is switched off, skipping tonight")
+            return
         if not await acquire_day_lock(_REDIS_LOCK_PREFIX, timezone=CRON_TIMEZONE, log_tag=self.log_tag):
             return
         from core.evolution.backfill import backfill_episodes

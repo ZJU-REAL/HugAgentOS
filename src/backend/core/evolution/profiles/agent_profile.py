@@ -120,14 +120,6 @@ class AgentProfile:
 def builtin_profile() -> AgentProfile:
     """Return the deployment default profile."""
     return AgentProfile(
-        profile_id="builtin",
-        version="v0",
-        tool_allowlist=None,
-        memory_budget_ms=600,
-        max_react_turns=UNBOUNDED_REACT_TURNS,
-        budget_multiplier=1.0,
-        loop_max_attempts_per_requirement=6,
-        loop_strategy_change_after=2,
         intervention_rules=[
             InterventionRule(SIGNAL_NO_PROGRESS, 2, ACTION_CHANGE_STRATEGY),
             InterventionRule(SIGNAL_REPEATED_ACTIONS, 3, ACTION_NARROW_SCOPE),
@@ -141,8 +133,6 @@ def validate_profile(
     profile: AgentProfile,
     *,
     base_tools: Optional[Sequence[str]] = None,
-    known_skill_ids: Optional[Sequence[str]] = None,
-    known_agent_ids: Optional[Sequence[str]] = None,
 ) -> Tuple[bool, List[str]]:
     """Validate structure, bounds, and narrow-only tool authority."""
     problems: List[str] = []
@@ -153,13 +143,8 @@ def validate_profile(
         widened = sorted(set(profile.tool_allowlist) - set(base_tools))
         if widened:
             problems.append(f"工具授权越界（只允许收敛，不允许扩权）: {widened}")
-    if known_skill_ids is not None:
-        unknown = sorted(set(profile.skill_ids) - set(known_skill_ids))
-        if unknown:
-            problems.append(f"引用了不存在的技能: {unknown}")
 
     seen_agents = set()
-    known_agents = set(known_agent_ids) if known_agent_ids is not None else None
     for route in profile.subagent_routes:
         if not route.agent_id:
             problems.append("子智能体路由缺少 agent_id")
@@ -167,8 +152,6 @@ def validate_profile(
         if route.agent_id in seen_agents:
             problems.append(f"重复的子智能体路由: {route.agent_id}")
         seen_agents.add(route.agent_id)
-        if known_agents is not None and route.agent_id not in known_agents:
-            problems.append(f"路由指向不存在的子智能体: {route.agent_id}")
 
     for rule in profile.intervention_rules:
         if rule.signal not in ALLOWED_SIGNALS:

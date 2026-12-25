@@ -13,7 +13,7 @@ def _render_turn_budget_hint(max_iters: int) -> str:
     """Tell an agent that *does* have a turn budget how to spend it.
 
     Stating the budget up front is cheaper than shouting about it at the end:
-    the wrap-up reminder (:class:`IterBudgetReminderMiddleware`) can only ask a
+    the wrap-up reminder (``iteration_budget_hook``) can only ask a
     loop that already burned its rounds one tool at a time to salvage
     something, while this changes how the rounds get spent in the first place.
     Parallel fan-out within one round is the lever — a round is one reasoning

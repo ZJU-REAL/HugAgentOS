@@ -19,6 +19,7 @@ from tests.orchestration.recovery_test_support import recovery_env
 async def test_resume_restores_message_and_child_steps_after_prefix_is_trimmed(recovery_env, monkeypatch, mode):
     redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
     monkeypatch.setattr(store, "get_redis", lambda **_: redis)
+    monkeypatch.setattr(store, "redis_configured", lambda: True)
     monkeypatch.setattr(store, "MAXLEN", 8 if mode == "checkpoint_tail" else 2)
     await run_event_stream.get_run_event_stream().clear("run-trimmed")
     journal = RunJournal(recovery_env)

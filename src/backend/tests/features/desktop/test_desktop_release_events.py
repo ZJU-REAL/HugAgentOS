@@ -14,7 +14,9 @@ async def test_subscribers_get_initial_and_changed_revision_without_duplicate_ev
         assert await asyncio.wait_for(second.get(), 1) == initial
         with pytest.raises(asyncio.TimeoutError):
             await asyncio.wait_for(first.get(), 0.04)
-        (tmp_path / "release-index.json").write_text(json.dumps({"latest": {}}))
+        # Published by rename, as releases are: a watcher must not see a half-written index.
+        (tmp_path / "release-index.pending").write_text(json.dumps({"latest": {}}))
+        (tmp_path / "release-index.pending").replace(tmp_path / "release-index.json")
         changed = await asyncio.wait_for(first.get(), 1)
         assert changed != initial
         assert await asyncio.wait_for(second.get(), 1) == changed

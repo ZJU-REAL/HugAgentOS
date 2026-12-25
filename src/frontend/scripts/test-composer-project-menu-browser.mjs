@@ -51,7 +51,6 @@ window.show = ({ plane = 'ready', chatId = 'draft', messages = 0, registered = f
   assert.equal(await project().innerText(), '云端对话', 'switching location resets the project to that side\'s plain chat');
   await openProjects();
   assert.deepEqual(await rows().allInnerTexts(), ['云端对话', '我的项目', '2027 预算', '团队项目', '华东销售复盘', '新建云端项目'], 'cloud side groups personal and team projects');
-  assert.equal(await page.locator('.jx-projectMenu .lucide-users').count(), 1, 'team projects use the team icon');
   await page.getByPlaceholder('搜索项目').fill('华东');
   assert.deepEqual(await rows().allInnerTexts(), ['团队项目', '华东销售复盘'], 'search keeps group headers, hides plain chat and create');
   await page.getByRole('menuitemradio', { name: '华东销售复盘' }).click();

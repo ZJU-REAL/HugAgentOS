@@ -11,7 +11,7 @@ import uuid
 from PIL import Image
 from sqlalchemy import select
 
-from personal_agent.delivery.delivery import active_task
+from personal_agent.delivery import delivery
 from personal_agent.constants import FILE_MAX_BYTES
 
 TTL = 600
@@ -30,19 +30,16 @@ def device_scope(db, uid, target, epoch=None):
     return device.epoch
 
 def prepare(ident, uid, target):
-    from personal_agent.tools import tools
-    from personal_agent.delivery import delivery
     state = _pa_guards.owned_task(ident, uid)
     with delivery.SessionLocal() as db:
-        active_task(db, ident, uid, state)
+        delivery.active_task(db, ident, uid, state)
         state["resource_target"] = target
         state["resource_epoch"] = device_scope(db, uid, target)
     return state
 
 def validate_scope(ident, uid, state):
-    from personal_agent.delivery import delivery
     with delivery.SessionLocal() as db:
-        active_task(db, ident, uid, state)
+        delivery.active_task(db, ident, uid, state)
         device_scope(db, uid, state["resource_target"], state.get("resource_epoch"))
 
 MEDIA_TYPES = {"PNG": "image/png", "JPEG": "image/jpeg"}

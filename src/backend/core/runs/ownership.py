@@ -106,6 +106,29 @@ def _claim_run_execution(run_id: str) -> Optional[datetime]:
     return started_at if affected else None
 
 
+def _update_live_run(run_id: str, fields: Dict[str, Any], *, require_expired_lease: bool) -> bool:
+    """CAS on a live run (optionally one whose lease has lapsed); False when it lost."""
+    with engine.SessionLocal() as db:
+        query = db.query(models.ChatRun).filter(
+            models.ChatRun.run_id == run_id,
+            models.ChatRun.status.in_(run_constants.LIVE_STATUSES),
+        )
+        if require_expired_lease:
+            from sqlalchemy import or_
+
+            now = clock._utcnow()
+            query = query.filter(
+                or_(
+                    models.ChatRun.lease_owner.is_(None),
+                    models.ChatRun.lease_expires_at.is_(None),
+                    models.ChatRun.lease_expires_at <= now,
+                )
+            )
+        affected = query.update(fields, synchronize_session=False)
+        db.commit()
+    return bool(affected)
+
+
 def _finalize_run(
     run_id: str,
     *,
@@ -124,27 +147,10 @@ def _finalize_run(
         fields["failure_reason"] = fields["error_message"]
     if fields.get("status") in run_constants.TERMINAL_STATUSES:
         fields.setdefault("writer_slot", None)
-    with engine.SessionLocal() as db:
-        query = db.query(models.ChatRun).filter(
-            models.ChatRun.run_id == run_id,
-            models.ChatRun.status.in_(run_constants.LIVE_STATUSES),
-        )
-        if require_expired_lease:
-            from sqlalchemy import or_
-
-            now = clock._utcnow()
-            query = query.filter(
-                or_(
-                    models.ChatRun.lease_owner.is_(None),
-                    models.ChatRun.lease_expires_at.is_(None),
-                    models.ChatRun.lease_expires_at <= now,
-                )
-            )
-        affected = query.update(fields, synchronize_session=False)
-        db.commit()
+    affected = _update_live_run(run_id, fields, require_expired_lease=require_expired_lease)
     if not affected:
         logger.info("chat_run_finalize_skipped", run_id=run_id, fields=list(fields.keys()))
-    return bool(affected)
+    return affected
 
 
 def _request_run_stop(
@@ -162,34 +168,14 @@ def _request_run_stop(
     if error_message:
         fields["error_message"] = error_message[:1000]
         fields["failure_reason"] = error_message[:1000]
-    with engine.SessionLocal() as db:
-        query = db.query(models.ChatRun).filter(
-            models.ChatRun.run_id == run_id,
-            models.ChatRun.status.in_(run_constants.LIVE_STATUSES),
-        )
-        if require_expired_lease:
-            from sqlalchemy import or_
-
-            now = clock._utcnow()
-            query = query.filter(
-                or_(
-                    models.ChatRun.lease_owner.is_(None),
-                    models.ChatRun.lease_expires_at.is_(None),
-                    models.ChatRun.lease_expires_at <= now,
-                )
-            )
-        affected = query.update(fields, synchronize_session=False)
-        db.commit()
-    return bool(affected)
+    return _update_live_run(run_id, fields, require_expired_lease=require_expired_lease)
 
 
 def _request_run_cancel(run_id: str) -> bool:
     return _request_run_stop(run_id, status="cancelled")
 
 
-def _acknowledge_terminal_writer(run_id: str) -> bool:
-    """Release the writer fence only after the owning worker has stopped writing."""
-
+def _release_terminal_writer(run_id: str, *conditions: Any) -> bool:
     with engine.SessionLocal() as db:
         affected = (
             db.query(models.ChatRun)
@@ -197,11 +183,17 @@ def _acknowledge_terminal_writer(run_id: str) -> bool:
                 models.ChatRun.run_id == run_id,
                 models.ChatRun.status.in_(run_constants.TERMINAL_STATUSES),
                 models.ChatRun.writer_slot.isnot(None),
+                *conditions,
             )
             .update({"writer_slot": None}, synchronize_session=False)
         )
         db.commit()
     return bool(affected)
+
+
+def _acknowledge_terminal_writer(run_id: str) -> bool:
+    """Release the writer fence only after the owning worker has stopped writing."""
+    return _release_terminal_writer(run_id)
 
 
 def _acknowledge_never_started_terminal_writer(run_id: str) -> bool:
@@ -212,20 +204,7 @@ def _acknowledge_never_started_terminal_writer(run_id: str) -> bool:
     release the real worker's fence in that case.  ``started_at IS NULL`` is
     the durable proof that there is no owning worker to wait for.
     """
-
-    with engine.SessionLocal() as db:
-        affected = (
-            db.query(models.ChatRun)
-            .filter(
-                models.ChatRun.run_id == run_id,
-                models.ChatRun.status.in_(run_constants.TERMINAL_STATUSES),
-                models.ChatRun.writer_slot.isnot(None),
-                models.ChatRun.started_at.is_(None),
-            )
-            .update({"writer_slot": None}, synchronize_session=False)
-        )
-        db.commit()
-    return bool(affected)
+    return _release_terminal_writer(run_id, models.ChatRun.started_at.is_(None))
 
 
 def create_run_record(

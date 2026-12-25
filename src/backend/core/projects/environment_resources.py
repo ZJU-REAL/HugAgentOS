@@ -179,6 +179,6 @@ def environment_resources(db, user_id):
     allowed_skills, allowed_mcps, _, _ = resolve_explicit_runtime_capabilities(
         db, user_id, skill_ids=list(graph["skill_ids"]), mcp_ids=list(graph["mcp_ids"])
     )
-    graph["skill_ids"] = {k: v for k, v in graph["skill_ids"].items() if k in set(allowed_skills)}
-    graph["mcp_ids"] = {k: v for k, v in graph["mcp_ids"].items() if k in set(allowed_mcps)}
+    for field, allowed in (("skill_ids", set(allowed_skills)), ("mcp_ids", set(allowed_mcps))):
+        graph[field] = {k: v for k, v in graph[field].items() if k in allowed}
     return graph

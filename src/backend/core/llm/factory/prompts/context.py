@@ -60,21 +60,16 @@ async def prompt_context(
                 sensitive=True,
             )
 
-    # Prompt fragments this task type carries, per the active profile.
-    #
-    # This is the structural answer to a measured failure: giving a rule a scope
-    # *in prose* does not work — the model either ignores the exception or
-    # over-applies it, and both were observed against a real model. A fragment
-    # attached to a profile reaches only the task types that profile governs, so
-    # the scope is enforced by what is assembled rather than by what the text
-    # asks the model to infer.
+    # Prompt fragments of the active profile. Scoping a rule in prose was measured
+    # not to work (the model ignores the exception or over-applies it), so a
+    # fragment reaches only the task types its profile governs.
     if profile.prompt_fragments:
         fragments = await asyncio.to_thread(
             factory_prompt_policy._resolve_prompt_fragments, profile.prompt_fragments
         )
         if fragments:
             _dynamic_block = factory_prompt_policy._render_dynamic_block(fragments)
-            system_prompt = system_prompt + "\n\n" + _dynamic_block
+            system_prompt += "\n\n" + _dynamic_block
             _manifest_builder.add_prompt_section(
                 "runtime/evolved_fragments",
                 _dynamic_block,
@@ -129,4 +124,4 @@ async def prompt_context(
             version="1",
         )
 
-    return (system_prompt,)
+    return system_prompt

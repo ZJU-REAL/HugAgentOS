@@ -1,12 +1,12 @@
 """Native snapshot + tail subscription. Transport EOF carries no task verdict."""
 
 import asyncio
-import contextlib
 import json
 import time
 
 import core.runs.clock as clock
 import core.runs.runtime as runtime
+from core.infra.background import stop_task
 from core.runs import constants as run_constants
 from core.llm.runtime import interaction_store
 from core.runs.events.store import sort_key, get_run_event_stream
@@ -108,8 +108,6 @@ async def subscribe_run(run_id):
         try:
             async for event in frames():
                 await queue.put(event)
-        except asyncio.CancelledError:
-            raise
         except Exception as exc:
             await queue.put(exc)
         else:
@@ -130,6 +128,4 @@ async def subscribe_run(run_id):
                 return
             yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
     finally:
-        task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
+        await stop_task(task)

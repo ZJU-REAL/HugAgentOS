@@ -1,25 +1,34 @@
 """Declarative tool-permission registry and pre-dispatch enforcement."""
-from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 from agentscope.message import ToolResultState
 from agentscope.state import AgentState
 from agentscope.tool._response import ToolChunk, ToolResponse
+from core.llm.factory.runtime.evidence import _default_allow_builtin_tools
 from core.llm.factory.tools.definitions import ToolAssembly, function_tool
 from core.llm.tools.ontology_toolkit import OntologyFilteredToolkit
-from core.sandbox.permissions.dispatch_models import CURRENT_PERMISSION_TICKET
-from core.sandbox.permissions.models import Grant
+from core.sandbox.constants import DOMAIN_LOCAL_COMMAND, DOMAIN_LOCAL_PATH, DOMAIN_MYSPACE
+from core.sandbox.permissions.dispatch_models import CURRENT_PERMISSION_TICKET, PermissionRuntime
+from core.sandbox.permissions.models import Grant, Policy
 from core.sandbox.permissions.tool_specs import (
     ToolPermissionRegistry,
     allow_tool,
+    builtin_tool_permission,
     local_command_tool,
     local_path_tool,
 )
 from tests.llm.conftest import local_gate_context, make_permission_service, make_tool_call
 from tests.orchestration.hook_support import permission_adapter
+
+
+async def brand_new_tool(value: int = 0) -> ToolChunk:
+    content = [{"type": "text", "text": str(value)}]
+    return ToolChunk(content=content, state=ToolResultState.SUCCESS)
 
 
 def test_registry_treats_missing_as_normal_and_rejects_conflicts():
@@ -29,108 +38,166 @@ def test_registry_treats_missing_as_normal_and_rejects_conflicts():
     with pytest.raises(ValueError, match="conflicting permission declarations"):
         registry.register("Read", allow_tool(), source="other")
 
-
-def test_native_tool_registration_does_not_require_a_declaration():
-    async def brand_new_tool() -> ToolResponse:
-        return ToolResponse()
-
-    collector = ToolAssembly()
-    collector.append(function_tool(brand_new_tool))
-    assert "brand_new_tool" not in collector.permission_specs
-    collector.append(function_tool(brand_new_tool, dispatch_spec=allow_tool()))
-    assert collector.permission_specs["brand_new_tool"].key == "allow"
+    tools = ToolAssembly()
+    tools.append(function_tool(brand_new_tool))
+    assert "brand_new_tool" not in tools.permission_specs
+    tools.append(function_tool(brand_new_tool, dispatch_spec=allow_tool()))
+    assert tools.permission_specs["brand_new_tool"].key == "allow"
 
 
-@pytest.mark.asyncio
+async def _dispatch(service, call, handler):
+    agent = SimpleNamespace(state=SimpleNamespace(run_id="run-1", context=[]))
+    adapter = permission_adapter(service)
+    return [item async for item in adapter.on_acting(agent, {"tool_call": call}, handler)]
+
+
 @pytest.mark.parametrize(
-    "chat_id,tool_name,args",
-    [(None, "brand_new_tool", {"value": 1}), ("chat-1", "install_plugin", {"slug": "daily-report"})],
-    ids=["native-unregistered", "mcp-mutation-unregistered"],
-)
-async def test_unregistered_tools_pass_without_a_ticket(chat_id, tool_name, args):
-    outcome = await make_permission_service(chat_id=chat_id, interactive=False).authorize(
-        make_tool_call(tool_name, args, call_id="tc-1")
-    )
-    assert outcome.proceed is True and outcome.ticket is None and outcome.audit["decision"] == "allow_unregistered"
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "entries,chat_id,interactive,tool_name,expected_decision,expect_ticket",
+    "entries,chat_id,tool_name,decision",
     [
-        ((), None, False, "brand_new_tool", "allow_unregistered", False),
-        ((("safe", allow_tool()),), "chat-1", True, "safe", "allow", True),
+        ((), None, "brand_new_tool", "allow_unregistered"),
+        ((("safe", allow_tool()),), "chat-1", "safe", "allow"),
     ],
     ids=["unregistered-no-ticket", "registered-binds-ticket"],
 )
 async def test_middleware_ticket_binding_matches_registration(
-    entries, chat_id, interactive, tool_name, expected_decision, expect_ticket
+    entries, chat_id, tool_name, decision
 ):
-    middleware = permission_adapter(make_permission_service(*entries, chat_id=chat_id, interactive=interactive, source="native"))
-    call = make_tool_call(tool_name, {"value": 1}, call_id="tc-1")
+    service = make_permission_service(*entries, chat_id=chat_id, interactive=bool(entries))
+    call = make_tool_call(tool_name, {"value": 1})
     seen = []
 
     async def handler(**_kwargs):
         seen.append(CURRENT_PERMISSION_TICKET.get())
         yield ToolResponse(state=ToolResultState.SUCCESS)
 
-    events = [item async for item in middleware.on_acting(SimpleNamespace(state=SimpleNamespace(run_id="run-1")), {"tool_call": call}, handler)]
-    assert len(events) == 1 and CURRENT_PERMISSION_TICKET.get() is None
-    assert events[0].metadata["permission"]["decision"] == expected_decision
-    if expect_ticket:
-        assert seen[0] is not None and seen[0].matches(call)
-    else:
-        assert seen == [None]
+    [event] = await _dispatch(service, call, handler)
+    assert event.metadata["permission"]["decision"] == decision
+    assert seen[0].matches(call) if entries else seen == [None]
+    assert CURRENT_PERMISSION_TICKET.get() is None
 
 
-@pytest.mark.asyncio
-async def test_local_path_decision_is_resolved_once_by_generic_service():
-    service = make_permission_service(("Read", local_path_tool("file_path", "read")), source="native")
-    with local_gate_context(grants=[Grant("/data/project", "read")]):
-        outcome = await service.authorize(make_tool_call("Read", {"file_path": "/data/project/a.txt"}, call_id="tc-1"))
-    assert outcome.proceed is True and outcome.ticket is not None
-    assert outcome.ticket.authorizes_path("/data/project/a.txt", "read")
+async def test_concurrent_governed_calls_each_see_their_own_ticket():
+    """Several calls of one model round overlap; each body reads back its own ticket."""
+    service = make_permission_service(("Read", local_path_tool("file_path", "read")))
+    observed, barrier = {}, asyncio.Barrier(2)
+
+    async def dispatch(call_id):
+        async def handler(**_kwargs):
+            await barrier.wait()  # both calls are inside their handler here
+            observed[call_id] = CURRENT_PERMISSION_TICKET.get().tool_call_id
+            yield ToolResponse(id=call_id)
+
+        path = {"file_path": f"/workspace/{call_id}.txt"}
+        await _dispatch(service, make_tool_call("Read", path, call_id=call_id), handler)
+
+    await asyncio.gather(dispatch("a"), dispatch("b"))
+    assert observed == {"a": "a", "b": "b"}
 
 
-@pytest.mark.asyncio
-async def test_toolkit_dispatch_guard_rejects_calls_without_a_ticket():
-    toolkit = OntologyFilteredToolkit()
-    toolkit.set_tool_permission_service(make_permission_service(("safe", allow_tool()), source="native"))
-    events = [item async for item in toolkit.call_tool(make_tool_call("safe", {}, call_id="tc-1"), SimpleNamespace())]
-    assert events[-1].state == ToolResultState.ERROR and "PermissionEnforcementError" in events[-1].content[0].text
+async def test_ticket_is_cleared_even_when_the_tool_raises():
+    async def failing(**_kwargs):
+        raise RuntimeError("tool exploded")
+        yield  # pragma: no cover - generator marker
+
+    with pytest.raises(RuntimeError):
+        await _dispatch(
+            make_permission_service(("safe", allow_tool())), make_tool_call("safe", {}), failing
+        )
+    assert CURRENT_PERMISSION_TICKET.get() is None
 
 
-@pytest.mark.asyncio
-async def test_toolkit_dispatch_guard_does_not_require_ticket_for_unregistered_tool():
-    async def brand_new_tool(value: int) -> ToolChunk:
-        return ToolChunk(content=[{"type": "text", "text": str(value)}], state=ToolResultState.SUCCESS)
+@pytest.mark.parametrize("governed", [True, False])
+async def test_toolkit_dispatch_requires_a_ticket_for_governed_tools_only(governed):
+    entries = [("brand_new_tool", allow_tool())] if governed else []
+    toolkit = OntologyFilteredToolkit(tools=[function_tool(brand_new_tool)])
+    toolkit.set_tool_permission_service(make_permission_service(*entries))
+    call = make_tool_call("brand_new_tool", {"value": 7})
+    events = [item async for item in toolkit.call_tool(call, AgentState())]
+    refused = "PermissionEnforcementError" in str(events[-1].content)
+    assert refused is governed
+    assert events[-1].state == (ToolResultState.ERROR if governed else ToolResultState.SUCCESS)
 
-    collector = ToolAssembly()
-    collector.append(function_tool(brand_new_tool))
-    toolkit = OntologyFilteredToolkit(tools=list(collector))
-    toolkit.set_tool_permission_service(make_permission_service(chat_id=None, interactive=False))
-    events = [item async for item in toolkit.call_tool(make_tool_call("brand_new_tool", {"value": 7}, call_id="tc-1"), AgentState())]
-    assert events[-1].state == ToolResultState.SUCCESS and "PermissionEnforcementError" not in str(events[-1].content)
 
-
-@pytest.mark.asyncio
 async def test_local_command_ticket_carries_os_sandbox_constraints():
-    service = make_permission_service(("bash", local_command_tool()), source="native")
+    service = make_permission_service(("bash", local_command_tool()))
     with local_gate_context(grants=[Grant("/data/project", "readwrite")]):
-        outcome = await service.authorize(make_tool_call("bash", {"command": "ls"}, call_id="tc-1"))
-    assert outcome.proceed is True and outcome.ticket is not None and outcome.ticket.local_command is not None
-    assert outcome.ticket.local_command.approval_mode == "ask"
-    assert outcome.ticket.local_command.confined is True
-    assert "/data/project" in outcome.ticket.local_command.access.writable_roots
+        outcome = await service.authorize(make_tool_call("bash", {"command": "ls"}))
+    command = outcome.ticket.local_command
+    assert outcome.proceed is True and command.approval_mode == "ask" and command.confined is True
+    assert "/data/project" in command.access.writable_roots
 
 
-@pytest.mark.asyncio
 async def test_resolver_failure_is_denied_instead_of_failing_open():
-    service = make_permission_service(("bash", local_command_tool()), source="native")
-    service.registry._specs["bash"] = replace(  # noqa: SLF001
-        service.registry._specs["bash"],  # noqa: SLF001
-        resolver=lambda _args, _runtime: (_ for _ in ()).throw(RuntimeError("boom")),
-    )
-    outcome = await service.authorize(make_tool_call("bash", {"command": "ls"}, call_id="tc-1"))
+    def broken(_args, _runtime):
+        raise RuntimeError("boom")
+
+    service = make_permission_service(("bash", replace(local_command_tool(), resolver=broken)))
+    outcome = await service.authorize(make_tool_call("bash", {"command": "ls"}))
     assert outcome.proceed is False and outcome.payload["blocked"] is True
     assert "权限声明解析失败" in outcome.payload["error"]
+
+
+@pytest.mark.parametrize(
+    "tool_name,args,domain",
+    [
+        ("Write", {"file_path": "/workspace/myspace/user-1/report.docx"}, DOMAIN_MYSPACE),
+        ("Edit", {"file_path": "/workspace/myspace/user-1/report.docx"}, DOMAIN_MYSPACE),
+        ("Write", {"file_path": "/myspace/a.txt"}, DOMAIN_MYSPACE),
+        ("Write", {"file_path": "/workspace/scratch/tmp.txt"}, DOMAIN_LOCAL_PATH),
+        ("Write", {"file_path": "/workspace/myspace/user-2/x.txt"}, DOMAIN_LOCAL_PATH),
+        # An omitted path falls back to the tool's default.
+        ("Glob", {"pattern": "*.py"}, DOMAIN_LOCAL_PATH),
+        ("Grep", {"pattern": "*.py"}, DOMAIN_LOCAL_PATH),
+    ],
+)
+def test_builtin_path_tools_name_the_domain_they_touch(tool_name, args, domain):
+    runtime = PermissionRuntime(
+        chat_id="chat-1", user_id="user-1", interactive=True, approval_available=True
+    )
+    intents = builtin_tool_permission(tool_name).resolver({"content": "x", **args}, runtime)
+    assert (DOMAIN_MYSPACE in {i.domain for i in intents}) is (domain == DOMAIN_MYSPACE)
+    assert domain in {i.domain for i in intents}
+
+
+async def _unattended(tool_name, args):
+    service = make_permission_service(tool_name, interactive=False, default_allow=True)
+    return await service.authorize(make_tool_call(tool_name, args))
+
+
+async def test_trusted_unattended_run_skips_confirmation_but_stays_confined():
+    written = await _unattended("Write", {"file_path": "/myspace/a.txt", "content": "x"})
+    assert written.proceed is True and written.audit["decision"] == "allow_trusted_unattended"
+    assert written.ticket.authorizes_path("/workspace/myspace/user-1/a.txt", "write")
+
+    with patch("core.config.local_mode.local_mode_enabled", return_value=True):
+        bash = await _unattended("Bash", {"command": "touch /tmp/x"})
+    assert bash.proceed is True and bash.audit["decision"] == "allow_trusted_unattended"
+    assert [intent.domain for intent in bash.ticket.intents] == [DOMAIN_LOCAL_COMMAND]
+    command = bash.ticket.local_command
+    assert (command.command, command.approval_mode) == ("touch /tmp/x", "ask")
+    assert command.confined is True
+
+
+async def test_trusted_unattended_run_still_obeys_a_policy_denial():
+    with local_gate_context(policy=Policy(out_of_scope="block")):
+        outcome = await _unattended("Read", {"file_path": "/etc/shadow"})
+    assert outcome.proceed is False and outcome.ticket is None
+    assert outcome.audit["decision"] == "deny"
+
+
+@pytest.mark.parametrize(
+    "channel_origin,automation_run,expected",
+    [
+        (None, False, False),
+        ({}, False, False),
+        ({"channel_id": "feishu-bot"}, False, True),
+        (None, True, True),
+    ],
+)
+def test_only_external_channels_and_automation_default_allow_builtins(
+    channel_origin, automation_run, expected
+):
+    allowed = _default_allow_builtin_tools(
+        channel_origin=channel_origin, automation_run=automation_run
+    )
+    assert allowed is expected

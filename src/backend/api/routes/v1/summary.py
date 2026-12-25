@@ -36,10 +36,7 @@ async def summarize_conversation(
             data={"provided_messages": len(request.messages)}
         )
 
-    # Get summarizer and generate summary
     summarizer = get_summarizer()
-
-    # If feature is disabled, return early without calling LLM
     if not summarizer.enabled:
         return success_response(
             data={"summary": None, "enabled": False},
@@ -48,13 +45,11 @@ async def summarize_conversation(
 
     summary = await summarizer.summarize_conversation(request.messages)
 
-    # Fallback: use first user message if summarization fails
     if not summary:
-        for msg in request.messages:
-            if msg.get("role") == "user" and msg.get("content"):
-                summary = msg["content"][:18]
-                break
-        summary = summary or "新对话"
+        user_texts = (
+            m["content"] for m in request.messages if m.get("role") == "user" and m.get("content")
+        )
+        summary = next(user_texts, "新对话")[:18]
 
     return success_response(
         data={"summary": summary, "enabled": True},

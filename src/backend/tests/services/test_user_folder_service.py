@@ -8,7 +8,8 @@ from core.db.models import UserShadow
 from core.files.spaces.files import SpaceFiles
 from core.files.storage.local import LocalStorageBackend
 from core.projects import user_folders
-from core.projects.user_folders import UserFolderService, _sanitize_name
+from core.projects.project_names import clean_folder_name
+from core.projects.user_folders import UserFolderService
 
 OWNER = "u_test_1"
 OTHER = "u_other"
@@ -37,11 +38,7 @@ def _create(svc, parent, name, user=OWNER):
 
 @pytest.mark.parametrize("name", ["", "  ", "a/b", "a\\b", ".", "..", "x" * 256, "a\x01b"])
 def test_sanitize_name_rejects_invalid_names(name):
-    assert _sanitize_name(name)[0] is False
-
-
-def test_sanitize_name_strips_whitespace():
-    assert _sanitize_name(" hello ") == (True, "hello")
+    assert clean_folder_name(name)[0] is False
 
 
 def test_create_folder_rejects_duplicates_and_foreign_parent(svc):

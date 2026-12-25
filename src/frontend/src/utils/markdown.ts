@@ -20,13 +20,9 @@ marked.setOptions({
 marked.use({
   renderer: {
     link({ href, title, text }: { href: string; title?: string | null; text: string }) {
-      // 证据锚点 [锚文本](cite:eN) 借用了 markdown 链接语法，但它**不是可跳转链接**
-      // （cite: 不是有效协议，点进去是空白页）。对话区由 CitationMarkdownBlock 在
-      // 进 marked 之前就换成占位符、交给 React 渲染带悬浮卡的标注；这里兜住所有
-      // 直接调 mdToHtml 的路径（PDF 导出等），渲染成同款静态标注而非 <a>。
-      // 容错与 utils/citations 的 citationMarkerRe 保持一致：`cite:` 后允许空白、
-      // 锚点前缀 e 允许缺省或大写。收紧成 `^cite:(e\d+)$` 时，`cite: E8` / `cite:8`
-      // 这些模型实际写出来的变体会掉进下面的 <a> 分支，变成一个点不开的死链接。
+      // 证据锚点 [锚文本](cite:eN) 不是可跳转链接。对话区由 CitationMarkdownBlock 提前换成占位符，
+      // 这里兜住直接调 mdToHtml 的路径（PDF 导出等）。容错与 citationMarkerRe 一致，否则
+      // `cite: E8` / `cite:8` 会落进下面的 <a> 分支变成死链接。
       const citeMatch = /^cite:\s*e?(\d+)\s*$/i.exec(href || '');
       if (citeMatch) {
         const num = citeMatch[1];
@@ -50,8 +46,6 @@ marked.use({
     },
   },
 });
-
-// ── LaTeX support via KaTeX (lazy-loaded) ──────────────────────────
 
 let katexModule: typeof import('katex') | null = null;
 let katexLoading: Promise<typeof import('katex')> | null = null;
@@ -88,8 +82,6 @@ function renderKatexSync(expr: string, displayMode: boolean): string | null {
     return `<code class="jx-katex-error">${expr}</code>`;
   }
 }
-
-// ── LaTeX marked extensions ────────────────────────────────────────
 
 // Block-level: $$...$$
 const blockLatexExtension = {

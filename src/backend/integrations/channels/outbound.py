@@ -49,24 +49,13 @@ def _synthetic_msg(
 def _delivery_target(db, channel_id: str, conversation_id: str):
     """The enabled connection (detached) and the conversation profile, or None."""
     chat_type, peer_id = "group", ""
-    conn = ChannelConnectionRepository(db).get_by_id(channel_id)
-    if conn is None or not conn.enabled:
+    conn = ChannelConnectionRepository(db).get_enabled_detached(channel_id)
+    if conn is None:
         return None
-    _ = conn.config  # Force-load the credentials column so it stays usable after detach
-    db.expunge(conn)
-    # Recover the conversation profile (group/one-on-one + p2p peer id)
     try:
-        from core.db.models import ChatSession
+        from integrations.channels.inbound_sessions import active_session
 
-        sess = (
-            db.query(ChatSession)
-            .filter(
-                ChatSession.channel_id == channel_id,
-                ChatSession.external_conversation_id == conversation_id,
-                ChatSession.deleted_at.is_(None),
-            )
-            .first()
-        )
+        sess = active_session(db, channel_id, conversation_id)
         if sess is not None:
             meta = sess.extra_data or {}
             chat_type = meta.get("channel_chat_type") or "group"

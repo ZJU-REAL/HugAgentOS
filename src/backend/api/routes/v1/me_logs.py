@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 from datetime import datetime
 from typing import Dict, Optional
 
@@ -11,6 +10,7 @@ from api.routes.v1.log_queries import (
     build_subagent_detail,
     get_own_log_row,
     list_scoped_call_logs,
+    paginate_ordered,
     serialize_log as _serialize,
     session_title_map as _session_title_map,
 )
@@ -19,12 +19,12 @@ from core.db.engine import get_db
 from core.db.models import ChatMessage, ChatSession, SkillCallLog, SubAgentCallLog, ToolCallLog
 from core.db.usage_filters import model_usage_message_filter
 from core.infra.responses import paginated_response, success_response
+from core.models.labels import load_model_labels
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import desc, func
+from sqlalchemy import Integer, cast, func
 from sqlalchemy.orm import Session
 
 router = APIRouter(prefix="/v1/me/logs", tags=["My Logs"])
-logger = logging.getLogger(__name__)
 
 
 def _get_my_log_detail(db: Session, model, log_id: str, user_id: str):
@@ -155,6 +155,21 @@ def get_my_subagent_log(
     return success_response(data=build_subagent_detail(db, row, user_id=user.user_id))
 
 
+def _token_sum(field: str):
+    return func.coalesce(func.sum(cast(ChatMessage.usage[field].as_string(), Integer)), 0)
+
+
+def _my_model_usage(
+    query, user_id: str, date_from: Optional[datetime], date_to: Optional[datetime]
+):
+    query = (
+        query.join(ChatSession, ChatMessage.chat_id == ChatSession.chat_id)
+        .filter(ChatSession.user_id == user_id)
+        .filter(model_usage_message_filter())
+    )
+    return _apply_date_range(query, ChatMessage.created_at, date_from, date_to)
+
+
 @router.get("/usage", summary="我的模型用量明细")
 def list_my_usage(
     date_from: Optional[datetime] = Query(None),
@@ -165,28 +180,17 @@ def list_my_usage(
     db: Session = Depends(get_db),
 ):
     """分页列出本人每次请求的模型用量（Token 明细），按时间倒序。"""
-    query = (
-        db.query(
-            ChatMessage.message_id,
-            ChatMessage.chat_id,
-            ChatMessage.model,
-            ChatMessage.usage,
-            ChatMessage.error,
-            ChatMessage.created_at,
-            ChatSession.title.label("session_title"),
-        )
-        .join(ChatSession, ChatMessage.chat_id == ChatSession.chat_id)
-        .filter(ChatSession.user_id == user.user_id)
-        .filter(model_usage_message_filter())
+    query = db.query(
+        ChatMessage.message_id,
+        ChatMessage.chat_id,
+        load_model_labels(db).message_label().label("model"),
+        ChatMessage.usage,
+        ChatMessage.error,
+        ChatMessage.created_at,
+        ChatSession.title.label("session_title"),
     )
-    query = _apply_date_range(query, ChatMessage.created_at, date_from, date_to)
-    total = query.count()
-    rows = (
-        query.order_by(desc(ChatMessage.created_at))
-        .offset((page - 1) * page_size)
-        .limit(page_size)
-        .all()
-    )
+    query = _my_model_usage(query, user.user_id, date_from, date_to)
+    rows, total = paginate_ordered(query, page, page_size, ChatMessage.created_at)
     items = []
     for r in rows:
         usage = r.usage or {}
@@ -217,32 +221,30 @@ def my_usage_summary(
     db: Session = Depends(get_db),
 ):
     """按天或模型聚合本人的请求数与 Token 用量。"""
-    group_col = func.date(ChatMessage.created_at) if group_by == "day" else ChatMessage.model
-    query = (
-        db.query(group_col.label("group_key"), ChatMessage.usage)
-        .join(ChatSession, ChatMessage.chat_id == ChatSession.chat_id)
-        .filter(ChatSession.user_id == user.user_id)
-        .filter(model_usage_message_filter())
+    group_col = func.date(ChatMessage.created_at) if group_by == "day" else load_model_labels(db).message_label()
+    query = db.query(
+        group_col.label("group_key"),
+        func.count().label("requests"),
+        _token_sum("prompt_tokens"),
+        _token_sum("completion_tokens"),
     )
-    query = _apply_date_range(query, ChatMessage.created_at, date_from, date_to)
+    query = _my_model_usage(query, user.user_id, date_from, date_to).group_by("group_key")
 
+    # A missing and an empty model name are two groups in SQL and one "unknown" here.
     buckets: Dict[str, Dict[str, int]] = {}
-    for group_key, usage in query.all():
+    for group_key, requests, prompt_tokens, completion_tokens in query.all():
         key = str(group_key) if group_key else "unknown"
         bucket = buckets.setdefault(
             key, {"total_requests": 0, "prompt_tokens": 0, "completion_tokens": 0}
         )
-        bucket["total_requests"] += 1
-        u = usage or {}
-        bucket["prompt_tokens"] += int(u.get("prompt_tokens", 0) or 0)
-        bucket["completion_tokens"] += int(u.get("completion_tokens", 0) or 0)
+        bucket["total_requests"] += requests
+        bucket["prompt_tokens"] += int(prompt_tokens)
+        bucket["completion_tokens"] += int(completion_tokens)
 
     items = [
         {
             "group_key": key,
-            "total_requests": b["total_requests"],
-            "prompt_tokens": b["prompt_tokens"],
-            "completion_tokens": b["completion_tokens"],
+            **b,
             "total_tokens": b["prompt_tokens"] + b["completion_tokens"],
         }
         for key, b in sorted(buckets.items())

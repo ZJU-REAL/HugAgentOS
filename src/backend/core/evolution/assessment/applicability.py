@@ -1,25 +1,16 @@
-"""运行时 L3 适用性判断 + Replay 覆盖要求（P4）.
+"""运行时 L3 适用性判断。
 
-manifest 是技能的机器可读边界：``applies_when`` / ``excludes_when`` /
-``dependencies`` 全部由 L3 证据编译而来。这里回答两个问题：
-
-* **运行时**：当前这次请求，这个技能适不适用？——排除条件命中即不适用；
-  声明了图谱依赖且依赖检查器可用时，依赖失效即不适用。检查是 fail-open 的：
-  拿不到上下文（没有 task_type、图谱不可达）时不拦，因为误拦一个可用技能
-  是能力损失，而技能被打开后还有正文的「不适用范围」兜底。
-* **回放时**：候选的回放集覆不覆盖它声称的行为面？——只用成功案例回放，
-  验证不了失败恢复；没有负样本，验证不了边界。覆盖不足的候选停在 draft，
-  而不是带着单面证据进入 shadow。
+manifest 是技能的机器可读边界：``applies_when`` / ``excludes_when`` / ``dependencies``
+由 L3 证据编译而来。检查是 fail-open 的：拿不到上下文（没有 task_type、图谱不可达）时
+不拦，误拦可用技能是能力损失，而技能正文里还有「不适用范围」兜底。
 """
 
 from __future__ import annotations
 
 import json
-import logging
 from typing import Any, Callable, Dict, Optional, Tuple
-from core.evolution.constants import MANIFEST_FILE
 
-logger = logging.getLogger(__name__)
+from core.evolution.constants import MANIFEST_FILE
 
 
 def load_manifest(extra_files: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
@@ -54,8 +45,7 @@ def manifest_permits(
 
     if task_type:
         for exclude in manifest.get("excludes_when") or []:
-            excluded = str(exclude.get("task_type") or "")
-            if excluded and excluded == task_type:
+            if str(exclude.get("task_type") or "") == task_type:
                 return False, f"excluded_task_type:{task_type}"
 
         applies_types = [
@@ -73,12 +63,6 @@ def manifest_permits(
                 continue
             state = relation_active(relation_id)
             if state is False:
-                # L3 说这个技能依赖某个实体关系；关系已失效 → 技能不适用。
                 return False, f"dependency_inactive:{relation_id}"
 
     return True, "permitted"
-
-
-# ── Replay coverage ──────────────────────────────────────────────────────────
-
-

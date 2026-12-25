@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 from core.infra.proc import no_window_kwargs
-from features.desktop.local.native_app_icons import desktop_icon, windows_icon
+from features.desktop.local.native_app_icons import desktop_icon, windows_icon, xdg_data_roots
 
 def _run(arguments: list[str], *, input_text: str | None = None, timeout: int = 10) -> str:
     result = subprocess.run(
@@ -79,9 +79,7 @@ function run(args) {
 def _desktop_entry(identifier: str) -> tuple[Path, str] | None:
     if Path(identifier).name != identifier:
         return None
-    roots = [Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local/share")))]
-    roots.extend(Path(root) for root in os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":"))
-    for root in roots:
+    for root in xdg_data_roots():
         entry = root / "applications" / identifier
         if not entry.is_file():
             continue

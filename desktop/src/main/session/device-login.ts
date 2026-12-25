@@ -5,7 +5,7 @@ import { performance } from 'node:perf_hooks';
 import type { DeviceLogin, DeviceLoginView } from '../contracts/index.ts';
 import { cloudJson, formatStatus, type CloudErrors, type HttpClient } from '../net/index.ts';
 import { sessionStrings } from '../strings/session.ts';
-import { AsyncMutex } from './epoch.ts';
+import { AsyncMutex } from '../util/async-mutex.ts';
 
 export interface Grant {
   request_id: string;
@@ -56,12 +56,8 @@ export function newSecret(): string {
  * to `<scheme>://auth/focus` without guessing the brand.
  */
 export function browserUrl(base: string, grant: Grant, scheme: string): string {
-  let url: URL;
-  try {
-    url = new URL(`${base}/`);
-  } catch {
-    throw new Error(sessionStrings.loginServerInvalid);
-  }
+  const url = URL.parse(`${base}/`);
+  if (!url) throw new Error(sessionStrings.loginServerInvalid);
   url.searchParams.append('desktop_request', grant.request_id);
   url.searchParams.append('desktop_scheme', scheme);
   return url.toString();

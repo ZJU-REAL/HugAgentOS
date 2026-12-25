@@ -92,19 +92,16 @@ def search(svc, query):
     chats, ids = agent_chats(svc.db, agent), candidates(query)
     origin_id = ChatMessage.extra_data["channel_origin"]["msg"]["message_id"].as_string()
     sent_id = ChatMessage.extra_data["channel_delivery"]["message_id"].as_string()
-    rows = svc.db.scalars(select(ChatMessage).where(ChatMessage.chat_id.in_(chats),
-        ChatMessage.role.in_(["user", "assistant"]), shown_in_chat(),
-        or_(ChatMessage.message_id.in_(ids), origin_id.in_(ids), sent_id.in_(ids)))
-        .order_by(ChatMessage.created_at.desc()).limit(20)).all()
+    recent = (select(ChatMessage).where(ChatMessage.chat_id.in_(chats), ChatMessage.role.in_(["user", "assistant"]), shown_in_chat())
+        .order_by(ChatMessage.created_at.desc()).limit(20))
+    rows = svc.db.scalars(recent.where(or_(ChatMessage.message_id.in_(ids), origin_id.in_(ids), sent_id.in_(ids)))).all()
     if not rows:
         # Later chunks of a long reply: the same lookup as a quoted IM reply.
         from personal_agent.channels.im_actions import replied_message
         rows = list(dict.fromkeys(row for row in (replied_message(svc.db, agent, chats, ident) for ident in ids) if row is not None))
     if not rows and len(query) >= 2:
         pattern = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-        rows = svc.db.scalars(select(ChatMessage).where(ChatMessage.chat_id.in_(chats),
-            ChatMessage.role.in_(["user", "assistant"]), shown_in_chat(), ChatMessage.content.ilike(pattern, escape="\\"))
-            .order_by(ChatMessage.created_at.desc()).limit(20)).all()
+        rows = svc.db.scalars(recent.where(ChatMessage.content.ilike(pattern, escape="\\"))).all()
     links = {}
     for message_id, task_id in svc.db.execute(select(PersonalMessageTask.message_id, PersonalMessageTask.work_item_id)
                                               .where(PersonalMessageTask.message_id.in_([row.message_id for row in rows]))):

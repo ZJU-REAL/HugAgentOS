@@ -1,4 +1,4 @@
-"""统一技能候选引擎 — 所有技能候选的唯一生产入口（P2/P3）."""
+"""统一技能候选引擎 — 所有技能候选的唯一生产入口."""
 
 from __future__ import annotations
 
@@ -44,7 +44,6 @@ class SkillCandidateSpec:
     scope: Dict[str, str] = field(default_factory=lambda: {"level": "workspace"})
     tenant_id: str = "default"
     write_document: bool = True
-    rollback_triggers: List[str] = field(default_factory=lambda: ["success -3pp", "risk_denial_rate +2pp"])
 
 
 def create_skill_candidate(
@@ -112,7 +111,7 @@ def create_skill_candidate(
         operation=spec.operation, hypothesis=spec.hypothesis, changes=[change],
         evidence_refs=episode_ids[:20], requested_tools=document_tools,
         risk_tier=spec.risk_tier, scope=dict(spec.scope),
-        rollback=Rollback(version_id=spec.base_version, triggers=list(spec.rollback_triggers)),
+        rollback=Rollback(version_id=spec.base_version, triggers=["success -3pp", "risk_denial_rate +2pp"]),
         evaluation_plan={
             "replay_set": "auto_holdout", "primary_metric": "task_success",
             "coverage": {
@@ -145,8 +144,7 @@ def _persist(
     """Candidate + pack + credit decision, delegating row upsert to ``persist_candidate``."""
     from core.evolution.evidence import lineage
 
-    pack_outcome = lineage.persist_evidence_pack(pack)
     return persist_candidate(
         ir, credit=credit, proposer=proposer, evidence_refs=list(ir.evidence_refs),
-        evidence_pack_id=pack_outcome.get("pack_id") or None, log_tag="[skill-engine]",
+        evidence_pack_id=lineage.persist_evidence_pack(pack), log_tag="[skill-engine]",
     )

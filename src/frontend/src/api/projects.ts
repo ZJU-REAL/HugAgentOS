@@ -2,10 +2,6 @@ import type { ProjectItem, ProjectKind, ProjectDetail, ProjectFileItem, ProjectC
 import type { EditionCreateProjectFields, EditionProjectUpdateFields } from '../editionModelTypes';
 import { apiRequest, getApiUrl, isHybridDual, isLocalProject, projectTargetHeaders, registerLocalProject, unwrapData, uploadErrorMessage, apiDelete, apiGet, apiPatch, apiPost, apiPut, withQuery } from './core';
 
-// ── Skill Distillation (Lab personal skill distillation) ────────────────
-
-// ─── Projects (Claude-style workspaces) ───────────────────────────────────
-
 interface ProjectListResponse {
   items: ProjectItem[];
   pagination: { page: number; page_size: number; total_items: number; total_pages: number; has_previous: boolean; has_next: boolean };
@@ -59,7 +55,6 @@ export async function createLocalProject(body: {
   return detail;
 }
 
-// ── Desktop local permissions (ticket #06) ────────────────────────────────
 export interface LocalGrant {
   path: string;
   mode: 'read' | 'readwrite';
@@ -95,7 +90,7 @@ export interface LocalSnapshotFile {
   path: string;
   count: number;
 }
-// ── 工具执行权限档（逐项确认 / 替我批准 / 完全放开）──────────────────────
+// 工具执行权限档（逐项确认 / 替我批准 / 完全放开）
 // 网页端与桌面端共用这一档，每个用户一份存在服务端；桌面端的本机策略由它翻译
 // 而来，不再另存一份「本机操作权限档」。上面的授权目录管的是"本机哪些目录能动"，
 // 与档位是两件事，只在桌面端有。

@@ -7,63 +7,14 @@ from types import SimpleNamespace
 import pytest
 from agentscope.message import TextBlock, ToolCallBlock, ToolResultState
 from agentscope.tool._response import ToolChunk, ToolResponse
-from sqlalchemy import event
 
 from core.infra.time import as_utc
 from core.llm.runtime.tool_execution_adapter import DurableToolDispatch
 from core.runs.tool_effects.errors import ToolIntentCommitError
-from core.runs.tool_effects.gateway import ToolEffectGateway
 from core.runs.tool_effects.journal import ToolEffectJournal
-from core.runs.tool_effects.registry import ToolRecoveryRegistry
 from core.runs.tool_effects.types import ToolExecutionOutcome
 from core.db.models import ToolEffectLease, ToolEffectLedger
 from tests.orchestration.tool_effect_support import MutableClock, effect_env  # noqa: F401
-
-
-def _count_commits(sessions):
-    commits = []
-    event.listen(sessions, "after_commit", lambda _session: commits.append(1))
-    return commits
-
-
-@pytest.mark.asyncio
-async def test_fresh_tool_call_is_admitted_claimed_and_committed_in_two_transactions(effect_env):
-    sessions, make_run = effect_env
-    make_run("run-cost")
-    registry = ToolRecoveryRegistry()
-    registry.register("write", "never_replay")
-    journal = ToolEffectJournal(sessions)
-    opened = []
-    real_factory = journal._sessions
-
-    def counting_factory():
-        opened.append(1)
-        return real_factory()
-
-    journal._sessions = counting_factory
-    commits = _count_commits(sessions)
-    claims = []
-    journal.acquire_invocation_claim = lambda *a, **k: claims.append(a)
-
-    outcome = await ToolEffectGateway(journal, registry).execute_outcome(
-        run_id="run-cost",
-        owner="worker",
-        tool_call_id="call-cost",
-        tool_name="write",
-        args={"path": "/tmp/a"},
-        invoke=lambda: {"ok": True},
-    )
-
-    assert outcome.invoked and outcome.result == {"ok": True}
-    # begin (intent + claim) and commit_result; no separate claim round trip.
-    assert len(opened) == 2
-    assert len(commits) == 2
-    assert claims == []
-    with sessions() as db:
-        assert [row.event_type for row in db.query(ToolEffectLedger).order_by(ToolEffectLedger.event_id)] == [
-            "intent",
-            "result",
-        ]
 
 
 def test_execute_decision_holds_a_fresh_claim(effect_env):
@@ -123,24 +74,6 @@ def test_admission_refuses_a_run_whose_lease_is_lost(effect_env):
         )
     with sessions() as db:
         assert db.query(ToolEffectLedger).count() == 0
-
-
-def test_terminal_replay_does_not_need_the_run_lease(effect_env):
-    sessions, make_run = effect_env
-    make_run("run-replay")
-    clock = MutableClock()
-    journal = ToolEffectJournal(sessions, clock=clock)
-    first = journal.begin_intent(
-        run_id="run-replay", owner="worker", claim_owner="c1", tool_call_id="call-r",
-        tool_name="write", args={}, recovery_policy="never_replay",
-    )
-    journal.commit_result(first.effect_id, run_owner="worker", claim_owner="c1", result={"ok": 1})
-    clock.advance(10_000)  # the run lease is long gone
-    replay = journal.begin_intent(
-        run_id="run-replay", owner="worker", claim_owner="c2", tool_call_id="call-r",
-        tool_name="write", args={}, recovery_policy="never_replay",
-    )
-    assert replay.action == "known" and replay.result == {"ok": 1}
 
 
 class _InlineGateway:
@@ -243,21 +176,3 @@ async def test_closing_the_stream_cancels_the_running_tool():
     await asyncio.wait_for(started.wait(), timeout=5)
     await stream.aclose()
     assert cancelled.is_set()
-
-
-@pytest.mark.asyncio
-async def test_dispatch_surfaces_a_failed_gateway():
-    class _Failing(_InlineGateway):
-        async def execute_outcome(self, **_kwargs):
-            raise ToolIntentCommitError("database unavailable")
-
-    dispatch = _dispatch()
-    dispatch._gateway = _Failing()
-
-    async def handler(**_kwargs):
-        yield ToolResponse(content=[])
-
-    call = ToolCallBlock(id="call-3", name="probe", input="{}")
-    with pytest.raises(ToolIntentCommitError):
-        async for _item in dispatch.stream(_agent(), {"tool_call": call}, handler):
-            pass

@@ -90,7 +90,7 @@ export default function ComposerModelMenu() {
         <div className="jx-menuScroll" style={{ maxHeight: bounds.height - 12 }}>
           {model && <>
             <MenuGroup>{t('模型')}</MenuGroup>
-            {models.map((item) => <MenuItem key={item.provider_id} label={item.display_name} title={item.model_name || item.provider}
+            {models.map((item) => <MenuItem key={item.provider_id} label={item.display_name} title={item.display_name}
               checked={item.provider_id === model.provider_id}
               onClick={() => { setSelectedModelProviderId(item.provider_id); setOpen(false); }} />)}
           </>}

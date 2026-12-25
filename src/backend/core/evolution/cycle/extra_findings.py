@@ -3,7 +3,7 @@ from __future__ import annotations
 from core.evolution.cycle import promotion
 from core.evolution.cycle import retirement
 import hashlib
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence
 from core.evolution.cycle import usage_evidence
 
 MIN_INTENT_OCCASIONS = 3
@@ -80,21 +80,17 @@ def decremental_findings(
     is computed from that and never from the tools observed in episodes where
     the skill happened to be loaded, which would pair every co-enabled skill.
     """
-
     stats = skill_stats if skill_stats is not None else usage_evidence.skill_usage_from_views(views)
 
-    overlaps: List[Tuple[str, str, int]] = []
     if declared_tools is None:
         declared_tools = usage_evidence.declared_tools_for(sorted(stats))
-    if declared_tools:
-        overlaps = promotion.find_overlaps(declared_tools)
 
-    retirements = retirement.find_retirement_candidates(stats)
     return {
         "overlaps": [
-            {"a": a, "b": b, "shared_tools": shared} for a, b, shared in overlaps
+            {"a": a, "b": b, "shared_tools": shared}
+            for a, b, shared in promotion.find_overlaps(declared_tools)
         ],
-        "retirements": retirements,
+        "retirements": retirement.find_retirement_candidates(stats),
         "asset_count": len(stats),
         "negative_transfer": negative_transfer_for_activations(views),
     }
@@ -105,11 +101,8 @@ def negative_transfer_for_activations(
 ) -> List[Dict[str, Any]]:
     """Check each recent activation for collateral damage.
 
-    The detector needs a corpus split into before and after *something*. Calling
-    it on views where nothing carries that marker returns nothing on every
-    corpus, which is a detector that runs and cannot find anything — the exact
-    shape of defect this rework exists to remove. So the split is computed here,
-    from the release ledger, once per activated asset.
+    The before/after split the detector needs is computed here from the release
+    ledger, once per activated asset.
     """
     activations = usage_evidence.recent_activations()
     if not activations:
@@ -123,8 +116,7 @@ def negative_transfer_for_activations(
             if view.get("created_at") is not None
         ]
         if not any(v["after"] for v in split) or not any(not v["after"] for v in split):
-            # One-sided evidence cannot show a change. Reporting nothing is the
-            # honest output; reporting a drop from an empty baseline is not.
+            # One-sided evidence cannot show a change.
             continue
         findings.extend(
             negative_transfer_findings(split, asset_id=asset_id, related_task_types=related)
@@ -137,7 +129,6 @@ def negative_transfer_findings(
     *,
     asset_id: str = "",
     related_task_types: Sequence[str] = (),
-    after_key: str = "after",
 ) -> List[Dict[str, Any]]:
     """Task types that got worse after some activation, unrelated to it.
 
@@ -145,17 +136,16 @@ def negative_transfer_findings(
     can catch: each change looks fine on the metric it was measured against, and
     the damage shows up somewhere nobody was looking.
     """
-
     by_type_before: Dict[str, List[bool]] = {}
     by_type_after: Dict[str, List[bool]] = {}
     for view in views:
-        target = by_type_after if view.get(after_key) else by_type_before
+        target = by_type_after if view.get("after") else by_type_before
         target.setdefault(str(view.get("task_type") or "chat"), []).append(
             view.get("verdict") == "success"
         )
 
     def rates(source: Dict[str, List[bool]]) -> Dict[str, float]:
-        return {k: (sum(v) / len(v) if v else 0.0) for k, v in source.items()}
+        return {k: sum(v) / len(v) for k, v in source.items()}
 
     findings = retirement.detect_negative_transfer(
         asset_id=asset_id or "unspecified",

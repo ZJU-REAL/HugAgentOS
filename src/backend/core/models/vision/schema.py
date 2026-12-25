@@ -6,6 +6,7 @@ import json
 import re
 from typing import Any, Optional
 
+from core.infra.model_output import extract_first_json_object
 from pydantic import BaseModel, Field, field_validator
 
 
@@ -131,31 +132,6 @@ def _strip_fences(text: str) -> str:
     return _FENCE_RE.sub("", text.strip()).strip()
 
 
-def _extract_json_object(text: str) -> Optional[str]:
-    start = text.find("{")
-    if start < 0:
-        return None
-    depth, in_str, escaped = 0, False, False
-    for i in range(start, len(text)):
-        ch = text[i]
-        if in_str:
-            if escaped:
-                escaped = False
-            elif ch == "\\":
-                escaped = True
-            elif ch == '"':
-                in_str = False
-        elif ch == '"':
-            in_str = True
-        elif ch == "{":
-            depth += 1
-        elif ch == "}":
-            depth -= 1
-            if depth == 0:
-                return text[start : i + 1]
-    return None
-
-
 def _prune_nulls(value: Any) -> Any:
     if isinstance(value, dict):
         return {k: _prune_nulls(v) for k, v in value.items() if v is not None}
@@ -170,7 +146,7 @@ def parse_evidence(raw: str) -> Optional[VisionEvidence]:
         return None
     candidate = _strip_fences(raw)
     payload: Any = None
-    for text in (candidate, _extract_json_object(candidate) or ""):
+    for text in (candidate, extract_first_json_object(candidate) or ""):
         if not text:
             continue
         try:

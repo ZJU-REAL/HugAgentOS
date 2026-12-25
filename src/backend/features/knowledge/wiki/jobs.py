@@ -19,15 +19,12 @@ logger = logging.getLogger(__name__)
 # 心跳超过这个时长没更新，就认为持有者已经死了，作业可被重新认领
 STALE_AFTER = timedelta(minutes=15)
 
-def _new_job_id() -> str:
-    return _new_id("kbwj")
-
 def _enqueue_documents(db: Session, kb_id: str, document_ids: Sequence[str], job_type: str) -> Optional[KBWikiJob]:
     ids = [str(d).strip() for d in document_ids if str(d or "").strip()]
     if not kb_id or not ids:
         return None
     job = KBWikiJob(
-        job_id=_new_job_id(),
+        job_id=_new_id("kbwj"),
         kb_id=kb_id,
         job_type=job_type,
         payload={"document_ids": ids},
@@ -66,7 +63,7 @@ def enqueue_finalize(db: Session, kb_id: str) -> Optional[KBWikiJob]:
     if existing:
         return existing
     job = KBWikiJob(
-        job_id=_new_job_id(),
+        job_id=_new_id("kbwj"),
         kb_id=kb_id,
         job_type=JOB_FINALIZE,
         payload={},
@@ -81,6 +78,25 @@ def enqueue_finalize(db: Session, kb_id: str) -> Optional[KBWikiJob]:
         db.rollback()
         return _find_open_finalize(db, kb_id)
     return job
+
+def _mark_running(db: Session, job_id: str, expected_status: str, worker_id: str) -> int:
+    """条件更新认领：多个进程同时抢时只有一个能改到行。不提交。"""
+    now = utc_now()
+    return (
+        db.query(KBWikiJob)
+        .filter(KBWikiJob.job_id == job_id, KBWikiJob.status == expected_status)
+        .update(
+            {
+                "status": "running",
+                "claimed_by": worker_id,
+                "claimed_at": now,
+                "heartbeat_at": now,
+                "attempt": KBWikiJob.attempt + 1,
+                "updated_at": now,
+            },
+            synchronize_session=False,
+        )
+    )
 
 def claim_next_job(db: Session, worker_id: str) -> Optional[KBWikiJob]:
     """认领一个待跑作业。"""
@@ -102,21 +118,7 @@ def claim_next_job(db: Session, worker_id: str) -> Optional[KBWikiJob]:
     if candidate is None:
         return None
     previous_status = candidate.status
-    updated = (
-        db.query(KBWikiJob)
-        .filter(KBWikiJob.job_id == candidate.job_id, KBWikiJob.status == previous_status)
-        .update(
-            {
-                "status": "running",
-                "claimed_by": worker_id,
-                "claimed_at": utc_now(),
-                "heartbeat_at": utc_now(),
-                "attempt": KBWikiJob.attempt + 1,
-                "updated_at": utc_now(),
-            },
-            synchronize_session=False,
-        )
-    )
+    updated = _mark_running(db, candidate.job_id, previous_status, worker_id)
     db.commit()
     if not updated:
         return None  # 被别人抢走了，下一轮再来
@@ -140,25 +142,7 @@ def claim_sibling_ingest_jobs(db: Session, worker_id: str, kb_id: str, limit: in
         .limit(limit)
         .all()
     )
-    claimed: List[KBWikiJob] = []
-    for job in candidates:
-        updated = (
-            db.query(KBWikiJob)
-            .filter(KBWikiJob.job_id == job.job_id, KBWikiJob.status == "pending")
-            .update(
-                {
-                    "status": "running",
-                    "claimed_by": worker_id,
-                    "claimed_at": utc_now(),
-                    "heartbeat_at": utc_now(),
-                    "attempt": KBWikiJob.attempt + 1,
-                    "updated_at": utc_now(),
-                },
-                synchronize_session=False,
-            )
-        )
-        if updated:
-            claimed.append(job)
+    claimed = [job for job in candidates if _mark_running(db, job.job_id, "pending", worker_id)]
     db.commit()
     if claimed:
         logger.info("Wiki 合批：额外认领 %d 个同库摄入作业 kb=%s", len(claimed), kb_id)
@@ -188,17 +172,7 @@ def heartbeat(db: Session, job_id: str, progress: Optional[dict] = None) -> None
     db.commit()
 
 def finish_job(db: Session, job_id: str, *, progress: Optional[dict] = None) -> None:
-    db.query(KBWikiJob).filter(KBWikiJob.job_id == job_id).update(
-        {
-            "status": "succeeded",
-            "finished_at": utc_now(),
-            "updated_at": utc_now(),
-            "last_error": None,
-            **({"progress": progress} if progress is not None else {}),
-        },
-        synchronize_session=False,
-    )
-    db.commit()
+    finish_jobs(db, [job_id], progress=progress)
 
 def fail_job(db: Session, job: KBWikiJob, error: str) -> None:
     """作业失败：还有重试机会就退回 pending，否则终结。"""
@@ -253,21 +227,3 @@ def kb_job_summary(db: Session, kb_id: str) -> dict:
         "progress": (active.progress if active else {}) or {},
         "last_error": last_failed.last_error if last_failed else None,
     }
-
-def pending_document_ids(db: Session, kb_id: str) -> List[str]:
-    """还排在队列里等待处理的文档 ID（去重）。"""
-    rows = (
-        db.query(KBWikiJob)
-        .filter(
-            KBWikiJob.kb_id == kb_id,
-            KBWikiJob.job_type == JOB_INGEST,
-            KBWikiJob.status.in_(("pending", "running")),
-        )
-        .all()
-    )
-    collected: List[str] = []
-    for row in rows:
-        for document_id in (row.payload or {}).get("document_ids", []):
-            if document_id not in collected:
-                collected.append(document_id)
-    return collected

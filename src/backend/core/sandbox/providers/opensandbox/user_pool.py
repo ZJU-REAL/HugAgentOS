@@ -88,11 +88,9 @@ class _JupyterUserPool:
         sbx: Any,
         *,
         reuse: bool,
-        destroy: bool = True,
         can_destroy: Optional[Callable[[], bool]] = None,
     ) -> None:
-        should_destroy: Optional[Any] = None
-        allowed = lambda: destroy and (can_destroy is None or can_destroy())
+        allowed = can_destroy or (lambda: True)
         async with self._lock:
             self._in_flight[user_id] = max(self._in_flight.get(user_id, 0) - 1, 0)
             if reuse and allowed() and not self._closed:
@@ -100,12 +98,9 @@ class _JupyterUserPool:
                 if len(q) < self._max_idle_per_user:
                     q.append((sbx, time.monotonic()))
                     logger.info("[jupyter-user-pool] release user=%s sandbox_id=%s -> idle (idle_count=%d)", user_id, getattr(sbx, "id", "?"), len(q))
-                else:
-                    should_destroy = sbx
-            else:
-                should_destroy = sbx
-        if should_destroy is not None and allowed():
-            await self._safe_destroy(should_destroy)
+                    return
+        if allowed():
+            await self._safe_destroy(sbx)
 
     async def adopt(self, user_id: str, sbx: Any) -> bool:
         if self._closed:

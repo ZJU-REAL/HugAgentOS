@@ -53,8 +53,6 @@
 .jx-citeRef:focus-visible{outline:2px solid var(--color-primary); outline-offset:1px;}
 .jx-citeRef-icon{width:10px; height:10px; object-fit:contain; vertical-align:-1px; margin-right:4px; opacity:.5;}
 .jx-citeRef:hover .jx-citeRef-icon{opacity:.85;}
-.jx-citPopover .ant-popover-inner{border-radius:var(--radius-md); padding:0; overflow:hidden;}
-.jx-citPopover .ant-popover-inner-content{padding:0;}
 .jx-citCard{max-width:320px; padding:12px 14px; font-size:13px; cursor:pointer;}
 .jx-citCard--missing{color:var(--color-text-placeholder); font-size:12px; cursor:default;}
 .jx-citCard-head{display:flex; align-items:center; gap:5px; margin-bottom:6px;}

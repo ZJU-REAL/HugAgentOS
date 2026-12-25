@@ -25,19 +25,16 @@ interface LoopLivePlan {
 interface LoopState {
   loops: LoopItem[];
   loading: boolean;
-  selectedId: string | null;
-  setSelectedId: (id: string | null) => void;
   fetchLoops: () => Promise<void>;
   refreshOne: (loopId: string) => Promise<void>;
   upsert: (loop: LoopItem) => void;
 
-  // ── In-conversation live plan bar ──
   livePlan: LoopLivePlan | null;
   startLivePlan: (chatId: string, objective: string) => void;
   setLiveLoopId: (loopId: string) => void;
   setLivePlanReqs: (reqs: LoopPlanReq[], objective?: string) => void;
   setLiveCurrent: (id: string | null, progress?: string) => void;
-  setLiveReviewing: (on: boolean, id: string | null, secondPass: boolean) => void;
+  setLiveReviewing: (on: boolean, id: string | null) => void;
   markLivePassed: (id: string, progress?: string) => void;
   reviveLivePlan: () => void;              // On "continue", revive the terminal-state plan bar back to running
   finishLivePlan: (status: string) => void;
@@ -68,8 +65,6 @@ function saveLivePlan(p: LoopLivePlan | null) {
 export const useLoopStore = create<LoopState>((set, get) => ({
   loops: [],
   loading: false,
-  selectedId: null,
-  setSelectedId: (id) => set({ selectedId: id }),
   fetchLoops: async () => {
     set({ loading: true });
     try {
@@ -98,7 +93,6 @@ export const useLoopStore = create<LoopState>((set, get) => ({
       return { loops: next };
     }),
 
-  // ── In-conversation live plan bar (persisted, restorable on refresh) ──
   livePlan: loadLivePlan(),
   startLivePlan: (chatId, objective) => {
     const next: LoopLivePlan = { chatId, objective, requirements: [], currentId: null, progress: '', status: 'running' };
@@ -133,7 +127,7 @@ export const useLoopStore = create<LoopState>((set, get) => ({
       saveLivePlan(next);
       return { livePlan: next };
     }),
-  setLiveReviewing: (on, id, _secondPass) =>
+  setLiveReviewing: (on, id) =>
     set((s) => {
       if (!s.livePlan) return s;
       // Only update when the event corresponds to the current requirement (avoid stale events misplacing state); during verification currentId is also aligned.

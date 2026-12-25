@@ -6,8 +6,6 @@
 import type { ChatEvent, Engine, FileDecision, QuestionAnswer } from './engine.js';
 import { CliError, EXIT, errorMessage } from './errors.js';
 
-type TurnStatus = 'completed' | 'failed' | 'cancelled';
-
 /** What main.ts hands the text and JSON modes. The engine may not be connected yet. */
 export interface HeadlessOptions {
   engine: Engine;
@@ -21,8 +19,7 @@ export interface HeadlessOptions {
 }
 
 interface TurnResult {
-  status: TurnStatus;
-  chatId: string;
+  status: 'completed' | 'failed' | 'cancelled';
   runId?: string;
   error?: string;
 }
@@ -102,7 +99,7 @@ export function eventError(event: ChatEvent): string {
 }
 
 async function runTurn(engine: Engine, chatId: string, message: string, options: TurnOptions): Promise<TurnResult> {
-  const result: TurnResult = { status: 'completed', chatId };
+  const result: TurnResult = { status: 'completed' };
   let failure: string | undefined;
   let endStatus: string | undefined;
   try {
@@ -158,7 +155,7 @@ function describeConfirm(event: ChatEvent): string {
  * Ctrl+C during a turn: abort following, cancel the run on the server, then let the mode exit 130.
  * A second Ctrl+C exits at once.
  */
-export class Interrupt {
+class Interrupt {
   readonly controller = new AbortController();
   runId?: string;
   private cancelling?: Promise<void>;

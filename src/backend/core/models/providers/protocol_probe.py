@@ -44,10 +44,6 @@ class ProtocolProbeResult:
         }
 
 
-def _endpoint(base_url: str) -> str:
-    return f"{(base_url or '').rstrip('/')}/responses"
-
-
 async def detect_api_protocol(
     *,
     base_url: str,
@@ -61,7 +57,7 @@ async def detect_api_protocol(
         result.notes.append("base_url 为空，无法探测协议")
         return result
 
-    url = _endpoint(base_url)
+    url = f"{base_url.rstrip('/')}/responses"
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"

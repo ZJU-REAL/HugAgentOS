@@ -1,5 +1,4 @@
 @media (max-width:960px) and (max-height:700px) {
-  .jx-emptyPage--main .jx-heroBg{margin-top:clamp(12px, 4dvh, 28px);}
   .jx-emptyPage--main .jx-homeInput .jx-composer, .jx-emptyPage--main .jx-homeInput .jx-composerEditor, .jx-emptyPage--main .jx-homeInput .jx-composerPlaceholder{height:auto !important; min-height:42px !important;}
 }
 @media (max-width: 960px) {
@@ -8,7 +7,7 @@
   .jx-chatWrap{--jx-chat-wrap-right:max(12px, var(--jx-safe-r)); --jx-chat-wrap-left:max(12px, var(--jx-safe-l)); padding-right:var(--jx-chat-wrap-right); padding-left:var(--jx-chat-wrap-left);}
 }
 @media (max-width: 960px) {
-  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea, select, [contenteditable="true"], .ant-input, .ant-input-number-input, .ant-select-selection-search-input{font-size:16px;}
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea, select, [contenteditable="true"], .ant-input, .ant-input-number-input{font-size:16px;}
   .jx-emptyPage--main .jx-homeInput .jx-composerEditor, .jx-emptyPage--main .jx-homeInput .jx-composerPlaceholder, .jx-emptyPage--main .jx-homeInput .jx-composerPlaceholder::before{font-size:16px !important;}
   .jx-composerEditor, .jx-composerPlaceholder{font-size:16px;}
 }
@@ -22,5 +21,4 @@
   a, button, [role="button"], .jx-navItem, .jx-historyItem, .jx-msgActionBtn{-webkit-tap-highlight-color:transparent;}
 }
 @media (max-width: 960px) and (orientation: portrait) {
-  .jx-emptyPage--main .jx-heroBg{margin-top:auto; margin-bottom:auto; padding-top:clamp(16px, 4dvh, 44px);}
 }

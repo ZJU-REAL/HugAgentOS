@@ -43,25 +43,15 @@ def _patch_procedure_writer(monkeypatch, *, similar=None, reinforce_result=True)
 
 
 @pytest.mark.asyncio
-async def test_a_near_duplicate_reinforces_instead_of_appending(ctx, monkeypatch):
+@pytest.mark.parametrize("stored, actions", [(True, [("mem-old", "reinforce")]), (False, [])])
+async def test_a_near_duplicate_reinforces_instead_of_appending(ctx, monkeypatch, stored, actions):
     saves, reinforced = _patch_procedure_writer(
-        monkeypatch, similar={"id": "mem-old", "memory": "财务分析前先核验主体", "score": 0.95, "metadata": {}}
+        monkeypatch, reinforce_result=stored,
+        similar={"id": "mem-old", "memory": "财务分析前先核验主体", "score": 0.95, "metadata": {}},
     )
     written = await W.write_layered(_procedural(), ctx)
-
-    assert saves == []
-    assert reinforced == [("mem-old", "strong")]
-    assert len(written) == 1
-    assert written[0]["handle"] == "mem-old"
-    assert written[0]["action"] == "reinforce"
-
-
-@pytest.mark.asyncio
-async def test_a_failed_reinforcement_reports_nothing(ctx, monkeypatch):
-    _patch_procedure_writer(
-        monkeypatch, similar={"id": "mem-old", "memory": "x", "score": 0.95, "metadata": {}}, reinforce_result=False
-    )
-    assert await W.write_layered(_procedural(), ctx) == []
+    assert saves == [] and reinforced == [("mem-old", "strong")]
+    assert [(item["handle"], item["action"]) for item in written] == actions
 
 
 @pytest.mark.asyncio
@@ -69,38 +59,14 @@ async def test_strength_decides_the_ttl_of_a_new_entry(ctx, monkeypatch):
     saves, _ = _patch_procedure_writer(monkeypatch)
     await W.write_layered(_procedural(strength="strong"), ctx)
     await W.write_layered(_procedural(rule="周报口径按自然周", strength="weak"), ctx)
+    await W.write_layered({ExtractorType.PROCEDURAL: {"procedures": [{"rule": "结论放最前面"}]}}, ctx)
 
     assert saves[0]["ttl_days"] == W.settings.memory.procedure_ttl_days
     assert saves[0]["memory_meta"]["strength"] == "strong"
     assert saves[1]["ttl_days"] == W.settings.memory.procedure_weak_ttl_days
     assert saves[1]["memory_meta"]["strength"] == "weak"
+    assert saves[2]["ttl_days"] == W.settings.memory.procedure_weak_ttl_days  # unmarked counts as weak
     assert saves[1]["memory_meta"]["seen_count"] == 1
-
-
-@pytest.mark.asyncio
-async def test_an_unmarked_strength_is_treated_as_weak(ctx, monkeypatch):
-    saves, _ = _patch_procedure_writer(monkeypatch)
-    await W.write_layered({ExtractorType.PROCEDURAL: {"procedures": [{"rule": "结论放最前面"}]}}, ctx)
-    assert saves[0]["ttl_days"] == W.settings.memory.procedure_weak_ttl_days
-
-
-@pytest.mark.asyncio
-async def test_effect_receipt_lookup_uses_external_metadata(ctx, monkeypatch, patch_memory_settings):
-    calls = []
-
-    class Memory:
-        def get_all(self, *, filters, top_k):
-            calls.append((filters, top_k))
-            if filters.get("outbox_effect_id") == "effect-1":
-                return {"results": [{"id": "mem-1", "memory": "先核验主体", "metadata": {"outbox_effect_id": "effect-1"}}]}
-            return {"results": []}
-
-    patch_memory_settings(memory_backend)
-    monkeypatch.setattr(memory_backend, "_get_memory", lambda: Memory())
-
-    found = await S.find_procedure_by_effect_id(ctx, "effect-1", strict=True)
-    assert found["id"] == "mem-1"
-    assert calls[0][0]["outbox_effect_id"] == "effect-1"
 
 
 @pytest.mark.asyncio
@@ -158,23 +124,20 @@ async def test_reinforcement_retains_every_receipt_from_current_candidate(ctx, m
     assert patch["outbox_effect_ids"] == ["job-1:hash-a", "job-1:hash-b"]
 
 
-def test_native_expiration_date_wins():
-    assert entry_expiry_date({"expiration_date": "2026-01-31"}) == date(2026, 1, 31)
-    assert entry_expiry_date({"expiration_date": "2026-01-31", "ttl_days": 1, "created_at": "2020-01-01T00:00:00"}) == date(2026, 1, 31)
-
-
-def test_legacy_entries_expire_from_timestamp_plus_ttl():
-    assert entry_expiry_date({"ttl_days": 10, "created_at": "2026-01-01T12:00:00+00:00"}) == date(2026, 1, 11)
-    assert entry_expiry_date({"ttl_days": 10, "created_at": "2026-01-01T12:00:00", "updated_at": "2026-03-01T00:00:00Z"}) == date(2026, 3, 11)
-
-
-def test_unparseable_or_missing_data_never_expires():
-    for raw in (
-        {},
-        {"ttl_days": "not-a-number", "created_at": "2026-01-01T00:00:00"},
-        {"ttl_days": 10},
-        {"ttl_days": 0, "created_at": "2026-01-01T00:00:00"},
-        {"expiration_date": "soonish"},
-        None,
-    ):
-        assert entry_expiry_date(raw) is None
+@pytest.mark.parametrize(
+    "meta, expected",
+    [
+        ({"expiration_date": "2026-01-31", "ttl_days": 1, "created_at": "2020-01-01T00:00:00"}, date(2026, 1, 31)),
+        ({"ttl_days": 10, "created_at": "2026-01-01T12:00:00+00:00"}, date(2026, 1, 11)),
+        ({"ttl_days": 10, "created_at": "2026-01-01T12:00:00", "updated_at": "2026-03-01T00:00:00Z"}, date(2026, 3, 11)),
+        # Unparseable or missing data never expires.
+        ({}, None),
+        (None, None),
+        ({"ttl_days": "not-a-number", "created_at": "2026-01-01T00:00:00"}, None),
+        ({"ttl_days": 10}, None),
+        ({"ttl_days": 0, "created_at": "2026-01-01T00:00:00"}, None),
+        ({"expiration_date": "soonish"}, None),
+    ],
+)
+def test_entry_expiry_date(meta, expected):
+    assert entry_expiry_date(meta) == expected

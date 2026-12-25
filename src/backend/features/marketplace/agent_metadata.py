@@ -1,4 +1,3 @@
-"""agent metadata responsibilities."""
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
@@ -16,15 +15,6 @@ def bindings_of(d: Dict[str, Any]) -> Dict[str, List[str]]:
     return normalize_binding_lists(d.get("bindings"))
 
 
-def binding_counts(bindings: Dict[str, List[str]]) -> Dict[str, int]:
-    return {
-        "skill_count": len(bindings.get("skill_ids") or []),
-        "mcp_count": len(bindings.get("mcp_server_ids") or []),
-        "plugin_count": len(bindings.get("plugin_ids") or []),
-        "kb_count": len(bindings.get("kb_ids") or []),
-    }
-
-
 def make_market_meta(
     *, slug: str, name: str, avatar: str, summary: str, description: str, category: str,
     tags: Any, version: str, author: str, source: str, featured: bool, deletable: bool,
@@ -34,7 +24,9 @@ def make_market_meta(
         "slug": slug, "name": name or slug, "avatar": avatar or "", "summary": summary or "",
         "description": description or "", "category": category or DEFAULT_AGENT_CATEGORY,
         "tags": list(tags or []), "version": version or "1.0.0", "author": author,
-        "source": source, "featured": featured, "deletable": deletable, **binding_counts(bindings),
+        "source": source, "featured": featured, "deletable": deletable,
+        "skill_count": len(bindings["skill_ids"]), "mcp_count": len(bindings["mcp_server_ids"]),
+        "plugin_count": len(bindings["plugin_ids"]), "kb_count": len(bindings["kb_ids"]),
     }
 
 

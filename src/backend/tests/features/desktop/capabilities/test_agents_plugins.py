@@ -15,15 +15,24 @@ from core.capabilities.constants import KIND_AGENT, KIND_PLUGIN, KIND_SKILL
 from core.capabilities.manifest_protocol import (
     CapabilityManifestError,
     build_entity_manifest,
+    skill_content_hash,
     validate_entity_manifest,
 )
-from core.capabilities.reference import cloud_ref, profile_id
+from core.capabilities.reference import profile_id
 from core.db.models import InstalledPlugin, UserAgent, UserShadow
 from features.desktop.bridge import bundles, identity as bridge_identity
-from features.desktop.capabilities import agents as caps_agents, plugins as caps_plugins, registry, store
+from features.desktop.capabilities import agents as caps_agents, registry, store
+from features.desktop.capabilities.dependency import Context
+from features.desktop.capabilities.readiness import file_readiness
 from features.desktop.capability import entities, manifest_cache, service as cloud
 from tests.db_support import file_engine
-from tests.features.desktop.capabilities._cloud_identity import CLOUD_BASE, FakeCloud, cloud_token, zip_files
+from tests.features.desktop.capabilities._cloud_identity import (
+    CLOUD_BASE,
+    FakeCloud,
+    cloud_token,
+    install_cloud_component,
+    zip_files,
+)
 
 STATE = {
     "cloud_base": CLOUD_BASE,
@@ -46,19 +55,12 @@ def test_entity_manifest_roundtrip_and_strictness():
     assert validate_entity_manifest(json.loads(json.dumps(m)), "agent") == m
     with pytest.raises(CapabilityManifestError):
         validate_entity_manifest({**m, "kind": "plugin"}, "plugin")
-    bad = json.loads(json.dumps(m))
-    bad["entries"][0]["name"] = "改了"
     with pytest.raises(CapabilityManifestError):
-        validate_entity_manifest(bad, "agent")
-
-
-# ── 云端侧：从真实表构建清单与定义包 ──────────────────────────────────
+        validate_entity_manifest({**m, "entries": [{**entry, "name": "改了"}]}, "agent")
 
 
 @pytest.fixture
 def cloud_db(tmp_path, monkeypatch):
-    import core.db.models  # noqa: F401
-
     engine = file_engine(tmp_path / "cloud.db")
     factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
     monkeypatch.setattr(entities, "SessionLocal", factory)
@@ -127,9 +129,6 @@ def test_cloud_manifests_and_bundles(cloud_db):
         assert plugin_json["components"]["mcp"] == ["sites-site_publish"]
 
 
-# ── 本机侧：同步 + 落盘 + 组件归属 ─────────────────────────────────────
-
-
 @pytest.fixture
 def device(tmp_path, monkeypatch, index_db, caps_root):
     monkeypatch.setenv("SANDBOX_SKILLS_DIR", str(tmp_path / "ws" / "skills"))
@@ -144,9 +143,9 @@ def device(tmp_path, monkeypatch, index_db, caps_root):
     bundles.reset_for_tests()
 
 
-def _agent_def(name: str, **extra) -> dict:
+def _agent_def(name: str, agent_id: str = "ua_cloud") -> dict:
     return {
-        "agent_id": extra.get("agent_id", "ua_cloud"),
+        "agent_id": agent_id,
         "owner_type": "user",
         "name": name,
         "description": "",
@@ -194,23 +193,20 @@ def test_sync_prepares_definitions_and_plugin_readiness(device, monkeypatch):
         f"skill:{PROFILE}:sites-site-builder",
         f"mcp:{PROFILE}:sites-site_publish",
     }
-    ready = caps_plugins.readiness(pinst, cloud_server_ids=["sites-site_publish"])
+    bound = Context(available_mcp={"sites-site_publish"})
+    ready = file_readiness(pinst, bound)
     assert ready["ready"] is False and ready["missing_required"] == [
-        f"skill:{PROFILE}:sites-site-builder"
+        f"component_not_ready: skill:{PROFILE}:sites-site-builder"
     ]
-    registry.upsert(
-        profile_id=PROFILE,
-        ref=cloud_ref(STATE["cloud_base"], KIND_SKILL, "sites-site-builder", scope="shared"),
-        content_hash="b" * 64,
+    install_cloud_component(
+        KIND_SKILL,
+        "sites-site-builder",
+        {"SKILL.md": "site builder"},
+        skill_content_hash("site builder", {}),
+        profile=PROFILE,
     )
-    store.write_from_files(
-        KIND_SKILL, PROFILE, "sites-site-builder", "bbbbbbbbbbbb", {"SKILL.md": "site builder"}
-    )
-    registry.set_state(
-        f"skill:{PROFILE}:sites-site-builder", "ready", resolved_revision="bbbbbbbbbbbb"
-    )
-    assert caps_plugins.readiness(pinst, cloud_server_ids=["sites-site_publish"])["ready"] is True
-    assert caps_plugins.readiness(pinst, cloud_server_ids=[])["ready"] is False
+    assert file_readiness(pinst, bound)["ready"] is True
+    assert file_readiness(pinst, Context(available_mcp=set()))["ready"] is False
 
     # 清单里消失 → 撤销授权；保留历史引用所需的不可变内容
     monkeypatch.setattr("features.desktop.bridge.cloud_http.get", FakeCloud().get)
@@ -241,7 +237,7 @@ def test_visible_list_merges_and_resolves_names(device, monkeypatch):
     ]
     visible = caps_agents.merge_visible("u", local_rows)
     assert sorted(v["name"] for v in visible) == ["本地助手"]  # 同名冲突：两份都不可见，直到用户选择
-    assert "写手" in caps_agents.last_resolution("u").conflicts
+    assert "写手" in caps_agents.resolve_visible("u", local_rows).conflicts
     registry.set_preference(
         KIND_AGENT, "写手", registry.install_id(KIND_AGENT, PROFILE, "ua_cloud"), chosen_by="u"
     )
@@ -265,18 +261,3 @@ def test_local_agent_projection(device):
     assert caps_agents.remove_local_agent("ua_l") and store.revisions(KIND_AGENT, "local", "ua_l") == []
 
 
-def test_local_plugin_projection(device):
-    definition = {
-        "install_id": "sites@u",
-        "slug": "sites",
-        "name": "站点",
-        "version": "1",
-        "components": {"skills": ["sites-a"], "mcp": ["sites-site_publish"]},
-    }
-    comp = caps_plugins.publish_local_plugin(definition, owner_user_id="u")
-    assert json.loads((comp.path / "plugin.json").read_text())["slug"] == "sites"
-    assert set(registry.components_of("plugin:local:sites")) == {
-        "skill:local:sites-a",
-        "mcp:local:sites-site_publish",
-    }
-    assert caps_plugins.remove_local_plugin("sites") and registry.components_of("plugin:local:sites") == {}

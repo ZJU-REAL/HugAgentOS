@@ -1,7 +1,6 @@
 """Upgrade only stock desktop file-delivery instructions in saved versions."""
 
-from copy import deepcopy
-import sqlalchemy as sa
+from core.db.data_repair import edit_desktop_prompt_versions
 
 REPLACEMENTS = {
     "guidance": (
@@ -36,25 +35,14 @@ def upgrade_desktop_cwd_prompts(conn):
 
 
 def _upgrade_parts(conn, replacements):
-    blocks = sa.table("content_blocks", sa.column("id", sa.String), sa.column("payload", sa.JSON))
-    payload = conn.execute(
-        sa.select(blocks.c.payload).where(blocks.c.id == "prompt_versions")
-    ).scalar_one_or_none()
-    if not isinstance(payload, dict):
-        return 0
-    updated = deepcopy(payload)
-    count = 0
-    for version in updated.get("versions", []):
-        if version.get("kind") != "desktop":
-            continue
+    def edit(version):
+        count = 0
         for part in version.get("parts", []):
             pair = replacements.get(part.get("part_id"))
             content = part.get("content", "")
             if pair and pair[0] in content:
                 part["content"] = content.replace(*pair)
                 count += 1
-    if count:
-        conn.execute(
-            blocks.update().where(blocks.c.id == "prompt_versions").values(payload=updated)
-        )
-    return count
+        return count
+
+    return edit_desktop_prompt_versions(conn, edit)

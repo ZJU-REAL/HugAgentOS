@@ -14,7 +14,6 @@ interface Props {
   unread: boolean;
   onOpen: () => void;
   onSettings: () => void;
-  /** 执行、暂停之后刷新执行记录 */
   onChanged: () => void;
 }
 

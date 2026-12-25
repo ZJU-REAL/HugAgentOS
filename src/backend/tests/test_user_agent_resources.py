@@ -2,28 +2,22 @@
 
 from features.desktop.capabilities.agents import AgentDefinition
 
+import features.desktop.models  # noqa: F401 - its tables exist before the shared engine is built
 import pytest
 
 from core.db.models import AdminMcpServer
 from core.capabilities.agents.edition import UserAgentService
 
 
-def _mcp(
-    server_id: str,
-    *,
-    owner_user_id: str | None = None,
-    enabled: bool = True,
-    source_plugin: str | None = None,
-) -> AdminMcpServer:
+def _mcp(server_id: str, *, enabled: bool = True, **kw) -> AdminMcpServer:
     return AdminMcpServer(
         server_id=server_id,
-        display_name=server_id.replace("_", " ").title(),
-        description=f"{server_id} description",
+        display_name=server_id,
+        description=server_id,
         transport="streamable_http",
         url=f"https://example.test/{server_id}/mcp/",
-        owner_user_id=owner_user_id,
-        source_plugin=source_plugin,
         is_enabled=enabled,
+        **kw,
     )
 
 
@@ -54,24 +48,9 @@ def test_available_resources_include_personally_disabled_mcps(
         'core.capabilities.catalog.runtime.get_runtime_catalog',
         lambda _db, include_runtime_details=False: {
             "mcp": [
-                {
-                    "id": "catalog_only",
-                    "name": "Catalog only",
-                    "description": "Catalog-defined umbrella tool",
-                    "enabled": True,
-                },
-                {
-                    "id": "catalog_admin_disabled",
-                    "name": "Catalog disabled",
-                    "description": "Administrator-disabled tool",
-                    "enabled": False,
-                },
-                {
-                    "id": "builtin_plugin_tool",
-                    "name": "Plugin component",
-                    "description": "Must be selected through its plugin",
-                    "enabled": True,
-                },
+                {"id": "catalog_only", "name": "Catalog only", "description": "", "enabled": True},
+                {"id": "catalog_admin_disabled", "name": "Off", "description": "", "enabled": False},
+                {"id": "builtin_plugin_tool", "name": "Plugin", "description": "", "enabled": True},
             ]
         },
     )

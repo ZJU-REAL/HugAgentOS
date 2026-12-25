@@ -2,13 +2,11 @@
 from __future__ import annotations
 from typing import Any, Dict, List, Optional
 
+
 def change_preview(candidate) -> Dict[str, Any]:
     """The concrete content of the proposed change.
 
-    A one-line hypothesis explains *why* something is proposed and says nothing
-    about *what* it is. Approving a distilled skill without being able to read
-    its body is not a decision, it is a guess — the text was already in the IR,
-    it was simply never sent to the page that asks the user to accept it.
+    The hypothesis explains *why* something is proposed; this shows *what* it is.
     """
     ir = candidate.ir or {}
     kind = str(candidate.target_kind or "")
@@ -41,35 +39,28 @@ def change_preview(candidate) -> Dict[str, Any]:
                     ],
                 }
     if kind == "skill":
-        # Sequence-only candidates are the common output of the personal
-        # evolution path.  They do not carry an authored SKILL.md, but approval
-        # still materialises a concrete name, description and ordered set of
-        # steps.  Surface that exact structure instead of returning {}, which
-        # made the frontend silently remove the detail button.
-        tools: List[str] = []
+        # Sequence-only candidates carry no authored SKILL.md, but approval still
+        # materialises a name, description and steps. Returning {} would make the
+        # frontend drop the detail button.
+        tools = tool_sequence_of_ir(ir)
         constraints: List[Dict[str, Any]] = []
         for change in changes:
-            sequence = change.get("tool_sequence")
-            if isinstance(sequence, list) and sequence and not tools:
-                tools = [str(tool) for tool in sequence]
             rules = change.get("ordering_constraints")
             if isinstance(rules, list) and rules:
                 constraints = [dict(rule) for rule in rules if isinstance(rule, dict)]
 
+        # Reuse the materialiser's wording so the preview and the installed skill
+        # never disagree about what the user accepted.
+        from core.evolution.cycle.skill_document import skill_description, skill_label, tools_from_constraints
+
         rules_only = not tools and bool(constraints)
         if rules_only:
-            from core.evolution.cycle.skill_document import tools_from_constraints as _tools_from_constraints
-
-            tools = _tools_from_constraints(constraints)
+            tools = tools_from_constraints(constraints)
         if tools:
-            # Reuse the materialiser's wording so the preview and the installed
-            # skill never disagree about what the user accepted.
-            from core.evolution.cycle.skill_document import skill_description as _skill_description, skill_label as _skill_label
-
             return {
                 "type": "skill_sequence",
-                "display_name": _skill_label(tools, rules_only=rules_only),
-                "description": _skill_description(tools, constraints, rules_only=rules_only),
+                "display_name": skill_label(tools, rules_only=rules_only),
+                "description": skill_description(tools, constraints, rules_only=rules_only),
                 "allowed_tools": tools,
                 "steps": tools,
                 "ordering_constraints": constraints,

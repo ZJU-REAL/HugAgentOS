@@ -29,14 +29,11 @@ def _b64(text):
 def callback_base_candidates() -> List[str]:
     """沙箱回调后端的候选基址，按可靠性排序。
 
-    ⚠️ 这里**不能**只有一个写死的默认值。沙箱与后端的网络关系随部署形态而变：
-    本机开发时沙箱不在 compose 网络里（只有宿主映射端口可达），而 HugAgentOS /
-    主测试机上沙箱容器与 backend 同在一张 docker 网络（服务名可达，
-    ``host.docker.internal`` 反而**解析不了**）。写死宿主的后果实测过：runner 起来后
-    第一发回调就 ``Name or service not known`` 当场死掉，作业永远停在 pending、
-    台账一条没有——用户只看见状态条上一个转圈的菊花，什么都不知道。
+    ⚠️ 这里**不能**只有一个写死的默认值：沙箱与后端可能同在一张 docker 网络（服务名可达，
+    ``host.docker.internal`` 反而解析不了），也可能不同网（只有宿主映射端口可达）。写错时
+    runner 第一发回调就死掉，作业永远停在 pending。所以给出候选表，启动前从沙箱里真探一次
+    （见 ``resolve_callback_base``）。
 
-    所以改成候选表 + 启动前从沙箱里真探一次（见 ``resolve_callback_base``）。
     候选全部来自配置（``settings.server``）：后端服务地址 ``BACKEND_INTERNAL_URL``、
     前端反代 ``FRONTEND_INTERNAL_API_URL``、宿主网关 ``HOST_GATEWAY_API_URL``。
     ``JOB_CALLBACK_URL`` 仍然是最高优先级的手动覆盖。
@@ -44,9 +41,8 @@ def callback_base_candidates() -> List[str]:
     server = settings.server
     if server.job_callback_url:
         return [server.job_callback_url]
-    # The desktop runner is a host subprocess. Docker DNS names do not exist
-    # there, and falling back to a different Docker instance would report job
-    # progress to the wrong backend. Remote/container providers keep their list.
+    # The desktop runner is a host subprocess: Docker DNS names do not exist there, and
+    # falling back to a different Docker instance would report to the wrong backend.
     if settings.deploy.is_local and settings.sandbox.provider == "script_runner":
         return [f"http://127.0.0.1:{server.port}"]
     ordered = (
@@ -118,12 +114,11 @@ async def resolve_callback_base(*, session_id: str, user_id: str, sandbox_launch
     """从沙箱里探出一个真正可达的回调基址；一个都不通就抛错（**不许静默启动**）。
 
     宁可在提交作业这一步就失败——错误会原样回到模型和用户手上，而"启动成功但永远
-    没有进度"是最贵的失败形态：驱动干等、状态条转圈、用户等一小时才发现什么都没发生。
+    没有进度"是最贵的失败形态。
 
     探出的基址按沙箱实例记住：同一个沙箱的后续作业不再探测；沙箱被重建（实例 id 变了）
     就重新探；经它启动的作业没收到运行回执时，调用方用 ``forget_callback_base`` 作废。
     """
-
     candidates = callback_base_candidates()
     if settings.server.job_callback_url:
         return candidates[0]  # 手动指定即信任，不浪费一次探测

@@ -29,7 +29,5 @@ export function fileLabel(path: string, pages: MemoryPage[] = []): string {
   if (known) return pageTitle(known);
   const rel = path.replace(/^\/workspace\//, '');
   if (rel === 'memory/_index.md') return t('目录');
-  const page = /^memory\/([a-z0-9-]+)\.md$/.exec(rel);
-  if (page && !page[1].startsWith('_')) return page[1];
-  return rel;
+  return /^memory\/([a-z0-9-]+)\.md$/.exec(rel)?.[1] ?? rel;
 }

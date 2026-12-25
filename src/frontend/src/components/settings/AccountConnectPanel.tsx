@@ -39,7 +39,6 @@ export function AccountConnectPanel({ name, loses, connected, checking, account,
   return problem ? <AskCard title={problem} actions={connect} /> : <div className="jx-account">{connect}</div>;
 }
 
-/** 打开时正在读取登录状态。 */
 export function AccountChecking() {
   return <div className="jx-account" role="status"><Spin size="small" />{t('正在检查登录状态')}</div>;
 }

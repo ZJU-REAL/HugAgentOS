@@ -16,12 +16,9 @@ def session_root(root: str, session_id: str) -> str:
     return pathmod.join(root, ".sessions", hashlib.sha256(value.encode("utf-8")).hexdigest())
 
 
-# Backend-side view of the sandbox workspace root. Stays ``/workspace`` for the
-# Docker sidecar / opensandbox / cube containers (in-container absolute path). The
-# no-Docker local profile runs script_runner as a host subprocess pointed at a
-# real dir (e.g. ``~/.hugagent/workspace``) via ``SCRIPT_RUNNER_WORKSPACE`` — the
-# CLI exports it once so both the backend and the sidecar child agree. Kept as the
-# single source for every model-facing ``/workspace`` mention and path we build.
+# Backend-side view of the sandbox workspace root and the only source for every ``/workspace``
+# path we build or show to the model. Containers keep the default; the no-Docker local profile
+# exports a real host dir once, so the backend and its runner child agree.
 WORKSPACE = os.getenv("SCRIPT_RUNNER_WORKSPACE", "/workspace")
 
 # Below the workspace root, owned by the local runner: interpreter shims and the

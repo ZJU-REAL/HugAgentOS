@@ -13,13 +13,12 @@ The writer can be any API process while the watcher runs in another one.
 Wherever Redis is configured (the only place more than one process can serve,
 see :mod:`core.infra.worker_count`) the announcement is also published on one
 channel, and each process keeps one subscriber thread that bumps its local
-keys for announcements made by other processes (its own were bumped when they
-were announced). Pub/sub does not store messages, so every (re)subscribe bumps every
-local key once: whatever was announced while nobody listened is found by that
-one look. An announcement the publisher could not send stays in its outbox
-and is sent once Redis answers again, so a failure on the publishing side
-only delays the wake-up, like one on the listening side. A watcher also always
-looks once when it starts, which covers state written before it watched.
+keys for announcements made by other processes. Pub/sub stores nothing, so
+every (re)subscribe bumps every local key once to find what was announced while
+nobody listened, and an announcement that could not be sent stays in the
+publisher's outbox until Redis answers again: a failure on either side only
+delays the wake-up. A watcher also always looks once when it starts, which
+covers state written before it watched.
 
 Both Redis sides run on their own daemon threads with a synchronous client:
 the writing path never waits on Redis, and the subscriber belongs to no event
@@ -48,9 +47,7 @@ from core.infra.redis import create_sync_client, redis_configured
 logger = get_logger(__name__)
 
 _CHANNEL = "jx:change-signal"
-# Pause before trying Redis again; only paid while it is unreachable. Nothing
-# is lost by waiting: unsent announcements stay queued and every resubscribe
-# re-checks every local key.
+# Pause before trying Redis again while it is unreachable; nothing is lost by waiting.
 _RETRY_DELAY_SECONDS = 1.0
 # session.info entry: keys to announce once the session's outermost transaction commits.
 _PENDING = "_change_signal_pending"
@@ -155,8 +152,7 @@ def announce_on_commit(session: Session, key: str) -> None:
     """Announce ``key`` once ``session``'s outermost transaction commits.
 
     A rollback drops it, and a savepoint release does not announce: watchers
-    look only once the change is durable. Repeated calls in one transaction
-    announce once.
+    look only once the change is durable.
     """
     session.connection()  # begin it, so that rolling it back drops the key
     session.info.setdefault(_PENDING, {})[key] = None
@@ -198,11 +194,7 @@ def _settle(future: asyncio.Future) -> None:
 
 
 def _redis_bridge() -> "queue.SimpleQueue[str]":
-    """Start this process's publisher and subscriber threads once; returns the outbox.
-
-    Both share a token naming this process on the channel, so the subscriber
-    skips the announcements its own process already woke locally.
-    """
+    """Start this process's publisher and subscriber threads once; returns the outbox."""
     global _bridge
     pid = os.getpid()
     with _lock:
@@ -217,8 +209,7 @@ def _redis_bridge() -> "queue.SimpleQueue[str]":
 
 
 def _publish_forever(outbox: "queue.SimpleQueue[str]", token: str) -> None:
-    """Publish announced keys as ``"<token> <key>"``, in order, off every event
-    loop and request thread.
+    """Publish announced keys as ``"<token> <key>"``, in order.
 
     A key whose publish fails stays queued (once, however often it is announced
     meanwhile) and is sent when Redis answers again. The client is made inside

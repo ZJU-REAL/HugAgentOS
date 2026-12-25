@@ -16,5 +16,4 @@ export function validateApplication(value: unknown, context: ValidationContext =
   return applicationSemantics(app, {...context, capabilities: context.capabilities ?? HOST_CAPABILITIES});
 }
 
-export {validateContributions} from './contributions.js';
-export type {ValidatedContributions} from './contributions.js';
+export {validateContributions, type ValidatedContributions} from './contributions.js';

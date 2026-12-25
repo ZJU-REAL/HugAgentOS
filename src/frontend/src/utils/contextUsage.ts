@@ -17,13 +17,8 @@ import type {
  * The UI labels measured and estimated portions separately.
  */
 
-// Matches CJK ideographs, kana, hangul and full-width forms — the ranges that
-// tokenize to roughly one token per character.
-//
-// 原实现是一条正则 `/[぀-ヿ㐀-䶿一-鿿豈-﫿가-힯＀-／０-￯]/g`，
-// 这里展开成等价的码位区间做逐码元判定（全 BMP 逐码位比对过，计数完全一致）。
-// 注意第三段是原正则里 `一-鿿` 与 `豈-﫿` 两段合并后的结果，连带把韩文区和
-// 代理区码元也算作 CJK —— 这是现状行为，改它会让界面上的 token 估算数字变化，故原样保留。
+// CJK ideographs, kana, hangul and full-width forms — roughly one token per character.
+// 第三段连带把韩文区和代理区码元也算作 CJK：改它会让界面上的 token 估算数字变化，故保留。
 function isCjkCodeUnit(c: number): boolean {
   return (c >= 0x3040 && c <= 0x30ff)
     || (c >= 0x3400 && c <= 0x4dbf)
@@ -32,11 +27,8 @@ function isCjkCodeUnit(c: number): boolean {
 }
 
 /** Rough token estimate for a piece of mixed CN/EN text.
- *
- *  逐码元累计，不用 `text.match(CJK_RE)`：后者会把每一个命中字符都物化成一个
- *  独立字符串塞进数组 —— 一份 300 万字的工具结果光这一步就要多申请 67MB 堆，
- *  而上下文用量条在流式输出期间是每帧重算的，几帧就能把标签页的内存打爆。
- *  结果与原实现在整个 BMP 上逐码位一致，界面数字不变。 */
+ *  逐码元累计，不用 `text.match`：后者为每个命中字符建一个字符串，而用量条在流式期间每帧重算，
+ *  几百万字的工具结果几帧就能打爆内存。 */
 export function estimateTokens(text: string): number {
   if (!text) return 0;
   let cjk = 0;
@@ -57,7 +49,7 @@ function serialize(value: unknown): string {
   }
 }
 
-// ── Context-window lookup ────────────────────────────────────────────────
+// Context-window lookup
 // The only sources are the backend's real per-model window: the snapshot's
 // `context_window` (the endpoint actually called) and the configured
 // `context_length` (ModelProvider.extra_config.context_length, surfaced via
@@ -85,7 +77,7 @@ export function resolveContextWindow({
   return null;
 }
 
-// ── Auto-detection wording ───────────────────────────────────────────────
+// Auto-detection wording
 // The backend (core/llm/providers/context_probe.py) can read a model's real window off
 // the vendor instead of making the operator look it up. It reports how it learned the
 // number, and the wording below keeps that visible: a window the upstream published is
@@ -120,8 +112,6 @@ export function describeContextProbe(result: ContextProbeSummary): string {
   return base;
 }
 
-// ── Breakdown computation ────────────────────────────────────────────────
-
 export interface ContextBreakdown {
   /** User + assistant message text ("提示词/对话"). */
   messages: number;
@@ -135,7 +125,6 @@ export interface ContextBreakdown {
   system: number;
   /** The current unsent composer draft ("当前输入"). */
   input: number;
-  /** Sum of all buckets. */
   total: number;
 }
 
@@ -184,11 +173,8 @@ interface MsgTokens {
 // that changed during streaming.
 const msgCache = new WeakMap<ChatMessage, MsgTokens>();
 
-// 工具调用同样是不可变快照（chatStream 每次更新都整个替换对象），所以也能按对象
-// 身份记账。这一层缓存是必须的：正在流式输出的那条消息**不进** msgCache，于是它
-// 名下每个工具结果都会被逐帧重新 JSON.stringify + 重新扫一遍 —— 读一个大文件的
-// 结果动辄几 MB，每秒重算十几次，内存和主线程都撑不住。已经跑完的工具调用对象
-// 身份不再变化，缓存一次即可；还在跑的那个换了新对象，自然重算。
+// 工具调用也是不可变快照，按对象身份记账：正在流式输出的消息不进 msgCache，没有这层缓存
+// 它名下几 MB 的工具结果每帧都要重新 stringify + 扫描。
 const toolCallCache = new WeakMap<ToolCall, number>();
 
 function tokensForToolCall(tc: ToolCall): number {
@@ -226,7 +212,6 @@ function tokensForMessage(m: ChatMessage): MsgTokens {
 }
 
 interface BreakdownOptions {
-  /** Current unsent composer draft. */
   draft?: string;
   /** Files staged in the composer but not yet sent. */
   stagedFiles?: StagedFileEstimate[];

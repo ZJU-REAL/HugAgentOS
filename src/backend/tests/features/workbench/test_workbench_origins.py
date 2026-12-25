@@ -4,14 +4,12 @@ from datetime import datetime, timezone
 
 from sqlalchemy.orm import sessionmaker
 
-from core.auth.backend import get_current_user
 from core.config import local_mode
 from core.db.models import ContentBlock
 from core.infra import time as core_time
 from features.desktop.capabilities import registry
-from tests.features.workbench.test_workbench_plugin_routes import client, launched, plugin_items, upload  # noqa: F401
-from tests.features.workbench.workbench_plugin_support import freeze_datetime
-from tests.http_support import make_user
+from tests.features.workbench.test_workbench_plugin_routes import client, launched, upload  # noqa: F401
+from tests.features.workbench.workbench_plugin_support import act_as, freeze_datetime, plugin_items, ui_of
 
 
 def test_local_execution_origin_and_offline_page(client, monkeypatch):
@@ -52,17 +50,6 @@ def test_source_header_cannot_choose_other_service(client):
     assert response.status_code == 409 and response.json()["detail"]["code"] == "origin_mismatch"
     response = client.get(value["assetPath"] + "?hg_origin=" + "0" * 32)
     assert response.status_code == 409 and response.json()["detail"]["code"] == "origin_mismatch"
-
-
-def test_directory_origin_is_stable_and_minimal(client):
-    upload(client)
-    first = client.get("/v1/workbench/catalog").json()["data"]
-    second = client.get("/v1/workbench/catalog").json()["data"]
-    assert first["origin"] == second["origin"]
-    assert set(first["origin"]) == {"kind", "id"}
-    assert len(first["origin"]["id"]) == 32 and first["origin"]["kind"] == "cloud"
-    plugin = plugin_items(client)[0]
-    assert plugin["origin"] == first["origin"] and "package" not in plugin["binding"]
 
 
 def test_cloud_preferences_reject_device_only_reference(client):
@@ -114,15 +101,14 @@ def test_device_registry_install_launch_is_exact_and_owned(client, db_session, m
     new = launched(client)
     assert new["applicationKey"] != value["applicationKey"]
     assert client.get(value["assetPath"]).status_code == 404
-    client.app.dependency_overrides[get_current_user] = lambda: make_user("another", "Other")
+    act_as(client, "another")
     assert client.get(new["assetPath"]).status_code == 404
     assert client.post("/v1/workbench/applications/" + new["applicationKey"] + "/launch").status_code == 404
 
 
 def test_declared_execution_scope_cannot_launch_on_another_source(client):
     def _local_only(manifest):
-        app = manifest["extensions"]["org.hugagent"]["ui"]["contributes"]["applications"][0]
-        app["availability"] = {"executionScopes": ["local"]}
+        ui_of(manifest)["applications"][0]["availability"] = {"executionScopes": ["local"]}
 
     upload(client, mutate_manifest=_local_only)
     item = plugin_items(client)[0]

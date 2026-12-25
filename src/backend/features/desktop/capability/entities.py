@@ -10,11 +10,7 @@ from core.db.engine import SessionLocal
 from features.desktop.capability import manifest_cache
 from features.desktop.capability.credentials import CapabilityContentRejected
 
-# ── 智能体 / 插件清单与定义包（云端侧） ──────────────────────────────────
-#
-# 两类都是纯定义（没有脚本、没有二进制），定义体随清单哈希发布，正文按
-# bundle 下发；本机侧按同一哈希核对后落到 R/agents、R/plugins 的 profile 目录。
-# 模型服务密钥、企业上游地址永远不进这些文件。
+# 模型服务密钥、企业上游地址永远不进这些定义文件。
 
 _AGENT_PUBLIC_KEYS = (
     "agent_id",

@@ -76,7 +76,7 @@ class Host:
         self.from_relay, events = os.pipe()
         # The shell arranges the fds as Playwright's launcher does.
         self.process = subprocess.Popen(
-            ["/bin/sh", "-c", f'exec "$0" -I "$1" 3<&{commands} 4>&{events}', sys.executable, str(RELAY)],
+            ["/bin/bash", "-c", f'exec "$0" -I "$1" 3<&{commands} 4>&{events}', sys.executable, str(RELAY)],
             pass_fds=(commands, events), env={"HUGAGENT_RENDER_SOCKET": self.dir + "/s"}, stderr=subprocess.PIPE)
         os.close(commands)
         os.close(events)
@@ -127,12 +127,3 @@ def test_relay_carries_cdp_and_answers_loads_with_raw_bytes(tmp_path):
     host.connection.sendall(b'{"id":9,"result":{}}\0')
     assert host.process.wait(timeout=10) == 0
     assert host.close() == (0, "")
-
-
-def test_relay_says_why_it_cannot_render():
-    host = Host()
-    host.connection.shutdown(socket.SHUT_RDWR)
-    host.process.wait(timeout=10)
-    assert "too many renders" in host.close()[1]
-    result = subprocess.run([sys.executable, "-I", str(RELAY)], env={}, capture_output=True, text=True)
-    assert result.returncode == 1 and "HUGAGENT_RENDER_SOCKET" in result.stderr

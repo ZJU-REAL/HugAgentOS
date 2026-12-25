@@ -1,7 +1,5 @@
 import { apiDelete, apiGet, apiPatch, apiPost, apiPut } from './core';
 
-// ── Personal API keys ────────────────────────────────────────────────────
-
 export interface ApiKeyItem {
   id: string;
   name: string;
@@ -38,8 +36,6 @@ export async function toggleApiKey(keyId: string, enabled: boolean): Promise<voi
 export async function revokeApiKey(keyId: string): Promise<void> {
   await apiDelete(`/v1/me/api-keys/${encodeURIComponent(keyId)}`);
 }
-
-// ── Personal system settings (delegated to users on CE: model providers / service configs / my logs) ──
 
 interface SystemAccessInfo {
   allowed: boolean;
@@ -99,8 +95,6 @@ interface ServiceTestResult {
 export async function testMyServiceConfig(groupKey: string): Promise<ServiceTestResult> {
   return apiPost<ServiceTestResult>(`/v1/me/system/service-configs/test/${encodeURIComponent(groupKey)}`);
 }
-
-// ── Model provider management (/v1/models, gate = require_system_settings) ──
 
 export interface ModelProviderItem {
   provider_id: string;

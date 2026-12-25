@@ -75,8 +75,7 @@ export function ToolRunShell({ steps, isStreaming, isTail, idleMs = 0, agentSlot
   const tools = useMemo(() => steps.flatMap((s) => (s.kind === 'tool' ? [s.tool] : [])), [steps]);
   const hasTools = tools.length > 0;
   const toolStatuses = useMemo(() => tools.map((tool) => computeEffectiveStatus(tool, isStreaming)), [tools, isStreaming]);
-  const compactions = steps.flatMap((s) => (s.kind === 'compaction' ? [s.progress] : []));
-  const lastCompaction = compactions[compactions.length - 1];
+  const lastCompaction = steps.flatMap((s) => (s.kind === 'compaction' ? [s.progress] : [])).at(-1);
   const phase = runPhase(steps, { isStreaming: !!isStreaming, isTail, idleMs, anyToolRunning: toolStatuses.includes('running') });
   const running = phase !== 'done';
 

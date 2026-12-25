@@ -45,12 +45,7 @@ def sanitize_log(text: str) -> str:
 
 
 class LoggingMiddleware:
-    """Pure ASGI logging middleware — does NOT wrap the response body.
-
-    Unlike ``@app.middleware("http")`` (BaseHTTPMiddleware), this class
-    intercepts only the response *start* message to capture the status
-    code and attach headers, then passes all body chunks straight through.
-    """
+    """Logs each request; touches only the response *start* message, never the body chunks."""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -62,7 +57,7 @@ class LoggingMiddleware:
 
         request = Request(scope)
         trace_id = request.headers.get("X-Trace-ID") or generate_trace_id()
-        user_id = getattr(request.state, "user_id", None) if hasattr(request, "state") else None
+        user_id = getattr(request.state, "user_id", None)
         chat_id = request.query_params.get("chat_id") or request.path_params.get("chat_id")
 
         start_time = time.time()
@@ -74,7 +69,6 @@ class LoggingMiddleware:
                 nonlocal status_code
                 if message["type"] == "http.response.start":
                     status_code = int(message.get("status", 0))
-                    # Inject trace_id header
                     headers = list(message.get("headers", []))
                     headers.append((b"x-trace-id", trace_id.encode()))
                     message = {**message, "headers": headers}
@@ -83,18 +77,16 @@ class LoggingMiddleware:
             try:
                 await self.app(scope, receive, send_wrapper)
             except Exception as e:
-                duration = time.time() - start_time
                 logger.error(
                     "request_failed",
                     method=request.method,
                     path=sanitize_log(request.url.path),
                     error=str(e),
-                    latency=duration,
+                    latency=time.time() - start_time,
                     exc_info=True,
                 )
                 raise
             finally:
-                duration = time.time() - start_time
                 if status_code and not is_quiet_access_log(scope.get("endpoint")):
                     logger.info(
                         "request_completed",
@@ -102,7 +94,7 @@ class LoggingMiddleware:
                         path=sanitize_log(request.url.path),
                         client_ip=request.client.host if request.client else None,
                         status_code=status_code,
-                        latency=duration,
+                        latency=time.time() - start_time,
                     )
 
 
@@ -158,17 +150,9 @@ class RequestSizeLimitMiddleware:
 
 
 def setup_logging_middleware(app: FastAPI) -> None:
-    """Register request-size-limit and logging middleware on *app*.
-
-    Uses pure ASGI middleware classes (not @app.middleware) to avoid
-    breaking SSE streaming responses.
-
-    Middleware is added via ``app.add_middleware`` in the order they
-    should wrap: first = outermost.
-    """
-    max_size = settings.server.max_request_size
+    """Register request-size-limit and logging middleware on *app*."""
     app.add_middleware(LoggingMiddleware)
-    app.add_middleware(RequestSizeLimitMiddleware, max_size=max_size)
+    app.add_middleware(RequestSizeLimitMiddleware, max_size=settings.server.max_request_size)
 
     from api.middleware.cors import SiteApiCorsMiddleware
     app.add_middleware(SiteApiCorsMiddleware)

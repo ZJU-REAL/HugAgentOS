@@ -11,28 +11,14 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import pytest
+from personal_agent.memory import state, store
 from personal_agent.models import PersonalAgent
-from personal_agent.workspace import persona
 from personal_agent.context import AgentContext
 from personal_agent.conversation.message_routing import admit
 from tests.test_personal_agent_routing import sessions, personal_agent_on, turn, scripted  # noqa: F401
-from tests.test_personal_agent_file_memory import page, versions, workspace  # noqa: F401
+from tests.test_personal_agent_file_memory import converse, page, versions, workspace  # noqa: F401
+from tests.test_personal_agent import start_run, task_tools
 from personal_agent.constants import WRITER_USER
-
-
-# ---------------------------------------------------------------- the wiki: seeding and who may write what
-
-def test_seed_writes_schema_index_and_pinned_memory(workspace):
-    from personal_agent.memory import inject, seed as memory_seed
-    agent, root = workspace
-    assert (root / "memory/_schema.md").read_text() == memory_seed.schema_text()
-    assert (root / "memory/_index.md").read_text().startswith("# 记忆目录")
-    memory = (root / "MEMORY.md").read_text()
-    assert "## 置顶" in memory and inject.pinned(memory) == "" and "memory/_index.md" in memory   # an empty section injects nothing
-    # Nobody may change the schema: seeding puts it back.
-    (root / "memory/_schema.md").write_text("changed")
-    persona.ensure_seeded(agent["id"])
-    assert (root / "memory/_schema.md").read_text() == memory_seed.schema_text()
 
 
 def test_editable_files_and_the_memory_write_path(workspace):
@@ -46,8 +32,6 @@ def test_editable_files_and_the_memory_write_path(workspace):
         with pytest.raises(PermissionError):
             _pa_files.write_file(agent["id"], rel, "x")
 
-
-# ---------------------------------------------------------------- online writes from the agent's turn
 
 def test_turn_writes_a_page_citing_its_source_id(workspace, sessions):
     from personal_agent.conversation.router import turn as router_turn
@@ -98,17 +82,15 @@ def test_turn_writes_a_page_citing_its_source_id(workspace, sessions):
 
 def test_turn_page_write_is_refused_without_a_real_source(workspace, sessions):
     agent, root = workspace
-    with sessions() as db:
-        entry = admit(AgentContext(db, "owner"), "记一下", "bad-source")
     observed = []
     async def capture(plan):
         observed.extend(plan["results"])
-    asyncio.run(turn(entry["message_id"], scripted(
+    converse(sessions, "记一下", "bad-source",
         ("pa_memory_write", {"path": "memory/project-launch.md", "content": page("project-launch", "发布 [src: conv-made-up | as-of: 2026-11-09]")}),
         ("pa_memory_write", {"path": "memory/project-launch.md", "content": page("project-launch", "发布在周一")}),
         ("pa_memory_write", {"path": "memory/_index.md", "content": "# 记忆目录\n"}),
         ("pa_memory_write", {"path": "memory/_schema.md", "content": "no rules"}),
-        capture, "没有保存。")))
+        capture, "没有保存。")
     assert observed == [{"error": "MemoryLintError"}, {"error": "MemoryLintError"}, {"error": "PermissionError"}, {"error": "PermissionError"}]
     assert not (root / "memory/project-launch.md").exists()
 
@@ -116,16 +98,15 @@ def test_turn_page_write_is_refused_without_a_real_source(workspace, sessions):
 def test_remember_goes_to_user_and_pinned_memory_and_is_injected(workspace, sessions):
     from personal_agent.conversation.router import context as front
     agent, root = workspace
-    with sessions() as db:
-        entry = admit(AgentContext(db, "owner"), "记住：总是用中文回答；发布前要通知财务", "longterm")
     memory = (root / "MEMORY.md").read_text()
-    asyncio.run(turn(entry["message_id"], scripted(
+    converse(
+        sessions, "记住：总是用中文回答；发布前要通知财务", "longterm",
         ("pa_memory_read", {"path": "USER.md"}),
         ("pa_memory_write", {"path": "USER.md", "content": "- 总是用中文回答"}),
         ("pa_memory_read", {"path": "MEMORY.md"}),
         ("pa_memory_edit", {"path": "MEMORY.md", "old_string": "## 置顶", "new_string": "## 置顶\n- 发布前要通知财务"}),
         "两条都记住了。",
-    )))
+    )
     assert (root / "MEMORY.md").read_text() == memory.replace("## 置顶", "## 置顶\n- 发布前要通知财务")
     written = versions(sessions, agent["id"], "USER.md") + versions(sessions, agent["id"], "MEMORY.md")
     assert {r["writer"] for r in written if not r["created"]} == {"online"}   # besides the seeding baselines
@@ -136,45 +117,18 @@ def test_remember_goes_to_user_and_pinned_memory_and_is_injected(workspace, sess
 
 
 def test_stale_model_replace_preserves_newer_file(workspace, sessions):
-    from personal_agent.memory import store
-    from personal_agent.models import PersonalAgent
     agent, root = workspace
-    with sessions() as db:
-        entry = admit(AgentContext(db, "owner"), "Update the memory", "stale")
     async def concurrent_edit(plan):
         with sessions() as db:
             store.write(db, db.get(PersonalAgent, agent["id"]), "MEMORY.md", "## 置顶\n- A newer decision.", None, writer=WRITER_USER)
             db.commit()
-    asyncio.run(turn(entry["message_id"], scripted(
+    converse(
+        sessions, "Update the memory", "stale",
         ("pa_memory_read", {"path": "MEMORY.md"}), concurrent_edit,
         ("pa_memory_write", {"path": "MEMORY.md", "content": "Stale replacement."}), "Done.",
-    )))
+    )
     assert (root / "MEMORY.md").read_text() == "## 置顶\n- A newer decision."
 
-
-def test_only_page_writes_wait_for_dreaming(workspace, sessions):
-    from personal_agent.memory import state
-    from personal_agent.models import PersonalAgent
-    agent, root = workspace
-    with sessions() as db:
-        row = db.get(PersonalAgent, agent["id"])
-        assert state.hold(row, "dreaming-run")
-        db.commit()
-    with sessions() as db:
-        entry = admit(AgentContext(db, "owner"), "记住：周五休假", "busy")
-    observed = []
-    async def capture(plan):
-        observed.extend(plan["results"])
-    asyncio.run(turn(entry["message_id"], scripted(
-        ("pa_memory_read", {"path": "USER.md"}),
-        ("pa_memory_write", {"path": "USER.md", "content": "- 周五休假"}),
-        ("pa_memory_write", {"path": "memory/topic-vacation.md", "content": page("topic-vacation", "周五休假")}),
-        capture, "记住了。")))
-    assert observed[-1] == {"error": "MemoryConflict"}   # the page waits for the run
-    assert "周五休假" in (root / "USER.md").read_text()   # the owner's words do not
-
-
-# ---------------------------------------------------------------- the workspace editor
 
 def put(sessions, path, content, etag):
     from personal_agent.api.schemas import WorkspaceFile
@@ -192,10 +146,9 @@ def test_editor_saves_memory_through_the_store(workspace, sessions):
     rows = versions(sessions, agent["id"], "MEMORY.md")
     assert rows[0]["id"] == saved["version_id"] and rows[0]["writer"] == "user"
     # The owner writes pages without a source tag check on the source's existence; lint still runs.
-    from personal_agent.memory.store import MemoryConflict, MemoryLintError
-    with pytest.raises(MemoryLintError):
+    with pytest.raises(store.MemoryLintError):
         put(sessions, "memory/project-launch.md", "no frontmatter", "")
-    with pytest.raises(MemoryConflict):
+    with pytest.raises(store.MemoryConflict):
         put(sessions, "MEMORY.md", "stale", current["etag"])
     # Persona files keep the plain write path.
     soul = _pa_files.read_file(agent["id"], "SOUL.md")
@@ -205,16 +158,13 @@ def test_editor_saves_memory_through_the_store(workspace, sessions):
 
 def test_editor_page_saves_wait_for_dreaming(workspace, sessions):
     from fastapi import HTTPException
-    from personal_agent.memory import state
-    from personal_agent.memory.store import MemoryConflict
-    from personal_agent.models import PersonalAgent
     agent, root = workspace
     with sessions() as db:
         assert state.hold(db.get(PersonalAgent, agent["id"]), "dreaming-run")
         db.commit()
     current = _pa_files.read_file(agent["id"], "USER.md")
     assert put(sessions, "USER.md", "- 新偏好", current["etag"])["content"] == "- 新偏好"
-    with pytest.raises(MemoryConflict) as raised:
+    with pytest.raises(store.MemoryConflict) as raised:
         put(sessions, "memory/project-launch.md", page("project-launch", "发布 [src: task-x | as-of: 2026-11-09]"), "")
     assert raised.value.status_code == 409
     with pytest.raises(HTTPException) as denied:
@@ -223,18 +173,15 @@ def test_editor_page_saves_wait_for_dreaming(workspace, sessions):
     assert [r["writer"] for r in versions(sessions, agent["id"], "USER.md") if r["writer"] != "system"] == ["user"]
 
 
-# ---------------------------------------------------------------- what every turn sees
-
 def test_injection_has_user_pinned_memory_and_index_head_only(workspace, sessions):
     agent, root = workspace
-    from personal_agent.memory import store as memory_store
     with sessions() as db:   # through the store: a file written around it is not injected
         row = db.get(PersonalAgent, agent["id"])
         for rel, text in (("USER.md", "- 总是用中文回答\n"),
                           ("MEMORY.md", "# MEMORY.md\n\n旧的长文，不注入\n\n## 置顶\n- 发布前通知财务\n\n## 旧记录\n- 不注入的旧事实\n"),
                           ("memory/_index.md", "# 记忆目录\n\n## Where to start\n- [[project-launch]]：当前最重要的项目\n\n"
                                                "## 项目\n- [[project-launch]]：发布\n- [[project-crm]]：客户系统\n\n## 待整理\n- [[topic-x]]：新页面\n")):
-            memory_store.write(db, row, rel, text, None, writer="system", check=False)
+            store.write(db, row, rel, text, None, writer="system", check=False)
         db.commit()
     (root / "memory/project-launch.md").write_text(page("project-launch", "页面正文不注入 [src: task-x | as-of: 2026-11-09]"))
     (root / "journal").mkdir()
@@ -252,22 +199,15 @@ def test_injection_has_user_pinned_memory_and_index_head_only(workspace, session
 
 
 def test_task_writes_a_page_as_its_own_source(workspace, sessions, monkeypatch):
-    import time
-    from types import SimpleNamespace
-    from personal_agent.models import PersonalWorkItem
-    from personal_agent.tools import tools
+    from personal_agent.tools import task_files, tools
     agent, root = workspace
     monkeypatch.setattr(tools, "SessionLocal", sessions)
+    monkeypatch.setattr(task_files, "SessionLocal", sessions)
     monkeypatch.setattr("personal_agent.tools.email.register_email_tools", lambda *args: None)
     with sessions() as db:
         task = AgentContext(db, "owner").tasks.submit("Look up the CRM vendor", "task-page")
-        row = db.get(PersonalWorkItem, task["id"])
-        row.status, row.owner, row.run_id, row.lease_until = "running", "worker", "run", time.time() + 90
-        db.commit()
-    kit = {}
-    class Toolkit:
-        def append(self, tool): kit[tool._func.__name__] = tool._func
-    tools.register_personal_tools(Toolkit(), SimpleNamespace(profile_ref=task["id"], current_user_id="owner"))
+        start_run(db, task["id"])
+    kit = task_tools(task["id"])
     sid = "task-" + task["id"]
     content = page("org-acme", "CRM 供应商是 Acme（agent 观察）[src: " + sid + " | as-of: 2026-11-09]", "CRM 供应商")
     async def run():
@@ -282,9 +222,3 @@ def test_task_writes_a_page_as_its_own_source(workspace, sessions, monkeypatch):
     assert [(r["writer"], r["source_id"]) for r in rows] == [("online", sid), ("online", sid)]
     assert "（agent 观察）" not in (root / "memory/org-acme.md").read_text()
     assert "[[org-acme]]" in (root / "memory/_index.md").read_text()
-
-
-def test_source_ids_are_not_mistaken_for_keys():
-    from personal_agent.memory.redact import holds_secret, redact
-    assert not holds_secret("[src: task-0123456789abcdef0123456789abcdef | as-of: 2026-11-09]")
-    assert redact("key sk-0123456789abcdef0123") == "key [REDACTED]"

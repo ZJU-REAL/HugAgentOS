@@ -1,16 +1,14 @@
 import { FilePreviewPane } from '../components/file/FilePreviewPane';
 import { useCanvasStore } from '../stores/canvasStore';
-import { X } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useParams } from 'react-router';
 import { useShallow } from 'zustand/react/shallow';
 import { Button, Layout } from 'antd';
-import { Menu, PanelLeft, Plus, SquarePen } from 'lucide-react';
-import { apiRequest, unwrapData } from '../api';
+import { Menu, PanelLeft, Plus, SquarePen, X } from 'lucide-react';
+import { apiRequest, getApiUrl, unwrapData } from '../api';
 import { setPublicChatCredential } from '../publicChatTransport';
 import { useChatViewport } from '../hooks/useChatViewport';
 import { useComposerFiles } from '../hooks/useComposerFiles';
-import { getApiUrl } from '../api';
 import { useModelCapabilitiesStore } from '../stores/modelCapabilitiesStore';
 import { useChatStore } from '../stores/chatStore';
 import { sessionToChatItem } from '../hooks/chatSessionMapping';

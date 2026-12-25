@@ -103,7 +103,7 @@ class OrphanClassifier:
         return orphans
 
 def to_current_row(row: dict) -> dict:
-    """A legacy row in the current schema: the hashed sparse vector is dropped and"""
+    """A legacy row in the current schema: ``sparse_text`` replaces the hashed sparse vector."""
     text = " ".join(part for part in (row.get("content") or "", row.get("tags_text") or "") if part)
     return vector_client.adapt_rows([{**row, "sparse_text": text}], index="hnsw")[0]
 

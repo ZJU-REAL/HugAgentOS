@@ -48,7 +48,6 @@ class ChannelManager:
         self._lock = threading.Lock()
         self._reconcile_task: Optional[asyncio.Task] = None
 
-    # ── Startup / shutdown ──────────────────────────────────────────────
     async def start_all(self) -> None:
         """Call on the main event loop: capture the loop, scan enabled long connections and start each."""
         self._loop = asyncio.get_running_loop()
@@ -97,7 +96,6 @@ class ChannelManager:
             w.stop_flag.set()
             self._safe_disconnect(w)
 
-    # ── Bind / unbind a single connection (at runtime, no restart needed) ──
     def start_connection(self, channel_id: str, channel_type: str) -> None:
         if self._loop is None:
             logger.debug("[channels] channel will be reconciled by receiver owner: %s", channel_id)
@@ -124,7 +122,6 @@ class ChannelManager:
         worker.stop_flag.set()
         self._safe_disconnect(worker)
 
-    # ── Thread body ─────────────────────────────────────────────────────
     def _run_worker(self, worker: _Worker, channel_type: str) -> None:
         from integrations.channels.registry import get_adapter
 
@@ -250,7 +247,6 @@ class ChannelManager:
 
         return _dispatch
 
-    # ── Utilities ───────────────────────────────────────────────────────
     @staticmethod
     def _safe_disconnect(worker: _Worker) -> None:
         # 1) Wake the worker blocked in client.start(): stop its event loop from an

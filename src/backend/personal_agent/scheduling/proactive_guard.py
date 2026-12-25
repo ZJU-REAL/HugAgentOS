@@ -41,12 +41,9 @@ TASK_ID = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 SLACK_SEC = 5
 TOLD = "proactive_restored_told"
 
-def _root(agent_id):
-    return files.local_workspace(agent_id).parent / FOLDER
-
 def _path(agent_id, task_id):
     if not TASK_ID.match(task_id or ""): raise ValueError("Invalid task id")
-    return _root(agent_id) / (task_id + ".json")
+    return files.local_workspace(agent_id).parent / FOLDER / (task_id + ".json")
 
 def guarded(agent_id):
     """{rel: text, None for a missing file, False for one too large to copy} of the persona files,

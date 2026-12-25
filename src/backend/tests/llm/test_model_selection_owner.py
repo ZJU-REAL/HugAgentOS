@@ -44,22 +44,11 @@ def world(monkeypatch):
 
     built: list[tuple[str, object]] = []
 
-    def build(cfg, *, mode=None, stream=True):  # noqa: ANN001, ANN202
+    def build(cfg, *, mode=None, stream=True):
         built.append((cfg.model_name, mode))
         return SimpleNamespace(model=cfg.model_name, mode=mode, context_size=8192)
 
-    def default(cfg=None, disable_thinking=False, reasoning_effort=None, stream=False):  # noqa: ANN001, ANN202
-        return build(_MAIN, mode="fast" if disable_thinking else reasoning_effort)
-
-    def role_build(**kwargs):  # noqa: ANN003, ANN202 - the pre-fix factory's role constructor
-        built.append((kwargs["model"], None))
-        return SimpleNamespace(model=kwargs["model"], mode=None, context_size=8192)
-
     monkeypatch.setattr(chat_models, "build_model_for_mode", build)
-    monkeypatch.setattr(chat_models, "get_default_model", default)
-    monkeypatch.setattr(chat_models, "make_chat_model", role_build)
-    monkeypatch.setattr(factory_selection, "get_default_model", default, raising=False)
-    monkeypatch.setattr(factory_selection, "make_chat_model", role_build, raising=False)
     monkeypatch.setattr(failover, "with_failover", lambda model, *a, **k: model)
 
     roles = {"main_agent": _MAIN, "plan_agent": _PLAN, "loop_reviewer": _REVIEW}
@@ -72,17 +61,10 @@ def world(monkeypatch):
         def get_instance():  # noqa: ANN205
             return _SERVICE
 
-        def ensure_current(self) -> None:
-            return None
-
-        def resolve(self, role):  # noqa: ANN001, ANN202
-            return roles.get(role)
-
-        def resolve_provider(self, pid):  # noqa: ANN001, ANN202
-            return providers.get((pid or "").strip())
-
-        def resolve_failover_chain(self, primary):  # noqa: ANN001, ANN202
-            return [primary]
+        ensure_current = staticmethod(lambda: None)
+        resolve = staticmethod(roles.get)
+        resolve_provider = staticmethod(lambda pid: providers.get((pid or "").strip()))
+        resolve_failover_chain = staticmethod(lambda primary: [primary])
 
     _SERVICE = Service()
     monkeypatch.setattr(config_module, "ModelConfigService", Service)
@@ -104,15 +86,10 @@ async def _run(request: AgentRequest, *, context_provider="", context_chat_mode=
     # request context then overwrites an unpinned run's provider (loops send none).
     state = SimpleNamespace(
         model_pinned=pinned,
-        model_provider_id=request.model_provider_id or "",
-        chat_mode=request.chat_mode,
-        enable_thinking=True,
+        model_provider_id=(request.model_provider_id or "") if pinned else context_provider,
+        chat_mode=context_chat_mode or request.chat_mode,
+        enable_thinking=enable_thinking,
     )
-    if not pinned:
-        state.model_provider_id = context_provider
-    if context_chat_mode is not None:
-        state.chat_mode = context_chat_mode
-    state.enable_thinking = enable_thinking
     agent = SimpleNamespace(model=model, state=state)
     decision = select_model(
         Invocation.create(
@@ -128,33 +105,23 @@ async def _run(request: AgentRequest, *, context_provider="", context_chat_mode=
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "request_kwargs, role_model",
+    "request_kwargs, expected, pinned",
     [
-        ({"plan_mode": True, "chat_mode": "high"}, "plan-model"),
-        ({"model_role": "loop_reviewer", "chat_mode": "medium"}, "review-model"),
-        ({"model_role": "loop_reviewer", "chat_mode": "fast"}, "review-model"),
+        ({"plan_mode": True, "chat_mode": "high"}, _PLAN, True),
+        ({"model_role": "loop_reviewer", "chat_mode": "fast"}, _REVIEW, True),
+        # A selected provider still wins over the role.
+        ({"plan_mode": True, "model_provider_id": "picked-p", "chat_mode": "low"}, _PICKED, False),
     ],
 )
-async def test_role_runs_are_sent_to_the_role_model(world, request_kwargs, role_model):
-    assembled, agent = await _run(AgentRequest(**request_kwargs))
+async def test_runs_are_sent_to_the_role_or_selected_model(world, request_kwargs, expected, pinned):
+    request = AgentRequest(**request_kwargs)
+    assembled, agent = await _run(request, context_provider=request.model_provider_id or "")
 
-    assert agent.model.model == role_model
-    assert agent.model.mode == request_kwargs["chat_mode"]
+    assert (agent.model.model, agent.model.mode) == (expected.model_name, request_kwargs["chat_mode"])
     # The run is labelled with the provider it actually calls (vision, budget, usage).
-    assert agent.state.model_provider_id == world.roles[
-        request_kwargs.get("model_role") or "plan_agent"
-    ].provider_id
+    assert agent.state.model_provider_id == expected.provider_id
+    assert agent.state.model_pinned is pinned
     assert agent.model is assembled
-
-
-@pytest.mark.asyncio
-async def test_selected_provider_still_wins_over_the_role(world):
-    assembled, agent = await _run(
-        AgentRequest(plan_mode=True, model_provider_id="picked-p", chat_mode="low"),
-        context_provider="picked-p",
-    )
-    assert agent.model.model == "picked-model" and agent.model.mode == "low"
-    assert agent.state.model_pinned is False
 
 
 @pytest.mark.asyncio
@@ -198,53 +165,42 @@ async def test_missing_chat_mode_follows_the_thinking_switch(world, chat_mode, e
     assert agent.model.mode == ("fast" if expected == "turbo" else expected)
 
 
+def _child(**kwargs) -> SimpleNamespace:
+    return SimpleNamespace(**{"temperature": None, "max_tokens": None, "timeout": None, "model_provider_id": None, **kwargs})
+
+
 @pytest.mark.asyncio
 async def test_child_with_its_own_provider_is_built_fresh_and_pinned(world):
-    child = SimpleNamespace(temperature=None, max_tokens=None, timeout=None, model_provider_id=None)
-    assembled, agent = await _run(AgentRequest(model_provider_id="picked-p", chat_mode="high", user_agent=child))
+    request = AgentRequest(model_provider_id="picked-p", chat_mode="high", user_agent=_child())
+    assembled, agent = await _run(request)
     assert agent.state.model_pinned is True
     assert agent.model is assembled and agent.model.model == "picked-model"
     assert world.built == [("picked-model", "high")]
 
 
-def _child(**kwargs) -> SimpleNamespace:
-    return SimpleNamespace(**{"temperature": None, "max_tokens": None, "timeout": None, "model_provider_id": None, **kwargs})
-
-
-def test_tools_are_assembled_for_the_provider_the_model_comes_from(world):
-    child = _child(model_provider_id="picked-p")
-    shared = _cfg("shared-p", "shared-model")
-
-    def provider(request, shared_cfg=None):  # noqa: ANN001, ANN202
-        return factory_selection.run_model_choice(request, shared_cfg).provider_id
-
-    assert provider(AgentRequest(plan_mode=True)) == "plan-p"
-    assert provider(AgentRequest(model_role="loop_reviewer")) == "review-p"
-    assert provider(AgentRequest(plan_mode=True, model_provider_id="picked-p")) == "picked-p"
-    assert provider(AgentRequest(user_agent=child, plan_mode=True)) == "picked-p"
-    assert provider(AgentRequest(user_agent=child, model_provider_id="shared-p"), shared) == "shared-p"
-    assert provider(AgentRequest()) == ""
-    # The provider the child model is actually built from: an unknown child provider
-    # falls back to the selection, then the role, then main_agent.
-    lost = _child(model_provider_id="gone-p")
-    assert provider(AgentRequest(user_agent=lost, model_provider_id="picked-p")) == "picked-p"
-    assert provider(AgentRequest(user_agent=lost, plan_mode=True)) == "plan-p"
-    assert provider(AgentRequest(user_agent=_child(temperature=0.2))) == "main-p"
+_LOST = _child(model_provider_id="gone-p")
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "request_kwargs",
+    "request_kwargs, expected",
     [
-        {"plan_mode": True},
-        {"model_provider_id": "picked-p"},
-        {"user_agent": _child(model_provider_id="gone-p"), "model_provider_id": "picked-p"},
-        {"user_agent": _child(model_provider_id="gone-p"), "plan_mode": True},
-        {"user_agent": _child(max_tokens=100)},
+        ({"plan_mode": True}, "plan-p"),
+        ({"model_provider_id": "picked-p", "plan_mode": True}, "picked-p"),
+        ({"user_agent": _child(model_provider_id="picked-p"), "plan_mode": True}, "picked-p"),
+        # An unknown child provider falls back to the selection, then the role, then main_agent.
+        ({"user_agent": _LOST, "model_provider_id": "picked-p"}, "picked-p"),
+        ({"user_agent": _LOST, "plan_mode": True}, "plan-p"),
+        ({"user_agent": _child(max_tokens=100)}, "main-p"),
     ],
 )
-async def test_tool_provider_matches_the_model_selection_builds(world, request_kwargs):
-    expected = factory_selection.run_model_choice(AgentRequest(**request_kwargs), None).provider_id
+async def test_tools_are_assembled_for_the_provider_the_model_comes_from(world, request_kwargs, expected):
     request = AgentRequest(**request_kwargs)
+    assert factory_selection.run_model_choice(request, None).provider_id == expected
     await _run(request, context_provider=request.model_provider_id or "")
     assert request.model_provider_id == expected
+
+
+def test_the_administrators_shared_subagent_model_beats_the_childs_own(world):
+    request = AgentRequest(user_agent=_child(model_provider_id="picked-p"))
+    assert factory_selection.run_model_choice(request, _cfg("shared-p", "m")).provider_id == "shared-p"

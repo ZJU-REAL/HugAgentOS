@@ -106,22 +106,6 @@ def list_sources(user_id: str) -> list[dict]:
         return [_strip_cloud(e) for e in _entries(db, user_id)]
 
 
-def project_sources(user_id: str, project_id: str) -> list[dict]:
-    require_local()
-    from core.db.engine import SessionLocal
-    from core.projects.source import ProjectSourceService
-    with SessionLocal() as db:
-        if ProjectSourceService(db).authorized_project(project_id, user_id, write=False).kind != "local":
-            raise HTTPException(400, "当前项目不是本地文件夹项目")
-        cloud, subject = current_cloud()
-        if not cloud or not subject:
-            raise HTTPException(409, "请先登录云端账号，再查询站点")
-        entries = _entries(db, user_id)
-        if current_cloud() != (cloud, subject):
-            raise HTTPException(409, "查询期间云端账号已变化，请重新查询站点")
-        return [_strip_cloud(e) for e in entries if e["project_id"] == project_id]
-
-
 def save_receipt(user_id: str, chat_id: str, context: dict, published: dict, cloud_base: str):
     require_local()
     from core.db.engine import SessionLocal

@@ -10,14 +10,6 @@ def _call(range_header):
     return byte_range_response(DATA, range_header, media_type="video/mp4", headers={"X-Test": "1"})
 
 
-def test_without_range_sends_full_body_and_advertises_ranges():
-    response = _call(None)
-    assert response.status_code == 200
-    assert response.body == DATA
-    assert response.headers["accept-ranges"] == "bytes"
-    assert response.headers["x-test"] == "1"
-
-
 @pytest.mark.parametrize(("header", "body", "content_range"), [
     ("bytes=2-5", b"2345", "bytes 2-5/10"),
     ("bytes=7-", b"789", "bytes 7-9/10"),
@@ -42,11 +34,13 @@ def test_unsatisfiable_range_returns_416(header):
     assert response.headers["content-range"] == "bytes */10"
 
 
-@pytest.mark.parametrize("header", ["bytes=0-1,4-5", "items=0-3", "bytes=-", "bytes=5-2"])
-def test_unsupported_range_falls_back_to_full_body(header):
+@pytest.mark.parametrize("header", [None, "bytes=0-1,4-5", "items=0-3", "bytes=-", "bytes=5-2"])
+def test_missing_or_unsupported_range_sends_the_full_body_and_advertises_ranges(header):
     response = _call(header)
     assert response.status_code == 200
     assert response.body == DATA
+    assert response.headers["accept-ranges"] == "bytes"
+    assert response.headers["x-test"] == "1"
 
 
 @pytest.mark.parametrize(("header", "expected"), [

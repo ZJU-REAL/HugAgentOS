@@ -1,10 +1,8 @@
-"""agent submissions responsibilities."""
-
 from __future__ import annotations
 
 import logging
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict
 
 from features.marketplace import agent_submission_data, submission_workflow as wf
 from features.marketplace.agent_categories import validate_category
@@ -13,7 +11,7 @@ from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
 
-_SPEC = wf.SubmissionSpec(
+_WORKFLOW = wf.SubmissionWorkflow(
     model=AgentMarketSubmission, to_dict=agent_submission_data.submission_to_dict,
     resource_name="agent_market_submission", approved_withdraw_message="子智能体已上架，如需下架请联系管理员",
     validate_category=validate_category, reviewed_log_event="agent_market_submission_reviewed",
@@ -43,23 +41,8 @@ def submit_to_marketplace(
     return agent_submission_data.submission_to_dict(sub)
 
 
-def list_my_submissions(db: Session, owner_user_id: str) -> List[Dict[str, Any]]:
-    return wf.list_my_submissions(db, _SPEC, owner_user_id)
-
-
-def withdraw_submission(db: Session, submission_id: str, owner_user_id: str) -> None:
-    wf.withdraw_submission(db, _SPEC, submission_id, owner_user_id)
-
-
-def list_submissions(db: Session, status: Optional[str] = None) -> List[Dict[str, Any]]:
-    return wf.list_submissions(db, _SPEC, status)
-
-
-def get_submission(db: Session, submission_id: str) -> Dict[str, Any]:
-    return wf.get_submission(db, _SPEC, submission_id)
-
-
-def review_submission(
-    db: Session, submission_id: str, *, approve: bool, review_note: str = "", category: str = "",
-) -> Dict[str, Any]:
-    return wf.review_submission(db, _SPEC, submission_id, approve=approve, review_note=review_note, category=category)
+list_my_submissions = _WORKFLOW.list_my_submissions
+withdraw_submission = _WORKFLOW.withdraw_submission
+list_submissions = _WORKFLOW.list_submissions
+get_submission = _WORKFLOW.get_submission
+review_submission = _WORKFLOW.review_submission

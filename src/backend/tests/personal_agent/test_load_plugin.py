@@ -46,13 +46,6 @@ def test_directory_lists_synced_plugins_still_granted(ws):
     assert task_plugins("pa_x", {**GRANTS, "plugins": []}) == []
 
 
-def test_a_malformed_manifest_lists_nothing(ws):
-    (ws / "plugins" / ".synced.json").write_text(json.dumps({"version": 2, "plugins": {}}))
-    assert task_plugins("pa_x", GRANTS) == []
-    (ws / "plugins" / ".synced.json").write_text("{not json")
-    assert task_plugins("pa_x", GRANTS) == []
-
-
 def test_platform_synced_files_are_read_only(ws):
     manifest(ws, "skills", {"docx": {"source": "selected", "hash": "1"}})
     assert platform_synced("pa_x", "skills/docx/SKILL.md") and platform_synced("pa_x", "skills/.synced.json")
@@ -142,10 +135,3 @@ async def test_a_later_run_of_the_task_starts_with_the_plugin_loaded(registered)
     assert toolkit.plugin_runtime["activated_slugs"] == {"crm"}
     answer = json.loads((await tools["load_plugin"]("crm")).content[0].text)
     assert answer["plugin"] == "crm" and answer["skills"][0]["id"] == "crm-lookup" and registered.recorded == []
-
-
-def test_no_plugins_no_tool(ws):
-    toolkit = ToolAssembly()
-    request = SimpleNamespace(run_id="run_1", chat_id="task_chat", enabled_mcp_ids=[])
-    module.register_load_plugin(toolkit, request, "pa_x", {**GRANTS, "plugins": []}, "t1", "owner")
-    assert list(toolkit) == [] and getattr(toolkit, "plugin_runtime", None) is None

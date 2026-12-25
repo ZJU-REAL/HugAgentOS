@@ -22,21 +22,18 @@ interface ReadyFile {
   home?: string;
 }
 
+/** How long a fresh engine may take to write its ready file. */
+const START_TIMEOUT_MS = 120_000;
+
 interface LocalEngineOptions {
   cwd: string;
   env?: NodeJS.ProcessEnv;
-  /** How long a fresh engine may take to write its ready file (default 120 s). */
-  startTimeoutMs?: number;
   /** Progress lines while starting the engine ("Starting local engine…"). */
   onStatus?: (message: string) => void;
 }
 
 function readyFilePath(env: NodeJS.ProcessEnv = process.env): string {
   return join(hugagentHome(env), 'engine.json');
-}
-
-function engineLogPath(env: NodeJS.ProcessEnv = process.env): string {
-  return join(hugagentHome(env), 'logs', 'engine.log');
 }
 
 export function readReadyFile(path: string): ReadyFile | null {
@@ -79,9 +76,9 @@ async function usable(ready: ReadyFile): Promise<boolean> {
   return false;
 }
 
-function logTail(path: string, lines = 15): string {
+function logTail(path: string): string {
   try {
-    return readFileSync(path, 'utf8').trimEnd().split('\n').slice(-lines).join('\n');
+    return readFileSync(path, 'utf8').trimEnd().split('\n').slice(-15).join('\n');
   } catch {
     return '';
   }
@@ -100,8 +97,7 @@ export async function discoverEngine(options: Omit<LocalEngineOptions, 'cwd'> = 
 
   const home = hugagentHome(env);
   mkdirSync(join(home, 'logs'), { recursive: true, mode: 0o700 });
-  const timeoutMs = options.startTimeoutMs ?? 120_000;
-  const logPath = engineLogPath(env);
+  const logPath = join(home, 'logs', 'engine.log');
   const command = resolveServerCommand(env);
   options.onStatus?.('Starting local engine…');
   let exit: { code: number | null; signal: NodeJS.Signals | null; error?: Error } | undefined;
@@ -120,7 +116,7 @@ export async function discoverEngine(options: Omit<LocalEngineOptions, 'cwd'> = 
   } finally {
     closeSync(log);
   }
-  const deadline = Date.now() + timeoutMs;
+  const deadline = Date.now() + START_TIMEOUT_MS;
   while (Date.now() < deadline) {
     const ready = readReadyFile(readyPath);
     if (ready && await usable(ready)) return ready;
@@ -135,7 +131,7 @@ export async function discoverEngine(options: Omit<LocalEngineOptions, 'cwd'> = 
     }
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
-  throw new CliError(`Local engine did not become ready within ${Math.round(timeoutMs / 1000)} s; see ${logPath}`);
+  throw new CliError(`Local engine did not become ready within ${START_TIMEOUT_MS / 1000} s; see ${logPath}`);
 }
 
 function tildify(path: string): string {

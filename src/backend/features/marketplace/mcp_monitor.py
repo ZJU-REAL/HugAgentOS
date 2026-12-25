@@ -8,20 +8,15 @@ from contextlib import suppress
 
 from core.config.settings import settings
 from core.db.threads import run_in_session
-from features.marketplace.models import McpMarketItem
+from features.marketplace.models import McpMarketItem, McpMarketVersion
 from features.marketplace.mcp_revalidation import revalidate_market_item
 
 logger = logging.getLogger(__name__)
 _task: asyncio.Task | None = None
 
 
-def _interval_seconds() -> float:
-    return float(settings.server.mcp_market_revalidate_interval)
-
-
 def _monitored_slugs(db) -> list[str]:
     from features.marketplace import managed_items
-    from features.marketplace.models import McpMarketVersion
 
     rows = (
         db.query(McpMarketItem.slug, McpMarketVersion.listing_notice)
@@ -33,20 +28,17 @@ def _monitored_slugs(db) -> list[str]:
         .all()
     )
     # Owned items (e.g. data sources) are not remote endpoints to drift-check.
-    return [
-        str(slug) for slug, notice in rows
-        if not managed_items.managed_by_notice(notice)
-    ]
+    return [str(slug) for slug, notice in rows if not managed_items.managed_by_notice(notice)]
 
 
 async def _run() -> None:
-    interval = _interval_seconds()
+    interval = float(settings.server.mcp_market_revalidate_interval)
     await asyncio.sleep(min(60.0, interval))
     while True:
         try:
             for slug in await run_in_session(_monitored_slugs):
                 try:
-                    await revalidate_market_item(slug)
+                    await revalidate_market_item(slug, keep_suspended=True)
                 except Exception as exc:  # noqa: BLE001
                     logger.warning(
                         "mcp_market_revalidate_failed", extra={"slug": slug, "error": str(exc)}

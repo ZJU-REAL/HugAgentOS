@@ -6,16 +6,11 @@ from typing import Any, Optional
 from core.db.models import ChatRun, ToolEffectLease, ToolEffectLedger
 from core.infra.time import as_utc
 from core.runs.tool_effects import errors, types
+from core.runs.tool_effects.intent_transactions import intent_query, locked_lease
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session, aliased
 
 _SENTINEL = object()
-
-
-def _intent_query(db: Session, effect_id: str):
-    return db.query(ToolEffectLedger).filter(
-        ToolEffectLedger.effect_id == effect_id, ToolEffectLedger.event_type == "intent",
-    )
 
 
 def _existing_terminal_result(self, db: Session, effect_id: str) -> Any:
@@ -125,10 +120,10 @@ def commit_result(
     _conflict_retries: int = 4,
 ) -> Any:
     with self._sessions() as db:
-        intent = _intent_query(db, effect_id).one()
-        if (existing := _existing_terminal_result(self, db, effect_id)) is not _SENTINEL:
-            return existing
-        lease = db.query(ToolEffectLease).filter(ToolEffectLease.effect_id == effect_id).with_for_update().one()
+        intent = intent_query(db, effect_id).one()
+        # Whether a result already exists is asked once, under the lease lock: below when
+        # this claim is over, else by the commit itself.
+        lease = locked_lease(db, effect_id)
         now, lease_expiry = as_utc(self._clock()), as_utc(lease.lease_expires_at)
         if (
             lease.run_owner != run_owner or lease.claim_owner != claim_owner
@@ -159,8 +154,8 @@ def commit_result(
 
 def mark_unknown(self, effect_id: str, *, owner: str, claim_owner: str, reason: str) -> None:
     with self._sessions() as db:
-        lease = db.query(ToolEffectLease).filter(ToolEffectLease.effect_id == effect_id).with_for_update().one()
-        intent = _intent_query(db, effect_id).one()
+        lease = locked_lease(db, effect_id)
+        intent = intent_query(db, effect_id).one()
         run = self._runs._locked_owned_run(db, intent.run_id, owner)
         self._mark_unknown_locked(db, run, intent, lease, owner=owner, claim_owner=claim_owner, reason=reason)
         db.commit()
@@ -168,7 +163,7 @@ def mark_unknown(self, effect_id: str, *, owner: str, claim_owner: str, reason: 
 
 def terminal_decision(self, effect_id: str) -> Optional[types.IntentDecision]:
     with self._sessions() as db:
-        intent = _intent_query(db, effect_id).one_or_none()
+        intent = intent_query(db, effect_id).one_or_none()
         if intent is None:
             return None
         terminal = self._terminal_row(db, effect_id)

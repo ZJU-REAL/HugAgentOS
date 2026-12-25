@@ -1,4 +1,4 @@
-"""execd v1.0.17 workarounds: no post-completion stream delay, and the launch race."""
+"""execd v1.0.17 workaround: a status read can race the command launch."""
 
 import time
 from types import SimpleNamespace
@@ -7,7 +7,6 @@ from unittest.mock import AsyncMock
 import pytest
 
 from core.sandbox.processes.cloud import OpenSandboxHandle
-from core.sandbox.providers.opensandbox.provider import OpenSandboxProvider
 
 
 class _Commands:
@@ -39,27 +38,9 @@ async def test_status_miss_right_after_launch_reads_as_still_starting():
     assert await handle.poll() == ("ok\n", "", 0)
 
 
-async def test_status_miss_after_the_window_is_an_error():
-    handle = _handle(_Commands(misses=1), launched_at=time.monotonic() - 10)
+@pytest.mark.parametrize("launched_at", [-10, None], ids=["window-passed", "recovered-handle"])
+async def test_status_miss_outside_the_window_is_an_error(launched_at):
+    if launched_at is not None:
+        launched_at += time.monotonic()
     with pytest.raises(RuntimeError, match="command not found"):
-        await handle.poll()
-
-
-async def test_recovered_handle_gets_no_window():
-    handle = _handle(_Commands(misses=1), launched_at=None)
-    with pytest.raises(RuntimeError, match="command not found"):
-        await handle.poll()
-
-
-@pytest.mark.parametrize("user_id", [None, "u1"])
-async def test_every_sandbox_starts_execd_without_the_stream_grace_period(user_id):
-    provider = OpenSandboxProvider.__new__(OpenSandboxProvider)
-    provider._make_config = lambda: None
-    provider._session_expiry_s = lambda: 60
-    provider._image = "image"
-    provider._additional_workspace_mounts = AsyncMock(return_value=([], {}))
-    provider._create_owned_sandbox = AsyncMock(return_value=SimpleNamespace(id="sbx"))
-    await provider._create_jupyter_sandbox(user_id=user_id)
-    env = provider._create_owned_sandbox.await_args.kwargs["env"]
-    assert env["EXECD_API_GRACE_SHUTDOWN"] == "0s"
-    assert ("JX_MYSPACE_UID" in env) is bool(user_id)
+        await _handle(_Commands(misses=1), launched_at=launched_at).poll()

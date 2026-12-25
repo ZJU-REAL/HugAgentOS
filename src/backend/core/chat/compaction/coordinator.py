@@ -62,6 +62,14 @@ class CompactionCoordinator:
             lambda svc: svc.acquire_compaction_snapshot(self.chat_id, owner=self.owner, lease_seconds=lease_s)
         )
 
+    def _lease_is_live(self) -> bool:
+        from core.chat.compaction_snapshots import compaction_lease_held
+        from core.db.models import ChatCompactionState
+
+        return self._with_chat_service(
+            lambda svc: compaction_lease_held(svc.db.get(ChatCompactionState, self.chat_id))
+        )
+
     def _release(self) -> None:
         self._with_chat_service(lambda svc: svc.release_compaction_lease(self.chat_id, owner=self.owner))
 
@@ -106,8 +114,13 @@ class CompactionCoordinator:
         in_memory_history: Optional[List[Dict[str, Any]]] = None,
         budget_inputs: Optional[Dict[str, Any]] = None,
         token_limit: Optional[int] = None,
+        manual: bool = False,
     ) -> Optional[List[Dict[str, Any]]]:
-        """Run one compaction phase under a watermark + lease + CAS."""
+        """Run one compaction phase under a watermark + lease + CAS.
+
+        ``manual`` is a user's explicit ``/compact``: when the whole history fits
+        in the verbatim tail it is summarized in full instead of being a no-op.
+        """
         self.outcome = "failed"
         self.tokens_before = self.tokens_after = None
         acquire_task = asyncio.create_task(asyncio.to_thread(self._acquire))
@@ -131,8 +144,14 @@ class CompactionCoordinator:
                 return await summary_model.summarize_without_checkpoint(
                     list(in_memory_history), chat_id=self.chat_id, run_id=self.run_id
                 )
-            self.outcome = "busy"
-            await report_outcome(self.chat_id, self.run_id, phase.value, "skipped", "busy")
+            # The snapshot is also refused when no row is newer than the
+            # checkpoint (an empty chat, or /compact twice in a row): that is
+            # nothing to do, not a competing compactor.
+            if await run_db(self._lease_is_live):
+                self.outcome = "busy"
+                await report_outcome(self.chat_id, self.run_id, phase.value, "skipped", "busy")
+            else:
+                self.outcome = "nothing"
             return None
 
         published = False
@@ -153,9 +172,7 @@ class CompactionCoordinator:
             history, inputs = hooked["history"], hooked["budget"]
             inputs["messages"] = history
             if "system_prompt" not in inputs:
-                from core.chat.compaction.summary import _load_base_system_prompt
-
-                inputs["system_prompt"] = await run_db(_load_base_system_prompt)
+                inputs["system_prompt"] = await run_db(summary_model._load_base_system_prompt)
 
             estimate = budget.estimate_context_budget(**inputs)
             active_tokens = estimate["total_estimated_tokens"]
@@ -173,6 +190,13 @@ class CompactionCoordinator:
 
             cfg = config_settings.settings.compaction
             older, recent = C.split_history_for_compaction(history, keep_recent_tokens=cfg.keep_recent_tokens)
+            if manual and all(C.is_summary_row(row) for row in older):
+                # The user asked for it: when everything since the last summary
+                # fits in the tail, the whole history is summarized instead —
+                # unless there is nothing but that summary.
+                older, recent = C.split_history_for_compaction(history, keep_recent_tokens=0)
+                if all(C.is_summary_row(row) for row in older):
+                    older = []
             if not older:
                 logger.info("[compaction] nothing older than the kept tail chat=%s rows=%d", self.chat_id, len(recent))
                 self.outcome = "nothing"

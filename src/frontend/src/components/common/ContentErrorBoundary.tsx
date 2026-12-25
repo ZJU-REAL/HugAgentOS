@@ -32,5 +32,3 @@ export class ContentErrorBoundary extends Component<ContentErrorBoundaryProps, C
     return this.state.error ? this.props.fallback : this.props.children;
   }
 }
-
-export default ContentErrorBoundary;

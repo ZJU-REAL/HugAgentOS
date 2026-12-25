@@ -36,7 +36,10 @@ def _resolve_chat_agent_targets(
     if initialized is not None:
         return request, None, initialized, None
 
-    from core.chat.subagent_routing import may_be_explicit_subagent_command
+    from core.chat.subagent_routing import (
+        may_be_explicit_subagent_command,
+        parse_explicit_subagent_command,
+    )
 
     if not (
         request.agent_id
@@ -53,19 +56,19 @@ def _resolve_chat_agent_targets(
         disabled_agent_ids=disabled_ids,
         include_disabled=True,
     )
+
+    def _delegate(agent_id: str):
+        return next(
+            (item for item in explicitly_callable_delegates if item.get("agent_id") == agent_id),
+            None,
+        )
+
     persistent_agent_name: Optional[str] = None
     execution_message = request.message
     explicit_command = None
 
     if request.agent_id:
-        persistent = next(
-            (
-                item
-                for item in explicitly_callable_delegates
-                if item.get("agent_id") == request.agent_id
-            ),
-            None,
-        )
+        persistent = _delegate(request.agent_id)
         if persistent is None:
             raise HTTPException(status_code=403, detail="无法访问该子智能体")
         persistent_agent_name = str(persistent["name"])
@@ -74,8 +77,6 @@ def _resolve_chat_agent_targets(
     mention_agent_id = request.mention_agent_id
     mention_agent_name = request.mention_name
     if not mention_agent_id and not mention_agent_name:
-        from core.chat.subagent_routing import parse_explicit_subagent_command
-
         explicit_command = parse_explicit_subagent_command(
             request.message,
             explicitly_callable_delegates,
@@ -86,14 +87,7 @@ def _resolve_chat_agent_targets(
     if mention_agent_id:
         builtin = get_builtin_subagent(mention_agent_id)
         if builtin is not None:
-            mentioned = next(
-                (
-                    item
-                    for item in explicitly_callable_delegates
-                    if item.get("agent_id") == mention_agent_id
-                ),
-                None,
-            )
+            mentioned = _delegate(mention_agent_id)
             if mentioned is None:
                 raise HTTPException(status_code=403, detail="无法访问 @ 指定的子智能体")
         else:
@@ -102,15 +96,10 @@ def _resolve_chat_agent_targets(
             except (LookupError, PermissionError) as exc:
                 raise HTTPException(status_code=403, detail="无法访问 @ 指定的子智能体") from exc
         if mention_agent_name:
-            selected_display_name = mention_agent_name
+            # The prefix carries the name the client displayed, not the resolved one.
+            execution_message = _strip_direct_mention_prefix(request.message, mention_agent_name)
             mention_agent_name = str(mentioned["name"])
-            execution_message = _strip_direct_mention_prefix(
-                request.message,
-                selected_display_name,
-            )
         else:
-            from core.chat.subagent_routing import parse_explicit_subagent_command
-
             command = parse_explicit_subagent_command(request.message, [mentioned])
             if command:
                 execution_message = command.task
@@ -126,10 +115,7 @@ def _resolve_chat_agent_targets(
                 detail="存在同名子智能体，请重新从 @ 列表选择以确定目标",
             )
         mention_agent_id = str(exact_matches[0]["agent_id"])
-        execution_message = _strip_direct_mention_prefix(
-            request.message,
-            mention_agent_name,
-        )
+        execution_message = _strip_direct_mention_prefix(request.message, mention_agent_name)
 
     if mention_agent_id != request.mention_agent_id or (
         mention_agent_name and mention_agent_name != request.mention_name
@@ -142,31 +128,18 @@ def _resolve_chat_agent_targets(
         )
 
     if mention_agent_id:
-        target = next(
-            (
-                item
-                for item in explicitly_callable_delegates
-                if str(item.get("agent_id")) == str(mention_agent_id)
-            ),
-            None,
-        )
+        target = _delegate(mention_agent_id)
         if target is not None:
             request._resolved_mention_agent_profile = str(target.get("profile") or "local")
     return request, persistent_agent_name, execution_message, explicit_command
 
 
-def _strip_direct_mention_prefix(message: str, mention_name: Optional[str]) -> str:
+def _strip_direct_mention_prefix(message: str, mention_name: str) -> str:
     """Remove the frontend's display-only ``@name`` prefix before execution."""
-    if not mention_name:
-        return message
     token = f"@{mention_name}"
-    if message == token:
-        return message
-    if message.startswith(token) and len(message) > len(token):
-        separator = message[len(token)]
-        if separator.isspace():
-            stripped = message[len(token) :].lstrip()
-            return stripped or message
+    rest = message[len(token) :]
+    if message.startswith(token) and rest[:1].isspace():
+        return rest.lstrip() or message
     return message
 
 

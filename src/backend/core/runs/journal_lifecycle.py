@@ -146,6 +146,21 @@ class RunLifecycle:
             db.commit()
             return True
 
+    @classmethod
+    def _append_needs_attention(cls, db: Session, row: ChatRun, *, owner: str, reason: str) -> None:
+        """Journal the pause and set its status; the caller decides which fences to release."""
+        cls._append_locked(
+            db,
+            row,
+            owner=owner,
+            operation_type="run_needs_attention",
+            phase="needs_attention",
+            safety="manual_review",
+            payload={"reason": reason},
+        )
+        row.status = "needs_attention"
+        row.failure_reason = reason
+
     def needs_attention(
         self,
         run_id: str,
@@ -183,17 +198,7 @@ class RunLifecycle:
                     return False
                 operation_owner = "system:recovery"
 
-            self._append_locked(
-                db,
-                row,
-                owner=operation_owner,
-                operation_type="run_needs_attention",
-                phase="needs_attention",
-                safety="manual_review",
-                payload={"reason": str(reason)},
-            )
-            row.status = "needs_attention"
-            row.failure_reason = str(reason)
+            self._append_needs_attention(db, row, owner=operation_owner, reason=str(reason))
             row.lease_owner = None
             row.lease_expires_at = None
             row.writer_slot = None

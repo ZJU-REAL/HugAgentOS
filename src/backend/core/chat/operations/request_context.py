@@ -5,6 +5,7 @@ from typing import Any, Dict, List, Optional
 import core.chat.operations.session_context as chat_session_context
 import core.chat.context as chat_context
 import core.db.engine as db_engine
+from core.chat.constants import INIT_COMMANDS
 from core.chat.schemas import ChatRequest
 from core.infra.exceptions import ServiceUnavailableError
 from core.infra.logging import get_logger
@@ -13,6 +14,11 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 logger = get_logger(__name__)
+
+
+def _optional_id_list(raw: Optional[list]) -> Optional[List[str]]:
+    """Clean an id list; None stays None so downstream falls back to catalog defaults."""
+    return None if raw is None else chat_session_context.clean_id_list(raw)
 
 
 def build_ctx(
@@ -31,7 +37,7 @@ def build_ctx(
     approval_mode: Optional[str] = None,
 ):
     # Explicit selection is a per-turn addition to the user's default assembly.
-    # Authorization was already checked by _resolve_explicit_capability_invocation.
+    # Authorization was already checked by resolve_explicit_capability_invocation.
     explicit_skill_ids = [
         item
         for item in [request.skill_id, *request._resolved_skill_ids]
@@ -59,7 +65,7 @@ def build_ctx(
     project_id = getattr(request, "project_id", None)
     project_ctx: Dict[str, Any] = {
         "project_id": project_id,
-        "project_init": request.message.strip() in ("/init", "/初始化指令"),
+        "project_init": request.message.strip() in INIT_COMMANDS,
         "project_name": None,
         "project_instructions": None,
         "project_folder_name": None,
@@ -68,10 +74,9 @@ def build_ctx(
     }
     if project_id:
         try:
-            from core.db.engine import SessionLocal as _Sess
             from core.projects.edition import build_project_ctx
 
-            with _Sess() as _db:
+            with db_engine.SessionLocal() as _db:
                 resolved_project_ctx = build_project_ctx(_db, project_id)
                 if resolved_project_ctx:
                     project_ctx.update(resolved_project_ctx)
@@ -112,7 +117,7 @@ def build_ctx(
                 "本体校验已开启，但运行时策略暂时不可用；为避免绕过校验，本次请求已停止"
             ) from exc
 
-    ctx: Dict[str, Any] = {
+    return {
         "model_name": actual_model_name or request.model_name,
         "model_provider_id": model_provider_id or "",
         "user_id": db_user_id,
@@ -130,26 +135,10 @@ def build_ctx(
         "approval_mode": normalize_approval_mode(approval_mode),
         "ontology_enabled": ontology_enabled,
         "ontology_runtime": ontology_runtime,
-        # Preserve None so downstream (SkillsMiddleware) falls back to catalog defaults.
-        # Only call _clean_id_list when there's an actual list to normalize.
-        "enabled_skills": (
-            chat_session_context.clean_id_list(enabled_skills)
-            if enabled_skills is not None
-            else None
-        ),
-        "enabled_agents": (
-            chat_session_context.clean_id_list(enabled_agents)
-            if enabled_agents is not None
-            else None
-        ),
-        "enabled_mcps": (
-            chat_session_context.clean_id_list(enabled_mcps) if enabled_mcps is not None else None
-        ),
-        "enabled_kbs": (
-            chat_session_context.clean_id_list(request.enabled_kbs)
-            if request.enabled_kbs is not None
-            else None
-        ),
+        "enabled_skills": _optional_id_list(enabled_skills),
+        "enabled_agents": _optional_id_list(enabled_agents),
+        "enabled_mcps": _optional_id_list(enabled_mcps),
+        "enabled_kbs": _optional_id_list(request.enabled_kbs),
         "agent_id": request.agent_id,
         "mention_agent_id": request.mention_agent_id,
         # A persistent child-agent conversation is the only direct route.
@@ -176,7 +165,6 @@ def build_ctx(
         "site_chat": request.site_chat,
         **project_ctx,
     }
-    return ctx
 
 
 def _build_user_extra_data(

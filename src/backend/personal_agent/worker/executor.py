@@ -24,6 +24,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 
 from sqlalchemy import select
+from sqlalchemy.orm import defer
 
 from core.db.engine import SessionLocal
 from core.db.models import ChatMessage, ChatRun
@@ -50,6 +51,7 @@ STEP_INTERVAL_SEC = 1.0
 STEP_FAILURES = 5
 MAINTENANCE_INTERVAL_SEC = 60
 TASK_LEASE_SEC = 90
+_LEASE_RENEW_SEC = 15
 
 
 @dataclass
@@ -72,20 +74,23 @@ class Step:
 
 
 def latest_run(db, chat_id):
-    return db.scalar(select(ChatRun).where(ChatRun.chat_id == chat_id)
+    # Read every second for each running task: without the recovery snapshot, which holds a whole model context.
+    return db.scalar(select(ChatRun).options(defer(ChatRun.recovery_snapshot), defer(ChatRun.request_payload))
+                     .where(ChatRun.chat_id == chat_id)
                      .order_by(ChatRun.created_at.desc(), ChatRun.run_id.desc()).limit(1))
 
 
 def last_reply(db, asg):
     """The Worker's last non-empty reply in this Assignment."""
-    rows = db.scalars(select(ChatMessage).where(ChatMessage.chat_id == asg.chat_id, ChatMessage.role == "assistant",
+    texts = db.scalars(select(ChatMessage.content).where(ChatMessage.chat_id == asg.chat_id, ChatMessage.role == "assistant",
         ChatMessage.created_at >= asg.created_at).order_by(ChatMessage.chat_seq.desc()).limit(20)).all()
-    return next((row.content for row in rows if (row.content or "").strip()), "")
+    return next((text for text in texts if (text or "").strip()), "")
 
 
 def commands_of(db, chat_id):
     return [{"task_id": row.task_id, "command": row.command, "status": row.status, "notice": row.notice_status}
-            for row in db.query(CommandTask).filter(CommandTask.chat_id == chat_id).all()]
+            for row in db.query(CommandTask.task_id, CommandTask.command, CommandTask.status, CommandTask.notice_status)
+            .filter(CommandTask.chat_id == chat_id).all()]
 
 
 def steer_id(message_id, run_id):
@@ -167,8 +172,6 @@ class Executor:
         await asyncio.gather(*self.busy.values(), return_exceptions=True)
         self.busy.clear()
 
-    # -- slots -----------------------------------------------------------------
-
     def claim(self):
         """Bind the oldest queued task of an owner with a free slot to a new Assignment.
 
@@ -187,6 +190,10 @@ class Executor:
                     PersonalAssignment.status == "running", PersonalAssignment.lease_until > time.time())).all()
                 used, extra = sum(slot == "task" for slot in live), "follow_up" in live
                 limit = concurrency(agent.config)
+                if used >= limit and extra:
+                    # Not even a follow-up fits: the queue need not be read.
+                    db.commit()
+                    continue
                 queued = db.scalars(select(PersonalWorkItem).where(PersonalWorkItem.agent_id == agent.id,
                     PersonalWorkItem.status == "queued").order_by(PersonalWorkItem.created_at).limit(50)).all()
                 ran = set(db.scalars(select(PersonalAssignment.work_item_id).where(
@@ -212,8 +219,6 @@ class Executor:
                     return asg.id
                 db.commit()
         return None
-
-    # -- launch ----------------------------------------------------------------
 
     def _begin(self, asg_id):
         with SessionLocal() as db:
@@ -280,8 +285,6 @@ class Executor:
         if accepted is not None:
             await self.start_run(accepted)
 
-    # -- steps -----------------------------------------------------------------
-
     def observe(self, asg_id):
         with SessionLocal() as db:
             asg = db.scalar(select(PersonalAssignment).where(PersonalAssignment.id == asg_id).with_for_update())
@@ -307,17 +310,23 @@ class Executor:
                 return Step("stop", run_id=live.run_id if live else "",
                             commands=[c for c in commands_of(db, asg.chat_id) if c["status"] in COMMAND_LIVE_STATUSES], **base)
             now = time.time()
-            asg.lease_until = task.lease_until = now + TASK_LEASE_SEC
+            # Looked at every second, renewed every _LEASE_RENEW_SEC: the rest of the looks write nothing.
+            if min(asg.lease_until or 0, task.lease_until or 0) < now + TASK_LEASE_SEC - _LEASE_RENEW_SEC:
+                asg.lease_until = task.lease_until = now + TASK_LEASE_SEC
             if run is not None and run.status in ("failed", "cancelled", "needs_attention"):
                 # Input steered into a run that died before its boundary is delivered again.
                 lost = settle.undelivered_steers(db, run.run_id)
                 if lost: inputs.unconsume(task, lost)
             updates = inputs.unread(db, task)[:INPUTS_BATCH]
+
+            def found(kind, **extra):
+                db.commit()
+                return Step(kind, **extra, **base)
+
             if live:
                 asg.run_id, asg.idle_since = live.run_id, None
-                db.commit()
-                return Step("steer" if updates else "wait", run_id=live.run_id, updates=updates,
-                            artifact_ids=inputs.new_attachments(task), **base)
+                return found("steer" if updates else "wait", run_id=live.run_id, updates=updates,
+                             artifact_ids=inputs.new_attachments(task))
             # Runs of this Assignment: its activations, core's handoffs and command wakes.
             # A failure is handled before new input, which the retry then carries.
             ours = run is not None and run.created_at >= asg.created_at
@@ -326,41 +335,31 @@ class Executor:
                 reason = run.failure_reason or ""
                 if not unknown and settle.transient(reason):
                     if asg.retry_at is None and not settle.schedule_retry(asg):
-                        db.commit()
-                        return Step("fail", reason=reason, **base)
+                        return found("fail", reason=reason)
                     if asg.retry_at is not None and asg.retry_at <= now:
-                        db.commit()
-                        return Step("retry", reason=reason[:200], **base)
-                    db.commit()
-                    return Step("wait", **base)
-                db.commit()
-                return Step("needs_attention" if unknown else "fail", reason=reason, **base)
+                        return found("retry", reason=reason[:200])
+                    return found("wait")
+                return found("needs_attention" if unknown else "fail", reason=reason)
             if ours and run.status == "cancelled":
-                db.commit()
-                return Step("cancelled", **base)
+                return found("cancelled")
             if updates:
-                db.commit()
-                return Step("wake", **base)
+                return found("wake")
             commands = commands_of(db, asg.chat_id)
             if any(c["notice"] in ("pending", "reserved") for c in commands):
                 # Core wakes the session with the completion (commands/delivery.prepare).
-                db.commit()
-                return Step("wait", **base)
+                return found("wait")
             running = [c for c in commands if c["status"] in COMMAND_LIVE_STATUSES]
             if running and not settle.hands_over(task, asg):
                 asg.idle_since = asg.idle_since or now
                 over = now - asg.idle_since >= BACKGROUND_LIMIT_S
-                db.commit()
-                return Step("budget" if over else "wait", commands=running, **base)
+                return found("budget" if over else "wait", commands=running)
             report = settle.report_of(task, asg).get("status")
             if not ours and not report:
                 # Only an earlier Assignment's run is there (a crash before this one's
                 # activation, or a wake it adopted): this Assignment has not run yet.
-                db.commit()
-                return Step("wake", **base)
+                return found("wake")
             text = "" if report in ("ready", "dropped") else last_reply(db, asg)
-            db.commit()
-            return Step("settle", text=text, final=report in HANDOVER_STATUSES | {"waiting"}, **base)
+            return found("settle", text=text, final=report in HANDOVER_STATUSES | {"waiting"})
 
     def _settle(self, asg_id, action, *args, **kwargs):
         with SessionLocal() as db:
@@ -442,10 +441,8 @@ class Executor:
             await self.activate(asg_id)
         elif s.kind == "retry":
             await self.activate(asg_id, ACTIVATION_RETRY_NOTE.format(reason=s.reason))
-        elif s.kind == "fail":
-            await asyncio.to_thread(self._settle, asg_id, self._fail, s.reason)
-        elif s.kind == "needs_attention":
-            await asyncio.to_thread(self._settle, asg_id, self._fail, s.reason, unknown=True)
+        elif s.kind in ("fail", "needs_attention"):
+            await asyncio.to_thread(self._settle, asg_id, self._fail, s.reason, unknown=s.kind == "needs_attention")
         elif s.kind == "cancelled":
             await asyncio.to_thread(self._settle, asg_id, self._halt, settle.cancelled)
         elif s.kind == "budget":
@@ -507,8 +504,6 @@ class Executor:
                 await command_execution().cancel(command["task_id"], s.user_id, s.box)
             except Exception as exc:
                 log.warning("Personal task command stop failed (%s)", type(exc).__name__)
-
-    # -- ownership -------------------------------------------------------------
 
     def owned(self):
         with SessionLocal() as db:

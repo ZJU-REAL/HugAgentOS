@@ -91,9 +91,9 @@ def materialise_skill_candidate(
         if not approver:
             raise activation_types.ActivationError("approver_required", "激活必须署名")
 
-        stage, traffic = activation_policy.entry_stage(candidate, approver=approver, force=force, owner_user_id=owner_user_id)
+        stage, traffic = activation_policy.entry_stage(candidate, force=force, owner_user_id=owner_user_id)
         if stage == ACTIVE and not owner_user_id:
-            activation_policy.check_pace(db, tenant_id=tenant_id)
+            activation_policy.check_pace(db)
 
         ir = candidate.ir or {}
         tools, constraints, document, manifest, source_memories = _extract_ir_fields(ir.get("changes") or [])

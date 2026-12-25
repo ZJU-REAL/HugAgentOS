@@ -1,4 +1,4 @@
-"""On-demand compaction between turns (``POST /v1/chats/{chat_id}/compact``)."""
+"""A user's explicit compaction: the chat ``/compact`` command and ``POST /v1/chats/{chat_id}/compact``."""
 
 from __future__ import annotations
 
@@ -34,35 +34,38 @@ def manual_budget_inputs(chat_service: Any, chat_id: str) -> Dict[str, Any]:
     return {key: usage[key] for key in _ATTRIBUTION_KEYS if usage.get(key)}
 
 
-def _lease_is_live(db: Any, chat_id: str) -> bool:
-    from core.chat.compaction_snapshots import compaction_lease_held
-    from core.db.models import ChatCompactionState
+def _load_budget_inputs(db: Any, chat_id: str) -> Dict[str, Any]:
+    from core.chat.service import ChatService
 
-    return compaction_lease_held(db.get(ChatCompactionState, chat_id))
+    return manual_budget_inputs(ChatService(db), chat_id)
 
 
-async def compact_chat_now(chat_id: str, budget_inputs: Dict[str, Any]) -> ManualCompaction:
+async def compact_chat_now(
+    chat_id: str,
+    budget_inputs: Optional[Dict[str, Any]] = None,
+    *,
+    run_id: str = "",
+) -> ManualCompaction:
     """Compact through the shared coordinator, regardless of the trigger ratio.
 
-    Runs as the post-turn phase: the caller has already checked that no run is
-    live, so the persisted snapshot is the authoritative history — exactly the
-    post-turn situation. No token limit is passed, so anything older than the
-    verbatim tail is summarized; a history that fits in the tail is "nothing".
+    Runs as the post-turn phase: no run is writing the history (the REST route
+    checks it; ``/compact`` is itself the run), so the persisted snapshot is the
+    authoritative history. No token limit is passed, and a history that fits in
+    the verbatim tail is summarized whole, because the user asked for it.
+    ``run_id`` ties progress events to the ``/compact`` run's stream.
     The checkpoint sets ``notice_pending`` like any other, so the next turn
     emits the usual ``compaction_notice``.
     """
     if not config_settings.settings.compaction.enabled:
         return ManualCompaction(outcome="disabled")
-    coordinator = CompactionCoordinator(chat_id)
-    await coordinator.compact(phase=C.CompactionPhase.POST_TURN, budget_inputs=dict(budget_inputs))
-    outcome = coordinator.outcome
-    # The snapshot is also refused when no row is newer than the checkpoint
-    # (an empty chat, or ``/compact`` twice in a row). That is nothing to do,
-    # not a competing compactor.
-    if outcome == "busy" and not await run_in_session(_lease_is_live, chat_id):
-        outcome = "nothing"
+    if budget_inputs is None:
+        budget_inputs = await run_in_session(_load_budget_inputs, chat_id)
+    coordinator = CompactionCoordinator(chat_id, run_id=run_id)
+    await coordinator.compact(
+        phase=C.CompactionPhase.POST_TURN, budget_inputs=dict(budget_inputs), manual=True
+    )
     return ManualCompaction(
-        outcome=outcome,
+        outcome=coordinator.outcome,
         tokens_before=coordinator.tokens_before,
         tokens_after=coordinator.tokens_after,
     )

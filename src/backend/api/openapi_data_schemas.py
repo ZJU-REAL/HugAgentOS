@@ -98,11 +98,6 @@ _ADMIN_IMPORT_SCHEMA = _obj({"created": "i", "updated": "i", "message": "s"})
 _SSE_DESC = "SSE 流式响应；事件结构同 /v1/agents/responses（stream=true）"
 _NULL_SCHEMA: Dict[str, Any] = {"type": "null"}
 
-
-# ---------------------------------------------------------------------------
-# 1. Component schema: reusable entity shapes
-# ---------------------------------------------------------------------------
-
 DATA_COMPONENTS: Dict[str, Dict[str, Any]] = {
     # ===== Chat =====
     "ChatSessionItem": _obj(_CHAT_SESSION_PROPS),
@@ -242,11 +237,6 @@ DATA_COMPONENTS: Dict[str, Dict[str, Any]] = {
         "mcp": _arr(_ref("CatalogItemBase")), "kb": _arr(_ref("KBCatalogItem")),
     }),
 }
-
-
-# ---------------------------------------------------------------------------
-# 2. Endpoint registry: (METHOD, PATH) → data field schema
-# ---------------------------------------------------------------------------
 
 DATA_SCHEMAS: Dict[Tuple[str, str], Dict[str, Any]] = {
     # ===== Chat =====

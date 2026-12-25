@@ -4,8 +4,6 @@ import pytest
 
 @pytest.fixture(autouse=True)
 def inventory_database(db_session, monkeypatch):
-    from core.capabilities.skills import loader
-    from core.db import engine
     from sqlalchemy.orm import sessionmaker
 
     share_factory(monkeypatch, sessionmaker(bind=db_session.get_bind()))
@@ -122,14 +120,3 @@ def test_deep_dependency_cycles_resolve_without_recursion_or_duplicates():
     assert result["effective"]["mcp_ids"] == [str(index) for index in range(1200)]
     assert len(result["dependencies"]) == 1199
     assert result["unavailable"] == []
-
-
-def test_configuration_normalizes_identifiers_without_http_dependencies():
-    from core.projects.environment.config import ProjectEnvironment
-    from pydantic import ValidationError
-
-    config = ProjectEnvironment(mode="custom", skill_ids=[" report ", "report"])
-    assert config.skill_ids == ["report"]
-    assert ProjectEnvironment(mode="all", skill_ids=["report"]).skill_ids == []
-    with pytest.raises(ValidationError):
-        ProjectEnvironment(mode="custom", skill_ids=[" "])

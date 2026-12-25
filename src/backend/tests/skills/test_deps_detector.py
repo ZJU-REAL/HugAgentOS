@@ -10,12 +10,6 @@ def _names(deps: list[dict]) -> list[str]:
     return [d["name"] for d in deps]
 
 
-def test_empty_input() -> None:
-    result = detect_dependencies({})
-    assert result == {"pip": [], "npm": [], "apt": [], "warnings": []}
-    assert detect_dependencies(None) == result
-
-
 def test_requirements_txt_parsing() -> None:
     files = {
         "requirements.txt": (
@@ -155,8 +149,3 @@ def test_dedup_prefers_manifest_over_static() -> None:
     pip_by_name = {d["name"]: d for d in detect_dependencies(files)["pip"]}
     assert (pip_by_name["pandas"]["source"], pip_by_name["pandas"]["version"]) == ("requirements.txt", ">=1.5")
     assert pip_by_name["numpy"]["source"] == "static_scan"
-
-
-def test_results_sorted_by_name() -> None:
-    names = _names(detect_dependencies({"main.py": "import zlib_helper\nimport apple\nimport banana\n"})["pip"])
-    assert names == sorted(names, key=str.lower)

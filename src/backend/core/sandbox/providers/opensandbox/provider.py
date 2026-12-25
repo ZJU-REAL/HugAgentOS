@@ -141,7 +141,8 @@ class OpenSandboxProvider(
             raise SandboxError("sandbox put_file 需要 session_id（持久会话）；当前请求未绑定会话")
         async with self._session_use(session_id, user_id) as sess:
             try:
-                await write_file(sess.sandbox, path, content)
+                layout = self._workspace_layout(getattr(sess, "user_id", None) or user_id)
+                await write_file(sess.sandbox, path, content, layout)
             except Exception as e:  # noqa: BLE001
                 raise SandboxError(f"write_file {path} 失败: {e}") from e
             from core.files.spaces.transport import get_space_transport

@@ -23,14 +23,13 @@ _SITE_API_CORS = [
 
 
 class SiteApiCorsMiddleware:
-    """CORS pre-layer for the site API (must be added after the global CORSMiddleware = executes first).
+    """CORS pre-layer for the site API (added after the global CORSMiddleware, so it runs first).
 
-    Public sites run with ``CSP: sandbox`` under an opaque origin (``Origin: null``);
-    in-site fetch preflights hit the global CORSMiddleware first — null is not in (and
-    should not be added to) the credentials whitelist, so it gets blocked with 400. Here
-    we answer OPTIONS on ``/site/<slug>/__api/**`` directly with 204 + ``ACAO: *``
-    (credential-less semantics, since the site API is meant for anonymous visitors), and
-    decorate every response, including exceptions and outer middleware rejections.
+    Public sites run with ``CSP: sandbox`` under an opaque origin (``Origin: null``), which is not
+    and should not be in the credentials whitelist, so the global CORSMiddleware would answer their
+    preflights with 400. The site API serves anonymous visitors: answer OPTIONS here with 204 and
+    ``ACAO: *`` (no credentials), and decorate every response, including exceptions and rejections
+    by outer middleware.
     """
 
     def __init__(self, app: ASGIApp):
@@ -65,18 +64,10 @@ class SiteApiCorsMiddleware:
             await JSONResponse({"detail": "Site API service unavailable"}, 500)(scope, receive, decorate)
 
 
-
 def setup_cors(app: FastAPI) -> None:
-    """Configure CORS middleware based on environment.
-
-    In production, uses the domain whitelist from CORS_ORIGINS env var.
-    In development, allows all origins.
-    """
-    allowed_origins_str = settings.server.cors_origins
+    """Production allows only the CORS_ORIGINS whitelist; development defaults to localhost."""
     configured_origins = [
-        origin.strip()
-        for origin in allowed_origins_str.split(",")
-        if origin.strip()
+        origin.strip() for origin in settings.server.cors_origins.split(",") if origin.strip()
     ]
 
     if settings.server.is_prod:
@@ -87,20 +78,19 @@ def setup_cors(app: FastAPI) -> None:
                 "No cross-origin requests will be allowed. "
                 "Set CORS_ORIGINS env var to a comma-separated list of allowed origins."
             )
+    elif configured_origins and configured_origins != ["*"]:
+        allowed_origins = configured_origins
     else:
-        if configured_origins and configured_origins != ["*"]:
-            allowed_origins = configured_origins
-        else:
-            allowed_origins = [
-                "http://localhost:3000",
-                "http://localhost:3002",
-                "http://localhost:3005",
-                "http://localhost:5173",
-                "http://127.0.0.1:3000",
-                "http://127.0.0.1:3002",
-                "http://127.0.0.1:3005",
-                "http://127.0.0.1:5173",
-            ]
+        allowed_origins = [
+            "http://localhost:3000",
+            "http://localhost:3002",
+            "http://localhost:3005",
+            "http://localhost:5173",
+            "http://127.0.0.1:3000",
+            "http://127.0.0.1:3002",
+            "http://127.0.0.1:3005",
+            "http://127.0.0.1:5173",
+        ]
 
     app.add_middleware(
         CORSMiddleware,
@@ -111,5 +101,4 @@ def setup_cors(app: FastAPI) -> None:
         # 跨源时前端要读得到能力变更号，否则桌面端发现不了云端改动。
         expose_headers=["x-trace-id", "x-hugagent-user-message-id"],
     )
-    # Added last = outermost executes first: site API preflight bypasses the global credentials whitelist logic
     app.add_middleware(SiteApiCorsMiddleware)

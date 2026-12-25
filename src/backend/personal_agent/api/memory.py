@@ -30,7 +30,6 @@ def _agent(svc):
 
 def _call(fn):
     """Run fn() and wrap it in the envelope; a backend without the volume reports it."""
-
     try:
         return success_response(data=fn())
     except files.WorkspaceUnavailable:
@@ -66,7 +65,6 @@ def _page_entry(rel, text, pending):
 
 @router.get("/memory/pages")
 def memory_pages(svc=Depends(service)):
-
     agent = _agent(svc)
 
     def run():
@@ -82,13 +80,9 @@ def memory_pages(svc=Depends(service)):
                 "index_path": _workspace_path(MEMORY_INDEX_FILE), "schema_path": _workspace_path(MEMORY_SCHEMA_FILE),
                 "report_path": _workspace_path(DREAMS_FILE),
                 "types": [{"key": key, "label": MEMORY_TYPE_LABELS[key]} for key in MEMORY_TYPES],
-                "busy": _busy(agent)}
+                "busy": state.busy(agent)}
 
     return _call(run)
-
-
-def _busy(agent):
-    return state.busy(agent)
 
 
 def _rel(path):
@@ -121,7 +115,6 @@ def memory_versions(
     page_size: int = Query(50, ge=1, le=100),
     svc=Depends(service),
 ):
-
     agent = _agent(svc)
     if writer and writer not in MEMORY_WRITERS: raise BadRequestError("writer 只能是 " + "、".join(MEMORY_WRITERS))
     rel = _rel(path) if path else None
@@ -141,7 +134,6 @@ def memory_versions(
 
 @router.get("/memory/versions/{version_id}")
 def memory_version(version_id: str, svc=Depends(service)):
-
     agent = _agent(svc)
     row = _owned_version(svc.db, agent, version_id)
     return _call(lambda: _version(row, store.read(agent.id, row.path), text=True))
@@ -149,10 +141,9 @@ def memory_version(version_id: str, svc=Depends(service)):
 
 @router.post("/memory/versions/{version_id}/revert")
 def memory_revert(version_id: str, svc=Depends(service)):
-
     agent = locked_agent(svc.db, _agent(svc).id)
     row = _owned_version(svc.db, agent, version_id)
-    if _busy(agent): raise store.MemoryConflict(DREAMING)
+    if state.busy(agent): raise store.MemoryConflict(DREAMING)
 
     def run():
         try:
@@ -168,7 +159,6 @@ def memory_revert(version_id: str, svc=Depends(service)):
 
 @router.get("/memory/snapshots")
 def memory_snapshots(svc=Depends(service)):
-
     agent = _agent(svc)
 
     def run():
@@ -181,9 +171,8 @@ def memory_snapshots(svc=Depends(service)):
 
 @router.post("/memory/snapshots/{snapshot_id}/restore")
 def memory_restore(snapshot_id: str, svc=Depends(service)):
-
     agent = locked_agent(svc.db, _agent(svc).id)
-    if _busy(agent): raise store.MemoryConflict(DREAMING)
+    if state.busy(agent): raise store.MemoryConflict(DREAMING)
 
     def run():
         before = store.wiki(agent.id)
@@ -204,7 +193,6 @@ def memory_restore(snapshot_id: str, svc=Depends(service)):
 
 @router.get("/memory/lint")
 def memory_lint(svc=Depends(service)):
-
     agent = _agent(svc)
 
     def run():

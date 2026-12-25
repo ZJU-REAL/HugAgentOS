@@ -1,10 +1,6 @@
-"""Raw Win32 bindings used by the Windows sandbox backend.
+"""Raw Win32 bindings used by the Windows sandbox backend, one-to-one with the APIs they name.
 
-Only the declarations the sandbox needs, and nothing above them: every function
-here maps one-to-one onto the API of the same name so the layers above read like
-the Win32 documentation they were written from. Importing this module on a
-non-Windows host raises immediately — there is no stub to accidentally run
-against.
+Importing this module on a non-Windows host raises: there is no stub to run by accident.
 """
 
 from __future__ import annotations
@@ -19,7 +15,7 @@ if sys.platform != "win32":  # pragma: no cover - guarded at import site
 advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
-# ── Token access rights, creation flags and information classes ──────────────
+# Token access rights, creation flags and information classes
 TOKEN_ASSIGN_PRIMARY = 0x0001
 TOKEN_DUPLICATE = 0x0002
 TOKEN_QUERY = 0x0008
@@ -32,7 +28,7 @@ TOKEN_INTEGRITY_LEVEL_CLASS = 25
 SE_GROUP_INTEGRITY = 0x00000020
 SE_PRIVILEGE_ENABLED = 0x00000002
 
-# ── Mandatory integrity labels (SDDL names, accepted by the SID and SD parsers)
+# Mandatory integrity labels (SDDL names, accepted by the SID and SD parsers)
 LOW_INTEGRITY = "LW"
 MEDIUM_INTEGRITY = "ME"
 SDDL_REVISION_1 = 1
@@ -43,7 +39,7 @@ ERROR_SUCCESS = 0
 ERROR_FILE_NOT_FOUND = 2
 ERROR_PATH_NOT_FOUND = 3
 
-# ── Process creation ─────────────────────────────────────────────────────────
+# Process creation
 CREATE_UNICODE_ENVIRONMENT = 0x00000400
 CREATE_NO_WINDOW = 0x08000000
 CREATE_NEW_PROCESS_GROUP = 0x00000200

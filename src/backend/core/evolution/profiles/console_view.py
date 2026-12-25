@@ -1,15 +1,8 @@
-"""Console serialisation for evolution objects (GCE tickets 23–26).
+"""Console serialisation for evolution objects.
 
-Pure projection: no auth, no FastAPI, no database session. It lives outside the
-route module because the route module imports ``api.deps``, and ``api/__init__``
-pulls in ``api.app`` — which is what registers the routes in the first place.
-Anything importing a serialiser would therefore have to drag the whole
-application in behind it, and importing it *before* the app inverts the
-registration order.
-
-Keeping the projection here means tests, the worker and the console all share
-one definition of what a candidate looks like, and none of them need the web
-layer to find out.
+Pure projection: no auth, no FastAPI, no database session. It lives outside the route
+module because importing that pulls in ``api.app``, which registers the routes, so
+tests and the worker could not share these serialisers without the web layer.
 """
 
 from typing import Any, Dict
@@ -53,17 +46,9 @@ def candidate_to_dict(row: EvolutionCandidate, *, full: bool = False) -> Dict[st
         "operation": row.operation,
         "status": row.status,
         "risk_tier": row.risk_tier,
-        # The console leads with *why*, so the reason is a first-class field
-        # rather than something buried inside the IR blob.
-        #
-        # The hypothesis wins over the attribution explanation. Attribution
-        # names a *category* ("过程停滞：重复动作、无产出增量") and the same
-        # sentence therefore appears on every candidate that shares a target —
-        # while the hypothesis says what was actually observed ("chat 类任务的
-        # 16 条执行中，8 个工具一次都没被用过"). Showing the category in the one
-        # column a reviewer reads first made every orchestration candidate look
-        # identical and hid the only line that could inform the decision. The
-        # category is still available, in ``attributed_to``.
+        # The hypothesis wins over the attribution explanation: it says what was
+        # observed, while attribution names a category shared by every candidate
+        # with the same target (still available in ``attributed_to``).
         "why": row.hypothesis or credit.get("explanation"),
         "attributed_to": credit.get("selected"),
         "confidence": credit.get("confidence"),
@@ -80,8 +65,6 @@ def candidate_to_dict(row: EvolutionCandidate, *, full: bool = False) -> Dict[st
                 "evidence_refs": row.evidence_refs or [],
                 "scope": row.scope or {},
                 "reject_reason": row.reject_reason,
-                # Technical detail last: the reviewer should not need to read
-                # JSON before they can start judging.
                 "ir": row.ir,
             }
         )

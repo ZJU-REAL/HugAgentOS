@@ -230,8 +230,7 @@ function headingBefore(container: HTMLElement, point: Node): string | null {
   let nearest: Element | null = null;
   for (const heading of container.querySelectorAll(HEADING_CANDIDATES)) {
     if (!precedes(heading, point)) break;
-    if (headingLevel(heading) === null) continue;
-    nearest = heading;
+    if (headingLevel(heading) !== null) nearest = heading;
   }
   const text = nearest?.textContent?.replace(/\s+/g, ' ').trim();
   if (!text) return null;
@@ -247,9 +246,8 @@ function describeSelectionLocation(container: HTMLElement, range: Range): string
   const start = range.startContainer;
   const element = start instanceof Element ? start : start.parentElement;
   const page = element?.closest<HTMLElement>('.jx-pdfPage[data-page]')?.dataset.page;
-  const parts = [
+  return [
     page ? t('第 {n} 页', { n: page }) : null,
     headingBefore(container, start),
-  ].filter(Boolean);
-  return parts.length ? parts.join(' · ') : null;
+  ].filter(Boolean).join(' · ') || null;
 }

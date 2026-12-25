@@ -47,7 +47,6 @@
 .hg-delivery-type-html { color: var(--delivery-icon-code); }
 .hg-delivery-type-markdown { color: var(--delivery-icon-code); }
 .hg-delivery-type-excel { color: var(--delivery-icon-excel); }
-.hg-delivery-type-folder { color: var(--delivery-icon-folder); }
 .hg-delivery-type-image { color: var(--delivery-icon-image); }
 .hg-delivery-type-video { color: var(--delivery-icon-image); }
 .hg-delivery-type-other { color: var(--delivery-icon-other); }

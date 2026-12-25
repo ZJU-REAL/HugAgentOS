@@ -1,5 +1,6 @@
 """Authentication and authorization middleware (mock / remote / session / API-key)."""
 
+import time
 from typing import Any, Dict, Optional
 
 from core.auth.bearer import verify_bearer
@@ -17,6 +18,10 @@ from sqlalchemy.orm import Session
 
 logger = get_logger(__name__)
 security = HTTPBearer(auto_error=False)
+
+# How long the ASGI boundary's verdict on an API key stands in for the route's own check. Long
+# enough to cover one request's trip through the middleware; a slow upload is checked again.
+_API_KEY_REUSE_S = 2.0
 
 
 class UserContext(BaseModel):
@@ -97,9 +102,19 @@ def _resolve_api_key_context(token: Optional[str], db: Session) -> Optional[User
     )
 
 
-def _require_api_key_context(
+def require_api_key_context(
     db: Session, token: Optional[str], request: Optional[Request] = None
 ) -> UserContext:
+    """The key's owner, once the key is valid and its scope admits this route; else 401/403.
+
+    The scope middleware and the route dependency both ask. They share the request state, so
+    the second one reuses an answer given moments ago for the same key.
+    """
+    verified = getattr(request.state, "api_key_verdict", None) if request is not None else None
+    if verified is not None:
+        verified_token, ctx, at = verified
+        if verified_token == token and time.monotonic() - at < _API_KEY_REUSE_S:
+            return ctx
     ctx = _resolve_api_key_context(token, db)
     if ctx is None:
         raise _auth_401(30002, "Invalid or expired API key", include_login_url=False)
@@ -111,6 +126,8 @@ def _require_api_key_context(
             if request is None:
                 raise HTTPException(status_code=403, detail="Scoped API key requires route context")
             getattr(__import__(mod_path, fromlist=[fn_name]), fn_name)(request, db, ctx)
+    if request is not None:
+        request.state.api_key_verdict = (token, ctx, time.monotonic())
     return ctx
 
 
@@ -163,7 +180,7 @@ async def get_current_user(
     if bearer_token is None and credentials is not None:
         bearer_token = credentials.credentials.strip()
     if is_api_key_token(bearer_token):
-        return await run_in_session(_require_api_key_context, bearer_token, request)
+        return await run_in_session(require_api_key_context, bearer_token, request)
     return await resolve_account_user(request, credentials)
 
 
@@ -202,7 +219,7 @@ def require_auth(required: bool = True):
         auth_mode = _auth_mode()
         auth_header = request.headers.get("Authorization", "")
         if (raw_bearer := api_key_token_from_header(auth_header)) is not None:
-            return await run_in_session(_require_api_key_context, raw_bearer, request)
+            return await run_in_session(require_api_key_context, raw_bearer, request)
         if (bridge_user := await _resolve_host_user(request)) is not None:
             return bridge_user
         try:

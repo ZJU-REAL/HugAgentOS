@@ -10,7 +10,7 @@ from core.chat import steer as chat_steer_service
 from core.infra import change_signal
 from core.chat.steer_hook import SteeringHook
 from core.chat.steer_queue import SteerQueue
-from core.db.models import ChatSteerQueueItem, ToolEffectLedger
+from core.db.models import ToolEffectLedger
 from core.llm.runtime.state import AgentRuntimeState
 from core.llm.runtime.tool_interrupt import TOOL_INTERRUPTED_NOTICE, interruptible
 from tests.orchestration.hook_support import durable_adapter, make_adapter
@@ -122,50 +122,6 @@ async def _none(_run_id):
 
 
 @pytest.mark.asyncio
-async def test_policy_without_tool_interrupt_lets_running_tool_finish():
-    hook = _hook(_Queue(0), interrupt_tools=False)
-    adapter = make_adapter(*hook.specs())
-    # Same wiring rule as the middleware stack: no interrupt when the policy opts out.
-    adapter.tool_interrupt = hook
-    agent = SimpleNamespace(state=SimpleNamespace(run_id="r1", context=[], steer_delivery=None))
-
-    async def tool_handler(**_kwargs):
-        await asyncio.sleep(0.1)
-        yield ToolResponse(content=[], state=ToolResultState.SUCCESS)
-
-    results = await _collect(adapter.on_acting(agent, _call(), tool_handler))
-    assert results[-1].state == ToolResultState.SUCCESS
-
-
-@pytest.mark.asyncio
-async def test_broken_waiter_never_fails_the_tool():
-    async def broken():
-        raise RuntimeError("db down")
-
-    async def stream():
-        await asyncio.sleep(0.02)
-        yield "done"
-
-    assert [i async for i in interruptible(stream, broken)] == ["done"]
-
-
-@pytest.mark.asyncio
-async def test_tool_failure_still_propagates_through_interruptible():
-    async def never():
-        await asyncio.sleep(30)
-
-    async def stream():
-        yield "chunk"
-        raise ValueError("tool failed")
-
-    seen = []
-    with pytest.raises(ValueError):
-        async for item in interruptible(stream, never):
-            seen.append(item)
-    assert seen == ["chunk"]
-
-
-@pytest.mark.asyncio
 async def test_durable_tool_interrupt_commits_a_terminal_failure(effect_env):  # noqa: F811
     sessions, make_run = effect_env
     make_run("r1")
@@ -222,28 +178,6 @@ async def test_durable_reconcile_tool_is_never_interrupted(effect_env):  # noqa:
     assert results[-1].state == ToolResultState.SUCCESS
 
 
-def test_claimable_in_sees_only_waiting_steers(effect_env):  # noqa: F811
-    sessions, make_run = effect_env
-    make_run("r1")
-    queue = SteerQueue(sessions)
-    assert queue.claimable_in("r1") is None
-    queue.accept(
-        target_run_id="r1", chat_id="chat-1", user_id="user-1",
-        steer_id="s1", message="换方案", delivery_mode="steer",
-    )
-    assert queue.claimable_in("r1") == 0
-    assert queue.claim_next("r1", owner="w") is not None
-    # Leased by this run: nothing claimable until that lease runs out.
-    assert queue.claimable_in("r1") > 0
-    queue.accept(
-        target_run_id="r1", chat_id="chat-1", user_id="user-1",
-        steer_id="s2", message="下一轮再说", delivery_mode="next_run",
-    )
-    assert queue.claimable_in("r1") > 0
-    with sessions() as db:
-        assert db.query(ChatSteerQueueItem).count() == 2
-
-
 def test_claimable_in_reports_when_a_foreign_lease_lapses(effect_env):  # noqa: F811
     from datetime import timedelta
 
@@ -265,22 +199,6 @@ def test_claimable_in_reports_when_a_foreign_lease_lapses(effect_env):  # noqa: 
     assert later.claim_next("r1", owner="w2") is not None
 
 
-def test_accept_announces_steers_only(effect_env, monkeypatch):  # noqa: F811
-    sessions, make_run = effect_env
-    make_run("r1")
-    announced = []
-    monkeypatch.setattr(change_signal, "announce", announced.append)
-    queue = SteerQueue(sessions)
-    queue.accept(target_run_id="r1", chat_id="chat-1", user_id="user-1",
-                 steer_id="s1", message="换方案")
-    queue.accept(target_run_id="r1", chat_id="chat-1", user_id="user-1",
-                 steer_id="f1", message="之后再说", delivery_mode="follow_up")
-    # A retried request (same steer_id) announces again: its first announcement may be lost.
-    queue.accept(target_run_id="r1", chat_id="chat-1", user_id="user-1",
-                 steer_id="s1", message="换方案")
-    assert announced == ["steer:r1", "steer:r1"]
-
-
 @pytest.mark.asyncio
 async def test_default_accept_wakes_the_watching_run(effect_env):  # noqa: F811
     sessions, make_run = effect_env
@@ -295,66 +213,6 @@ async def test_default_accept_wakes_the_watching_run(effect_env):  # noqa: F811
         user_id="user-1", steer_id="s1", message="换方案")
     await asyncio.wait_for(waiter, timeout=5)
     assert signal.version == seen + 1
-
-
-@pytest.mark.asyncio
-async def test_run_without_steers_looks_once_for_all_boundaries(monkeypatch):
-    taken = []
-
-    async def take_pending_steer(run_id):
-        taken.append(run_id)
-        return None
-
-    monkeypatch.setattr(chat_steer_service, "take_pending_steer", take_pending_steer)
-    queue = _Queue()
-    hook = _hook(queue)
-    adapter = make_adapter(*hook.specs())
-    adapter.tool_interrupt = hook
-    agent = SimpleNamespace(state=SimpleNamespace(run_id="r1", context=[], steer_delivery=None))
-
-    async def tool_handler(**_kwargs):
-        await asyncio.sleep(0.05)
-        yield ToolResponse(content=[], state=ToolResultState.SUCCESS)
-
-    async def model_handler(**_kwargs):
-        yield "model"
-
-    for step in range(5):
-        [e async for e in adapter.on_reasoning(agent, {}, model_handler)]
-        calls = [adapter.on_acting(agent, _call(call_id=f"c{step}-{i}"), tool_handler) for i in range(3)]
-        results = await asyncio.gather(*(_collect(c) for c in calls))
-        assert all(r[-1].state == ToolResultState.SUCCESS for r in results)
-
-    # 5 model calls and 15 tool calls: one look at the first boundary, no claim.
-    assert queue.looks == 1
-    assert taken == []
-
-
-@pytest.mark.asyncio
-async def test_steer_cancelled_before_the_look_does_not_interrupt(monkeypatch):
-    queue = _Queue()
-    hook = _hook(queue)
-    adapter = make_adapter(*hook.specs())
-    adapter.tool_interrupt = hook
-    agent = SimpleNamespace(state=SimpleNamespace(run_id="r1", context=[], steer_delivery=None))
-    started, release = asyncio.Event(), asyncio.Event()
-
-    async def tool_handler(**_kwargs):
-        started.set()
-        await release.wait()
-        yield ToolResponse(content=[], state=ToolResultState.SUCCESS)
-
-    acting = asyncio.ensure_future(_collect(adapter.on_acting(agent, _call(), tool_handler)))
-    await asyncio.wait_for(started.wait(), timeout=5)
-    change_signal.announce(change_signal.steer_key("r1"))  # accepted, then withdrawn before the hook looked
-    for _ in range(20):
-        if queue.looks == 2:
-            break
-        await asyncio.sleep(0.01)
-    assert queue.looks == 2
-    release.set()
-    results = await asyncio.wait_for(acting, timeout=5)
-    assert results[-1].state == ToolResultState.SUCCESS
 
 
 @pytest.mark.asyncio

@@ -24,10 +24,7 @@ function useLiveTask(opened: PersonalTask) {
     const found = (await personalApi.monitor()).tasks.find(item => item.id === opened.id);
     if (found) setTask(found); else setGone(true);
   }, [opened.id]);
-  useEffect(() => {
-    const read = () => { void refresh().catch(() => undefined); };
-    return subscribePersonalChanges(signal => { if (signal.type !== 'down') read(); });
-  }, [refresh]);
+  useEffect(() => subscribePersonalChanges(signal => { if (signal.type !== 'down') void refresh().catch(() => undefined); }), [refresh]);
   return { task, gone, refresh };
 }
 

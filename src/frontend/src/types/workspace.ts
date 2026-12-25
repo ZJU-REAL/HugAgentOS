@@ -5,8 +5,6 @@ export type PanelKey = 'chat' | 'personal_agent' | 'skills' | 'agents' | 'mcp' |
 /** 能力中心的四类能力。选中项由侧边栏的二级导航驱动，所以状态放在 catalogStore 而非页面内部。 */
 export type AbilityTabKey = 'agents' | 'skills' | 'mcp' | 'plugins';
 
-// ─── Projects (Claude-style workspaces) ─────────────────────────────────────
-
 /** ``local`` projects are desktop folders on this machine. */
 export type ProjectKind = 'personal' | 'local' | EditionProjectKind;
 

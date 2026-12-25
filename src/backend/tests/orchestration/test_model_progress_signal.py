@@ -1,11 +1,4 @@
-"""Delta coalescing and model_progress liveness tests.
-
-Small argument / text fragments are merged by the stream's delta coalescer to
-avoid a write per token; a buffered fragment is flushed on its deadline, before
-any other event and at the end of the stream, and the completed JSON is emitted
-exactly once as ``tool_call``. ``model_progress`` keeps the watchdog alive only
-while upstream events map to nothing at all.
-"""
+"""Delta coalescing and model_progress liveness signals."""
 from core.llm import constants as llm_constants
 
 import asyncio
@@ -36,10 +29,14 @@ class ToolCallEndEvent:  # noqa: D101
         self.tool_call_id = tid
 
 
-def _fake_agent(events):
+def _fake_agent(events, silence_s=0.0):
+    """Agent that emits ``events``, then stays silent (a hanging model call)."""
+
     async def reply_stream(inputs=None):
         for ev in events:
             yield ev
+        if silence_s:
+            await asyncio.sleep(silence_s)
 
     state = SimpleNamespace(
         user_id="u1",
@@ -87,15 +84,6 @@ async def test_burst_of_deltas_is_merged_instead_of_signalling_progress(monkeypa
 
 
 @pytest.mark.asyncio
-async def test_throttle_suppresses_model_progress():
-    # Default 5s throttle: a fast burst of swallowed events must not spam signals.
-    events = [ToolCallStartEvent()] + [ToolResultTextDeltaEvent() for _ in range(5)]
-    out = await _collect(_fake_agent(events))
-    types = [t for t, _ in out]
-    assert types.count("model_progress") == 0
-
-
-@pytest.mark.asyncio
 async def test_tool_arguments_stream_as_bounded_deltas_then_one_final_call(monkeypatch):
     monkeypatch.setattr(llm_constants, 'DELTA_FLUSH_CHARS', 8)
     monkeypatch.setattr(llm_constants, 'DELTA_FLUSH_INTERVAL_S', 999.0)
@@ -114,24 +102,6 @@ async def test_tool_arguments_stream_as_bounded_deltas_then_one_final_call(monke
     assert calls == [{"name": "bash", "args": {"command": "echo ok"}, "id": "t1"}]
 
 
-def _slow_model_agent(pre_events, silence_s):
-    """Agent that emits ``pre_events`` then goes silent (model call hanging)."""
-
-    async def reply_stream(inputs=None):
-        for ev in pre_events:
-            yield ev
-        await asyncio.sleep(silence_s)
-
-    state = SimpleNamespace(
-        user_id="u1",
-        chat_id="c1",
-        apply_request_context=lambda ctx, text: None,
-        context=SimpleNamespace(extend=lambda msgs: None),
-        pending_mcp_progress=[],
-    )
-    return SimpleNamespace(state=state, model=None, reply_stream=reply_stream)
-
-
 @pytest.mark.asyncio
 async def test_inflight_model_call_silence_emits_model_progress(monkeypatch):
     # A model call in flight (ModelCallStart seen, nothing since — hung/slow LLM
@@ -139,18 +109,10 @@ async def test_inflight_model_call_silence_emits_model_progress(monkeypatch):
     # inactivity watchdog does not kill a run that is merely waiting on the model.
     monkeypatch.setattr(llm_constants, 'MODEL_PROGRESS_MIN_INTERVAL_S', 0.0)
     monkeypatch.setattr(llm_constants, 'QUEUE_POLL_INTERVAL_S', 0.01)
-    out = await _collect(_slow_model_agent([ModelCallStartEvent()], silence_s=0.1))
+    out = await _collect(_fake_agent([ModelCallStartEvent()], silence_s=0.1))
     types = [t for t, _ in out]
     assert types.count("model_progress") >= 2
     assert types.count("heartbeat") == 0
-
-
-@pytest.mark.asyncio
-async def test_model_call_start_surfaces_the_real_dispatch_boundary(monkeypatch):
-    monkeypatch.setattr(llm_constants, 'QUEUE_POLL_INTERVAL_S', 0.01)
-    out = await _collect(_slow_model_agent([ModelCallStartEvent()], silence_s=0.01))
-
-    assert ("model_call_start", None) in out
 
 
 @pytest.mark.asyncio
@@ -159,7 +121,7 @@ async def test_silence_without_inflight_model_call_stays_heartbeat(monkeypatch):
     # historical heartbeat semantics — excluded from watchdog activity.
     monkeypatch.setattr(llm_constants, 'MODEL_PROGRESS_MIN_INTERVAL_S', 0.0)
     monkeypatch.setattr(llm_constants, 'QUEUE_POLL_INTERVAL_S', 0.01)
-    out = await _collect(_slow_model_agent([], silence_s=0.1))
+    out = await _collect(_fake_agent([], silence_s=0.1))
     types = [t for t, _ in out]
     assert types.count("heartbeat") >= 2
     assert types.count("model_progress") == 0

@@ -7,8 +7,7 @@ from features.knowledge.models import KBChunk, KBWikiPage
 from features.knowledge.constants import INDEX_SLUG, WIKI_KNOWLEDGE_PAGE_TYPES, WIKI_PAGE_TYPE_INDEX, WIKI_PAGE_TYPE_LABELS, WIKI_PAGE_TYPE_SUMMARY
 from features.knowledge.wiki.store import children_index, clean_category_path, descendant_folder_ids, get_page, load_folder_tree, page_counts_by_folder, subtree_counts, walk_folder_path
 from sqlalchemy import func, or_
-from features.knowledge.wiki import local_graph
-from features.knowledge.wiki import local_projection
+from features.knowledge.wiki import local_graph, local_projection
 from core.db.paging import apply_page
 
 MAX_SEARCH_LIMIT = 50
@@ -96,9 +95,7 @@ def wiki_index(kb_id: str, limit: int = 20, types: str = "") -> Dict[str, Any]:
     wanted = local_projection.split_types(types)
     with SessionLocal() as db:
         index_page = get_page(db, kb_id, INDEX_SLUG)
-        intro = ""
-        if index_page:
-            intro = str((index_page.page_metadata or {}).get("intro") or "")
+        intro = str((index_page.page_metadata or {}).get("intro") or "") if index_page else ""
         groups = []
         for page_type in [*WIKI_KNOWLEDGE_PAGE_TYPES, WIKI_PAGE_TYPE_SUMMARY]:
             if wanted and page_type not in wanted:
@@ -133,12 +130,11 @@ def wiki_search(kb_id: str, query: str, limit: int = 10) -> Dict[str, Any]:
     if not terms:
         return {"pages": [], "total": 0}
     with SessionLocal() as db:
-        conditions = []
-        for term in terms[:8]:
-            pattern = f"%{term.lower()}%"
-            conditions.append(func.lower(KBWikiPage.title).like(pattern))
-            conditions.append(func.lower(KBWikiPage.summary).like(pattern))
-            conditions.append(func.lower(KBWikiPage.content).like(pattern))
+        conditions = [
+            func.lower(column).like(f"%{term.lower()}%")
+            for term in terms[:8]
+            for column in (KBWikiPage.title, KBWikiPage.summary, KBWikiPage.content)
+        ]
         rows = (
             local_projection.base_query(db, kb_id)
             .filter(KBWikiPage.page_type != WIKI_PAGE_TYPE_INDEX)

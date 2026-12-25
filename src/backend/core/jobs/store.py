@@ -7,12 +7,11 @@ import hmac
 import logging
 import secrets
 import uuid
-from datetime import timezone
 from typing import Any, Dict, List, Optional
 
 from core.db.models import Job, JobCall, JobItem
 from core.jobs.constants import LIVE
-from core.infra.time import utc_now as _utcnow
+from core.infra.time import as_utc, utc_now as _utcnow
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
@@ -58,11 +57,6 @@ class JobService:
         else:
             self.db.flush()
 
-    def _announce_lifecycle(self, job: Job) -> None:
-        announce_ledger_change(self.db, job)
-
-    # ── 生命周期 ──────────────────────────────────────────────────────
-
     def create(
         self, *, user_id: str, chat_id: Optional[str], name: str, script_path: str,
         script_text: str, sandbox_session_id: Optional[str],
@@ -78,7 +72,7 @@ class JobService:
             extra_data={"token": mint_token(), "start_params": start_params or {}},
         )
         self.db.add(job)
-        self._announce_lifecycle(job)
+        announce_ledger_change(self.db, job)
         self._commit()
         self.db.refresh(job)
         return job
@@ -100,7 +94,7 @@ class JobService:
             return
         job.status = "running"
         job.started_at = job.started_at or _utcnow()
-        self._announce_lifecycle(job)
+        announce_ledger_change(self.db, job)
         self._commit()
 
     def finish(self, job_id: str, status: str, *, error: Optional[str] = None) -> None:
@@ -125,7 +119,7 @@ class JobService:
         meta.pop("token", None)
         job.extra_data = meta
         flag_modified(job, "extra_data")
-        self._announce_lifecycle(job)
+        announce_ledger_change(self.db, job)
         self._commit()
 
     def set_wake_on_finish(self, job_id: str, value: bool = True) -> None:
@@ -222,9 +216,7 @@ class JobService:
     def budget_left_of(self, job: Job) -> Dict[str, int]:
         budget = {**DEFAULT_BUDGET, **(job.budget or {})}
         usage = job.usage or {}
-        started = job.started_at or job.created_at or _utcnow()
-        if started.tzinfo is None:
-            started = started.replace(tzinfo=timezone.utc)
+        started = as_utc(job.started_at or job.created_at or _utcnow())
         elapsed = int((_utcnow() - started).total_seconds())
         return {
             "calls_left": max(0, int(budget["max_calls"]) - int(usage.get("calls", 0))),

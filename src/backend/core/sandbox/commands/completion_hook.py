@@ -18,11 +18,9 @@ class CommandCompletion:
     """One assembled run's completion boundaries.
 
     A notice turns pending only in a commit that announces the chat's notice key
-    (``change_signal.command_notice_key``), in whichever process the command finished. So the
-    reasoning boundary asks the database at its first call, after the signal moved, after
-    a boundary that delivered notices (it delivers a bounded batch), and after the finish
-    boundary found a notice still undelivered; otherwise it already knows the answer is
-    "nothing".
+    (``change_signal.command_notice_key``), in any process. So the reasoning boundary asks the
+    database only at its first call, after the signal moved, after a boundary that delivered a
+    (bounded) batch, and after the finish boundary found an undelivered notice.
     """
 
     def __init__(self):

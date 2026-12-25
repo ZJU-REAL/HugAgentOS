@@ -1,17 +1,11 @@
 import { DeliveryFileIcon } from '../chat/DeliveryFileIcon';
 import { t } from '../../i18n';
 import { API_BASE } from '../../utils/apiBase';
+import { formatFileSize } from '../../utils/codeExecUtils';
 import type { SharedFile } from './shareTypes';
 
 // Only these open in the browser; the server downloads everything else anyway.
 const OPENABLE = /^(image\/(png|jpeg|gif|webp)|application\/pdf)$/;
-
-function sizeLabel(bytes?: number): string {
-  if (!bytes || bytes < 0) return '';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
 
 /** Output files frozen into a share; a visitor downloads them with the link alone. */
 export function SharedFiles({ shareId, files }: { shareId: string; files: SharedFile[] }) {
@@ -26,7 +20,7 @@ export function SharedFiles({ shareId, files }: { shareId: string; files: Shared
             <span className="jx-shareFileIcon"><DeliveryFileIcon name={name} /></span>
             <span className="jx-shareFileText">
               <span className="jx-shareFileName">{name}</span>
-              {sizeLabel(file.size) && <span className="jx-shareFileSize">{sizeLabel(file.size)}</span>}
+              {!!file.size && file.size > 0 && <span className="jx-shareFileSize">{formatFileSize(file.size)}</span>}
             </span>
             <span className="jx-shareFileLinks">
               {OPENABLE.test(file.mime_type || '') && (

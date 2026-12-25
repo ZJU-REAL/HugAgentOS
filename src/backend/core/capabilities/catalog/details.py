@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, Optional
 
+from core.capabilities.skills.installation import strip_frontmatter as skill_body_from_raw
+
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -17,22 +19,6 @@ def _private_skill_ids() -> set:
             return {row[0] for row in db.query(AdminSkill.skill_id).filter(AdminSkill.owner_user_id.isnot(None)).all()}
     except Exception:
         return set()
-
-
-def skill_body_from_raw(raw: str) -> str:
-    if not raw:
-        return ""
-    try:
-        from core.capabilities.skills.registry import split_frontmatter
-
-        try:
-            _, body = split_frontmatter(raw)
-        except Exception:
-            return raw.strip()
-        return (body or "").strip()
-    except Exception as e:  # pragma: no cover
-        _LOGGER.debug("skill body fallback parse failed: %s", e)
-        return ""
 
 
 def resolve_skill_detail(user_intro: Optional[str], raw: str) -> str:

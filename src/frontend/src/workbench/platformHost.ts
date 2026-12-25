@@ -1,9 +1,8 @@
-import { randomUUID } from './uuid';
+import { randomUUID } from '../utils/uuid';
 import { saveBlob } from '../utils/download';
-import { assertActive, safeFileName, safePlatformUrl, type RuntimeCapabilities } from './platformAdapter';
 import { PLATFORM_FILE_LIMIT } from '../constants/workbench';
-import { encodeBlob, type PlatformBootstrap, type PlatformFile } from './platformAdapter';
-import {projectRuntimeCapabilities,type PlatformAdapter} from './platformAdapter';
+import {assertActive,encodeBlob,projectRuntimeCapabilities,safeFileName,safePlatformUrl,
+ type PlatformAdapter,type PlatformBootstrap,type PlatformFile,type RuntimeCapabilities} from './platformAdapter';
 import {useDeploymentModeStore} from '../stores/deploymentModeStore';
 import {useAuthStore} from '../stores/authStore';
 /** One adapter per account/service lifetime. Frames never import this module. */
@@ -78,19 +77,18 @@ function createBrowserPlatform(capabilities: ()=>RuntimeCapabilities): PlatformA
 function createNativePlatform(boot:PlatformBootstrap,capabilities:()=>RuntimeCapabilities):PlatformAdapter {
  let disposed=false;
  const pending=new Set<AbortController>(),handles=new Set<string>();
+ const post=(body:unknown,init:RequestInit)=>fetch('/__desktop/workbench/platform',{method:'POST',...init,
+  headers:{'Content-Type':'application/json','X-Workbench-Native':boot.key},body:JSON.stringify(body)});
  async function request<T>(params:unknown,signal?:AbortSignal):Promise<T>{
   assertActive(signal);if(disposed)throw new Error('session_changed');
   const controller=new AbortController();pending.add(controller);
   const requestId=randomUUID().replaceAll('-','');
   controller.signal.addEventListener('abort',()=>{
-   void fetch('/__desktop/workbench/platform',{method:'POST',keepalive:true,
-    headers:{'Content-Type':'application/json','X-Workbench-Native':boot.key},
-    body:JSON.stringify({op:'cancel',requestId})}).catch(()=>{/* native epoch/expiry fences old state */});
+   void post({op:'cancel',requestId},{keepalive:true}).catch(()=>{/* native epoch/expiry fences old state */});
   },{once:true});
   const cancel=()=>controller.abort();signal?.addEventListener('abort',cancel,{once:true});
   try {
-   const response=await fetch('/__desktop/workbench/platform',{method:'POST',signal:controller.signal,
-    headers:{'Content-Type':'application/json','X-Workbench-Native':boot.key},body:JSON.stringify({...params as Record<string,unknown>,requestId})});
+   const response=await post({...params as Record<string,unknown>,requestId},{signal:controller.signal});
    if(disposed)throw new Error('session_changed');assertActive(signal);
    if(!response.ok){let code='bridge_error';try{code=(await response.json()).code || code;}catch{/* no body */}
     throw new Error(/^[a-z_]{1,64}$/.test(code)?code:'bridge_error');}
@@ -99,9 +97,7 @@ function createNativePlatform(boot:PlatformBootstrap,capabilities:()=>RuntimeCap
  }
  const release=(handle:string)=>{
   handles.delete(handle);
-  void fetch('/__desktop/workbench/platform',{method:'POST',keepalive:true,
-   headers:{'Content-Type':'application/json','X-Workbench-Native':boot.key},
-   body:JSON.stringify({op:'releaseFile',handle})}).catch(()=>{/* native expiry fences unreachable grants */});
+  void post({op:'releaseFile',handle},{keepalive:true}).catch(()=>{/* native expiry fences unreachable grants */});
  };
  return {runtimeCapabilities:capabilities,
   async openExternal(url,signal,revalidate){await revalidate?.();assertActive(signal);await request({op:'openExternal',url:safePlatformUrl(url)},signal);},

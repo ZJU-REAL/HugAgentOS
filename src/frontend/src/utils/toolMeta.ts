@@ -1,13 +1,7 @@
 /**
- * Tool display metadata resolved across host built-ins and plugin contributions.
- *
- * Host-owned tools keep their tables in `constants.ts`; anything a plugin ships
- * describes itself through `tool_meta` in its `plugin.json`. Callers ask here
- * instead of testing tool names, so no display path enumerates plugin tools.
- *
- * These are plain functions rather than hooks: several callers (module-level
- * tables, non-component helpers) need them outside React, and the underlying
- * store is safe to read imperatively.
+ * Tool display metadata: host-owned tools keep their tables in `constants/`, plugins describe theirs
+ * through `tool_meta` in `plugin.json`. Plain functions, because module-level tables and
+ * non-component helpers need them outside React.
  */
 
 import { fillTemplate, resolveText } from '../plugin-ui';
@@ -16,8 +10,7 @@ import { databaseToolSuffix } from './databaseTools';
 import { DATABASE_TOOL_ICON, TOOL_ICONS, TOOL_NAME_OVERRIDES } from '../constants/tools';
 
 /**
- * 一个工具对外显示的名字：这条链路原先在 ToolCallRow / ToolRunShell 等处
- * 各抄了一遍，收敛到这里，各处口径不会再走偏。
+ * 一个工具对外显示的名字：
  * 后端下发的 displayName → 宿主覆盖表 → 会话内动态名（MCP 连接器）→ 裸工具名。
  */
 export function resolveToolDisplayName(

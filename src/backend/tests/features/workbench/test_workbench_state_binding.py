@@ -1,8 +1,8 @@
 """Exact installed package and revocation at the HTTP boundary."""
 
 from urllib.parse import urlencode
-from core.auth.backend import UserContext, get_current_user
 from tests.features.workbench.test_workbench_plugin_routes import client as client, upload, launched
+from tests.features.workbench.workbench_plugin_support import act_as
 
 
 def test_installed_state_requires_exact_binding_and_stops_on_revoke(client):
@@ -28,18 +28,13 @@ def test_installed_state_requires_exact_binding_and_stops_on_revoke(client):
         {"executionScope": "local"},
     ]:
         assert client.get(base + "?" + urlencode({**scope, **invalid})).status_code == 409
-    original = client.app.dependency_overrides[get_current_user]
-    client.app.dependency_overrides[get_current_user] = lambda: UserContext(
-        user_id="another", user_center_id="another", username="Other"
-    )
+    act_as(client, "another")
     assert client.get(url).status_code == 404
     assert client.put(url, json={**body, "revision": 1}).status_code == 404
-    client.app.dependency_overrides[get_current_user] = original
-    assert (
-        client.patch(
-            "/v1/plugins/installed/" + install_id + "/enable", json={"enabled": False}
-        ).status_code
-        == 200
+    act_as(client, "wb07")
+    response = client.patch(
+        "/v1/plugins/installed/" + install_id + "/enable", json={"enabled": False}
     )
+    assert response.status_code == 200
     assert client.get(url).status_code == 404
     assert client.put(url, json={**body, "revision": 1}).status_code == 404

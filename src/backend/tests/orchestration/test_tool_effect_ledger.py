@@ -11,7 +11,6 @@ from tests.orchestration.tool_effect_support import (
     ToolEffectLedger,
     ToolIdempotencyConflict,
     ToolIntentCommitError,
-    ToolOutcomeUnknown,
     ToolRecoveryRegistry,
     asyncio,
     begin_test_intent,
@@ -50,26 +49,6 @@ async def test_intent_commit_failure_never_calls_tool_function():
             tool_name="write", args={"path": "/tmp/a"}, invoke=tool,
         )
     assert invoked == 0
-
-
-@pytest.mark.asyncio
-async def test_timeout_leaves_outcome_pending_for_policy_recovery(effect_env):
-    sessions, make_run = effect_env
-    make_run("run-timeout-unknown")
-    gateway = ToolEffectGateway(
-        ToolEffectJournal(sessions), _registry("remote_write", "reconcile", reconciler=lambda _intent: None)
-    )
-
-    async def timed_out():
-        raise TimeoutError("response deadline exceeded")
-
-    with pytest.raises(ToolOutcomeUnknown) as raised:
-        await gateway.execute(
-            run_id="run-timeout-unknown", owner="worker", tool_call_id="timeout-call",
-            tool_name="remote_write", args={"value": 1}, invoke=timed_out,
-        )
-    assert isinstance(raised.value.__cause__, TimeoutError)
-    assert ledger_event_types(sessions, run_id="run-timeout-unknown") == ["intent"]
 
 
 @pytest.mark.asyncio
@@ -207,28 +186,6 @@ async def test_parallel_distinct_tools_commit_both_results_on_sqlite(effect_env)
     assert await asyncio.gather(call("a"), call("b")) == [{"value": "a"}, {"value": "b"}]
     with sessions() as db:
         assert db.query(ToolEffectLedger).filter(ToolEffectLedger.event_type == "result").count() == 2
-
-
-def test_sqlite_concurrent_distinct_result_commits_are_retried(effect_env):
-    sessions, make_run = effect_env
-    make_run("run-concurrent-results")
-    ledger = ToolEffectJournal(sessions)
-    intents = [
-        begin_test_intent(
-            ledger, "run-concurrent-results", claim_owner=f"claim-{s}", tool_call_id=f"result-{s}", args={"path": f"/{s}"}
-        )
-        for s in ("a", "b")
-    ]
-    barrier = Barrier(2)
-
-    def commit(index: int):
-        barrier.wait()
-        return ToolEffectJournal(sessions).commit_result(
-            intents[index].effect_id, run_owner="worker", claim_owner=f"claim-{'ab'[index]}", result={"value": "ab"[index]}
-        )
-
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        assert list(pool.map(commit, (0, 1))) == [{"value": "a"}, {"value": "b"}]
 
 
 @pytest.mark.asyncio

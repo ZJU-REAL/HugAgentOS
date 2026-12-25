@@ -4,8 +4,6 @@ from features.desktop.capabilities.local_plugin_runtime import enabled_for
 from core.capabilities.constants import KIND_PLUGIN, KIND_SKILL
 from features.desktop.capabilities.paths import capabilities_enabled
 
-# ── 插件 ──────────────────────────────────────────────────────────────
-
 def _presentation(inst) -> Dict[str, Any]:
     from core.capabilities.constants import BUILTIN_PLUGIN_MARKET_META
     custom = inst.payload.get("presentation") or {}
@@ -174,32 +172,25 @@ def plugin_detail(install_id_or_slug: str, user_id=None, db=None) -> Optional[Di
     }
 
 def resolve_resource_plugin(slug, user_id, *, install_id=None):
-    """Resolve the exact device installation for a resource launch."""
     from core.capabilities.plugins.resources.installation import Installation
     from fastapi import HTTPException
     from features.desktop.capabilities import store
-    from features.desktop.capabilities.device_plugin_catalog import _projected_plugin
-    from features.desktop.capabilities.local_plugin_runtime import enabled_for
     from features.desktop.capabilities.plugins import load_manifest
     candidate = _projected_plugin(install_id or slug, user_id=user_id)
-    if candidate is not None:
-        if candidate.key != slug or not candidate.ready or not enabled_for(candidate, user_id):
-            raise HTTPException(403, "plugin_not_ready")
-        component = store.get("plugin", candidate.profile_id, candidate.key, candidate.resolved_revision)
-        if component is None:
-            raise HTTPException(409, "plugin_package_missing")
-        manifest = load_manifest(component)
-        package = component.path / "package"
-        if not package.is_dir():
-            raise HTTPException(409, "plugin_package_missing")
-        return Installation(
-            candidate.install_id,
-            candidate.resolved_revision,
-            slug,
-            manifest.get("ui_contributions") or {},
-            package,
-        )
-    return None
+    if candidate is None:
+        return None
+    if candidate.key != slug or not candidate.ready or not enabled_for(candidate, user_id):
+        raise HTTPException(403, "plugin_not_ready")
+    component = store.get("plugin", candidate.profile_id, candidate.key, candidate.resolved_revision)
+    if component is None:
+        raise HTTPException(409, "plugin_package_missing")
+    manifest = load_manifest(component)
+    package = component.path / "package"
+    if not package.is_dir():
+        raise HTTPException(409, "plugin_package_missing")
+    return Installation(
+        candidate.install_id, candidate.resolved_revision, slug, manifest.get("ui_contributions") or {}, package,
+    )
 
 # device_catalog re-exports this module's functions at import time, so it is
 # bound last: by then those names exist whichever module was imported first.

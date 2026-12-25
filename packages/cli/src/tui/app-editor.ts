@@ -1,5 +1,5 @@
 /** pi-tui Editor plus the app-level keys, the way pi's CustomEditor does it. */
-import { Editor, matchesKey, type EditorOptions, type EditorTheme, type TUI } from '@mariozechner/pi-tui';
+import { Editor, matchesKey } from '@mariozechner/pi-tui';
 
 interface EditorActions {
   escape(): void;
@@ -14,10 +14,6 @@ interface EditorActions {
 
 export class AppEditor extends Editor {
   actions?: EditorActions;
-
-  constructor(tui: TUI, theme: EditorTheme, options?: EditorOptions) {
-    super(tui, theme, options);
-  }
 
   override handleInput(data: string): void {
     const a = this.actions;

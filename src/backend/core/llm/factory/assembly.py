@@ -64,7 +64,6 @@ def _start_kb_catalog_section(request: AgentRequest):
 async def assemble_agent(request: AgentRequest, inputs: TurnInputs):
     from core.llm.runtime.project_environment import bind_project_environment
 
-    _caps_skill_ids = None
     (
         _api_scope,
         _authority,
@@ -126,7 +125,7 @@ async def assemble_agent(request: AgentRequest, inputs: TurnInputs):
         project_environment.restrict(request)
         skill_ids_for_bindings = [s for s in skill_ids_for_bindings if s in project_environment.skill_ids]
     (
-        _capability_mcp_resolution, asset_bundle, bridge_mcp_servers, enabled_mcp_keys, owned_mcp_servers,
+        _capability_mcp_resolution, bridge_mcp_servers, owned_mcp_servers, enabled_mcp_keys,
     ) = await server_selection(
         request, _api_scope=_api_scope, _elapsed=_elapsed, _eval_scope=_eval_scope, _log=_log,
         _note_unavailable=_note_unavailable, required=required, sticky=sticky, cfg=cfg,
@@ -135,7 +134,7 @@ async def assemble_agent(request: AgentRequest, inputs: TurnInputs):
     if project_environment is not None:
         enabled_mcp_keys = [m for m in enabled_mcp_keys if m in project_environment.mcp_ids]
     _caps_skill_ids, _desktop_progressive, _prepared_capabilities = await prepare_run_capabilities(
-        request, _api_scope=_api_scope, _capability_run_key=_capability_run_key, _caps_skill_ids=_caps_skill_ids,
+        request, _api_scope=_api_scope, _capability_run_key=_capability_run_key, _caps_skill_ids=None,
         _elapsed=_elapsed, _eval_scope=_eval_scope, _log=_log, _mode_plugin_ids=_mode_plugin_ids,
         _note_unavailable=_note_unavailable, required=required, sticky=sticky, enabled_mcp_keys=enabled_mcp_keys,
     )
@@ -183,8 +182,7 @@ async def assemble_agent(request: AgentRequest, inputs: TurnInputs):
         skill_ids_to_register=skill_ids_to_register, toolkit=toolkit,
     )
     (
-        _agent_ref, _build_toolkit, _ontology_hidden_tools, _ontology_runtime,
-        _plan_tool_enabled, _plugin_runtime, tool_schemas,
+        _build_toolkit, _ontology_hidden_tools, _ontology_runtime, tool_schemas,
     ) = await tool_surface(
         request, _SKILL_INSTRUCTION_TEMPLATE=_SKILL_INSTRUCTION_TEMPLATE, _elapsed=_elapsed, _log=_log,
         _note_unavailable=_note_unavailable, _prepared_capabilities=_prepared_capabilities, required=required,
@@ -194,10 +192,10 @@ async def assemble_agent(request: AgentRequest, inputs: TurnInputs):
     )
     kb_catalog_section = await kb_catalog_task if kb_catalog_task is not None else ""
     _agent_ref, _plan_tool_enabled, _plugin_runtime, system_prompt = await assemble_system_prompt(
-        request, _agent_ref=_agent_ref, _elapsed=_elapsed, _log=_log, _manifest_builder=_manifest_builder,
+        request, _agent_ref=None, _elapsed=_elapsed, _log=_log, _manifest_builder=_manifest_builder,
         allowed_skill_dirs=allowed_skill_dirs, _ontology_hidden_tools=_ontology_hidden_tools,
-        _ontology_runtime=_ontology_runtime, _plan_tool_enabled=_plan_tool_enabled,
-        _plugin_runtime=_plugin_runtime, _progressive=_progressive, _sbx_sess=_sbx_sess,
+        _ontology_runtime=_ontology_runtime, _plan_tool_enabled=False,
+        _plugin_runtime=None, _progressive=_progressive, _sbx_sess=_sbx_sess,
         _subagent_progressive=_subagent_progressive, _tool_approval_available=_tool_approval_available,
         _turbo_code_exec=_turbo_code_exec, cfg=cfg, enabled_mcp_keys=enabled_mcp_keys,
         kb_catalog_section=kb_catalog_section, loader=loader,
@@ -206,14 +204,11 @@ async def assemble_agent(request: AgentRequest, inputs: TurnInputs):
     system_prompt = _append_mcp_server_guidance(
         system_prompt, mcp_resources, tool_schemas, _manifest_builder, _log, _elapsed,
     )
-    (system_prompt,) = await prompt_context(
+    system_prompt = await prompt_context(
         request, _api_scope=_api_scope, _elapsed=_elapsed, _eval_scope=_eval_scope, _log=_log,
         _manifest_builder=_manifest_builder, _sbx_sess=_sbx_sess, profile=profile, system_prompt=system_prompt,
     )
-    (
-        _subagent_model_pinned,
-        default_model,
-    ) = await model_selection(
+    _subagent_model_pinned, default_model = await model_selection(
         request, _elapsed=_elapsed, _log=_log, _shared_subagent_cfg=_shared_subagent_cfg
     )
     _agent_name, _max_iters, _trigger_ratio, context_config, system_prompt = await execution_budget(
@@ -236,14 +231,14 @@ async def assemble_agent(request: AgentRequest, inputs: TurnInputs):
         profile=profile, skill_ids_for_bindings=skill_ids_for_bindings,
         system_prompt=system_prompt, tool_schemas=tool_schemas, toolkit=toolkit,
     )
-    (agent,) = await agent_construction(
+    agent = await agent_construction(
         request, _agent_name=_agent_name, _agent_ref=_agent_ref, _api_scope=_api_scope,
         _bind_manifest=_bind_manifest, _compaction_system_prompt=_compaction_system_prompt,
         _compaction_tool_schemas=_compaction_tool_schemas,
         _desktop_prepared_servers=_desktop_prepared_servers, _desktop_progressive=_desktop_progressive,
         _log=_log, _max_iters=_max_iters, _middlewares=_middlewares, _plugin_runtime=_plugin_runtime,
         _prepared_capabilities=_prepared_capabilities, _sbx_sess=_sbx_sess, _state=_state,
-        _trigger_ratio=_trigger_ratio, asset_bundle=asset_bundle, context_config=context_config,
+        _trigger_ratio=_trigger_ratio, context_config=context_config,
         default_model=default_model, execution_manifest=execution_manifest,
         system_prompt=system_prompt, toolkit=toolkit,
     )

@@ -55,45 +55,27 @@ async def test_api_key_resolution_runs_in_a_worker_thread(monkeypatch, threads):
 async def test_public_chat_resolution_runs_in_a_worker_thread(monkeypatch, threads):
     from core.auth import public_chat
 
-    monkeypatch.setattr(public_chat, "authenticate_public_chat", threads(_user()))
-
     async def signed_in(_request):
         return "user:u1"
 
+    monkeypatch.setattr(public_chat, "authenticate_public_chat", threads(_user()))
     monkeypatch.setattr("core.auth.public_identity.resolve_public_identity", signed_in)
-    for dependency in (backend.get_current_user, backend.require_auth(False)):
-        request = _request(headers={"X-Public-Chat": "token"})
-        if dependency is backend.get_current_user:
-            await dependency(request, None)
-        else:
-            await dependency(request)
+    await backend.get_current_user(_request(headers={"X-Public-Chat": "token"}), None)
+    await backend.require_auth(False)(_request(headers={"X-Public-Chat": "token"}))
     assert len(threads.seen) == 2
     _off_loop(threads)
 
 
-async def test_unclaimed_requests_never_reach_the_host_resolver(monkeypatch, threads):
-    calls = []
-
-    async def counting_run_in_session(fn, *args, **kwargs):
-        calls.append(fn)
-        return fn(None, *args, **kwargs)
-
-    monkeypatch.setattr(backend, "run_in_session", counting_run_in_session)
+async def test_only_claimed_requests_reach_the_host_resolver_in_a_worker_thread(monkeypatch, threads):
     state = authentication.registration_state()
     monkeypatch.setattr(state, "claims", None)
     monkeypatch.setattr(state, "resolver", None)
     assert await backend._resolve_host_user(_request()) is None
 
-    monkeypatch.setattr(state, "claims", lambda request: False)
-    monkeypatch.setattr(state, "resolver", threads(_user()))
-    assert await backend._resolve_host_user(_request()) is None
-    assert calls == [] and threads.seen == []
-
-
-async def test_a_claimed_request_is_resolved_in_a_worker_thread(monkeypatch, threads):
-    state = authentication.registration_state()
     monkeypatch.setattr(state, "claims", lambda request: request.headers.get("x-host") == "1")
     monkeypatch.setattr(state, "resolver", threads(_user()))
+    assert await backend._resolve_host_user(_request()) is None
+    assert threads.seen == []
     assert (await backend._resolve_host_user(_request(headers={"X-Host": "1"}))).user_id == "u1"
     _off_loop(threads)
 

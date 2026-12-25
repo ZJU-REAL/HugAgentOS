@@ -25,19 +25,18 @@ export const isLiveJob = (job: JobBrief) => LIVE_JOB.has(job.status);
  * command to the background at any moment); otherwise it fetches once per chat
  * and again when a run ends.
  */
-export function useBackgroundTasks(chatId: string | null): BackgroundTasks {
+export function useBackgroundTasks(chatId: string): BackgroundTasks {
   // Keyed by chat so switching chats never shows the previous chat's tasks.
   const [state, setState] = useState<{ chatId: string | null; commands: CommandTaskBrief[]; jobs: JobBrief[] }>(
     { chatId: null, commands: [], jobs: [] },
   );
   const [refresh, setRefresh] = useState(0);
-  const runActive = useChatStore((s) => !!chatId && (s.sendingChatIds.has(chatId) || !!s.activeRuns[chatId]));
+  const runActive = useChatStore((s) => s.sendingChatIds.has(chatId) || !!s.activeRuns[chatId]);
   const commands = state.chatId === chatId ? state.commands : [];
   const jobs = state.chatId === chatId ? state.jobs : [];
   const live = commands.some(isLiveCommand) || jobs.some(isLiveJob);
 
   useEffect(() => {
-    if (!chatId) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const load = async () => {
@@ -62,7 +61,7 @@ export function useBackgroundTasks(chatId: string | null): BackgroundTasks {
   }, [chatId, runActive, live, refresh]);
 
   const cancelCommand = useCallback(async (taskId: string) => {
-    await cancelCommandApi(taskId, chatId || undefined);
+    await cancelCommandApi(taskId, chatId);
     setRefresh((n) => n + 1);
   }, [chatId]);
   const cancelJob = useCallback(async (jobId: string) => {

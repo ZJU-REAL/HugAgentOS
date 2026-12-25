@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
 import { Button, Checkbox, message } from 'antd';
 import { ArrowRight, ChevronDown, Pencil } from 'lucide-react';
 import { useConversationChatId } from '../../hooks/useConversationChatId';
@@ -57,13 +57,11 @@ function RequestComposer({ chatId, request, resolveRequest }: {
     return () => window.cancelAnimationFrame(frame);
   }, [questionIndex, minimized]);
 
-  const buildAnswers = useMemo(() => (
-    (answerDrafts: Record<string, AnswerDraft>): UserQuestionAnswer[] => questions.map((item) => {
-      const d = answerDrafts[item.id] ?? EMPTY_DRAFT;
-      const custom = d.custom.trim();
-      return { id: item.id, selected: custom && !item.multiSelect ? [] : d.selected, ...(custom ? { custom } : {}), ...(d.skipped ? { skipped: true } : {}) };
-    })
-  ), [questions]);
+  const buildAnswers = (answerDrafts: Record<string, AnswerDraft>): UserQuestionAnswer[] => questions.map((item) => {
+    const d = answerDrafts[item.id] ?? EMPTY_DRAFT;
+    const custom = d.custom.trim();
+    return { id: item.id, selected: custom && !item.multiSelect ? [] : d.selected, ...(custom ? { custom } : {}), ...(d.skipped ? { skipped: true } : {}) };
+  });
 
   if (!question) return null;
 

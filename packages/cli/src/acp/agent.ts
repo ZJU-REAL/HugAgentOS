@@ -1,8 +1,7 @@
 /** Stable ACP v1 boundary. Engine startup belongs to session creation, never initialize. */
-import { agent, RequestError, PROTOCOL_VERSION } from '@agentclientprotocol/sdk';
-import type { ClientCapabilities } from '@agentclientprotocol/sdk';
-import type { Mode, SendOptions } from '../engine/engine.js';
-import { Sessions } from './sessions.js';
+import { agent, RequestError, PROTOCOL_VERSION, type ClientCapabilities } from '@agentclientprotocol/sdk';
+import type { Mode, PermissionMode, SendOptions } from '../engine/engine.js';
+import { cancelTurn, Sessions } from './sessions.js';
 import { configOptions } from './configuration.js';
 import { prompt } from './turn.js';
 import { safe } from './errors.js';
@@ -11,7 +10,7 @@ import { CLI_VERSION } from '../version.js';
 
 export interface AcpOptions {
   mode: Mode;
-  permissionMode?: 'ask'|'auto'|'full';
+  permissionMode?: PermissionMode;
   server?: string;
   model?: SendOptions['model'];
 }
@@ -61,7 +60,7 @@ export function createAcpAgent(options: AcpOptions) {
     .onRequest('session/close', safe(async ({ params }) => { requireInitialized(); await sessions.detach(params.sessionId); return {}; }))
     .onRequest('session/delete', safe(async ({ params }) => { requireInitialized(); await sessions.delete(params.sessionId); return {}; }))
     .onRequest('session/prompt', safe(ctx => { requireInitialized(); return prompt(sessions.get(ctx.params.sessionId), ctx, capabilities); }))
-    .onNotification('session/cancel', async ({ params }) => { requireInitialized(); await sessions.cancel(sessions.get(params.sessionId)); })
+    .onNotification('session/cancel', async ({ params }) => { requireInitialized(); await cancelTurn(sessions.get(params.sessionId)); })
     .onRequest('session/set_config_option', safe(async ({ params, client }) => {
       requireInitialized();
       const s = await sessions.configure(params.sessionId,params.configId,params.value);

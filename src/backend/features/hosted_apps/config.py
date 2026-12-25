@@ -1,4 +1,4 @@
-"""Application hosting settings loaded through the platform environment reader."""
+"""Application hosting settings."""
 
 from dataclasses import dataclass, field
 

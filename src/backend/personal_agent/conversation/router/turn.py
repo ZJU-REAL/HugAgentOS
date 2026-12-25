@@ -128,8 +128,6 @@ def with_source(extra, source_id):
     return extra + "\n\n" + line
 
 
-# ---------------------------------------------------------------- running a turn
-
 def prepare(db, turn_id, owner):
     """Load what the turn needs and open its reply. None when the turn ended elsewhere."""
     row = db.scalar(select(PersonalFrontTurn).where(PersonalFrontTurn.id == turn_id).with_for_update())
@@ -147,8 +145,7 @@ def prepare(db, turn_id, owner):
     query = "\n\n".join(trigger.message.content for trigger in bound if trigger.type.from_user) or bound[0].message.content
     db.commit()
     return {"turn": turn, "reply": reply, "uid": agent.user_id, "chat_id": turn.chat_id, "box": agent.sandbox_session_id,
-        "config": dict(agent.config or {}), "query": query[:4000], "history": context.history(db, turn.message_ids, [reply.id]),
-        "attempts": turn.attempts}
+        "config": dict(agent.config or {}), "query": query[:4000], "history": context.history(db, turn.message_ids, [reply.id])}
 
 
 async def converse(plan, binding):
@@ -156,10 +153,7 @@ async def converse(plan, binding):
     from core.llm.factory import create_agent_executor
     from core.llm.runtime.streaming import StreamingAgent
     from personal_agent.identity.capabilities import front_mcp_ids, runtime_config
-    def _agent_config(db):
-        config = runtime_config(db, plan["uid"], plan["config"])
-        return config
-    config = await run_in_session(_agent_config)
+    config = await run_in_session(runtime_config, plan["uid"], plan["config"])
     reply, turn = plan["reply"], plan["turn"]
     effort = config.get("thinking_effort", "fast")
     instance, clients = await create_agent_executor(user_query=plan["query"], current_user_id=plan["uid"],
@@ -192,12 +186,12 @@ def linked(text):
     """A summary in which every news item has its link. A news item is the paragraph after a (news:<url>)
     tag line. One that shows no link gets the URL of its tag; when the tag has none, the item is left
     out with its tag, so it is not remembered as told either."""
-    from personal_agent.scheduling import heartbeat
+    from personal_agent.scheduling import proactive_told
     text = text or ""
     marks = list(TAG_LINE.finditer(text))
     # From the end, so that the positions before a change stay valid.
     for mark, following in reversed(list(zip(marks, [*marks[1:], None]))):
-        ref = (heartbeat.take_refs(mark.group(0))[1] or [""])[0]
+        ref = (proactive_told.take_refs(mark.group(0))[1] or [""])[0]
         if not ref.startswith("news:"): continue
         body = text[mark.end():following.start() if following else len(text)]
         item = body.strip().split("\n\n")[0]
@@ -213,11 +207,11 @@ def unlinked(text):
     """A summary of a check that does not look for news, without what reads as news: a paragraph that gives
     a web address and does not belong to a matter the platform or the task named by its tag. A heading
     left with nothing under it goes too."""
-    from personal_agent.scheduling import heartbeat
+    from personal_agent.scheduling import proactive_told
     kept = []
     for block in re.split(r"\n[ \t]*\n", text or ""):
         mark = TAG_LINE.match(block)
-        ref = (heartbeat.take_refs(mark.group(0))[1] or [""])[0] if mark else ""
+        ref = (proactive_told.take_refs(mark.group(0))[1] or [""])[0] if mark else ""
         if re.search(r"https?://", block) and (not ref or ref.startswith("news:")):
             if kept and "\n" not in kept[-1].strip() and kept[-1].rstrip().endswith((":", "：")): kept.pop()
             continue
@@ -228,15 +222,15 @@ def unlinked(text):
 def untagged(db, reply, text, told=(), news=True):
     """(text, refs): a proactive summary without its tag lines, and the matters they name. News items
     are checked for their link first (see linked), and one whose addresses the user already got
-    (told: heartbeat.told_news) is left out and not counted as told again. news=False: the check
+    (told: proactive_told.told_news) is left out and not counted as told again. news=False: the check
     does not look for news, and what reads as news is left out (see unlinked).
     The tags also leave the display segments and the rows of earlier segments (a turn that took in
     new input wrote more than one), so no view of the reply shows them."""
-    from personal_agent.scheduling import heartbeat
+    from personal_agent.scheduling import proactive_told
     def clean(text):
-        text, refs = heartbeat.take_refs(linked(text) if news else unlinked(text))
-        text, gone = heartbeat.without_told_news(text, told)
-        return text, [ref for ref in refs if not (ref.startswith("news:") and heartbeat.same_page(ref[5:]) in gone)]
+        text, refs = proactive_told.take_refs(linked(text) if news else unlinked(text))
+        text, gone = proactive_told.without_told_news(text, told)
+        return text, [ref for ref in refs if not (ref.startswith("news:") and proactive_told.same_page(ref[5:]) in gone)]
     text, refs = clean(text)
     for part in reply.parts:
         # New objects, not changed ones: a stored row is only written again when its value differs.
@@ -253,13 +247,13 @@ def untagged(db, reply, text, told=(), news=True):
 def tagged(text):
     """[{"ref", "text"}]: each tag of a summary with the start of the paragraph after it. Kept on the
     message, so that the user can later say which matter not to raise again (pa_proactive_dismiss)."""
-    from personal_agent.scheduling import heartbeat
+    from personal_agent.scheduling import proactive_told
     marks = list(TAG_LINE.finditer(text or ""))
     out = []
     for mark, following in zip(marks, [*marks[1:], None]):
         said = text[mark.end():following.start() if following else len(text)].strip()
         # The ref as take_refs reads it: the pattern's groups are its own business.
-        ref = heartbeat.take_refs(mark.group(0))[1]
+        ref = proactive_told.take_refs(mark.group(0))[1]
         if said and ref: out.append({"ref": ref[0], "text": said[:120]})
     return out[:20]
 
@@ -277,7 +271,8 @@ def with_note(reply, message, text, note):
 
 def finish(turn, reply, failed=False):
     """Close the reply, settle every Trigger and end the Turn in one transaction. False when the turn was lost."""
-    from personal_agent.scheduling import heartbeat
+    from core.infra.time import utc_now
+    from personal_agent.scheduling import heartbeat, proactive_text, proactive_told
     outcome, refs, told_text, summary_of = None, [], None, None
     with SessionLocal() as db:
         try:
@@ -301,7 +296,7 @@ def finish(turn, reply, failed=False):
             # A check never reports a failure or "nothing found" to the user; it records the outcome.
             outcome = only.outcome(db, turn, reply, ids, failed)
             turn.quiet, failed = outcome != "alert", False
-        elif reported and turn.grants.unattended and (failed or (not turn.quiet and heartbeat.is_quiet_text(heartbeat.take_refs(reply.content)[0]))):
+        elif reported and turn.grants.unattended and (failed or (not turn.quiet and proactive_text.is_quiet_text(proactive_told.take_refs(reply.content)[0]))):
             # Nobody asked for this summary: one that failed or was not written leaves nothing. The task's
             # report is never sent in its place; the matters stay untold, so the next check raises them.
             outcome, turn.quiet, failed = "task_failed", True, False
@@ -310,12 +305,12 @@ def finish(turn, reply, failed=False):
             turn.quiet, failed = True, False
         # News the user already got is not sent again (the task that searches does not see what was told).
         agent = db.get(PersonalAgent, turn.agent_id)
-        told = heartbeat.told_news((agent.config or {}).get("heartbeat") or {}) if summary and not failed else set()
+        told = proactive_told.told_news((agent.config or {}).get("heartbeat") or {}) if summary and not failed else set()
         # A check whose admission said it does not look for news sends none (see unlinked).
         news = not summary or kinds.links(agent) is not False
         if (told or not news) and not failed and not turn.quiet and turn.grants.quiet:
-            left = heartbeat.without_told_news(heartbeat.take_refs(linked(reply.content) if news else unlinked(reply.content))[0], told)[0]
-            if not left.strip() or heartbeat.is_quiet_text(left):
+            left = proactive_told.without_told_news(proactive_told.take_refs(linked(reply.content) if news else unlinked(reply.content))[0], told)[0]
+            if not left.strip() or proactive_text.is_quiet_text(left):
                 # Nothing else was written: the turn ends as one that had nothing to tell.
                 turn.quiet = True
                 if only is kinds.KINDS["heartbeat"]: outcome = "delegated" if ids else "quiet"
@@ -332,9 +327,8 @@ def finish(turn, reply, failed=False):
             if reported and not outcome: outcome = "nothing"
         else:
             text = reply.content
-            if failed and not turn.messages: text = fallback(db, turn, ids)
-            elif failed: text = text + "\n\n" + TURN_FAILED_REPLY if text else fallback(db, turn, ids)
-            elif not text: text = fallback(db, turn, ids)
+            if not text or (failed and not turn.messages): text = fallback(db, turn, ids)
+            elif failed: text += "\n\n" + TURN_FAILED_REPLY
             if alone:
                 # Nothing of what the turn wrote is sent, only the platform's sentence.
                 text, reply.current.segments[:] = PROACTIVE_RESTORED_NOTE, [{"type": "text", "text": PROACTIVE_RESTORED_NOTE}]
@@ -354,7 +348,6 @@ def finish(turn, reply, failed=False):
             if restored and PROACTIVE_RESTORED_NOTE not in text:
                 text = with_note(reply, message, text, PROACTIVE_RESTORED_NOTE)
                 if summary_of is not None: summary_of = text
-            from core.infra.time import utc_now
             db.get(ChatSession, message.chat_id).last_message_at = utc_now()
             message.extra_data = {**message.extra_data, "streaming": False, "activity": None}
             # Each delivered segment answers the inputs before it (see ReplyStream.groups).
@@ -366,18 +359,17 @@ def finish(turn, reply, failed=False):
             inbox.status = "failed" if failed else "done"
             inbox.decision = {**(inbox.decision or {}), "work_item_ids": links.get(trigger.message_id, []), "quiet": bool(turn.quiet),
                               **({"outcome": outcome} if outcome else {})}
-        from core.infra.time import utc_now
         row.status, row.owner, row.lease_until, row.finished_at = ("failed" if failed else "done"), None, None, utc_now()
         if summary_of is not None:
             # The last step before the commit: the note is given once, so nothing that can still fail
             # in this settlement may come after it.
-            note = heartbeat.first_summary_note(turn.agent_id)
+            note = proactive_text.first_summary_note(turn.agent_id)
             if note: with_note(reply, message, summary_of, note)
         db.commit()
     if outcome:
         heartbeat.record(turn.agent_id, outcome)
         # The text goes along: a matter the summary names by its title was told, also without a tag.
-        if refs or told_text: heartbeat.remember_told(turn.agent_id, refs, text=told_text)
+        if refs or told_text: proactive_told.remember_told(turn.agent_id, refs, text=told_text)
     return True
 
 
@@ -397,8 +389,6 @@ def settle(db, turn, batch, message, links, failed):
     from personal_agent.channels.im_actions import mark_placeholder_recall
     for trigger in batch: trigger.type.settle(db, trigger, message, links.get(trigger.message_id, []))
     users = [trigger for trigger in batch if trigger.type.from_user]
-    # The answer goes to the last message that came from IM (a web message needs no delivery);
-    # without one, to the first event that has an IM conversation.
     im = [trigger for trigger in users if trigger.message and (trigger.message.extra_data or {}).get("channel_origin")]
     target = (im or users)[-1:]
     for trigger in users:
@@ -420,7 +410,7 @@ async def run_turn(turn_id, owner, execute=None):
     if plan is None: return
     turn, reply = plan["turn"], plan["reply"]
     # A heartbeat check gets one attempt; the next check comes soon.
-    if plan["attempts"] > (1 if turn.only is kinds.KINDS["heartbeat"] else MAX_ATTEMPTS):
+    if turn.attempts > (1 if turn.only is kinds.KINDS["heartbeat"] else MAX_ATTEMPTS):
         # The turn was interrupted repeatedly: do not run it again, tell the user.
         await asyncio.to_thread(finish, turn, reply, True)
         return
@@ -431,9 +421,7 @@ async def run_turn(turn_id, owner, execute=None):
         await asyncio.to_thread(finish, turn, reply)
     except TurnLost:
         log.info("Personal turn %s moved to another worker", turn.id)
-    except asyncio.CancelledError:
-        # Shutdown: the lease expires and another worker runs the turn again.
-        raise
+    # Not CancelledError (shutdown): the lease expires and another worker runs the turn again.
     except Exception as exc:
         log.warning("Personal turn failed: %s (%s)", turn.id, type(exc).__name__)
         await asyncio.to_thread(finish, turn, reply, True)

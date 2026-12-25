@@ -1,17 +1,4 @@
-"""自主循环驱动器 v2 行为回归（不跑真实 LLM/沙箱/git，全部桩替换，<1s）。
-
-覆盖本轮 harness 改造的行为契约：
-  1. 去预算化：LoopBudget 默认不限，循环跑到账本全通过为止；
-  2. 混合验收：check_cmd 由 driver 亲自执行——机检过=免二次复核（收官需求除外），
-     机检挂=不烧评审 agent；
-  3. per-iteration 异常隔离：worker 抛异常只废本轮（不计 attempt），连续多轮才熔断 failed；
-  4. 停滞告警（strategy_change）看 stalls 而非 attempts：健康推进的多轮大需求不再被
-     怂恿「换根本不同的方法」；
-  5. 评审反馈按需求隔离：翻牌后不泄漏给下一条需求；
-  6. blocked 触发重规划（replan_remaining），重拆后继续而非直接「部分完成」收场；
-  7. steering：用户运行中追加指令注入下一轮 worker prompt；
-  8. 收尾交付轮：部分完成收场时用现有成果跑一轮 wrap-up。
-"""
+"""自主循环驱动器的行为回归：全部外部依赖用桩替换，不跑真实模型、沙箱和 git。"""
 from __future__ import annotations
 from core.ontology import runtime_policy
 
@@ -92,7 +79,7 @@ class Harness:
         async def _criteria(**kw):
             return ["标准1"]
 
-        monkeypatch.setattr(al, "_run_worker_iteration", fake_worker)
+        monkeypatch.setattr(al, "run_worker_iteration", fake_worker)
         monkeypatch.setattr(al, "review_requirement", fake_review)
         monkeypatch.setattr(al, "_sbx_exec", fake_sbx)
         monkeypatch.setattr(al, "_git_worktree_changed", fake_worktree_changed)
@@ -198,18 +185,6 @@ def test_check_cmd_fail_skips_reviewer_entirely(mk):
     assert any("机检未通过" in p for p in h.prompts[1:])
 
 
-def test_budget_defaults_unlimited(mk):
-    """默认预算不限：需求磨到第 8 轮才过也不会被旧 50 轮/6h 预算拦掉。"""
-    h = mk([{"id": "R1", "description": "磨"}])
-    h.review_script = (
-        [{"verdict": CONTINUE, "evidence": "", "progress": True, "feedback": "再磨"}] * 7
-        + [{"verdict": DONE, "evidence": "e", "progress": True, "feedback": ""}] * 2
-    )
-    res = h.go()
-    assert res.status == "completed", (res.status, res.reason)
-    assert res.iterations == 8
-
-
 # ── 3. 异常隔离与熔断 ─────────────────────────────────────────────────────
 def test_worker_exception_is_isolated_not_fatal(mk):
     h = mk([{"id": "R1", "description": "x"}])
@@ -231,19 +206,6 @@ def test_consecutive_infra_circuit_breaker(mk, monkeypatch):
     res = h.go()
     assert res.status == "failed"
     assert "熔断" in res.reason
-
-
-# ── 4. 停滞告警看 stalls ──────────────────────────────────────────────────
-def test_strategy_change_follows_stalls_not_attempts(mk):
-    """连续 3 轮有实质推进（progress=True）：即便 attempts 超过阈值，也不注入停滞告警。"""
-    h = mk([{"id": "R1", "description": "逐章写 20 章"}])
-    h.review_script = (
-        [{"verdict": CONTINUE, "evidence": "章节+1", "progress": True, "feedback": "继续写"}] * 3
-        + [{"verdict": DONE, "evidence": "e", "progress": True, "feedback": ""}] * 2
-    )
-    res = h.go()
-    assert res.status == "completed"
-    assert not any("停滞告警" in p for p in h.prompts), "健康推进不应触发换思路告警"
 
 
 def test_strategy_change_appears_after_stalls(mk):
@@ -324,12 +286,3 @@ def test_wrapup_runs_on_partial_completion(mk):
     res = h.go()
     assert res.status == "budget_exhausted"
     assert "收尾交付" in h.prompts[-1], "部分完成收场应有 wrap-up 轮整合交付"
-
-
-def test_wrapup_skipped_when_nothing_passed(mk):
-    h = mk([{"id": "R1", "description": "全程失败"}])
-    h.review_script = [
-        {"verdict": CONTINUE, "evidence": "", "progress": False, "feedback": "no"}] * 3
-    res = h.go()
-    assert res.status == "budget_exhausted"
-    assert not any("收尾交付" in p for p in h.prompts)

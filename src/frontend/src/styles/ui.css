@@ -88,6 +88,16 @@ svg.lucide[width="24"]{width:16px;height:16px;stroke-width:1.6;flex:none;}
 .jx-blank.is-inline{flex-flow:row wrap;align-items:center;gap:8px 12px;}
 .jx-blank.is-inline>strong{font-weight:400;}
 .jx-blank.is-inline[role="alert"]>strong{color:var(--color-error-text);}
+/* 整页为空：单色图标、标题、按钮居中，占住页面主体；可上传时整块是虚线拖放区 */
+.jx-blank.is-hero{align-items:center;justify-content:center;gap:6px;min-height:min(320px,48vh);padding:48px 24px;box-sizing:border-box;text-align:center;}
+.jx-blank.is-hero>strong{font-size:15px;line-height:22px;}
+.jx-blank.is-hero>span:not(.jx-blankIcon){max-width:380px;}
+.jx-blankIcon{display:grid;place-items:center;width:48px;height:48px;margin-bottom:10px;border-radius:14px;background:var(--color-fill);color:var(--color-text-secondary);transition:color var(--motion-duration-fast) var(--motion-ease-standard),background-color var(--motion-duration-fast) var(--motion-ease-standard);}
+.jx-blankIcon>svg{width:22px;height:22px;stroke-width:1.75;}
+.jx-blankActions{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;max-width:100%;margin-top:10px;}
+.jx-blank.is-drop{border:1px dashed color-mix(in srgb,var(--color-text) 20%,transparent);border-radius:16px;cursor:pointer;transition:border-color var(--motion-duration-fast) var(--motion-ease-standard),background-color var(--motion-duration-fast) var(--motion-ease-standard);}
+.jx-blank.is-drop:hover,.jx-blank.is-drop:focus-visible{border-color:var(--color-primary);background:color-mix(in srgb,var(--color-primary) 4%,transparent);outline:none;}
+.jx-blank.is-drop:hover>.jx-blankIcon,.jx-blank.is-drop:focus-visible>.jx-blankIcon{color:var(--color-primary);background:color-mix(in srgb,var(--color-primary) 10%,transparent);}
 
 /* 顶条上的模块标签和工具 */
 .jx-frameTools{display:flex;align-items:center;gap:4px;flex:1;min-width:0;}
@@ -107,6 +117,7 @@ svg.lucide[width="24"]{width:16px;height:16px;stroke-width:1.6;flex:none;}
 /* 第三方产品标志 */
 .jx-brandLogo{display:block;flex:none;object-fit:contain;}
 [data-theme='dark'] .jx-brandLogo.is-mono{filter:brightness(0) invert(1);}
+[data-theme='dark'] .jx-brandLogo.is-ink{filter:invert(1) hue-rotate(180deg);}
 /* 分栏或画布旁边的窄列表：四周收紧，行直接贴近边缘 */
 @container pane (max-width:620px){
   .jx-page{--page-pad:16px 8px 24px;--page-gap:8px;}

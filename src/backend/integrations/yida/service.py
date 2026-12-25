@@ -7,8 +7,8 @@ the sandbox image has openyida preinstalled, and the fixed working directory
 /home/ubuntu/yida-workspace is exactly where the login state is persisted:
 
 - opensandbox: per-user bind-mount → cookies land directly on the host at ``yida_cache/{uid}/workspace``;
-- cube: execute's openyida inject/write-back hooks apply automatically (cube_provider._persist_yida_state);
-- script_runner: shared working directory (one per deployment, see _common.yida_shared_workspace_dir).
+- cube: execute's openyida inject/write-back hooks apply automatically;
+- script_runner: shared working directory (one per deployment).
 
 Three-stage login (openyida agent native contract, see its bin/yida.js login branch):
 
@@ -246,8 +246,6 @@ class YidaService:
             return await run_local(user_id, sub_command, timeout)
         return await run_sandbox(user_id, sub_command, timeout)
 
-    # ── Status ──────────────────────────────────────────────────────────
-
     async def get_status(self, user_id: str) -> Dict[str, Any]:
         uid = safe_user_id(user_id)
         if not uid:
@@ -262,8 +260,7 @@ class YidaService:
                 await _clear_pending(uid, pending)
             else:
                 return self._pending_response(pending)
-        workspace = _host_workspace_dir(uid)
-        cookie_mtime_ns = _latest_cookie_mtime_ns(workspace)
+        cookie_mtime_ns = _latest_cookie_mtime_ns(_host_workspace_dir(uid))
         if cookie_mtime_ns:
             meta = _load_meta(uid)
             invalidated_cookie_mtime_ns = int(meta.get("invalidated_cookie_mtime_ns") or 0)
@@ -303,8 +300,7 @@ class YidaService:
         if local_status.get("status") in {"pending", "corp_selection"}:
             return local_status
 
-        workspace = _host_workspace_dir(uid)
-        cookie_mtime_ns = _latest_cookie_mtime_ns(workspace)
+        cookie_mtime_ns = _latest_cookie_mtime_ns(_host_workspace_dir(uid))
         if not cookie_mtime_ns:
             return {"status": "disconnected"}
 
@@ -339,8 +335,6 @@ class YidaService:
         else:
             logger.info("[yida] 真实探活无法判定，保留本地状态 user=%s rc=%s", uid, rc)
         return await self.get_status(uid)
-
-    # ── Three-stage login ───────────────────────────────────────────────
 
     async def start_login(self, user_id: str) -> Dict[str, Any]:
         uid = safe_user_id(user_id)
@@ -396,8 +390,7 @@ class YidaService:
             # frontend spinning forever.
             if _cookies_written_since(uid, pending):
                 await _clear_pending(uid, pending)
-                meta = {**_load_meta(uid), "connected_at": int(time.time())}
-                _save_meta(uid, meta)
+                _save_meta(uid, {**_load_meta(uid), "connected_at": int(time.time())})
                 logger.info("[yida] 登录完成（cookie 落盘兜底判定）user=%s", uid)
                 return await self.get_status(uid)
             return self._pending_response(pending)
@@ -407,18 +400,20 @@ class YidaService:
         # base_url, ...} **without a status field**.
         if status == "ok" or (status is None and data.get("ok") is True):
             await _clear_pending(uid, pending)
-            meta = {
-                "corp_id": data.get("corp_id"),
-                "user_id": data.get("user_id"),
-                "base_url": data.get("base_url"),
-                "connected_at": int(time.time()),
-            }
-            _save_meta(uid, meta)
-            logger.info("[yida] 登录完成 user=%s corp=%s", uid, meta["corp_id"])
-            return {"status": "connected", **{k: meta[k] for k in ("corp_id", "base_url")}}
+            corp, base_url = data.get("corp_id"), data.get("base_url")
+            _save_meta(
+                uid,
+                {
+                    "corp_id": corp,
+                    "user_id": data.get("user_id"),
+                    "base_url": base_url,
+                    "connected_at": int(time.time()),
+                },
+            )
+            logger.info("[yida] 登录完成 user=%s corp=%s", uid, corp)
+            return {"status": "connected", "corp_id": corp, "base_url": base_url}
         if status == "need_corp_selection":
             previous = dict(pending)
-            pending["corp_selection"] = True
             organizations = [
                 {
                     "corp_id": o.get("corp_id"),
@@ -428,7 +423,7 @@ class YidaService:
                 for o in (data.get("organizations") or [])
                 if isinstance(o, dict)
             ]
-            pending["organizations"] = organizations
+            pending.update(corp_selection=True, organizations=organizations)
             if not await _save_pending(uid, pending, previous=previous):
                 return await self.get_status(uid)
             return {"status": "corp_selection", "organizations": organizations}
@@ -449,16 +444,13 @@ class YidaService:
             "qr_url": pending.get("qr_url"),
         }
 
-    # ── Disconnect ──────────────────────────────────────────────────────
-
     async def disconnect(self, user_id: str) -> Dict[str, Any]:
         uid = safe_user_id(user_id)
         if not uid:
             return {"status": "disconnected"}
         await _clear_pending(uid)
         # Host source of truth: delete cookies + metadata (for opensandbox/script-runner this is the same file the sandbox sees)
-        ws = _host_workspace_dir(uid)
-        for f in _cookie_files(ws):
+        for f in _cookie_files(_host_workspace_dir(uid)):
             try:
                 f.unlink()
             except OSError as exc:

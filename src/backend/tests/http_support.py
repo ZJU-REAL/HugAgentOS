@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import contextmanager
+from dataclasses import replace
 from typing import Any
 
 from fastapi import FastAPI
@@ -11,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from core.auth.backend import UserContext, get_current_user
 from core.db.engine import get_db
-from tests.db_support import share_session
+from tests.db_support import empty_all_tables, share_session
 
 
 def make_user(
@@ -107,20 +108,34 @@ def app_client(
 
 
 @contextmanager
-def session_boundary(
+def session_auth():
+    """Real cookie sessions kept in this process, whatever AUTH_MODE the suite runs with."""
+    from core.config.settings import settings
+
+    auth, store = settings.auth, settings.session
+    object.__setattr__(settings, "auth", replace(auth, mode="session"))
+    object.__setattr__(settings, "session", replace(store, store_type="memory", persist_path=""))
+    try:
+        yield
+    finally:
+        object.__setattr__(settings, "auth", auth)
+        object.__setattr__(settings, "session", store)
+
+
+@contextmanager
+def _session_clients(
     users: Mapping[str, dict[str, Any]],
     *,
     check_empty_overrides: bool = False,
     seed: Callable[[Any], None] | None = None,
 ):
-    """Real session-auth TestClient(app) boundary over isolated engine tables + MEMORY_SESSIONS."""
+    """Signed-in TestClient(app) per user over isolated engine tables + MEMORY_SESSIONS."""
     from api.app import app
     from core.auth import session
     from core.config.settings import settings
     from core.db.engine import Base, SessionLocal, engine
     from core.db.models import UserShadow
 
-    assert settings.auth.mode == "session" and session._use_memory_store()
     if check_empty_overrides:
         assert not app.dependency_overrides
     session.process_state().MEMORY_SESSIONS.clear()
@@ -154,4 +169,11 @@ def session_boundary(
         for client in clients.values():
             client.close()
         session.process_state().MEMORY_SESSIONS.clear()
-        Base.metadata.drop_all(engine)
+        empty_all_tables(engine)
+
+
+@contextmanager
+def session_boundary(users: Mapping[str, dict[str, Any]], **options: Any):
+    """:func:`_session_clients` under real cookie-session authentication."""
+    with session_auth(), _session_clients(users, **options) as boundary:
+        yield boundary

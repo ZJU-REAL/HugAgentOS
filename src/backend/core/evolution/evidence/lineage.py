@@ -1,12 +1,8 @@
-"""证据与血缘账本 — pack / 归因决策 / 晋升链的持久化（compiler V2, P1）.
+"""证据与血缘账本：pack / 归因决策 / 晋升链的持久化。
 
-三个持久化面共享同一批设计约束：
-
-* **幂等**。所有 id 都由内容派生：同一 pack、同一决策、同一条血缘边重复写入
-  落在同一行上，重复运行一个 cycle 不会让账本膨胀。
-* **尽力而为**。账本是可解释性基础设施，不是可用性风险——任何一次写入失败都
-  只降级为日志，绝不让候选生成或激活失败。
-* **不可变**。pack 与决策一经写入不再更新；血缘边只增不改。
+* **幂等**：所有 id 由内容派生，重复写入落在同一行，重复运行 cycle 不会让账本膨胀。
+* **尽力而为**：写入失败只降级为日志，绝不让候选生成或激活失败。
+* **不可变**：pack 与决策一经写入不再更新；血缘边只增不改。
 """
 
 from __future__ import annotations
@@ -28,8 +24,6 @@ from core.evolution.constants import (
 
 logger = logging.getLogger(__name__)
 
-# ── Promotion link relations ─────────────────────────────────────────────────
-
 LINK_RELATIONS = frozenset(
     {
         REL_COMPILED_FROM,
@@ -46,38 +40,29 @@ def _digest(*parts: str) -> str:
     return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()
 
 
-# ── Evidence packs ───────────────────────────────────────────────────────────
-
-
-def persist_evidence_pack(pack: CapabilityEvidencePackV2) -> Dict[str, Any]:
-    """Store an immutable pack; same content → same row, never a duplicate."""
-    pack_hash = pack.content_hash()
+def persist_evidence_pack(pack: CapabilityEvidencePackV2) -> str:
+    """Store an immutable pack, one row per content; returns its ``pack_id``."""
     pack_id = pack.pack_id
     try:
         from core.db.engine import SessionLocal
         from core.db.models.evolution import EvolutionEvidencePack
 
         with SessionLocal() as db:
-            existing = db.get(EvolutionEvidencePack, pack_id)
-            if existing is None:
+            if db.get(EvolutionEvidencePack, pack_id) is None:
                 db.add(
                     EvolutionEvidencePack(
                         pack_id=pack_id,
                         schema_version=pack.schema_version,
-                        pack_hash=pack_hash,
+                        pack_hash=pack.content_hash(),
                         scope=pack.candidate_scope,
                         pack=pack.to_dict(),
                         support=pack.support,
                     )
                 )
                 db.commit()
-                created = True
-            else:
-                created = False
-        return {"pack_id": pack_id, "pack_hash": pack_hash, "created": created}
     except Exception as exc:  # noqa: BLE001 - the ledger must never fail the flow
         logger.debug("[lineage] evidence pack persist skipped: %s", exc)
-        return {"pack_id": pack_id, "pack_hash": pack_hash, "created": False}
+    return pack_id
 
 
 def load_evidence_pack(pack_id: str) -> Optional[CapabilityEvidencePackV2]:
@@ -97,15 +82,10 @@ def load_evidence_pack(pack_id: str) -> Optional[CapabilityEvidencePackV2]:
         return None
 
 
-# ── Credit decisions ─────────────────────────────────────────────────────────
-
-
 def record_credit_decision(credit: Dict[str, Any], *, episode_id: str = "") -> str:
     """Persist one attribution verdict; returns its stable ``decision_id``.
 
-    The id is content-derived: the same verdict recorded twice (a retried
-    cycle, a re-run engine) is one row. Candidates reference this id, so the
-    stored copy inside the candidate becomes a cache, not the only record.
+    The id is content-derived, so the same verdict recorded twice is one row.
     """
     canonical = json.dumps(
         {
@@ -143,9 +123,6 @@ def record_credit_decision(credit: Dict[str, Any], *, episode_id: str = "") -> s
     except Exception as exc:  # noqa: BLE001
         logger.debug("[lineage] credit decision persist skipped: %s", exc)
     return decision_id
-
-
-# ── Promotion links ──────────────────────────────────────────────────────────
 
 
 def record_links(
@@ -217,5 +194,3 @@ def links_for_skill(
         if policy_id:
             edges.append(("profile_policy", policy_id, REL_PERSONALIZED_BY, "skill", target))
     return edges
-
-

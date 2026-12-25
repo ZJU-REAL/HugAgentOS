@@ -3,7 +3,7 @@
 from typing import Any, Dict, List, Optional
 import uuid
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from core.db.models import Plan, PlanStep
 from core.infra.time import utc_now
@@ -79,9 +79,10 @@ class PlanService:
         return None if (plan and plan.user_id != user_id) else plan
 
     def list_plans(self, user_id: str, limit: int = 20, offset: int = 0) -> List[Plan]:
-        """List plans for a user, newest first."""
+        """List plans for a user, newest first, with their steps loaded in one more query."""
         return (
             self.db.query(Plan)
+            .options(selectinload(Plan.steps))
             .filter(Plan.user_id == user_id)
             .order_by(Plan.created_at.desc())
             .offset(offset)

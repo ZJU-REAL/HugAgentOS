@@ -5,17 +5,26 @@ from __future__ import annotations
 import asyncio
 import base64
 import os
-from datetime import timedelta
-from shlex import quote as shell_escape
 from typing import Any
 
 from core.config.settings import settings
-from core.sandbox.constants import SANDBOX_RUN_GID, SANDBOX_RUN_UID
 from core.sandbox.protocol import ProcessRequest
 from core.sandbox.providers.opensandbox.models import SandboxSessionRecord as _Session
-from core.sandbox.providers.opensandbox.runtime import _join_logs, logger, write_file
+from core.sandbox.providers.opensandbox.runtime import _join_logs, logger, run_as_root, write_file
 from core.sandbox.workspace.identity import safe_user_id
 from core.sandbox.workspace.paths import WORKSPACE
+
+# Setup walks /workspace and HOME; 50k files take ~0.2 s, so this only bounds a pathological tree.
+_SETUP_TIMEOUT_S = 60
+
+
+def _log_prepare(sandbox: Any, stdout: str) -> None:
+    """Report what setup repaired: anything fixed is a root-owned leftover."""
+    from core.sandbox.ownership import prepare_report
+
+    report = prepare_report(stdout)
+    level = logger.info if report.get("fixed") or report.get("errors") else logger.debug
+    level("[opensandbox] workspace prepared sandbox_id=%s %s", getattr(sandbox, "id", "?"), report)
 
 
 class _OpenSandboxExecMixin:
@@ -54,7 +63,7 @@ class _OpenSandboxExecMixin:
         await self._sync_inputs_to_sandbox(sess.sandbox, req)
 
     async def _persistent_setup(self, sess: _Session, req: ProcessRequest) -> None:
-        """Ensure /workspace/scratch and the per-user /myspace symlink exist before execution."""
+        """Prepare the workspace layout and its ownership (core/sandbox/ownership.py) before execution."""
         uid = safe_user_id(req.user_id)
         if sess.setup_done and (not uid or sess.myspace_link_uid == uid):
             return
@@ -65,22 +74,18 @@ class _OpenSandboxExecMixin:
             sess.myspace_link_uid = getattr(sess.sandbox, "_jx_myspace_uid", None)
             return
 
-        parts = ["mkdir -p /workspace/scratch"]
-        if uid:
-            mp_q = shell_escape(f"/workspace/myspace/{uid}")
-            parts.append(f"{{ [ -d {mp_q} ] || install -d -o {SANDBOX_RUN_UID} -g {SANDBOX_RUN_GID} {mp_q}; }}")
-            parts.append(f"if [ -L /myspace ] || [ ! -e /myspace ]; then rm -f /myspace; ln -s {mp_q} /myspace; fi")
-        cmd = " && ".join(parts)
+        # Runs as root through execd. setup_done is marked only on exit 0: a marker set on
+        # failure would follow the sandbox through reuse and never be repaired.
+        from core.sandbox.ownership import prepare_command
+
+        cmd = prepare_command(self._workspace_layout(req.user_id))
 
         try:
-            from opensandbox.models.execd import RunCommandOpts
-
-            result = await asyncio.wait_for(
-                sess.sandbox.commands.run(cmd, opts=RunCommandOpts(timeout=timedelta(seconds=8))),
-                timeout=12,
-            )
+            result = await run_as_root(sess.sandbox, cmd, _SETUP_TIMEOUT_S)
             exit_code = int(getattr(result, "exit_code", 0) or 0)
+            logs = getattr(result, "logs", None)
             if exit_code == 0:
+                _log_prepare(sess.sandbox, _join_logs(getattr(logs, "stdout", []) or []))
                 sess.setup_done = True
                 if uid:
                     sess.myspace_link_uid = uid
@@ -92,20 +97,21 @@ class _OpenSandboxExecMixin:
                     from core.infra.failures import record_best_effort_failure
                     record_best_effort_failure("core.sandbox.providers.opensandbox.execution:_persistent_setup", fallback_error)
             else:
-                stderr = _join_logs(getattr(getattr(result, "logs", None), "stderr", []) or [])
-                logger.warning("[opensandbox] _persistent_setup execd exited %d (will retry next exec): %s", exit_code, stderr[:300])
+                stderr = _join_logs(getattr(logs, "stderr", []) or [])
+                logger.warning("[opensandbox] _persistent_setup execd exited %d (will retry next exec): %s", exit_code, stderr[-300:])
         except Exception as exc:  # noqa: BLE001
             logger.warning("[opensandbox] _persistent_setup execd failed (will retry next exec): %r", exc)
 
     async def _sync_inputs_to_sandbox(self, sbx: Any, req: ProcessRequest) -> None:
         """Stage explicit request attachments."""
+        layout = self._workspace_layout(req.user_id)
         tasks = [
-            write_file(sbx, f"{WORKSPACE}/{name}", text)
+            write_file(sbx, f"{WORKSPACE}/{name}", text, layout)
             for src in (req.resource_files, req.input_files)
             for name, text in (src or {}).items()
         ]
         tasks.extend(
-            write_file(sbx, f"{WORKSPACE}/{name}", base64.b64decode(b64))
+            write_file(sbx, f"{WORKSPACE}/{name}", base64.b64decode(b64), layout)
             for name, b64 in (req.input_files_b64 or {}).items()
         )
         if tasks:

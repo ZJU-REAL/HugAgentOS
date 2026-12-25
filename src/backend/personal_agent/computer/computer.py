@@ -20,7 +20,7 @@ from core.db.threads import run_db
 from core.llm.factory.tools.definitions import function_tool
 from personal_agent.computer import steps as step_rules
 from personal_agent.computer.sandbox import get_personal_sandbox_provider
-from personal_agent.tasks.approvals import authorize, fingerprint, receipt
+from personal_agent.tasks.approvals import authorize, fingerprint, receipt, wait_for_user
 from personal_agent.tasks.guards import owned_task
 from personal_agent.tools.responses import response
 from personal_agent.constants import (
@@ -52,10 +52,9 @@ def _check_target(target):
         raise ValueError('target is "cloud" or "device:<id>" from pa_device_list')
 
 
-# -- the cloud computer ---------------------------------------------------------------
-
-async def _cloud_run(state, uid, action):
-    """One driver invocation on the cloud computer. One session lookup per call; liveness is cached."""
+async def cloud_driver(state, uid, action):
+    """Run a command on the cloud computer. Its driver is installed from this backend, so it takes
+    read and steps directly. One session lookup per call; liveness is cached."""
     provider = get_personal_sandbox_provider()
     from personal_agent.computer.driver_install import ensure_driver
     session = await provider._get_or_create_session(state["box"], uid)
@@ -74,14 +73,6 @@ async def _cloud_run(state, uid, action):
         raise RuntimeError("Cloud desktop action failed: " + (detail[-1][:300] if detail else "unknown error"))
     return json.loads("".join(str(item.text) for item in execution.logs.stdout))
 
-
-async def cloud_driver(state, uid, action):
-    """Run a command on the cloud computer. Its driver is installed from this backend, so it takes
-    read and steps directly."""
-    return await _cloud_run(state, uid, action)
-
-
-# -- snapshots ------------------------------------------------------------------------
 
 def _snapshot_key(ident, snapshot_id):
     return "pa:snapshot:" + ident + ":" + snapshot_id
@@ -135,8 +126,6 @@ def without_images(result):
     return clean
 
 
-# -- exclusive control ----------------------------------------------------------------
-
 async def _renew(leases, key, token):
     while True:
         await asyncio.sleep(LEASE_RENEW_SECONDS)
@@ -182,7 +171,6 @@ async def operate(ident, uid, target, command, *, identity=None):
             after = result.get("after") if isinstance(result.get("after"), dict) else {}
             await screen_changed(state["agent_id"], uid, after.get("image_base64"))
         if result.get("waiting") or result.get("outcome_unknown"):
-            from personal_agent.tasks.approvals import wait_for_user
             await run_db(wait_for_user, ident, uid, result.get("message", "需要检查电脑状态后继续"))
         if identity is not None:
             await run_db(receipt, ident, uid, digest, without_images(result))
@@ -192,8 +180,6 @@ async def operate(ident, uid, target, command, *, identity=None):
         await leases.release(key, token)
 
 
-# -- the two operations ---------------------------------------------------------------
-
 async def read(ident, uid, target, window=None, query=None, since=None, screenshot=None):
     """Read a computer's screen. Read-only: no approval and no desktop lease, like the owner's preview."""
     _check_target(target)
@@ -201,7 +187,6 @@ async def read(ident, uid, target, window=None, query=None, since=None, screensh
     command = {"type": "read", "window": window, "query": query, "since": since, "screenshot": screenshot}
     result = step_rules.normalize_read(await _dispatch(ident, uid, state, target, command))
     if result.get("waiting"):
-        from personal_agent.tasks.approvals import wait_for_user
         await run_db(wait_for_user, ident, uid, result.get("message", "需要检查电脑状态后继续"))
     return await remember(ident, result)
 
@@ -260,8 +245,6 @@ async def replay(ident, uid, identity):
         command = _command(identity, meta)
     return await _settle_after(ident, await operate(ident, uid, identity["target"], command, identity=identity))
 
-
-# -- tool results ---------------------------------------------------------------------
 
 async def _with_image(ident, uid, scope, result, holder):
     """Answer with the screenshot attached for the model, and a private reference to deliver it."""

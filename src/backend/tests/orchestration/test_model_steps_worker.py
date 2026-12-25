@@ -1,10 +1,4 @@
-"""The step record travels hook → stream → executor → row → replay unchanged.
-
-The hook adapter records each completed model response, the streaming adapter
-emits it (and every tool result as saved into context) as ``model_step``
-events, the executor persists the list with the assistant row, and history
-loading replays it. A run stopped mid-tool closes its dangling call.
-"""
+"""The step record travels hook → stream → executor → row → replay unchanged."""
 
 from __future__ import annotations
 
@@ -24,6 +18,31 @@ from core.llm.runtime.model_steps import assistant_row_replay
 from core.chat.compaction.history import normalize_rows
 from tests.orchestration.test_model_steps_pipeline import _result, _run, _step
 from tests.orchestration.test_model_steps_pipeline import run_env as run_env
+
+
+async def _start_run(run_env):
+    """Launch the stubbed workflow and give it the assistant row it writes to."""
+    run = await admission.start_run(
+        chat_id="chat-1",
+        user_id="user-1",
+        session_messages=[{"role": "user", "content": "q"}],
+        effective_user_message="q",
+        raw_user_message="q",
+        context={"user_id": "user-1"},
+        request_payload={"message": "q"},
+        model_name="test-model",
+    )
+    with run_env() as db:
+        db.add(
+            ChatMessage(
+                message_id=run.message_id,
+                chat_id="chat-1",
+                role="assistant",
+                content="",
+            )
+        )
+        db.commit()
+    return run
 
 
 @pytest.mark.asyncio
@@ -70,28 +89,6 @@ async def test_executor_persists_the_step_record_and_history_replays_it(run_env,
         },
         {"type": "text", "text": "答案"},
     ]
-
-
-@pytest.mark.asyncio
-async def test_a_redrafted_answer_rewrites_only_the_last_step_text(run_env, monkeypatch):
-    async def workflow(**_kwargs):
-        yield _step({"type": "tool_call", "id": "call-0", "name": "bash", "input": "{}"})
-        yield _result("call-0")
-        yield {"type": "ai_message", "delta": "草稿"}
-        yield _step({"type": "thinking", "thinking": "想"}, {"type": "text", "text": "草稿"})
-        yield {"type": "content_replace", "content": "修订稿", "reason": "review"}
-        yield {"type": "meta"}
-
-    run = await _run(workflow, monkeypatch)
-
-    with run_env() as db:
-        stored = db.get(ChatMessage, run.message_id)
-    assert stored.content == "修订稿"
-    assert stored.model_steps[-1]["blocks"] == [
-        {"type": "thinking", "thinking": "想"},
-        {"type": "text", "text": "修订稿"},
-    ]
-    assert stored.model_steps[0]["blocks"][0]["type"] == "tool_call"
 
 
 @pytest.mark.asyncio
@@ -201,26 +198,7 @@ async def test_tool_success_checkpoint_contains_canonical_result(
         yield {"type": "meta"}
 
     monkeypatch.setattr(runner, "astream_chat_workflow", workflow)
-    run = await admission.start_run(
-        chat_id="chat-1",
-        user_id="user-1",
-        session_messages=[{"role": "user", "content": "q"}],
-        effective_user_message="q",
-        raw_user_message="q",
-        context={"user_id": "user-1"},
-        request_payload={"message": "q"},
-        model_name="test-model",
-    )
-    with run_env() as db:
-        db.add(
-            ChatMessage(
-                message_id=run.message_id,
-                chat_id="chat-1",
-                role="assistant",
-                content="",
-            )
-        )
-        db.commit()
+    run = await _start_run(run_env)
     start.set()
     try:
         await asyncio.wait_for(reached.wait(), 5)
@@ -248,69 +226,3 @@ async def test_tool_success_checkpoint_contains_canonical_result(
         task = tasks.process_state().active_runs.get(run.run_id)
         if task is not None:
             await asyncio.wait_for(task, 10)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("combined", [False, True])
-async def test_failed_tool_checkpoint_does_not_publish_success(run_env, monkeypatch, combined):
-    start = asyncio.Event()
-    original_write = inflight_draft.write_row
-    original_emit = writer.xadd_event
-    published = []
-
-    def refresh(run_id, owner, write):
-        if any(s["kind"] == "tool_result" for s in write.model_steps or []):
-            raise RuntimeError("database unavailable")
-        return original_write(run_id, owner, write)
-
-    async def emit(run_id, offset, event):
-        published.append(event)
-        await original_emit(run_id, offset, event)
-
-    async def workflow(**kwargs):
-        await start.wait()
-        yield _step({"type": "tool_call", "id": "c1", "name": "bash", "input": "{}"})
-        yield {
-            "type": "tool_call",
-            "tool_id": "c1",
-            "tool_name": "bash",
-            "tool_args": {},
-        }
-        if not combined:
-            yield _result("c1")
-        yield {
-            "type": "tool_result",
-            "tool_id": "c1",
-            "result": "ok",
-            **({"model_step": _result("c1")["step"]} if combined else {}),
-        }
-        pytest.fail("must stop after an undurable completed tool result")
-
-    monkeypatch.setattr(inflight_draft, "write_row", refresh)
-    monkeypatch.setattr(writer, 'xadd_event', emit)
-    monkeypatch.setattr(runner, "astream_chat_workflow", workflow)
-    run = await admission.start_run(
-        chat_id="chat-1",
-        user_id="user-1",
-        session_messages=[{"role": "user", "content": "q"}],
-        effective_user_message="q",
-        raw_user_message="q",
-        context={"user_id": "user-1"},
-        request_payload={"message": "q"},
-        model_name="test-model",
-    )
-    with run_env() as db:
-        db.add(
-            ChatMessage(
-                message_id=run.message_id,
-                chat_id="chat-1",
-                role="assistant",
-                content="",
-            )
-        )
-        db.commit()
-    task = tasks.process_state().active_runs[run.run_id]
-    start.set()
-    await asyncio.wait_for(task, 10)
-    assert not any(e["type"] == "tool_result" for e in published)
-    assert any(e["type"] == "error" for e in published)

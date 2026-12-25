@@ -34,20 +34,20 @@ def parse_agent_upload_file(file: UploadFile) -> List[Dict[str, Any]]:
 def call_agent_service(
     fn,
     *,
-    not_found_message: str = "Agent not found",
     forbidden_status: int = 403,
     forbidden_message: str = "Access denied",
 ):
     try:
         return success_response(data=fn())
     except LookupError:
-        return error_response(code=404, message=not_found_message, status_code=404)
-    except PermissionError as exc:
-        msg = forbidden_message or str(exc)
-        return error_response(code=forbidden_status, message=msg, status_code=forbidden_status)
+        return error_response(code=404, message="Agent not found", status_code=404)
+    except PermissionError:
+        return error_response(
+            code=forbidden_status, message=forbidden_message, status_code=forbidden_status
+        )
 
 
-def _require_can_add_agent(user_id: str, db: Session) -> None:
+def require_can_add_agent(user_id: str, db: Session) -> None:
     require_capability(db, user_id, "can_add_agent", "管理员未开放自建子智能体功能")
 
 
@@ -147,7 +147,7 @@ def import_agents(
     文件格式与导出一致（frontmatter 写配置、正文即 system prompt），也兼容旧版
     JSON 数组文件。需 ``can_add_agent`` 权限。
     """
-    _require_can_add_agent(str(user.user_id), db)
+    require_can_add_agent(str(user.user_id), db)
     items = parse_agent_upload_file(file)
 
     svc = UserAgentService(db)
@@ -189,18 +189,16 @@ def export_agent(
         None,
     )
     if agent is None:
-        svc = UserAgentService(db)
         try:
-            agent = svc.get_by_id(agent_id, user_id=user.user_id)
+            agent = UserAgentService(db).get_by_id(agent_id, user_id=user.user_id)
         except LookupError:
             return error_response(code=404, message="Agent not found", status_code=404)
         except PermissionError:
             return error_response(code=403, message="Access denied", status_code=403)
 
-    text = agent_to_markdown(agent)
     fname = agent_filename(str(agent.get("name") or "agent"))
     return Response(
-        content=text,
+        content=agent_to_markdown(agent),
         media_type="text/markdown; charset=utf-8",
         headers={
             "Content-Disposition": f"attachment; filename=\"agent.md\"; filename*=UTF-8''{quote(fname)}"
@@ -244,7 +242,7 @@ def create_agent(
     user: UserContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    _require_can_add_agent(str(user.user_id), db)
+    require_can_add_agent(str(user.user_id), db)
     try:
         agent = UserAgentService(db).create(
             user_id=user.user_id,

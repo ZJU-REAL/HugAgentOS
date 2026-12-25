@@ -45,17 +45,6 @@ def test_concurrent_uploads_each_get_a_distinct_name(client):
             "race (1).txt", "race (2).txt", "race (3).txt", "race.txt"]
 
 
-def test_retry_of_renamed_upload_returns_the_same_file(client):
-    import uuid
-    client.post("/v1/file/upload", files={"file": ("plan.md", b"old")})
-    key = str(uuid.uuid4())
-    sent = [client.post("/v1/file/upload", data={"upload_key": key},
-                        files={"file": ("plan.md", b"new")}) for _ in range(2)]
-    assert [r.status_code for r in sent] == [200, 200], sent[1].text
-    assert sent[0].json() == sent[1].json()
-    assert sent[0].json()["name"] == "plan (1).md"
-
-
 def test_direct_database_insert_cannot_bypass_uniqueness(client):
     import pytest
     from fastapi import HTTPException
@@ -81,9 +70,13 @@ def test_file_and_folder_share_one_namespace(client):
 
 
 def test_chat_upload_lands_in_my_space_and_avoids_space_only_files(client):
+    from core.auth.backend import get_current_user
     from core.files.spaces.access import personal_grant
     from core.files.storage import get_storage
+    from tests.http_support import make_user
 
+    # Only an upload into a chat reads the caller's API-key scope.
+    client.app.dependency_overrides[get_current_user] = lambda: make_user("owner")
     storage, grant = get_storage(), personal_grant("owner")
     # A file put straight into My Space has no artifact row; an upload must not overwrite it.
     storage.upload_bytes(b"space", grant.key("VPS.yml"))

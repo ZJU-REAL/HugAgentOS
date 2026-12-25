@@ -1,17 +1,11 @@
 """Application-layer symmetric encryption helper (encrypt sensitive config/credentials before persisting).
 
-Currently used for the email plugin's authorization code (IMAP/SMTP app
-password) — it must be encrypted before being written to
-``email_connections.secret_enc``, never stored in plaintext. Based on
-``cryptography.Fernet`` (AES128-CBC + HMAC, with a built-in version prefix and
-integrity check); the key is derived from a deployment-level secret:
-
-    EMAIL_SECRET_KEY  →  otherwise a fixed dev placeholder (local dev only, with a warning)
-
-Derivation uses SHA256 → urlsafe-base64 into a 32-byte Fernet key, so a
-deployment secret of any length works. Changing the deployment secret makes old
-ciphertext undecryptable (equivalent to credential invalidation, the user must
-re-bind) — this is expected behavior.
+Used for the email plugin's authorization code (IMAP/SMTP app password), which must be
+encrypted before being written to ``email_connections.secret_enc``. Based on
+``cryptography.Fernet`` (AES128-CBC + HMAC, with a version prefix and integrity check);
+the key is the SHA256 of ``EMAIL_SECRET_KEY`` (a deployment secret of any length), or of a
+fixed dev placeholder with a warning when it is unset. Changing the secret makes old
+ciphertext undecryptable, so the user must re-bind — this is expected behavior.
 """
 
 from __future__ import annotations
@@ -25,8 +19,7 @@ from typing import Optional
 
 logger = logging.getLogger(__name__)
 
-# Local-dev fallback key: used only when EMAIL_SECRET_KEY is not configured; emits a warning.
-# In production always configure EMAIL_SECRET_KEY, otherwise moving/reinstalling machines makes old ciphertext undecryptable.
+# Local-dev fallback, used only when EMAIL_SECRET_KEY is not configured.
 # Deployments that relied on the retired ADMIN_TOKEN fallback must set EMAIL_SECRET_KEY to that value.
 _DEV_FALLBACK = "hugagent-email-dev-secret-please-override"
 
@@ -44,9 +37,6 @@ def _deployment_secret() -> str:
     return _DEV_FALLBACK
 
 
-# The derived key comes from the deployment-level secret and is constant at runtime → lazily construct it once and reuse, avoiding the SHA256+Fernet init on every encrypt/decrypt.
-
-
 def _fernet():
     if process_state().fernet_cache is None:
         from cryptography.fernet import Fernet
@@ -57,7 +47,7 @@ def _fernet():
 
 
 def encrypt_secret(plaintext: str) -> str:
-    """Encrypt a sensitive string, returning a storable ciphertext token (str). An empty string is encrypted as usual (no special handling)."""
+    """Encrypt a sensitive string (an empty one too), returning a storable ciphertext token."""
     return _fernet().encrypt((plaintext or "").encode("utf-8")).decode("ascii")
 
 

@@ -25,32 +25,24 @@ import { chatAccessLevel } from '../../chatEdition';
 import { LocalPlaneCenter } from '../desktop/hybrid/LocalPlaneNotice';
 import { localPlaneBlocked } from '../desktop/hybrid/localPlane';
 import { useChatLocalPlane } from './useChatLocalPlane';
+import type { ComposerActions } from './composerTypes';
+import type { ShareExpiryOption } from '../../types';
 
-export interface ChatAreaProps {
+export interface ChatAreaProps extends ComposerActions {
   isPaneHidden?: boolean;
-  send: (text?: string) => void;
-  abort?: () => void;
-  activateQueuedMessage?: (chatId: string) => Promise<void>;
-  discardQueuedMessage?: (chatId: string) => Promise<void>;
-  continueLoop?: (chatId: string) => void;
   exportChatRecord: (id: string) => Promise<void>;
-  createChatShare: (id: string, selectedUids: string[], expiryOption: '3d' | '15d' | '3m' | 'permanent') => Promise<{
-    share_id: string; preview_url: string; expires_at?: string | null; expiry_option: '3d' | '15d' | '3m' | 'permanent';
+  createChatShare: (id: string, selectedUids: string[], expiryOption: ShareExpiryOption) => Promise<{
+    share_id: string; preview_url: string; expires_at?: string | null; expiry_option: ShareExpiryOption;
   }>;
-  handleFileSelect: (e: React.ChangeEvent<HTMLInputElement>, ref: React.RefObject<HTMLInputElement | null>, draftKey?: string) => void;
-  removeFile: (index: number, draftKey?: string) => void;
   regenerate?: (messageIndex: number) => void;
   editAndResend?: (messageIndex: number, newContent: string) => void;
-  inputRef: React.RefObject<HTMLTextAreaElement | null>;
-  fileInputRef: React.RefObject<HTMLInputElement | null>;
   onViewportMount?: (element: HTMLDivElement | null) => void;
   chatListRef: React.RefObject<HTMLDivElement | null>;
   messagesEndRef: React.RefObject<HTMLDivElement | null>;
 }
 
 export function ChatArea({
-  send, abort, activateQueuedMessage, discardQueuedMessage, continueLoop, exportChatRecord, createChatShare, handleFileSelect, removeFile,
-  regenerate, editAndResend, inputRef, fileInputRef, chatListRef, messagesEndRef, onViewportMount, isPaneHidden = false,
+  exportChatRecord, createChatShare, regenerate, editAndResend, chatListRef, messagesEndRef, onViewportMount, isPaneHidden = false, ...composer
 }: ChatAreaProps) {
   const publicChat = usePublicChat();
   const currentChatId = useChatStore((s) => s.currentChatId);
@@ -107,9 +99,7 @@ export function ChatArea({
     </div>;
   }
   if (hasNoMessages) {
-    return <ChatSlot name="welcome"><ChatWelcome view={welcome} shareAccessLevel={shareAccessLevel}
-      send={send} abort={abort} activateQueuedMessage={activateQueuedMessage} discardQueuedMessage={discardQueuedMessage}
-      continueLoop={continueLoop} handleFileSelect={handleFileSelect} removeFile={removeFile} inputRef={inputRef} fileInputRef={fileInputRef} /></ChatSlot>;
+    return <ChatSlot name="welcome"><ChatWelcome view={welcome} shareAccessLevel={shareAccessLevel} {...composer} /></ChatSlot>;
   }
 
   const localWait = localPlaneBlocked(localPlane);
@@ -127,10 +117,8 @@ export function ChatArea({
 
   return (
     <ConversationView chatId={currentChatId} className={localWait ? 'jx-chatWrap--localWait' : undefined} variant="main"
-      isPaneHidden={isPaneHidden} send={send} abort={abort} activateQueuedMessage={activateQueuedMessage}
-      discardQueuedMessage={discardQueuedMessage} continueLoop={continueLoop} regenerate={regenerate} editAndResend={editAndResend}
-      exportChatRecord={exportChatRecord} handleFileSelect={handleFileSelect} removeFile={removeFile}
-      inputRef={inputRef} fileInputRef={fileInputRef} onViewportMount={onViewportMount} chatListRef={chatListRef} messagesEndRef={messagesEndRef}
+      {...composer} isPaneHidden={isPaneHidden} regenerate={regenerate} editAndResend={editAndResend} exportChatRecord={exportChatRecord}
+      onViewportMount={onViewportMount} chatListRef={chatListRef} messagesEndRef={messagesEndRef}
       header={header} footerLead={!publicChat ? <JobProgressStrip chatId={currentChatId} /> : null}
       listLead={!publicChat ? <ChatForkBanner chatId={currentChatId} /> : null}
       overlay={!publicChat ? <EvaluationReminder placement="chat" /> : null}

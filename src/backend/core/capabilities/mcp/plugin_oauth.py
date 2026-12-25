@@ -79,17 +79,12 @@ class PluginGrantTarget:
     def inputs(self, db: Session):
         row = _server(db, self.install_id, self.server_id, self.user_id)
         headers = decrypt_mcp_headers(row.headers)
-        candidate = AdminMcpServer(
-            server_id=f"oauth_probe_{uuid.uuid4().hex[:16]}",
+        candidate = oauth.probe_candidate(
             display_name=row.display_name,
-            description=row.description or "",
+            description=row.description,
             transport=row.transport,
             url=row.url,
             headers=headers,
-            args=[],
-            env_vars={},
-            env_inherit=[],
-            is_enabled=False,
             extra_config=dict(row.extra_config or {}),
         )
         runtime_url, _ = materialize_mcp_http_connection(row.url or "", headers)

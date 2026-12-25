@@ -36,6 +36,8 @@ HISTORY_MAX_MESSAGES = 80
 HISTORY_MAX_TOTAL_CHARS = 12000
 HISTORY_TIMEOUT_S = 10
 HISTORY_MAX_FAILURES = 3
+# How long a desktop holds a claimed delivery without renewing it (relay, desktop_worker).
+DELIVERY_LEASE_S = 45
 
 
 # ── 路径与文件名 ─────────────────────────────────────────────────────

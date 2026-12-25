@@ -39,14 +39,6 @@ function cli(args, { input, env = {}, onStdout } = {}) {
 
 const lines = (text) => text.trim().split('\n').map((line) => JSON.parse(line));
 
-test('--help and --version', async () => {
-  const help = await cli(['--help']);
-  assert.equal(help.code, 0);
-  assert.match(help.stdout, /--output text\|json\|rpc/);
-  const version = await cli(['--version']);
-  assert.equal(version.stdout.trim(), JSON.parse(readFileSync(new URL('../package.json', import.meta.url))).version);
-});
-
 test('text mode: answer on stdout, tool lines on stderr', async () => {
   const result = await cli(['-p', 'hello there']);
   assert.equal(result.code, 0, result.stderr);

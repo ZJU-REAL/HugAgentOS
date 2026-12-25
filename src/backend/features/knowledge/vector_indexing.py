@@ -115,10 +115,9 @@ def reindex_chunk_tags(chunk_id: str, content: str, tags: list[str]) -> None:
         logger.warning("reindex_chunk_tags: chunk_id %s not found in Milvus", chunk_id)
         return
     row = rows[0]
-    sparse_text = kb_vector.build_sparse_text(content, tags)
     row["content"] = vector_fields.truncate_utf8(content)
     row["tags_text"] = vector_fields.truncate_utf8(" ".join(tags), TAGS_FIELD_MAX_BYTES)
-    row["sparse_text"] = sparse_text
+    row["sparse_text"] = kb_vector.build_sparse_text(content, tags)
     vector_client.upsert(client, [row])
 
 def reindex_chunk_content(
@@ -132,8 +131,6 @@ def reindex_chunk_content(
     chunk_index: int,
 ) -> None:
     """Re-embed a parent chunk after a manual content edit."""
-    dense = vector_embedding.embed_text(content)
-    sparse_text = kb_vector.build_sparse_text(content, tags or [])
     row = {
         "chunk_id": chunk_id,
         "parent_chunk_id": chunk_id,
@@ -145,8 +142,8 @@ def reindex_chunk_content(
         "content": vector_fields.truncate_utf8(content),
         "tags_text": vector_fields.truncate_utf8(" ".join(tags or []), TAGS_FIELD_MAX_BYTES),
         "chunk_index": chunk_index,
-        "dense_embedding": dense,
-        "sparse_text": sparse_text,
+        "dense_embedding": vector_embedding.embed_text(content),
+        "sparse_text": kb_vector.build_sparse_text(content, tags or []),
     }
     vector_client.get_or_create_collection()
     # Drop the parent's other chunk rows (children); the representative row itself is upserted.

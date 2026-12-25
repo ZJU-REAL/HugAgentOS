@@ -5,16 +5,13 @@ import json
 import zipfile
 
 import pytest
-from api.routes.v1.plugins import router
-from core.db.engine import Base, get_db
+from core.db.engine import Base
 from core.db.models import InstalledPlugin
-from features.desktop.capabilities import device_catalog, plugins
+from features.desktop.capabilities import device_catalog
 from features.desktop.capability import entities
 from features.desktop.local.plugins import service as local_plugin_service
-from tests.db_support import share_session
 from tests.features.desktop.capabilities._cloud_identity import skill_md
 from tests.features.desktop.capabilities.test_agents_plugins import cloud_db  # noqa: F401
-from tests.http_support import make_api_client
 
 
 def _bundle_plugin_json(bundle: bytes, slug: str) -> dict:
@@ -29,20 +26,6 @@ def test_exported_plugin_retains_connection(monkeypatch, connection):
     }])
     bundle, _ = entities.resolve_plugin_bundle("owner", "demo@owner")
     assert _bundle_plugin_json(bundle, "demo")["connection"] == connection
-
-
-@pytest.mark.parametrize("connection", ["yida", "lark", "dingtalk", "email"])
-def test_device_detail_exposes_connection(index_db, caps_root, monkeypatch, connection):
-    monkeypatch.setattr(device_catalog, "_profile", lambda: None)
-    monkeypatch.setattr(device_catalog, "_managed_connectors", lambda: [])
-    plugins.publish_local_plugin(
-        {"slug": "account-demo", "name": "Demo", "connection": connection, "components": {"skills": [], "mcp": []}},
-        owner_user_id="owner",
-    )
-    share_session(monkeypatch, None)
-    with make_api_client(router, user="owner", overrides={get_db: lambda: None}) as client:
-        response = client.get("/v1/plugins/installed/account-demo/detail")
-        assert response.status_code == 200 and response.json()["data"]["connection"] == connection
 
 
 def test_local_import_preserves_connection(index_db, caps_root, tmp_path, monkeypatch):

@@ -1,9 +1,7 @@
 """Authentication package with lazy compatibility exports.
 
-Importing an edition policy module must not eagerly import ``backend``: the backend
-depends on the service package, while service admission policies live below this
-package.  Lazy attributes keep the historical ``from core.auth import ...`` API
-without recreating that cycle.
+Importing an edition policy module must not eagerly import ``backend``, which depends on
+the service package: lazy attributes keep ``from core.auth import ...`` without that cycle.
 """
 
 from importlib import import_module

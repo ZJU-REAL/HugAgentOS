@@ -1,4 +1,3 @@
-// 能力中心：智能体、技能、连接器、插件
 export const UI_ABILITY_DICT: Record<string, string> = {
   '1. 取上周数据\n2. 按区域算增减\n3. 画趋势图': "1. Get last week's data\n2. Compute the change by region\n3. Draw a trend chart",
   '0 到 2，越低越稳定，默认 0.6': 'From 0 to 2. Lower is steadier; the default is 0.6',

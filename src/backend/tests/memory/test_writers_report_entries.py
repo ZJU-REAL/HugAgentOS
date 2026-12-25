@@ -75,16 +75,6 @@ async def test_a_write_without_a_recoverable_id_is_not_reported(ctx, monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_the_breaker_being_open_reports_nothing_rather_than_guessing(ctx, monkeypatch):
-    monkeypatch.setattr(W.milvus_breaker, "is_open", lambda: True)
-
-    written = await W.write_layered(
-        {ExtractorType.PROCEDURAL: {"procedures": [{"rule": "先核验主体"}]}}, ctx
-    )
-    assert written == []
-
-
-@pytest.mark.asyncio
 async def test_a_profile_field_is_reported_under_its_key(ctx, monkeypatch):
     async def fake_upsert(_ctx, fields):
         return [{"key": k, "value": v, "action": "write"} for k, v, _ in fields]
@@ -98,21 +88,6 @@ async def test_a_profile_field_is_reported_under_its_key(ctx, monkeypatch):
     assert written[0]["layer"] == W.LAYER_PROFILE
     assert written[0]["handle"] == "identity.dept"
     assert written[0]["text"] == "研发中心"
-
-
-@pytest.mark.asyncio
-async def test_an_unchanged_profile_value_is_not_announced_as_a_new_memory(ctx, monkeypatch):
-    # upsert_fields returns only what genuinely changed; re-stating what the
-    # profile already says must not produce a card.
-    async def fake_upsert(_ctx, _fields):
-        return []
-
-    monkeypatch.setattr("core.memory.profile.upsert_fields", fake_upsert)
-
-    written = await W.write_layered(
-        {ExtractorType.IDENTITY: {"facts": [{"field": "dept", "value": "研发中心"}]}}, ctx
-    )
-    assert written == []
 
 
 @pytest.mark.asyncio

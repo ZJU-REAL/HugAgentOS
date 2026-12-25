@@ -20,8 +20,7 @@ _NO_WS_MARKER = "__JX_YIDA_NO_WS__"
 
 
 def workspace_dir(user_id: str) -> Path:
-    from integrations.yida.storage import yida_shared_workspace_dir
-    from integrations.yida.storage import yida_workspace_dir
+    from integrations.yida.storage import yida_shared_workspace_dir, yida_workspace_dir
 
     if not settings.deploy.is_local and settings.sandbox.provider == "script_runner":
         return yida_shared_workspace_dir()

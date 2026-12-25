@@ -9,7 +9,6 @@ interface TitledSelectOptions {
   items: SelectItem[];
   initialValue?: string;
   hint?: string;
-  maxVisible?: number;
   onSelect: (item: SelectItem) => void;
   onCancel: () => void;
   /** Accent the border (things waiting on the user). */
@@ -19,7 +18,7 @@ interface TitledSelectOptions {
 export class TitledSelect implements Component {
   readonly list: SelectList;
   constructor(private options: TitledSelectOptions) {
-    this.list = new SelectList(options.items, options.maxVisible ?? 8, selectListTheme, { maxPrimaryColumnWidth: 48 });
+    this.list = new SelectList(options.items, 8, selectListTheme, { maxPrimaryColumnWidth: 48 });
     const index = options.initialValue ? options.items.findIndex((i) => i.value === options.initialValue) : -1;
     if (index >= 0) this.list.setSelectedIndex(index);
     this.list.onSelect = options.onSelect;

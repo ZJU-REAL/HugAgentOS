@@ -1,5 +1,5 @@
 import type { ChunkPreviewResult, KBChunk, KBIndexMode, KBWikiStatus, StorageUsage, WikiCapability, WikiConfig, WikiFolder, WikiGraphData, WikiIndexOverview, WikiPageBrief, WikiPageDetail, WikiSourceChunk, WikiStats } from '../types';
-import { apiDelete, apiGet, apiPatch, apiPost, apiRequest, getApiUrl, type KBDocumentStatusCounts, type KBDocumentsResponse, type PaginatedData, throwIfSessionExpired, unwrapData, uploadErrorMessage } from './core';
+import { apiDelete, apiGet, apiPatch, apiPost, apiRequest, getApiUrl, type KBDocumentStatusCounts, type KBDocumentsResponse, type PaginatedData, throwIfSessionExpired, unwrapData, uploadErrorMessage, withQuery } from './core';
 
 export interface KBDocumentItem {
   id: string; document_id?: string; title: string; name?: string; filename?: string; desc?: string;
@@ -150,10 +150,7 @@ export async function getWikiPages(kbId: string, options: { page?: number; pageS
 }
 
 export async function getWikiFolders(kbId: string, parentId = '', pageTypes = ''): Promise<WikiFolder[]> {
-  const params = new URLSearchParams();
-  if (parentId) params.set('parent_id', parentId);
-  if (pageTypes) params.set('page_types', pageTypes);
-  const data = await apiGet<{ folders?: WikiFolder[] }>(`/v1/catalog/kb/${kbId}/wiki/folders${params.size ? `?${params}` : ''}`);
+  const data = await apiGet<{ folders?: WikiFolder[] }>(withQuery(`/v1/catalog/kb/${kbId}/wiki/folders`, { parent_id: parentId, page_types: pageTypes }));
   return data.folders || [];
 }
 

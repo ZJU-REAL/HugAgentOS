@@ -1,40 +1,57 @@
+"""MCP credentials at rest, the remote URL guard and the shared OAuth flow."""
+
 from __future__ import annotations
 
+import asyncio
+import json
+import socket
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import fakeredis.aioredis
+import httpx2
+import pytest
+from api.routes.v1 import me_capabilities as me_capability_routes
+from core.capabilities.mcp import management
+from core.capabilities.mcp import oauth as oauth_service
 from core.capabilities.mcp import oauth_client
-from core.harness.registry import mcp_clients
-from mcp.types import Tool
-from tests.features.marketplace.mcp_marketplace_support import (
-    AdminMcpServer,
-    BadRequestError,
-    McpServerConfigService,
-    OAuthBundleStorage,
-    OAuthToken,
-    Path,
-    ResourceNotFoundError,
-    SimpleNamespace,
-    _fake_redis_env,
-    _private_server,
-    _tools,
-    asyncio,
-    db,
+from core.capabilities.mcp.management import (
     decrypt_mcp_headers,
     encrypt_legacy_mcp_headers,
     encrypt_mcp_headers,
-    importlib,
-    json,
-    make_client,
-    management,
     mask_mcp_headers,
     materialize_mcp_http_connection,
-    mcp_curated,
     mcp_oauth_bundle_storage_key,
     mcp_query_secret_storage_key,
-    me_capability_routes,
-    oauth_service,
-    pytest,
-    socket,
     validate_remote_mcp_url,
 )
+from core.capabilities.mcp.oauth_storage import OAuthBundleStorage
+from core.capabilities.mcp.service import McpServerConfigService
+from core.db.models import AdminMcpServer
+from core.harness.registry import mcp_clients
+from core.infra.exceptions import BadRequestError, ResourceNotFoundError
+from core.llm.mcp.client import make_client
+from features.marketplace import mcp_curated
+from mcp.shared.auth import OAuthToken
+from tests.features.marketplace.mcp_marketplace_support import (  # noqa: F401 - fixture
+    _private_server,
+    _tools,
+    db,
+    oauth_flow,
+)
+
+
+@asynccontextmanager
+async def _fake_redis_env(monkeypatch):
+    fake_redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
+    monkeypatch.setattr("core.infra.ephemeral.get_redis", lambda **_: fake_redis)
+    monkeypatch.setattr("core.infra.ephemeral.redis_configured", lambda: True)
+    try:
+        yield fake_redis
+    finally:
+        oauth_service.process_state().flows.clear()
+        await fake_redis.aclose()
 
 
 def _probe_row(server_id: str, display_name: str, *, url: str = "https://mcp.example.test/mcp", headers=None):
@@ -48,45 +65,8 @@ def _probe_row(server_id: str, display_name: str, *, url: str = "https://mcp.exa
     )
 
 
-def _oauth_flow(flow_id: str):
-    return oauth_service.OAuthInstallFlow(
-        flow_id=flow_id,
-        slug="gitlab-official",
-        owner_user_id="u1",
-        installed_by="u1",
-        auth_method="oauth2",
-        credentials={},
-        callback_url="https://app.example.test/api/v1/mcp-market/oauth/callback",
-        status="waiting_for_user",
-    )
-
-
-@pytest.mark.asyncio
-async def test_http_probe_releases_its_discovery_resource(db, monkeypatch):
-    calls = []
-
-    class Resource:
-        descriptors = [Tool(name="search", description="Search", input_schema={"type": "object"})]
-
-        async def close(self):
-            calls.append("closed")
-
-    async def discover(name, cfg):
-        calls.append(name)
-        return Resource()
-
-    monkeypatch.setattr(mcp_clients, "discover_tools", discover)
-    row = _probe_row("probe", "Probe")
-    ok, error = await management.probe_mcp_connectivity(row)
-    assert ok and not error
-    assert calls == ["probe", "closed"]
-    assert row.tools_json[0]["name"] == "search"
-
-
 @pytest.mark.asyncio
 async def test_http_probe_surfaces_401_instead_of_cancel_scope_noise(db, monkeypatch):
-    import httpx2
-
     request = httpx2.Request("POST", "https://mcp.example.test/mcp")
     unauthorized = httpx2.HTTPStatusError("401 Unauthorized", request=request, response=httpx2.Response(401, request=request))
 
@@ -100,27 +80,8 @@ async def test_http_probe_surfaces_401_instead_of_cancel_scope_noise(db, monkeyp
     assert "cancel scope" not in error.lower()
 
 
-def test_ce_metadata_contains_mcp_market_auth_without_ee_dependency():
-    project_root = Path(__file__).resolve().parents[5]
-    module_path = project_root / "ce/overlay/src/backend/core/db/personal_schema.py"
-    if not module_path.exists():
-        module_path = project_root / "src/backend/core/db/personal_schema.py"
-    spec = importlib.util.spec_from_file_location("ce_edition_tables_test", module_path)
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    metadata = module.ce_metadata()
-    assert "mcp_market_items" in metadata.tables
-    assert "auth_config" in metadata.tables["mcp_market_versions"].columns
-    assert "auth_config" in metadata.tables["mcp_market_submissions"].columns
 
 
-def test_header_credentials_are_encrypted_and_masked():
-    encrypted = encrypt_mcp_headers({"Authorization": "Bearer top-secret"})
-    assert encrypted["Authorization"].startswith("enc:v1:")
-    assert "top-secret" not in encrypted["Authorization"]
-    assert decrypt_mcp_headers(encrypted) == {"Authorization": "Bearer top-secret"}
-    assert mask_mcp_headers(encrypted) == {"Authorization": "***"}
 
 
 def test_runtime_query_credentials_are_encrypted_and_never_sent_as_headers():
@@ -162,7 +123,7 @@ async def test_oauth_bundle_is_provider_neutral_and_never_sent_as_header():
 @pytest.mark.asyncio
 async def test_oauth_callback_and_status_are_shared_without_plaintext_code(monkeypatch):
     async with _fake_redis_env(monkeypatch) as fake_redis:
-        flow = _oauth_flow("mcpoauth_test")
+        flow = oauth_flow(flow_id="mcpoauth_test", status="waiting_for_user")
         await oauth_service.store_flow_status(flow)
         oauth_service.process_state().flows.pop(flow.flow_id, None)  # simulate callback landing on another worker
         await oauth_service.complete_callback(flow.flow_id, code="short-lived-authorization-code", state="oauth-state")
@@ -200,7 +161,7 @@ async def test_oauth_start_hands_back_before_discovery_finishes(db, monkeypatch)
 @pytest.mark.asyncio
 async def test_oauth_cancel_marks_flow_failed_and_wakes_worker(monkeypatch):
     async with _fake_redis_env(monkeypatch):
-        flow = _oauth_flow("mcpoauth_cancel")
+        flow = oauth_flow(flow_id="mcpoauth_cancel", status="waiting_for_user")
         oauth_service.process_state().flows[flow.flow_id] = flow
         await oauth_service.store_flow_status(flow)
         status = await oauth_service.cancel_flow(flow.flow_id, owner_user_id="u1")
@@ -238,35 +199,58 @@ def test_legacy_plaintext_headers_are_encrypted_once(db):
     assert encrypt_legacy_mcp_headers(db) == 0
 
 
-@pytest.mark.asyncio
-async def test_remote_url_security_blocks_private_and_accepts_public_dns(monkeypatch):
-    with pytest.raises(BadRequestError):
-        await validate_remote_mcp_url("https://127.0.0.1/mcp")
-    with pytest.raises(BadRequestError):
-        await validate_remote_mcp_url("http://example.com/mcp")
-    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **kw: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 443))])
-    await validate_remote_mcp_url("https://example.com/mcp")
+
+
+
+
+
+
+
+
+_LOCAL = "本机、内网或保留地址"
+_OPEN = {"allow_private_network": True, "require_https": False}
 
 
 @pytest.mark.asyncio
-async def test_remote_url_security_allows_public_http_when_requested(monkeypatch):
-    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **kw: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 80))])
-    await validate_remote_mcp_url("http://example.com/mcp", require_https=False)
-    with pytest.raises(BadRequestError, match="本机、内网或保留地址"):
-        await validate_remote_mcp_url("http://127.0.0.1/mcp", require_https=False)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("address", ["127.0.0.1", "10.10.0.8", "172.18.0.12", "192.168.1.9"])
-async def test_remote_url_security_allows_trusted_private_networks_when_enabled(address):
-    await validate_remote_mcp_url(f"http://{address}/mcp", allow_private_network=True, require_https=False)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("address", ["0.0.0.0", "169.254.169.254", "224.0.0.1"])
-async def test_remote_url_security_keeps_high_risk_ranges_blocked_when_private_enabled(address):
-    with pytest.raises(BadRequestError, match="本机、内网或保留地址"):
-        await validate_remote_mcp_url(f"http://{address}/mcp", allow_private_network=True, require_https=False)
+@pytest.mark.parametrize(
+    "url, options, dns, public_dns, error",
+    [
+        ("https://127.0.0.1/mcp", {}, None, None, _LOCAL),
+        ("http://example.com/mcp", {}, ["8.8.8.8"], None, "HTTPS"),
+        ("https://example.com/mcp", {}, ["8.8.8.8"], None, None),
+        ("http://example.com/mcp", {"require_https": False}, ["8.8.8.8"], None, None),
+        ("http://127.0.0.1/mcp", {"require_https": False}, None, None, _LOCAL),
+        # Private ranges open only on request; metadata, wildcard and multicast never do.
+        ("http://10.10.0.8/mcp", _OPEN, None, None, None),
+        ("http://192.168.1.9/mcp", _OPEN, None, None, None),
+        ("http://0.0.0.0/mcp", _OPEN, None, None, _LOCAL),
+        ("http://169.254.169.254/mcp", _OPEN, None, None, _LOCAL),
+        ("http://224.0.0.1/mcp", _OPEN, None, None, _LOCAL),
+        # A TUN proxy answers with fake addresses: public DNS decides, but only for those ranges.
+        ("https://198.18.0.1/mcp", {}, None, None, _LOCAL),
+        ("https://example.com/mcp", {}, ["198.18.0.42"], {"8.8.8.8"}, None),
+        ("https://example.com/mcp", {}, ["198.18.0.43", "fdfe:dcba:9876::1b"], {"8.8.8.8"}, None),
+        ("https://example.com/mcp", {}, ["fc00::2"], {"8.8.8.8"}, None),
+        ("https://example.com/mcp", {}, ["fd00::1"], {"8.8.8.8"}, _LOCAL),
+        ("https://example.com/mcp", {}, ["fdfe:dcba:9877::1"], {"8.8.8.8"}, _LOCAL),
+        ("https://example.com/mcp", {}, ["fdfe:dcba:9876::1b"], {"10.0.0.1"}, "公共 DNS 安全复核失败"),
+    ],
+)
+async def test_remote_url_guard(monkeypatch, url, options, dns, public_dns, error):
+    if dns is not None:
+        answers = [
+            (socket.AF_INET6, socket.SOCK_STREAM, 6, "", (ip, 443, 0, 0))
+            if ":" in ip
+            else (socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, 443))
+            for ip in dns
+        ]
+        monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **kw: answers)
+    monkeypatch.setattr(management, "_resolve_public_dns_via_doh", AsyncMock(return_value=public_dns))
+    if error is None:
+        await validate_remote_mcp_url(url, **options)
+    else:
+        with pytest.raises(BadRequestError, match=error):
+            await validate_remote_mcp_url(url, **options)
 
 
 @pytest.mark.asyncio

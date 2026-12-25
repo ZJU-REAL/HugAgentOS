@@ -9,7 +9,6 @@ import { useConversationScroll } from '../conversation/useConversationScroll';
 import { t } from '../../../i18n';
 import type { DeviceChat, DeviceSessionsState } from './useDeviceSessions';
 
-/** The side panel while a computer's conversations are open. */
 export function DeviceSessionList({ name, sessions, onBack }: { name: string; sessions: DeviceSessionsState; onBack: () => void }) {
   const [renaming, setRenaming] = useState<DeviceChat>();
   const { chats, chat, busy, page, more } = sessions;

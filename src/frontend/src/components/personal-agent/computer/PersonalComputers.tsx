@@ -7,10 +7,8 @@ import { t } from '../../../i18n';
 import { useCanvasStore } from '../../../stores/canvasStore';
 import { MoreMenu, Row, Section, confirmDanger } from '../../ui';
 import './ComputerCanvas';
-import { authFetch, getApiUrl } from '../../../api';
-import { parseSSE } from '../../../utils/sse';
 import { LOCAL_TARGET_HEADER } from '../../../constants/routes';
-import { subscribePersonalChanges } from '../shared/liveFeed';
+import { followEvents, subscribePersonalChanges } from '../shared/liveFeed';
 import { COMPUTER_CANVAS } from '../../../constants/personalAgent';
 
 /** The change-feed topic for a changed cloud screen (personal_agent/conversation/live.py). */
@@ -20,7 +18,7 @@ interface PersonalComputersProps {
   agentName: string;
   devices: PersonalDevice[];
   /** False until the cloud's device list has loaded: an empty list then means nothing. */
-  devicesLoaded?: boolean;
+  devicesLoaded: boolean;
   status?: string;
   /** What the agent is doing right now, if anything. */
   activity?: string;
@@ -50,7 +48,7 @@ function deviceNote(device: PersonalDevice, local: DeviceLinkStatus | null): Dev
 }
 
 /** The agent's own computer with its screen, then the owner's linked computers. */
-export function PersonalComputers({ agentName, devices, devicesLoaded = true, status, activity, pairing, onPairing, onSessions, onChange }: PersonalComputersProps) {
+export function PersonalComputers({ agentName, devices, devicesLoaded, status, activity, pairing, onPairing, onSessions, onChange }: PersonalComputersProps) {
   const ready = status === 'ready';
   const title = t('{name} 的电脑', { name: agentName });
   const computerNote = status === 'degraded' ? t('连接中断，正在重连') : status === 'recovering' ? t('正在恢复') : status === 'not_provisioned' ? t('等待启动') : t('正在准备');
@@ -82,11 +80,12 @@ export function PersonalComputers({ agentName, devices, devicesLoaded = true, st
       try { const status = await deviceLinkApi.status(fresh); if (live) setLocal(status); }
       catch { if (live) setLocal(null); }
     };
-    const stop = followLocalLink(() => void load());
+    const link = new AbortController();
+    void followEvents('/v1/device-link/events', { [LOCAL_TARGET_HEADER]: 'local' }, link.signal, () => void load());
     const shown = () => { if (document.visibilityState === 'visible') void load(true); };
     document.addEventListener('visibilitychange', shown);
     window.addEventListener('focus', shown);
-    return () => { live = false; stop(); document.removeEventListener('visibilitychange', shown); window.removeEventListener('focus', shown); };
+    return () => { live = false; link.abort(); document.removeEventListener('visibilitychange', shown); window.removeEventListener('focus', shown); };
   }, [canLink]);
 
   // "Performing an action" is named once an action has run for a while: redraw at that moment, not on a timer.
@@ -202,38 +201,4 @@ function PairingCard({ agentName, local, onConnect, onClose }: PairingCardProps)
     <div className="pa-actions"><Button type="primary" loading={connecting} disabled={!name.trim()} onClick={() => void connect()}>{connecting ? t('正在连接') : t('连接')}</Button>
       <Button type="text" disabled={connecting} onClick={onClose}>{t('取消')}</Button></div>
   </div>;
-}
-
-type LinkSignal = { type: 'ready' } | { type: 'changed' };
-
-/**
- * Hear this computer's link status change, from the local backend the desktop app started. `onChange` runs on
- * every (re)connection and on every change; the caller reads the status itself. Returns the stop function.
- */
-function followLocalLink(onChange: () => void): () => void {
-  const controller = new AbortController();
-  void (async () => {
-    let failures = 0;
-    while (!controller.signal.aborted) {
-      try {
-        const response = await authFetch(getApiUrl() + '/v1/device-link/events', {
-          signal: controller.signal, headers: { Accept: 'text/event-stream', [LOCAL_TARGET_HEADER]: 'local' },
-        });
-        if (!response.ok) throw new Error('device-link events: ' + response.status);
-        for await (const signal of parseSSE<LinkSignal>(response)) {
-          if (signal.type === 'ready') failures = 0;
-          onChange();
-        }
-      } catch { /* reconnect below */ }
-      if (controller.signal.aborted) return;
-      // The local backend restarts with the app: come back sooner after a brief drop than after repeated failures.
-      const delay = Math.min(1000 * 2 ** failures++, 30_000);
-      await new Promise<void>(resolve => {
-        const timer = setTimeout(done, delay);
-        function done() { clearTimeout(timer); controller.signal.removeEventListener('abort', done); resolve(); }
-        controller.signal.addEventListener('abort', done, { once: true });
-      });
-    }
-  })();
-  return () => controller.abort();
 }

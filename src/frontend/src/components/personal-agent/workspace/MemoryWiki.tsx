@@ -30,7 +30,6 @@ interface MemoryWikiProps {
 
 const stateOf = (page: MemoryPage) => page.pending ? t('待整理') : page.moved_to ? t('已合并') : page.status === 'archived' ? t('已归档') : '';
 
-/** The pages grouped by what they are about, and the one being read. */
 export function MemoryWiki({ data, selected, agentName, lint, delayed, onOpen, onChanges, onDirty, leaving, onLeave, onSaved }: MemoryWikiProps) {
   const [query, setQuery] = useState('');
   const mobile = useIsMobileViewport();

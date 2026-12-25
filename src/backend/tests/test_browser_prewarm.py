@@ -20,7 +20,6 @@ def test_database_url(tmp_path):
 @pytest.fixture
 def runtime(db_session, monkeypatch):
     from sqlalchemy.orm import sessionmaker
-    from core.db import engine as db_engine
 
     monkeypatch.setenv("PLUGIN_RESOURCE_SECRET_KEY", "isolated-prewarm-fixture")
     # Reconcile and close run on sessions of their own (core.db.threads).
@@ -42,10 +41,20 @@ def runtime(db_session, monkeypatch):
     async def request(*a, **k):
         return {"closed": False}
     monkeypatch.setattr(service, "request", request)
-    client = HTTPClient
-    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: client(
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: HTTPClient(
         **kwargs, transport=httpx.MockTransport(lambda req: httpx.Response(200, json={"closed": False}))))
     return db_session, launches, selected, provider
+
+@pytest.fixture
+def routed(runtime, monkeypatch):
+    """The browser plugin installed for the user, behind the session router that warms it."""
+    from core.db.models import InstalledPlugin
+    from features.desktop.capabilities import device_catalog
+    db, launches, selected, provider = runtime
+    db.add(InstalledPlugin(install_id=selected.install_id, slug=selected.slug, name="Browser", owner_user_id="warm-user"))
+    db.commit()
+    monkeypatch.setattr(device_catalog, "active", lambda: False)
+    return db, launches, provider
 
 async def test_first_open_adopts_warm_worker_once(runtime):
     db, launches, _, _ = runtime
@@ -78,16 +87,10 @@ async def test_open_joins_inflight_warm_start(runtime, monkeypatch):
     assert warm["resource_id"] == active["resource_id"]
     assert len(launches) == 1
 
-async def test_router_starts_warm_worker_in_background_and_close_reclaims_it(runtime, monkeypatch):
-    from core.db.models import InstalledPlugin
-    from features.desktop.capabilities import device_catalog
+async def test_router_starts_warm_worker_in_background_and_close_reclaims_it(routed, monkeypatch):
+    from core.capabilities.plugins.resources import store
     from core.sandbox.sessions.router import SessionSandboxRouter
-    from sqlalchemy.orm import sessionmaker
-    db, launches, selected, provider = runtime
-    db.add(InstalledPlugin(install_id=selected.install_id, slug=selected.slug, name="Browser", owner_user_id="warm-user"))
-    db.commit()
-    monkeypatch.setattr(device_catalog, "active", lambda: False)
-    share_factory(monkeypatch, sessionmaker(bind=db.bind))
+    db, launches, provider = routed
     ensured, entered, release = [], asyncio.Event(), asyncio.Event()
     original = interactive.launch
     async def launch(*args):
@@ -109,7 +112,6 @@ async def test_router_starts_warm_worker_in_background_and_close_reclaims_it(run
     for _ in range(100):
         await asyncio.sleep(0.01)
         with db_engine.SessionLocal() as check:
-            from core.capabilities.plugins.resources import store
             rows = check.query(store.PluginResource).filter_by(status="warm").all()
             if rows:
                 resource_id = rows[0].resource_id
@@ -216,17 +218,10 @@ async def test_initial_managed_start_cancellation_retains_handle_until_cleanup(t
         await task
     assert cleaned == [("owned-start", "\x03")]
 
-async def test_close_fence_blocks_readmission_until_provider_close_finishes(runtime, monkeypatch):
+async def test_close_fence_blocks_readmission_until_provider_close_finishes(routed):
     from core.capabilities.plugins.resources import prewarm
     from core.sandbox.sessions.router import SessionSandboxRouter
-    from sqlalchemy.orm import sessionmaker
-    db, launches, selected, provider = runtime
-    from core.db.models import InstalledPlugin
-    from features.desktop.capabilities import device_catalog
-    db.add(InstalledPlugin(install_id=selected.install_id, slug=selected.slug, name="Browser", owner_user_id="warm-user"))
-    db.commit()
-    monkeypatch.setattr(device_catalog, "active", lambda: False)
-    share_factory(monkeypatch, sessionmaker(bind=db.bind))
+    _, launches, provider = routed
     entered, release = asyncio.Event(), asyncio.Event()
     async def close(chat):
         entered.set()
@@ -275,17 +270,9 @@ def test_background_binding_rejects_changed_sandbox_and_resets_after_failure(san
     # A normal foreground operation can allocate a replacement after this scope.
     require_available(None, stale=True)
 
-def test_background_binding_accepts_its_live_sandbox():
-    from core.sandbox.sessions.binding import bind
-    from core.sandbox.sessions.binding import require_available
-    with bind("bound"):
-        require_available("bound")
-
 async def test_failed_warm_shutdown_reports_sandbox_dirty(runtime, monkeypatch):
     from core.capabilities.plugins.resources import prewarm
-    from sqlalchemy.orm import sessionmaker
     db, _, _, _ = runtime
-    share_factory(monkeypatch, sessionmaker(bind=db.bind))
     await service.create("browser", "browser", "warm-user", "warm-chat", _prewarm=True)
     db.commit()
     monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: HTTPClient(

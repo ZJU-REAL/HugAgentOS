@@ -6,6 +6,7 @@ tools to start, change or stop background tasks.
 """
 from sqlalchemy import select
 from core.db.models import ChatMessage
+from personal_agent.context import AgentContext
 from personal_agent.models import PersonalMessageInbox
 from personal_agent.conversation.router.triggers import enqueue, inbox_view  # noqa: F401
 from personal_agent.identity.config import locked_agent
@@ -34,7 +35,6 @@ def admit(svc, content, request_key, artifact_ids=None, work_item_ids=None, inte
         request_key = "session:" + hashlib.sha256((chat_id + ":" + request_key).encode()).hexdigest()
     # An approval may answer the notice of a task of another conversation: one a proactive check or a
     # schedule started sends its notice to the home bot. The owner is checked either way.
-    from personal_agent.context import AgentContext
     owner = AgentContext(svc.db, svc.user_id) if intent in APPROVALS else svc
     for ident in ids: owner.tasks.get(ident)
     if reply_to:
@@ -67,30 +67,29 @@ def apply_direct(svc, row, message):
     """A task card or task conversation chose the task and the action. No model is involved."""
     payload, ids = row.payload, row.payload["work_item_ids"]
     intent, text, files = payload["intent"], payload["content"], payload["artifact_ids"]
+    result, answer = ids, None
     if intent == "new":
         task = task_ops.create(svc, message, text, "message:" + message.message_id + ":0", attachments=files, related=ids)
         result = [task.id, *ids]
     elif intent == "update":
         task = task_ops.update_task(svc, message, ids[0], text, attachments=files)
-        result = [task.id]
         # An IM reply to a task's message went straight to the task: say where it went.
         if (message.extra_data or {}).get("channel_origin"):
-            reply = svc.conversation.append(svc.identity.agent(), "assistant", "已转给" + task.label + "继续处理。", None, reply_to=message.message_id)
-            task_ops.link(svc.db, reply.message_id, task.id, "status")
+            answer = "已转给" + task.label + "继续处理。"
     elif intent in APPROVALS:
-        result = list(ids)
-        reply = svc.conversation.append(svc.identity.agent(), "assistant", apply_approval(svc, intent, ids), None, reply_to=message.message_id)
-        if len(ids) == 1: task_ops.link(svc.db, reply.message_id, ids[0], "status")
+        answer = apply_approval(svc, intent, ids)
     else:
         tasks = [task_ops.control(svc, message, ident, intent) for ident in ids]
-        result = [task.id for task in tasks]
-        reply = svc.conversation.append(svc.identity.agent(), "assistant", "\n".join(task_ops.status_line(task) for task in tasks), None, reply_to=message.message_id)
-        for task in tasks: task_ops.link(svc.db, reply.message_id, task.id, "status")
+        answer = "\n".join(task_ops.status_line(task) for task in tasks)
+    if answer is not None:
+        reply = svc.conversation.append(svc.identity.agent(), "assistant", answer, None, reply_to=message.message_id)
+        # An approval answer that fits several tasks decided none of them.
+        if intent not in APPROVALS or len(ids) == 1:
+            for ident in ids: task_ops.link(svc.db, reply.message_id, ident, "status")
     row.status, row.decision = "done", {"work_item_ids": list(dict.fromkeys(result)), "direct": True}
 
 def apply_approval(svc, intent, ids):
     """Decide the pending action of one task from an IM answer; the text that answers the user."""
-    from personal_agent.context import AgentContext
     from personal_agent.tasks.approvals import approve, scope_for
     if len(ids) != 1:
         return "有 " + str(len(ids)) + " 个操作在等你批准。请引用对应的批准消息回复「同意」或「拒绝」。"

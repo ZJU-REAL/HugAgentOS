@@ -301,11 +301,8 @@ export function createStreamSend(ctx: Pick<StreamingContext, 'abortControllersRe
                     if (idx >= 0) {
                       msgs[idx] = { ...msgs[idx], followUpQuestions: questions };
                     }
-                    // 必须推进 updatedAt：引导问题是流结束后轮询补写的，只有发起提问的
-                    // 那个标签页会跑这段轮询。跨标签页合并按 chat 粒度取 updatedAt 严格
-                    // 更大的一方（见 storage.mergeChatStores），不改时间戳这份带引导问题
-                    // 的快照就永远赢不过另一个窗口手里的旧副本 —— 表现为同一段对话，
-                    // 一个窗口有引导问题、另一个没有。
+                    // 必须推进 updatedAt：跨标签页合并只取 updatedAt 严格更大的一方（见 storage.mergeChatStores），
+                    // 不改的话这份带引导问题的快照赢不过另一个窗口手里的旧副本。
                     return {
                       chats: { ...prev.chats, [_pollChatId]: { ...c, messages: msgs, updatedAt: Date.now() } },
                       order: prev.order,
@@ -336,10 +333,8 @@ export function createStreamSend(ctx: Pick<StreamingContext, 'abortControllersRe
         const msgs = [...(c.messages || [])];
         const last = msgs[msgs.length - 1];
         if (last?.role === 'assistant' && last.isStreaming) {
-          // Also move still-running tools to a terminal state (same semantics as
-          // finalizeRunningTools on the normal completion path) — otherwise a tool row
-          // that only looks at tool.status would forever show "calling" with the timer ticking
-          // after termination, and it persists across refreshes via localStorage.
+          // Settle still-running tools as well: a row that only looks at tool.status would show "calling"
+          // with its timer running after termination, and that persists across refreshes.
           const finalizedTools = last.toolCalls?.map((tc) =>
             tc.status === 'running' ? { ...tc, status: 'success' as const } : tc,
           );
@@ -365,11 +360,8 @@ export function createStreamSend(ctx: Pick<StreamingContext, 'abortControllersRe
         streamOutcome?.bubbleUid,
         streamOutcome?.settled === true,
       );
-      // NOTE: do NOT clear draft attachments here. This round's
-      // attachments were already cleared right after they were assembled
-      // (before the request), so anything present now was uploaded by the
-      // user DURING streaming for the next question — wiping it here made
-      // those attachments silently vanish when the stream ended.
+      // Do NOT clear draft attachments here: this round's were cleared before the request, so anything
+      // present now was added during streaming for the next question.
     }
   }
 return { syncManualTitleToBackend, send };

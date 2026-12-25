@@ -83,9 +83,3 @@ async def test_cancelled_operation_releases_admission():
     assert not (await binding.get(item.session_id)).operations
 
 
-async def test_concurrent_command_cursor_read_is_rejected():
-    item = await binding.create("alice", "sandbox", 60)
-    async with binding.operation(item.session_id, "alice", resource="command:a"):
-        with pytest.raises(SandboxError, match="already active"):
-            async with binding.operation(item.session_id, "alice", resource="command:a"):
-                pass

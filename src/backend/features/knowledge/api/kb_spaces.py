@@ -1,4 +1,3 @@
-"""kb spaces responsibilities."""
 from __future__ import annotations
 from fastapi import APIRouter
 router = APIRouter()
@@ -12,7 +11,6 @@ from core.infra.responses import created_response, success_response
 from features.knowledge.service import KBService
 from fastapi import Depends, status
 from sqlalchemy.orm import Session
-from features.knowledge.api import kb_helpers
 
 @router.get("/usage", summary="个人知识库的存储用量与上限")
 def private_kb_usage(user: UserContext = Depends(get_current_user), db: Session = Depends(get_db)):

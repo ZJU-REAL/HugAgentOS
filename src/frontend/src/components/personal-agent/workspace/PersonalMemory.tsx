@@ -22,7 +22,6 @@ interface PersonalMemoryProps {
   onTalk: () => void;
 }
 
-/** The owner's view of the agent's memory: its pages, every change to them, and the nightly tidying. */
 export function PersonalMemory({ status, tools, name, onTalk }: PersonalMemoryProps) {
   const [tab, setTab] = useState<MemoryTab>('pages');
   const [data, setData] = useState<MemoryPages>();

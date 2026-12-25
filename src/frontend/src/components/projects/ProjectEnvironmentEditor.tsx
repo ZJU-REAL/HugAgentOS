@@ -47,9 +47,6 @@ function visibleEnvironmentDependencies(
   preview?: EnvironmentPreview,
 ): EnvironmentPreview['dependencies'] {
   if (!preview || !options) return [];
-  const inventory = Object.fromEntries(
-    Object.entries(options).map(([field, items]) => [field, new Map(items.map(item => [item.id, item]))]),
-  ) as Record<EnvironmentField, Map<string, EnvironmentOptions[EnvironmentField][number]>>;
   const pluginIds = new Set([
     ...config.plugin_ids,
     ...(preview.effective.plugin_ids || []),
@@ -63,7 +60,7 @@ function visibleEnvironmentDependencies(
     const key = `${field}:${id}`;
     if (contained.has(key)) continue;
     contained.add(key);
-    const item = inventory[field].get(id);
+    const item = options[field].find(candidate => candidate.id === id);
     for (const [dependencyField, ids] of Object.entries(item?.dependencies || {})) {
       for (const dependencyId of ids) pending.push([dependencyField as EnvironmentField, dependencyId]);
     }

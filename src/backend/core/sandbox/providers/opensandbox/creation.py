@@ -10,37 +10,28 @@ from typing import Any, Optional
 
 import core.sandbox.sessions.registry as session_registry
 from core.config.settings import settings
-from core.sandbox.constants import SANDBOX_RUN_GID, SANDBOX_RUN_UID
 from core.sandbox.credential_dispatch import credential_mounts
 from core.sandbox.errors import SandboxCapacityExhausted, SandboxConnectError
 from core.sandbox.providers.opensandbox.models import SandboxSessionRecord as _Session
 from core.sandbox.providers.opensandbox.runtime import logger
 from core.sandbox.providers.opensandbox.volumes import _pool_metadata
+from core.sandbox.ownership import WorkspaceLayout, sandbox_user, workspace_layout
 from core.sandbox.workspace.identity import safe_user_id
 
-_INIT_ENTRYPOINT = ["sandbox-init", str(SANDBOX_RUN_UID)]
+# PID 1 of every session sandbox is sandbox-init: it reaps orphans and kills what user
+# commands leave behind. The workspace layout and its ownership are not prepared here:
+# execd starts before the entrypoint, so a command could arrive first.
+# ``_persistent_setup`` prepares the sandbox through execd before its first command.
+_INIT_ENTRYPOINT = ["sandbox-init", str(sandbox_user()[0])]
 _EXECD_ENVS: dict[str, str] = {"EXECD_API_GRACE_SHUTDOWN": "0s"}
-_SETUP_ENTRYPOINT = [
-    "/bin/sh",
-    "-c",
-    "mkdir -p /workspace/scratch 2>/dev/null; "
-    'if [ -n "$JX_MYSPACE_UID" ]; then '
-    '[ -d "/workspace/myspace/$JX_MYSPACE_UID" ] || '
-    f"install -d -o {SANDBOX_RUN_UID} -g {SANDBOX_RUN_GID} "
-    '"/workspace/myspace/$JX_MYSPACE_UID" 2>/dev/null; '
-    "if [ -L /myspace ] || [ ! -e /myspace ]; then "
-    'rm -f /myspace; ln -s "/workspace/myspace/$JX_MYSPACE_UID" /myspace 2>/dev/null; '
-    "fi; "
-    "fi; "
-    f"exec sandbox-init {SANDBOX_RUN_UID}",
-]
 
 
 class _OpenSandboxCreationMixin:
     workspace_mount_names = ("myspace", "skills", ".skills")
 
-    def _session_entrypoint(self, user_id):
-        return _SETUP_ENTRYPOINT if user_id else _INIT_ENTRYPOINT
+    def _workspace_layout(self, user_id) -> WorkspaceLayout:
+        """Directory conventions of a session; the file-space mixin adds its own."""
+        return workspace_layout(safe_user_id(user_id) if user_id else "")
 
     async def _additional_workspace_mounts(self, user_id):
         from core.files.spaces.mounts import provision_volumes
@@ -58,20 +49,17 @@ class _OpenSandboxCreationMixin:
         is_k8s = os.getenv("DEPLOY_PROFILE") == "kubernetes"
         if str(user_id or "").startswith("api_ak_"):
             volumes = []
-        elif is_k8s:
+        else:
             credentials = credential_mounts(user_id)
-            if any(getattr(volume, "host", None) is not None for volume in credentials):
+            if is_k8s and any(getattr(volume, "host", None) is not None for volume in credentials):
                 raise SandboxConnectError(
                     "Kubernetes does not support host credential mounts; configure a native credential provider"
                 )
             volumes = extra_volumes + credentials
-        else:
-            volumes = extra_volumes + credential_mounts(user_id)
 
-        setup_uid = safe_user_id(user_id) if user_id else ""
         common_kwargs = dict(
             timeout=timedelta(seconds=self._session_expiry_s()),
-            entrypoint=self._session_entrypoint(setup_uid),
+            entrypoint=list(_INIT_ENTRYPOINT),
             connection_config=config,
             skip_health_check=True,
             volumes=volumes or None,
@@ -84,8 +72,6 @@ class _OpenSandboxCreationMixin:
                     "Kubernetes sandboxes require SANDBOX_CPU and SANDBOX_MEMORY resource limits"
                 )
             common_kwargs["resource"] = {"cpu": settings.sandbox.cpu, "memory": settings.sandbox.memory}
-        if setup_uid:
-            common_kwargs["env"]["JX_MYSPACE_UID"] = setup_uid
         try:
             if from_snapshot_id:
                 sbx = await self._create_owned_sandbox(snapshot_id=from_snapshot_id, **common_kwargs)
@@ -95,14 +81,6 @@ class _OpenSandboxCreationMixin:
             raise
         except Exception as e:
             raise SandboxConnectError(f"无法创建 OpenSandbox 持久会话沙盒: {e}") from e
-
-        if setup_uid:
-            try:
-                sbx._jx_setup_done = True  # type: ignore[attr-defined]
-                sbx._jx_myspace_uid = setup_uid  # type: ignore[attr-defined]
-            except Exception as fallback_error:  # noqa: BLE001
-                from core.infra.failures import record_best_effort_failure
-                record_best_effort_failure("core.sandbox.providers.opensandbox.creation:_create_jupyter_sandbox", fallback_error)
         return sbx
 
     async def _repoint_execd_direct(self, sbx: Any) -> bool:
@@ -218,10 +196,14 @@ class _OpenSandboxCreationMixin:
         )
 
     async def _create_session_from_snapshot(self, snapshot_id: str, user_id: Optional[str] = None) -> _Session:
-        """Start a dedicated persistent session sandbox directly from an OpenSandbox snapshot."""
+        """Start a dedicated persistent session sandbox directly from an OpenSandbox snapshot.
+
+        The restored filesystem is whatever the code of the snapshot's day left, including
+        root-owned directories, so setup still runs before the first command.
+        """
         sandbox = await self._create_jupyter_sandbox(from_snapshot_id=snapshot_id, user_id=user_id)
         now = time.monotonic()
-        return _Session(sandbox=sandbox, user_id=user_id, setup_done=True, last_renew_ts=now, last_active_ts=now)
+        return _Session(sandbox=sandbox, user_id=user_id, setup_done=False, last_renew_ts=now, last_active_ts=now)
 
     def _sandbox_admission(self):
         from core.sandbox.providers.opensandbox.admission import opensandbox_admission

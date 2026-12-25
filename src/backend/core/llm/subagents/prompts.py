@@ -17,16 +17,13 @@ def agent_description_for_prompt(description: object) -> str:
     return text[:AGENT_DESCRIPTION_MAX_LENGTH].rstrip("\\") + "…"
 
 
-def _collapse_ids(ids: List[str], *, min_group: int = 3) -> str:
+def _collapse_ids(ids: List[str]) -> str:
     """Render an id list, folding same-prefix families into ``prefix-*（N 个）``.
 
-    A bundle installs skills under auto-generated slugs
-    (``industry-knowledge-center-enterprise-prof-ea63ac18``); sixteen of them
-    inline is ~700 characters of the system prompt on every request, and the
-    hash suffixes carry no routing signal — the router picks a sub-agent by
-    what family of work it can do, then delegates by agent_id. Folding keeps
-    that signal at a fraction of the prefill cost. Families smaller than
-    ``min_group`` are listed in full, so short lists render exactly as before.
+    Bundle skills have auto-generated slugs
+    (``industry-knowledge-center-enterprise-prof-ea63ac18``) whose hash suffixes
+    cost prompt tokens on every request and carry no routing signal. Families
+    of fewer than three are listed in full.
     """
     groups: Dict[str, List[str]] = {}
     for raw in ids:
@@ -39,7 +36,7 @@ def _collapse_ids(ids: List[str], *, min_group: int = 3) -> str:
 
     out: List[str] = []
     for key, members in groups.items():
-        if len(members) >= min_group:
+        if len(members) >= 3:
             out.append(f"{key}-*（{len(members)} 个）")
         else:
             out.extend(members)
@@ -52,19 +49,14 @@ def _get_tools_desc(agent_info: Dict[str, Any]) -> str:
     skill_ids = agent_info.get("skill_ids") or []
     kb_ids = agent_info.get("kb_ids") or []
     extra = agent_info.get("extra_config") or {}
-    builtin_role = extra.get("builtin_role")
-
-    if not builtin_role:
+    if not extra.get("builtin_role"):
         return ", ".join(mcp_ids) if mcp_ids else "按该子智能体自身配置"
 
     capabilities: List[str] = ["制品读取"]
-    sandbox_enabled = bool(extra.get("sandbox_tools_enabled"))
-    code_enabled = bool(extra.get("code_capability_enabled"))
-
-    if sandbox_enabled:
+    if extra.get("sandbox_tools_enabled"):
         capabilities.append("沙盒制品读写")
         capabilities.append("Bash")
-    if code_enabled:
+    if extra.get("code_capability_enabled"):
         capabilities.append("Read/Edit/Write/Glob/Grep/Bash")
     if skill_ids:
         capabilities.append("技能：" + _collapse_ids(skill_ids))
@@ -104,7 +96,7 @@ def build_subagent_prompt_section(
         "|---|---|---|---|---|\n" + "\n".join(rows)
     )
 
-    section = (
+    return (
         "## 可用子智能体\n"
         "你可以用 `call_subagent` 把一段完整的工作交给下表中的子智能体。按「适用场景」选择角色；"
         "「本轮可用能力」就是它这一轮的全部能力，子智能体不能再往下委派。\n\n"
@@ -124,8 +116,6 @@ def build_subagent_prompt_section(
         "用户批准的危险动作，把原话逐字写进 task 并新开执行。"
         "子智能体的回复用户看不到，你要整合后再呈现；涉及改动时，先自己核验实际产出再汇报。\n"
     )
-
-    return section
 
 
 def build_subagent_mention_hint(

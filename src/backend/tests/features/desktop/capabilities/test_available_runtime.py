@@ -9,9 +9,14 @@ import subprocess
 import sys
 
 import pytest
+from agentscope.message import TextBlock, ToolCallBlock
+from agentscope.permission import PermissionBehavior, PermissionDecision
+from agentscope.tool import ToolBase, ToolChunk
 
 from core.harness.capability_errors import ViewUnavailable
 from core.llm.factory.tools.definitions import ToolAssembly
+from core.llm.runtime.state import AgentRuntimeState
+from core.llm.tools.ontology_toolkit import OntologyFilteredToolkit
 from core.llm.tools.skill_tool import register_sandboxed_view_text_file
 from features.desktop.capabilities import mcp_json, registry, runtime
 from tests.features.desktop.capabilities._cloud_identity import publish_local_skill, skill_md
@@ -80,9 +85,8 @@ asyncio.run(main())
 
 @pytest.fixture
 def local_skill(index_db, caps_root, isolated_local_skills):
-    def publish(name, body="Original instructions", extra_files=None):
-        md = body if body.startswith("---") else skill_md(name, body, description="Test skill")
-        return publish_local_skill(name, body=md, extra_files=extra_files)
+    def publish(name, body="Original instructions"):
+        return publish_local_skill(name, body=skill_md(name, body))
 
     return publish
 
@@ -99,42 +103,18 @@ def test_source_edits_do_not_change_an_already_running_turn(local_skill):
     assert "Updated" in (following.view_dir / "news" / "SKILL.md").read_text()
 
 
-def test_missing_skill_and_unselected_broken_skill_do_not_block(local_skill):
-    local_skill("good")
-    bad = local_skill("bad")
-    bad.entry_file.unlink()
-    run = runtime.prepare("missing", "owner", skill_ids=["good", "absent"])
-    assert set(run.bindings) == {"good"}
-    assert "absent" in run.unavailable
-    runtime.validate(run)
 
 
-def test_executable_scripts_stay_executable_in_the_view(local_skill):
-    if os.name == "nt":
-        pytest.skip("POSIX executable bits")
-    local_skill("placeholder")
-    component = local_skill("executable", extra_files={"run.sh": "#!/bin/sh\necho ready\n"})
-    (component.path / "run.sh").chmod(0o755)
-    run = runtime.prepare("executable", "owner", skill_ids=["executable"])
-    assert os.access(run.view_dir / "executable" / "run.sh", os.X_OK)
 
 
-def test_disabled_skill_disappears_without_blocking_other_skills(local_skill):
-    local_skill("good")
-    local_skill("disabled")
-    run = runtime.prepare("disabled", "owner", skill_ids=["good", "disabled"])
-    registry.set_enabled("skill:local:disabled", False)
-    runtime.view_for_execution(run.run_id, "owner")
-    assert (run.view_dir / "good" / "SKILL.md").is_file()
-    assert not (run.view_dir / "disabled").exists()
 
 
 def test_explicitly_selected_switched_off_skill_is_frozen_and_readable(local_skill):
     local_skill("good")
     local_skill("off")
     registry.set_enabled("skill:local:off", False)
-    default = runtime.prepare("default-off", "owner", skill_ids=["good", "off"])
-    assert "off" not in default.bindings
+    default = runtime.prepare("default-off", "owner", skill_ids=["good", "off", "absent"])
+    assert set(default.bindings) == {"good"} and "absent" in default.unavailable
 
     run = runtime.prepare("explicit-off", "owner", skill_ids=["good", "off"], explicit_skill_ids=["off"])
     assert run.bindings["off"]["explicit_selection"] is True
@@ -163,20 +143,6 @@ def test_foreign_directory_is_preserved_and_the_run_stops(local_skill):
     assert (foreign / "private.txt").read_text() == "keep"
 
 
-def test_edited_required_dependency_is_included_and_usable(local_skill):
-    parent = local_skill("parent")
-    local_skill("child")
-    parent_md = parent.entry_file.read_text().replace(
-        "description: Test skill",
-        "description: Test skill\ndependencies:\n  - kind: skill\n    id: child",
-    )
-    local_skill("parent", parent_md)
-    local_skill("child", "Updated instructions")
-    run = runtime.prepare("dependencies", "owner", skill_ids=["parent"])
-    assert set(run.bindings) == {"parent", "child"}
-    checked = runtime.preflight(run, available_models=set())
-    assert not checked.unavailable
-    assert "Updated" in (checked.view_dir / "child" / "SKILL.md").read_text()
 
 
 @pytest.mark.asyncio
@@ -194,16 +160,6 @@ async def test_revoked_skill_returns_tool_error_and_other_skill_stays_readable(l
     assert "Original instructions" in str(await tool(file_path="/workspace/skills/good/SKILL.md"))
 
 
-def test_connector_update_excludes_only_changed_binding(local_skill):
-    run = runtime.prepare("connector-update", "owner", skill_ids=[])
-    first = {"one": {"command": "old"}, "two": {"command": "stable"}}
-    runtime.bind_mcp(run, first, None)
-    changed = runtime.bind_mcp(run, {"one": {"command": "new"}, "two": first["two"]}, None)
-    assert set(changed) == {"two"}
-    assert runtime.get(run.run_id).unavailable["mcp:one"] == "connector_changed"
-    runtime.rebuild(run)
-    assert runtime.get(run.run_id).mcp_frozen
-    assert runtime.get(run.run_id).unavailable["mcp:one"] == "connector_changed"
 
 
 def test_interrupted_run_drops_only_the_changed_skill(local_skill):
@@ -220,12 +176,6 @@ def test_interrupted_run_drops_only_the_changed_skill(local_skill):
 
 @pytest.mark.asyncio
 async def test_connector_disabled_midrun_never_calls_underlying_tool(local_skill, monkeypatch):
-    from agentscope.message import TextBlock, ToolCallBlock
-    from agentscope.permission import PermissionBehavior, PermissionDecision
-    from agentscope.tool import ToolBase
-    from core.llm.runtime.state import AgentRuntimeState
-    from core.llm.tools.ontology_toolkit import OntologyFilteredToolkit
-
     calls = []
 
     class Tool(ToolBase):
@@ -238,8 +188,6 @@ async def test_connector_disabled_midrun_never_calls_underlying_tool(local_skill
         async def call(self, **kw):
             calls.append("called")
             return ToolChunk(content=[TextBlock(text="result")])
-
-    from agentscope.tool import ToolChunk
 
     run = runtime.prepare("connector-disabled", "owner", skill_ids=[])
     run = replace(

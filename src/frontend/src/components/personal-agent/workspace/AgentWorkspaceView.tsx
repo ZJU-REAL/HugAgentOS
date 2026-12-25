@@ -20,12 +20,12 @@ const CHANGED = 'File changed since it was opened';
 
 const parentOf = (path: string) => path.slice(0, path.lastIndexOf('/'));
 
-/** The files shown: the top level, and whatever lies inside opened folders. */
+/** The files shown, folders before files: the top level, and whatever lies inside opened folders. */
 function visible(entries: WorkspaceEntry[], open: Set<string>) {
   const children = new Map<string, WorkspaceEntry[]>();
   for (const entry of entries) children.set(parentOf(entry.path), [...(children.get(parentOf(entry.path)) || []), entry]);
   const walk = (path: string, depth: number): { entry: WorkspaceEntry; depth: number }[] => (children.get(path) || [])
-    .sort((a, b) => Number(a.type === 'dir') - Number(b.type === 'dir'))
+    .sort((a, b) => Number(b.type === 'dir') - Number(a.type === 'dir'))
     .flatMap(entry => [{ entry, depth }, ...(entry.type === 'dir' && open.has(entry.path) ? walk(entry.path, depth + 1) : [])]);
   return walk(ROOT, 0);
 }
@@ -44,11 +44,16 @@ export function AgentWorkspaceView() {
   const [leaving, setLeaving] = useState<{ path?: string }>();
   // Folders start closed, showing only their names; the user opens the ones they want.
   const [open, setOpen] = useState<Set<string>>(new Set());
+  // How many entries to list; "展示更多" doubles what the server returned. Unset: the server default.
+  const [limit, setLimit] = useState<number>();
+  const [loadingMore, setLoadingMore] = useState(false);
 
   const loadTree = useCallback(async () => {
     setTreeError('');
-    try { setTree(await personalApi.workspaceTree()); } catch (exc) { setTreeError(errorText(exc)); }
-  }, []);
+    try { setTree(await personalApi.workspaceTree(limit)); } catch (exc) { setTreeError(errorText(exc)); }
+  }, [limit]);
+  const showMore = () => { setLoadingMore(true); setLimit((tree?.entries?.length || 0) * 2); };
+  useEffect(() => setLoadingMore(false), [tree, treeError]);
   const loadFile = useCallback(async (path: string) => {
     setFile(undefined); setFileError(''); setDraft(undefined); setConflict(false);
     try { setFile(await personalApi.workspaceFile(path)); } catch (exc) { setFileError(errorText(exc)); }
@@ -95,7 +100,7 @@ export function AgentWorkspaceView() {
           title={<span title={entry.role ? t(entry.role) : undefined}>{entry.name}</span>} selected={entry.path === selected}
           onClick={folder ? () => toggle(entry.path) : entry.type === 'file' ? () => go(entry.path) : undefined} /></div>;
       })}
-    {tree?.truncated && <p className="pa-muted">{t('文件过多，仅显示部分')}</p>}
+    {tree?.truncated && !treeError && <Button type="link" size="small" className="pa-mem-more" loading={loadingMore} onClick={showMore}>{t('展示更多')}</Button>}
   </nav>}>
     {selected && <article className="pa-view" aria-label={fileName}>
       <div className="pa-scroll">{fileError ? <Blank error title={fileError} action={<Button size="small" onClick={() => void loadFile(selected)}>{t('重新加载')}</Button>} />

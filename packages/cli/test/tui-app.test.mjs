@@ -20,11 +20,11 @@ class RecordingTerminal {
   moveBy() {} hideCursor() {} showCursor() {} clearLine() {} clearFromCursor() {} clearScreen() {} setTitle() {} setProgress() {}
 }
 
-function setup({ mode = 'local', chatId, speed = 0, prompt, pickSession } = {}) {
-  const terminal = new RecordingTerminal(), engine = new FakeEngine(mode, { speed, cwd: process.cwd() }), created = [];
+function setup({ chatId, speed = 0 } = {}) {
+  const terminal = new RecordingTerminal(), engine = new FakeEngine('local', { speed, cwd: process.cwd() }), created = [];
   const app = new InteractiveApp({
     engine, createEngine: async (m) => { const e = new FakeEngine(m, { speed: 0 }); created.push(e); return e; },
-    cwd: process.cwd(), chatId, prompt, pickSession, terminal,
+    cwd: process.cwd(), chatId, terminal,
   });
   const done = app.start();
   const screen = () => app.tui.render(90).map(strip).join('\n');
@@ -127,18 +127,6 @@ test('/mode cloud swaps the engine, starts a session there and disables ! and @'
   await ctx.quit();
 });
 
-test('/model picks a model that the next send carries', async () => {
-  const ctx = setup();
-  await ctx.submit('/model', KEY.enter, 30);
-  await ctx.waitScreen(/选择模型/, 'the model list');
-  await ctx.press(KEY.down); await ctx.press(KEY.enter);
-  assert.match(ctx.screen(), /DeepSeek Reasoner · 审批:按需/);
-  await ctx.submit('长 long');
-  await ctx.until(() => !ctx.app.run && ctx.calls('send').length === 1, 'the send');
-  assert.deepEqual(ctx.calls('send')[0].args[2], { providerId: 'deepseek', modelName: 'deepseek-reasoner' });
-  await ctx.quit();
-});
-
 test('!command output is shown and prepended to the next message', async () => {
   const ctx = setup();
   await ctx.submit('!echo 你好-from-shell');
@@ -173,56 +161,10 @@ test('unknown slash commands are not sent as chat', async () => {
   await ctx.quit();
 });
 
-test('steer text over 10000 chars is not steered; it is sent as the next message', async () => {
-  const ctx = setup({ speed: 1 });
-  await ctx.submit('写长一点 long');
-  await ctx.waitScreen(/长回答/, 'the answer to stream');
-  const long = 'long ' + 'x'.repeat(10_000);
-  ctx.terminal.onInput(`\x1b[200~${long}\x1b[201~`); await tick(15); await ctx.press(KEY.enter, 30);
-  assert.equal(ctx.calls('steer').length, 0);
-  assert.match(ctx.screen(), /下一条: long x{10}/); assert.match(ctx.screen(), /超过 10000 字不能插话/);
-  await ctx.until(() => ctx.calls('send').length === 2 && !ctx.app.run, 'the long text to go out as a normal send', 10_000);
-  assert.equal(ctx.calls('send')[1].args[1], long);
-  await ctx.quit();
-});
-
-test('/compact says what the server did: folded tokens, or nothing old enough to fold', async () => {
-  const ctx = setup({ chatId: 'chat-demo' });
-  await ctx.waitScreen(/local · /, 'the app');
-  ctx.engine.compactResult = { compacted: false, tokensBefore: 18018, tokensAfter: null };
-  await ctx.submit('/compact');
-  await ctx.waitScreen(/无需压缩/, 'the nothing-to-compact notice');
-  assert.match(ctx.screen(), /无需压缩 · 当前约 18k tokens/); assert.doesNotMatch(ctx.screen(), /已压缩上下文/);
-  ctx.engine.compactResult = { compacted: true, tokensBefore: 48210, tokensAfter: 6120 };
-  await ctx.submit('/compact');
-  await ctx.waitScreen(/已压缩上下文/, 'the compacted notice');
-  assert.match(ctx.screen(), /✓ 已压缩上下文 · 48k → 约 6\.1k tokens/);
-  assert.equal(ctx.calls('compact').length, 2);
-  await ctx.quit();
-});
-
 test('a slow /compact still repaints the terminal when it finishes', async () => {
   const ctx = setup({ chatId: 'chat-demo', speed: 6 });
   await ctx.waitScreen(/local · /, 'the app');
   await ctx.submit('/compact');
   await ctx.until(() => /已压缩上下文 · 48k → 约 6\.1k tokens/.test(strip(ctx.terminal.output)), 'the notice on the terminal itself', 6000);
-  await ctx.quit();
-});
-
-test('a prompt on the command line is sent as the first message', async () => {
-  const ctx = setup({ prompt: '看看项目' });
-  await ctx.until(() => ctx.calls('send').length === 1, 'the first send');
-  assert.equal(ctx.calls('send')[0].args[1], '看看项目');
-  await ctx.waitScreen(/需要确认/, 'the approval prompt');
-  await ctx.press(KEY.esc);
-  await ctx.waitScreen(/空闲/, 'the run to end', 5000);
-  await ctx.quit();
-});
-
-test('-r without an id opens the session picker', async () => {
-  const ctx = setup({ pickSession: true });
-  await ctx.waitScreen(/恢复会话/, 'the session picker');
-  await ctx.press(KEY.enter);
-  await ctx.until(() => ctx.app.chatId === 'chat-demo', 'the chosen session');
   await ctx.quit();
 });

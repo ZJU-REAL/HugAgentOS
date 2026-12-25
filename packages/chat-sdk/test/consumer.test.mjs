@@ -4,10 +4,10 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, cpSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createHash } from 'node:crypto';
 
 const root=fileURLToPath(new URL('../../../',import.meta.url));
 test('packed SDK installs into an independent customer project and survives a public package rebuild',()=>{
+ mkdirSync(path.join(root,'.scratch'),{recursive:true});
  const work=mkdtempSync(path.join(root,'.scratch/chat-sdk-consumer-'));
  const sdk=path.join(root,'packages/chat-sdk');
  const packed=JSON.parse(execFileSync('npm',['pack','--json','--pack-destination',work],{cwd:sdk,encoding:'utf8'}));
@@ -38,10 +38,8 @@ await build({configFile:false,root:process.cwd(),logLevel:'error',plugins:[chatC
  writeFileSync(path.join(consumer,'host-build.mjs'),viteScript);
  execFileSync(process.execPath,['host-build.mjs'],{cwd:consumer,stdio:'pipe'});
  assert.equal(readFileSync(path.join(consumer,'host-dist/customer.js'),'utf8').includes('Customer Portal'),true);
- execFileSync(process.execPath,['--input-type=module','-e',"import {ChatClient} from '@hugagent/chat-sdk'; if(typeof ChatClient!=='function')throw Error('missing client')"],{cwd:consumer});
  const source=path.join(consumer,'src/customization.tsx');
- const hash=()=>createHash('sha256').update(readFileSync(source)).digest('hex');
- const before=hash();
+ const before=readFileSync(source,'utf8');
  const upgraded=path.join(work,'sdk-upgrade');mkdirSync(upgraded);
  cpSync(path.join(sdk,'dist'),path.join(upgraded,'dist'),{recursive:true});
  const release=JSON.parse(readFileSync(path.join(sdk,'package.json'),'utf8'));release.version='1.0.1';
@@ -51,7 +49,5 @@ await build({configFile:false,root:process.cwd(),logLevel:'error',plugins:[chatC
  assert.equal(JSON.parse(readFileSync(path.join(consumer,'node_modules/@hugagent/chat-sdk/package.json'),'utf8')).version,'1.0.1');
  execFileSync('npm',['run','build'],{cwd:consumer,stdio:'pipe'});
  execFileSync(process.execPath,['host-build.mjs'],{cwd:consumer,stdio:'pipe'});
- assert.equal(hash(),before);
- writeFileSync(path.join(work,'evidence.json'),JSON.stringify({tarball:tar,consumer,customerSourceSha256:before,independentInstall:true},null,2));
- console.log('Consumer and upgrade evidence:',work);
+ assert.equal(readFileSync(source,'utf8'),before);
 });

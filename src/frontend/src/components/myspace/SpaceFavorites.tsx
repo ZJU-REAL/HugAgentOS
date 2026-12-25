@@ -63,7 +63,7 @@ export function SpaceFavorites() {
         end={formatListTime(item.created_at)} onClick={() => automationId(item) ? openFavorite(item) : setOpened(item.id)}
         actions={<IconButton label={t('取消收藏')} icon={<StarOff />} onClick={() => void remove(item)} />} />)}</List>
       : searchKeyword ? <Blank inline title={t('未找到“{name}”', { name: searchKeyword })} action={<Button size="small" onClick={() => setQuery('')}>{t('清除搜索')}</Button>} />
-      : <Blank inline title={t('暂无收藏')} />}
+      : <Blank icon={<Star />} title={t('暂无收藏')} />}
     {favHasMore && <Button type="text" className="jx-spaceMore" loading={loading} onClick={() => void loadMore()}>{t('加载更多')}</Button>}
   </Page>;
 

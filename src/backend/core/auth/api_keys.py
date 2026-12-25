@@ -5,10 +5,11 @@ from __future__ import annotations
 import hashlib
 import secrets
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from typing import List, Optional, Tuple
 
 from core.db.models import LocalUser, UserApiKey, UserShadow
+from core.infra.time import as_utc
 from core.infra.time import utc_now as _now
 from sqlalchemy.orm import Session
 
@@ -18,10 +19,6 @@ _LAST_USED_THROTTLE_S = 60.0
 
 def _hash_key(raw: str) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
-
-
-def _as_utc(dt: Optional[datetime]) -> Optional[datetime]:
-    return dt.replace(tzinfo=timezone.utc) if dt is not None and dt.tzinfo is None else dt
 
 
 class ApiKeyService:
@@ -131,7 +128,7 @@ def resolve_api_key_identity(db: Session, raw: str) -> Optional[Tuple[UserShadow
     row = db.query(UserApiKey).filter(UserApiKey.key_hash == _hash_key(raw), UserApiKey.revoked_at.is_(None)).first()
     if not row or not row.enabled:
         return None
-    if (exp := _as_utc(row.expires_at)) is not None and exp < _now():
+    if (exp := as_utc(row.expires_at)) is not None and exp < _now():
         return None
     user = db.query(UserShadow).filter(UserShadow.user_id == row.user_id).first()
     if not user:
@@ -164,7 +161,7 @@ def resolve_api_key_identity(db: Session, raw: str) -> Optional[Tuple[UserShadow
         except HTTPException:
             return None
 
-    last = _as_utc(row.last_used_at)
+    last = as_utc(row.last_used_at)
     if last is None or (_now() - last).total_seconds() > _LAST_USED_THROTTLE_S:
         try:
             row.last_used_at = _now()

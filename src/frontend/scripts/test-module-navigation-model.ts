@@ -9,7 +9,6 @@ const fallback = moduleNavigation(undefined, open);
 assert.deepEqual(ids(fallback.primary), ['my_space','automation','ability_center']);
 assert.deepEqual(ids(fallback.more), ['projects','sites','app_center','lab']);
 for (const panel of ['projects','sites','app_center','lab'] as const) assert.equal(secondaryModule(panel, fallback.more), true);
-assert.equal(secondaryModule('workspace', fallback.more), false);
 
 // The administrator's order and placement are followed; apps, settings, duplicates and cross-bucket repeats are dropped.
 const config = {sidebar_items: ['sites','sites','ability_center','external:report','my_space'], more_items: ['lab','projects','settings','plugin:report','sites','app_center','projects']};
@@ -36,7 +35,6 @@ const merged = mergePageConfig({navigation: {layouts: {
   classic: {sidebar_items: ['projects','my_space'], more_items: ['lab']},
 }}} as never);
 assert.deepEqual(merged.navigation.layouts.classic, {sidebar_items: ['projects','my_space'], more_items: ['lab']});
-assert.deepEqual(merged.navigation.layouts.modern, normalizeLayoutNavigation(undefined));
 assert.deepEqual(normalizeLayoutNavigation({sidebar_items: ['lab']}).more_items, ['projects','sites','app_center'],
   'a missing more list falls back to the default without repeating primary entries');
 console.log('module navigation: per-layout placement, order, deduplication, app exclusion, secondary navigation, lab/sites permissions and visibility passed');

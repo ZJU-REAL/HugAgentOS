@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from typing import Any, Dict
 
 import httpx
+from agentscope.message import TextBlock, ToolResultState
 from agentscope.permission import PermissionBehavior, PermissionDecision
 from agentscope.tool import ToolBase, ToolChunk
 
@@ -70,8 +71,6 @@ class GatewayMCPTool(ToolBase):
         return PermissionDecision(behavior=PermissionBehavior.ASK, message="MCP tools must be explicitly allowed by the user.")
 
     def _unknown_outcome(self) -> ToolChunk:
-        from agentscope.message import TextBlock, ToolResultState
-
         return ToolChunk(
             content=[TextBlock(text="云端写操作的结果未知，已停止任务。请先核对云端结果，避免重复执行。")],
             state=ToolResultState.ERROR,
@@ -79,7 +78,6 @@ class GatewayMCPTool(ToolBase):
         )
 
     async def call(self, **kwargs: Any) -> ToolChunk:
-        from core.harness.registry.execution_identity import context_headers
         from core.harness.registry.run_capabilities import has_run_capabilities
         from core.harness.registry.tool_operations import local_tool_result, receipt_operations
         from core.harness.tool_effect_context import CURRENT_TOOL_EFFECT
@@ -94,7 +92,7 @@ class GatewayMCPTool(ToolBase):
             ):
                 raise PermissionEnforcementError("云端空间工具缺少匹配的预执行授权票据")
 
-        headers = {**self._headers, **context_headers()}
+        headers = {**self._headers, **bridge_identity.context_headers()}
         captured = None
         if has_run_capabilities() and "/api/v1/desktop/capability/gateway/" in self._invoke_url:
             captured = {
@@ -122,8 +120,6 @@ class GatewayMCPTool(ToolBase):
             try:
                 local_result = await local_tool_result(self._source_plugin, self.name, kwargs, headers, authorize=authorize_local)
             except ValueError as exc:
-                from agentscope.message import TextBlock, ToolResultState
-
                 return ToolChunk(content=[TextBlock(text=str(exc))], state=ToolResultState.ERROR)
             bridge_identity.require_current_account(captured)
             if local_result is not None and not local_result.metadata.get("merge_cloud"):
@@ -179,9 +175,7 @@ class GatewayMCPTool(ToolBase):
             chunk = ToolChunk.model_validate(data)
             chunk.metadata.setdefault("origin", "cloud")
             chunk.metadata.setdefault("mcp_server_id", self.mcp_name)
-            if local_result is not None and local_result.metadata.get("merge_cloud"):
-                from agentscope.message import TextBlock
-
+            if local_result is not None:
                 chunk.content = [TextBlock(text="云端任务："), *chunk.content, TextBlock(text="本机任务："), *local_result.content]
                 chunk.metadata["origin"] = "mixed"
             return chunk

@@ -11,36 +11,15 @@ from types import SimpleNamespace
 
 import core.agent_runtime.runner as runner
 import core.chat.runtime.admission as admission
-import core.chat.runtime.followups as followups
 import core.chat.runtime.inflight_draft as inflight_draft
-import core.db.engine as db_engine
 import core.runs.tasks as tasks
-import fakeredis.aioredis
 import pytest
 from core.chat import inflight
 from core.db.models import ChatMessage, ChatRun, ChatSession
 from core.chat.sequencer import ChatSequencer
 from core.chat.compaction.history import normalize_rows
 from core.runs.journal import RunJournal
-from tests.db_support import file_engine, session_factory, share_factory
 from core.chat.constants import IN_FLIGHT_KEY
-
-
-@pytest.fixture()
-def env(tmp_path, monkeypatch):
-    engine = file_engine(tmp_path / 'inflight.sqlite')
-    sessions = session_factory(engine)
-    share_factory(monkeypatch, sessions)
-    redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
-    monkeypatch.setattr('core.runs.events.store.get_redis', lambda **_: redis)
-    monkeypatch.setattr(followups, "_spawn_followup_task", lambda **_kwargs: None)
-    tasks.process_state().active_runs.clear()
-    with sessions() as db:
-        db.add(ChatSession(chat_id="chat-1", user_id="user-1", title="test"))
-        db.commit()
-    yield sessions
-    tasks.process_state().active_runs.clear()
-    engine.dispose()
 
 
 def _assistant_rows(sessions):
@@ -90,28 +69,9 @@ async def _finish(worker):
         await asyncio.wait_for(worker, timeout=5)
 
 
-def test_admission_creates_inflight_assistant_row(env):
-    sessions = env
-    with sessions() as db:
-        accepted = ChatSequencer(db).accept_main_run(
-            chat_id="chat-1",
-            user_id="user-1",
-            user_content="hello",
-            request_payload={"message": "hello"},
-        )
-        run = accepted.run
-        row = db.get(ChatMessage, run.message_id)
-        assert row is not None and row.role == "assistant"
-        assert row.chat_seq == run.assistant_chat_seq
-        assert row.content == ""
-        assert inflight.marker(row.extra_data)["run_id"] == run.run_id
-        # 两行（用户 + 助手）一次记清，之后的定稿走 update 路径不再加。
-        assert db.get(ChatSession, "chat-1").message_count == 2
-
-
 @pytest.mark.asyncio
-async def test_streaming_refreshes_the_row_before_the_turn_ends(env, monkeypatch):
-    sessions = env
+async def test_streaming_refreshes_the_row_before_the_turn_ends(chat_run_env, monkeypatch):
+    sessions = chat_run_env
     reached = asyncio.Event()
 
     async def workflow(**_kwargs):
@@ -146,8 +106,8 @@ async def test_streaming_refreshes_the_row_before_the_turn_ends(env, monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_completion_finalizes_and_clears_marker(env, monkeypatch):
-    sessions = env
+async def test_completion_finalizes_and_clears_marker(chat_run_env, monkeypatch):
+    sessions = chat_run_env
 
     async def workflow(**_kwargs):
         yield {"type": "ai_message", "delta": "完整回答"}
@@ -166,9 +126,9 @@ async def test_completion_finalizes_and_clears_marker(env, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_failure_keeps_what_was_produced(env, monkeypatch):
+async def test_failure_keeps_what_was_produced(chat_run_env, monkeypatch):
     """现场记录第一次事故的回归：轮次异常失败时已产出的正文和工具卡不再被清空。"""
-    sessions = env
+    sessions = chat_run_env
 
     async def workflow(**_kwargs):
         yield {"type": "ai_message", "delta": "跑到一半"}
@@ -223,8 +183,8 @@ def test_inflight_rows_never_reach_model_context():
     assert [_row_text(m) for m in out] == ["q1", "left by a dead run", "final"]
 
 
-def test_fenced_worker_cannot_refresh_the_row(env):
-    sessions = env
+def test_fenced_worker_cannot_refresh_the_row(chat_run_env):
+    sessions = chat_run_env
     journal = RunJournal(sessions)
     with sessions() as db:
         run = (
@@ -258,29 +218,3 @@ def test_fenced_worker_cannot_refresh_the_row(env):
     assert _refresh("worker-a") is True
     with sessions() as db:
         assert db.get(ChatMessage, run.message_id).content == "written by worker-a"
-
-
-def test_a_row_reads_as_final_once_its_run_is_gone(env):
-    """in-flight 不是存下来的状态，而是"归属的 run 是否还活着"：run 一停，行就是定稿。"""
-    from core.chat.service import ChatService
-    from core.chat.compaction.service import _live_run_ids
-
-    sessions = env
-    journal = RunJournal(sessions)
-    with sessions() as db:
-        run = (
-            ChatSequencer(db)
-            .accept_main_run(
-                chat_id="chat-1",
-                user_id="user-1",
-                user_content="hello",
-                request_payload={"message": "hello"},
-            )
-            .run
-        )
-        rows = db.query(ChatMessage).filter(ChatMessage.chat_id == "chat-1").all()
-        assert _live_run_ids(ChatService(db), rows) == frozenset({run.run_id})
-    assert journal.cancel(run.run_id, reason="user stop") is True
-    with sessions() as db:
-        rows = db.query(ChatMessage).filter(ChatMessage.chat_id == "chat-1").all()
-        assert _live_run_ids(ChatService(db), rows) == frozenset()

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import shlex
 from pathlib import Path
 from typing import Optional
 
@@ -16,7 +17,6 @@ from ._common import (
     resolve_sandbox_session,
     resp_json,
     sandbox_exec_bash,
-    shell_quote,
 )
 
 logger = logging.getLogger(__name__)
@@ -63,7 +63,7 @@ def register_glob(
             return err_resp
 
         args = json.dumps({"root": physical, "pattern": pattern, "limit": page_size, "cursor": cursor})
-        script = "python3 -c " + shell_quote(_GLOB_SCAN_SOURCE) + " " + shell_quote(args)
+        script = "python3 -c " + shlex.quote(_GLOB_SCAN_SOURCE) + " " + shlex.quote(args)
         exit_code, stdout, stderr = await sandbox_exec_bash(
             script, chat_id=_sess, user_id=user_id, timeout=20
         )

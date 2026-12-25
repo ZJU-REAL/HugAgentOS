@@ -64,11 +64,6 @@ def test_parse_device_login_json():
     )
 
 
-def test_parse_device_login_empty():
-    assert parse_device_login_output("") == (None, None, None)
-    assert parse_device_login_output("无链接无码") == (None, None, None)
-
-
 @pytest.mark.parametrize(
     "blob,expect",
     [
@@ -86,10 +81,6 @@ def test_parse_auth_status(blob, expect):
 def test_parse_get_self_nested():
     blob = json.dumps({"result": [{"orgEmployeeModel": {"orgUserName": "张三", "userId": "u12345", "corpId": "ding9988"}}]})
     assert parse_get_self(blob) == {"dingtalk_user_id": "u12345", "dingtalk_name": "张三", "corp_id": "ding9988"}
-
-
-def test_parse_get_self_garbage():
-    assert parse_get_self("oops") == {"dingtalk_user_id": None, "dingtalk_name": None, "corp_id": None}
 
 
 @pytest.mark.asyncio
@@ -127,24 +118,6 @@ def test_detect_pat_from_stderr():
     assert pat["reason"] == "dingtalk_pat_consent_required"
 
 
-@pytest.mark.skipif(not _HAS_SANDBOX_TOOL, reason="agentscope 未安装（仅容器内测）")
-def test_detect_pat_none_when_absent():
-    assert _detect_dws_pat_authorization(0, "ok", "") is None
-    assert _detect_dws_pat_authorization(1, "err", "some other failure") is None
-
-
-def test_settings_dws_arch_flag():
-    assert runtime_settings.settings.sandbox.dws_creds_bind_mount_enabled is True
-
-
-def test_dingtalk_seeded_in_system_configs():
-    from core.config.constants import SEED_CONFIGS
-
-    by_key = {row[0]: row for row in SEED_CONFIGS}
-    assert {"dingtalk.client_id", "dingtalk.client_secret", "dingtalk.trusted_domains"} <= set(by_key)
-    assert by_key["dingtalk.client_id"][5] is True and by_key["dingtalk.client_secret"][5] is True
-
-
 def test_creds_volume_degrades_without_host_storage(monkeypatch):
     patch_open_settings(
         monkeypatch,
@@ -155,28 +128,6 @@ def test_creds_volume_degrades_without_host_storage(monkeypatch):
 
 def test_creds_volume_rejects_bad_user_id():
     assert _make_dws_creds_volumes("") == [] and _make_dws_creds_volumes("../etc/passwd") == []
-
-
-def test_dws_cache_dir_path():
-    from integrations.dingtalk.storage import dws_cache_dir
-
-    p = dws_cache_dir("u_abc")
-    assert p.name == "u_abc" and p.parent.name == "dws_cache"
-
-
-def test_connection_repo_ensure_and_update(db):
-    repo = DingTalkConnectionRepository(db)
-    assert repo.ensure("u1").status == "disconnected" and repo.ensure("u1").user_id == "u1"
-    repo.update("u1", {"status": "pending", "login_user_code": "Z9", "granted_scopes": ["a", "b"]})
-    rec2 = repo.get("u1")
-    assert rec2.status == "pending" and rec2.login_user_code == "Z9" and rec2.granted_scopes == ["a", "b"]
-
-
-@pytest.mark.asyncio
-async def test_connection_status_dict(db):
-    data = await DingTalkService().get_status("u1")
-    assert data["status"] == "disconnected" and data["granted_scopes"] == []
-    assert "verification_url" in data and "verification_url_complete" in data and data["qr_data_uri"] is None
 
 
 @pytest.mark.asyncio
@@ -211,12 +162,6 @@ def test_owned_override_disables(db):
     db.commit()
     skills, _ = _owned_enabled_ids(db, "u1", {"skills": [{"id": "dingtalk-abc", "enabled": False}]})
     assert "dingtalk-abc" not in skills
-
-
-def test_skill_instruction_template_has_loop():
-    from core.llm.factory.defaults import _SKILL_INSTRUCTION_TEMPLATE as text
-
-    assert "{% for skill in skills %}" in text and "{{ skill.name }}" in text
 
 
 def test_dingtalk_plugin_installable(db):

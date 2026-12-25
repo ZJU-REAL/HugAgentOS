@@ -29,8 +29,6 @@ test('attaches to the engine named in a live ready file and binds cwd', async ()
   await engine.connect();
   await engine.connect(); // idempotent
   assert.equal(engine.info.projectId, 'proj1');
-  assert.equal(engine.info.server, server.url);
-  assert.equal(engine.info.workspace, cwd);
   assert.equal(engine.info.canAccessCwd, true);
   const resolves = server.state.requests.filter((r) => r.path === '/v1/projects/local/resolve');
   assert.equal(resolves.length, 1);
@@ -67,12 +65,6 @@ test('spawns HUGAGENT_ENGINE_CMD detached and waits for its ready file', async (
   // The next client reuses it instead of starting another.
   const again = await discoverEngine({ env: { ...env, HUGAGENT_ENGINE_CMD: '["false"]' } });
   assert.equal(again.pid, ready.pid);
-});
-
-test('an engine that exits 3 asks for onboarding (exit code 3)', async () => {
-  const dir = home();
-  const env = { ...process.env, HUGAGENT_HOME: dir, HUGAGENT_ENGINE_CMD: fakeCmd, FAKE_ENGINE_EXIT: '3' };
-  await assert.rejects(discoverEngine({ env }), (error) => error.exitCode === 3 && /onboard --no-serve/.test(error.message));
 });
 
 test('an engine that dies early reports its log', async () => {

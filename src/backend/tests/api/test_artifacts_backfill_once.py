@@ -10,6 +10,7 @@
 """
 
 import asyncio
+import threading
 from datetime import datetime
 
 import pytest
@@ -61,18 +62,10 @@ def user_with_history(db_session):
     route._backfilling_users.clear()
 
 
-def test_scan_registers_historical_attachments(user_with_history):
-    created = route._backfill_artifacts_from_messages(USER_ID, user_with_history)
-
-    assert created == 1
+def test_scan_registers_historical_attachments_once(user_with_history):
+    assert route._backfill_artifacts_from_messages(USER_ID, user_with_history) == 1
     row = user_with_history.query(Artifact).filter_by(artifact_id="hist-file-1").one()
-    assert row.user_id == USER_ID
-    assert row.filename == "旧附件.docx"
-
-
-def test_scan_is_idempotent(user_with_history):
-    route._backfill_artifacts_from_messages(USER_ID, user_with_history)
-
+    assert (row.user_id, row.filename) == (USER_ID, "旧附件.docx")
     assert route._backfill_artifacts_from_messages(USER_ID, user_with_history) == 0
 
 
@@ -97,31 +90,20 @@ def test_marker_survives_a_restart(user_with_history, monkeypatch):
     assert calls == [USER_ID]
 
 
-def test_failed_scan_does_not_claim_the_marker(user_with_history, monkeypatch):
-    monkeypatch.setattr(route, "SessionLocal", lambda: user_with_history)
-
-    def _boom(uid, db):
-        raise RuntimeError("scan blew up")
-
-    monkeypatch.setattr(route, "_backfill_artifacts_from_messages", _boom)
-    route._run_backfill_once(USER_ID)
-
-    shadow = user_with_history.query(UserShadow).filter_by(user_id=USER_ID).one()
-    assert not shadow.extra_data.get(route._BACKFILL_MARKER)
-
-
 def test_listing_never_runs_the_scan_on_the_request(user_with_history, monkeypatch):
     """列表必须立刻返回：扫描既不能在事件循环上跑，也不能占用请求线程池。
 
     后者是仓库明文约定（见 core/kb/index_queue.py 开头的复盘）：``BackgroundTasks``
     的同步任务会吃掉 anyio 请求线程池的令牌，而每个请求都要经 ``get_db`` 拿一个。
     """
-    monkeypatch.setattr(
-        route,
-        "_backfill_artifacts_from_messages",
-        lambda uid, db: pytest.fail("回填不得跑在请求路径上"),
-    )
+    release = threading.Event()
+    threads = []
 
+    def scan(uid):
+        threads.append(threading.get_ident())
+        release.wait(5)
+
+    monkeypatch.setattr(route, "_run_backfill_once", scan)
     share_session(monkeypatch, user_with_history)
 
     async def _call():
@@ -137,19 +119,27 @@ def test_listing_never_runs_the_scan_on_the_request(user_with_history, monkeypat
         )
         # 扫描被甩到线程里，请求这边不等它
         assert route._backfill_tasks
-        for task in list(route._backfill_tasks):
-            task.cancel()
+        release.set()
+        await asyncio.gather(*route._backfill_tasks)
+        assert threads and threads[0] != threading.get_ident()
 
     asyncio.run(_call())
 
 
-def test_unresolved_history_does_not_claim_durable_completion(user_with_history, monkeypatch):
+@pytest.mark.parametrize("problem", ["scan_failed", "attachment_unresolved"])
+def test_incomplete_scan_does_not_claim_the_marker(user_with_history, monkeypatch, problem):
     db = user_with_history
-    message = db.query(ChatMessage).filter_by(message_id="msg-1").one()
-    extra = dict(message.extra_data)
-    extra["attachments"] = [dict(extra["attachments"][0], storage_key=None)]
-    message.extra_data = extra
-    db.commit()
+    if problem == "scan_failed":
+
+        def _boom(uid, session):
+            raise RuntimeError("scan blew up")
+
+        monkeypatch.setattr(route, "_backfill_artifacts_from_messages", _boom)
+    else:
+        message = db.query(ChatMessage).filter_by(message_id="msg-1").one()
+        attachment = dict(message.extra_data["attachments"][0], storage_key=None)
+        message.extra_data = {"attachments": [attachment]}
+        db.commit()
     monkeypatch.setattr(route, "SessionLocal", lambda: db)
     route._run_backfill_once(USER_ID)
     shadow = db.query(UserShadow).filter_by(user_id=USER_ID).one()

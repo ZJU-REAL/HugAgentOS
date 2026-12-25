@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import typing as _typing
+from contextlib import aclosing
 from typing import Any, Dict, List, Optional
 
 import core.chat.service as services_ChatService_module
@@ -60,52 +61,55 @@ async def _run_plan_generate_workflow(
         await lifecycle.emit_started()
 
         with lifecycle.bind_tool_context():
-            async for event in astream_generate_plan(
-                task_description=task_description,
-                user_id=user_id,
-                model_name=model_name,
-                model_provider_id=model_provider_id,
-                enabled_mcp_ids=enabled_mcp_ids,
-                enabled_skill_ids=enabled_skill_ids,
-                enabled_kb_ids=enabled_kb_ids,
-                enabled_agent_ids=enabled_agent_ids,
-                session_messages=session_messages,
-                uploaded_files=uploaded_files,
-                chat_id=chat_id,
-            ):
-                if event.get("type") == "plan_generated":
-                    plan_record = dict(event)
-                    plan_id_out = event.get("plan_id")
-                    plan_title = event.get("title", "")
-                    plan_desc = event.get("description", "")
-                    steps = event.get("steps", [])
-                    step_summary = "\n".join(
-                        f"{i + 1}. {s.get('title', '')}" for i, s in enumerate(steps)
-                    )
-                    assistant_content = (
-                        f"已生成执行计划：**{plan_title}**\n\n"
-                        f"{plan_desc}\n\n"
-                        f"**执行步骤：**\n{step_summary}"
-                    )
-                    plan_snapshot = {
-                        "mode": "preview",
-                        "title": plan_title,
-                        "description": plan_desc,
-                        "steps": [
-                            {
-                                "step_order": s.get("step_order", i + 1),
-                                "title": s.get("title", ""),
-                                "description": s.get("description"),
-                                "expected_tools": s.get("expected_tools", []),
-                                "expected_skills": s.get("expected_skills", []),
-                            }
-                            for i, s in enumerate(steps)
-                        ],
-                        "total_steps": len(steps),
-                        "completed_steps": 0,
-                    }
-                    gen_usage = event.get("usage") or None
-                await lifecycle.emit(event)
+            async with aclosing(
+                astream_generate_plan(
+                    task_description=task_description,
+                    user_id=user_id,
+                    model_name=model_name,
+                    model_provider_id=model_provider_id,
+                    enabled_mcp_ids=enabled_mcp_ids,
+                    enabled_skill_ids=enabled_skill_ids,
+                    enabled_kb_ids=enabled_kb_ids,
+                    enabled_agent_ids=enabled_agent_ids,
+                    session_messages=session_messages,
+                    uploaded_files=uploaded_files,
+                    chat_id=chat_id,
+                )
+            ) as events:
+                async for event in events:
+                    if event.get("type") == "plan_generated":
+                        plan_record = dict(event)
+                        plan_id_out = event.get("plan_id")
+                        plan_title = event.get("title", "")
+                        plan_desc = event.get("description", "")
+                        steps = event.get("steps", [])
+                        step_summary = "\n".join(
+                            f"{i + 1}. {s.get('title', '')}" for i, s in enumerate(steps)
+                        )
+                        assistant_content = (
+                            f"已生成执行计划：**{plan_title}**\n\n"
+                            f"{plan_desc}\n\n"
+                            f"**执行步骤：**\n{step_summary}"
+                        )
+                        plan_snapshot = {
+                            "mode": "preview",
+                            "title": plan_title,
+                            "description": plan_desc,
+                            "steps": [
+                                {
+                                    "step_order": s.get("step_order", i + 1),
+                                    "title": s.get("title", ""),
+                                    "description": s.get("description"),
+                                    "expected_tools": s.get("expected_tools", []),
+                                    "expected_skills": s.get("expected_skills", []),
+                                }
+                                for i, s in enumerate(steps)
+                            ],
+                            "total_steps": len(steps),
+                            "completed_steps": 0,
+                        }
+                        gen_usage = event.get("usage") or None
+                    await lifecycle.emit(event)
 
         def _commit_plan_preview(persist_db) -> None:  # noqa: ANN001
             if not assistant_content or not plan_id_out or plan_record is None:

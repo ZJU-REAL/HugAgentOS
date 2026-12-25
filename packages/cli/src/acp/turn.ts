@@ -1,9 +1,8 @@
-import { RequestError, type AgentRequestContext, type PromptRequest, type PromptResponse } from '@agentclientprotocol/sdk';
+import { RequestError, type AgentRequestContext, type ClientCapabilities, type PromptRequest, type PromptResponse } from '@agentclientprotocol/sdk';
 import { cancelTurn, type Session } from './sessions.js';
 import { promptContent } from './content.js';
 import { Events } from './events.js';
 import { elicit } from './elicitation.js';
-import type { ClientCapabilities } from '@agentclientprotocol/sdk';
 import { permission } from './permissions.js';
 
 export async function prompt(s: Session, ctx: AgentRequestContext<PromptRequest>, capabilities: ClientCapabilities): Promise<PromptResponse> {
@@ -14,8 +13,8 @@ export async function prompt(s: Session, ctx: AgentRequestContext<PromptRequest>
   const transport = new AbortController();
   const startupTimer = setTimeout(() => transport.abort(), 30000);
   const controller = new AbortController();
-  const active: NonNullable<Session['active']> = { controller, transport, started: new Promise(r => { acknowledge = r; }), runId: undefined as string | undefined,
-    done: new Promise<void>(r => { resolve = r; }), resolve: () => resolve() };
+  const active: NonNullable<Session['active']> = { controller, transport, started: new Promise(r => { acknowledge = r; }),
+    done: new Promise(r => { resolve = r; }) };
   s.active = active;
   const cancel = () => { void cancelTurn(s).catch(() => {}); };
   ctx.signal.addEventListener('abort', cancel, { once: true });
@@ -63,7 +62,6 @@ export async function prompt(s: Session, ctx: AgentRequestContext<PromptRequest>
     if (submitted && !ended) {
       acknowledge(active.runId);
       if (active.runId) await cancelTurn(s);
-
     }
     if (cancelled) return { stopReason: 'cancelled' };
     throw error;
@@ -81,6 +79,6 @@ export async function prompt(s: Session, ctx: AgentRequestContext<PromptRequest>
       }
       await active.cancelling;
     }
-    finally { s.active = undefined; active.resolve(); }
+    finally { s.active = undefined; resolve(); }
   }
 }

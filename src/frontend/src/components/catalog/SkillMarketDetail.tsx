@@ -19,8 +19,7 @@ export function SkillMarketDetail({ skill, load, scopeLabel, installText = t('�
       {relist || (skill.installed ? open && <Button size="small" onClick={open}>{t('打开')}</Button>
         : !asking && <Button type="primary" size="small" loading={busy} onClick={onStart}>{installText}</Button>)}
     </>}>
-    {asking && <CredentialsCard title={t('填了{name}才能用', { name: secrets.length === 1 ? secrets[0].label || secrets[0].key : t('凭据') })} busy={busy} onSubmit={onSubmit} onCancel={onCancel}
-      fields={secrets.map(field => ({ key: field.key, label: field.label, required: field.required, placeholder: field.placeholder, help: field.help }))} />}
+    {asking && <CredentialsCard title={t('填了{name}才能用', { name: secrets.length === 1 ? secrets[0].label || secrets[0].key : t('凭据') })} fields={secrets} busy={busy} onSubmit={onSubmit} onCancel={onCancel} />}
     {skill.dep_status === 'rejected' && <div>{skill.dep_reason ? t('管理员没有通过它的依赖：{reason}', { reason: skill.dep_reason }) : t('管理员没有通过它的依赖，暂时用不了')}</div>}
     <DetailError reason={error} onRetry={() => void reload()} />
     {skill.summary && <div>{stripMarkdown(skill.summary)}</div>}

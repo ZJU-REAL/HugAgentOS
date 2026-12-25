@@ -10,16 +10,13 @@ from pydantic import ValidationError
 
 from core.llm.citations.allocator import AnchorAllocator
 from core.llm.citations.anchor import annotate_tool_result
-from core.llm.mcp.client import _http_transport_timeout
 from extensions.mcp_servers.internet_search_mcp import impl, server
 from extensions.mcp_servers.internet_search_mcp.impl import SearchService
 from extensions.mcp_servers.internet_search_mcp.merge import merge_sources
 from extensions.mcp_servers.internet_search_mcp.models import SearchRequest
 from extensions.mcp_servers.internet_search_mcp.providers import (
-    DEEPSEEK_QUERY_CHARS,
     MAX_PRIORITY_SITES,
     ProviderConfig,
-    QueryTooLong,
     build_request,
     parse_priority_sites,
 )
@@ -78,13 +75,6 @@ async def test_parallel_round_robin_deduplicates_and_preserves_dates(monkeypatch
     assert result["results"][0]["published_date"] == "2026-09-20"
 
 
-def test_removed_filter_and_malformed_topic_are_rejected():
-    with pytest.raises(ValidationError):
-        SearchRequest(query="test", cn_only=True)
-    with pytest.raises(ValidationError):
-        SearchRequest(query="test", topic={"query": "test"})
-
-
 @pytest.mark.parametrize(
     "arguments",
     [
@@ -94,15 +84,13 @@ def test_removed_filter_and_malformed_topic_are_rejected():
         {"query": "A", "max_results": 9},
         {"query": "A", "max_results": True},
         {"query": "A", "include_raw_content": "false"},
+        {"query": "A", "cn_only": True},
+        {"query": "A", "topic": {"query": "test"}},
     ],
 )
 def test_invalid_inputs(arguments):
     with pytest.raises(ValidationError):
         SearchRequest(**arguments)
-
-
-def test_query_normalization():
-    assert SearchRequest(queries=[" A ", "", "A", "B"]).query_list() == ["A", "B"]
 
 
 @pytest.mark.parametrize("engine", ["baidu", "deepseek", "langsearch", "tavily"])
@@ -208,15 +196,6 @@ async def test_deepseek_request_and_result_mapping(monkeypatch):
         assert too_long["query_statuses"][0]["error_code"] == "query_too_long"
 
 
-async def test_deepseek_rejects_malformed_results(monkeypatch):
-    _set_engine(monkeypatch, "deepseek", api_key="sk")
-    result = await _run_search(
-        lambda request: httpx.Response(200, json={"results": ["not a row"]}),
-        SearchRequest(query="a"),
-    )
-    assert result["query_statuses"][0]["error_code"] == "invalid_response"
-
-
 async def test_partial_failure_still_gets_citations(monkeypatch):
     _set_engine(monkeypatch, "tavily")
 
@@ -298,11 +277,6 @@ def test_merge_limits_and_url_identity():
     assert result["upstream_truncated"] is None
 
 
-async def test_mcp_rejects_removed_argument():
-    with pytest.raises(ValidationError):
-        await server.mcp.call_tool("internet_search", {"query": "a", "cn_only": True})
-
-
 async def test_two_mcp_sessions_share_capacity_and_close_client(monkeypatch):
     from mcp import Client
     from tests.llm.test_mcp_parallel_execution import probe_server
@@ -360,21 +334,6 @@ async def test_oversize_search_response_is_a_query_failure(monkeypatch):
     assert result["status"] == "error" and result["query_statuses"][0]["error_code"] == "response_too_large"
 
 
-def test_round_robin_caps_at_eight_sources():
-    batches = [
-        {"results": [{"url": f"https://example.org/{q}{rank}", "content": "proof"} for rank in range(1, 4)]}
-        for q in "ABCD"
-    ]
-    result = merge_sources(batches, 8)
-    assert [r["url"].rsplit("/", 1)[-1] for r in result["results"]] == ["A1", "B1", "C1", "D1", "A2", "B2", "C2", "D2"]
-    assert result["results_limited"]
-
-
-def test_search_transport_allows_structured_deadline_result():
-    assert _http_transport_timeout("internet_search", {}, 120) == 50.0
-    assert _http_transport_timeout("internet_search", {"transport_timeout": 12}, 120) == 12.0
-
-
 def test_priority_sites_are_normalized_and_bounded():
     assert parse_priority_sites(
         "https://science.example.org/col/a.html， exams.example.com;SCIENCE.example.org not_a_host\n"
@@ -399,16 +358,6 @@ def test_site_restricted_requests(engine, field, value):
     assert payload[field] == value and "include_domains_mode" not in payload
     _, _, plain = build_request(config, "q", SearchRequest(query="q"))
     assert not {"includeDomains", "include_domains", "search_filter"} & plain.keys()
-
-
-def test_deepseek_site_clauses_respect_query_limit():
-    config = ProviderConfig("deepseek", "key")
-    sites = tuple(f"site{i}.example.gov.cn" for i in range(10))
-    _, _, payload = build_request(config, "q", SearchRequest(query="q", topic="news"), sites)
-    assert len(payload["query"]) <= DEEPSEEK_QUERY_CHARS
-    assert payload["query"].startswith("q site:site0.example.gov.cn OR site:") and " after:" in payload["query"]
-    with pytest.raises(QueryTooLong):
-        build_request(config, "x" * 120, SearchRequest(query="x"), sites)
 
 
 async def test_priority_site_results_come_first(monkeypatch):

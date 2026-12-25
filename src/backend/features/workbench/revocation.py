@@ -1,6 +1,6 @@
 """Persist credential revocation before best-effort worker cleanup."""
 
-from features.workbench.coordination import runtime
+from features.workbench.coordination import records, runtime
 
 from core.db.threads import run_in_session
 import asyncio
@@ -11,7 +11,7 @@ from core.db.models import ContentBlock
 from core.db.models.plugin_resource import PluginResource, PluginResourceAssetTicket, PluginResourceTicket
 from core.capabilities.plugins.resources import service
 from sqlalchemy import delete, or_
-from features.workbench.constants import EXTERNAL_PREFIXES
+from features.workbench.constants import EXTERNAL_PREFIXES, PLUGIN_LEASE_PREFIX
 
 LIVE_STATUSES = ("active", "starting", "warming", "warm", "closing")
 
@@ -48,15 +48,7 @@ def _revoke_worker_credentials(db, user_id, rows, keys=None):
     _revoke_activity(db, user_id, keys)
     from features.workbench.capabilities import revoke_matching
     revoke_matching(db, user_id, keys)
-    leases = (
-        db.query(ContentBlock)
-        .filter(
-            ContentBlock.id.startswith("workbench_plugin_lease:", autoescape=True),
-            ContentBlock.payload["userId"].as_string() == user_id,
-        )
-        .all()
-    )
-    for lease in leases:
+    for lease in records(db, PLUGIN_LEASE_PREFIX, ContentBlock.payload["userId"].as_string() == user_id):
         if keys is None or lease.payload.get("applicationKey") in keys:
             lease.payload = {**lease.payload, "closed": True}
     for row in rows:
@@ -152,14 +144,7 @@ def stage_unavailable(db, user_id):
         if record["applicationKey"] not in available
     )
     # Approvals without activity/resource records must still be revoked permanently.
-    approvals = (
-        db.query(ContentBlock)
-        .filter(
-            ContentBlock.id.startswith("workbench_approval:", autoescape=True),
-            ContentBlock.payload["userId"].as_string() == user_id,
-        )
-        .all()
-    )
+    approvals = records(db, "workbench_approval:", ContentBlock.payload["userId"].as_string() == user_id)
     keys.update(
         row.payload["applicationKey"]
         for row in approvals

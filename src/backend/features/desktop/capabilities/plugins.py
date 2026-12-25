@@ -1,12 +1,10 @@
 """Plugin kind on the desktop store: ``R/plugins/<profile>/<slug>/<revision>/plugin.json``."""
 
 from __future__ import annotations
-from features.desktop.capabilities import registry_types
 from features.desktop.capabilities import skill_account
 
 import json
-import logging
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, Optional
 
 from features.desktop.capabilities import registry, store
 from core.capabilities.identity_rules import safe_segment
@@ -14,8 +12,6 @@ from core.capabilities.constants import KIND_AGENT, KIND_MCP, KIND_PLUGIN, KIND_
 from features.desktop.capabilities.paths import revision_for_hash
 from core.capabilities.reference import local_ref
 from features.desktop.constants import SOURCE_LOCAL
-
-logger = logging.getLogger(__name__)
 
 def plugin_manifest_files(definition: Dict[str, Any]) -> Dict[str, str]:
     return {"plugin.json": json.dumps(definition, ensure_ascii=False, sort_keys=True, indent=2)}
@@ -124,7 +120,6 @@ def publish_local_plugin(definition: Dict[str, Any], *, owner_user_id: Optional[
     registry.set_components(inst.install_id, component_install_ids(LOCAL_PROFILE, definition))
     if inst.resolved_revision != revision or inst.state != "ready":
         registry.set_state(inst.install_id, "ready", resolved_revision=revision)
-    # Keep historical revisions until a reference-aware collector is available.
     return comp
 
 def remove_local_plugin(slug: str) -> bool:
@@ -135,86 +130,19 @@ def remove_local_plugin(slug: str) -> bool:
     removed = store.remove_key(KIND_PLUGIN, LOCAL_PROFILE, slug) > 0
     return registry.delete(registry.install_id(KIND_PLUGIN, LOCAL_PROFILE, slug)) or removed
 
-def readiness(
-    inst: registry_types.Installation,
-    *,
-    cloud_server_ids: Iterable[str],
-    managed_enabled: Optional[Dict[str, bool]] = None,
-    user_id: Optional[str] = None,
-) -> Dict[str, Any]:
-    """Component-by-component readiness of one plugin installation on this device."""
-    from core.capabilities.mcp.service import McpServerConfigService
-    service = McpServerConfigService.get_instance()
-    selected_user = user_id or inst.payload.get("owner_user_id")
-    local_ids = set(service.get_all_servers(enabled_only=True))
-    if selected_user:
-        local_ids.update(service.get_owned_servers(selected_user, enabled_only=True))
-    cloud_ids = {sid for sid in cloud_server_ids if (managed_enabled or {}).get(sid, True)}
-    missing: List[str] = []
-    components: List[Dict[str, Any]] = []
-    for cid, required in registry.components_of(inst.install_id).items():
-        kind, profile, key = cid.split(":", 2)
-        if kind in (KIND_SKILL, KIND_AGENT, KIND_PLUGIN):
-            comp_inst = registry.get(cid)
-            comp = (
-                store.get(kind, profile, key, comp_inst.resolved_revision)
-                if comp_inst and comp_inst.ready
-                else None
-            )
-            ok = bool(comp_inst and comp_inst.ready and comp_inst.enabled and comp)
-            state = (
-                ("disabled" if comp_inst and not comp_inst.enabled else comp_inst.state)
-                if comp_inst
-                else "absent"
-            )
-        else:  # connector binding
-            if profile == LOCAL_PROFILE:
-                ok = key in local_ids
-            else:
-                ok = key in cloud_ids
-            state = "ready" if ok else "absent"
-        components.append(
-            {
-                "install_id": cid,
-                "kind": kind,
-                "key": key,
-                "required": required,
-                "ready": ok,
-                "state": state,
-            }
-        )
-        if required and not ok:
-            missing.append(cid)
-    from features.desktop.capabilities.dependency import check_installation
-    report = check_installation(
-        inst,
-        user_id=user_id or inst.payload.get("owner_user_id"),
-        available_mcp=local_ids | cloud_ids,
-    )
-    for error in report["errors"]:
-        target = error["dependency_chain"][-1]
-        if target not in missing:
-            missing.append(target)
-    return {
-        "ready": inst.ready and inst.enabled and not missing and report["ready"],
-        "missing_required": missing,
-        "components": components,
-        "dependency_report": report,
-    }
-
 def enabled_cloud_skill_intents(user_id):
     """Skill intentions of enabled plugins in the current authorized account."""
     from features.desktop.capabilities.dependency import _identifier
     if not skill_account.account_authorized_for(user_id):
         return set()
     profile = skill_account.current_account_profile()
-    selected = set()
-    for row in registry.list_installations(kind=KIND_PLUGIN, profile_id=profile):
-        if not row.enabled:
-            continue
-        for entry in (row.payload.get("components") or {}).get("skills", []):
-            sid = _identifier(entry) if isinstance(entry, dict) else str(entry)
-            inst = registry.get(registry.install_id(KIND_SKILL, profile, sid))
-            if inst and inst.enabled and inst.state != "removed":
-                selected.add(sid)
-    return selected
+    intents = {
+        registry.install_id(KIND_SKILL, profile, sid): sid
+        for row in registry.list_installations(kind=KIND_PLUGIN, profile_id=profile) if row.enabled
+        for entry in (row.payload.get("components") or {}).get("skills", [])
+        for sid in [_identifier(entry) if isinstance(entry, dict) else str(entry)]
+    }
+    return {
+        intents[iid] for iid, inst in registry.get_many(intents).items()
+        if inst.enabled and inst.state != "removed"
+    }

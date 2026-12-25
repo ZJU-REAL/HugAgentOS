@@ -15,7 +15,6 @@ import { channelInText } from './channelMeta';
 
 const REQUIRED = ['app_id', 'app_secret'];
 
-/** The card that binds one IM platform, in the side panel. */
 export function ChannelBindingForm({ type, onBound, onCancel }: {
   type: ChannelType; onBound: (id: string) => Promise<void>; onCancel: () => void;
 }) {

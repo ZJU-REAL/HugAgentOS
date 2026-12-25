@@ -1,5 +1,5 @@
 import pytest
-from tests.test_personal_agent import sessions, personal_agent_on
+from tests.test_personal_agent import personal_agent_on, sessions  # noqa: F401
 from personal_agent.context import AgentContext
 
 

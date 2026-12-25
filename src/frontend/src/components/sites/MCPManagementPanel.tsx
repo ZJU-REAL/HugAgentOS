@@ -19,7 +19,7 @@ export function MCPManagementPanel({ app, target, onChanged }: { app: Applicatio
   const [receipt, setReceipt] = useState<MCPPublishReceipt | null>(null);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  const url = applicationMcpUrl(app.id);
+  const url = `${stablePublicOrigin()}/applications-mcp/${app.id}`;
 
   const publish = async (tools: MCPToolDefinition[] | null) => {
     setBusy(true);
@@ -112,10 +112,6 @@ function McpToolForm({ app, tool, busy, onSave, onCancel, onRemove }: {
       {onRemove && <Button type="text" size="small" onClick={onRemove}>{t('删除工具')}</Button>}
     </div>
   </Form>;
-}
-
-function applicationMcpUrl(appId: string): string {
-  return `${stablePublicOrigin()}/applications-mcp/${appId}`;
 }
 
 const reserved = new Set([

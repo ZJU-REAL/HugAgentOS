@@ -116,11 +116,16 @@ def render_content_for_summary(content: Any) -> str:
     return "\n".join(pieces)
 
 
+def is_compact_command(text: str) -> bool:
+    """A user's ``/compact`` message: a command, never part of the conversation."""
+    return text.strip() == "/compact"
+
+
 def is_summary_message(text: str) -> bool:
     return text.startswith(SUMMARY_PREFIX + "\n")
 
 
-def _is_summary_row(row: Dict[str, Any]) -> bool:
+def is_summary_row(row: Dict[str, Any]) -> bool:
     meta = row.get(SESSION_CONTEXT_META_KEY)
     if isinstance(meta, dict) and meta.get("kind") == KIND_COMPACTION:
         return True
@@ -129,10 +134,6 @@ def _is_summary_row(row: Dict[str, Any]) -> bool:
 
 def estimate_content_tokens(content: Any) -> int:
     return approx_token_count(render_content_for_summary(content)) + image_token_reserve(content)
-
-
-def _row_tokens(row: Dict[str, Any]) -> int:
-    return estimate_content_tokens(row.get("content"))
 
 
 def _tool_call_ids(row: Dict[str, Any]) -> Tuple[List[str], List[str]]:
@@ -166,12 +167,12 @@ def split_history_for_compaction(
 
     tokens_from: List[int] = [0] * (len(rows) + 1)
     for idx in range(len(rows) - 1, -1, -1):
-        tokens_from[idx] = tokens_from[idx + 1] + _row_tokens(rows[idx])
+        tokens_from[idx] = tokens_from[idx + 1] + estimate_content_tokens(rows[idx].get("content"))
 
     cut = len(rows)
     for idx, row in enumerate(rows):
         role = str(row.get("role") or "user")
-        if role == "tool" or (role in ("user", "human") and _is_summary_row(row)) or not balanced_before[idx]:
+        if role == "tool" or (role in ("user", "human") and is_summary_row(row)) or not balanced_before[idx]:
             continue
         if tokens_from[idx] <= budget:
             cut = idx

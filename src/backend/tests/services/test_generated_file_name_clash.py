@@ -1,8 +1,4 @@
-"""A generated file whose name is taken in My Space is saved as ``name (n).ext``.
-
-Before, the run-end ``persist_artifacts`` raised 409 and the whole chat run
-was marked failed ("运行失败：409: 目标文件夹已存在同名文件…").
-"""
+"""A generated file whose name is taken in My Space is renamed; it used to fail the run with 409."""
 
 import pytest
 from core.db.models import Artifact, UserShadow

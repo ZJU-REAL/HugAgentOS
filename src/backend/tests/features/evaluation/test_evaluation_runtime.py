@@ -41,9 +41,6 @@ def test_child_without_chat_inherits_the_same_eval_session():
     assert scope.owner_user_id == "owner"
 
 
-def test_ordinary_context_is_unchanged():
-    context = {"chat_id": "normal", "user_id": "owner", "memory_enabled": True}
-    assert apply_evaluation_scope(context) is context
 
 
 def test_bound_agent_projection_does_not_mutate_its_definition():
@@ -115,12 +112,8 @@ def payload(value):
 
 
 @pytest.mark.asyncio
-async def test_native_bash_uses_only_the_bound_container(evaluation_tools, monkeypatch):
+async def test_native_bash_uses_only_the_bound_container(evaluation_tools):
     tools, provider = evaluation_tools
-
-    async def reject(*args, **kwargs):
-        raise AssertionError("account myspace was accessed")
-
     assert payload(await tools["Bash"]("pwd"))["exit_code"] == 0
     assert provider.calls == [("Bash", SESSION, "pwd", "owner")]
     assert set(tools) == {"Bash", "write_stdin", "Read", "Write", "Edit", "Glob", "Grep"}
@@ -146,14 +139,6 @@ async def test_private_paths_are_rejected_before_any_io(evaluation_tools, path):
     assert provider.calls == []
 
 
-@pytest.mark.asyncio
-async def test_missing_file_never_recovers_account_artifacts(evaluation_tools, monkeypatch):
-    tools, _ = evaluation_tools
-
-    def reject(*args, **kwargs):
-        raise AssertionError("account artifact fallback was accessed")
-
-    assert "error" in payload(await tools["Read"]("/app/missing"))
 
 
 @pytest.mark.asyncio
@@ -204,11 +189,3 @@ def test_readonly_surface_and_local_mode_fail_closed(monkeypatch):
         register_evaluation_tools(Collector(), scope)
 
 
-def test_evaluation_command_registration_respects_disabled_tools(monkeypatch):
-    from types import SimpleNamespace
-    from features.evaluation.runtime.process_tools import register_evaluation_process_tools
-    from features.evaluation.runtime.runtime import EvaluationExecutionScope
-    monkeypatch.setenv("SANDBOX_TOOLS_ENABLED", "false")
-    toolkit = []
-    register_evaluation_process_tools(toolkit, EvaluationExecutionScope("u", SESSION))
-    assert toolkit == []

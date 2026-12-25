@@ -8,14 +8,14 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set
 
 from features.knowledge.models import KBChunk, KBDocument
-from features.knowledge.wiki.cite import annotate_citations, apply_citations
+from features.knowledge.wiki.cite import apply_citations, citation_calls, merge_citations
 from features.knowledge.wiki.config import WikiConfig
 from features.knowledge.wiki.dedup import apply_merges, resolve_duplicates
 from features.knowledge.wiki.extract import CandidateItem, extract_candidates
 from features.knowledge.wiki.llm import LLMBudget, WikiQuotaExceeded
 from features.knowledge.wiki.reduce import write_document_summary, write_entity_page
 from features.knowledge.wiki.slug import summary_slug
-from features.knowledge.wiki.store import all_pages, archive_page, get_pages, pages_citing_document, upsert_page
+from features.knowledge.wiki.store import all_pages, archive_page, get_pages, pages_citing_documents, upsert_page
 from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
@@ -91,12 +91,10 @@ def _load_documents(db: Session, kb_id: str, document_ids: Sequence[str]) -> Lis
         )
     return works
 
-def _existing_candidates_for(db: Session, kb_id: str, document_id: str) -> List[CandidateItem]:
-    previous: List[CandidateItem] = []
-    for page in pages_citing_document(db, kb_id, document_id):
-        if page.page_type not in ("entity", "concept"):
-            continue
-        previous.append(
+def _existing_candidates(db: Session, kb_id: str, document_ids: Sequence[str]) -> Dict[str, List[CandidateItem]]:
+    """上一轮从各文档得到的条目，按文档分组。"""
+    return {
+        document_id: [
             CandidateItem(
                 slug=page.slug,
                 name=page.title or page.slug,
@@ -104,27 +102,55 @@ def _existing_candidates_for(db: Session, kb_id: str, document_id: str) -> List[
                 description=page.summary or "",
                 aliases=list(page.aliases or []),
             )
-        )
-    return previous
+            for page in pages
+            if page.page_type in ("entity", "concept")
+        ]
+        for document_id, pages in pages_citing_documents(db, kb_id, document_ids).items()
+    }
 
-def _map_document(work: _DocumentWork, *, config: WikiConfig, budget: LLMBudget) -> _DocumentWork:
-    candidates = extract_candidates(
-        content=work.full_text,
-        config=config,
-        budget=budget,
-        previous=work.candidates,  # 调用前已被填成"上一轮的条目"
-    )
-    if not candidates:
-        work.candidates = []
-        return work
-    citations, discovered = annotate_citations(
-        candidates=candidates, chunks=work.chunks, config=config, budget=budget
-    )
-    merged_pool = {item.slug: item for item in candidates}
-    for item in discovered:
-        merged_pool.setdefault(item.slug, item)
-    work.candidates = apply_citations(list(merged_pool.values()), citations, max_chunks=config.max_chunks_per_page)
-    return work
+def _map_documents(
+    works: Sequence[_DocumentWork], *, config: WikiConfig, budget: LLMBudget, report: Callable[[int], None]
+) -> None:
+    """抽取每篇文档的条目并标注引文，结果写回 ``work.candidates``。
+
+    抽取与各批引文标注共用一个池，同时在途的模型调用不超过 ``map_parallel``，一篇长文档
+    也能用满它。触及调用上限时抛 :class:`WikiQuotaExceeded`：没标注完的文档保持上一轮的条目。
+    """
+    def extract(work: _DocumentWork) -> List[CandidateItem]:
+        return extract_candidates(
+            content=work.full_text, config=config, budget=budget, previous=work.candidates,
+        )
+    quota_error: Optional[WikiQuotaExceeded] = None
+    with ThreadPoolExecutor(max_workers=config.map_parallel) as pool:
+        extracting = [pool.submit(extract, work) for work in works]
+        citing = []
+        for work, future in zip(works, extracting):
+            try:
+                candidates = future.result()
+            except WikiQuotaExceeded as exc:
+                quota_error = quota_error or exc
+                continue
+            calls = citation_calls(candidates=candidates, chunks=work.chunks, config=config, budget=budget)
+            citing.append((work, candidates, [(batch, pool.submit(call)) for batch, call in calls]))
+        for index, (work, candidates, batches) in enumerate(citing, start=1):
+            answers = []
+            try:
+                for batch, future in batches:
+                    answers.append((batch, future.result()))
+                    report(index - 1)  # 长文档要跑很多批：逐批续上作业心跳，免得被当成僵尸重跑
+                citations, discovered = merge_citations(answers)
+            except WikiQuotaExceeded as exc:
+                quota_error = quota_error or exc
+                continue
+            merged_pool = {item.slug: item for item in candidates}
+            for item in discovered:
+                merged_pool.setdefault(item.slug, item)
+            work.candidates = apply_citations(
+                list(merged_pool.values()), citations, max_chunks=config.max_chunks_per_page
+            )
+            report(index)
+    if quota_error is not None:
+        raise quota_error
 
 def _collect_link_targets(db: Session, kb_id: str, batch_items: Sequence[CandidateItem]) -> Dict[str, List[str]]:
     targets: Dict[str, List[str]] = {}
@@ -135,8 +161,7 @@ def _collect_link_targets(db: Session, kb_id: str, batch_items: Sequence[Candida
     return targets
 
 def _source_contexts(works: Sequence[_DocumentWork]) -> str:
-    lines = [f"- 《{work.title}》" for work in works[:20]]
-    return "\n".join(lines)
+    return "\n".join(f"- 《{work.title}》" for work in works[:20])
 
 def run_ingest(
     db: Session,
@@ -160,16 +185,16 @@ def run_ingest(
     if not works:
         return result
     result.documents = len(works)
+    previous = _existing_candidates(db, kb_id, [work.document_id for work in works])
     for work in works:
-        work.candidates = _existing_candidates_for(db, kb_id, work.document_id)
-    # ── Map：抽取 + 引文（并发，不碰 session） ──────────────────────────────
+        work.candidates = previous.get(work.document_id, [])
+    # Map 段并发执行，不碰 session
     _report("抽取实体与引文", 0, len(works))
     try:
-        with ThreadPoolExecutor(max_workers=config.map_parallel) as pool:
-            futures = [pool.submit(_map_document, w, config=config, budget=budget) for w in works]
-            for index, future in enumerate(futures, start=1):
-                future.result()
-                _report("抽取实体与引文", index, len(works))
+        _map_documents(
+            works, config=config, budget=budget,
+            report=lambda done: _report("抽取实体与引文", done, len(works)),
+        )
     except WikiQuotaExceeded as exc:
         logger.warning("Wiki 生成触及调用上限: %s", exc)
         result.quota_exceeded = True
@@ -190,11 +215,10 @@ def run_ingest(
             item_sources.setdefault(item.slug, []).append(work.document_id)
     if not batch_items:
         return result
-    # ── 去重：与既有页比对合并 ──────────────────────────────────────────────
     if not result.quota_exceeded:
         try:
             existing_pages = all_pages(db, kb_id, page_types=("entity", "concept"))
-            merges = resolve_duplicates(list(batch_items.values()), existing_pages, config=config, budget=budget)
+            merges = resolve_duplicates(list(batch_items.values()), existing_pages, budget=budget)
             if merges:
                 merged_items = apply_merges(list(batch_items.values()), merges)
                 # 来源映射跟着合并走，否则被并掉的条目会丢掉血缘
@@ -209,7 +233,6 @@ def run_ingest(
     existing_pages_by_slug = get_pages(db, kb_id, list(batch_items.keys()))
     existing_contents = {slug: (page.content or "") for slug, page in existing_pages_by_slug.items()}
     existing_folder_ids = {slug: (page.folder_id or "") for slug, page in existing_pages_by_slug.items()}
-    # ── 目录规划：只给尚未归档的页分配 ──────────────────────────────────────
     assignments: Dict[str, List[str]] = {}
     if not result.quota_exceeded:
         from features.knowledge.wiki.taxonomy import plan_taxonomy
@@ -218,7 +241,6 @@ def run_ingest(
             assignments = plan_taxonomy(db, kb_id, unfiled, config=config, budget=budget)
         except WikiQuotaExceeded:
             result.quota_exceeded = True
-    # ── Reduce：写页 ────────────────────────────────────────────────────────
     link_targets = _collect_link_targets(db, kb_id, list(batch_items.values()))
     chunk_index = {c.chunk_id: c for work in works for c in work.chunks}
     contexts = _source_contexts(works)
@@ -266,7 +288,6 @@ def run_ingest(
         )
     result.pages_written = len(payloads)
     db.commit()
-    # ── 文档摘要页 ──────────────────────────────────────────────────────────
     if not result.quota_exceeded:
         result.summaries_written = _write_summaries(
             db, kb_id, works, link_targets, config=config, budget=budget, report=_report

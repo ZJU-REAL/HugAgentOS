@@ -202,9 +202,8 @@ def save(run: PreparedRun) -> PreparedRun:
 _view_build_lock = threading.Lock()
 # (run_id, scope_id) -> fingerprint of the frozen skill set last materialized.
 # The frozen store is content-addressed, so an unchanged fingerprint means the
-# junction view on disk is already correct; rebuilding it (deep validate + all
-# junctions) on every agent assembly and every command was pure waste. Publishing,
-# disabling or removing a capability moves a generation → new fingerprint → rebuild.
+# junction view on disk is already correct. Publishing, disabling or removing a
+# capability moves a generation → new fingerprint → rebuild.
 # Bounded LRU: an evicted entry only costs one extra rebuild.
 _VIEW_BUILT_MAX = 256
 _view_built: "OrderedDict[tuple[str, str], tuple]" = OrderedDict()

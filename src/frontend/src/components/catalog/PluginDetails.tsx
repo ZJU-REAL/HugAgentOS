@@ -21,7 +21,6 @@ import type { OAuthAppValues, usePluginMcpAuthorization } from './usePluginMcpAu
 export type SelectedComponent = { kind: 'skill'; data: PluginSkillComponent } | { kind: 'mcp'; data: PluginMcpComponent };
 type McpAuth = ReturnType<typeof usePluginMcpAuthorization>;
 
-/** 插件里的一项技能或一个连接器。 */
 export function PluginComponentDetail({ component, onBack, onToggle, mcpAuth }: {
   component: SelectedComponent; onBack: () => void; onToggle: (component: SelectedComponent, enabled: boolean) => void; mcpAuth: McpAuth;
 }) {
@@ -47,7 +46,6 @@ interface PluginDetailViewProps {
   openComponent: (component: SelectedComponent) => void;
   onUpgradeChanged?: () => Promise<void>;
   mcpAuth: McpAuth;
-  /** 单独开关插件里的一项 */
   onToggle?: (component: SelectedComponent, enabled: boolean) => void;
   footer?: ReactNode;
   /** 刚导入时的结果 */
@@ -89,7 +87,6 @@ function ComponentList({ title, children }: { title: string; children: ReactNode
   return <section className="jx-pluginParts"><h2>{title}</h2><ul>{children}</ul></section>;
 }
 
-/** 插件里的一项：名称和说明，右侧开关和进入详情。 */
 function ComponentRow({ name, note, enabled, locked, onOpen, onToggle }: {
   name: string; note: string; enabled: boolean; locked?: boolean; onOpen: () => void; onToggle?: (enabled: boolean) => void;
 }) {

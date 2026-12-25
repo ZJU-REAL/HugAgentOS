@@ -14,12 +14,9 @@ logger = logging.getLogger(__name__)
 def _resolve_agent_model_runtime(agent: Any, fallback_model_name: Any = "") -> Tuple[str, int]:
     """Return the effective model name and context window baked into an agent.
 
-    AgentScope chat models expose the upstream name as ``.model``. Some provider
-    wrappers expose ``.model_name`` instead, so accept both before consulting the
-    request fallback. Channel runs intentionally omit a model selection; converting
-    that ``None`` to the literal string ``"None"`` previously made direct sub-agent
-    conversations fail context-window lookup even though the resolved main model was
-    correctly configured.
+    AgentScope models expose the upstream name as ``.model``, some wrappers as
+    ``.model_name``. Channel runs omit a model selection, which can arrive as the
+    literal string ``"None"`` and must not reach the context-window lookup.
     """
     model = getattr(agent, "model", None)
     state = getattr(agent, "state", None)

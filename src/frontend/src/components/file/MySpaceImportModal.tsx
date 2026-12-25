@@ -9,18 +9,15 @@ import { formatListTime } from '../../utils/listTime';
 import { Blank, FileGlyph, List, ListSkeleton, Row } from '../ui';
 import { FilePreviewPane } from './FilePreviewPane';
 import {
-  listSpaceRoots, listSpaceEntries, referenceSpaceFile, spaceQuery,
+  listSpaceRoots, listSpaceEntries, referenceSpaceFile, spaceResourceItem,
   type SpaceEntry, type SpaceRoot,
 } from '../myspace/spaceFilesApi';
 import './MySpaceImportModal.css';
-
-const IMAGE_NAME = /\.(png|jpe?g|gif|webp|bmp|svg|avif|ico)$/i;
 
 interface Props {
   draftKey?: string;
   open: boolean;
   onClose: () => void;
-  title?: string;
 }
 
 type Tab = 'all' | 'document' | 'image';
@@ -33,16 +30,7 @@ function parseScopeKey(key: string) {
 /** 目录树只需要前几页的子目录，避免超大目录一次翻几十页。 */
 const TREE_PAGE_LIMIT = 5;
 
-function toItem(space: string, entry: SpaceEntry): ResourceItem {
-  return {
-    id: scopeKey(space, entry.path), file_id: space + ':' + entry.path, name: entry.name,
-    type: IMAGE_NAME.test(entry.name) ? 'image' : 'document', size: entry.size,
-    created_at: entry.modified_at || '', origin: 'cloud',
-    download_url: '/v1/myspace/content?' + spaceQuery(space, entry.path),
-  };
-}
-
-export function MySpaceImportModal({ draftKey, open, onClose, title }: Props) {
+export function MySpaceImportModal({ draftKey, open, onClose }: Props) {
   const [roots, setRoots] = useState<SpaceRoot[]>([]);
   /** 已加载的子目录，key 为父节点 scopeKey。 */
   const [dirs, setDirs] = useState<Record<string, SpaceEntry[]>>({});
@@ -102,7 +90,7 @@ export function MySpaceImportModal({ draftKey, open, onClose, title }: Props) {
     try {
       const page = await listSpaceEntries(scope.space, scope.path, next, undefined, debouncedKeyword || undefined);
       if (generation.current !== token) return;
-      const files = page.entries.filter(entry => !entry.is_directory).map(entry => toItem(scope.space, entry));
+      const files = page.entries.filter(entry => !entry.is_directory).map(entry => ({ ...spaceResourceItem(scope.space, entry), id: scopeKey(scope.space, entry.path) }));
       setItems(previous => next ? [...previous, ...files] : files);
       if (debouncedKeyword) setFolders(previous => [...(next ? previous : []), ...page.entries.filter(entry => entry.is_directory)]);
       setCursor(page.next_cursor);
@@ -181,7 +169,7 @@ export function MySpaceImportModal({ draftKey, open, onClose, title }: Props) {
   const visibleItems = activeTab === 'all' ? items : items.filter(item => item.type === activeTab);
   const showSkeleton = useDelayedFlag(loading);
 
-  return <Modal open={open} onCancel={onClose} width="min(1240px, 94vw)" centered title={title || t('从我的空间导入')} className="jx-spaceImport" destroyOnHidden
+  return <Modal open={open} onCancel={onClose} width="min(1240px, 94vw)" centered title={t('从我的空间导入')} className="jx-spaceImport" destroyOnHidden
     footer={<>
       <span className="jx-spaceImport-count">{selected.size > 0 && t('已选 {n} 个', { n: selected.size })}</span>
       <Button type="text" onClick={onClose} disabled={submitting}>{t('取消')}</Button>

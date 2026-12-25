@@ -49,8 +49,7 @@ def reasoning_capabilities(extra: dict[str, Any] | None) -> dict[str, Any]:
     enabled = bool(extra.get("supports_reasoning_effort"))
     levels = extra.get("reasoning_effort_levels")
     if levels is not None:
-        error = validate_reasoning_config(extra)
-        if error:
+        if error := validate_reasoning_config(extra):
             raise ValueError(error)
     return {
         "supports_reasoning_effort": enabled,

@@ -4,7 +4,6 @@ import uuid
 
 from core.db.repository import AuditLogRepository
 from sqlalchemy import or_
-from sqlalchemy.orm import Session
 
 from core.db.repository.folder import lock_folder_owner
 
@@ -80,15 +79,9 @@ def create_folder_batch(
         else:
             space = owner_space(owner_column, owner_id)
         base = folder_path(db, model, {owner_column: owner_id}, parent_folder_id)
-        files = SpaceFiles(db, actor, get_storage())
-        for path in sorted(expanded):
-            location = "/".join(filter(None, [base, path]))
-            grant = files.grant(space, write=True)
-            entry = files.storage.stat_object(grant.key(location))
-            if entry is None:
-                files.mkdir(space, location)
-            elif not entry.is_directory:
-                raise ValueError("A file exists at the directory path")
+        SpaceFiles(db, actor, get_storage()).ensure_directories(
+            space, ["/".join(filter(None, [base, path])) for path in expanded]
+        )
         db.commit()
     except Exception:
         db.rollback()

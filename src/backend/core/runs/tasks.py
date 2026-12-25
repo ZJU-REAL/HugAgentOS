@@ -6,10 +6,6 @@ import asyncio
 import typing as _typing
 from dataclasses import dataclass, field
 
-from core.infra.logging import get_logger
-
-logger = get_logger(__name__)
-
 
 @dataclass
 class TasksState:

@@ -53,34 +53,12 @@ async def execution_budget(
         compression_prompt=SUMMARIZATION_PROMPT,
     )
 
-    # ── Phase 5: Long-term memory ──
-    #
-    # **Important change**: starting with the layered-memory architecture, we no
-    # longer use AgentScope's native long_term_memory mounting
-    # (`long_term_memory=...` + `static_control` mode), because:
-    #
-    # 1. `ReActAgent._retrieve_from_long_term_memory` **synchronously awaits**
-    #    the mem0 vector retrieval before every reply, dragging Milvus latency
-    #    straight into the SSE first-frame latency.
-    # 2. Before the reply ends it synchronously awaits
-    #    `long_term_memory.record(...)`, hanging the extraction LLM call on the
-    #    reply_task wrap-up chain and further delaying the SSE meta event.
-    #
-    # All memory operations now go through the manual path:
-    # - Retrieval: the agent runtime entry point (`core.agent_runtime.integrations.memory`)
-    #   has a budget timeout;
-    #   Profile reads the DB directly, Fact vector retrieval has a budget
-    #   (default 600ms) and is skipped on timeout.
-    # - Saving: after SSE close, the bounded background pipeline
-    #   `schedule_post_response_tasks()` — never blocks the main conversation.
-    #
-    # The `memory_enabled` parameter is kept only for logging and downstream switches.
+    # AgentScope's native long_term_memory is not mounted: it awaits vector retrieval
+    # before every reply and extraction before the reply ends, delaying the first SSE
+    # frame and the meta event. Retrieval runs under a time budget in
+    # ``core.agent_runtime.integrations.memory``; saving runs after the stream closes.
     if request.memory_enabled and request.current_user_id:
         _log.info("[factory] +%s memory=on (manual non-blocking pipeline)", _elapsed())
-
-    # Skills are now registered via toolkit.register_agent_skill() above.
-    # AgentScope's ReActAgent.sys_prompt automatically appends
-    # toolkit.get_agent_skill_prompt(), so no separate hook is needed.
 
     # ── Resolve agent name and max_iters ──
     #

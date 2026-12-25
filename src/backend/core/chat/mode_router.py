@@ -163,7 +163,6 @@ def plan_route(db: Session, context: Dict[str, Any], question: str) -> RoutePlan
         plan.candidates = load_candidates(db, user_id, options, explicit_invocation=has_explicit_invocation(context))
     except Exception:  # noqa: BLE001
         logger.warning("[intent_router] 读取候选模式失败", exc_info=True)
-        plan.candidates = []
     plan.fallback_slug = _effective_fallback(options, plan.candidates)
 
     def decide(slug: str, source: str, cause: Optional[str] = None, reason: str = "") -> RoutePlan:
@@ -229,16 +228,16 @@ def persist_route(run_id: str, owner: str, result: Dict[str, Any], tool_id: str)
         return
     from core.db.models import ChatRun
     from core.runs import ownership
+    from core.runs.snapshot_json import snapshot_with_context
 
     route = {**result, "tool_id": tool_id}
 
     def _commit(db: Session) -> None:
         if (run := db.get(ChatRun, run_id)) is None:
             return
-        snapshot = dict(run.recovery_snapshot or {})
-        worker_args = dict(snapshot.get("worker_args") or {})
-        ctx = {**dict(worker_args.get("context") or {}), ROUTED_SLUG_KEY: result["mode_slug"], ROUTE_KEY: route}
-        run.recovery_snapshot = {**snapshot, "worker_args": {**worker_args, "context": ctx}}
+        run.recovery_snapshot = snapshot_with_context(
+            db, {ROUTED_SLUG_KEY: result["mode_slug"], ROUTE_KEY: route}
+        )
         payload = dict(run.request_payload or {}) if isinstance(run.request_payload, dict) else {}
         payload[ROUTED_SLUG_KEY] = result["mode_slug"]
         run.request_payload = payload

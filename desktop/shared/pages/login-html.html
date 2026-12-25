@@ -39,12 +39,10 @@ __SHELL_CSS__
       // 走 IPC 会静默失效（表现为「点了没反应、浏览器不弹」）。
       window.location.href = '/__desktop/open-login';
     }
-    function toggle(waiting){
-      ['idle','idle-title'].forEach(function(id){ document.getElementById(id).hidden = waiting; });
-      ['waiting','waiting-title'].forEach(function(id){ document.getElementById(id).hidden = !waiting; });
+    function showWaiting(){
+      ['idle','idle-title'].forEach(function(id){ document.getElementById(id).hidden = true; });
+      ['waiting','waiting-title'].forEach(function(id){ document.getElementById(id).hidden = false; });
     }
-    function showWaiting(){ toggle(true); }
-    function showIdle(){ toggle(false); }
     function startLogin(){ showWaiting(); openBrowser(); }
     function cancelLogin(){ window.location.href='/__desktop/cancel-login'; }
     async function refreshLogin(){

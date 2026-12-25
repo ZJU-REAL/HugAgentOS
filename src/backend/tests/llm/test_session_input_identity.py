@@ -1,75 +1,55 @@
 """Live completion inputs must coexist with replayed history without ID collisions."""
 
 from copy import deepcopy
-import unittest
 
+from core.llm.constants import SESSION_CONTEXT_META_KEY
 from core.llm.context.adapter import AgentScopeContextAdapter
 from core.llm.context.ir import ContextAssembler
 from core.llm.context.rendering import next_request_sequence, render_session_input
 from core.llm.runtime.message_compat import dict_to_msg
 from core.sandbox.commands.context import completion_context
-from core.llm.constants import SESSION_CONTEXT_META_KEY
+
+HISTORY = [{"role": "user", "content": "Generate the requested document"}]
 
 
-class SessionInputIdentityTests(unittest.TestCase):
-    def setUp(self):
-        self.adapter = AgentScopeContextAdapter()
-        self.history = [dict_to_msg(
-            {"role": "user", "content": "Generate the requested document"}, created_seq=0
-        )]
-
-    def assemble(self, messages):
-        items = self.adapter.items_from_messages(messages)
+def _wake(row, times=1):
+    """Append ``row`` as live input ``times`` times; return the assembled items."""
+    original = deepcopy(row)
+    messages = [dict_to_msg(item, created_seq=0) for item in HISTORY]
+    for _ in range(times):
+        seq = next_request_sequence(messages)
+        messages.append(render_session_input(row, created_seq=seq))
+        items = AgentScopeContextAdapter().items_from_messages(messages)
         assembly = ContextAssembler(total_budget=10000).assemble(items)
-        self.assertEqual(len(assembly.included), len(items))
-        return items
-
-    def test_command_completion_resumes_beside_original_user_input(self):
-        row = completion_context({
-            "task_id": "cmd_original", "status": "completed", "exit_code": 0
-        })
-        original = deepcopy(row)
-        request = render_session_input(row, created_seq=next_request_sequence(self.history))
-        items = self.assemble([*self.history, request])
-        self.assertNotEqual(items[0].item_id, items[-1].item_id)
-        self.assertNotEqual(items[0].unit_id, items[-1].unit_id)
-        self.assertEqual(items[-1].kind, "reminder")
-        self.assertEqual(items[-1].origin, "harness:command_completion")
-        self.assertEqual(items[-1].trust, "system")
-        self.assertIn("task_id=cmd_original status=completed exit_code=0", request.get_text_content())
-        self.assertEqual(row, original)
-
-    def test_sequential_multiblock_wakes_rebase_stale_identity_without_mutation(self):
-        row = {
-            "role": "user",
-            "content": [{"type": "text", "text": "Completion"},
-                        {"type": "text", "text": "Continue the original request"}],
-            SESSION_CONTEXT_META_KEY: {
-                "item_id": "session:0:block:0", "created_seq": 0,
-                "kind": "reminder", "origin": "harness:command_completion", "trust": "system",
-            },
-        }
-        original = deepcopy(row)
-        messages = list(self.history)
-        for _ in range(2):
-            seq = next_request_sequence(messages)
-            request = render_session_input(row, created_seq=seq)
-            messages.append(request)
-            items = self.assemble(messages)
-            self.assertEqual([i.created_seq for i in items[-2:]], [seq, seq + 1])
-            self.assertEqual([i.kind for i in items[-2:]], ["reminder", "reminder"])
-        self.assertEqual(len({i.item_id for i in items}), len(items))
-        self.assertEqual(row, original)
-
-    def test_boundary_replay_keeps_distinct_history_positions(self):
-        row = completion_context({
-            "task_id": "cmd_original", "status": "completed", "exit_code": 0
-        })
-        replayed = dict_to_msg(row, created_seq=1)
-        items = self.assemble([*self.history, replayed])
-        self.assertEqual([i.item_id for i in items], ["session:0:block:0", "session:1:block:0"])
-        self.assertIn("task_id=cmd_original", replayed.get_text_content())
+        assert len(assembly.included) == len(items) == len({item.item_id for item in items})
+        assert items[-1].created_seq == seq + len(messages[-1].content) - 1
+    assert row == original
+    return items, messages[-1].get_text_content()
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_command_completion_resumes_beside_original_user_input():
+    row = completion_context({"task_id": "cmd_original", "status": "completed", "exit_code": 0})
+    (question, completion), text = _wake(row)
+    assert question.unit_id != completion.unit_id
+    assert (completion.kind, completion.origin, completion.trust) == (
+        "reminder",
+        "harness:command_completion",
+        "system",
+    )
+    assert "task_id=cmd_original status=completed exit_code=0" in text
+
+
+def test_sequential_multiblock_wakes_rebase_stale_identity_without_mutation():
+    row = {
+        "role": "user",
+        "content": [{"type": "text", "text": "Completion"}, {"type": "text", "text": "Continue"}],
+        SESSION_CONTEXT_META_KEY: {
+            "item_id": "session:0:block:0",
+            "created_seq": 0,
+            "kind": "reminder",
+            "origin": "harness:command_completion",
+            "trust": "system",
+        },
+    }
+    items, _ = _wake(row, times=2)
+    assert [item.kind for item in items[1:]] == ["reminder"] * 4

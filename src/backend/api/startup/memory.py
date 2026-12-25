@@ -32,7 +32,6 @@ async def _startup_memory_ttl_scheduler():
 
 async def _startup_memory_outbox_worker():
     """Resume durable post-response memory work accepted before a restart."""
-
     if not (settings.memory.enabled and settings.memory.layered_enabled):
         return
     try:
@@ -61,9 +60,8 @@ async def _shutdown_memory_outbox_worker():
 async def _startup_persona_distill_worker():
     """Start the persona distillation queue worker.
 
-    Per-worker, not singleton: it claims each job with FOR UPDATE SKIP LOCKED, which is
-    exactly the criterion stated at the top of this file — and a user waiting on 发起蒸馏
-    should not depend on which worker took the HTTP request.
+    Per-worker, not singleton: it claims each job with FOR UPDATE SKIP LOCKED, and a user waiting
+    on 发起蒸馏 should not depend on which worker took the HTTP request.
     """
     try:
         from orchestration.workers.persona_distill_worker import PersonaDistillWorker
@@ -81,23 +79,22 @@ async def _shutdown_persona_distill_worker():
         _persona_distill_worker = None
 
 async def _startup_warmup_memory():
-    """Prewarm the mem0 / Milvus connections in the background so the first request avoids cold-connection handshake latency.
+    """Prewarm the mem0 / Milvus connections so the first request avoids the cold handshake.
 
-    Fire-and-forget: does not block startup; the blocking connection setup runs in a worker
-    thread so it does not block requests either. Failure does not affect service start.
+    Fire-and-forget: the blocking setup runs in a worker thread, and failure does not affect startup.
     """
     if not settings.memory.enabled:
         return
-    import asyncio as _asyncio
+    import asyncio
 
     from core.infra.background import spawn
 
     async def _warmup() -> None:
         try:
-            from core.memory.service import get_memory as _get_memory  # type: ignore[attr-defined]
+            from core.memory.service import get_memory  # type: ignore[attr-defined]
 
-            # _get_memory is thread-safe lazy loading; the first call establishes the Milvus + Neo4j connections
-            instance = await _asyncio.to_thread(_get_memory)
+            # Thread-safe lazy loading: the first call opens the Milvus + Neo4j connections.
+            instance = await asyncio.to_thread(get_memory)
             if instance is not None:
                 logger.info("[startup] memory (mem0/milvus) connection warmed up")
             else:

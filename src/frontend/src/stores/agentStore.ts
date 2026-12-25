@@ -53,13 +53,9 @@ export interface AvailableResources {
 }
 
 interface AgentState {
-  /** All agents visible to current user (admin + own) */
   agents: UserAgentItem[];
-  /** Currently selected agent for chat (null = main agent) */
   currentAgent: UserAgentItem | null;
-  /** Loading state */
   loading: boolean;
-  /** Available MCP/skill resources for binding */
   availableResources: AvailableResources | null;
 
   fetchAgents: () => Promise<void>;

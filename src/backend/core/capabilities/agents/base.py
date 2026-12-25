@@ -163,10 +163,10 @@ class UserAgentBaseService:
 
         agent_id = f"ua_{uuid.uuid4().hex[:16]}"
         creation_history = [{
-            "version": DEFAULT_AGENT_VERSION, "timestamp": self._now_iso(),
+            "version": DEFAULT_AGENT_VERSION, "timestamp": version_history.now_iso(),
             "content": "创建了子智能体", "operator_name": operator_name or user_id or "未知用户", "details": [],
         }]
-        extra_config = self._merge_extra_config(
+        extra_config = version_history.merge_extra_config(
             current_extra=None, incoming_extra=incoming_extra,
             version=DEFAULT_AGENT_VERSION, change_history=creation_history,
         )
@@ -201,19 +201,19 @@ class UserAgentBaseService:
             data["extra_config"] = incoming_extra
         self._validate_build(data, ontology_tags, agent=agent)
 
-        changed_fields = self._collect_changed_fields(agent, data)
+        changed_fields = version_history.collect_changed_fields(agent, data)
         versioned_fields = [f for f in changed_fields if f not in NON_VERSIONED_FIELDS]
         changed_labels = [VERSIONED_FIELDS[f] for f in changed_fields]
         next_version = self._read_version(current_extra)
         change_history = self._read_change_history(current_extra)
 
         if changed_labels:
-            change_summary = self._build_change_summary(changed_fields, data)
-            change_details = self._build_change_details(agent, changed_fields, data)
+            change_summary = version_history.build_change_summary(changed_fields, data)
+            change_details = version_history.build_change_details(agent, changed_fields, data)
             if versioned_fields:
-                next_version = self._increment_version(next_version)
+                next_version = version_history.increment_version(UserAgentBaseService, next_version)
             change_history.append({
-                "version": next_version, "timestamp": self._now_iso(),
+                "version": next_version, "timestamp": version_history.now_iso(),
                 "content": change_summary, "operator_name": operator_name or user_id or "未知用户",
                 "details": change_details,
             })
@@ -221,7 +221,7 @@ class UserAgentBaseService:
 
         payload = {
             **data,
-            "extra_config": self._merge_extra_config(
+            "extra_config": version_history.merge_extra_config(
                 current_extra=current_extra, incoming_extra=incoming_extra,
                 version=next_version, change_history=change_history,
             ),
@@ -318,15 +318,8 @@ class UserAgentBaseService:
         except Exception as exc:
             logger.warning("Audit log failed: %s", exc)
 
-    _normalize_value = staticmethod(version_history.normalize_value)
-    _now_iso = staticmethod(version_history.now_iso)
-    _collect_changed_fields = classmethod(version_history.collect_changed_fields)
-    _build_change_summary = staticmethod(version_history.build_change_summary)
-    _build_change_details = classmethod(version_history.build_change_details)
-    _stringify_detail_value = staticmethod(version_history.stringify_detail_value)
     _normalize_change_details = staticmethod(version_history.normalize_change_details)
     _normalize_version = staticmethod(version_history.normalize_version)
-    _merge_extra_config = staticmethod(version_history.merge_extra_config)
 
     @staticmethod
     def _read_version(extra_config: Optional[Dict[str, Any]]) -> str:
@@ -335,7 +328,3 @@ class UserAgentBaseService:
     @staticmethod
     def _read_change_history(extra_config: Optional[Dict[str, Any]]) -> List[Dict[str, str]]:
         return version_history.read_change_history(UserAgentBaseService, extra_config)
-
-    @staticmethod
-    def _increment_version(version: str) -> str:
-        return version_history.increment_version(UserAgentBaseService, version)

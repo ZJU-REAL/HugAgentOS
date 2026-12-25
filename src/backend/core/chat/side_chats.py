@@ -184,8 +184,6 @@ class SideChatService:
         return candidates[-1]
 
     def list(self, parent_id: str, user_id: str) -> List[Dict[str, Any]]:
-        if reserved_chat_owner(parent_id):
-            raise SideChatError(404, "chat_not_found", "会话不存在或无权访问")
         self._accessible_parent(parent_id, user_id)
         rows = (
             self.db.query(ChatSession)
@@ -222,12 +220,12 @@ def _parent_rows(chat_service: Any, parent_id: str, anchor_seq: int) -> List[Dic
     replacement: List[Dict[str, Any]] = []
     covered = 0
     if ckpt is not None:
-        from core.llm.context.compaction import _is_summary_row
+        from core.llm.context.compaction import is_summary_row
 
         replacement = list((ckpt.extra_data or {}).get("replacement_history") or [])
         covered = chat_service._checkpoint_covered_seq(ckpt)
         if int(covered) > int(anchor_seq):
-            replacement = [row for row in replacement if _is_summary_row(row)]
+            replacement = [row for row in replacement if is_summary_row(row)]
     rows = (
         chat_service.db.query(ChatMessage)
         .filter(ChatMessage.chat_id == parent_id, ChatMessage.chat_seq > int(covered), ChatMessage.chat_seq <= int(anchor_seq))

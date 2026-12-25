@@ -35,20 +35,17 @@ def resolve_wiki(
         raise ResourceNotFoundError(resource_type="kb_wiki", resource_id=kb_id)
     return module
 
-def _guard(exc: Exception, action: str):
-    logger.warning("知识库 Wiki %s 失败: %s", action, exc)
-    raise BadRequestError(f"知识库 Wiki 服务暂不可用（{action}）")
-
 async def _run_wiki(action: str, fn, *args, **kwargs):
     try:
         return await run_db(fn, *args, **kwargs)
     except ResourceNotFoundError:
         raise
     except Exception as exc:
-        _guard(exc, action)
+        logger.warning("知识库 Wiki %s 失败: %s", action, exc)
+        raise BadRequestError(f"知识库 Wiki 服务暂不可用（{action}）")
 
 @router.get("/wiki/capability", summary="平台是否存在可用的 Wiki 知识库")
-async def wiki_capability(user: UserContext = Depends(get_current_user)):
+def wiki_capability(user: UserContext = Depends(get_current_user)):
     from features.knowledge.wiki_router import supports_wiki
     try:
         from features.knowledge.edition import get_provider_name

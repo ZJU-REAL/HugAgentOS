@@ -12,17 +12,14 @@ logger = logging.getLogger(__name__)
 def normalize_approval_mode(raw: Any) -> str:
     """Coerce a stored or user-supplied preset name onto the known vocabulary."""
     mode = str(raw or "").strip().lower()
-    if mode in APPROVAL_MODES:
-        return mode
-    return APPROVAL_ASK
+    return mode if mode in APPROVAL_MODES else APPROVAL_ASK
 
 
 def resolve_approval_mode(explicit: Any, *, user_id: Optional[str]) -> str:
     """本次运行的权限档：调用方显式给了就用它，否则回落到用户自己存的那一档。
 
-    权限档是**每个用户一份**的设置，任何一个新起 agent 的入口（子智能体、
-    计划步骤、后台作业）都该拿到同一份。靠每个调用点各自透传，漏一个就等于
-    悄悄退回「逐项确认」——用户明明选了「完全放开」，换条路径照样被问。
+    子智能体、计划步骤、后台作业等入口都该走这里；靠各处自己透传，漏一个就等于
+    悄悄退回「逐项确认」。
     """
     if explicit is not None:
         return normalize_approval_mode(explicit)

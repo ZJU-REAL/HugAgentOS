@@ -127,9 +127,7 @@ def recent(db, owner=None, limit=100):
     ]
 
 def own(db, user_id, identity):
-    if not re.fullmatch(r"[a-f0-9]{32}", identity):
-        raise HTTPException(404, detail={"code": "diagnostic_not_found"}, headers={"Cache-Control": "no-store"})
-    row = db.get(ContentBlock, PREFIX + identity)
+    row = db.get(ContentBlock, PREFIX + identity) if re.fullmatch(r"[a-f0-9]{32}", identity) else None
     if row is None or row.payload.get("owner") != opaque(user_id):
         raise HTTPException(404, detail={"code": "diagnostic_not_found"}, headers={"Cache-Control": "no-store"})
     return {k: v for k, v in row.payload.items() if k != "owner"}

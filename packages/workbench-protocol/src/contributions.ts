@@ -21,10 +21,8 @@ export function validateContributions(value: unknown, context: ValidationContext
     if (input[kind] !== undefined && (!Array.isArray(input[kind]) || input[kind].length > 200)) error('/' + kind, 'structure', 'Expected at most 200 entries');
   }
   const entries = (kind: string): unknown[] => Array.isArray(input[kind]) && input[kind].length <= 200 ? input[kind] : [];
-  const duplicate = (list: unknown[], item: unknown) => {
-    const id = item && typeof item === 'object' ? (item as {id?: unknown}).id : undefined;
-    return id !== undefined && list.filter(e => e && typeof e === 'object' && (e as {id?: unknown}).id === id).length > 1;
-  };
+  const idOf = (entry: unknown) => (entry as {id?: unknown} | null)?.id;
+  const countId = (kind: string, id: unknown) => entries(kind).filter(entry => idOf(entry) === id).length;
   for (const [index, module] of entries('modules').entries()) {
     const prefix = '/modules/' + index;
     if (!validateModule(module)) {
@@ -32,13 +30,13 @@ export function validateContributions(value: unknown, context: ValidationContext
       continue;
     }
     const item = module as ModuleContribution;
-    if (duplicate(entries('modules'), item)) { error(prefix + '/id', 'duplicate_id', 'Duplicate module ID'); continue; }
+    if (countId('modules', item.id) > 1) { error(prefix + '/id', 'duplicate_id', 'Duplicate module ID'); continue; }
     let valid = true;
     for (const [i, grant] of (item.grants || []).entries()) {
       if (!(context.capabilities ?? HOST_CAPABILITIES).includes(grant) && !grant.startsWith('data_source:')) {
         error(prefix + '/grants/' + i, 'unsupported_capability', 'Required capability is unavailable'); valid = false;
       }
-      if (grant.startsWith('data_source:') && entries('data_sources').filter(source => source && typeof source === 'object' && (source as {id?: unknown}).id === grant.slice(12)).length !== 1) {
+      if (grant.startsWith('data_source:') && countId('data_sources', grant.slice(12)) !== 1) {
         error(prefix + '/grants/' + i, 'invalid_reference', 'Unknown data source'); valid = false;
       }
     }
@@ -46,7 +44,7 @@ export function validateContributions(value: unknown, context: ValidationContext
   }
   for (const [index, app] of entries('applications').entries()) {
     const prefix = '/applications/' + index;
-    if (duplicate(entries('applications'), app)) { error(prefix + '/id', 'duplicate_id', 'Duplicate application ID'); continue; }
+    if (idOf(app) !== undefined && countId('applications', idOf(app)) > 1) { error(prefix + '/id', 'duplicate_id', 'Duplicate application ID'); continue; }
     const issues = validateApplication(app, {...context, modules: result.modules});
     result.errors.push(...issues.map(issue => ({...issue, path: prefix + issue.path})));
     if (!issues.length) {

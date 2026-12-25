@@ -13,8 +13,7 @@ class SystemConfigurationStore:
     def set(self, key: str, value: str | None, updated_by: str = "admin") -> None:
         """Update a config value in DB."""
         try:
-            db = SessionLocal()
-            try:
+            with SessionLocal() as db:
                 row = db.query(SystemConfig).filter(SystemConfig.config_key == key).first()
                 if row is None:
                     logger.warning("[SystemConfigService] key %s not found, skipping set", key)
@@ -22,21 +21,14 @@ class SystemConfigurationStore:
                 row.config_value = value
                 row.updated_by = updated_by
                 db.commit()
-            finally:
-                db.close()
         except Exception as exc:
             logger.error("[SystemConfigService] set(%s) failed: %s", key, exc)
             raise
     def bulk_set(self, items: list[dict], updated_by: str = "admin") -> None:
-        """Batch update multiple config values. Each item: {key, value}.
-
-        For secret fields, masked values (containing '****') are skipped to
-        prevent the frontend from accidentally overwriting real secrets with
-        their masked representation.
-        """
+        """Batch update; each item: {key, value}. Masked secrets ('****') are skipped so the
+        frontend's masked representation never overwrites the real value."""
         try:
-            db = SessionLocal()
-            try:
+            with SessionLocal() as db:
                 for item in items:
                     key = item.get("key", "").strip()
                     value = item.get("value")
@@ -45,25 +37,21 @@ class SystemConfigurationStore:
                     row = db.query(SystemConfig).filter(SystemConfig.config_key == key).first()
                     if row is None:
                         continue
-                    # Skip masked values for secret fields
                     if row.is_secret and isinstance(value, str) and "****" in value:
                         continue
                     row.config_value = value if value != "" else None
                     row.updated_by = updated_by
                 db.commit()
-            finally:
-                db.close()
         except Exception as exc:
             logger.error("[SystemConfigService] bulk_set failed: %s", exc)
             raise
-    def _ensure_seed_rows(self, db) -> None:
-        """Insert any missing seed config rows. Idempotent."""
+    def _ensure_seed_rows(self, db) -> list[SystemConfig]:
+        """Insert any missing seed config rows (idempotent) and return every row."""
         rows_by_key = {row.config_key: row for row in db.query(SystemConfig).all()}
-        existing_keys = set(rows_by_key)
         inserted_keys: set[str] = set()
-        inserted = 0
+
         for key, val, display, desc, group, secret in config_constants.SEED_CONFIGS:
-            if key not in existing_keys:
+            if key not in rows_by_key:
                 row = SystemConfig(
                     config_key=key,
                     config_value=val,
@@ -75,15 +63,16 @@ class SystemConfigurationStore:
                 db.add(row)
                 rows_by_key[key] = row
                 inserted_keys.add(key)
-                inserted += 1
         migrated = self._migrate_legacy_knowledge_config(rows_by_key, inserted_keys)
-        if inserted or migrated:
+        if inserted_keys or migrated:
             db.commit()
             logger.info(
                 "[SystemConfigService] Inserted %d missing seed row(s), migrated %d legacy KB value(s)",
-                inserted,
+                len(inserted_keys),
                 migrated,
             )
+            return db.query(SystemConfig).all()
+        return list(rows_by_key.values())
     @staticmethod
     def _migrate_legacy_knowledge_config(
         rows_by_key: dict[str, SystemConfig],
@@ -91,15 +80,11 @@ class SystemConfigurationStore:
     ) -> int:
         """Move the old shared KB connection into one provider exactly once.
 
-        Older releases stored every external backend in the shared
-        knowledge_base.url/api_key/allowed_dataset_ids rows. Those rows cannot
-        prove which dropdown option they belonged to, and copying them into the
-        currently selected provider can reproduce the original cross-provider
-        leak. Treat them as Dify compatibility values and leave FastGPT/WeKnora
-        empty until each provider is configured explicitly.
-
-        inserted_keys is the one-time guard: after scoped rows exist, later
-        legacy edits can never overwrite provider-specific values.
+        The shared knowledge_base.url/api_key/allowed_dataset_ids rows cannot prove which
+        backend they belonged to, and copying them into the currently selected provider can
+        leak one provider's credentials to another. Treat them as Dify values and leave
+        FastGPT/WeKnora empty until configured. inserted_keys is the one-time guard: once
+        scoped rows exist, legacy edits never overwrite them.
         """
         migrated = 0
         for field in config_constants.PROVIDER_SCOPED_KNOWLEDGE_FIELDS:
@@ -121,11 +106,8 @@ class SystemConfigurationStore:
         new_cache: dict[str, Optional[str]] = {}
         new_meta: dict[str, dict] = {}
         try:
-            db = SessionLocal()
-            try:
-                self._ensure_seed_rows(db)
-                rows = db.query(SystemConfig).all()
-                for row in rows:
+            with SessionLocal() as db:
+                for row in self._ensure_seed_rows(db):
                     new_cache[row.config_key] = row.config_value
                     new_meta[row.config_key] = {
                         "config_key": row.config_key,
@@ -137,8 +119,6 @@ class SystemConfigurationStore:
                         "updated_at": row.updated_at.isoformat() if row.updated_at else None,
                         "updated_by": row.updated_by,
                     }
-            finally:
-                db.close()
         except Exception as exc:
             logger.warning("[SystemConfigService] DB load failed, keeping stale cache: %s", exc)
             raise

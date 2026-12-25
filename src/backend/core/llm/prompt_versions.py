@@ -116,15 +116,8 @@ def upsert_version(
             if description is None:
                 description = src.get("description") or ""
 
-    # On create: if from_id is passed and parts is empty (empty list / not passed),
-    # always treat it as a clone.
-    # Only explicitly passing non-empty parts overrides the clone's source content.
-    if parts and len(parts) > 0:
-        final_parts = normalize_parts(parts)
-    elif from_id and source_parts:
-        final_parts = source_parts
-    else:
-        final_parts = normalize_parts(parts) if parts is not None else []
+    # Only explicitly passed non-empty parts override the cloned source's content.
+    final_parts = normalize_parts(parts) if parts else source_parts
     return prompt_storage.insert_version(
         {
             "id": version_id,

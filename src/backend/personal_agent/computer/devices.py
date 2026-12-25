@@ -4,7 +4,7 @@ import hmac
 import secrets
 import time
 import uuid
-from sqlalchemy import func, select
+from sqlalchemy import delete, exists, func, select, update
 from core.db.engine import SessionLocal
 from core.db.threads import run_in_session
 from personal_agent.computer import receipts
@@ -14,7 +14,6 @@ from personal_agent.constants import DEVICE_CAPABILITIES, DEVICE_COMMAND_SECONDS
 
 COMMAND_KEEP_SECONDS = 24 * 3600
 MAX_DEVICES = 20
-# What a computer may report: the actions, sessions and element reading the device link knows.
 # How long a command may take on the computer: read and steps by DEVICE_COMMAND_SECONDS (a batch
 # includes its after-read), a single old action the old 30 s.
 LEGACY_DEADLINE = 30
@@ -22,6 +21,9 @@ LEGACY_DEADLINE = 30
 RECEIPT_GRACE = 1.0
 # Between wakes the row is read again anyway, so a lost wake costs at most this long.
 WAIT_SLICE = 5.0
+# An idle claim writes the device's last-seen time only when the stored one is this old. Far below
+# DEVICE_ONLINE_WINDOW_S, and the desktop's heartbeat (every 5 s) keeps it fresh anyway.
+_SEEN_FRESH_SECONDS = 6
 
 
 def deadline_for(action):
@@ -79,10 +81,12 @@ def pair(db, user_id, name, platform, capabilities):
     db.commit()
     return {"id": row.id, "token": token, "epoch": row.epoch}
 
-def authenticate(db, ident, token):
+def authenticate(db, ident, token, lock=False):
     row = db.get(PersonalDevice, ident)
     if row is None or row.revoked or not hmac.compare_digest(row.secret_hash, hashlib.sha256(token.encode()).hexdigest()):
         raise LookupError("Device unavailable")
+    if lock:
+        db.refresh(row, with_for_update=True)
     return row
 
 def list_devices(user_id):
@@ -104,9 +108,15 @@ def _listed(r):
 def prune_commands(db):
     """Remove commands that ended a day ago: their receipts can hold whole screenshots.
     Run by the background maintenance loop, not on every queued command."""
-    from sqlalchemy import delete
     db.execute(delete(PersonalDeviceCommand).where(PersonalDeviceCommand.deadline < time.time() - COMMAND_KEEP_SECONDS))
     db.commit()
+
+
+def queued_commands(device, now):
+    """The screen commands the device may still take."""
+    return select(PersonalDeviceCommand).where(PersonalDeviceCommand.device_id == device.id,
+        PersonalDeviceCommand.epoch == device.epoch, PersonalDeviceCommand.status == "queued",
+        PersonalDeviceCommand.deadline > now)
 
 
 def take_command(db, device):
@@ -114,9 +124,7 @@ def take_command(db, device):
     At most once: a sent command is never handed out again (screen input is not safe to repeat);
     the local receipt journal handles transport retries."""
     if not device.control_enabled: return None
-    row = db.scalar(select(PersonalDeviceCommand).where(PersonalDeviceCommand.device_id == device.id,
-        PersonalDeviceCommand.epoch == device.epoch, PersonalDeviceCommand.status == "queued",
-        PersonalDeviceCommand.deadline > time.time()).order_by(PersonalDeviceCommand.deadline).with_for_update(skip_locked=True).limit(1))
+    row = db.scalar(queued_commands(device, time.time()).order_by(PersonalDeviceCommand.deadline).with_for_update(skip_locked=True).limit(1))
     if row is None: return None
     task = db.get(PersonalWorkItem, row.work_item_id)
     if not task or task.status != "running" or task.run_id != row.run_id or not task.lease_until or task.lease_until < time.time():
@@ -135,13 +143,27 @@ def poll(db, ident, token):
     return result
 
 
+def _work_waits(db, device, kinds, now):
+    """Whether claim() may find something to hand out: the queries of take_command and take_operation, unlocked."""
+    from personal_agent.sessions import session_queue
+    waits = []
+    if "command" in kinds and device.control_enabled: waits.append(exists(queued_commands(device, now)))
+    if "session" in kinds and device.sessions_enabled: waits.append(exists(session_queue.waiting_operations(device, now)))
+    return bool(waits) and any(db.execute(select(*waits)).one())
+
+
 def claim(db, ident, token, kinds):
     """Protocol 2: the next screen command and session operation for the device's idle lanes,
     under one authentication and one transaction."""
     from personal_agent.sessions import session_queue
-    device = authenticate(db, ident, token)
-    db.refresh(device, with_for_update=True)
     now = time.time()
+    device = authenticate(db, ident, token)
+    if device.last_seen and now - device.last_seen < _SEEN_FRESH_SECONDS and not _work_waits(db, device, kinds, now):
+        # An idle desktop asks twice a second: that takes no row lock and writes nothing while its
+        # last report is fresh. Anything that waits is taken below, under the lock.
+        db.rollback()
+        return {"command": None, "operation": None}
+    device = authenticate(db, ident, token, lock=True)
     device.last_seen = now
     result = {"command": take_command(db, device) if "command" in kinds else None,
               "operation": session_queue.take_operation(db, device, now) if "session" in kinds else None}
@@ -176,7 +198,7 @@ def acknowledge(db, ident, token, command_id, result):
     return {"accepted": True}
 
 def _queue_command(db, task_id, user_id, ident, action):
-    """Queue the command; returns (command_id, epoch), or a waiting notice."""
+    """Queue the command; returns (command_id, epoch, deadline), or a waiting notice."""
     device = db.scalar(select(PersonalDevice).where(PersonalDevice.id == ident, PersonalDevice.user_id == user_id, PersonalDevice.revoked == 0).with_for_update())
     if device is None: raise LookupError("Device not found")
     if not device.control_enabled:return {"waiting": True, "message": "请在本地电脑允许接管"}
@@ -241,8 +263,7 @@ async def execute_command(task_id, user_id, ident, action):
 
 def consent(db,ident,token,enabled):
     """Legacy (protocol 1) consent report; newer desktops send it with every heartbeat."""
-    device=authenticate(db,ident,token)
-    db.refresh(device,with_for_update=True)
+    device = authenticate(db, ident, token, lock=True)
     if device.revoked:raise LookupError("Device unavailable")
     _set_control(db, device, enabled)
     device.last_seen=time.time();db.commit()
@@ -251,7 +272,6 @@ def consent(db,ident,token,enabled):
 
 def _set_control(db, device, enabled):
     """Withdrawing control revokes every command not yet answered, under a new epoch."""
-    from sqlalchemy import update
     if not enabled and device.control_enabled:
         device.epoch += 1
         db.execute(update(PersonalDeviceCommand).where(PersonalDeviceCommand.device_id == device.id,
@@ -272,8 +292,7 @@ def heartbeat(db, ident, token, control_enabled, sessions_enabled, capabilities=
     """
     from personal_agent.sessions import session_queue
     reported = None if capabilities is None else checked_capabilities(capabilities)
-    device = authenticate(db, ident, token)
-    db.refresh(device, with_for_update=True)
+    device = authenticate(db, ident, token, lock=True)
     if device.revoked: raise LookupError("Device unavailable")
     if reported is not None and reported != sorted(device.capabilities or []): device.capabilities = reported
     reported_link = {key: str(value)[:LINK_FIELD_CHARS] for key, value in

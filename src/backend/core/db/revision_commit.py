@@ -2,20 +2,17 @@
 
 A write that changes watched configuration only marks the revisions it moves
 (:func:`mark`); the new tokens are upserted just before the outermost commit,
-after the transaction's own pending changes are flushed. The revision row is
-therefore locked only between that upsert and the commit, always as the
-transaction's last lock: revoking writes do not queue behind one another's
-whole transactions, and a transaction that holds a revision row never waits for
-a row lock another transaction holds (no lock-order deadlock on PostgreSQL).
-Several revisions of one transaction are written in key order.
+after the pending changes are flushed, in key order. The revision row is thus
+always the transaction's last lock: revoking writes do not queue behind one
+another's whole transactions, and a holder of a revision row never waits for
+another row lock (no lock-order deadlock on PostgreSQL).
 
 A rolled-back transaction writes nothing. A rolled-back savepoint keeps the
 marks of its outer transaction, so at worst one revision moves needlessly.
 
-Revisions that follow ORM writes to tables declare them with :func:`watch`; one
-listener pair walks each flush and each write statement once and marks every
-revision a touched table belongs to. Writes the listeners cannot see (statements
-on a ``Connection``, rows of shared tables) call :func:`mark` themselves.
+ORM writes are matched through :func:`watch`: one listener pair walks each flush
+and write statement once. Writes the listeners cannot see (statements on a
+``Connection``, rows of shared tables) call :func:`mark` themselves.
 """
 
 from __future__ import annotations

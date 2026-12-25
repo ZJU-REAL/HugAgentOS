@@ -109,7 +109,6 @@ def _validate(baseline):
     if (
         not isinstance(baseline, dict)
         or "1" not in baseline
-        or not baseline
         or len(baseline) > 10000
         or any(
             not isinstance(pid, str)

@@ -1,23 +1,18 @@
 """Shared sessions operations; callers supply authenticated identity."""
 
 import logging
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 
 import core.chat.service as chat_services_ChatService_module
-
 from core.auth.edition import can_delete_session
-
 from core.infra.exceptions import ResourceNotFoundError
-
 from core.infra.responses import created_response, paginated_response, success_response
-
 from fastapi import HTTPException, status
-
 from fastapi.responses import Response
-
 from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
+
 
 def session_to_dict(s) -> dict:
     """Convert a ChatSession ORM object to the edition-neutral API response."""
@@ -68,17 +63,12 @@ def list_chats(
     """
     chat_service = chat_services_ChatService_module.ChatService(db)
 
-    # Parse filters
-    pinned_only = filter == "pinned=true" if filter else False
-    favorite_only = filter == "favorite=true" if filter else False
-
-    # Get sessions
-    sessions, total, total_pages = chat_service.list_sessions(
+    sessions, total, _total_pages = chat_service.list_sessions(
         user_id=user.user_id,
         page=page,
         page_size=page_size,
-        pinned_only=pinned_only,
-        favorite_only=favorite_only,
+        pinned_only=filter == "pinned=true",
+        favorite_only=filter == "favorite=true",
         exclude_automation=exclude_automation,
     )
 
@@ -178,7 +168,7 @@ def update_chat(chat_id, request, user=None, db=None):
     pair = chat_service.get_session_with_access(chat_id, user_id)
     if pair is None:
         raise ResourceNotFoundError(resource_type="chat_session", resource_id=chat_id)
-    session, level = pair
+    _, level = pair
     # Serialize metadata merges and explicit renames. Refresh the identity-map
     # object under the lock so an older PATCH cannot clear a newer rename pin.
     from core.db.models import ChatSession
@@ -188,51 +178,31 @@ def update_chat(chat_id, request, user=None, db=None):
         ChatSession.deleted_at.is_(None),
     ).populate_existing().with_for_update().one()
 
-    # title: modifiable by admin / edit
-    title_change: Optional[str] = None
-    if request.title is not None:
-        if level not in ("admin", "edit"):
-            raise HTTPException(status_code=403, detail="只读共享会话，标题仅创建者可改")
-        title_change = request.title
-
-    # metadata: owner (admin) only
-    metadata_change: Optional[dict] = None
-    if request.metadata is not None:
-        if level != "admin":
-            raise HTTPException(status_code=403, detail="会话元数据仅创建者可改")
-        metadata_change = request.metadata
+    if request.title is not None and level not in ("admin", "edit"):
+        raise HTTPException(status_code=403, detail="只读共享会话，标题仅创建者可改")
+    if request.metadata is not None and level != "admin":
+        raise HTTPException(status_code=403, detail="会话元数据仅创建者可改")
 
     from core.chat.edition import update_member_state
 
-    member_state_updated = False
-    if request.pinned is not None or request.favorite is not None:
-        member_state_updated = update_member_state(
-            db,
-            session,
-            user_id,
-            pinned=request.pinned,
-            favorite=request.favorite,
-        )
-    if member_state_updated:
-        pin_change = None
-        fav_change = None
-    else:
-        # Non-shared: keep the old semantics, but only the owner may write
-        if (request.pinned is not None or request.favorite is not None) and level != "admin":
+    pin_change, fav_change = request.pinned, request.favorite
+    if pin_change is not None or fav_change is not None:
+        # In a shared chat these belong to the member; otherwise to the chat, owner only.
+        if update_member_state(db, session, user_id, pinned=pin_change, favorite=fav_change):
+            pin_change = fav_change = None
+        elif level != "admin":
             raise HTTPException(status_code=403, detail="非共享会话的置顶/收藏仅创建者可改")
-        pin_change = request.pinned
-        fav_change = request.favorite
 
     fields: Dict[str, Any] = {}
-    if title_change is not None:
-        fields["title"] = title_change
+    if request.title is not None:
+        fields["title"] = request.title
     if pin_change is not None:
         fields["pinned"] = pin_change
     if fav_change is not None:
         fields["favorite"] = fav_change
-    if metadata_change is not None:
-        fields["extra_data"] = metadata_change
-    if title_change is not None or (session.extra_data or {}).get("title_manually_set"):
+    if request.metadata is not None:
+        fields["extra_data"] = request.metadata
+    if request.title is not None or (session.extra_data or {}).get("title_manually_set"):
         # Any explicit title PATCH is a user rename, including edits by shared
         # conversation editors. Auxiliary model results must not overwrite it.
         fields["extra_data"] = {**(fields.get("extra_data") or {}), "title_manually_set": True}

@@ -42,7 +42,6 @@ async def readiness_check():
     """
     checks = {}
 
-    # Check database
     try:
         await run_in_session(lambda db: db.execute(text("SELECT 1")))
         checks["database"] = True
@@ -50,42 +49,27 @@ async def readiness_check():
         logger.error("database_health_check_failed", error=str(e))
         checks["database"] = False
 
-    # Check storage
     try:
-        storage = get_storage()
-        checks["storage"] = storage is not None
+        checks["storage"] = get_storage() is not None
     except Exception as e:
         logger.error("storage_health_check_failed", error=str(e))
         checks["storage"] = False
 
-    # Check Redis
-    redis_url = settings.redis.url
-    if redis_url:
+    if settings.redis.url:
         try:
             from core.infra.redis import get_redis
-            r = get_redis()
-            await r.ping()
+
+            await get_redis().ping()
             checks["redis"] = True
         except Exception as e:
             logger.error("redis_health_check_failed", error=str(e))
             checks["redis"] = False
 
-    # Check user center
-    auth_mode = settings.auth.mode
-    if auth_mode != "mock":
-        try:
-            checks["user_center"] = True
-        except Exception as e:
-            logger.error("user_center_health_check_failed", error=str(e))
-            checks["user_center"] = False
-    else:
-        checks["user_center"] = True
+    checks["user_center"] = True
 
     all_ready = all(checks.values())
-    status_code = 200 if all_ready else 503
-
     return JSONResponse(
-        status_code=status_code,
+        status_code=200 if all_ready else 503,
         content={
             "ready": all_ready,
             "checks": checks,

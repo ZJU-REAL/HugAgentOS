@@ -47,11 +47,7 @@ def persist_progress(event: dict) -> None:
         )
         if session is None:
             return
-        run = (
-            db.query(ChatRun).filter_by(run_id=event["run_id"], chat_id=event["chat_id"]).first()
-            if event["run_id"]
-            else None
-        )
+        run = db.query(ChatRun).filter_by(run_id=event["run_id"], chat_id=event["chat_id"]).first()
         stored = {
             **event,
             "message_id": event.get("message_id") or getattr(run, "message_id", "") or "",

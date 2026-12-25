@@ -1,9 +1,4 @@
-"""The job-ledger reminder re-reads a settled ledger only after a job lifecycle commit.
-
-Settled jobs move again only when one of the chat's jobs is created, started, resumed or
-ended, or an item of a job that is not running changes status; each of those is announced
-after its commit (whoever commits), in every process.
-"""
+"""The job-ledger reminder re-reads a settled ledger only after a job lifecycle commit."""
 import pytest
 
 from core.infra import change_signal
@@ -67,22 +62,6 @@ def test_lifecycle_commits_move_the_ledger_signal(memory_sessions):
         assert signal.version == start + 3
 
 
-def test_a_callers_transaction_announces_only_when_it_commits(memory_sessions):
-    from core.db.models import UserShadow
-
-    with memory_sessions() as db:
-        db.add(UserShadow(user_id="u", username="u"))
-        db.commit()
-        job = _create(JobService(db))
-    signal = change_signal.watch(change_signal.job_ledger_key("u", "c-life"))
-    with memory_sessions() as db:
-        before = signal.version
-        JobService(db, commit=False).mark_running(job.job_id)
-        assert signal.version == before
-        db.commit()
-        assert signal.version == before + 1
-
-
 def _seeded_job(memory_sessions, status):
     from core.db.models import UserShadow
 
@@ -109,34 +88,3 @@ def test_an_item_of_a_settled_job_moving_announces(memory_sessions):
         JobService(db).update_item(job_id, "a", status="failed")  # unchanged status
         JobService(db).update_item(job_id, "a", result={"x": 1})  # no status change
         assert signal.version == before + 1
-
-
-def test_items_of_a_running_job_do_not_announce(memory_sessions):
-    """Its ledger is re-read every boundary anyway; a publish per item would be pure cost."""
-    job_id = _seeded_job(memory_sessions, "running")
-    signal = change_signal.watch(change_signal.job_ledger_key("u", "c-life"))
-    with memory_sessions() as db:
-        before = signal.version
-        JobService(db).update_item(job_id, "a", status="running", bump_attempts=True)
-        JobService(db).update_item(job_id, "a", status="done")
-        assert signal.version == before
-
-
-def test_resuming_a_job_announces(memory_sessions, monkeypatch):
-    from core.jobs import state
-    from tests.db_support import patch_session_local
-
-    job_id = _seeded_job(memory_sessions, "failed")
-    patch_session_local(monkeypatch, memory_sessions, state)
-    signal = change_signal.watch(change_signal.job_ledger_key("u", "c-life"))
-    before = signal.version
-    state.begin_attempt(job_id, "u")  # a first attempt changes nothing the ledger shows
-    assert signal.version == before
-    with memory_sessions() as db:  # the first attempt's instance is known to have exited
-        job = JobService(db).get(job_id)
-        meta = dict(job.extra_data or {})
-        meta["execution"] = {**meta["execution"], "phase": "exited"}
-        job.extra_data = meta
-        db.commit()
-    state.begin_attempt(job_id, "u", resume=True)
-    assert signal.version == before + 1

@@ -79,21 +79,7 @@ def headers(reference, base_url, captured_state=None):
     from features.desktop.observability.context import context_headers
     return {"Authorization": "Bearer " + token, "X-Desktop-Device-Id": device, **context_headers(model=True)}
 
-def request_hook(reference, base_url):
-    captured = bind(reference, base_url)
-    prefix = str(base_url).rstrip("/") + "/"
-
-    async def authorize(request):
-        if not str(request.url).startswith(prefix):
-            raise CloudUnavailable("cloud model request changed its destination")
-        request.headers.update(headers(reference, base_url, captured))
-    return authorize, captured
-
-def sync_client_kwargs(reference, base_url, *, timeout=600):
-    """Inject the same account guard into synchronous OpenAI/embedding clients."""
-    if not is_reference(reference):
-        return {}
-    import httpx
+def _authorizer(reference, base_url):
     captured = bind(reference, base_url)
     prefix = str(base_url).rstrip("/") + "/"
 
@@ -101,6 +87,21 @@ def sync_client_kwargs(reference, base_url, *, timeout=600):
         if not str(request.url).startswith(prefix):
             raise CloudUnavailable("cloud model request changed its destination")
         request.headers.update(headers(reference, base_url, captured))
+    return authorize, captured
+
+def request_hook(reference, base_url):
+    authorize, captured = _authorizer(reference, base_url)
+
+    async def authorize_async(request):
+        authorize(request)
+    return authorize_async, captured
+
+def sync_client_kwargs(reference, base_url, *, timeout=600):
+    """Inject the same account guard into synchronous OpenAI/embedding clients."""
+    if not is_reference(reference):
+        return {}
+    import httpx
+    authorize, _ = _authorizer(reference, base_url)
     return {"http_client": httpx.Client(timeout=timeout, event_hooks={"request": [authorize]})}
 
 def prepare_request_headers(api_key, base_url, captured_state=None):

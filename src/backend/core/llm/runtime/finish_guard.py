@@ -41,14 +41,6 @@ def pin_files(file_ids: list[str]) -> int:
                 count += 1
         except Exception as exc:  # noqa: BLE001
             logger.warning("[finish_guard] _direct_pin failed for %s: %s", fid, exc)
-    # Only mark_active when at least one pin succeeded — avoid an empty set still
-    # calling mark_active, which would leave the workspace in an "active but pinned=[]"
-    # state (although downstream currently does not rely on the active flag for
-    # gating, this is a more robust invariant).
     if count > 0:
-        try:
-            from core.llm.runtime import workspace as _ws
-            _ws.mark_active()
-        except Exception:
-            logger.warning("[finish_guard] failed to mark workspace active", exc_info=True)
+        _ws.mark_active()  # never "active" with nothing pinned
     return count

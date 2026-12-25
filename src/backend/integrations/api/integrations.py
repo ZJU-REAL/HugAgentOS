@@ -1,10 +1,8 @@
 """Third-party account integrations: /v1/integrations/*
 
-Currently provides DingTalk account connection (for the dingtalk skill / dws CLI). Device-flow OAuth:
-the frontend first POSTs ``/login`` to obtain a verification URL + user_code to present to the user; after the
-user approves in DingTalk, the frontend polls ``/login/poll`` until connected. Credential persistence and
-orchestration are in core/services/dingtalk_service.py and
-internal design docs.
+DingTalk and Lark use device-flow OAuth: the frontend POSTs ``/login`` to obtain a verification URL + user_code
+to present to the user, then polls ``/login/poll`` until connected. Orchestration lives in each
+``integrations/<name>/service.py``.
 """
 
 from __future__ import annotations
@@ -24,22 +22,24 @@ from integrations.yida.service import YidaService
 router = APIRouter(prefix="/v1/integrations", tags=["Integrations"])
 
 
+async def _status(svc, user: UserContext, probe: bool):
+    read = svc.probe_status if probe else svc.get_status
+    return success_response(data=await read(str(user.user_id)))
+
+
 @router.get("/dingtalk/status", summary="查询钉钉连接状态")
 async def dingtalk_status(
     probe: bool = Query(False, description="true 时到沙箱实时核对登录态并对账"),
     user: UserContext = Depends(get_current_user),
 ):
-    svc = DingTalkService()
-    data = await svc.probe_status(str(user.user_id)) if probe else await svc.get_status(str(user.user_id))
-    return success_response(data=data)
+    return await _status(DingTalkService(), user, probe)
 
 
 @router.post("/dingtalk/login", summary="发起钉钉设备流登录")
 async def dingtalk_login(
     user: UserContext = Depends(get_current_user),
 ):
-    svc = DingTalkService()
-    data = await svc.start_device_login(str(user.user_id))
+    data = await DingTalkService().start_device_login(str(user.user_id))
     return success_response(data=data)
 
 
@@ -47,8 +47,7 @@ async def dingtalk_login(
 async def dingtalk_login_poll(
     user: UserContext = Depends(get_current_user),
 ):
-    svc = DingTalkService()
-    data = await svc.poll_login(str(user.user_id))
+    data = await DingTalkService().poll_login(str(user.user_id))
     return success_response(data=data)
 
 
@@ -56,12 +55,8 @@ async def dingtalk_login_poll(
 async def dingtalk_disconnect(
     user: UserContext = Depends(get_current_user),
 ):
-    svc = DingTalkService()
-    data = await svc.disconnect(str(user.user_id))
+    data = await DingTalkService().disconnect(str(user.user_id))
     return success_response(data=data)
-
-
-# ── Lark account connection (feishu-cli plugin / lark-cli): scan-QR device flow, same structure as DingTalk ──
 
 
 @router.get("/lark/status", summary="查询飞书连接状态")
@@ -69,17 +64,14 @@ async def lark_status(
     probe: bool = Query(False, description="true 时真实 API 探活并对账"),
     user: UserContext = Depends(get_current_user),
 ):
-    svc = LarkService()
-    data = await svc.probe_status(str(user.user_id)) if probe else await svc.get_status(str(user.user_id))
-    return success_response(data=data)
+    return await _status(LarkService(), user, probe)
 
 
 @router.post("/lark/login", summary="发起飞书设备流登录（扫码）")
 async def lark_login(
     user: UserContext = Depends(get_current_user),
 ):
-    svc = LarkService()
-    data = await svc.start_device_login(str(user.user_id))
+    data = await LarkService().start_device_login(str(user.user_id))
     return success_response(data=data)
 
 
@@ -87,8 +79,7 @@ async def lark_login(
 async def lark_login_poll(
     user: UserContext = Depends(get_current_user),
 ):
-    svc = LarkService()
-    data = await svc.poll_login(str(user.user_id))
+    data = await LarkService().poll_login(str(user.user_id))
     return success_response(data=data)
 
 
@@ -96,13 +87,11 @@ async def lark_login_poll(
 async def lark_disconnect(
     user: UserContext = Depends(get_current_user),
 ):
-    svc = LarkService()
-    data = await svc.disconnect(str(user.user_id))
+    data = await LarkService().disconnect(str(user.user_id))
     return success_response(data=data)
 
 
-# ── Yida account connection (yida plugin / openyida CLI): scan-QR login executed via the user's sandbox ──
-# Unlike DingTalk/Lark — the backend does not install Node; start/poll both run openyida inside that user's sandbox
+# Yida: unlike DingTalk/Lark, the backend does not install Node; start/poll both run openyida inside that user's sandbox
 # (the sandbox pre-installs the CLI + mounts a persistent working directory); no DB table, the cookie file is the
 # source of truth for the connection. For multi-org accounts, poll returns corp_selection + organizations; the
 # frontend lets the user pick, then re-polls with corp_id.
@@ -117,13 +106,7 @@ async def yida_status(
     probe: bool = Query(False, description="true 时向宜搭发起只读请求，实时核对登录态"),
     user: UserContext = Depends(get_current_user),
 ):
-    svc = YidaService()
-    data = (
-        await svc.probe_status(str(user.user_id))
-        if probe
-        else await svc.get_status(str(user.user_id))
-    )
-    return success_response(data=data)
+    return await _status(YidaService(), user, probe)
 
 
 @router.post("/yida/login", summary="发起宜搭扫码登录（借用户沙箱出二维码）")
@@ -153,8 +136,7 @@ async def yida_disconnect(
     return success_response(data=data)
 
 
-# ── Email account connection (email plugin / himalaya CLI): IMAP/SMTP auth code, synchronous binding ──
-# Unlike DingTalk/Lark — email has no device flow / no QR code / no OAuth; binding is synchronous "save form → validate",
+# Email: unlike DingTalk/Lark, it has no device flow / no QR code / no OAuth; binding is synchronous "save form → validate",
 # so there is no /login/poll; the connection is completed by POST /connect submitting the credential form.
 
 
@@ -179,9 +161,7 @@ async def email_status(
     probe: bool = Query(False, description="true 时真实连通性探活并对账"),
     user: UserContext = Depends(get_current_user),
 ):
-    svc = EmailService()
-    data = await svc.probe_status(str(user.user_id)) if probe else await svc.get_status(str(user.user_id))
-    return success_response(data=data)
+    return await _status(EmailService(), user, probe)
 
 
 @router.post("/email/connect", summary="绑定电子邮箱（保存凭据并同步校验）")
@@ -189,8 +169,7 @@ async def email_connect(
     body: _EmailConnectRequest,
     user: UserContext = Depends(get_current_user),
 ):
-    svc = EmailService()
-    data = await svc.connect(
+    data = await EmailService().connect(
         str(user.user_id),
         email_address=body.email_address,
         secret=body.secret,
@@ -204,6 +183,5 @@ async def email_connect(
 async def email_disconnect(
     user: UserContext = Depends(get_current_user),
 ):
-    svc = EmailService()
-    data = await svc.disconnect(str(user.user_id))
+    data = await EmailService().disconnect(str(user.user_id))
     return success_response(data=data)

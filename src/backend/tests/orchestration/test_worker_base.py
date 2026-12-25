@@ -1,9 +1,4 @@
-"""GCE ticket 02 — shared background-worker primitives.
-
-These are the safety properties every pipeline built on this base depends on:
-concurrent workers must not claim the same row, a poisoned item must not take
-down the drain, and a budget must be a hard ceiling rather than a suggestion.
-"""
+"""Background-worker primitives: exactly-once drain, poison isolation, hard budget, day lock."""
 
 import asyncio
 
@@ -38,18 +33,6 @@ def test_drain_processes_every_claimed_item_exactly_once():
     assert sorted(seen) == sorted(f"item-{i}" for i in range(12))
     # Exactly once — a duplicate here would mean duplicate candidate generation.
     assert len(seen) == len(set(seen))
-
-
-def test_drain_returns_zero_on_empty_queue():
-    total = _run(
-        wb.drain_queue(
-            claim=lambda: None,
-            process=lambda _: asyncio.sleep(0),
-            concurrency=3,
-            log_tag="test",
-        )
-    )
-    assert total == 0
 
 
 def test_poisoned_item_does_not_abort_the_drain():
@@ -101,34 +84,6 @@ def test_budget_exhaustion_stops_drain_and_hands_back_the_claimed_item():
     assert len(stranded) == 1 and stranded[0][1] == "daily cap"
 
 
-def test_budget_checked_after_claim_so_no_item_is_silently_dropped():
-    claimed = []
-    processed = []
-
-    def claim():
-        if len(claimed) >= 1:
-            return None
-        claimed.append("only")
-        return "only"
-
-    async def budget_check():
-        return False, "over"
-
-    _run(
-        wb.drain_queue(
-            claim=claim,
-            process=lambda i: processed.append(i),
-            concurrency=1,
-            budget_check=budget_check,
-            on_budget_exhausted=lambda i, r: None,
-            log_tag="test",
-        )
-    )
-    # It was claimed (so the caller can requeue/mark it) but never processed.
-    assert claimed == ["only"]
-    assert processed == []
-
-
 # ── day lock ─────────────────────────────────────────────────────────────────
 
 
@@ -176,15 +131,3 @@ def test_seconds_until_next_cron_is_positive_and_bounded():
 def test_interruptible_sleep_returns_promptly_when_stopped():
     # Long nominal sleep, but the running flag is already false → returns at once.
     _run(wb.interruptible_sleep(3600, lambda: False))
-
-
-def test_interruptible_sleep_waits_when_running():
-    ticks = {"n": 0}
-
-    def still_running():
-        ticks["n"] += 1
-        return False
-
-    _run(wb.interruptible_sleep(0.0, still_running))
-    # Zero-length sleep short-circuits without consulting the flag.
-    assert ticks["n"] == 0

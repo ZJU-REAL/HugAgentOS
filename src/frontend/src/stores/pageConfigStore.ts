@@ -2,8 +2,6 @@ import { create } from 'zustand';
 import { mergePageConfig, type PageConfig } from '../utils/pageConfigDefaults';
 import { loadJsonPref, removeLocal, saveJsonPref } from '../storage';
 import { API_BASE } from '../utils/apiBase';
-import { DEFAULT_APP_CONFIG } from '../constants/pageConfig';
-
 
 export interface AppItem {
   id: string;
@@ -16,36 +14,6 @@ export interface AppItem {
 
 export interface AppConfig {
   apps: AppItem[];
-}
-
-
-
-function normalizeAppItem(item: unknown): AppItem | null {
-  if (!item || typeof item !== 'object') return null;
-  const raw = item as Record<string, unknown>;
-  const id = typeof raw.id === 'string' ? raw.id.trim() : '';
-  if (!id) return null;
-  return {
-    id,
-    enabled: raw.enabled !== false,
-    name: typeof raw.name === 'string' && raw.name ? raw.name : id,
-    description: typeof raw.description === 'string' ? raw.description : '',
-    url: typeof raw.url === 'string' ? raw.url : '',
-    icon: typeof raw.icon === 'string' ? raw.icon : undefined,
-  };
-}
-
-function mergeAppConfig(remote: unknown): AppConfig {
-  if (!remote || typeof remote !== 'object') {
-    return { apps: [...DEFAULT_APP_CONFIG.apps] };
-  }
-  const raw = remote as Record<string, unknown>;
-  const list = Array.isArray(raw.apps) ? raw.apps : null;
-  if (list) {
-    const apps = list.map(normalizeAppItem).filter((a): a is AppItem => a !== null);
-    return { apps };
-  }
-  return { apps: [...DEFAULT_APP_CONFIG.apps] };
 }
 
 function composeVersionKey(pageVer: string | null, appVer: string | null): string | null {
@@ -77,7 +45,6 @@ function takeEarlyRequest(): Promise<unknown> | null {
 interface DocsResponse {
   data?: {
     page_config?: Partial<PageConfig> | null;
-    app_config?: unknown;
     page_config_updated_at?: string | null;
     app_config_updated_at?: string | null;
     prompt_hub?: unknown;
@@ -108,7 +75,6 @@ async function requestDocs(): Promise<DocsResponse | null> {
 
 interface PageConfigState {
   config: PageConfig;
-  appConfig: AppConfig;
   updatedAt: string | null;
   appConfigUpdatedAt: string | null;
   /** `/content/docs` also carries the prompt library; cached here so the Prompt Hub needs no request of its own. */
@@ -123,7 +89,6 @@ interface PageConfigState {
 
 export const usePageConfigStore = create<PageConfigState>((set, get) => ({
   config: mergePageConfig(loadJsonPref(PAGE_CONFIG_CACHE_KEY, {})),
-  appConfig: DEFAULT_APP_CONFIG,
   updatedAt: null,
   appConfigUpdatedAt: null,
   promptHub: [],
@@ -138,11 +103,9 @@ export const usePageConfigStore = create<PageConfigState>((set, get) => ({
       if (!body) return;
       const data = body.data || {};
       const remote = data.page_config || null;
-      const remoteApp = data.app_config || null;
       cachePageConfig(remote);
       set({
         config: mergePageConfig(remote),
-        appConfig: mergeAppConfig(remoteApp),
         updatedAt: data.page_config_updated_at || null,
         appConfigUpdatedAt: data.app_config_updated_at || null,
         promptHub: normalizePromptHub(data.prompt_hub),

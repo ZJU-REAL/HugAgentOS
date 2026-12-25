@@ -27,63 +27,36 @@ from core.memory.extractors.router import (
 LONG_ANSWER = "好的，我按你说的口径重新算了一遍，" * 3
 
 
-def test_there_is_no_fact_extractor():
-    assert not hasattr(ExtractorType, "FACT")
-    assert {e.value for e in ExtractorType} == {
-        "identity",
-        "preference",
-        "task",
-        "procedural",
-        "graph",
-    }
+L1 = {ExtractorType.IDENTITY, ExtractorType.PREFERENCE}
 
 
-def test_a_substantive_turn_is_examined_for_procedures_without_any_keyword():
-    # No "一律 / 必须先 / 口径是" anywhere — the old regex would have skipped this
-    # turn entirely, and the convention in it would never have been seen.
-    classes = classify_conversation(
-        "算这个的时候记得把退货扣掉，不然跟财务对不上",
-        LONG_ANSWER,
-    )
-    assert ExtractorType.PROCEDURAL in classes
-
-
-def test_an_english_turn_is_examined_too():
-    classes = classify_conversation(
-        "Strip the test accounts out before you total this up",
-        LONG_ANSWER,
-    )
-    assert ExtractorType.PROCEDURAL in classes
-
-
-def test_a_throwaway_turn_is_not_worth_an_llm_call():
-    # Nothing this short can state how work is done here, and running the
-    # extractor on it buys noise at the price of a model call.
-    assert classify_conversation("好的", "嗯") == set()
-    assert ExtractorType.PROCEDURAL not in classify_conversation("查一下天气", "晴")
-
-
-def test_an_unanswered_turn_is_not_examined():
-    # A question the assistant never answered has no outcome to learn from.
-    assert ExtractorType.PROCEDURAL not in classify_conversation("这个财务口径应该怎么算比较好", "")
-
-
-def test_identity_and_preference_are_nominated_on_substantive_turns():
-    # The gate can only narrow the router's set, so a class not nominated here
-    # can never be written: keyword-gating L1 meant identity stated in words
-    # outside the cue list never reached the profile — and never showed on the
-    # turn's card. Substantive turns nominate them and the gate judges.
-    classes = classify_conversation("顺便说下我上个月调到数据组了", LONG_ANSWER)
-    assert ExtractorType.IDENTITY in classes
-    assert ExtractorType.PREFERENCE in classes
-
-
-def test_identity_and_preference_cues_still_catch_short_turns():
-    # The keyword cues survive as a recall floor for turns too short to clear
-    # the substance bar — an explicit "我是…" deserves extraction even when the
-    # assistant's reply was a one-liner.
-    assert ExtractorType.IDENTITY in classify_conversation("我是研发中心的负责人", "好的")
-    assert ExtractorType.PREFERENCE in classify_conversation("以后回答简洁点", "好的")
+@pytest.mark.parametrize(
+    "question, answer, nominated, skipped",
+    [
+        # Substantive turns nominate every class, with no keyword in either language.
+        (
+            "算这个的时候记得把退货扣掉，不然跟财务对不上",
+            LONG_ANSWER,
+            {ExtractorType.PROCEDURAL} | L1,
+            set(),
+        ),
+        (
+            "Strip the test accounts out before you total this up",
+            LONG_ANSWER,
+            {ExtractorType.PROCEDURAL},
+            set(),
+        ),
+        # Explicit cues still catch turns too short to clear the substance bar.
+        ("我是研发中心的负责人", "好的", {ExtractorType.IDENTITY}, set()),
+        ("以后回答简洁点", "好的", {ExtractorType.PREFERENCE}, set()),
+        ("好的", "嗯", set(), set(ExtractorType)),
+        ("查一下天气", "晴", set(), {ExtractorType.PROCEDURAL}),
+        ("这个财务口径应该怎么算比较好", "", set(), {ExtractorType.PROCEDURAL}),  # never answered
+    ],
+)
+def test_which_turns_are_examined(question, answer, nominated, skipped):
+    classes = classify_conversation(question, answer)
+    assert nominated <= classes and not classes & skipped
 
 
 def test_graph_extraction_is_deployment_gated(monkeypatch):

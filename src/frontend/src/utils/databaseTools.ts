@@ -9,7 +9,6 @@ import type { MCPItem } from '../types/capabilities';
  * the suffixes only the database MCP uses still identify it.
  */
 interface DatabaseToolLabels {
-  /** Step label in the tool row. */
   step: string;
   running: string;
   done: string;

@@ -1,8 +1,4 @@
-"""Unified display-name mappings for tools and MCP servers.
-
-Single source of truth — every module that needs a Chinese display name
-for a tool or server should import from here.
-"""
+"""Chinese display names of tools and MCP servers — the single source for every module."""
 
 from __future__ import annotations
 
@@ -15,14 +11,10 @@ from core.config.edition import (
     edition_tool_display_names,
 )
 
-# ── MCP server-level names ───────────────────────────────────────────────────
-
 # MCP server ID -> Chinese name (used for capability-center panel titles)
 MCP_SERVER_DISPLAY_NAMES: Dict[str, str] = {
     "retrieve_dataset_content": "知识库检索",
     "internet_search": "互联网搜索",
-    # (Word/Excel/PPT capability migrated to the officecli-* skills, PDF to pdf-editing;
-    #  none of them goes by an MCP tool name any more)
     "web_fetch": "网站信息抓取",
     **edition_mcp_server_display_names(),
 }
@@ -31,13 +23,9 @@ MCP_SERVER_DISPLAY_NAMES: Dict[str, str] = {
 MCP_SERVER_DESCRIPTIONS: Dict[str, str] = {
     "retrieve_dataset_content": "从公有/私有知识库中语义检索政策文件、产业报告及用户上传文档，支持混合检索与重排序。",
     "internet_search": "检索公开网页、官方文档、新闻及财经资讯，支持多查询并发、来源去重和原文核验。",
-    # (Word/Excel/PPT capability migrated to the officecli-* skills, PDF to pdf-editing;
-    #  none of them goes by an MCP tool name any more)
     "web_fetch": "抓取指定网页 URL 的内容，提取正文文本或 Markdown，支持搜索引擎结果页解析。",
     **edition_mcp_server_descriptions(),
 }
-
-# ── Tool function-level names ────────────────────────────────────────────────
 
 # Tool function name -> Chinese display name (used for chat tool cards + streaming events)
 TOOL_DISPLAY_NAMES: Dict[str, str] = {
@@ -53,15 +41,8 @@ TOOL_DISPLAY_NAMES: Dict[str, str] = {
     "wiki_expand": "展开相关概念",
     "wiki_fetch_source": "回溯原文出处",
     "internet_search": "互联网搜索",
-    # ── 插件工具 ────────────────────────────────────────────────────────────
-    # 商业版插件的工具展示名走版本接缝 ``edition_tool_display_names()``（见文件
-    # 末尾的合并），不直接写在这张 CE 共享表里——CE 派生的品牌门禁禁止这些
-    # 工具名出现在共享文件中。
-    # (Word/Excel/PPT capability migrated to the officecli-* skills under
-    #  src/backend/extensions/skills/default/; they run the pre-installed `officecli`
-    #  binary through Bash, so word_mcp / excel_mcp / ppt_mcp no longer exist.)
-    # (PDF capability migrated to the pdf-editing skill, see src/backend/extensions/skills/default/pdf-editing/)
-    # The MCP layer no longer exposes pdf_mcp; the skill's scripts/pdf-cli is the single entry point.
+    # 商业版插件的工具展示名走版本接缝 ``edition_tool_display_names()``（见末尾的合并）：
+    # CE 派生的品牌门禁禁止这些工具名出现在共享文件中。
     # Built-in tools
     "ask_user_question": "询问用户",
     "get_skills": "查询可用技能",
@@ -94,12 +75,8 @@ TOOL_DISPLAY_NAMES: Dict[str, str] = {
     **edition_tool_display_names(),
 }
 
-# ── Data-source tool suffixes ────────────────────────────────────────────────
-
-# Every data source is its own MCP server whose tools are named
-# ``<prefix>__<suffix>`` (prefix = the data-source id, so it is unbounded and
-# can't be listed above). The suffix set is fixed by the database MCP, so the
-# display name is resolved from the suffix instead.
+# Data-source tools are named ``<prefix>__<suffix>``: the prefix (data-source id) is unbounded,
+# the suffix set is fixed by the database MCP, so the name is resolved from the suffix.
 DATASOURCE_TOOL_SUFFIX_DISPLAY_NAMES: Dict[str, str] = {
     # SQL data sources
     "list_schemas": "查看库表",

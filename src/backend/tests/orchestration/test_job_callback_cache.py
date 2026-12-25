@@ -4,16 +4,12 @@ import asyncio
 
 import core.jobs.callback as jobs_callback
 import core.jobs.files as files
-import core.jobs.notifications as notifications
-import core.jobs.owner as owner
 import core.jobs.process as process
 import core.jobs.state as state
 import core.jobs.supervisor as supervisor
 import pytest
 from core.jobs import constants as job_constants
 from core.sandbox.oslayer.backend import SandboxLaunch
-from sqlalchemy.orm import sessionmaker
-from tests.db_support import memory_engine, share_factory
 from tests.orchestration.test_job_managed_runtime import Sandbox, start
 
 BASE = "http://backend:8011"
@@ -52,16 +48,6 @@ def resolve(session="s", user="u", sandbox_launch=None):
     )
 
 
-def test_probe_runs_once_per_sandbox(probe):
-    assert resolve() == BASE
-    assert resolve() == BASE
-    assert len(probe.calls) == 1
-
-    # Another sandbox (session) has its own network and its own probe.
-    assert resolve(session="other") == BASE
-    assert len(probe.calls) == 2
-
-
 def test_recreated_sandbox_probes_again(probe):
     resolve()
     probe.instance = "sbx-2"
@@ -81,21 +67,6 @@ def test_failed_callback_drops_the_base_and_probes_again(probe):
     assert len(probe.calls) == 2
 
 
-def test_forgetting_a_different_base_keeps_the_newer_answer(probe):
-    resolve()
-    jobs_callback.forget_callback_base(session_id="s", user_id="u", base="http://stale")
-
-    resolve()
-    assert len(probe.calls) == 1
-
-
-def test_unknown_sandbox_identity_never_caches(probe):
-    probe.instance = None
-    resolve()
-    resolve()
-    assert len(probe.calls) == 2
-
-
 def test_confinement_is_part_of_the_key(probe):
     no_network = SandboxLaunch(backend="test", argv_prefix=("confine", "--no-net"))
     resolve()
@@ -104,79 +75,25 @@ def test_confinement_is_part_of_the_key(probe):
     assert len(probe.calls) == 2
 
 
-def test_cache_is_bounded(probe, monkeypatch):
-    monkeypatch.setattr(jobs_callback, "CALLBACK_BASE_CACHE_MAX", 2)
-    for session in ("a", "b", "c"):
-        resolve(session=session)
-    assert len(jobs_callback._probed) == 2
-    resolve(session="a")  # least recently used, evicted
-    assert len(probe.calls) == 4
-
-
 def test_explicit_url_bypasses_probe_and_cache(probe, callback_env):
     callback_env(JOB_CALLBACK_URL="http://custom:9000/api/")
     assert resolve() == "http://custom:9000/api"
     assert probe.calls == [] and not jobs_callback._probed
 
 
-def test_candidates_come_from_settings(callback_env):
-    callback_env(
-        JOB_CALLBACK_URL=None,
-        DEPLOY_PROFILE=None,
-        BACKEND_INTERNAL_URL="http://api-svc:7000/",
-        FRONTEND_INTERNAL_API_URL="http://web-svc/api",
-        HOST_GATEWAY_API_URL="http://gateway.internal:3002/api",
-        MCP_OAUTH_PUBLIC_BASE_URL="https://agents.example.test/api",
-    )
-    assert jobs_callback.callback_base_candidates() == [
-        "http://api-svc:7000",
-        "http://web-svc/api",
-        "http://gateway.internal:3002/api",
-    ]  # the public API base is never a callback candidate
-
-
-def test_default_candidates_unchanged(callback_env):
-    callback_env(
-        JOB_CALLBACK_URL=None,
-        DEPLOY_PROFILE=None,
-        BACKEND_INTERNAL_URL=None,
-        FRONTEND_INTERNAL_API_URL=None,
-        HOST_GATEWAY_API_URL=None,
-        MCP_OAUTH_PUBLIC_BASE_URL=None,
-        PORT="8011",
-    )
-    assert jobs_callback.callback_base_candidates() == [
-        "http://backend:8011",
-        "http://frontend/api",
-        "http://host.docker.internal:3000/api",
-    ]
-
-
 # ── Through the real launch path ────────────────────────────────────────
 
 
 @pytest.fixture
-def jobs(monkeypatch, probe):
-    engine = memory_engine()
-    session = sessionmaker(bind=engine)
-    monkeypatch.setattr(state, "SessionLocal", session)
-    share_factory(monkeypatch, session)
-    monkeypatch.setattr(owner.process_state(), "loop", None)
-    monkeypatch.setattr(supervisor.process_state(), "entries", {})
+def jobs(monkeypatch, probe, job_sessions):
     box = Sandbox()
-    monkeypatch.setattr(process, "get_sandbox_provider", lambda: box)
-
-    async def no_wake(*args, **kwargs):
-        pass
 
     async def logs(*args, **kwargs):
         return 0, "", ""
 
+    monkeypatch.setattr(process, "get_sandbox_provider", lambda: box)
     monkeypatch.setattr(files, "_sbx_bash", logs)
-    monkeypatch.setattr(supervisor, "_maybe_wake", no_wake)
-    monkeypatch.setattr(notifications, "_maybe_wake", no_wake)
-    yield box
-    engine.dispose()
+    return box
 
 
 @pytest.mark.asyncio

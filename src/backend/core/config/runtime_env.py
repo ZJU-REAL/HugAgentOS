@@ -4,9 +4,8 @@ from pathlib import Path
 
 
 def local_data_dir() -> Path:
-    """本机部署的数据根（``HUGAGENT_HOME``，由桌面壳注入）。
+    """本机部署的数据根（``HUGAGENT_HOME``，由桌面壳注入）：库、能力文件、备份、快照都在其下。
 
-    库、能力文件、备份、快照都挂在这个根下。它是一句 ``os.getenv`` 的事，但散抄
-    到各处就会在改默认值时漏掉一处，所以只在这里算一次。
+    默认值只在这里写一次，别处不要再抄 ``os.getenv``。
     """
     return Path(os.getenv("HUGAGENT_HOME", str(Path.home() / ".hugagent"))).expanduser()

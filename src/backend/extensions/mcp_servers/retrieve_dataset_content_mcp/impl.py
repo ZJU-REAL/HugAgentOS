@@ -16,6 +16,33 @@ from extensions.mcp_servers.retrieve_dataset_content_mcp.local_impl import (
 
 _logger = logging.getLogger(__name__)
 
+# Document titles listed for each knowledge base.
+_TITLES_PER_KB = 20
+
+
+def _latest_titles(db, kb_ids: List[str]) -> Dict[str, List[str]]:
+    """Titles of the latest documents of each knowledge base, newest first, in one query."""
+    from sqlalchemy import func
+
+    from features.knowledge.models import KBDocument
+
+    rank = func.row_number().over(
+        partition_by=KBDocument.kb_id, order_by=KBDocument.uploaded_at.desc()
+    ).label("rank")
+    ranked = (
+        db.query(KBDocument.kb_id, KBDocument.title, rank)
+        .filter(KBDocument.kb_id.in_(kb_ids), KBDocument.deleted_at.is_(None))
+        .subquery()
+    )
+    titles: Dict[str, List[str]] = {}
+    for kb_id, title in (
+        db.query(ranked.c.kb_id, ranked.c.title)
+        .filter(ranked.c.rank <= _TITLES_PER_KB)
+        .order_by(ranked.c.kb_id, ranked.c.rank)
+    ):
+        titles.setdefault(kb_id, []).append(title)
+    return titles
+
 
 def _list_local_datasets(
     *, allowed_kb_ids: str | None, current_user_id: str | None
@@ -24,7 +51,7 @@ def _list_local_datasets(
     private_items: List[Dict[str, Any]] = []
     try:
         from core.db.engine import SessionLocal
-        from features.knowledge.models import KBDocument, KBSpace
+        from features.knowledge.models import KBSpace
 
         allowed = {item.strip() for item in (allowed_kb_ids or "").split(",") if item.strip()}
         user_id = (current_user_id or "").strip() or os.getenv("CURRENT_USER_ID", "").strip()
@@ -35,24 +62,17 @@ def _list_local_datasets(
             elif user_id:
                 accessible = get_accessible_local_kb_ids(db, user_id)
                 query = query.filter(KBSpace.kb_id.in_(accessible or {"__none__"}))
-            for space in query.all():
-                docs = (
-                    db.query(KBDocument)
-                    .filter(
-                        KBDocument.kb_id == space.kb_id,
-                        KBDocument.deleted_at.is_(None),
-                    )
-                    .order_by(KBDocument.uploaded_at.desc())
-                    .limit(20)
-                    .all()
-                )
+            spaces = query.all()
+            titles = _latest_titles(db, [space.kb_id for space in spaces])
+            for space in spaces:
+                docs = titles.get(space.kb_id, [])
                 shared = is_shared_visibility(space.visibility)
                 item = {
                     "kb_id": space.kb_id,
                     "name": space.name,
                     "description": space.description or "",
                     "document_count": space.document_count or len(docs),
-                    "document_titles": [doc.title for doc in docs if doc.title],
+                    "document_titles": [title for title in docs if title],
                     "type": "public" if shared else "private",
                 }
                 (shared_items if shared else private_items).append(item)

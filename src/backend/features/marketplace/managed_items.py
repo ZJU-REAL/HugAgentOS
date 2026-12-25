@@ -1,17 +1,9 @@
 """MCP market items another feature owns (for example one per data source).
 
-The owning feature creates the item and keeps it in step with its own records;
-the marketplace still lists it, applies listing and visibility rules and records
-installations. What differs for such an item:
-
-- install is delegated to the owner, which writes the server row itself (its
-  connection details are platform-fixed and never come from the installer);
-- the periodic revalidation skips it (the owner tracks its health);
-- the admin cannot rename, re-authenticate, suspend or delete it from the market,
-  because those follow the owner's record.
-
-An item is owned when its version's ``listing_notice.managed_by`` names a
-registered owner. Owners register at feature setup (``register``).
+An item is owned when its version's ``listing_notice.managed_by`` names an owner
+registered at feature setup. The marketplace lists it as usual, but the owner installs
+it (connection details are platform-fixed, never from the installer), tracks its health
+instead of the periodic revalidation, and is where an admin renames or deletes it.
 """
 from __future__ import annotations
 

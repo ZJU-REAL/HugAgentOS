@@ -1,64 +1,51 @@
+"""An unreachable or forbidden store must never look like a missing object."""
+
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from core.infra.exceptions import StorageError
+from core.files.storage.local import LocalStorageBackend
 from core.files.storage.oss import OSSStorageBackend
 from core.files.storage.s3 import S3StorageBackend
+from core.infra.exceptions import StorageError
 
 
-class UnavailableBucket:
-    def object_exists(self, key):
-        raise RuntimeError("timeout")
+def _raising(error):
+    def call(*args, **kwargs):
+        raise error
+
+    return call
 
 
 def test_oss_timeout_is_not_reported_as_a_missing_object():
     storage = object.__new__(OSSStorageBackend)
-    storage.bucket = UnavailableBucket()
+    storage.bucket = SimpleNamespace(object_exists=_raising(RuntimeError("timeout")))
     storage.key_prefix = ""
     storage._oss2 = SimpleNamespace(exceptions=SimpleNamespace(OssError=RuntimeError))
     with pytest.raises(StorageError):
         storage.exists("artifacts/file")
 
 
-class ClientFailure(Exception):
-    def __init__(self, code):
-        self.response = {"Error": {"Code": code}}
+@pytest.mark.parametrize("code", ["404", "403", "500"])
+def test_s3_distinguishes_absence_from_permission_or_server_failure(code):
+    class ClientFailure(Exception):
+        response = {"Error": {"Code": code}}
 
-
-class HeadClient:
-    def __init__(self, code):
-        self.code = code
-
-    def head_object(self, **kwargs):
-        raise ClientFailure(self.code)
-
-
-def s3(code):
     storage = object.__new__(S3StorageBackend)
-    storage.s3_client = HeadClient(code)
+    storage.s3_client = SimpleNamespace(head_object=_raising(ClientFailure()))
     storage.bucket = "test"
     storage.ClientError = ClientFailure
-    return storage
-
-
-def test_s3_distinguishes_absence_from_permission_or_server_failure():
-    assert s3("404").exists("file") is False
-    for code in ("403", "500"):
+    if code == "404":
+        assert storage.exists("file") is False
+    else:
         with pytest.raises(StorageError):
-            s3(code).exists("file")
-
-from pathlib import Path
-from core.files.storage.local import LocalStorageBackend
+            storage.exists("file")
 
 
 def test_local_io_failure_is_not_reported_as_a_missing_object(tmp_path, monkeypatch):
     monkeypatch.setenv("STORAGE_PATH", str(tmp_path))
     storage = LocalStorageBackend()
-
-    def unavailable(*args, **kwargs):
-        raise PermissionError("access denied")
-
     with monkeypatch.context() as boundary:
-        boundary.setattr(Path, "stat", unavailable)
+        boundary.setattr(Path, "stat", _raising(PermissionError("access denied")))
         with pytest.raises(StorageError):
             storage.exists("artifacts/file")

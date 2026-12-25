@@ -138,31 +138,23 @@ export function useComposerEditor(state: ComposerState, suggestions: ComposerSug
     fn(ed);
   };
 
-  function applyMention(ed: HTMLDivElement, agent: UserAgentItem) {
-    insertChipAtCursor(ed, '@', agent.name, 'jx-editorChip--mention', 'mention', agent.agent_id, undefined, { id: agent.agent_id, name: agent.name });
-    setActiveMention({ id: agent.agent_id, name: agent.name });
-    setMentionVisible(false); syncText(); ed.focus();
+  function applyChip(
+    ed: HTMLDivElement, chip: string, prefix: string, value: { id: string; name: string },
+    setActive: (value: { id: string; name: string }) => void, setVisible?: (visible: boolean) => void,
+  ) {
+    insertChipAtCursor(ed, chip, prefix, value.id, value.name, value);
+    setActive(value);
+    setVisible?.(false); syncText(); ed.focus();
   }
-  function applySkill(ed: HTMLDivElement, id: string, name: string) {
-    insertChipAtCursor(ed, '/', name, 'jx-editorChip--skill', 'skill', id, undefined, { id, name });
-    setActiveSkill({ id, name });
-    setSlashVisible(false); syncText(); ed.focus();
-  }
-  function applyPlugin(ed: HTMLDivElement, p: InstalledPluginItem) {
-    insertChipAtCursor(ed, '/', p.name, 'jx-editorChip--plugin', 'plugin', p.install_id, undefined, { id: p.install_id, name: p.name });
-    setActivePlugin({ id: p.install_id, name: p.name });
-    setSlashVisible(false); syncText(); ed.focus();
-  }
-  function applyConnector(ed: HTMLDivElement, id: string, name: string) {
-    removeChipsOfType(ed, 'connector');
-    insertChipAtCursor(ed, 'MCP', name, 'jx-editorChip--connector', 'connector', id, undefined, { id, name });
-    setActiveConnector({ id, name });
-    syncText(); ed.focus();
-  }
+  const applyMention = (ed: HTMLDivElement, agent: UserAgentItem) => (
+    applyChip(ed, 'mention', '@', { id: agent.agent_id, name: agent.name }, setActiveMention, setMentionVisible));
+  const applySkill = (ed: HTMLDivElement, id: string, name: string) => applyChip(ed, 'skill', '/', { id, name }, setActiveSkill, setSlashVisible);
+  const applyPlugin = (ed: HTMLDivElement, p: InstalledPluginItem) => (
+    applyChip(ed, 'plugin', '/', { id: p.install_id, name: p.name }, setActivePlugin, setSlashVisible));
   function applyChatReference(chat: ReferencableChat) {
     const ed = editorRef.current;
     if (!ed) return;
-    insertChipAtCursor(ed, '', chat.title, 'jx-editorChip--chat', 'chat', chat.chat_id, CHAT_CHIP_ICON, chat);
+    insertChipAtCursor(ed, 'chat', '', chat.chat_id, chat.title, chat, CHAT_CHIP_ICON);
     addReferencedChat(chat); syncText();
   }
 
@@ -188,7 +180,10 @@ export function useComposerEditor(state: ComposerState, suggestions: ComposerSug
   const onPickAgentFromMenu = (agent: UserAgentItem) => withMenuCaret((ed) => applyMention(ed, agent));
   const onPickSkillFromMenu = (id: string, name: string) => withMenuCaret((ed) => applySkill(ed, id, name));
   const onPickPluginFromMenu = (p: InstalledPluginItem) => withMenuCaret((ed) => applyPlugin(ed, p));
-  const onPickConnectorFromMenu = (id: string, name: string) => withMenuCaret((ed) => applyConnector(ed, id, name));
+  const onPickConnectorFromMenu = (id: string, name: string) => withMenuCaret((ed) => {
+    removeChipsOfType(ed, 'connector');
+    applyChip(ed, 'connector', 'MCP', { id, name }, setActiveConnector);
+  });
 
   const runFork = async () => { await forkChat(undefined, { clearInput: readComposer(draftKey).input }); };
 
@@ -214,7 +209,7 @@ export function useComposerEditor(state: ComposerState, suggestions: ComposerSug
     if (entry.kind === 'command') {
       if (isProjectInitCommand(entry.command.message) && !canInitProject) return;
       withSlashQuery((ed) => {
-        insertChipAtCursor(ed, '/', entry.command.label, 'jx-editorChip--command', 'command', entry.command.id, undefined, entry.command);
+        insertChipAtCursor(ed, 'command', '/', entry.command.id, entry.command.label, entry.command);
         setActiveCommand(entry.command); setSlashVisible(false); syncText(); ed.focus();
       });
       return;

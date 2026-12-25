@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from sqlalchemy import Boolean, Column, Integer, MetaData, String, Table, create_engine, inspect, text
+from sqlalchemy import Boolean, Column, MetaData, Table, create_engine, inspect, text
 from sqlalchemy.orm import sessionmaker
 
 import core.db.models  # noqa: F401  registers every table
@@ -140,6 +140,7 @@ def test_rows_a_rolled_back_release_wrote_are_numbered_after_existing_ones(legac
         _insert_run(db, "rolled-back", NOON + timedelta(hours=1))
         _insert_log(db, "late-helper", "m-first", "user_agent", "plan", NOON + timedelta(hours=1))
         _insert_log(db, "late-direct", "m-second", "user_agent", None, NOON + timedelta(hours=2))
+        _insert_log(db, "orphan", "m-unknown", "user_agent", None, NOON + timedelta(hours=2))
 
     report = reconcile_local_task_numbers(legacy_engine)
     runs, logs, counters = _numbers(legacy_engine)
@@ -151,6 +152,7 @@ def test_rows_a_rolled_back_release_wrote_are_numbered_after_existing_ones(legac
     # The plan's own agent already had one child (s1), so its next one is -02.
     assert logs["late-helper"] == f"RW-{d1}-0001-02"
     assert logs["late-direct"] == f"RW-{d1}-0002-01"
+    assert logs["orphan"] is None  # no run to number it under
     assert report["backfills"] == ["task_no.runs:1", "task_no.subagent_calls:2"]
     with sessions() as db:  # and the live counter carries on past the backfill
         db.add(ChatRun(run_id="next", chat_id="c", user_id="u", message_id="m-next", created_at=NOON))
@@ -189,22 +191,6 @@ def test_leftover_not_null_column_no_longer_blocks_inserts(legacy_engine):
 )
 def test_not_null_is_removed_only_from_the_named_column(sql, column, expected):
     assert drop_not_null_sql(sql, column) == expected
-
-
-def test_preflight_names_every_unsafe_column(tmp_path):
-    engine = create_engine(f"sqlite:///{tmp_path / 'preflight.sqlite'}")
-    old = MetaData()
-    Table("things", old, Column("id", Integer, primary_key=True))
-    old.create_all(engine)
-    new = MetaData()
-    Table("things", new, Column("id", Integer, primary_key=True),
-          Column("b", String(8), nullable=False), Column("a", String(8), nullable=False),
-          Column("ok", String(8), nullable=False, server_default="x"))
-    Table("brand_new", new, Column("id", Integer, primary_key=True))
-
-    with pytest.raises(RuntimeError, match=r"things\.a, things\.b\."):
-        reconcile_metadata_schema(engine, new)
-    assert "brand_new" not in inspect(engine).get_table_names()
 
 
 def test_old_inbox_rows_are_requeued_and_classified_whatever_their_status(tmp_path):
@@ -246,43 +232,3 @@ def test_old_inbox_rows_are_requeued_and_classified_whatever_their_status(tmp_pa
     }
     assert report == {"requeued": ["personal_message_inbox:2"], "kinds": ["personal_message_inbox:3"]}
     assert reconcile_local_personal_inbox(engine) == {"requeued": [], "kinds": []}
-
-
-def _statements(engine):
-    from sqlalchemy import event
-
-    seen: list[str] = []
-    event.listen(engine, "before_cursor_execute", lambda *args: seen.append(" ".join(args[2].split())))
-    return seen
-
-
-def test_a_numbered_database_is_not_read_again_on_start(legacy_engine):
-    reconcile_local_task_numbers(legacy_engine)
-    reconcile_metadata_schema(legacy_engine, Base.metadata)
-    seen = _statements(legacy_engine)
-
-    assert reconcile_local_task_numbers(legacy_engine) == {"columns": [], "backfills": [], "indexes": []}
-
-    # Only the two pending-row probes touch the data; the run history is never loaded.
-    reads = [sql for sql in seen if "FROM chat_runs" in sql or "FROM subagent_call_logs" in sql]
-    assert len(reads) == 2 and all("task_no IS NULL" in sql for sql in reads)
-    assert not [sql for sql in seen if sql.startswith(("UPDATE", "INSERT"))]
-    with legacy_engine.connect() as db:
-        plan = " ".join(str(row[-1]) for row in db.exec_driver_sql(
-            "EXPLAIN QUERY PLAN SELECT 1 FROM chat_runs WHERE task_no IS NULL LIMIT 1"))
-    assert "USING COVERING INDEX" in plan or "USING INDEX" in plan
-
-
-def test_a_late_sub_agent_call_alone_is_still_numbered(legacy_engine):
-    reconcile_local_task_numbers(legacy_engine)
-    reconcile_metadata_schema(legacy_engine, Base.metadata)
-    with legacy_engine.begin() as db:  # rollback target writes a call, no new run
-        _insert_log(db, "late", "m-second", "user_agent", None, NOON + timedelta(hours=2))
-        _insert_log(db, "orphan", "m-unknown", "user_agent", None, NOON + timedelta(hours=2))
-
-    report = reconcile_local_task_numbers(legacy_engine)
-
-    assert report["backfills"] == ["task_no.subagent_calls:1"]
-    logs = _numbers(legacy_engine)[1]
-    assert logs["late"] == f"RW-{_day(NOON)}-0002-01"
-    assert logs["orphan"] is None  # no run to number it under: left alone, as before

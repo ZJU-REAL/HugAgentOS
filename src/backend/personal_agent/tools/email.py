@@ -131,23 +131,17 @@ def register_email_tools(toolkit, ident, uid):
         # Its drafts and recipients were prepared from mail nobody checked.
         checked = proactive_tasks.began(task)
 
+    def record(change, value):
+        from personal_agent.context import AgentContext
+        with SessionLocal() as db:
+            change(AgentContext(db, uid).tasks.get(ident, lock=True), value)
+            db.commit()
+
     def saw(uids):
         """A proactive task's report may only name mail that these tools returned to it."""
-        from personal_agent.context import AgentContext
-        with SessionLocal() as db:
-            row = AgentContext(db, uid).tasks.get(ident, lock=True)
-            proactive_tasks.saw_mail(row, uids)
-            db.commit()
-
-    def refused(address):
-        from personal_agent.context import AgentContext
-        with SessionLocal() as db:
-            row = AgentContext(db, uid).tasks.get(ident, lock=True)
-            proactive_tasks.refuse_recipient(row, address)
-            db.commit()
+        record(proactive_tasks.saw_mail, uids)
 
     def was_refused(address):
-        from personal_agent.models import PersonalWorkItem
         with SessionLocal() as db:
             return proactive_tasks.refused_recipient(db.get(PersonalWorkItem, ident), address)
 
@@ -174,8 +168,7 @@ def register_email_tools(toolkit, ident, uid):
         """Download one email attachment into the dedicated workspace."""
         state, config = connection(ident, uid)
         if proactive:
-            from personal_agent.scheduling.proactive_tasks import draft_path
-            draft_path(destination)
+            proactive_tasks.draft_path(destination)
         message = await asyncio.to_thread(fetch_message, config, message_uid)
         attachments = list(message.iter_attachments())
         if not 0 <= attachment_index < len(attachments): raise ValueError("Attachment index not found")
@@ -204,7 +197,7 @@ def register_email_tools(toolkit, ident, uid):
         try:
             original = await asyncio.to_thread(check_reply, config, reply_to_uid, recipient) if reply_to_uid else None
         except WrongRecipient:
-            if checked: await asyncio.to_thread(refused, address)
+            if checked: await asyncio.to_thread(record, proactive_tasks.refuse_recipient, address)
             raise
         # The same address again as a mail of its own: the user is told on the approval request.
         warned = checked and not reply_to_uid and await asyncio.to_thread(was_refused, address)

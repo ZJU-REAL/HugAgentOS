@@ -5,6 +5,7 @@ Run with --old-python and --new-python, each with its respective Milvus runtime.
 The --seed/--verify worker modes also permit testing the copied fixture on another OS.
 """
 import argparse
+from contextlib import contextmanager
 import importlib.metadata
 import json
 from pathlib import Path
@@ -32,19 +33,20 @@ NEW = {
 }
 
 
+@contextmanager
 def open_client(root):
     from pymilvus import MilvusClient
-
-    return MilvusClient(uri=str(root / "milvus.db"))
-
-
-def close_client(client, root):
     from milvus_lite.server_manager import server_manager_instance
 
+    database = str(root / "milvus.db")
+    client = MilvusClient(uri=database)
     try:
-        client.close()
+        yield client
     finally:
-        server_manager_instance.release_server(str(root / "milvus.db"))
+        try:
+            client.close()
+        finally:
+            server_manager_instance.release_server(database)
 
 
 def seed(root):
@@ -53,8 +55,7 @@ def seed(root):
     if root.exists():
         raise RuntimeError("Seed destination must not exist")
     root.mkdir(parents=True)
-    client = open_client(root)
-    try:
+    with open_client(root) as client:
         schema = CollectionSchema(
             [
                 FieldSchema(name="id", dtype=DataType.VARCHAR, is_primary=True, max_length=512),
@@ -68,8 +69,6 @@ def seed(root):
         client.create_collection(collection_name=COLLECTION, schema=schema, index_params=indexes)
         client.insert(collection_name=COLLECTION, data=ORIGINAL)
         client.flush(collection_name=COLLECTION)
-    finally:
-        close_client(client, root)
     (root / "upgrade-fixture.json").write_text(json.dumps(ORIGINAL), encoding="utf-8")
 
 
@@ -77,8 +76,7 @@ def verify(root):
     # Refuse arbitrary stores. This marker is created only by the seed worker.
     if json.loads((root / "upgrade-fixture.json").read_text(encoding="utf-8")) != ORIGINAL:
         raise RuntimeError("Not a vector upgrade test fixture")
-    client = open_client(root)
-    try:
+    with open_client(root) as client:
         client.load_collection(collection_name=COLLECTION)
         rows = client.query(
             collection_name=COLLECTION, filter='id != ""', output_fields=["id", "metadata"]
@@ -101,10 +99,7 @@ def verify(root):
         client.load_collection(collection_name=COLLECTION)
         client.insert(collection_name=COLLECTION, data=[NEW])
         client.flush(collection_name=COLLECTION)
-    finally:
-        close_client(client, root)
-    client = open_client(root)
-    try:
+    with open_client(root) as client:
         client.load_collection(collection_name=COLLECTION)
         rows = client.query(
             collection_name=COLLECTION, filter='id != ""', output_fields=["id", "metadata"]
@@ -125,8 +120,6 @@ def verify(root):
             raise RuntimeError("Existing memory no longer searchable")
         if any(hit["entity"]["metadata"]["user_id"] != "alice" for hit in result[0]):
             raise RuntimeError("User filter leaked another user's memory")
-    finally:
-        close_client(client, root)
 
 
 def main():

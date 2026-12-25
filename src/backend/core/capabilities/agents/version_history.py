@@ -19,16 +19,12 @@ def now_iso() -> str:
     return utc_now().replace(microsecond=0).isoformat()
 
 
-def collect_changed_fields(cls, agent: UserAgent, data: Dict[str, Any]) -> List[str]:
-    fields: List[str] = []
-    for field in VERSIONED_FIELDS:
-        if field not in data:
-            continue
-        old_value = cls._normalize_value(getattr(agent, field, None))
-        new_value = cls._normalize_value(data.get(field))
-        if old_value != new_value:
-            fields.append(field)
-    return fields
+def collect_changed_fields(agent: UserAgent, data: Dict[str, Any]) -> List[str]:
+    return [
+        field for field in VERSIONED_FIELDS
+        if field in data
+        and normalize_value(getattr(agent, field, None)) != normalize_value(data.get(field))
+    ]
 
 
 def read_version(base_service_type, extra_config: Optional[Dict[str, Any]]) -> str:
@@ -53,7 +49,6 @@ def read_change_history(base_service_type, extra_config: Optional[Dict[str, Any]
         content = item.get("content")
         version = item.get("version")
         operator_name = item.get("operator_name")
-        details = item.get("details")
         if not isinstance(timestamp, str) or not isinstance(content, str):
             continue
         history.append(
@@ -68,7 +63,7 @@ def read_change_history(base_service_type, extra_config: Optional[Dict[str, Any]
                     if isinstance(operator_name, str) and operator_name.strip()
                     else "未知用户"
                 ),
-                "details": base_service_type._normalize_change_details(details),
+                "details": base_service_type._normalize_change_details(item.get("details")),
             }
         )
     return history
@@ -97,20 +92,16 @@ def build_change_summary(changed_fields: List[str], data: Dict[str, Any]) -> str
 
 
 def build_change_details(
-    cls, agent: UserAgent, changed_fields: List[str], data: Dict[str, Any]
+    agent: UserAgent, changed_fields: List[str], data: Dict[str, Any]
 ) -> List[Dict[str, str]]:
-    details: List[Dict[str, str]] = []
-    for field in changed_fields:
-        old_value = cls._stringify_detail_value(field, getattr(agent, field, None))
-        new_value = cls._stringify_detail_value(field, data.get(field))
-        details.append(
-            {
-                "field": VERSIONED_FIELDS[field],
-                "before": old_value,
-                "after": new_value,
-            }
-        )
-    return details
+    return [
+        {
+            "field": VERSIONED_FIELDS[field],
+            "before": stringify_detail_value(field, getattr(agent, field, None)),
+            "after": stringify_detail_value(field, data.get(field)),
+        }
+        for field in changed_fields
+    ]
 
 
 def stringify_detail_value(field: str, value: Any) -> str:
@@ -129,23 +120,15 @@ def stringify_detail_value(field: str, value: Any) -> str:
 def normalize_change_details(details: Any) -> List[Dict[str, str]]:
     if not isinstance(details, list):
         return []
-    normalized: List[Dict[str, str]] = []
-    for item in details:
-        if not isinstance(item, dict):
-            continue
-        field = item.get("field")
-        before = item.get("before")
-        after = item.get("after")
-        if not isinstance(field, str):
-            continue
-        normalized.append(
-            {
-                "field": field,
-                "before": before if isinstance(before, str) else "未填写",
-                "after": after if isinstance(after, str) else "未填写",
-            }
-        )
-    return normalized
+
+    def text(value: Any) -> str:
+        return value if isinstance(value, str) else "未填写"
+
+    return [
+        {"field": item["field"], "before": text(item.get("before")), "after": text(item.get("after"))}
+        for item in details
+        if isinstance(item, dict) and isinstance(item.get("field"), str)
+    ]
 
 
 def normalize_version(version: str) -> str:

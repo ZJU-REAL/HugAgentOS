@@ -9,10 +9,7 @@ from core.llm.constants import CONTEXT_SEQUENCE_STRIDE, POLICY_HEAD_TAIL
 
 def append_state_context_item(state: Any, item: ContextItem) -> Msg:
     """Render and append one explicitly-provenanced item to AgentScope state."""
-    messages = adapter.AgentScopeContextAdapter().messages_from_items([item])
-    if len(messages) != 1:
-        raise ValueError("context item did not render to exactly one message")
-    message = messages[0]
+    message = render_context_item(item)
     state.context.append(message)
     return message
 

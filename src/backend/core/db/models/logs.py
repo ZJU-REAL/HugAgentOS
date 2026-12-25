@@ -2,7 +2,6 @@
 from core.db.utc_datetime import UTCDateTime
 from core.infra.time import utc_now
 
-from datetime import datetime, timezone
 
 from core.db.engine import Base
 from sqlalchemy import (
@@ -29,9 +28,9 @@ class ToolCallLog(Base):
     # this nullable key lets the existing audit UI join back to that fact.
     effect_id = Column(String(64), unique=True, index=True)
     trace_id = Column(String(64))
-    chat_id = Column(String(64), index=True)
+    chat_id = Column(String(64))
     message_id = Column(String(64))
-    user_id = Column(String(64), index=True)
+    user_id = Column(String(64))
     user_name = Column(String(255))
     tool_name = Column(String(128), nullable=False)
     tool_display_name = Column(String(255))
@@ -39,7 +38,7 @@ class ToolCallLog(Base):
     mcp_server = Column(String(64))
     # Sandbox instance id (only set for sandbox tools bash / sandbox_put_artifact / sandbox_get_artifact):
     # links "which tool call → which sandbox instance → which user" together, supporting audit filtering by sandbox.
-    sandbox_id = Column(String(128), index=True)
+    sandbox_id = Column(String(128))
     tool_args = Column(JSONType)
     tool_result = Column(JSONType)
     result_truncated = Column(Boolean, default=False, nullable=False)
@@ -96,11 +95,7 @@ class ToolEffectLedger(Base):
     # Only terminal facts carry this value, preventing Result/Failure/Unknown
     # races from creating two different outcomes for one effect.
     terminal_effect_id = Column(String(64), unique=True)
-    created_at = Column(
-        UTCDateTime(timezone=True),
-        default=lambda: datetime.now(timezone.utc),
-        nullable=False,
-    )
+    created_at = Column(UTCDateTime(timezone=True), default=utc_now, nullable=False)
 
     __table_args__ = (
         CheckConstraint(
@@ -128,11 +123,7 @@ class ToolEffectLease(Base):
     run_owner = Column(String(160), nullable=False)
     claim_owner = Column(String(160))
     lease_expires_at = Column(UTCDateTime(timezone=True))
-    updated_at = Column(
-        UTCDateTime(timezone=True),
-        default=lambda: datetime.now(timezone.utc),
-        nullable=False,
-    )
+    updated_at = Column(UTCDateTime(timezone=True), default=utc_now, nullable=False)
 
     __table_args__ = (Index("idx_tool_effect_leases_expiry", "lease_expires_at"),)
 
@@ -146,11 +137,7 @@ class ToolEffectReceipt(Base):
     tool_name = Column(String(128), nullable=False)
     user_id = Column(String(64), nullable=False, index=True)
     result_payload = Column(JSONType, nullable=False)
-    created_at = Column(
-        UTCDateTime(timezone=True),
-        default=lambda: datetime.now(timezone.utc),
-        nullable=False,
-    )
+    created_at = Column(UTCDateTime(timezone=True), default=utc_now, nullable=False)
 
     __table_args__ = (Index("idx_tool_effect_receipts_user_created", "user_id", "created_at"),)
 
@@ -166,7 +153,7 @@ class RemoteToolEffect(Base):
     args_hash = Column(String(64), nullable=False)
     gateway_url = Column(Text)
     schema_hash = Column(String(64))
-    created_at = Column(UTCDateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    created_at = Column(UTCDateTime(timezone=True), default=utc_now, nullable=False)
 
 
 class HarnessUsageCursor(Base):
@@ -186,9 +173,7 @@ class HarnessUsageAttempt(Base):
     __tablename__ = "harness_usage_attempts"
 
     attempt_id = Column(String(64), primary_key=True)
-    run_id = Column(
-        String(64), ForeignKey("chat_runs.run_id", ondelete="CASCADE"), nullable=False
-    )
+    run_id = Column(String(64), ForeignKey("chat_runs.run_id", ondelete="CASCADE"), nullable=False)
     attempt_seq = Column(Integer, nullable=False)
     kind = Column(String(16), nullable=False)
     operation_name = Column(String(160), nullable=False)
@@ -203,11 +188,7 @@ class HarnessUsageAttempt(Base):
     status = Column(String(16), nullable=False)
     retry_of = Column(Integer)
     attempt_metadata = Column(JSONType)
-    created_at = Column(
-        UTCDateTime(timezone=True),
-        default=lambda: datetime.now(timezone.utc),
-        nullable=False,
-    )
+    created_at = Column(UTCDateTime(timezone=True), default=utc_now, nullable=False)
 
     __table_args__ = (
         CheckConstraint("kind IN ('model', 'tool', 'hook')", name="harness_usage_kind_check"),
@@ -238,18 +219,12 @@ class HarnessEventLog(Base):
     __tablename__ = "harness_event_log"
 
     event_id = Column(String(64), primary_key=True)
-    run_id = Column(
-        String(64), ForeignKey("chat_runs.run_id", ondelete="CASCADE"), nullable=False
-    )
+    run_id = Column(String(64), ForeignKey("chat_runs.run_id", ondelete="CASCADE"), nullable=False)
     event_seq = Column(Integer, nullable=False)
     event_type = Column(String(80), nullable=False)
     phase = Column(String(40), nullable=False)
     payload = Column(JSONType, nullable=False, default=dict)
-    created_at = Column(
-        UTCDateTime(timezone=True),
-        default=lambda: datetime.now(timezone.utc),
-        nullable=False,
-    )
+    created_at = Column(UTCDateTime(timezone=True), default=utc_now, nullable=False)
 
     __table_args__ = (
         CheckConstraint("event_seq > 0", name="harness_event_seq_positive"),
@@ -265,9 +240,9 @@ class SubAgentCallLog(Base):
 
     id = Column(String(64), primary_key=True)
     trace_id = Column(String(64))
-    chat_id = Column(String(64), index=True)
+    chat_id = Column(String(64))
     message_id = Column(String(64))
-    user_id = Column(String(64), index=True)
+    user_id = Column(String(64))
     user_name = Column(String(255))
     subagent_id = Column(String(64))
     subagent_name = Column(String(128), nullable=False)
@@ -318,9 +293,9 @@ class SkillCallLog(Base):
 
     id = Column(String(64), primary_key=True)
     trace_id = Column(String(64))
-    chat_id = Column(String(64), index=True)
+    chat_id = Column(String(64))
     message_id = Column(String(64))
-    user_id = Column(String(64), index=True)
+    user_id = Column(String(64))
     user_name = Column(String(255))
     skill_id = Column(String(128), nullable=False)
     skill_name = Column(String(255))

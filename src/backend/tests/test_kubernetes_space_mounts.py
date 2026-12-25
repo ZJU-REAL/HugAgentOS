@@ -57,21 +57,21 @@ def test_only_skill_mounts_cache_metadata(config):
 def test_invalid_prefix_rejected(config, prefix):
     with pytest.raises(ValueError):
         mounts.apply_object_volumes({"containers": [{"name": "main"}]}, [volume(prefix=prefix)])
-
-def test_shared_process_namespace_rejected(config):
-    with pytest.raises(ValueError, match="private process"):
-        mounts.apply_object_volumes({"shareProcessNamespace": True, "containers": [{}]}, [volume()])
-
-def test_missing_config_fails_closed(config, monkeypatch):
-    monkeypatch.delenv("OPENSANDBOX_SPACE_MOUNT_IMAGE")
-    with pytest.raises(ValueError, match="incomplete"):
-        mounts.apply_object_volumes({"containers": [{}]}, [volume()])
-
-def test_endpoint_cannot_be_overridden(config):
-    v = volume()
-    v.ossfs.endpoint = "http://attacker"
-    with pytest.raises(ValueError, match="fixed server"):
-        mounts.apply_object_volumes({"containers": [{}]}, [v])
+@pytest.mark.parametrize("breach, reason", [
+    ("shared_process_namespace", "private process"),
+    ("missing_config", "incomplete"),
+    ("endpoint_override", "fixed server"),
+])
+def test_unsafe_mounts_fail_closed(config, monkeypatch, breach, reason):
+    pod, mount = {"containers": [{"name": "main"}]}, volume()
+    if breach == "shared_process_namespace":
+        pod["shareProcessNamespace"] = True
+    elif breach == "missing_config":
+        monkeypatch.delenv("OPENSANDBOX_SPACE_MOUNT_IMAGE")
+    else:
+        mount.ossfs.endpoint = "http://attacker"
+    with pytest.raises(ValueError, match=reason):
+        mounts.apply_object_volumes(pod, [mount])
 
 
 def test_disconnected_mount_is_detached_before_path_access(monkeypatch):

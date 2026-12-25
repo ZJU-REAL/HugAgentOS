@@ -22,11 +22,6 @@ def writable_fields(
 ) -> Dict[str, Any]:
     """把请求体收敛成可写字段。未出现的键在更新时保持原值。"""
     out: Dict[str, Any] = {}
-
-    def take(key: str, value: Any) -> None:
-        if value is not None or creating:
-            out[key] = value
-
     if creating or "name" in payload:
         name = str(payload.get("name") or "").strip()
         if not name:
@@ -69,29 +64,17 @@ def writable_fields(
     # 提示词两种来源二选一：绑一个提示词管理里的 tab（prompt_kind，正文在那边
     # 编辑与版本化），或者就地手写一段正文（prompt_text）。互斥——同一行留两个
     # 来源，运行时不知道该听谁的。装配侧优先级 prompt_text > prompt_kind。
-    #
-    # 版本池的 tab 现在可以新增（prompt_version_service.create_custom_kind），
-    # 所以"绑 tab"这条路对自建模式同样走得通，不再只有内置极速能用。
-    _wants_kind = "prompt_kind" in payload
-    _wants_text = "prompt_text" in payload
-    if creating or _wants_kind or _wants_text:
+    # 两个都为空 = 不用专属提示词，走默认装配。
+    if creating or "prompt_kind" in payload or "prompt_text" in payload:
         kind = str(payload.get("prompt_kind") or "").strip()
         if owner_user_id is not None:
             # 私有模式只许手写正文：分类是管理端的东西，绑上等于间接读管理员的
             # 提示词内容，越过了"用户看不到管理端提示词"的边界。
             kind = ""
         text = str(payload.get("prompt_text") or "").strip()
-        if kind:
-            out["prompt_kind"] = kind
-            out["prompt_text"] = None
-        elif text:
-            out["prompt_text"] = text
-            out["prompt_kind"] = None
-        elif _wants_kind or _wants_text or creating:
-            # 两个都清空 = 显式取消专属提示词，退回默认装配
-            out["prompt_kind"] = None
-            out["prompt_text"] = None
-    take("updated_at", utc_now())
+        out["prompt_kind"] = kind or None
+        out["prompt_text"] = None if kind else text or None
+    out["updated_at"] = utc_now()
     return out
 
 

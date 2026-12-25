@@ -1,21 +1,17 @@
 # -*- coding: utf-8 -*-
 """工具结果「展示副本」的体积上限——唯一真源。
 
-裁的只是**推给浏览器的那一份**：
+裁的只是**推给浏览器的那一份**：模型侧永远拿完整内容（超长由 AgentScope 的截断 +
+``core/llm/offloader`` 负责），数据库里 ``ChatMessage.tool_calls`` 也存完整的一份。
 
-- 模型侧永远拿完整内容（超长由 AgentScope 的截断 + ``core/llm/offloader`` 负责，
-  与这里无关）；
-- 数据库里 ``ChatMessage.tool_calls`` 也存完整的一份，审计和事后回查不受影响。
-
-为什么必须裁：``read_file`` 单次可以返回 5MB 文本，这 5MB 过去会原样进 SSE、进浏览器
-内存、进聊天树，此后每次重渲染都要再遍历一遍。实测这足以把标签页拖垮。
+为什么必须裁：``read_file`` 单次可以返回 5MB 文本，原样进 SSE、浏览器内存和聊天树后，
+每次重渲染都要再遍历一遍，实测足以把标签页拖垮。
 
 **裁剪必须保持 JSON 结构不变。** 前端的专用渲染器（知识库列表、搜索结果、通用列表卡片）
-是按字段名认结构的，把结果整体换成一段预览字符串会让它们统统退化成裸 JSON——那是
-用户可见的功能倒退。所以这里只削**超长的字符串叶子**，键、层级、数组长度一律不动。
+按字段名认结构，把结果整体换成预览字符串会让它们退化成裸 JSON。所以只削**超长的字符串
+叶子**，键、层级、数组长度一律不动。
 
-阈值取得很宽（单个字段 5 万字、整份结果 30 万字）：正常的检索结果、报告、代码都远
-在其下，完全不会被碰到；只有"把一整个大文件塞进结果"这种病态情况才会命中。
+阈值取得很宽，正常的检索结果、报告、代码都远在其下；只有把一整个大文件塞进结果才会命中。
 """
 from __future__ import annotations
 
@@ -23,8 +19,7 @@ from typing import Any, Tuple
 
 # 单个字符串字段推给前端的上限（字符数）。
 DISPLAY_STRING_MAX = 50_000
-# 整份结果里所有字符串加起来的上限。超出之后剩余字段按 DISPLAY_TAIL_STRING_MAX 收紧，
-# 避免"一万个各 4 万字的字段"这种绕过单字段上限的形态。
+# 整份结果里所有字符串加起来的上限，挡住"一万个各 4 万字的字段"；超出后剩余字段按 DISPLAY_TAIL_STRING_MAX 收紧。
 DISPLAY_TOTAL_MAX = 300_000
 # 总预算耗尽后，后续字符串字段还能保留多少。
 DISPLAY_TAIL_STRING_MAX = 2_000
@@ -45,8 +40,7 @@ def _clip(text: str, keep: int, note: str) -> str:
     )
 
 
-# 历史列表（GET /messages）用的**更紧**的一档：翻一页就是几十条消息，这里按的是
-# "先给个够认出内容的梗概，展开工具卡时再回后端取全文"。见 HISTORY_ 系列常量。
+# 历史列表（GET /messages）用的**更紧**的一档：翻一页就是几十条消息。
 HISTORY_STRING_MAX = 2_000
 HISTORY_TOTAL_MAX = 20_000
 
@@ -98,7 +92,7 @@ def bound_result_for_history(value: Any) -> Tuple[Any, bool]:
     """历史列表用的紧档裁剪：只留够认出内容的梗概。
 
     完整正文由 ``GET /v1/chats/{chat_id}/messages/{message_id}/tool-calls/{tool_id}``
-    在用户展开工具卡时按需回取——翻一页历史不该顺带把几十份大结果一起搬进浏览器。
+    在用户展开工具卡时按需回取。
     """
     return bound_result_for_display(
         value,

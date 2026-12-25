@@ -49,11 +49,9 @@ def embed_text(text: str, *, timeout: float | None = None) -> list[float]:
 def embed_batch(texts: list[str]) -> list[list[float]]:
     """Batch embed multiple texts, splitting into sub-batches with one-by-one fallback.
 
-    A large document is split into hundreds or thousands of chunks. Sending the whole batch at once to a slow embedding
-    model (e.g. 8B, ~0.45s/item serially) would time out the single request and fail the whole document's vectorization. So we
-    split into sub-batches of _EMBED_BATCH_SIZE and request them one sub-batch at a time; if a sub-batch fails, we downgrade to
-    embedding one item at a time within that sub-batch, preserving as many other chunks as possible so one timeout doesn't drag
-    down the whole document. Only if the one-by-one attempt still fails do we re-raise (treated as a true failure).
+    A slow embedding model (~0.45s/item serially) would time out on a whole document's chunks in
+    one request, so they go in sub-batches; a failed sub-batch is retried one item at a time so a
+    single timeout doesn't fail the document. Only a failure of that retry is raised.
     """
     url, headers, embed_model, extra_body = _embed_endpoint()
 

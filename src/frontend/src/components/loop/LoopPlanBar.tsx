@@ -36,7 +36,6 @@ export default function LoopPlanBar({ onContinue }: LoopPlanBarProps) {
   const done = requirements.filter((r) => r.passes).length;
   const total = requirements.length;
   const finished = status === 'completed' || (total > 0 && done >= total);
-  // 停了、没做完的可以从断点接着跑。
   const canContinue = !running && !finished && !!loopId && !!onContinue;
 
   const steer = async () => {

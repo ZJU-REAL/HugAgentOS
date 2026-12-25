@@ -14,14 +14,10 @@ export function highlightKeyword(text: string, keyword: string): React.ReactNode
   );
 }
 
-// ── 引用片段定位（"引用的是长内容的最后一段，卡片却只显示开头"） ──────────────
-//
-// 引用条目里的 snippet 是后端截断过的证据片段（core/llm/citations/anchor_state.py 按 SNIPPET_MAX
-// 截，尾部可能带省略号）。要在完整正文 / JSON 里把它找回来，不能整段 indexOf——
-// 换行、连续空白、尾部省略都会让精确匹配落空。这里两步走：
-//   1. 定位起点：归一化后取前缀探针，由长到短直到命中（空白宽松）；
-//   2. 量出终点：从起点沿正文与片段**同步往后贴**，把整段引用都圈进来。
-// 只有第 1 步（老实现）会把探针长度当成高亮长度——于是几千字的引用只涂前 200 字。
+// 引用片段定位：snippet 是后端截断过的证据片段（core/llm/citations/anchor_state.py 的 SNIPPET_MAX），
+// 换行、连续空白、尾部省略都会让整段 indexOf 落空，所以分两步：
+//   1. 起点：归一化后取前缀探针，由长到短直到命中（空白宽松）；
+//   2. 终点：从起点沿正文与片段同步往后贴，把整段引用都圈进来。
 
 const ELLIPSIS_TAIL = /(?:…|\.{3,})+\s*$/;
 
@@ -134,16 +130,10 @@ export function findCitedRange(haystack: string, fragment: string): [number, num
 }
 
 /**
- * 命中是否"不值得高亮"。
- *
- * 两种退化情形，涂色只会误导：
- *  1. **从正文最开头开始**——整体型锚点（citation_anchor 的 L4 / 文本兜底）的 snippet
- *     就是结果的前 500 / 3000 字，命中必然落在 index 0。涂出来的是"正文开头那几百字"，
- *     跟模型到底引了哪句毫无关系。
- *  2. **几乎盖满全文**——列表型条目打开时正文本身就是那条记录，snippet 约等于全文，
- *     整篇涂色等于没涂。
- * 这两种一律不画高亮，卡片正常从头显示。定位不受影响：DataView 要的是"命中在哪条
- * 记录里"，继续用 findCitedRange。
+ * 命中是否"不值得高亮"，两种情形涂色只会误导：
+ *  1. 从正文最开头开始：整体型锚点（citation_anchor 的 L4 / 文本兜底）的 snippet 就是结果的前几百字；
+ *  2. 几乎盖满全文：列表型条目的正文本身就是那条记录。
+ * 定位不受影响：DataView 继续用 findCitedRange。
  */
 export function isTrivialCitedHit(haystack: string, range: [number, number]): boolean {
   if (haystack.slice(0, range[0]).trim().length < 10) return true;

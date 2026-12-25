@@ -31,13 +31,13 @@ return <><WorkspaceRuntime/>{location.pathname.startsWith('/apps')?<WorkspaceApp
 window.fixture={draft:()=>readComposer('chat:existing').input,reload:reloadDirectory};
 createRoot(document.getElementById('root')).render(<BrowserRouter><Fixture/></BrowserRouter>);
 ` });
-await buildFixture({ output: scratch, outfile: resolve(scratch, 'plugin.js'), format: 'iife', extra: { stdin: { resolveDir: resolve(root, 'packages/workbench-sdk'), contents: `
+await buildFixture({ output: scratch, outfile: resolve(scratch, 'plugin.js'), format: 'iife', resolveDir: resolve(root, 'packages/workbench-sdk'), contents: `
 import {connect} from '@hugagent/workbench-sdk';
 (async()=>{const c=await connect();window.connection=c;document.querySelector('h1').textContent='Ready';
 window.run=(method,params)=>{document.querySelector('output').textContent='pending';
 return c.request(method,params).then(v=>{document.querySelector('output').textContent=JSON.stringify(v);return v;},
 e=>{document.querySelector('output').textContent=e.message;return {error:e.message};});};})();
-` } } });
+` });
 let server, log = '';
 await withPage({ pageOptions: { acceptDownloads: true } }, async ({ page, errors }) => {
   const allow = () => page.getByRole('button', { name: '允许', exact: true }).click();
@@ -92,7 +92,6 @@ await withPage({ pageOptions: { acceptDownloads: true } }, async ({ page, errors
  headers:{Cookie:cookie,'Content-Type':'application/json'},body:'{"enabled":false}'});
  await page.evaluate(()=>window.fixture.reload());await page.waitForFunction(()=>!document.querySelector('iframe'));
  assert.deepEqual(errors,[]);
- await writeFile(resolve(scratch,'results.json'),JSON.stringify({level:'isolated real session HTTP + actual storage/upstream + Chromium',passed:true,data:true,fileBytes:true,hostConfirmation:true,draft:true,navigation:true,revoke:true},null,2));
  console.log('Real session HTTP/browser: data query, precise datasource, file picker/save bytes, trusted host confirmations, draft, navigation, cancel, native denial, disable passed');
   } finally { await server?.stop(); await writeFile(resolve(scratch, 'server.log'), log); }
 });

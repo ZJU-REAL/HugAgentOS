@@ -21,10 +21,6 @@ def _env_flag(name: str, default: bool) -> bool:
     return default if raw is None else raw.strip().lower() in {"1", "true", "yes", "y", "on"}
 
 
-def _startup_preload_enabled() -> bool:
-    return _env_flag("STARTUP_PRELOAD_ENABLED", True)
-
-
 async def _start_registered_worker(env_name: str, label: str, state_key: str, factory: Callable[[], object]):
     if env_name and not _env_flag(env_name, True):
         logger.info("[startup] %s disabled", label)
@@ -97,7 +93,7 @@ async def _startup_idle_session_reaper():
 
 async def _startup_preload():
     """Pre-load application caches in the background at startup."""
-    if not _startup_preload_enabled():
+    if not _env_flag("STARTUP_PRELOAD_ENABLED", True):
         logger.info("[startup] Preload disabled for current environment")
         return
 

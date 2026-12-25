@@ -133,7 +133,7 @@ def user_has_capability(db: Session, user_id: str, flag: str) -> bool:
         return False
     from core.db.models import UserShadow
 
-    shadow = db.query(UserShadow).filter(UserShadow.user_id == user_id).first()
+    shadow = db.get(UserShadow, user_id)
     return bool(shadow) and meta_has_capability(db, user_id, shadow.extra_data, flag)
 
 
@@ -156,7 +156,8 @@ def _resolve_user_meta_and_capabilities(db: Session, user_id: str) -> tuple[Dict
     from core.auth.edition import default_capability_layers_for_user
     from core.db.models import UserShadow
 
-    shadow = db.query(UserShadow).filter(UserShadow.user_id == user_id).first()
+    # By primary key: a route that already loaded this user pays no second read.
+    shadow = db.get(UserShadow, user_id)
     meta = dict(shadow.extra_data) if (shadow and isinstance(shadow.extra_data, dict)) else {}
     caps = resolve_capabilities(meta, *default_capability_layers_for_user(db, user_id))
     if settings.edition.edition == "ce":

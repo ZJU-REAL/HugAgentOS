@@ -12,8 +12,6 @@ from tests.db_support import share_factory
 def test_environment_endpoint_enforces_project_permissions_and_empty_custom(
     db_session, monkeypatch
 ):
-    from core.capabilities.skills import loader
-    from core.db import engine
     from sqlalchemy.orm import sessionmaker
 
     share_factory(monkeypatch, sessionmaker(bind=db_session.get_bind()))

@@ -20,9 +20,7 @@ _PLACEHOLDER_RE = re.compile(r"\{config\.([A-Za-z0-9_.\-]{1,120})\}")
 
 MAX_RESPONSE_BYTES_CEILING = 8 * 1024 * 1024
 
-# One connection pool for all proxy calls (per-request timeouts are passed at
-# call time). Building an AsyncClient per request would redo the TCP+TLS
-# handshake to the same upstream every time.
+# Shared so repeated calls to one upstream reuse its TCP+TLS connection.
 _client: Optional[httpx.AsyncClient] = None
 
 def _shared_client() -> httpx.AsyncClient:
@@ -36,8 +34,6 @@ class PluginDataSourceError(AppException):
 
     def __init__(self, message: str, *, status_code: int = 502, retryable: bool = False):
         super().__init__(code=52040, message=message, status_code=status_code, data={"retryable": retryable})
-
-# ── Credential interpolation ─────────────────────────────────────────────────
 
 def _config_value(key: str) -> str:
     from core.config.store.system_config import SystemConfigService
@@ -105,8 +101,7 @@ async def _is_private_address(host: str) -> bool:
             return False
     return True
 
-async def _check_target(url: str, slug: str, configured_hosts: set | None = None,
-                        configured_origins: set | None = None) -> None:
+async def _check_target(url: str, slug: str, configured_origins: set | None = None) -> None:
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise PluginDataSourceError("插件数据源地址非法", status_code=400)
@@ -120,16 +115,13 @@ async def _check_target(url: str, slug: str, configured_hosts: set | None = None
             raise PluginDataSourceError("插件数据源地址非法", status_code=400)
         if (parts.scheme, host, port) in configured_origins:
             return
-        configured_hosts = set()  # Never fall back to global legacy trust.
-    if host in (_configured_hosts(slug) if configured_hosts is None else configured_hosts):
+    elif host in _configured_hosts(slug):  # Exact origins never fall back to this global legacy trust.
         # Admin-configured endpoint: internal addresses are legitimate here.
         return
     if parts.scheme != "https":
         raise PluginDataSourceError("插件数据源必须使用 HTTPS，或指向管理员已配置的地址", status_code=400)
     if await _is_private_address(host):
         raise PluginDataSourceError("插件数据源不得指向内网地址", status_code=400)
-
-# ── Parameter validation ─────────────────────────────────────────────────────
 
 def validate_params(schema: Dict[str, Any], raw: Dict[str, Any]) -> Dict[str, Any]:
     """Coerce and bound-check caller params against the manifest's declaration."""
@@ -165,12 +157,7 @@ def validate_params(schema: Dict[str, Any], raw: Dict[str, Any]) -> Dict[str, An
             if "max" in spec and value > spec["max"]:
                 value = spec["max"]
         out[key] = value
-    missing = [k for k, s in (schema or {}).items() if isinstance(s, dict) and s.get("required") and k not in out]
-    if missing:
-        raise BadRequestError(message=f"缺少必填参数：{'、'.join(missing)}")
     return out
-
-# ── Execution ────────────────────────────────────────────────────────────────
 
 async def _call_provider(provider: str, params: Dict[str, Any], *, slug: str) -> Any:
     import importlib
@@ -198,7 +185,6 @@ async def _call_provider(provider: str, params: Dict[str, Any], *, slug: str) ->
         raise PluginDataSourceError("插件数据源处理失败", retryable=True)
 
 async def call_data_source(source: Dict[str, Any], params: Dict[str, Any], *, slug: str,
-                           configured_hosts: set | None = None,
                            config_values: Dict[str, str] | None = None,
                            configured_origins: set | None = None) -> Any:
     """Run one declared data source and return its decoded business payload."""
@@ -214,7 +200,7 @@ async def call_data_source(source: Dict[str, Any], params: Dict[str, Any], *, sl
     url, missing = _interpolate(url_template, config_values)
     if missing:
         raise PluginDataSourceError(f"插件所需的系统配置尚未填写：{'、'.join(sorted(set(missing)))}", status_code=503)
-    await _check_target(url, slug, configured_hosts, configured_origins)
+    await _check_target(url, slug, configured_origins)
     headers = {"Accept": "application/json"}
     auth = source.get("auth") or {}
     if auth.get("header"):
@@ -252,24 +238,3 @@ async def call_data_source(source: Dict[str, Any], params: Dict[str, Any], *, sl
     except ValueError:
         text = body.decode("utf-8", errors="replace")
         return {"text": text, **({"truncated": True} if truncated else {})}
-
-def module_asset_path(slug: str, entry_or_path: str) -> Optional["object"]:
-    """Resolve a plugin-relative web asset path to a real file inside the bundle."""
-    from core.capabilities.plugins.packaging.sources import resolve_plugin_dir
-    plugin_dir = resolve_plugin_dir(slug)
-    if plugin_dir is None:
-        return None
-    web_root = (plugin_dir / "web").resolve()
-    if not web_root.is_dir():
-        return None
-    relative = (entry_or_path or "").replace("\\", "/").lstrip("/")
-    if relative.startswith("web/"):
-        relative = relative[len("web/") :]
-    candidate = (web_root / relative).resolve()
-    try:
-        candidate.relative_to(web_root)
-    except ValueError:
-        return None
-    if candidate.is_dir():
-        candidate = candidate / "index.html"
-    return candidate if candidate.is_file() else None

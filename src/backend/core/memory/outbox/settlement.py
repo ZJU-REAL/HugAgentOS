@@ -1,15 +1,12 @@
 """Durable memory outbox: transactional acknowledgement and settlement."""
 from __future__ import annotations
 
-import logging
 from datetime import datetime, timedelta
 from typing import Any, Optional
 
 from core.db.models import MemoryOutbox
 from core.memory.constants import OUTBOX_TERMINAL_STATUSES
 from core.memory.outbox import common
-
-logger = logging.getLogger(__name__)
 
 
 def _lock_pipeline_row(db, message_id: str) -> Optional[MemoryOutbox]:

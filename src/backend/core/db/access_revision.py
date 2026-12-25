@@ -1,27 +1,22 @@
 """Cross-worker revision for access grants: who may use which project, chat and capability.
 
 Running agents keep the authorization they were assembled with and only compare
-this revision before each tool call. Every ORM write that can revoke such a
-grant moves one revision row in the same transaction, written at its commit
-(:mod:`core.db.revision_commit`, the storage of :mod:`core.db.capability_revision`),
-so the next comparison in any worker sees the committed change. Writes that
-cannot change a grant — chat titles, sequence counters, activity timestamps,
-new chats — leave it alone, so busy conversations do not invalidate each
-other's authorization.
+this revision before each tool call. Every ORM write that can revoke a grant
+moves one revision row at its own commit (:mod:`core.db.revision_commit`), so
+the next comparison in any worker sees it. Writes that cannot change a grant —
+chat titles, sequence counters, activity timestamps, new chats — leave it alone,
+so busy conversations do not invalidate each other's authorization.
 
-Admin skill and MCP rows are watched here as well as by the capability
-revision: the capability revision is observed at most once a second per
-process, while revoking a skill or connector must reach the next tool call in
-every worker.
+Admin skill and MCP rows are watched here as well as by the capability revision:
+that one is observed at most once a second per process, while revoking a skill or
+connector must reach the next tool call in every worker.
 
-The watch registers with the model package (:mod:`core.db.models.admin`),
-so every process that can write these tables moves the revision.
+The watch registers with the model package (:mod:`core.db.models.admin`), so
+every process that can write these tables moves the revision.
 
-The token is deployment-wide: a grant write makes every running agent
-recompute its authorization once, at about the cost one tool call had before.
-A token per user or project would add a read per tool call, and grants that
-span users (team membership, admin switches) would have to move many tokens;
-one token stays cheaper while grant writes are rare next to tool calls.
+The token is deployment-wide on purpose: grant writes are rare next to tool
+calls, a token per user or project would add a read per tool call, and grants
+that span users (team membership, admin switches) would have to move many tokens.
 """
 
 from __future__ import annotations

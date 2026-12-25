@@ -17,7 +17,7 @@ from tests.db_support import share_factory
 
 @pytest.fixture(params=["sqlite", "postgres"])
 def hosted(tmp_path, monkeypatch, request):
-    from features.hosted_apps.api import application_transports, applications
+    from features.hosted_apps.api import applications
 
     from unittest.mock import AsyncMock
     monkeypatch.setattr('features.sites.rate_limit.redis_configured', lambda: True)
@@ -44,7 +44,6 @@ def hosted(tmp_path, monkeypatch, request):
     monkeypatch.setattr('features.hosted_apps.data.application_engine', lambda: engine)
     monkeypatch.setattr('features.hosted_apps.deployments.application_engine', lambda: engine)
     from core.db.engine import get_db
-    from core.db.models import AdminMcpServer
     from sqlalchemy.orm import sessionmaker
 
     platform_engine = create_engine(
@@ -67,6 +66,7 @@ def hosted(tmp_path, monkeypatch, request):
             yield db
 
     app = FastAPI()
+    app.state.sessions = platform_sessions  # for tests that look into the platform database
     app.dependency_overrides[get_db] = platform_dependency
     share_factory(monkeypatch, platform_sessions)
     app.include_router(applications.router)

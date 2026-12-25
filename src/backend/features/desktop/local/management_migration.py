@@ -1,5 +1,4 @@
 """Move legacy desktop skill rows once into the authoritative capability index."""
-from sqlalchemy import inspect as inspect_model
 import hashlib
 import tempfile
 from pathlib import Path
@@ -31,7 +30,7 @@ def migrate():
         return 0
     count = 0
     with registry._session() as db:
-        if not inspect(db.get_bind()).has_table(inspect_model(AdminSkill).local_table.name):
+        if not inspect(db.get_bind()).has_table(inspect(AdminSkill).local_table.name):
             return 0
         rows = db.query(AdminSkill).filter(AdminSkill.source_plugin.is_(None)).all()
         for row in rows:

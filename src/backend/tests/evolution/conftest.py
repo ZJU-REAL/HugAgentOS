@@ -1,11 +1,4 @@
-"""Test-wide defaults for the evolution suite.
-
-Readiness probes a live embedding endpoint. A unit suite that makes network
-calls is slow, order-dependent and fails wherever the network is absent — this
-one already produced a test that passed alone and failed in the suite. The probe
-is therefore stubbed by default; the tests that are *about* readiness override
-it explicitly.
-"""
+"""Shared fixtures of the evolution suite: a stubbed readiness probe and a wired database."""
 
 import pytest
 
@@ -14,24 +7,19 @@ from core.evolution.cycle import readiness as R
 
 @pytest.fixture(autouse=True)
 def ready_by_default(request, monkeypatch):
-    # Tests that are *about* the probe itself opt out, otherwise they would be
-    # asserting against the stub rather than against the code.
-    if request.node.get_closest_marker("real_readiness"):
-        R.reset_cache()
-        yield
-        R.reset_cache()
-        return
-    monkeypatch.setattr(
-        R,
-        "check_readiness",
-        lambda **_kw: R.Readiness(
-            ready=True,
-            requirements=[
-                R.Requirement(R.REQUIREMENT_EMBEDDING, "向量模型（embedding）", True, "stub"),
-                R.Requirement(R.REQUIREMENT_GENERATOR, "生成模型", True, "stub"),
-            ],
-        ),
-    )
+    """The real probe calls a live embedding endpoint; only tests about it opt out."""
+    if not request.node.get_closest_marker("real_readiness"):
+        monkeypatch.setattr(
+            R,
+            "check_readiness",
+            lambda **_kw: R.Readiness(
+                ready=True,
+                requirements=[
+                    R.Requirement(R.REQUIREMENT_EMBEDDING, "向量模型（embedding）", True, "stub"),
+                    R.Requirement(R.REQUIREMENT_GENERATOR, "生成模型", True, "stub"),
+                ],
+            ),
+        )
     R.reset_cache()
     yield
     R.reset_cache()
@@ -44,73 +32,62 @@ def pytest_configure(config):
     )
 
 
-_EVOLUTION_DB_PATCH_MODULES = (
+# Modules that hold their own reference to ``SessionLocal``.
+_SESSION_OWNERS = (
     "core.evolution.cycle.activation",
-    "core.evolution.cycle.episode_views",
     "core.evolution.cycle.candidate_records",
-    "core.evolution.cycle.skill_release",
+    "core.evolution.cycle.episode_views",
     "core.evolution.cycle.profile_release",
-    "core.evolution.cycle.cycle_extras",
-    "core.evolution.generators.memory_apply",
-    "core.evolution.profiles.agent_profile",
-    "core.evolution.profiles.profile_selection",
-    "core.evolution.profiles.user_settings",
-    "core.evolution.profiles.personal_review",
+    "core.evolution.cycle.skill_release",
+    "core.evolution.evidence.trace_assembler",
+    "core.evolution.evidence.trace_store",
     "core.evolution.profiles.personal",
+    "core.evolution.profiles.personal_review",
+    "core.evolution.profiles.user_settings",
+    "core.evolution.settlement.settlement_store",
 )
 
 
 @pytest.fixture
-def evolution_db(monkeypatch):
-    """In-memory SQLite with all evolution tables wired into every evolution SessionLocal."""
-    import importlib
-    import core.memory.weights as weights_mod
-    from core.db.models import AdminSkill, ContentBlock
-    from core.db.models.evolution import (
-        EvolutionAgentProfile,
-        EvolutionCandidate,
-        EvolutionCreditDecision,
-        EvolutionEpisode,
-        EvolutionEvidencePack,
-        EvolutionMemoryOp,
-        EvolutionPromotionLink,
-        EvolutionRelease,
-        EvolutionTraceEvent,
-    )
-    from tests.db_support import memory_engine, session_factory, share_factory
+def db_factory(monkeypatch):
+    """Session factory over an in-memory SQLite that every evolution module opens."""
+    import core.db.models as models
+    import core.db.models.evolution as evolution_models
+    from core.db import capability_revision
+    from core.evolution.profiles import profile_selection
+    from core.memory import weights
+    from tests.db_support import memory_engine, patch_session_local, session_factory
 
     tables = [
-        EvolutionEpisode.__table__,
-        EvolutionTraceEvent.__table__,
-        EvolutionCandidate.__table__,
-        EvolutionRelease.__table__,
-        EvolutionAgentProfile.__table__,
-        EvolutionMemoryOp.__table__,
-        EvolutionEvidencePack.__table__,
-        EvolutionCreditDecision.__table__,
-        EvolutionPromotionLink.__table__,
-        AdminSkill.__table__,
-        ContentBlock.__table__,
+        getattr(evolution_models, name).__table__
+        for name in (
+            "EvolutionEpisode",
+            "EvolutionTraceEvent",
+            "EvolutionCandidate",
+            "EvolutionRelease",
+            "EvolutionAgentProfile",
+            "EvolutionMemoryOp",
+            "EvolutionEvidencePack",
+            "EvolutionCreditDecision",
+            "EvolutionPromotionLink",
+        )
+    ]
+    tables += [
+        models.AdminSkill.__table__,
+        models.AdminSkillVersion.__table__,
+        # Skill and profile writes move the capability revision kept here.
+        models.ContentBlock.__table__,
     ]
     engine = memory_engine(tables=tables)
-    factory = session_factory(engine)
-    share_factory(monkeypatch, factory)
-    for mod_name in _EVOLUTION_DB_PATCH_MODULES:
-        try:
-            mod = importlib.import_module(mod_name)
-        except Exception:
-            continue
-        if hasattr(mod, "SessionLocal"):
-            monkeypatch.setattr(mod, "SessionLocal", factory)
-    monkeypatch.setattr(weights_mod.process_state(), "cache", {})
-    session = factory()
-    try:
-        yield session
-    finally:
-        session.close()
-        engine.dispose()
+    factory = patch_session_local(monkeypatch, session_factory(engine), *_SESSION_OWNERS)
+    monkeypatch.setattr(weights.process_state(), "cache", {})
+    monkeypatch.setattr(profile_selection, "_ACTIVE", capability_revision.RevisionMemo())
+    capability_revision._expire_observed()
+    yield factory
+    engine.dispose()
 
 
 @pytest.fixture
-def db(evolution_db):
-    return evolution_db
+def db(db_factory):
+    with db_factory() as session:
+        yield session

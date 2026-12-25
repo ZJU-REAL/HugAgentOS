@@ -8,9 +8,8 @@ from core.infra.time import as_utc
 class UTCDateTime(TypeDecorator):
     """Persist UTC instants and restore timezone metadata lost by SQLite.
 
-    PostgreSQL retains TIMESTAMP WITH TIME ZONE, so no schema conversion or
-    historical timestamp shift is performed. Legacy naive application inputs
-    are interpreted as UTC at the boundary, never in the database session zone.
+    PostgreSQL keeps TIMESTAMP WITH TIME ZONE. Naive application inputs are read as
+    UTC here, never in the database session zone.
     """
 
     impl = TIMESTAMP

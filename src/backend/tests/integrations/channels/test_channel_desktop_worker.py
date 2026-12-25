@@ -35,6 +35,7 @@ def runtime(tmp_path, monkeypatch):
         monkeypatch.setattr(target, sessions)
     redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
     monkeypatch.setattr('core.runs.events.store.get_redis', lambda **_: redis)
+    monkeypatch.setattr("core.runs.events.store.redis_configured", lambda: True)
     monkeypatch.setattr(followups, "_spawn_followup_task", lambda **_: None)
     monkeypatch.setattr(compaction, "_spawn_compaction_task", lambda **_: None)
     monkeypatch.setattr('core.files.artifacts.service.persist_artifacts', lambda *a, **kw: None)

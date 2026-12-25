@@ -24,11 +24,9 @@ export interface ChatState {
    *  called after login. All localStorage reads/writes are scoped by this id
    *  so different accounts on the same browser never share chat data. */
   currentUserId: string | null;
-  /** All chat sessions keyed by id */
   store: ChatStoreData;
   /** Ref-like mutable mirror of store for use in closures */
   storeRef: ChatStoreData;
-  /** Currently active chat id */
   currentChatId: string;
   /** Explicit project overview entry; ordinary project drafts stay in chat layout. */
   projectOverviewChatId: string | null;
@@ -38,7 +36,6 @@ export interface ChatState {
    *  Multiple chats can stream in parallel — e.g. user starts chat A,
    *  switches to a new chat B, and sends while A is still running. */
   sendingChatIds: Set<string>;
-  /** Set of thinking block IDs that are expanded */
   expandedThinking: Set<string>;
   /** Chat mode: turbo / fast / thinking-medium / thinking-high / thinking-max */
   chatMode: ChatMode;
@@ -49,7 +46,6 @@ export interface ChatState {
    *  以及管理员/用户自建的模式。发送时作为 mode_slug 上行，决定这段对话的工具面
    *  与专属提示词；chatMode 只管思考强度，两者正交。 */
   modeSlug: string;
-  /** Tool result detail panel state */
   toolResultPanel: {
     key: string;
     toolName: string;
@@ -59,9 +55,7 @@ export interface ChatState {
   } | null;
   /** 已复制的那条消息（身份） */
   copiedMsg: string | null;
-  /** Whether chats are loading from backend */
   chatsLoading: boolean;
-  /** Tool display names from backend */
   toolDisplayNames: Record<string, string>;
   /** Backend session IDs (tracks which chats exist on the server) */
   backendSessionIds: Set<string>;
@@ -87,15 +81,12 @@ export interface ChatState {
     toolId: string,
     output: unknown,
   ) => void;
-  /** Whether share selection mode is enabled */
   shareSelectionMode: boolean;
   /** Selected message identities for share generation */
   selectedShareMessageUids: Set<string>;
   /** Message timestamp to scroll into view after jumping from share records */
   pendingScrollMessageTs: number | null;
-  /** Whether plan mode is enabled */
   planMode: boolean;
-  /** Whether autonomous-loop mode is enabled */
   loopMode: boolean;
   /** Current plan ID being executed in plan mode */
   currentPlanId: string | null;
@@ -128,7 +119,6 @@ export interface ChatState {
    *  Fed by the agent's update_plan tool (plan_update SSE) and by manual plan-mode execution. */
   planProgress: Record<string, PlanProgressState | null>;
 
-  // ── Actions ──
   setStore: (store: ChatStoreData) => void;
   updateStore: (updater: (prev: ChatStoreData) => ChatStoreData) => void;
   /** 切到某段会话，并把地址栏推到 `/c/<会话id>`。 */
@@ -186,9 +176,10 @@ export interface ChatState {
    *  The historical planChat / workflowChat classification is kept (plan cards and workflow history
    *  stay recognisable); only the composer/routing flag is turned off. */
   exitChatMode: (mode: 'plan' | 'workflow') => void;
-  /** Enter "site building" mode (sidebar → Sites): create a new siteChat session and switch to the
-   *  main chat, fully reusing the main-chat composer (attachments / projects / "+" menu).
-   *  Mutually exclusive with plan / workflow. */
+  /** Enter a site-building chat: main-chat composer with the installed "sites" plugin active, mutually
+   *  exclusive with plan / workflow. Returns whether the plugin is installed (if not, guide the user
+   *  to the marketplace). opts.projectId binds the chat to that site's source project; opts.title is
+   *  the display name. */
   /** Enter a site-building chat; automatically sets the installed "sites" plugin as activePlugin
    *  (injecting the site-builder skill + site_publish tool). Returns whether the plugin is
    *  installed — when not installed the caller should guide the user to the plugin marketplace.
@@ -210,7 +201,6 @@ export interface ChatState {
   /** Mark that a chat received a compaction notice (SSE compaction_notice event) */
   setCompactionNotice: (chatId: string) => void;
   setVisionReading: (chatId: string, count: number) => void;
-  /** User dismissed the compaction banner */
   dismissCompactionNotice: (chatId: string) => void;
   /** Replace or clear the active compacted-context baseline for a chat. */
   setContextCompaction: (chatId: string, state: ContextCompactionState | null) => void;
@@ -223,18 +213,13 @@ export interface ChatState {
   bindChatProject: (chatId: string, projectId: string, projectName: string) => void;
   /** 混合架构：设置对话运行位置（'local' 本机 / undefined 云端）。仅未开聊的对话可改。 */
   setChatRunTarget: (chatId: string, target: 'local' | undefined) => void;
-  /** Unbind a chat from its project. */
   unbindChatProject: (chatId: string) => void;
 
-  /** Create a new chat and switch to it */
   homeDraftId: string | null;
   resumeHomeChat: () => void;
   newChat: (project?: { projectId: string; projectName: string }) => void;
-  /** Delete a chat by id */
   deleteChat: (id: string) => void;
-  /** Update messages for a given chat */
   updateMessages: (chatId: string, messages: ChatMessage[]) => void;
-  /** Get the current chat item */
   currentChat: () => ChatItem | undefined;
   /** Load chat data from localStorage scoped to the given user id and switch
    *  the store into that user's context. Idempotent — calling twice with the

@@ -13,15 +13,10 @@ def client(monkeypatch):
         yield client
 
 
-def test_chat_credentials_alone_cannot_create_sandbox(client):
-    response = client.post("/v1/evaluation/sandboxes", json={"image": "ageval-pkg:test"})
-    assert response.status_code == 403
-
-
-def test_control_token_is_required_even_when_supplied_wrong(client):
+@pytest.mark.parametrize("headers", [{}, {"X-Evaluation-Control": "wrong"}])
+def test_control_token_is_required_beyond_chat_credentials(client, headers):
     response = client.post(
-        "/v1/evaluation/sandboxes", json={"image": "ageval-pkg:test"},
-        headers={"X-Evaluation-Control": "wrong"},
+        "/v1/evaluation/sandboxes", json={"image": "ageval-pkg:test"}, headers=headers
     )
     assert response.status_code == 403
     assert "control-secret" not in response.text

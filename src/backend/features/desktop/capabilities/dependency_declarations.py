@@ -7,21 +7,22 @@ def _entries(definition, kind, depth=0):
     if depth > 32 or not isinstance(definition, dict):
         return [{"kind": "unknown", "id": "invalid-dependency-declaration"}]
     entries = []
+
+    def add(value, dep_kind):
+        entry = dict(value) if isinstance(value, dict) else {"id": value}
+        entry.setdefault("kind", dep_kind)
+        entries.append(entry)
     components = definition.get("components")
     if isinstance(components, dict):
         for group, values in components.items():
             for value in values if isinstance(values, list) else [values]:
-                entry = dict(value) if isinstance(value, dict) else {"id": value}
-                entry.setdefault("kind", _FIELDS.get(group, group))
-                entries.append(entry)
+                add(value, _FIELDS.get(group, group))
     for group, dep_kind in _AGENT_FIELDS.items():
         values = definition.get(group) or []
         if isinstance(values, str):
             values = values.replace(",", " ").split()
         for value in values:
-            entry = dict(value) if isinstance(value, dict) else {"id": value}
-            entry.setdefault("kind", dep_kind)
-            entries.append(entry)
+            add(value, dep_kind)
     mcp_names = definition.get("mcp_servers") or definition.get("mcp-server-ids")
     if mcp_names:
         for name in (mcp_names if isinstance(mcp_names, list) else str(mcp_names).replace(",", " ").split()):
@@ -39,9 +40,7 @@ def _entries(definition, kind, depth=0):
             if dep_kind == "warnings":
                 continue
             for value in values if isinstance(values, list) else [values]:
-                entry = dict(value) if isinstance(value, dict) else {"id": value}
-                entry.setdefault("kind", dep_kind)
-                entries.append(entry)
+                add(value, dep_kind)
     else:
         entries.append({"kind": "unknown", "id": "invalid-dependencies"})
     extra = definition.get("extra_config") or {}
@@ -65,8 +64,7 @@ def _entries(definition, kind, depth=0):
         values = definition.get(key)
         if values:
             for value in values if isinstance(values, list) else [values]:
-                item = dict(value) if isinstance(value, dict) else {"id": key}
-                extensions.append(item)
+                extensions.append(dict(value) if isinstance(value, dict) else {"id": key})
     for extension in extensions:
         value = dict(extension) if isinstance(extension, dict) else {"id": extension}
         entries.append({**value, "kind": "unsupported_extension"})

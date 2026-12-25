@@ -68,6 +68,35 @@ class CommandRuntime:
             raise RuntimeError("Command runtime already belongs to another event loop")
         self.loop = current
 
+    def _forget(self, tid):
+        self.providers.pop(tid, None)
+        self._locks.pop(tid, None)
+
+    def _observe(self, tid, provider, req, result, reference):
+        self.providers[tid] = provider, req, result["session_id"]
+        self._ensure_heartbeat()
+        self.tasks[tid] = asyncio.create_task(self._monitor(tid, reference))
+
+    async def _hand_off(self, tid, provider, req, pid):
+        """Leave a durable command running; another pass recovers it without rerunning it."""
+        await release_execution(provider, pid, req)
+        await asyncio.to_thread(store.release_lease, tid, self.owner)
+
+    async def _record(self, tid, status, error, suppress_notice, result):
+        await asyncio.to_thread(
+            store.control_result, tid, self.owner, status, error, suppress_notice, result
+        )
+
+    @staticmethod
+    async def _write(provider, pid, req, chars, yield_time_ms):
+        return await provider.write_stdin(
+            pid,
+            sandbox_session_id=req.session_id,
+            user_id=req.user_id,
+            chars=chars,
+            yield_time_ms=yield_time_ms,
+        )
+
     @service_loop
     async def start(
         self, provider, req, *, chat_id, source_run_id, background=False, yield_time_ms=60000
@@ -86,8 +115,7 @@ class CommandRuntime:
                 self.providers[tid] = provider, req, result["session_id"]
                 self._ensure_heartbeat()
                 await self._interrupt(tid)
-                self.providers.pop(tid, None)
-                self._locks.pop(tid, None)
+                self._forget(tid)
             try:
                 await asyncio.to_thread(
                     store.finish, tid, "unknown", "Launch state unknown; do not rerun: " + str(exc)
@@ -122,14 +150,9 @@ class CommandRuntime:
             reference = await execution_reference(provider, result["session_id"], req)
             if reference is not None:
                 reference["cursor"] = result["execution_cursor"]
-        row = await asyncio.to_thread(store.attach, tid, self.owner, result, reference)
-        payload = await asyncio.to_thread(
-            store.read, tid, req.user_id, req.session_id, consume_notice=False
-        )
-        if row["status"] == "running":
-            self.providers[tid] = provider, req, result["session_id"]
-            self._ensure_heartbeat()
-            self.tasks[tid] = asyncio.create_task(self._monitor(tid, row))
+        status, payload = await asyncio.to_thread(store.attach, tid, self.owner, result, reference)
+        if status == "running":
+            self._observe(tid, provider, req, result, reference)
             payload["next"] = (
                 "Command is managed in the background. Completion will notify this chat. Do independent work; do not poll or restart it. If no independent work remains, end this response once; completion will resume this chat."
             )
@@ -157,13 +180,7 @@ class CommandRuntime:
                 store.read, row["task_id"], user_id, session_id, consume_notice=False
             )
         try:
-            result = await provider.write_stdin(
-                process_id,
-                sandbox_session_id=session_id,
-                user_id=user_id,
-                chars="",
-                yield_time_ms=0,
-            )
+            result = await self._write(provider, process_id, req, "", 0)
             return await self._attach(row["task_id"], provider, req, result)
         except BaseException:
             await asyncio.to_thread(
@@ -171,63 +188,44 @@ class CommandRuntime:
             )
             raise
 
-    async def _monitor(self, tid, row):
+    async def _monitor(self, tid, reference):
         provider, req, pid = self.providers[tid]
         last_touch = 0
         failures = 0
         try:
             while True:
                 try:
-                    if not await asyncio.to_thread(store.chat_available, tid):
+                    row = await asyncio.to_thread(store.control, tid)
+                    if row is None:
                         result = await self._interrupt(tid)
                         try:
-                            await asyncio.to_thread(
-                                store.control_result,
-                                tid,
-                                self.owner,
-                                "cancelled",
-                                "Conversation removed",
-                                True,
-                                result,
+                            await self._record(
+                                tid, "cancelled", "Conversation removed", True, result
                             )
                         except LookupError:
                             pass  # Physical deletion removed the row; the owned process was stopped.
                         break
-                    row = await asyncio.to_thread(store.snapshot, tid)
+                    reference = row["execution_ref"]
                     if row["status"] not in COMMAND_LIVE_STATUSES or row["owner"] != self.owner:
-                        if row["execution_ref"]:
+                        if reference:
                             await release_execution(provider, pid, req)
                         else:
                             await self._interrupt(tid)
                         break
                     if row["cancel_requested"]:
                         result = await self._interrupt(tid)
-                        await asyncio.to_thread(
-                            store.control_result, tid, self.owner, "cancelled", "", True, result
-                        )
+                        await self._record(tid, "cancelled", "", True, result)
                         break
                     if row["deadline_at"] and time.time() >= row["deadline_at"]:
                         result = await self._interrupt(tid)
-                        await asyncio.to_thread(
-                            store.control_result,
-                            tid,
-                            self.owner,
-                            "failed",
-                            "Command execution deadline exceeded",
-                            False,
-                            result,
+                        await self._record(
+                            tid, "failed", "Command execution deadline exceeded", False, result
                         )
                         break
                     async with self._locks.setdefault(tid, asyncio.Lock()):
-                        result = await provider.write_stdin(
-                            pid,
-                            sandbox_session_id=req.session_id,
-                            user_id=req.user_id,
-                            chars="",
-                            yield_time_ms=250,
-                        )
-                        row = await asyncio.to_thread(store.collect, tid, self.owner, result)
-                    if row["status"] not in COMMAND_LIVE_STATUSES:
+                        result = await self._write(provider, pid, req, "", 250)
+                        live = await asyncio.to_thread(store.collect, tid, self.owner, result)
+                    if not live:
                         break
                     if time.monotonic() - last_touch >= 10:
                         await provider.touch_session(req.session_id)
@@ -239,77 +237,49 @@ class CommandRuntime:
                     logger.warning("Command observation failed task=%s attempt=%s",
                                    tid, failures, exc_info=True)
                     if failures >= 3:
-                        if row["execution_ref"]:
-                            # Durable recovery can retry without rerunning the command.
-                            await release_execution(provider, pid, req)
-                            await asyncio.to_thread(store.release_lease, tid, self.owner)
+                        if reference:
+                            await self._hand_off(tid, provider, req, pid)
                             break
                         # A nonrecoverable local process must be stopped, never
                         # reported terminal merely because observation failed.
                         result = await self._interrupt(tid)
-                        await asyncio.to_thread(
-                            store.control_result, tid, self.owner, "failed",
-                            "Command observation failed", False, result,
+                        await self._record(
+                            tid, "failed", "Command observation failed", False, result
                         )
                         break
                     await asyncio.sleep(2 ** (failures - 1))
         except asyncio.CancelledError:
-            if row["execution_ref"]:
+            if reference:
                 await release_execution(provider, pid, req)
-                self.providers.pop(tid, None)
-                self._locks.pop(tid, None)
+                self._forget(tid)
                 await asyncio.to_thread(store.release_lease, tid, self.owner)
             else:
                 result = await self._interrupt(tid)
-                self.providers.pop(tid, None)
-                self._locks.pop(tid, None)
-                await asyncio.to_thread(
-                    store.control_result,
-                    tid,
-                    self.owner,
-                    "cancelled",
-                    "Command owner stopped",
-                    True,
-                    result,
-                )
+                self._forget(tid)
+                await self._record(tid, "cancelled", "Command owner stopped", True, result)
             raise
         else:
-            self.providers.pop(tid, None)
-            self._locks.pop(tid, None)
+            self._forget(tid)
         finally:
             self.tasks.pop(tid, None)
 
     async def _interrupt(self, tid):
         provider, req, pid = self.providers[tid]
         async with self._locks.setdefault(tid, asyncio.Lock()):
-            result = await provider.write_stdin(
-                pid,
-                sandbox_session_id=req.session_id,
-                user_id=req.user_id,
-                chars="\x03",
-                yield_time_ms=1000,
-            )
+            result = await self._write(provider, pid, req, "\x03", 1000)
             while result.get("status") == "running":
                 try:
                     await asyncio.to_thread(store.collect, tid, self.owner, result)
                 except Exception:
                     logger.warning("Command stop bookkeeping deferred task=%s", tid)
-                next_result = await provider.write_stdin(
-                    pid,
-                    sandbox_session_id=req.session_id,
-                    user_id=req.user_id,
-                    chars="",
-                    yield_time_ms=1000,
-                )
-                result = next_result
+                result = await self._write(provider, pid, req, "", 1000)
             if result.get("status") != "exited":
                 raise RuntimeError("Process stop not confirmed")
             return result
 
     async def cancel(self, tid, user_id, session_id):
         await asyncio.to_thread(store.owned, tid, user_id, session_id)
-        row = await asyncio.to_thread(store.snapshot, tid)
-        if row["status"] in COMMAND_TERMINAL_STATUSES:
+        if await asyncio.to_thread(store.status, tid) in COMMAND_TERMINAL_STATUSES:
             return
         await asyncio.to_thread(store.request_cancel, tid)
         await self.wait(tid, user_id, session_id, 3000)
@@ -318,7 +288,7 @@ class CommandRuntime:
         await asyncio.to_thread(store.owned, tid, user_id, session_id)
         deadline = time.monotonic() + max(0, min(wait_ms, 300000)) / 1000
         while time.monotonic() < deadline:
-            if (await asyncio.to_thread(store.snapshot, tid))["status"] in COMMAND_TERMINAL_STATUSES:
+            if await asyncio.to_thread(store.status, tid) in COMMAND_TERMINAL_STATUSES:
                 break
             await asyncio.sleep(0.05)
 
@@ -359,9 +329,7 @@ class CommandRuntime:
                     store.save_recovery, tid, self.owner, result, ref
                 )
                 if recovered["status"] == "running":
-                    self.providers[tid] = provider, req, result["session_id"]
-                    self._ensure_heartbeat()
-                    self.tasks[tid] = asyncio.create_task(self._monitor(tid, recovered))
+                    self._observe(tid, provider, req, result, recovered["execution_ref"])
             except BaseException as exc:
                 if result and result.get("status") == "running":
                     await release_execution(provider, result["session_id"], req)
@@ -379,18 +347,13 @@ class CommandRuntime:
             if row and row["execution_ref"]:
                 provider, req, pid = self.providers[tid]
                 await release_execution(provider, pid, req)
-                self.providers.pop(tid, None)
-                self._locks.pop(tid, None)
+                self._forget(tid)
                 await asyncio.to_thread(store.release_lease, tid, self.owner)
                 return
             result = await self._interrupt(tid)
-            self.providers.pop(tid, None)
-            self._locks.pop(tid, None)
+            self._forget(tid)
             try:
-                await asyncio.to_thread(
-                    store.control_result, tid, self.owner, "failed",
-                    "Command observation failed", False, result,
-                )
+                await self._record(tid, "failed", "Command observation failed", False, result)
             except LookupError:
                 pass
         except Exception:
@@ -426,25 +389,14 @@ class CommandRuntime:
             row = await asyncio.to_thread(store.snapshot, tid)
         except LookupError:
             await self._interrupt(tid)
-            self.providers.pop(tid, None)
-            self._locks.pop(tid, None)
+            self._forget(tid)
             return
         if row["execution_ref"]:
-            await release_execution(provider, pid, req)
-            await asyncio.to_thread(store.release_lease, tid, self.owner)
+            await self._hand_off(tid, provider, req, pid)
         else:
             result = await self._interrupt(tid)
-            await asyncio.to_thread(
-                store.control_result,
-                tid,
-                self.owner,
-                "cancelled",
-                "Command owner stopped",
-                True,
-                result,
-            )
-        self.providers.pop(tid, None)
-        self._locks.pop(tid, None)
+            await self._record(tid, "cancelled", "Command owner stopped", True, result)
+        self._forget(tid)
 
 
 runtime = CommandRuntime()

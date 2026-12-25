@@ -40,17 +40,12 @@ def market_meta_dict(row: Any) -> Dict[str, Any]:
 def publish_plugin_zip_to_market(
     db: Session, raw: bytes, *, created_by: Optional[str] = None
 ) -> Dict[str, Any]:
-    """Admin uploads a plugin zip → published as a DB marketplace package (normalize validation + store the original zip); not installed.
+    """Publish an uploaded plugin zip as a DB marketplace package; it is not installed.
 
-    Once published it appears in the plugin marketplace list and can be
-    explicitly installed by admins/users; re-uploading the same slug updates it.
+    Re-uploading the same slug updates it.
     """
     with extract_plugin_zip(raw) as plugin_root:
-        np = normalize_plugin_dir(
-            plugin_root
-        )  # parse/validate; invalid input raises immediately, nothing persisted
-    package_b64 = base64.b64encode(raw).decode("ascii")
-    has_admin_config = bool(np.admin_config and (np.admin_config.get("fields")))
+        np = normalize_plugin_dir(plugin_root)  # invalid input raises before anything is persisted
     now = utc_now()
     fields = dict(
         name=np.name,
@@ -61,8 +56,8 @@ def publish_plugin_zip_to_market(
         kind=np.kind,
         skills_count=len(np.skills),
         required_secrets=list(np.required_secrets or []),
-        has_admin_config=has_admin_config,
-        package_b64=package_b64,
+        has_admin_config=bool(np.admin_config),
+        package_b64=base64.b64encode(raw).decode("ascii"),
         updated_at=now,
     )
     action = marketplace_catalog().publish_package(db, np.slug, fields, created_by=created_by, now=now)

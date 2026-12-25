@@ -106,7 +106,7 @@ export function webSocketUrl(path: string): string {
   return url.toString();
 }
 
-// ── Hybrid routing（桌面双模式：云端为主 + 本机执行本地项目）─────────────────
+// Hybrid routing（桌面双模式：云端为主 + 本机执行本地项目）
 // 桌面壳的本地反代按请求头分流：带 `x-hugagent-target: local` → 本机执行面
 // （127.0.0.1:32101），否则 → 云端。前端唯一的「本地」判定真源是项目
 // kind==='local'；聊天则继承其绑定项目。此处维护两个注册表（api.ts 内自洽，
@@ -203,19 +203,11 @@ function underPrefix(path: string, entries: (string | RegExp)[]): boolean {
   );
 }
 
-/** 混合模式下四类能力在本机的**读和写都打本机**：本机自成一套能力体系，启停与增删就地
- *  生效，不经云端往返。
+/** 混合模式下四类能力的**读和写都打本机**：两者必须同源，否则能力中心显示云端那份、生效的是本机
+ *  那份，开关点完会弹回原位。本机执行面还没认出云端身份时照旧读云端。
  *
- *  读必须和写同源。读云端、写本机会让能力中心显示的是云端那份、真正生效的是本机那份：
- *  用户在本机关掉的连接器界面上仍是开着的，插件开关点完当场弹回原位。
- *
- *  本机执行面还没认出云端身份时唯一存在的来源就是云端，这段时间照旧读云端——那不是第二
- *  个真源，是本机那份还不存在。
- *
- *  与云端市场打交道的请求（安装、申请上架、OAuth 授权）不在表里，打到云端。装完之后云端
- *  能力变更号会变，左侧边栏出现同步入口，用户点一下才把它落到本机。
- *
- *  纯本机模式的壳本来就把所有请求指向本机后端，不必额外打头。 */
+ *  与云端市场打交道的请求（安装、申请上架、OAuth 授权）不在表里，打到云端；装完之后由用户在侧边栏
+ *  的同步入口落到本机。纯本机模式的壳本来就把所有请求指向本机后端，不必打头。 */
 function capabilityTargetHeaders(url: string): Record<string, string> {
   if (!capabilitiesRouteLocal()) return {};
   // 调用方给的可能是裸路径，也可能是带 /api 前缀的整地址，一律从 /v1/ 起算。
@@ -365,7 +357,6 @@ export function toChatItem(raw: JsonObject): ChatItem {
   };
 }
 
-// ── Global 401 handler ──────────────────────────────────────────────────
 let _on401: ((loginUrl: string) => void) | null = null;
 
 /** Register a callback invoked on any 401 with login_url. */

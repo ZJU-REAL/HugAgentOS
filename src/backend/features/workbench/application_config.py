@@ -12,6 +12,7 @@ from core.db.models import ContentBlock, SystemConfig
 from core.infra.time import utc_now
 from core.capabilities.plugins.packaging.importer import normalize_admin_config as _normalize_admin_config, manifest_extensions
 from core.capabilities.plugins.resources.crypto import encrypt_secret, decrypt_secret
+from fastapi import HTTPException
 
 PREFIX = "workbench_app_config:"
 GROUP = "workbench_app_config"
@@ -149,25 +150,20 @@ def write(db, actor, key, revision, values, clear_keys):
     SystemConfigService.get_instance().invalidate_cache()
     return view(db, item, selected, with_values=True)
 
-def data_values(db, key, selected):
+def _read_declared(db, key, selected):
     # A source with no config declaration gets an empty explicit scope, never globals.
     try:
-        _, values = read(db, key, selected)
-        return values
-    except Exception as error:
-        from fastapi import HTTPException
-        if isinstance(error, HTTPException) and error.status_code == 404:
-            return {}
+        return read(db, key, selected)
+    except HTTPException as error:
+        if error.status_code == 404:
+            return {"fields": []}, {}
         raise
 
+def data_values(db, key, selected):
+    return _read_declared(db, key, selected)[1]
+
 def trusted_origins(db, key, selected):
-    try:
-        declared, values = read(db, key, selected)
-    except Exception as error:
-        from fastapi import HTTPException
-        if isinstance(error, HTTPException) and error.status_code == 404:
-            return set()
-        raise
+    declared, values = _read_declared(db, key, selected)
     allowed = set()
     for field in declared["fields"]:
         if field["secret"]:

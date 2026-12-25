@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, message, type ButtonProps } from 'antd';
 import { CheckOutlined, CopyOutlined } from '@ant-design/icons';
 import { motion } from 'motion/react';
@@ -7,16 +7,13 @@ import { copyToClipboard } from '../../utils/clipboard';
 
 interface CopyButtonProps extends Omit<ButtonProps, 'icon' | 'onClick'> {
   /** Text to copy; if a function is passed, it is evaluated on click */
-  text?: string | (() => string);
-  /** Custom copy action (for a fallback path / custom toast); returning false means failure and does not enter the ✓ state */
-  onCopy?: () => boolean | Promise<boolean>;
-  children?: ReactNode;
+  text: string | (() => string);
 }
 
 /** Copy button: on success the icon morphs to a green ✓ for 2s (key remount + backOut pop-in), then reverts */
-export function CopyButton({ text, onCopy, children, ...buttonProps }: CopyButtonProps) {
+export function CopyButton({ text, children, ...buttonProps }: CopyButtonProps) {
   const [copied, setCopied] = useState(false);
-  // Do not play the morph animation on first mount; only allow it after a real copy action (prevents all icons popping together when a list renders)
+  // No morph animation before a real copy action, or all icons pop together when a list renders
   const [hasCopied, setHasCopied] = useState(false);
   const copyRequest = useRef<AbortController | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -30,17 +27,10 @@ export function CopyButton({ text, onCopy, children, ...buttonProps }: CopyButto
     copyRequest.current?.abort();
     const controller = new AbortController();
     copyRequest.current = controller;
-    let ok = true;
-    if (onCopy) {
-      ok = await onCopy();
-    } else {
-      const value = typeof text === 'function' ? text() : (text ?? '');
-      ok = await copyToClipboard(value, controller.signal);
-      if (controller.signal.aborted) return;
-      if (ok) message.success(t('已复制'));
-      else message.error(t('复制失败，请手动复制'));
-    }
-    if (!ok || controller.signal.aborted) return;
+    const ok = await copyToClipboard(typeof text === 'function' ? text() : text, controller.signal);
+    if (controller.signal.aborted) return;
+    if (!ok) { message.error(t('复制失败，请手动复制')); return; }
+    message.success(t('已复制'));
     setHasCopied(true);
     setCopied(true);
     if (timerRef.current) clearTimeout(timerRef.current);

@@ -22,7 +22,6 @@ function currentOwner() {
 export const useAgentNameStore = create<AgentNameState>((set, get) => {
   let revision = 0;
   return {
-    owner: undefined,
     name: DEFAULT_AGENT_NAME,
     loaded: false,
     setName: (name) => {

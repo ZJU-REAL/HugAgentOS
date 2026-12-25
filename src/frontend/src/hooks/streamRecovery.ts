@@ -12,17 +12,8 @@ import { followRunStream, withRunFollowLock } from './runFollow';
 
 export function createStreamRecovery(ctx: Pick<StreamingContext, 'abortControllersRef' | 'interruptedNoticeShownRef' | 'processRegenerateStream' | 'reconcileDurableSteerQueue' | 'reconcilingRef' | 'settleQueuedMessageAfterRun'> & { serverRunDiscoveryRef: { current: Set<string> } }) {
 
-
-  /** Plan F short-term fix: when resume / an SSE error discovers the chat's run is already
-   *  failed/cancelled, explicitly wind down the zombie streaming state in the UI — clear
-   *  sendingChatIds and flag the last ``isStreaming=true`` assistant message false — and for
-   *  the genuinely-interrupted case (failed) show the "previous session didn't finish due to a
-   *  server restart, please resend" toast once.
-   *
-   *  The backend startup hook ``recover_orphan_runs`` already marks zombie runs failed and
-   *  writes a terminal SSE event; but the legacy frontend ``resumeRunIfAny`` code
-   *  early-returned on non-running/pending without winding down, leaving the last assistant
-   *  bubble's streaming cursor spinning forever. */
+  /** The chat's run is already failed/cancelled on the server: clear the streaming state left in the UI
+   *  (sendingChatIds, the last bubble's isStreaming). A failed run (server restart) also shows its reason once. */
   function cleanupZombieRunState(chatId: string, runStatus: string) {
     const store = useChatStore.getState();
     store.updateStore((prev) => {
@@ -46,7 +37,6 @@ export function createStreamRecovery(ctx: Pick<StreamingContext, 'abortControlle
     }
   }
 
-
   /** The chat has no local stream and no live run, yet its last assistant bubble
    *  still says isStreaming (the stream dropped, then the run was stopped or ended
    *  server-side). Wind it down so the turn clock stops. Returns whether it did. */
@@ -59,7 +49,6 @@ export function createStreamRecovery(ctx: Pick<StreamingContext, 'abortControlle
     cleanupZombieRunState(chatId, runStatus);
     return true;
   }
-
 
   /**
    * Resume an in-flight backend run after page refresh / chat switch.
@@ -91,7 +80,6 @@ export function createStreamRecovery(ctx: Pick<StreamingContext, 'abortControlle
       useLoopStore.getState().finishLivePlan(finalStatus);
     }
   }
-
 
   async function reconcileStalledRun(chatId: string) {
     if (ctx.reconcilingRef.current.has(chatId)) return;
@@ -127,11 +115,8 @@ export function createStreamRecovery(ctx: Pick<StreamingContext, 'abortControlle
     }
   }
 
-
-  /** 后端自己发起的那一轮 —— 批量作业跑完/中途播报会在**同一个会话里入队一条新 run**
-   *  （job_wakeup），用户没点任何东西，前端也就没有任何本地流。过去只有切会话或刷新
-   *  才会去看一眼有没有在跑的 run，于是这轮播报全程隐身：作业早交付完了，页面上还是
-   *  用户离开时的样子。这里在当前会话空闲时补一眼，发现有活的 run 就照常跟随。 */
+  /** 后端自己发起的那一轮（批量作业的播报 / 交付在同一会话里入队新 run）没有本地流：
+   *  当前会话空闲时查一次，发现有活的 run 就照常跟随。 */
   async function attachServerStartedRun(chatId: string) {
     const store = useChatStore.getState();
     if (store.sendingChatIds.has(chatId) || store.activeRuns[chatId]) return false;
@@ -182,10 +167,8 @@ export function createStreamRecovery(ctx: Pick<StreamingContext, 'abortControlle
     const restoredQueued = useChatStore.getState().queuedMessages[chatId];
     const durableRunId = restoredQueued?.targetRunId || active?.run_id;
     if (durableRunId) await ctx.reconcileDurableSteerQueue(chatId, durableRunId);
-    // Autonomous-loop plan-bar reconciliation: a plan bar restored from localStorage may still
-    // read running while the backend run has already ended (stopped / finished / crashed). As
-    // long as there's no "active loop run" that would be followed below, wind the plan bar down
-    // to the real loop state, so it doesn't stay stuck on "in progress" forever after a refresh.
+    // A plan bar restored from localStorage may still read running after its run ended: align it with
+    // the real loop state unless an active loop run is about to be followed below.
     await reconcileLoopBar(chatId, active);
 
     if (!active || !active.run_id) {
@@ -203,11 +186,7 @@ export function createStreamRecovery(ctx: Pick<StreamingContext, 'abortControlle
       return true;
     }
     if (active.status !== 'running' && active.status !== 'pending') {
-      // Run already terminal (failed / cancelled / completed) — the backend's
-      // recover_orphan_runs marks zombie running runs failed on restart and writes a terminal
-      // event. But the frontend may still have leftover sendingChatIds + a last assistant
-      // message with isStreaming=true. Explicitly clean up this zombie UI state, and for the
-      // failed path show a toast once so the user resends.
+      // The backend marks orphaned runs failed on restart, but this tab may still hold streaming state.
       cleanupZombieRunState(chatId, active.status);
       // 终态的行已经在库里定稿（正文、工具卡、错误或计划快照都在），拉一次就是最终样子。
       return await reloadChatHistory(chatId);
@@ -232,7 +211,6 @@ export function createStreamRecovery(ctx: Pick<StreamingContext, 'abortControlle
     }, false);
   }
 
-
   /** 实际跟随一个后台 run 的 SSE（plan / loop / 普通对话三种分支）。 */
   async function followActiveRun(
     chatId: string,
@@ -241,58 +219,36 @@ export function createStreamRecovery(ctx: Pick<StreamingContext, 'abortControlle
   ) {
     const { addSendingChatId, removeSendingChatId } = useChatStore.getState();
 
-    // Plan mode: live-replay the plan event stream (plan_step_* / tool_call / tool_result /
-    // plan_complete), fully continuous with the pre-refresh progress.
-    if (active.kind === 'plan_execute' || active.kind === 'plan_generate') {
+    // Plan and loop runs replay their whole stream from offset 0, continuous with the pre-refresh progress.
+    // A loop replay also rebuilds the plan bar; its run_started frame carries the message_id, so it takes
+    // over the bubble history already rendered instead of drawing a second one.
+    if (active.kind === 'plan_execute' || active.kind === 'plan_generate' || active.kind === 'autonomous_loop') {
       addSendingChatId(chatId);
       const ac = new AbortController();
       ctx.abortControllersRef.current.set(chatId, ac);
+      const onSetCurrentPlanId = useChatStore.getState().setCurrentPlanId;
       try {
         const resp = await followChatRun(active.run_id, 0, ac.signal, uid, chatId);
         if (!resp.ok || !resp.body) return;
-        if (active.kind === 'plan_execute' && active.plan_id) {
-          await processPlanExecuteStream(resp, chatId, active.plan_id, {
-            onSetCurrentPlanId: useChatStore.getState().setCurrentPlanId,
-            onAfterComplete: (cid) => {
-              // After replay completes, refresh the message list, replacing client-built state
-              // with the final message in the DB, ensuring the stop button, isStreaming flag, etc. wind down correctly.
-              void reloadChatHistory(cid);
-            },
-          });
+        if (active.kind === 'autonomous_loop') {
+          await processLoopStream(resp, chatId, !!active.enable_thinking);
         } else if (active.kind === 'plan_generate') {
-          await processPlanGenerateStream(resp, chatId, {
-            onSetCurrentPlanId: useChatStore.getState().setCurrentPlanId,
+          await processPlanGenerateStream(resp, chatId, { onSetCurrentPlanId });
+          // Pick up the DB-persisted assistant message + plan_snapshot
+          await reloadChatHistory(chatId);
+        } else if (active.plan_id) {
+          await processPlanExecuteStream(resp, chatId, active.plan_id, {
+            onSetCurrentPlanId,
+            // The final message in the DB replaces client-built state, so the streaming flags wind down.
+            onAfterComplete: (cid) => { void reloadChatHistory(cid); },
           });
-          // Also refresh after generate completes: pick up the DB-persisted assistant message + plan_snapshot
-          await reloadChatHistory(chatId);
         }
       } catch (e) {
-        if (!(e instanceof Error && e.name === 'AbortError')) {
-          // The task may have already finished in the DB; history is the final authority.
+        // A plan may have already finished in the DB; history is the final authority. A failed loop replay
+        // stays silent — the final message arrives with the next refresh.
+        if (active.kind !== 'autonomous_loop' && !(e instanceof Error && e.name === 'AbortError')) {
           await reloadChatHistory(chatId);
         }
-      } finally {
-        ctx.abortControllersRef.current.delete(chatId);
-        removeSendingChatId(chatId);
-        useChatStore.getState().clearActiveRun(chatId);
-      }
-      return;
-    }
-
-    // Autonomous-loop replay: full replay from offset 0, both restoring the worker's body/tool
-    // bubbles and rebuilding the "plan bar" above the input box
-    // (loop_plan/iteration_started/requirement_passed).
-    if (active.kind === 'autonomous_loop') {
-      addSendingChatId(chatId);
-      // The replay's run_started frame carries the message_id, so it takes over the bubble
-      // history already rendered for this run instead of drawing a second one.
-      const ac = new AbortController();
-      ctx.abortControllersRef.current.set(chatId, ac);
-      try {
-        const resp = await followChatRun(active.run_id, 0, ac.signal, uid, chatId);
-        if (resp.ok && resp.body) await processLoopStream(resp, chatId, !!active.enable_thinking);
-      } catch (e) {
-        if (!(e instanceof Error && e.name === 'AbortError')) { /* replay failure is silent — the final message arrives with the next refresh */ }
       } finally {
         ctx.abortControllersRef.current.delete(chatId);
         removeSendingChatId(chatId);

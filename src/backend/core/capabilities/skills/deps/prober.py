@@ -1,17 +1,12 @@
-"""Strictly probe inside the sandbox whether skill dependencies are actually ready.
+"""Probe inside the active sandbox whether skill dependencies are actually installed.
 
-A skill's declared pip/npm/apt dependencies **do not** mean they truly exist in the sandbox —
-the old logic pended whenever something was declared and blindly marked available once a
-rebuild succeeded, both crude judgments. This module actually runs a probe script in the
-**currently active sandbox** and decides per-package whether it is truly installed:
+A declared pip/npm/apt dependency does not mean the package exists in the sandbox, so a
+script checks each one there:
 
-- pip: ``importlib.metadata.distribution(name)`` queries the distribution in the sandbox Python interpreter (with PEP 503 normalization);
+- pip: ``importlib.metadata.distribution(name)`` in the sandbox Python interpreter;
 - apt: ``dpkg -s <name>`` exit code;
-- npm: ``npm ls -g <name>`` exit code (dependencies are baked in via ``npm install -g``, see docker/sandbox/Dockerfile.opensandbox).
-
-Returns the subset that is **still missing**. When the probe is uncertain (sandbox unreachable /
-script error / output unparseable) it returns ``None``, and the caller handles it as
-"conservative = treat as missing" (a user-confirmed fallback strategy).
+- npm: ``npm ls -g <name>`` exit code (dependencies are baked in via ``npm install -g``,
+  see docker/sandbox/Dockerfile.opensandbox).
 """
 
 from __future__ import annotations
@@ -27,7 +22,7 @@ _MARKER = "__SKILL_DEP_PROBE__"
 
 
 def names_of(entries: Any) -> list[str]:
-    """Normalize detect_dependencies entries (``{name,version,source}`` or plain strings) into a list of package names."""
+    """Package names of detect_dependencies entries (``{name,version,source}`` or plain strings)."""
     out: list[str] = []
     for e in entries or []:
         if isinstance(e, str):
@@ -42,12 +37,11 @@ def names_of(entries: Any) -> list[str]:
 
 
 def _build_script(names: dict[str, list[str]]) -> str:
-    """Generate the probe script to run inside the sandbox. Package names are embedded as JSON literals (the source is the detector, not free user input).
+    """The probe script, with names embedded as JSON (from the detector, not free user input).
 
-    Key point: the sandbox's ``execute(language=python)`` runs the system ``/usr/bin/python3``, while the skill's pip
-    dependencies are installed under ``$PY_BIN`` (see ``ENV PY_BIN=...`` in docker/sandbox/Dockerfile.opensandbox +
-    ``$PY_BIN -m pip install -r requirements-skills.txt``). So pip must query distributions **against the $PY_BIN
-    interpreter**, not the currently running interpreter, otherwise everything is judged missing.
+    The sandbox runs it with the system ``/usr/bin/python3``, while skill pip dependencies are
+    installed under ``$PY_BIN`` (docker/sandbox/Dockerfile.opensandbox). pip must therefore be
+    queried **against the $PY_BIN interpreter**, otherwise everything is judged missing.
     """
     declared = json.dumps(names, ensure_ascii=False)
     return (
@@ -117,11 +111,10 @@ def _build_script(names: dict[str, list[str]]) -> str:
 async def probe_still_missing(
     declared: Optional[dict], *, timeout: int = 90
 ) -> Optional[dict[str, list[str]]]:
-    """Probe in the active sandbox which packages in ``declared`` ({pip/npm/apt: [...]}) are still missing.
+    """Names in ``declared`` that are still missing, by kind.
 
-    - returns ``{"pip":[...], "npm":[...], "apt":[...]}`` (values are still-missing package names);
-    - all ready → three empty lists;
-    - probe uncertain (sandbox error / output unparseable) → returns ``None`` (caller handles conservatively).
+    ``None`` when the probe is uncertain (sandbox error, unparseable output): the caller
+    must then treat the packages as missing.
     """
     names = {k: names_of((declared or {}).get(k)) for k in DEP_KINDS}
     if not any(names.values()):

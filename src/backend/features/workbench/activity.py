@@ -259,21 +259,3 @@ def clear_instance(db, user_id, key, instance_id):
         external.fail(404, "instance_not_found")
     value["instances"].pop(instance_id, None)
     save(db, user_id, value)
-
-def revoke(db, user_id, application_key=None, install_id=None):
-    """WB12 invalidation hook. Call background.stop_all before this metadata cleanup."""
-    runtime(db, user_id)
-    db.expire_all()
-    value = read(db, user_id)
-
-    def matches(key, record):
-        return (application_key is None or key == application_key) and (
-            install_id is None or record["binding"].get("installId") == install_id
-        )
-    for collection in ["grants", "badges"]:
-        value[collection] = {k: v for k, v in value[collection].items() if not matches(k, v)}
-    # Keep resource reservations until actual shutdown succeeds.
-    for collection in ["instances"]:
-        value[collection] = {k: v for k, v in value[collection].items() if not matches(v["applicationKey"], v)}
-    value["notifications"] = [n for n in value["notifications"] if not matches(n["applicationKey"], n)]
-    save(db, user_id, value)

@@ -41,7 +41,7 @@ def _probe_artifact(
         return empty, file_bytes
 
 
-def _probe_xlsx_sheet_names(file_id: str, filename: str, user_id: Optional[str] = None) -> tuple[list[str], bytes | None]:
+def _probe_xlsx_sheet_names(file_id: str, filename: str, user_id: Optional[str]) -> tuple[list[str], bytes | None]:
     from core.files.content.spreadsheet_parser import parse_xlsx_sheet_names
 
     return _probe_artifact(file_id, filename, user_id, "read_artifact xlsx", parse_xlsx_sheet_names, [])
@@ -60,7 +60,7 @@ async def _resolve_xlsx_text(
     return await asyncio.to_thread(fetch_parsed_text, file_id, user_id=user_id, prefetched_bytes=file_bytes)
 
 
-def _probe_pptx_slide_count(file_id: str, filename: str, user_id: Optional[str] = None) -> tuple[int, bytes | None]:
+def _probe_pptx_slide_count(file_id: str, filename: str, user_id: Optional[str]) -> tuple[int, bytes | None]:
     from core.files.content.presentation_parser import parse_pptx_slide_count
 
     return _probe_artifact(file_id, filename, user_id, "read_artifact pptx", parse_pptx_slide_count, 0)
@@ -193,8 +193,8 @@ def register_read_artifact(toolkit: Toolkit, user_id: Optional[str] = None) -> N
                 "total_chars": total, "read_chars_so_far": already_read, "budget_remaining": 0,
             })
 
-        content_slice = "" if off >= total else text[off : off + min(lim, budget_remaining)]
-        next_offset = total if off >= total else off + len(content_slice)
+        content_slice = text[off : off + min(lim, budget_remaining)]
+        next_offset = off + len(content_slice)
         state[fid] = already_read + len(content_slice)
         return resp_json({
             "file_id": fid, "filename": meta.get("filename"), "mime_type": meta.get("mime_type"),

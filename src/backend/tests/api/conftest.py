@@ -1,4 +1,5 @@
 """Fixtures and route helpers shared by the API tests."""
+import httpx
 import pytest
 from sqlalchemy.orm import sessionmaker
 
@@ -75,3 +76,16 @@ def patch_common_chat_route(monkeypatch) -> None:
     monkeypatch.setattr(chat_session_context, "_ensure_chat_session", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(chat_request_context, "build_ctx", lambda *_args, **_kwargs: {})
     monkeypatch.setattr(chat_request_context, "_build_user_extra_data", lambda *_args: {})
+
+
+def allow_api_keys(monkeypatch) -> None:
+    """Every account may use API keys; stored key material is a marker, not a ciphertext."""
+    monkeypatch.setattr(
+        "core.auth.capabilities.resolve_user_capabilities", lambda *_: {"can_use_api_key": True}
+    )
+    monkeypatch.setattr("core.infra.crypto.encrypt_secret", lambda _: "test-ciphertext")
+    monkeypatch.setattr("core.infra.crypto.decrypt_secret", lambda _: "test-only-secret")
+
+
+def http_client(app):
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test")

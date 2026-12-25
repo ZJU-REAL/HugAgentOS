@@ -10,7 +10,6 @@ import { useSkillEditor } from './useSkillEditor';
 
 interface SkillEditorProps { skillId: string | null; onSaved: (id: string) => void; onClose: () => void }
 
-/** 新建、编辑技能，直接在详情里改。 */
 export function SkillEditor({ skillId, onSaved, onClose }: SkillEditorProps) {
   const { form, icon, setIcon, files, refreshFiles, loading, loadError, load, saving, save, buildFailure, setBuildFailure, connectorOptions } = useSkillEditor(skillId, onSaved);
   const [tab, setTab] = useState<'info' | 'files'>('info');

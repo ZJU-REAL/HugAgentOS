@@ -5,8 +5,7 @@ task's ``run_id`` while it runs), so one row covers every core run of an Assignm
 
 * :class:`RunTelemetry` is the in-memory state of one Assignment's recording;
 * :func:`observe` folds one event ``(event, payload)`` into it;
-* :func:`save` writes it to the database;
-* :class:`Recorder` ties the three together and never lets a failure reach the caller;
+* :class:`Recorder` ties the two together, writes the state to the database and never lets a failure reach the caller;
 * :func:`hooks` records a core run of the Worker profile from its tool and model hooks.
 """
 import hashlib
@@ -86,19 +85,6 @@ def observe(state, event, payload):
     return False
 
 
-def save(db, state):
-    row = db.scalar(select(PersonalAssignmentTelemetry).where(
-        PersonalAssignmentTelemetry.work_item_id == state.work_item_id,
-        PersonalAssignmentTelemetry.run_id == state.run_id))
-    if row is None:
-        row = PersonalAssignmentTelemetry(work_item_id=state.work_item_id, run_id=state.run_id, started_at=state.started_at)
-        db.add(row)
-    row.steps, row.tool_counts, row.recent_steps = state.steps, dict(state.tool_counts), list(state.recent_steps)
-    row.prompt_tokens, row.completion_tokens = state.prompt_tokens, state.completion_tokens
-    row.last_progress_at = state.last_progress_at
-    db.commit()
-
-
 class Recorder:
     """Records one run. ``observe`` is cheap; writes happen at most every FLUSH_SEC."""
 
@@ -127,23 +113,29 @@ class Recorder:
             log.debug("Personal telemetry write failed (%s)", type(exc).__name__)
 
     def _save(self):
+        state = self.state
         with engine.SessionLocal() as db:
-            existing = db.scalar(select(PersonalAssignmentTelemetry).where(
-                PersonalAssignmentTelemetry.work_item_id == self.state.work_item_id,
-                PersonalAssignmentTelemetry.run_id == self.state.run_id))
-            if existing is not None and not self.loaded:
+            row = db.scalar(select(PersonalAssignmentTelemetry).where(
+                PersonalAssignmentTelemetry.work_item_id == state.work_item_id,
+                PersonalAssignmentTelemetry.run_id == state.run_id))
+            if row is None:
+                row = PersonalAssignmentTelemetry(work_item_id=state.work_item_id, run_id=state.run_id, started_at=state.started_at)
+                db.add(row)
+            elif not self.loaded:
                 # A later core run of the same Assignment continues the recording.
-                self.loaded = True
-                self.state.steps += existing.steps
-                for name, count in (existing.tool_counts or {}).items():
-                    self.state.tool_counts[name] = self.state.tool_counts.get(name, 0) + count
-                self.state.recent_steps = (list(existing.recent_steps or []) + self.state.recent_steps)[-RECENT_STEPS:]
-                self.state.prompt_tokens += existing.prompt_tokens
-                self.state.completion_tokens += existing.completion_tokens
-                self.state.last_progress_at = self.state.last_progress_at or existing.last_progress_at
-                self.state.started_at = existing.started_at or self.state.started_at
+                state.steps += row.steps
+                for name, count in (row.tool_counts or {}).items():
+                    state.tool_counts[name] = state.tool_counts.get(name, 0) + count
+                state.recent_steps = (list(row.recent_steps or []) + state.recent_steps)[-RECENT_STEPS:]
+                state.prompt_tokens += row.prompt_tokens
+                state.completion_tokens += row.completion_tokens
+                state.last_progress_at = state.last_progress_at or row.last_progress_at
+                state.started_at = row.started_at or state.started_at
             self.loaded = True
-            save(db, self.state)
+            row.steps, row.tool_counts, row.recent_steps = state.steps, dict(state.tool_counts), list(state.recent_steps)
+            row.prompt_tokens, row.completion_tokens = state.prompt_tokens, state.completion_tokens
+            row.last_progress_at = state.last_progress_at
+            db.commit()
 
 
 def usage(response):
@@ -186,22 +178,20 @@ def hooks(work_item_id, assignment_id):
     ]
 
 
-def summaries(db, active_only=True):
-    """Telemetry of the current run of every running task (or of every recorded run)."""
+def summaries(db):
+    """Telemetry of the current run of every running task."""
     from personal_agent.models import PersonalWorkItem
 
     query = select(PersonalAssignmentTelemetry, PersonalWorkItem.status).join(
-        PersonalWorkItem, PersonalWorkItem.id == PersonalAssignmentTelemetry.work_item_id)
-    if active_only:
-        query = query.where(PersonalWorkItem.status == "running", PersonalWorkItem.run_id == PersonalAssignmentTelemetry.run_id)
+        PersonalWorkItem, PersonalWorkItem.id == PersonalAssignmentTelemetry.work_item_id).where(
+        PersonalWorkItem.status == "running", PersonalWorkItem.run_id == PersonalAssignmentTelemetry.run_id)
     result = []
     for row, status in db.execute(query.order_by(PersonalAssignmentTelemetry.updated_at.desc()).limit(200)).all():
-        digests = [digest for _, digest in row.recent_steps or []]
         result.append({
             "work_item_id": row.work_item_id, "run_id": row.run_id, "status": status,
             "steps": row.steps, "tool_counts": row.tool_counts or {},
             "recent_tools": [name for name, _ in row.recent_steps or []],
-            "distinct_recent_steps": len(set(digests)),
+            "distinct_recent_steps": len({digest for _, digest in row.recent_steps or []}),
             "prompt_tokens": row.prompt_tokens, "completion_tokens": row.completion_tokens,
             "last_progress_at": row.last_progress_at and row.last_progress_at.isoformat(),
             "started_at": row.started_at and row.started_at.isoformat(),

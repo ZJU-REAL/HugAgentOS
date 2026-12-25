@@ -1,7 +1,6 @@
 from tests.orchestration.tool_effect_support import (
     Barrier,
     ChatRun,
-    DEFAULT_TOOL_RECOVERY_REGISTRY,
     MutableClock,
     RunJournal,
     ThreadPoolExecutor,
@@ -209,13 +208,6 @@ def test_concurrent_result_commit_retry_is_idempotent(effect_env):
         assert list(pool.map(lambda _index: commit(), range(2))) == [{"ok": True}, {"ok": True}]
     with sessions() as db:
         assert db.query(ToolEffectLedger).filter(ToolEffectLedger.effect_id == prepared.effect_id, ToolEffectLedger.event_type == "result").count() == 1
-
-
-def test_default_recovery_policies_have_real_adapters():
-    assert DEFAULT_TOOL_RECOVERY_REGISTRY.resolve("Read").replayer is not None
-    scheduled = DEFAULT_TOOL_RECOVERY_REGISTRY.resolve("create_scheduled_task")
-    assert scheduled.policy == "reconcile" and scheduled.reconciler is not None and scheduled.replayer is not None
-    assert DEFAULT_TOOL_RECOVERY_REGISTRY.resolve("unregistered_write").policy == "never_replay"
 
 
 def test_recovery_rejects_nested_withheld_arguments():

@@ -5,7 +5,9 @@ from core.evolution.profiles import agent_profile
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 import copy
 import logging
+
 logger = logging.getLogger(__name__)
+
 
 def scope_rank(scope: Dict[str, str], *, user_id: str, tenant_id: str) -> Optional[int]:
     """How specific this profile is to the subject, or ``None`` if it is not.
@@ -51,31 +53,18 @@ def pick_profile(
 def profile_from_row(row: Any) -> agent_profile.AgentProfile:
     """The profile a stored row describes, with the columns believed over payload.
 
-    ``profile_id`` / ``version`` / ``task_types`` / ``scope`` exist as real
-    columns *and* inside ``payload`` (:meth:`AgentProfile.to_dict` writes them),
-    so for anything published through :mod:`core.evolution.cycle.activation` the two
-    agree and this is a no-op. They stop agreeing for a row written by hand or
-    by a seeding script, and reading only ``payload`` then fails open in the
-    worst possible direction: a missing ``task_types`` parses as ``[]``, which
-    :meth:`AgentProfile.applies_to` treats as *every* task type, and a missing
-    ``scope`` parses as ``{}``, which :func:`_scope_rank` treats as *every*
-    subject. A profile published for one task type silently governs every run —
-    reported under the id ``builtin``, because that is what
-    :meth:`AgentProfile.from_dict` falls back to, so the log line naming the
-    culprit names the deployment default instead.
+    ``profile_id`` / ``version`` / ``task_types`` / ``scope`` exist both as columns and
+    inside ``payload``, and disagree only for a row written outside the activation
+    path. Reading only ``payload`` would then fail open: missing ``task_types`` means
+    *every* task type and missing ``scope`` means *every* subject.
 
-    The two narrowing fields resolve to whichever side is non-empty rather than
-    to the column unconditionally: an empty column against a populated payload
-    is the same widening failure with the sides swapped. When both are populated
-    and disagree the column wins — it is what the activation uniqueness check and
-    the console read — and the disagreement is logged, because it means something
-    wrote this row outside the activation path.
+    The two narrowing fields take whichever side is non-empty, since an empty column
+    against a populated payload is the same widening failure. When both are populated
+    and disagree the column wins (the activation uniqueness check and the console read
+    it) and the disagreement is logged.
     """
     raw = dict(row.payload or {})
 
-    # Identity: the column is the primary key and NOT NULL, so it is always the
-    # more trustworthy of the two, and a wrong id here is what makes a bad
-    # profile untraceable in the logs.
     raw["profile_id"] = row.profile_id
     raw["version"] = row.version
 
@@ -172,9 +161,7 @@ def load_active_profile(
         return agent_profile.builtin_profile()
     ok, problems = next(verdict for profile, verdict in validated if profile is chosen)
     if not ok:
-        # A stored profile that no longer validates is not applied. The
-        # alternative — applying it partially — produces a configuration nobody
-        # reviewed and nobody can reproduce.
+        # Applying it partially would run a configuration nobody reviewed.
         logger.warning(
             "[agent-profile] stored profile %s rejected at load: %s",
             chosen.profile_id,

@@ -1,12 +1,7 @@
 import { apiRequest, unwrapData } from '../../api';
 import type { ProjectItem } from '../../types';
+import type { FolderNode } from './projectFolderDeletion';
 import { t } from '../../i18n';
-
-interface FolderNode {
-  folder_id: string;
-  name: string;
-  children?: FolderNode[];
-}
 
 /** Names from the tree root down to `id`, or null when the folder is not in the tree. */
 function namesTo(nodes: FolderNode[], id: string): string[] | null {

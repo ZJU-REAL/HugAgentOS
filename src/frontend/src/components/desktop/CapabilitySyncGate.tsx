@@ -68,27 +68,19 @@ export function CapabilitySyncGate() {
   // 壳还在自动重试的错误不画成失败：那张卡片上的按钮此时全是灰的，等于没有出路。
   const retrying = bridgeRetrying && !serviceFailed && !requestError;
   const failed = !!error && !choosing && !retrying;
-  async function choose(action: 'retry' | 'continue') {
+  async function attempt(action: () => Promise<void>) {
     setChoosing(true);
     setRequestError(null);
     try {
-      await desktopCapabilityRequest(`sync/${action}`, 'POST');
-      setStatus(null);
+      await action();
     } catch (problem) {
       setRequestError(problem instanceof Error ? problem.message : t('操作未完成，请重试'));
     } finally { setChoosing(false); }
   }
-
-  // 本机服务没起来时能力同步接口本身就打不通，重试要落到装/起本机服务上。
-  async function restartService() {
-    setChoosing(true);
-    setRequestError(null);
-    try {
-      await repairLocalService();
-    } catch (problem) {
-      setRequestError(problem instanceof Error ? problem.message : t('操作未完成，请重试'));
-    } finally { setChoosing(false); }
-  }
+  const choose = (action: 'retry' | 'continue') => attempt(async () => {
+    await desktopCapabilityRequest(`sync/${action}`, 'POST');
+    setStatus(null);
+  });
 
   // 上次已同步过的账号重启后通常一两秒内就放行：这段时间只显示加载骨架，
   // 不闪一下同步页。真正需要等待或出错时才露出进度卡片。
@@ -109,8 +101,9 @@ export function CapabilitySyncGate() {
     {/* 无论卡在哪一步都有能点的出路：重新登录会重建整条同步链路 */}
     {(failed || retrying || choosing) && <div className="jx-setInline">
       {(failed || choosing) && <>
+        {/* 本机服务没起来时能力同步接口本身就打不通，重试要落到装/起本机服务上。 */}
         {serviceFailed
-          ? <Button type="primary" loading={choosing} onClick={() => void restartService()}>{t('重启本机服务')}</Button>
+          ? <Button type="primary" loading={choosing} onClick={() => void attempt(repairLocalService)}>{t('重启本机服务')}</Button>
           : <Button type="primary" loading={choosing} disabled={!identityReady} onClick={() => void choose('retry')}>{t('重试')}</Button>}
         <Button disabled={!status?.can_continue || !modelsReady || choosing} onClick={() => void choose('continue')}>{t('跳过并继续')}</Button>
       </>}

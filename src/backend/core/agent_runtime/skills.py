@@ -4,8 +4,7 @@ from __future__ import annotations
 from core.llm.context import items
 
 import logging
-import typing as _typing
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from core.llm.constants import KIND_REMINDER, POLICY_HEAD_TAIL, SESSION_CONTEXT_META_KEY
 
 
@@ -14,37 +13,25 @@ logger = logging.getLogger(__name__)
 
 def _extract_skill_id_from_path(path: str) -> str:
     """Extract skill_id from a SKILL.md path (convention: .../skills/<skill_id>/SKILL.md)."""
-    if not path:
-        return ""
-    import os
-
     norm = path.replace("\\", "/").strip().strip('"').strip("'")
     parts = [p for p in norm.split("/") if p]
-    if not parts:
-        return ""
-    if parts[-1].upper() == "SKILL.MD" and len(parts) >= 2:
-        return parts[-2]
-    base = os.path.basename(norm)
-    if base.upper() == "SKILL.MD" and len(parts) >= 2:
-        return parts[-2]
-    return ""
+    return parts[-2] if len(parts) >= 2 and parts[-1].upper() == "SKILL.MD" else ""
 
 
 def _explicit_skill_ids_from_context(context: Dict[str, Any]) -> List[str]:
-    skill_ids: _typing.List[str] = []
+    skill_ids: List[str] = []
     single = context.get("skill_id")
     if single:
         skill_ids.append(str(single))
     multi = context.get("skill_ids")
     if isinstance(multi, list):
         skill_ids.extend(str(item) for item in multi if item)
-    seen: set[str] = set()
-    return [item for item in skill_ids if not (item in seen or seen.add(item))]
+    return list(dict.fromkeys(skill_ids))
 
 
 def _skill_load_entries(
     skill_ids: List[str], loaders: List[Any]
-) -> _typing.Tuple[List[str], List[str]]:
+) -> Tuple[List[str], List[str]]:
     """Return SKILL.md load lines and the ids no loader could provide.
 
     Loaders are tried in order, each listed only while some id is still
@@ -93,22 +80,11 @@ def _build_skill_injection(
     *,
     loaders: Optional[List[Any]] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Build an explicit-invocation hint message (skill load instructions + MCP tool activation notice).
+    """Build the user-role hint for explicitly invoked skills and MCP servers, or None.
 
-    Trigger sources:
-    - ``skill_id`` (single skill, slash-command selection) / ``skill_ids``
-      (skill list, expanded from an explicitly referenced plugin)
-      → inject each skill's SKILL.md load instruction.
-    - ``mcp_ids`` (MCP servers activated by an explicitly referenced plugin or
-      a connector selected in the composer) → these tools are already
-      force-enabled into the toolset (see _build_ctx); here we append a
-      sentence telling the model they are ready and can be called on demand.
-
-    Once enabled, ambient MCP tools stay resident and the model calls them by
-    description on its own. Explicit selections guide the model toward the selected
-    capabilities without forcing tool_choice or rejecting a reply without tool usage.
-
-    Returns a dict {"role": "user", "content": "..."} or None.
+    ``skill_id`` is a slash-command selection; ``skill_ids`` and ``mcp_ids`` come from
+    an explicitly referenced plugin or connector. The hint guides the model toward the
+    selection without forcing tool_choice or rejecting a reply without tool usage.
     """
     skill_ids = _explicit_skill_ids_from_context(context)
 
@@ -122,10 +98,9 @@ def _build_skill_injection(
     if not skill_ids and not mcp_ids:
         return None
 
-    sections: _typing.List[str] = []
-    missing: _typing.List[str] = []
+    sections: List[str] = []
+    missing: List[str] = []
 
-    # ── Skills: load instructions ──
     if skill_ids:
         try:
             if loaders is None:
@@ -146,7 +121,7 @@ def _build_skill_injection(
         except Exception as e:  # noqa: BLE001
             logger.error("[skill_inject] failed to load skills %s: %s", skill_ids, e)
 
-    # ── MCP: activation notice (the tools themselves are already in the toolset; call by description) ──
+    # The MCP tools themselves are already in the toolset; this only announces them.
     if mcp_ids:
         if connector_id:
             sections.append(

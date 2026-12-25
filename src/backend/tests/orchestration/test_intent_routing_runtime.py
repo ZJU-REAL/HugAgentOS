@@ -6,19 +6,13 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
-from agentscope.message import SystemMsg, TextBlock, ToolCallBlock
+from agentscope.message import SystemMsg, TextBlock
 
-from core.agent_runtime import budget, intent_routing, runner, targets
-from core.agent_runtime.integrations import evolution
-from core.agent_runtime.integrations import memory_identity as memory_identity_module
-from core.agent_runtime.integrations import memory_session as memory_session_module
-from core.capabilities.catalog import resolver as catalog_resolver
+from core.agent_runtime import intent_routing, runner, targets
 from core.chat import mode_route_decision as decision
 from core.chat import mode_router
-from core.llm import factory
-from core.llm.citations import allocator as allocator_module
-from core.llm.runtime import streaming as streaming_module
 from core.llm.runtime import stream_loop
+from tests.orchestration.conftest import stub_turn_runtime
 
 TOOLS = [{"type": "function", "function": {"name": "internet_search", "parameters": {}}}]
 HISTORY = [
@@ -119,23 +113,6 @@ async def test_call_returns_text_and_bills_the_intent_router_role(usage_log):
 
 
 @pytest.mark.asyncio
-async def test_call_treats_a_tool_call_as_failure(usage_log):
-    model = FakeModel([ToolCallBlock(id="t1", name="internet_search", input="{}")])
-    outcome = await intent_routing._call(SimpleNamespace(context={}), model, [], TOOLS,
-                                         timeout_s=2, started=0.0)
-    assert outcome.error == "tool_call"
-
-
-@pytest.mark.asyncio
-async def test_call_times_out(usage_log):
-    model = FakeModel([TextBlock(text="{}")], delay=1.0)
-    outcome = await intent_routing._call(SimpleNamespace(context={"run_id": "r"}), model, [], [],
-                                         timeout_s=0.05, started=0.0)
-    assert outcome.error == "timeout"
-    assert usage_log[0].status == "timeout"
-
-
-@pytest.mark.asyncio
 async def test_routing_model_follows_main_model_unless_role_assigned(monkeypatch):
     from core.llm.runtime import model_cache
     from core.models import config as config_module
@@ -184,14 +161,6 @@ def test_fit_window_drops_oldest_history_for_a_small_model():
 def runtime(monkeypatch):
     observed = SimpleNamespace(created=0, closed_clients=0, specs=[], persisted=[])
 
-    async def empty(*args, **kwargs):
-        return ""
-
-    async def session(**kwargs):
-        return memory_session_module.SessionMemory(
-            chat_id="", scope_user_id="", workspace_id="default", memory_enabled=False
-        )
-
     async def create(**kwargs):
         observed.created += 1
         return SimpleNamespace(state=SimpleNamespace(ontology_runtime=kwargs["ontology_runtime"]),
@@ -223,23 +192,8 @@ def runtime(monkeypatch):
     from core.llm.mcp import manager
 
     monkeypatch.setattr(manager, "close_clients", close_clients)
-    monkeypatch.setattr(factory, "create_agent_executor", create)
-    monkeypatch.setattr(streaming_module, "StreamingAgent", Adapter)
-    monkeypatch.setattr(memory_session_module, "open_session_memory", session)
-    monkeypatch.setattr(memory_session_module, "resolve_session_memory", empty)
-    monkeypatch.setattr(memory_identity_module, "build_user_identity_block", empty)
-    monkeypatch.setattr(allocator_module, "anchor_start_for_chat", lambda *_: 0)
+    stub_turn_runtime(monkeypatch, create_agent=create, adapter=Adapter)
     monkeypatch.setattr(targets, "_resolve_mode_spec", resolve_spec)
-    monkeypatch.setattr(targets, "_runtime_visible_subagents", lambda *_: [])
-    for name in ("enabled_skill_ids_from_context", "enabled_mcp_ids_from_context",
-                 "enabled_kb_ids_from_context"):
-        monkeypatch.setattr(catalog_resolver, name, lambda *_: [])
-    monkeypatch.setattr(budget, "_resolve_agent_model_runtime", lambda *_: ("test", 32000))
-    monkeypatch.setattr(budget, "_compaction_budget_inputs", lambda *_: {})
-    async def no_episode(**_kwargs):
-        return None
-
-    monkeypatch.setattr(evolution, "assemble_episode_after_turn", no_episode)
     monkeypatch.setattr(mode_router, "persist_route",
                         lambda run_id, owner, result, tool_id: observed.persisted.append(result))
     return observed

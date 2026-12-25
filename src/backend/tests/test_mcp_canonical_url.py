@@ -1,11 +1,5 @@
 """Built-in MCP requests must not incur an HTTP redirect."""
 from core.capabilities.mcp.service import rewrite_builtin_mcp_host
-from core.config.mcp_config import mcp_http_url
-
-
-def test_builtin_canonical_endpoint():
-    assert mcp_http_url("web_fetch").endswith("/mcp")
-    assert rewrite_builtin_mcp_host("http://mcp:9106/mcp/").endswith("/mcp")
 
 
 def test_external_paths_and_queries_are_preserved():

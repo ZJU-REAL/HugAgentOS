@@ -1,28 +1,17 @@
-"""LLM adjudication of sequence→skill proposals — the semantic gate after the rules.
+"""LLM adjudication of sequence→skill proposals: the semantic gate after the rules.
 
-规则门（`promotion.promote_tool_sequence_to_skill` 的四道门）能测出**统计**层面
-的问题：复现不足、单会话刷量、意图不聚、成功率低。但有一类问题规则写不出来，
-只有读懂请求文本和工具语义才能判断：
+规则门测得出统计问题，写不出只有读懂文本才能判断的问题：意图簇可能是巧合归并；序列可能
+对任何任务都成立、不携带区分性知识；固化后照做可能有规则看不见的风险。
 
-* 意图簇可能是**巧合归并**——嵌入相似不等于同一类任务；
-* 一个满足全部统计条件的序列可能**不携带区分性知识**——"搜索→整理→写文件"
-  对几乎任何任务都成立，沉淀成 SOP 后对下一次执行没有任何指导价值；
-* 把这套做法固化下来照做，可能有规则看不见的**明显风险**。
-
-所以在规则幸存者上加一道 LLM 裁决。边界与技能编译的「两段式生成」一致
-（见 :mod:`core.evolution.generators.skill_gen`）：模型只回答「这值不值得沉淀为 SOP」
-并给出理由和触发条件，它不能扩权、不能改工具序列、不能凭空造资产——那些
-仍由代码与 IR 不变量把守。裁决结论随候选落库，评审员能看到机器放行的理由。
-
-失败语义与全链路一致：**不确定不等于通过**。模型不可用、输出解析不了，
-都按拒绝处理——但两种状态在结果里可区分（``judge_unavailable``），运维
-才能把"模型挂了"和"提案被否了"分开看。
+模型只回答「值不值得沉淀为 SOP」并给出理由和触发条件，不能扩权、不能改工具序列、不能凭空
+造资产。**不确定不等于通过**：模型不可用、输出解析不了都按拒绝处理，但用
+``judge_unavailable`` 区分"模型挂了"和"提案被否了"。
 """
 
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any, Dict, Sequence
 
 logger = logging.getLogger(__name__)
@@ -67,18 +56,11 @@ class SopVerdict:
     worthy: bool
     reason: str
     trigger: str = ""
-    # ``True`` when no judgement could be made because the model was
-    # unreachable — an operational state, not a rejection, and the two must
-    # not look alike in the report.
+    # The model was unreachable: an operational state, not a rejection.
     judge_unavailable: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
-            "worthy": self.worthy,
-            "reason": self.reason,
-            "trigger": self.trigger,
-            "judge_unavailable": self.judge_unavailable,
-        }
+        return asdict(self)
 
 
 async def adjudicate_sequence_sop(
@@ -93,19 +75,12 @@ async def adjudicate_sequence_sop(
     """Ask the model whether a rule-surviving sequence is worth compiling.
 
     Returns a refusal on every uncertain path: unreachable model, unparseable
-    output, missing fields. Passing on uncertainty is how single-tool noise
-    became skills before the rule gates existed, and the same principle holds
-    at this layer.
+    output, missing fields.
     """
     from core.memory.extractors._base import parse_json, run_llm_with_prompt
 
-    sampled = [str(o).strip() for o in objectives if str(o).strip()]
-    deduped: list = []
-    for objective in sampled:
-        if objective not in deduped:
-            deduped.append(objective)
-        if len(deduped) >= MAX_OBJECTIVE_SAMPLES:
-            break
+    stripped = (str(o).strip() for o in objectives)
+    deduped = list(dict.fromkeys(o for o in stripped if o))[:MAX_OBJECTIVE_SAMPLES]
 
     prompt = _JUDGE_PROMPT.format(
         representative=str(representative).strip() or "（无）",

@@ -12,16 +12,11 @@ import { applicationRequest, type Application, type ApplicationEditor } from './
 export async function ensureSitesPluginInstalled(): Promise<boolean> {
   // First ensure the installed-plugin list is up to date (it may have just been installed/uninstalled elsewhere).
   await usePluginStore.getState().fetchInstalled(true).catch(() => {});
-  const installed = usePluginStore
-    .getState()
-    .installed.some((p) => p.slug === 'sites' && p.enabled !== false);
-  if (!installed) {
-    message.info(t('首次创建站点需要安装插件，请先在能力中心 → 插件里安装后再创建'));
-    // 不带类别地进能力中心会落到默认的「智能体」——提示让人去装插件、点过去却是别的页面。
-    useCatalogStore.getState().setPanel('ability_center', abilitySlug('plugins'));
-    return false;
-  }
-  return true;
+  if (usePluginStore.getState().installed.some((p) => p.slug === 'sites' && p.enabled !== false)) return true;
+  message.info(t('首次创建站点需要安装插件，请先在能力中心 → 插件里安装后再创建'));
+  // 不带类别地进能力中心会落到默认的「智能体」——提示让人去装插件、点过去却是别的页面。
+  useCatalogStore.getState().setPanel('ability_center', abilitySlug('plugins'));
+  return false;
 }
 
 

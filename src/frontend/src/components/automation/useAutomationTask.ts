@@ -4,7 +4,6 @@ import { t } from '../../i18n';
 import type { AutomationRun, AutomationTask } from '../../types';
 import { isRunActive } from './automationUtils';
 
-/** 一个任务和它的执行记录；执行中自动刷新。 */
 export function useAutomationTask(taskId: string) {
   const [task, setTask] = useState<AutomationTask | null>(null);
   const [runs, setRuns] = useState<AutomationRun[]>([]);

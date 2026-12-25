@@ -7,12 +7,12 @@ import pytest
 
 from api.deps import require_config
 from api.routes.v1.content import router as content_router
-from core.auth.backend import get_current_user
 from core.auth.capabilities import resolve_user_capabilities
 from core.db.models import ContentBlock, InstalledPlugin, Role, RoleAssignment, Team, TeamMember, UserShadow
 from features.workbench.api.workbench import router as workbench_router
 from features.workbench.migration import apply, clone_origin, inventory, rollback
 from features.workbench.migration_snapshot import read_snapshot
+from tests.features.workbench.workbench_plugin_support import act_as
 from tests.http_support import make_api_client, make_user
 
 
@@ -79,7 +79,6 @@ def _restore(seeded, tmp_path, report, snap=None):
 
 
 def test_readonly_inventory_protected_snapshot_and_idempotent_cutover(seeded, tmp_path):
-    before = http(seeded).get("/v1/workbench/catalog").json()["data"]
     report = inventory(seeded, tmp_path / "before.json")
     assert report["quarantined"] == 4  # both duplicates, bad URL and unknown menu ID
     assert "https://" not in json.dumps(report)
@@ -92,13 +91,12 @@ def test_readonly_inventory_protected_snapshot_and_idempotent_cutover(seeded, tm
     case = next(i for i in after["items"] if i["applicationKey"] == "legacy:case")
     assert case["declaration"]["target"]["url"] == "https://case.example/app"
     assert not any(i["declaration"]["id"] in {"duplicate", "bad"} for i in after["items"])
-    assert next(i for i in before["items"] if i["applicationKey"] == "legacy:case")["enabled"]
     assert seeded.get(ContentBlock, "app_config") is None
     assert "sidebar_items" not in seeded.get(ContentBlock, "page_config").payload["navigation"]
     assert seeded.get(UserShadow, "alice").extra_data["allowed_apps"] == []
     assert seeded.get(UserShadow, "bob").extra_data["allowed_apps"] is None
     client = http(seeded)
-    client.app.dependency_overrides[get_current_user] = lambda: make_user("alice", "Alice")
+    act_as(client, "alice", "Alice")
     pref = client.get("/v1/workbench/me/navigation-preferences").json()["data"]
     assert pref["pinned"] == [] and pref["order"] == ["builtin:projects"]
     assert not any(
@@ -116,15 +114,6 @@ def test_snapshot_change_or_live_writes_abort_before_cutover(seeded, tmp_path):
     with pytest.raises(ValueError, match="source_changed"):
         apply(seeded, tmp_path / "before.json", report["digest"], writes_frozen=True)
     assert seeded.get(ContentBlock, "app_config") is not None
-
-
-def test_restore_retains_quarantined_raw_source_and_metadata(seeded, tmp_path):
-    _, report, _ = _cutover(seeded, tmp_path)
-    restored = _restore(seeded, tmp_path, report)
-    assert restored["status"] == "rolled_back"
-    assert len(seeded.get(ContentBlock, "app_config").payload["apps"]) == 4
-    assert seeded.get(UserShadow, "alice").extra_data["preferences"]["pinned_apps"] == []
-    assert seeded.get(ContentBlock, "page_config").payload["branding"]["product_name"] == "Preserved"
 
 
 def test_new_state_write_is_exported_and_blocks_lossy_downgrade(seeded, tmp_path):
@@ -187,7 +176,9 @@ def test_representable_external_update_replays_on_restore(seeded, tmp_path):
         json={"payload": {"apps": [{"id": "case", "name": "New name", "url": "https://case.example/new", "enabled": False}]}},
     )
     assert response.status_code == 200, response.text
-    _restore(seeded, tmp_path, report)
+    assert _restore(seeded, tmp_path, report)["status"] == "rolled_back"
+    assert seeded.get(UserShadow, "alice").extra_data["preferences"]["pinned_apps"] == []
+    assert seeded.get(ContentBlock, "page_config").payload["branding"]["product_name"] == "Preserved"
     restored = seeded.get(ContentBlock, "app_config").payload["apps"]
     assert (restored[0]["name"], restored[0]["url"], restored[0]["enabled"]) == ("New name", "https://case.example/new", False)
     assert len(restored) == 4  # original quarantined data is preserved, not overwritten
@@ -204,21 +195,6 @@ def test_failure_after_staging_restores_source_transaction(seeded, tmp_path):
     assert seeded.get(ContentBlock, "app_config") is not None
     assert seeded.get(ContentBlock, "workbench_external:case") is None
     assert seeded.get(UserShadow, "alice").extra_data["preferences"]["pinned_apps"] == []
-
-
-def test_auth_binding_and_same_service_origin_survive_restore(seeded, tmp_path):
-    seeded.add(ContentBlock(id="workbench_origin_identity", payload={"id": "a" * 32}))
-    seeded.get(ContentBlock, "workbench_external_auth:legacy:case").payload = {
-        "revision": 7, "mode": "exchange", "secretHash": "b" * 64, "audience": "case",
-        "callback": "https://case.example/callback",
-        "initiationUrl": "https://case.example/login/workbench", "ttlSeconds": 30,
-    }
-    seeded.commit()
-    _, report, _ = _cutover(seeded, tmp_path)
-    assert report["authGaps"] == []
-    assert seeded.get(ContentBlock, "workbench_external_auth:legacy:case").payload["revision"] == 7
-    _restore(seeded, tmp_path, report)
-    assert seeded.get(ContentBlock, "workbench_origin_identity").payload["id"] == "a" * 32
 
 
 def test_clone_rotates_origin_without_remapping_plugin_permission(seeded, tmp_path):
@@ -256,6 +232,21 @@ def test_reapply_after_restore_requires_fresh_inventory(seeded, tmp_path):
         apply(seeded, tmp_path / "before.json", report["digest"], writes_frozen=True)
     _, _, next_receipt = _cutover(seeded, tmp_path, name="next.json")
     assert next_receipt["status"] == "applied" and next_receipt["revision"] == 3
+
+
+def test_auth_binding_and_same_service_origin_survive_restore(seeded, tmp_path):
+    seeded.add(ContentBlock(id="workbench_origin_identity", payload={"id": "a" * 32}))
+    seeded.get(ContentBlock, "workbench_external_auth:legacy:case").payload = {
+        "revision": 7, "mode": "exchange", "secretHash": "b" * 64, "audience": "case",
+        "callback": "https://case.example/callback",
+        "initiationUrl": "https://case.example/login/workbench", "ttlSeconds": 30,
+    }
+    seeded.commit()
+    _, report, _ = _cutover(seeded, tmp_path)
+    assert report["authGaps"] == []
+    assert seeded.get(ContentBlock, "workbench_external_auth:legacy:case").payload["revision"] == 7
+    _restore(seeded, tmp_path, report)
+    assert seeded.get(ContentBlock, "workbench_origin_identity").payload["id"] == "a" * 32
 
 
 def test_unknown_fields_and_plugin_contracts_never_create_grants(seeded, tmp_path):

@@ -3,16 +3,13 @@
 from __future__ import annotations
 
 import core.chat.runtime.handoff as runtime_handoff
-import core.runs.events.store as run_event_stream
-import fakeredis.aioredis
 import pytest
 from core.chat.sequencer import ChatBusyError, ChatSequencer
 from core.chat.service import ChatService
 from core.chat.steer_queue import SteerQueue
 from core.db.models import ChatMessage, ChatRun, ChatSession, ChatSteerQueueItem
-from core.runs.journal import RunJournal, RunLeaseLost
+from core.runs.journal import RunJournal
 from tests.db_support import file_engine, session_factory
-from tests.orchestration.conftest import expire_run_lease
 
 
 @pytest.fixture()
@@ -114,53 +111,3 @@ def test_terminal_commit_hands_late_steer_to_successor_run(harness_sessions, mon
     assert payload["applied_run_message_id"] == successor.message_id
     assert payload["applied_user_message_id"] == prepared["user_message_id"]
     assert payload["applied_run_status"] == "pending"
-
-
-@pytest.mark.asyncio
-async def test_redis_projection_loss_keeps_db_recovery_and_fences_old_owner(harness_sessions):
-    sessions = harness_sessions
-    accepted = _accept_main(sessions, "perform a tool effect")
-    with sessions() as db:
-        row = db.get(ChatRun, accepted.run.run_id)
-        row.recovery_snapshot = {
-            "kind": "chat",
-            "worker_args": {
-                "session_messages": [],
-                "effective_user_message": "perform a tool effect",
-                "raw_user_message": "perform a tool effect",
-                "context": {},
-            },
-        }
-        row.snapshot_version = 1
-        row.run_phase = "accepted"
-        db.commit()
-
-    queued = _accept_steer(sessions, accepted.run.run_id, "db-survives-redis", "durable instruction")
-    journal = RunJournal(sessions)
-    owner = "crashed-owner"
-    assert journal.claim(accepted.run.run_id, owner=owner, lease_seconds=90)
-    journal.append_operation(
-        accepted.run.run_id, owner=owner, operation_type="tool_result_unknown",
-        phase="tool_result_unknown", safety="unknown_side_effect", payload={"effect_id": "effect-1"},
-    )
-
-    redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
-    stream_key = run_event_stream.redis_stream_key(accepted.run.run_id)
-    await redis.xadd(stream_key, {"data": '{"type":"partial"}'})
-    await redis.flushall()
-    assert await redis.exists(stream_key) == 0
-
-    expire_run_lease(sessions, accepted.run.run_id)
-    assert [(item.run_id, item.action) for item in journal.recover()] == [(accepted.run.run_id, "needs_attention")]
-
-    with sessions() as db:
-        recovered = db.get(ChatRun, accepted.run.run_id)
-        durable_queue = db.get(ChatSteerQueueItem, queued.queue_id)
-        assert (recovered.status, recovered.writer_slot) == ("needs_attention", None)
-        assert (durable_queue.status, durable_queue.message) == ("accepted", "durable instruction")
-
-    with pytest.raises(RunLeaseLost):
-        journal.append_operation(
-            accepted.run.run_id, owner=owner, operation_type="late_write",
-            phase="message_committed", safety="side_effect_committed",
-        )

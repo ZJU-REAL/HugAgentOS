@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 from api.routes.v1.auth import router as auth_router
 from api.routes.v1.users import router as users_router
-from cli import DEFAULT_LOCAL_CONTEXT_LENGTH, build_parser, configure_model
+from cli import build_parser, configure_model
 from core.models import repository as model_repository
 from core.capabilities.constants import DEFAULT_BOOTSTRAP_MARKER_ID
 
@@ -267,7 +267,7 @@ def test_ce_fresh_database_seeds_core_mcp_servers_enabled(db_session):
 
 def test_onboard_cli_has_safe_context_window_default():
     args = build_parser().parse_args(["onboard"])
-    assert args.model_context_length == DEFAULT_LOCAL_CONTEXT_LENGTH
+    assert args.model_context_length == 32768
     assert args.host == "127.0.0.1"
 
 

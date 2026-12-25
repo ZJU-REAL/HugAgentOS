@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, Dropdown, message, type MenuProps } from 'antd';
 import {
   ArrowLeft, ChevronsUpDown, FileUp, FolderInput, FolderOpen, FolderPlus, FolderUp, Image, ListChecks, LoaderCircle,
-  MessageCircle, Plus, RefreshCw, TextCursorInput, Trash2, X,
+  MessageCircle, Plus, RefreshCw, TextCursorInput, Trash2, Users, X,
 } from 'lucide-react';
 import { t } from '../../i18n';
 import { useDelayedFlag } from '../../hooks';
+import { useFileDropZone } from '../../hooks/useFileDropZone';
 import { useIsMobileViewport } from '../../hooks/useIsMobileViewport';
 import { useCanvasStore } from '../../stores/canvasStore';
 import { useMySpaceStore } from '../../stores/mySpaceStore';
@@ -14,19 +15,18 @@ import { formatStorageSize } from '../../utils/storageSize';
 import { AskCard, Blank, confirmDanger, FileGlyph, FrameTop, IconButton, List, ListSkeleton, MoreMenu, Page, Row, SearchAction, Section } from '../ui';
 import { useCatalogStore, useChatStore } from '../../stores';
 import { chatDraftKey, readComposer } from '../../stores/composerStore';
-import { referenceSpaceFile } from './spaceFilesApi';
 import { SpaceFileRow, NameRow } from './SpaceFileRow';
 import { SpaceImageGrid } from './SpaceImageGrid';
 import { SpacePermissions } from './SpacePermissions';
 import {
-  createSpaceDirectory, deleteSpaceEntry, downloadSpaceFile, getMySpaceUsage, joinPath, moveSpaceEntry, parentPath, spaceQuery, type SpaceEntry,
+  createSpaceDirectory, deleteSpaceEntry, downloadSpaceFile, getMySpaceUsage, isImageName, joinPath, moveSpaceEntry, parentPath,
+  referenceSpaceFile, spaceResourceItem, type SpaceEntry,
 } from './spaceFilesApi';
 import { useSpaceCanvas } from './useSpaceCanvas';
 import { useSpaceDirectory } from './useSpaceDirectory';
 import { useSpaceUploads } from './useSpaceUploads';
 import { MB } from '../../constants/units';
 
-const isImage = (name: string) => /\.(png|jpe?g|gif|webp|bmp|svg|avif|ico)$/i.test(name);
 const newest = (a: SpaceEntry, b: SpaceEntry) => (b.modified_at || '').localeCompare(a.modified_at || '');
 
 export function SpaceFileBrowser({ kind }: { kind: 'personal' | 'team' }) {
@@ -61,6 +61,7 @@ export function SpaceFileBrowser({ kind }: { kind: 'personal' | 'team' }) {
   const left = quota ? Math.max(quota - (usage?.used_bytes ?? 0), 0) : 0;
 
   const uploads = useSpaceUploads({ space: selected, path, usage: kind === 'personal' ? usage : null, onStored: reload });
+  const { dragActive, dropZoneProps } = useFileDropZone(!!writable, files => void uploads.upload(Array.from(files)));
   const sending = uploads.items.filter(item => item.state !== 'failed');
   const isMobile = useIsMobileViewport();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -76,7 +77,7 @@ export function SpaceFileBrowser({ kind }: { kind: 'personal' | 'team' }) {
   useEffect(() => setDeleting(new Set()), [page]);
   const entries = (page?.entries ?? []).filter(entry => !deleting.has(entry.path));
   const folders = entries.filter(entry => entry.is_directory);
-  const files = entries.filter(entry => !entry.is_directory && (!images || isImage(entry.name)))
+  const files = entries.filter(entry => !entry.is_directory && (!images || isImageName(entry.name)))
     .sort(bySize ? (a, b) => b.size - a.size : newest);
   const pickedEntries = entries.filter(entry => picked?.has(entry.path));
   const pickedFiles = pickedEntries.filter(entry => !entry.is_directory);
@@ -84,10 +85,8 @@ export function SpaceFileBrowser({ kind }: { kind: 'personal' | 'team' }) {
   const openFile = useSpaceCanvas();
   const openedPath = useCanvasStore(state => state.isOpen && state.artifact?.space?.id === selected ? state.artifact.space.path : null);
   const openEntry = (entry: SpaceEntry) => {
-    if (entry.is_directory) { setPath(entry.path); return; }
-    const id = selected + ':' + entry.path;
-    openFile({ id, file_id: id, name: entry.name, type: isImage(entry.name) ? 'image' : 'document', size: entry.size,
-      created_at: entry.modified_at || '', origin: 'cloud', download_url: '/v1/myspace/content?' + spaceQuery(selected, entry.path) });
+    if (entry.is_directory) setPath(entry.path);
+    else openFile(spaceResourceItem(selected, entry));
   };
   const download = (entry: SpaceEntry) => void downloadSpaceFile(selected, entry).catch(reason => message.error(t('下载失败：{reason}', { reason: String(reason) })));
   const ask = (targets: SpaceEntry[]) => void askSpaceFiles(selected, targets.map(entry => entry.path))
@@ -186,22 +185,20 @@ export function SpaceFileBrowser({ kind }: { kind: 'personal' | 'team' }) {
   </Section>;
 
   const fresh = sending.length > 0 ? entries.filter(entry => uploads.stored.has(entry.path)) : [];
-  let groups: ReactNode;
-  if (fresh.length) groups = <>{section(t('最近上传'), fresh)}{section(t('其他'), [...(images ? [] : folders), ...files].filter(entry => !fresh.includes(entry)))}</>;
-  else if (bySize) groups = section(null, files);
-  // 文件夹和文件放在同一个列表里：文件夹在前，每行自己带时间，不再按日期分组。
-  else groups = section(null, [...(images ? [] : folders), ...files]);
+  const listed = images ? files : [...folders, ...files];
+  const groups = fresh.length ? <>{section(t('最近上传'), fresh)}{section(t('其他'), listed.filter(entry => !fresh.includes(entry)))}</>
+    : section(null, bySize ? files : listed);
 
   const empty = !pending && !files.length && (images || bySize || !folders.length) && !uploads.items.length && editing !== 'directory';
   const body = error ? <Blank inline error title={t('文件加载失败：{reason}', { reason: error.replace(/^Error: /, '') })} onRetry={reload} />
     : showSkeleton ? (images ? <ImageSkeleton /> : <ListSkeleton />)
     : pending ? <div aria-busy="true" />
-    : !selected ? <Blank inline title={t('暂未加入任何团队')} />
+    : !selected ? <Blank icon={<Users />} title={t('暂未加入任何团队')} />
     : !empty ? groups
     : query ? <Blank inline title={t('未找到“{name}”', { name: query })} action={<Button size="small" onClick={() => setQuery('')}>{t('清除搜索')}</Button>} />
-    : images ? <Blank inline title={t('暂无图片')} action={<Button size="small" onClick={() => setImages(false)}>{t('显示全部文件')}</Button>} />
-    : writable ? <Blank inline title={t('拖拽文件到此处上传，或')} action={<Button size="small" onClick={pickFiles}>{t('上传')}</Button>} />
-    : <Blank inline title={t('文件夹为空')} />;
+    : images ? <Blank icon={<Image />} title={t('暂无图片')} action={<Button onClick={() => setImages(false)}>{t('显示全部文件')}</Button>} />
+    : writable ? <Blank onPick={pickFiles} title={t('将文件拖到这里，或点击上传')} />
+    : <Blank icon={<FolderOpen />} title={t('文件夹为空')} />;
 
   const actions = picked ? <>
     <Button type="text" size="small" onClick={() => setPicked(new Set(entries.map(entry => entry.path)))}>{t('全选')}</Button>
@@ -220,8 +217,8 @@ export function SpaceFileBrowser({ kind }: { kind: 'personal' | 'team' }) {
       : <Button type="primary" onClick={pickFiles}>{t('上传')}</Button>)}
   </>;
 
-  return <section className="jx-space" aria-label={t('文件')} onDragOver={event => { if (writable) event.preventDefault(); }}
-    onDrop={event => { if (writable) { event.preventDefault(); void uploads.upload(Array.from(event.dataTransfer.files)); } }}>
+  return <section className="jx-space" aria-label={t('文件')} {...dropZoneProps}>
+    {dragActive && <div className="jx-paneDrop" role="status"><span>{t('松开以上传到“{name}”', { name })}</span></div>}
     <input ref={fileInput} type="file" multiple hidden accept={images ? 'image/*' : undefined}
       onChange={event => { void uploads.upload(Array.from(event.target.files ?? [])); event.target.value = ''; }} />
     <input ref={folderInput} type="file" multiple hidden {...{ webkitdirectory: '', directory: '' }}

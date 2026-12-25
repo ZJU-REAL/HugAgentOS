@@ -1,10 +1,9 @@
 """Model-facing tool schemas of one frozen execution surface, and their wire forms.
 
-The toolkit freezes its tool surface once per generation and hands every model request
-of that generation the same :class:`FrozenToolSchemas` value. Anything a provider derives
-purely from those schemas (the slimmed wire form, its size for logging) is therefore
-computed once and remembered on the value itself: a new generation is a new value, so
-the memo can never outlive the surface it was derived from.
+The toolkit hands every model request of one surface generation the same
+:class:`FrozenToolSchemas` value. Anything derived purely from those schemas (the slimmed
+wire form, its size for logging) is remembered on the value itself, so the memo can never
+outlive the surface it was derived from.
 
 The value is shared, so it is read-only by contract. Every derivation below works on
 copies; the tests pin that the provider formatters leave the shared list untouched.
@@ -43,10 +42,9 @@ def derived(tools: Any, key: Hashable, build: Callable[[], _T]) -> _T:
 def _collapse_nullable(node: Any) -> Any:
     """Rewrite ``anyOf: [T, {"type": "null"}]`` in place as plain ``T``.
 
-    Pydantic renders every ``Optional[str] = None`` parameter that way, which
-    costs roughly 45 characters per optional field while saying nothing the
-    sibling ``default: null`` doesn't already say. Across a 64-tool surface
-    that is real prefill on every request and every ReAct round.
+    Pydantic renders every ``Optional[str] = None`` parameter that way: ~45 characters
+    of prefill per optional field on every ReAct round, saying nothing the sibling
+    ``default: null`` doesn't already say.
     """
     if isinstance(node, dict):
         variants = node.get("anyOf")
@@ -73,9 +71,8 @@ def slim_tool_schemas(tools: list[dict]) -> list[dict]:
         indentation every Python docstring inherits from its ``def`` body while
         preserving relative indentation inside examples.
 
-    Measured on this deployment's 64-tool surface: 28,049 → 26,888 prompt
-    tokens (-4.1%), paid back on every round of every run. The model sees the
-    same names, types, constraints and prose.
+    Measured on a 64-tool surface: 28,049 → 26,888 prompt tokens (-4.1%) on every
+    round. The model sees the same names, types, constraints and prose.
 
     Both OpenAI tool shapes are accepted: chat completions nests the schema under
     ``function``, Responses puts the same keys on the tool itself. The input is

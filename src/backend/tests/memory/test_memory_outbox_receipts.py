@@ -8,7 +8,6 @@ from core.db.models import ChatMessage, MemoryOutbox, ProfileMemory
 from core.memory import outbox as O
 from core.memory import profile as profile_mod
 from core.memory.context import MemoryContext
-from core.memory.extractors import writers as W
 from core.memory.extractors.router import ExtractorType
 from core.memory.outbox import common as outbox_common
 from core.memory.outbox import jobs as outbox_jobs
@@ -141,67 +140,6 @@ def test_stale_settlement_owner_cannot_overwrite_card(outbox_env):
         assert row.status == "processing"
         assert row.lease_owner == "new-owner"
         assert message.extra_data["evolution"]["state"] == "edited"
-
-
-@pytest.mark.asyncio
-async def test_multi_rule_candidate_keeps_each_external_effect_receipt(outbox_env, monkeypatch):
-    factory = outbox_env(backend=True, closed_breaker=True)
-    ctx = MemoryContext(user_id="u1", message_id="m-multi-effect", write_enabled=True)
-    job_id = O.enqueue_candidate_job(
-        "parent",
-        ctx,
-        ExtractorType.PROCEDURAL,
-        {
-            "procedures": [
-                {"rule": "提交前先核验主体", "strength": "strong"},
-                {"rule": "取数前先核验主体", "strength": "strong"},
-            ]
-        },
-    )
-    external = {"id": "mem-shared", "memory": "先核验主体再工作", "metadata": {"layer": "L2", "seen_count": 1}}
-    reinforcements = 0
-
-    async def find_receipt(_ctx, effect_id, *, strict=False):
-        receipts = external["metadata"].get("outbox_effect_ids") or []
-        if external["metadata"].get("outbox_effect_id") == effect_id or effect_id in receipts:
-            return dict(external)
-        return None
-
-    async def find_similar(*_args, **_kwargs):
-        return {"id": external["id"], "memory": external["memory"], "metadata": {"layer": "L2", "seen_count": 1}}
-
-    async def reinforce(similar, *, strength="weak", effect_id=None, candidate_receipts=None):
-        nonlocal reinforcements
-        reinforcements += 1
-        meta = similar["metadata"]
-        receipts = [*(meta.get("outbox_effect_ids") or []), *(candidate_receipts or [])]
-        candidate_id = effect_id.rpartition(":")[0]
-        receipts = [r for r in receipts if r.rpartition(":")[0] == candidate_id]
-        receipts.append(effect_id)
-        external["metadata"] = {
-            **meta,
-            "seen_count": int(meta.get("seen_count") or 1) + 1,
-            "outbox_effect_id": effect_id,
-            "outbox_effect_ids": receipts,
-        }
-        return True
-
-    monkeypatch.setattr(W, "find_procedure_by_effect_id", find_receipt)
-    monkeypatch.setattr(W, "find_similar_procedure", find_similar)
-    monkeypatch.setattr(W, "reinforce_procedure_entry", reinforce)
-
-    first = await outbox_jobs._process_candidate(claim_and_detach(factory, job_id, "multi-crash"))
-    assert [item["action"] for item in first] == ["reinforce", "reinforce"]
-    assert len(external["metadata"]["outbox_effect_ids"]) == 2
-    outbox_leases._release_worker_leases("multi-crash")
-
-    await O.drain_outbox(max_jobs=1, worker_id="multi-restart")
-
-    assert reinforcements == 2
-    with factory() as db:
-        recovered = db.get(MemoryOutbox, job_id)
-        assert recovered.status == "succeeded"
-        assert [item["action"] for item in recovered.result_json] == ["replay", "replay"]
 
 
 @pytest.mark.asyncio

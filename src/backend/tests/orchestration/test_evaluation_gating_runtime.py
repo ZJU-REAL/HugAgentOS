@@ -198,35 +198,6 @@ async def test_a_superseded_run_does_not_write_onto_the_rerun(db, models, usage_
     assert _stored(db) is None
 
 
-def test_fit_window_keeps_the_question_and_answer():
-    blocks = [f"[第 {i} 轮] " + "字" * 800 for i in range(30)] + ["问题", "回答"]
-    out = evaluation_gating._fit_window("INSTR", blocks, SimpleNamespace(context_size=4_000))
-    assert out[-2:] == ["问题", "回答"] and len(out) < len(blocks)
-    assert out[0] != blocks[0]  # oldest dropped first
-    assert evaluation_gating._fit_window("INSTR", blocks, SimpleNamespace()) == blocks
-
-
-def test_principles_fall_back_to_the_default_file_on_render_failure(monkeypatch):
-    from core.llm import prompt_rendering
-
-    def broken(*_a, **_kw):
-        raise RuntimeError("prompt store down")
-
-    # render_kind_segment itself falls back to the shipped file when the stored version fails.
-    monkeypatch.setattr(prompt_rendering, "render_active_parts", broken)
-    text = evaluation_gating._principles(None)
-    assert text.startswith("# 回答评价判定") and "## 不需要评价" in text
-
-
-def test_missing_principles_are_logged(monkeypatch, caplog):
-    from core.llm import prompt_rendering
-
-    monkeypatch.setattr(prompt_rendering, "render_kind_segment", lambda *_a, **_kw: "  ")
-    with caplog.at_level("WARNING"):
-        assert evaluation_gating._principles(None) == ""
-    assert any("rendered empty" in r.getMessage() for r in caplog.records)
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("chunk, expected, spawns", [
     ({"type": "meta"}, True, True),

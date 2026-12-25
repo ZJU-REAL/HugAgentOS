@@ -9,108 +9,109 @@ Cost properties pinned here, by counting MCP requests rather than timing:
 - a chat's STDIO process is reused across turns and only ever starts under the caps;
 - the built-in audience is resolved once per connection, not per request.
 """
+
 import asyncio
-import sys
+import contextvars
 import threading
+from contextlib import asynccontextmanager
 
 import pytest
-
 from core.llm.mcp import chat_sessions, discovery
 from core.llm.mcp.discovery import discover_for_run
 from core.llm.mcp.session import Session
-from tests.llm.test_mcp_discovery_policy import _cfg, _library, _sent, _texts
-from tests.llm.test_mcp_parallel_execution import probe_server
+from mcp import types
+from tests.llm.mcp_test_support import (
+    by_name,
+    http_cfg,
+    library,
+    probe_server,
+    sent_requests,
+    stdio_server,
+    texts,
+)
 
 
 @pytest.fixture(autouse=True)
-async def _fresh_state(monkeypatch):
-    revision = {"value": "rev-1"}
-    monkeypatch.setattr("core.db.capability_revision.current_revision", lambda: revision["value"])
+async def revision(monkeypatch):
+    current = {"value": "rev-1"}
+    monkeypatch.setattr("core.db.capability_revision.current_revision", lambda: current["value"])
     discovery.reset()
-    yield revision
+    yield current
     await chat_sessions.close_chat()
     discovery.reset()
 
 
-def _scope(chat="chat-1", user="alice"):
-    return (user, chat, "")
-
-
-async def _turn(url, *, chat="chat-1", user="alice", call=True):
-    """One turn: assemble the server, optionally call a tool, release it at turn end."""
-    cfg = _cfg(url, headers={"X-Current-User-Id": user, "X-Chat-Id": chat})
-    resource = await discover_for_run("library", cfg, user=user, scope=_scope(chat, user))
+@asynccontextmanager
+async def bound(target, *, chat="chat-1", user="alice"):
+    """The library as one turn holds it; ``target`` is a URL or a config, no chat = unscoped."""
+    cfg = target
+    if isinstance(target, str):
+        cfg = http_cfg(target, headers={"X-Current-User-Id": user, "X-Chat-Id": chat or ""})
+    scope = {"scope": (user, chat, "")} if chat else {}
+    resource = await discover_for_run("library", cfg, user=user, **scope)
     try:
-        if call:
-            assert _texts(await {t.name: t for t in resource.tools}["lookup"](title="Dune")) == ["found Dune"]
-        return resource
+        yield resource
     finally:
         await resource.close()
 
 
-@pytest.mark.asyncio
+async def _lookup(resource, title="Dune"):
+    assert texts(await by_name(resource)["lookup"](title=title)) == ["found " + title]
+
+
+async def _turn(target, *, call=True, **kwargs):
+    """One turn: assemble the server, optionally call a tool, release it at turn end."""
+    async with sent_requests() as sent, bound(target, **kwargs) as resource:
+        if call:
+            await _lookup(resource)
+    resource.sent = sent
+    return resource
+
+
 async def test_a_later_turn_of_the_chat_reuses_the_connection_after_one_tool_listing():
-    async with probe_server(_library()) as (url, _):
-        first = await _turn(url)
-        second, sent = await _sent(lambda: _turn(url))
+    async with probe_server(library()) as (url, _):
+        first, second = await _turn(url), await _turn(url)
         # No initialize, no resource/template/prompt listings: one tools/list, then the call.
-        assert sent == ["tools/list", "tools/call"]
+        assert second.sent == ["tools/list", "tools/call"]
         assert second.session is first.session and not second.session.stopped
         assert [t.name for t in second.tools] == [t.name for t in first.tools]
         assert second.instructions == first.instructions
 
 
-@pytest.mark.asyncio
 async def test_a_new_chat_binds_from_the_listing_and_keeps_what_it_connects():
-    async with probe_server(_library()) as (url, _):
+    async with probe_server(library()) as (url, _):
         await _turn(url, chat="chat-1")
-        assembled, sent = await _sent(lambda: discover_for_run(
-            "library", _cfg(url, headers={"X-Current-User-Id": "alice", "X-Chat-Id": "chat-2"}),
-            user="alice", scope=_scope("chat-2")))
-        assert sent == [] and assembled.session.ready is False
-        await assembled.close()
-
+        assembled = await _turn(url, chat="chat-2", call=False)
+        assert assembled.sent == [] and assembled.session.ready is False
         connected = await _turn(url, chat="chat-2")  # connects on first call ...
-        later, sent = await _sent(lambda: _turn(url, chat="chat-2"))  # ... and keeps it
-        assert sent == ["tools/list", "tools/call"] and later.session is connected.session
+        later = await _turn(url, chat="chat-2")  # ... and keeps it
+        assert later.sent == ["tools/list", "tools/call"] and later.session is connected.session
 
 
-@pytest.mark.asyncio
 async def test_chats_and_users_never_share_a_connection():
-    async with probe_server(_library()) as (url, _):
-        alice = await _turn(url, chat="chat-1", user="alice")
-        other_chat = await _turn(url, chat="chat-2", user="alice")
-        bob = await _turn(url, chat="chat-1", user="bob")
-        sessions = {id(alice.session), id(other_chat.session), id(bob.session)}
-        assert len(sessions) == 3
+    async with probe_server(library()) as (url, _):
+        owners = (("chat-1", "alice"), ("chat-2", "alice"), ("chat-1", "bob"))
+        held = [await _turn(url, chat=chat, user=user) for chat, user in owners]
+        assert len({id(resource.session) for resource in held}) == 3
 
 
-@pytest.mark.asyncio
-async def test_a_moved_revision_retires_the_chat_connection(_fresh_state):
-    async with probe_server(_library()) as (url, _):
+@pytest.mark.parametrize("change", ["revision", "refresh"])
+async def test_a_configuration_change_retires_the_chat_connection(revision, change):
+    from core.capabilities.mcp.management import refresh_mcp_caches
+
+    async with probe_server(library()) as (url, _):
         first = await _turn(url)
-        _fresh_state["value"] = "rev-2"
-        second, sent = await _sent(lambda: _turn(url))
-        assert "tools/list" in sent and second.session is not first.session
+        if change == "revision":
+            revision["value"] = "rev-2"
+        else:
+            refresh_mcp_caches()
+        second = await _turn(url)
+        assert "tools/list" in second.sent and second.session is not first.session
         assert first.session.stopped
 
 
-@pytest.mark.asyncio
-async def test_a_refreshed_configuration_retires_the_chat_connection():
-    from core.capabilities.mcp.management import refresh_mcp_caches
-
-    async with probe_server(_library()) as (url, _):
-        first = await _turn(url)
-        refresh_mcp_caches()
-        second, sent = await _sent(lambda: _turn(url))
-        assert "tools/list" in sent and second.session is not first.session
-
-
-@pytest.mark.asyncio
 async def test_a_server_announcing_new_lists_is_listed_again_resources_included():
-    from mcp import types
-
-    server = _library()
+    server = library()
     async with probe_server(server) as (url, _):
         first = await _turn(url)
 
@@ -121,17 +122,16 @@ async def test_a_server_announcing_new_lists_is_listed_again_resources_included(
         # notifications/resources/list_changed arrives on the chat's open connection
         await first.session._message(types.ResourceListChangedNotification())
         assert discovery._listings == {}
-        second, sent = await _sent(lambda: _turn(url))
+        second = await _turn(url)
         assert second.session is not first.session and first.session.stopped
-        assert "resources/list" in sent
-        assert any("library://rules" in str(item.uri) for kind, item in second.session.context
-                   if kind == "resource")
+        assert "resources/list" in second.sent
+        listed = [item for kind, item in second.session.context if kind == "resource"]
+        assert any("library://rules" in str(item.uri) for item in listed)
 
 
-@pytest.mark.asyncio
 async def test_a_silently_reannotated_tool_retires_the_chat_connection():
     """The approval basis is re-checked each run, as a fresh connection would have."""
-    server = _library()
+    server = library()
     async with probe_server(server) as (url, _):
         first = await _turn(url)
         server.remove_tool("lookup")
@@ -140,167 +140,110 @@ async def test_a_silently_reannotated_tool_retires_the_chat_connection():
         def lookup(title: str) -> str:  # no longer read-only, and no list_changed sent
             return "found " + title
 
-        cfg = _cfg(url, headers={"X-Current-User-Id": "alice", "X-Chat-Id": "chat-1"})
-        second = await discover_for_run("library", cfg, user="alice", scope=_scope())
-        try:
-            assert second.session is not first.session and first.session.stopped
-            assert {t.name: t for t in second.tools}["lookup"].is_read_only is False
-        finally:
-            await second.close()
+        second = await _turn(url, call=False)
+        assert second.session is not first.session and first.session.stopped
+        assert by_name(second)["lookup"].is_read_only is False
 
 
-@pytest.mark.asyncio
+@pytest.mark.parametrize("seen_by", ["chat", "deferred"])
+async def test_a_change_seen_by_one_connection_reaches_every_chat(seen_by):
+    """The connection that detects a tool change refreshes the listing all chats build from."""
+    server = library()
+    async with probe_server(server) as (url, _):
+        await _turn(url, chat="chat-1", call=seen_by == "chat")
+        async with bound(url, chat=None) as stale:
+            before = await _turn(url, chat="chat-2", call=False)
+            assert before.sent == [] and "renew" not in by_name(before)
+
+            @server.tool()
+            def renew(title: str) -> str:  # added without a list_changed notification
+                return "renewed " + title
+
+            if seen_by == "chat":
+                await _turn(url, chat="chat-1")  # re-checks its open connection
+            else:
+                await _lookup(stale)  # connects, sees the change
+        after = await _turn(url, chat="chat-3", call=False)
+        assert after.sent == [] and "renew" in by_name(after)
+
+
 async def test_a_parked_session_that_stopped_answering_is_replaced_before_use():
-    async with probe_server(_library()) as (url, _):
+    async with probe_server(library()) as (url, _):
         first = await _turn(url)
     # Same configuration, server gone: the open session cannot answer its tools/list.
-    cfg = _cfg(url, headers={"X-Current-User-Id": "alice", "X-Chat-Id": "chat-1"})
-    resource = await discover_for_run("library", cfg, user="alice", scope=_scope())
-    try:
-        assert resource.session is not first.session and first.session.stopped
-        assert not resource.session.ready  # deferred on the listing; the call will report it
-    finally:
-        await resource.close()
+    resource = await _turn(url, call=False)
+    assert resource.session is not first.session and first.session.stopped
+    assert not resource.session.ready  # deferred on the listing; the call will report it
 
 
-@pytest.mark.asyncio
-async def test_shutdown_closes_the_chat_connections():
-    async with probe_server(_library()) as (url, _):
-        resource = await _turn(url)
-        assert not resource.session.stopped
-        await chat_sessions.close_chat()
-        assert resource.session.stopped and chat_sessions._entries == {}
-
-
-@pytest.mark.asyncio
-async def test_deleting_the_chat_closes_its_connection():
-    async with probe_server(_library()) as (url, _):
-        kept = await _turn(url, chat="kept")
-        deleted = await _turn(url, chat="deleted")
+async def test_deleting_a_chat_or_shutting_down_closes_its_connections():
+    async with probe_server(library()) as (url, _):
+        kept, deleted = await _turn(url, chat="kept"), await _turn(url, chat="deleted")
         await chat_sessions.close_chat("deleted")
         assert deleted.session.stopped and not kept.session.stopped
+        await chat_sessions.close_chat()
+        assert kept.session.stopped and chat_sessions._entries == {}
 
 
-@pytest.mark.asyncio
 async def test_a_run_holding_the_session_keeps_it_while_another_turn_starts():
-    async with probe_server(_library()) as (url, _):
+    async with probe_server(library()) as (url, _):
         await _turn(url)
-        cfg = _cfg(url, headers={"X-Current-User-Id": "alice", "X-Chat-Id": "chat-1"})
-        running = await discover_for_run("library", cfg, user="alice", scope=_scope())
-        concurrent = await discover_for_run("library", cfg, user="alice", scope=_scope())
-        try:
-            assert running.session is concurrent.session
-            await running.close()
-            tools = {t.name: t for t in concurrent.tools}
-            assert _texts(await tools["lookup"](title="Emma")) == ["found Emma"]
-        finally:
-            await concurrent.close()
+        async with bound(url) as concurrent:
+            async with bound(url) as ended:
+                assert ended.session is concurrent.session
+            await _lookup(concurrent, "Emma")
         assert not concurrent.session.stopped  # parked for the next turn
 
 
-def _stdio_library(tmp_path):
-    script = tmp_path / "library_server.py"
-    script.write_text(
-        "from mcp.server.mcpserver import MCPServer\n"
-        "s = MCPServer('library')\n"
-        "@s.tool(annotations={'readOnlyHint': True})\n"
-        "def lookup(title: str) -> str:\n    return 'found ' + title\n"
-        "s.run()\n")
-    return {"transport": "stdio", "command": sys.executable, "args": [str(script)]}
-
-
-@pytest.mark.asyncio
-async def test_an_unscoped_run_spawns_no_stdio_process_until_it_calls(tmp_path, monkeypatch):
-    cfg = _stdio_library(tmp_path)
-    await (await discover_for_run("library", cfg, user="alice")).close()
-
-    opened = []
-    original = Session._start
+@pytest.fixture
+def stdio(tmp_path, monkeypatch):
+    """A STDIO library config, and the processes started for it."""
+    opened, original = [], Session._start
 
     async def counting(self):
         opened.append(self.name)
         await original(self)
 
     monkeypatch.setattr(Session, "_start", counting)
-    resource = await discover_for_run("library", cfg, user="alice")
-    try:
+    read_only = "@s.tool(annotations={'readOnlyHint': True})\n"
+    lookup = read_only + "def lookup(title: str) -> str: return 'found ' + title"
+    return stdio_server(tmp_path, lookup, "library"), opened
+
+
+async def test_an_unscoped_run_spawns_no_stdio_process_until_it_calls(stdio):
+    cfg, opened = stdio
+    await _turn(cfg, chat=None, call=False)
+    opened.clear()
+    async with bound(cfg, chat=None) as resource:
         assert opened == [] and not resource.session.ready
-        assert _texts(await {t.name: t for t in resource.tools}["lookup"](title="Dune")) == ["found Dune"]
+        await _lookup(resource)
         assert opened == ["library"]
-    finally:
-        await resource.close()
 
 
-@pytest.mark.asyncio
-async def test_a_chat_stdio_process_is_reused_across_turns(tmp_path, monkeypatch):
-    cfg = _stdio_library(tmp_path)
-    opened = []
-    original = Session._start
+@pytest.mark.parametrize("leased", [False, True])
+async def test_a_chat_stdio_process_is_reused_and_never_starts_beyond_the_caps(
+    stdio, monkeypatch, leased
+):
+    """With or without a local client's lease; a listing hit does not defer past the pool."""
+    cfg, opened = stdio
 
-    async def counting(self):
-        opened.append(self.name)
-        await original(self)
+    def of(chat):
+        return {**cfg, "client_session_lease": ("alice", chat, "lease")} if leased else cfg
 
-    monkeypatch.setattr(Session, "_start", counting)
-    resources = []
-    for _ in range(3):
-        resource = await discover_for_run("library", cfg, user="alice", scope=_scope())
-        resources.append(resource)
-        assert _texts(await {t.name: t for t in resource.tools}["lookup"](title="Dune")) == ["found Dune"]
-        await resource.close()
-    assert opened == ["library"] and len({id(r.session) for r in resources}) == 1
-
-
-@pytest.mark.asyncio
-async def test_a_chat_stdio_process_never_starts_beyond_the_caps(tmp_path, monkeypatch):
-    """A listing hit does not defer a chat's process past the pool: the caps still hold."""
-    cfg = _stdio_library(tmp_path)
-    await (await discover_for_run("library", cfg, user="alice", scope=_scope("chat-0"))).close()
+    turns = [await _turn(of("chat-1")) for _ in range(3)]
+    assert opened == ["library"] and len({id(t.session) for t in turns}) == 1
     monkeypatch.setattr(chat_sessions, "MAX_USER_SESSIONS", 1)
-    held = await discover_for_run("library", cfg, user="alice", scope=_scope("chat-1"))  # reclaims chat-0
-    try:
+    async with bound(of("chat-1")):
         with pytest.raises(chat_sessions.CapacityReached):
-            await discover_for_run("library", cfg, user="alice", scope=_scope("chat-2"))
+            await _turn(of("chat-2"), chat="chat-2")
         assert discovery._failures == {}  # a full pool says nothing about the server
         assert len([e for e in chat_sessions._entries.values() if not e.http]) == 1
-    finally:
-        await held.close()
-
-
-@pytest.mark.asyncio
-async def test_a_client_lease_stdio_process_stays_in_the_chat_pool(tmp_path, monkeypatch):
-    """A local client's STDIO server keeps its process (and state) across turns, under the caps."""
-    cfg = {**_stdio_library(tmp_path), "client_session_lease": ("alice", "chat-1", "lease-1")}
-    opened = []
-    original = Session._start
-
-    async def counting(self):
-        opened.append(self.name)
-        await original(self)
-
-    monkeypatch.setattr(Session, "_start", counting)
-    for _ in range(3):
-        resource = await discover_for_run("library", cfg, user="alice", scope=_scope())
-        assert _texts(await {t.name: t for t in resource.tools}["lookup"](title="Dune")) == ["found Dune"]
-        await resource.close()
-    assert opened == ["library"]
-    assert len([e for e in chat_sessions._entries.values() if not e.http]) == 1
-
-    monkeypatch.setattr(chat_sessions, "MAX_USER_SESSIONS", 1)
-    other = {**cfg, "client_session_lease": ("alice", "chat-2", "lease-2")}
-    held = await discover_for_run("library", cfg, user="alice", scope=_scope())
-    try:
-        with pytest.raises(chat_sessions.CapacityReached):
-            await discover_for_run("library", other, user="alice", scope=_scope("chat-2"))
-    finally:
-        await held.close()
 
 
 def test_a_session_of_another_event_loop_is_closed_by_that_loop():
     """Shutdown on the main loop must not drive a session owned by another live loop."""
     loop = asyncio.new_event_loop()
-    ready, done = threading.Event(), threading.Event()
-    closed_on = []
+    done, closed_on = threading.Event(), []
 
     class _Owned:
         stopped = False
@@ -309,41 +252,32 @@ def test_a_session_of_another_event_loop_is_closed_by_that_loop():
             closed_on.append(asyncio.get_running_loop())
             done.set()
 
-    def run():
-        asyncio.set_event_loop(loop)
-        ready.set()
-        loop.run_forever()
-
-    thread = threading.Thread(target=run, daemon=True)
+    thread = threading.Thread(target=loop.run_forever, daemon=True)
     thread.start()
-    ready.wait()
     try:
-        entry = chat_sessions.Entry(("alice", "chat-x", "", "library", "fp"), loop, True, session=_Owned())
-        chat_sessions._entries[entry.key] = entry
+        key = ("alice", "chat-x", "", "library", "fp")
+        chat_sessions._entries[key] = chat_sessions.Entry(key, loop, True, session=_Owned())
         asyncio.run(chat_sessions.close_chat())
         assert done.wait(5) and closed_on == [loop]
-        assert entry.key not in chat_sessions._entries
+        assert key not in chat_sessions._entries
     finally:
         loop.call_soon_threadsafe(loop.stop)
         thread.join(5)
         loop.close()
 
 
-@pytest.mark.asyncio
 async def test_the_idle_timer_does_not_hold_the_run_context(monkeypatch):
     """A parked session waits minutes; the run's ContextVars must not wait with it."""
-    import contextvars
-
     marker = contextvars.ContextVar("run_marker", default=None)
-    seen = []
-    original = chat_sessions._expire
+    seen, original = [], chat_sessions._expire
 
     async def expire(entry):
         seen.append(marker.get())
         await original(entry)
 
     monkeypatch.setattr(chat_sessions, "_expire", expire)
-    async with probe_server(_library()) as (url, _):
+    async with probe_server(library()) as (url, _):
+
         async def run():
             marker.set("run-state")
             await _turn(url)
@@ -353,26 +287,15 @@ async def test_the_idle_timer_does_not_hold_the_run_context(monkeypatch):
         assert seen == [None]
 
 
-@pytest.mark.asyncio
 async def test_the_builtin_audience_is_resolved_once_per_connection(monkeypatch):
     from core.llm.constants import MCP_INVOCATION_HEADER
     from core.llm.mcp import invocation
 
     resolved = []
-
-    def audience_for(url):
-        resolved.append(url)
-        return "library"
-
-    monkeypatch.setattr(invocation, "audience_for", audience_for)
+    monkeypatch.setattr(invocation, "audience_for", lambda url: resolved.append(url) or "library")
     monkeypatch.setenv("BACKEND_INTERNAL_TOKEN", "test-signing-key")
-    async with probe_server(_library()) as (url, _):
-        cfg = _cfg(url, headers={"X-Current-User-Id": "alice", "X-Chat-Id": "chat-1", MCP_INVOCATION_HEADER: "x"})
-        resource = await discover_for_run("library", cfg, user="alice", scope=_scope())
-        try:
-            lookup = {t.name: t for t in resource.tools}["lookup"]
+    async with probe_server(library()) as (url, _):
+        async with bound(http_cfg(url, headers={MCP_INVOCATION_HEADER: "x"})) as resource:
             for title in ("a", "b", "c"):
-                assert _texts(await lookup(title=title)) == ["found " + title]
-        finally:
-            await resource.close()
+                await _lookup(resource, title)
     assert resolved == [url]

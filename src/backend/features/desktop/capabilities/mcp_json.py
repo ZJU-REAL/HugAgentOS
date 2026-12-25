@@ -174,19 +174,12 @@ def _file_digest(path: Path) -> str:
     except FileNotFoundError:
         return ""
 
-def write(
-    doc: McpJson,
-    *,
-    expected_generation: int,
-    expected_digest: Optional[str] = None,
-    path: Optional[Path] = None,
-) -> McpJson:
+def write(doc: McpJson, *, expected_generation: int) -> McpJson:
     """Commit only if the original file generation and contents still match."""
-    path = path or mcp_json_path()
-    digest = doc.digest if expected_digest is None else expected_digest
+    path = mcp_json_path()
     with _write_lock, locked(_lock_path(path)):
         current = load(path)
-        _check_expected(current, expected_generation=expected_generation, expected_digest=digest)
+        _check_expected(current, expected_generation=expected_generation, expected_digest=doc.digest)
         committed = doc.to_dict()
         committed["generation"] = expected_generation + 1
         payload = json.dumps(committed, ensure_ascii=False, indent=2, sort_keys=True).encode("utf-8")
@@ -211,8 +204,6 @@ def write(
         doc.digest = hashlib.sha256(payload).hexdigest()
         invalidate(path)
     return doc
-
-# ── local scope ─────────────────────────────────────────────────────────
 
 def _cleanup_unreferenced_credential(ref: Optional[str]) -> None:
     if not ref:
@@ -277,9 +268,9 @@ def remove_local_server(
     _cleanup_unreferenced_credential(entry.get("credentialRef"))
     return True
 
-def local_server_configs(doc: Optional[McpJson] = None) -> Dict[str, dict]:
+def local_server_configs() -> Dict[str, dict]:
     """``local.servers`` as assembly config dicts (same shape as DB-row configs)."""
-    doc = doc or load()
+    doc = load()
     out: Dict[str, dict] = {}
     for sid, entry in doc.local.items():
         if not entry.get("enabled", True):
@@ -307,15 +298,12 @@ def local_server_configs(doc: Optional[McpJson] = None) -> Dict[str, dict]:
         out[sid] = cfg
     return out
 
-# ── managed scope (cloud projection) ─────────────────────────────────────
-
 def project_managed_profile(
     profile: str,
     *,
     cloud_instance_id: str,
     catalog_revision: str,
     servers: List[Dict[str, Any]],
-    enabled_overrides: Optional[Dict[str, bool]] = None,
     initial_enabled: Optional[Dict[str, bool]] = None,
 ) -> McpJson:
     """Replace one profile's managed projection from a validated manifest."""
@@ -327,8 +315,7 @@ def project_managed_profile(
     for s in servers:
         sid = str(s["server_id"])
         prev = prev_servers.get(sid) or {}
-        seeded = prev.get("enabled", (initial_enabled or {}).get(sid, True))
-        enabled = bool((enabled_overrides or {}).get(sid, seeded))
+        enabled = bool(prev.get("enabled", (initial_enabled or {}).get(sid, True)))
         projected[sid] = {
             "resourceRef": {
                 "issuer": cloud_instance_id,
@@ -350,9 +337,8 @@ def project_managed_profile(
     }
     return write(doc, expected_generation=doc.generation)
 
-def managed_enabled(profile: str, doc: Optional[McpJson] = None) -> Dict[str, bool]:
-    doc = doc or load()
-    servers = (doc.managed.get(profile) or {}).get("servers") or {}
+def managed_enabled(profile: str) -> Dict[str, bool]:
+    servers = (load().managed.get(profile) or {}).get("servers") or {}
     return {sid: bool(entry.get("enabled", True)) for sid, entry in servers.items()}
 
 def set_managed_enabled(profile: str, server_id: str, enabled: bool) -> McpJson:

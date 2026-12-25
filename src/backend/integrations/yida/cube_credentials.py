@@ -19,10 +19,6 @@ class CubeCredentials(BaseCubeCredentials):
     _YIDA_STATE_GLOB = ".cache/*.json"
     _YIDA_STATE_MAX_B64 = 1024 * 1024
 
-    def __init__(self, request_timeout):
-        super().__init__(request_timeout)
-        self._yida_bootstrapped = self._bootstrapped
-
     def _build_yida_state_b64(self, user_id: str) -> Optional[str]:
         from integrations.yida.storage import yida_workspace_dir
 

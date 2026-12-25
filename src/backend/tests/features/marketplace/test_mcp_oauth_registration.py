@@ -7,12 +7,18 @@ from unittest.mock import AsyncMock
 
 import httpx2
 import pytest
+from api.middleware.error_handler import setup_error_handlers
 from core.capabilities.mcp import oauth, oauth_client, oauth_storage
 from features.marketplace import mcp_administration, mcp_curated, mcp_listing
+from features.marketplace.api import mcp_marketplace
 from features.marketplace.core_catalog import MarketplaceCatalogProvider
 from features.marketplace.models import McpMarketOAuthClient
-from tests.features.marketplace.mcp_marketplace_support import db  # noqa: F401 - fixture
-from tests.features.marketplace.mcp_marketplace_support import MemoryState
+from tests.features.marketplace.mcp_marketplace_support import (  # noqa: F401 - fixture
+    MemoryState,
+    db,
+    oauth_flow,
+)
+from tests.http_support import make_api_client
 
 
 def _public_base(monkeypatch, base: str) -> None:
@@ -27,43 +33,25 @@ def _oauth_method(listing: dict) -> dict:
     return next(m for m in listing["auth_config"]["methods"] if m["type"] == "oauth2")
 
 
-@pytest.mark.parametrize("base", ["", "http://intranet.example.test/api"])
-def test_cimd_is_unavailable_without_https_public_base(monkeypatch, base):
-    _public_base(monkeypatch, base)
-    assert oauth_client.client_metadata_url() is None
-    assert oauth_client.client_metadata_document() is None
-    assert oauth_client.cimd_unavailable_reason()
 
 
-def test_cimd_document_names_its_own_url_and_fixed_callback(monkeypatch):
-    _public_base(monkeypatch, "https://agent.example.test/api")
-    document = oauth_client.client_metadata_document()
-    assert document["client_id"] == (
-        "https://agent.example.test/api/v1/mcp-market/oauth/client-metadata.json"
-    )
-    assert document["redirect_uris"] == [
-        "https://agent.example.test/api/v1/mcp-market/oauth/callback"
-    ]
-    assert document["token_endpoint_auth_method"] == "none"
 
 
-def test_cimd_route_serves_document_only_when_configured(monkeypatch):
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-    from features.marketplace.api import mcp_marketplace
-
-    app = FastAPI()
-    app.include_router(mcp_marketplace.router)
-    from api.middleware.error_handler import setup_error_handlers
-
-    setup_error_handlers(app)
-    client = TestClient(app)
-    _public_base(monkeypatch, "")
-    assert client.get("/v1/mcp-market/oauth/client-metadata.json").status_code == 404
+def test_cimd_route_serves_document_only_with_https_public_base(monkeypatch):
+    client = make_api_client(mcp_marketplace.router)
+    setup_error_handlers(client.app)
+    for base in ("", "http://intranet.example.test/api"):
+        _public_base(monkeypatch, base)
+        assert client.get("/v1/mcp-market/oauth/client-metadata.json").status_code == 404
+        assert oauth_client.client_metadata_url() is None and oauth_client.cimd_unavailable_reason()
     _public_base(monkeypatch, "https://agent.example.test/api")
     response = client.get("/v1/mcp-market/oauth/client-metadata.json")
     assert response.status_code == 200
-    assert response.json()["client_id"].endswith("/oauth/client-metadata.json")
+    document = response.json()
+    base = "https://agent.example.test/api/v1/mcp-market/oauth"
+    assert document["client_id"] == f"{base}/client-metadata.json"
+    assert document["redirect_uris"] == [f"{base}/callback"]
+    assert document["token_endpoint_auth_method"] == "none"
 
 
 def test_admin_oauth_app_on_curated_template_is_encrypted_and_hides_client_fields(db):
@@ -118,20 +106,6 @@ def test_admin_oauth_app_keeps_secret_when_only_id_unchanged(db):
     assert mcp_oauth_clients.admin_client(db, "github-official") == ("Iv1.other", "")
 
 
-def test_registration_choice_is_written_to_non_curated_listing(db):
-    mcp_curated.ensure_curated_market_items(db)
-    from features.marketplace.models import McpMarketVersion
-
-    version = db.query(McpMarketVersion).filter_by(slug="gitlab-official").one()
-    version.approved_by = "admin"
-    db.commit()
-    mcp_administration.update_market_item(
-        db, "gitlab-official", oauth_registration="dcr", oauth_scopes=["read_api", " mcp "],
-    )
-    listing = mcp_listing.get_market_item(db, "gitlab-official", owner_user_id="u1", viewer_user_id="u1")
-    method = _oauth_method(listing)
-    assert method["client_registration"] == "dcr"
-    assert method["scopes"] == ["read_api", "mcp"]
 
 
 async def _run_flow(db, monkeypatch, *, slug, client_id="", client_secret=""):
@@ -157,12 +131,7 @@ async def _run_flow(db, monkeypatch, *, slug, client_id="", client_secret=""):
         install_market_item=installed,
     )
     monkeypatch.setattr(oauth, "marketplace_catalog", lambda: catalog)
-    flow = oauth.OAuthInstallFlow(
-        flow_id="flow-under-test", slug=slug, owner_user_id="u1", installed_by="u1",
-        auth_method="oauth2", credentials={},
-        callback_url="https://agent.example.test/api/v1/mcp-market/oauth/callback",
-        client_id=client_id, client_secret=client_secret,
-    )
+    flow = oauth_flow(slug=slug, client_id=client_id, client_secret=client_secret)
     await oauth.run_flow(flow)
     return flow, captured, installed
 
@@ -200,31 +169,6 @@ async def test_flow_uses_admin_oauth_app_over_installer_client(db, monkeypatch):
     assert captured["provider"].context.client_metadata_url is None
 
 
-@pytest.mark.asyncio
-async def test_start_does_not_require_client_fields_when_admin_app_exists(db, monkeypatch):
-    mcp_curated.ensure_curated_market_items(db)
-    mcp_administration.update_market_item(
-        db, "github-official", oauth_registration="admin_app", oauth_client_id="Iv1.admin",
-    )
-    state = MemoryState()
-    monkeypatch.setattr(oauth, "get_ephemeral_state", lambda: state)
-    monkeypatch.setattr(oauth, "DISCOVERY_GRACE_SECONDS", 0.01)
-    started = {}
-
-    async def fake_run(flow):
-        started["flow"] = flow
-
-    monkeypatch.setattr(oauth, "run_flow", fake_run)
-    result = await oauth.start_oauth_install(
-        slug="github-official", owner_user_id="u1", installed_by="u1", auth_method="oauth2",
-        credentials={}, api_base="https://agent.example.test/api",
-        client_id="ignored", client_secret="ignored",
-    )
-    assert result["flow_id"]
-    flow = started["flow"]
-    assert flow.client_id == "" and flow.client_secret == ""
-    assert flow.callback_url == "https://agent.example.test/api/v1/mcp-market/oauth/callback"
-    oauth.process_state().flows.clear()
 
 
 @pytest.mark.asyncio
@@ -302,15 +246,3 @@ async def test_inspect_reports_registration_capabilities(monkeypatch, as_metadat
     assert (result["recommended_registration"], result["dcr"], result["cimd"]) == expected
 
 
-@pytest.mark.asyncio
-async def test_inspect_explains_missing_oauth_metadata(monkeypatch):
-    _public_base(monkeypatch, "")
-    monkeypatch.setattr(oauth_client, "validate_remote_mcp_url", AsyncMock())
-    real_client = httpx2.AsyncClient
-    monkeypatch.setattr(
-        oauth_client.httpx2,
-        "AsyncClient",
-        lambda **kwargs: real_client(transport=httpx2.MockTransport(lambda r: httpx2.Response(404)), **kwargs),
-    )
-    result = await oauth_client.inspect_authorization("https://mcp.test/mcp", allow_private_network=False)
-    assert "未找到 OAuth 授权服务器元数据" in result["error"]

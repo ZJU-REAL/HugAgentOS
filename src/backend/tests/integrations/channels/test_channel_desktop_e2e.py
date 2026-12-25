@@ -24,7 +24,7 @@ from integrations.channels import desktop_worker as worker
 from core.files.artifacts.service import persist_artifacts
 from integrations.channels.relay_dispatch import dispatch_to_desktop
 from core.files.storage import LocalStorageBackend
-from httpx import _client
+from tests.integrations.channels.bot_support import mock_http
 from tests.integrations.channels.test_channel_desktop_http import cloud  # noqa: F401
 from tests.integrations.channels.test_channel_desktop_relay_api import api  # noqa: F401
 from tests.integrations.channels.test_channel_desktop_relay_api import IN_CLOUD
@@ -197,11 +197,7 @@ async def test_binding_ingress_local_run_reply_file_and_complete(
             data = responses[key]
         return httpx.Response(200, json=data)
 
-    monkeypatch.setattr(
-        httpx,
-        "AsyncClient",
-        lambda **kw: _client.AsyncClient(transport=httpx.MockTransport(respond), **kw),
-    )
+    mock_http(monkeypatch, respond)
     grant = await worker.prepare_binding("local-owner")
     if channel == "weixin":
         start = client.post(

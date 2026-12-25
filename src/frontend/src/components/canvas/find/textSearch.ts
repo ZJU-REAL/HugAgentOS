@@ -61,10 +61,10 @@ function locate(starts: number[], offset: number): number {
  * Ranges for each occurrence of `query` in the rendered text under `root`.
  * Matches may cross element boundaries (highlighted code tokens, pdf runs).
  */
-export function findTextMatches(root: Node, query: string, limit = MAX_FIND_HITS): Array<{ range: Range; text: string }> {
+export function findTextMatches(root: Node, query: string): Array<{ range: Range; text: string }> {
   if (!query) return [];
   const { nodes, starts, text } = collectText(root);
-  return findOffsets(text, query, limit).map((offset) => {
+  return findOffsets(text, query).map((offset) => {
     const end = offset + query.length;
     const first = locate(starts, offset);
     const last = locate(starts, end - 1);

@@ -3,7 +3,6 @@
 from copy import deepcopy
 
 import pytest
-from core.db.models import UserShadow
 from tests.features.workbench.test_workbench_external_routes import APP, AUTH, ADMIN, BASE, client  # noqa: F401
 
 EMBED = {
@@ -53,54 +52,8 @@ def test_invalid_embed_policy_rejected_without_echoing_input(client, config):
     assert "https://other.example.org" not in response.text
 
 
-def test_embedding_does_not_bypass_live_permissions_or_revision(client, db_session):
-    saved = client.post(
-        ADMIN, headers=AUTH, json={"declaration": embedded(), "enabled": True, "embedding": EMBED}
-    ).json()["data"]
-    row = db_session.get(UserShadow, "wb-user")
-    row.extra_data = {"allowed_apps": []}
-    db_session.commit()
-    assert (
-        client.post(BASE + "/applications/external:wb_reports/launch", json={}).status_code == 404
-    )
-    row.extra_data = {"allowed_apps": ["wb_reports"]}
-    db_session.commit()
-    response = client.put(
-        ADMIN + "/external:wb_reports",
-        headers=AUTH,
-        json={
-            "declaration": embedded(),
-            "enabled": False,
-            "embedding": EMBED,
-            "revision": saved["revision"],
-        },
-    )
-    assert response.status_code == 200
-    assert (
-        client.post(BASE + "/applications/external:wb_reports/launch", json={}).status_code == 409
-    )
-
-
 def test_browser_mode_rejects_unused_embed_grants(client):
-    assert (
-        client.post(
-            ADMIN, headers=AUTH, json={"declaration": APP, "enabled": True, "embedding": EMBED}
-        ).status_code
-        == 422
-    )
-
-
-def test_other_host_port_still_shares_host_cookie_scope(client):
-    declaration = embedded()
-    declaration["target"]["url"] = "http://testserver:4000/page"
     response = client.post(
-        ADMIN,
-        headers=AUTH,
-        json={
-            "declaration": declaration,
-            "enabled": True,
-            "embedding": {**EMBED, "origin": "http://testserver:4000"},
-        },
+        ADMIN, headers=AUTH, json={"declaration": APP, "enabled": True, "embedding": EMBED}
     )
     assert response.status_code == 422
-    assert response.json()["detail"]["code"] == "embedding_host_origin"

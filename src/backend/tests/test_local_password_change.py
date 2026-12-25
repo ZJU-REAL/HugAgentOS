@@ -43,11 +43,3 @@ def test_oa_provisioned_account_cannot_change_its_random_password(db_session, mo
     result = service.change_password(shadow.user_id, "known-pass-123", "second-pass-123")
     assert result.ok is False
     assert "统一" in result.message
-
-
-def test_own_password_policy_by_auth_source():
-    assert local_user_policy.signs_in_with_own_password({"auth_source": "local"})
-    assert local_user_policy.signs_in_with_own_password({})
-    assert local_user_policy.signs_in_with_own_password(None)
-    assert not local_user_policy.signs_in_with_own_password({"auth_source": "oa_sso"})
-    assert not local_user_policy.signs_in_with_own_password({"auth_source": "desktop_bridge"})

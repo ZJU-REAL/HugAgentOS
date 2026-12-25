@@ -1,9 +1,4 @@
-"""Unified exception types for sandbox drivers.
-
-Each Provider implementation is responsible for mapping low-level exceptions
-(httpx.TimeoutException / opensandbox.SandboxException, etc.) to the unified
-types here, so callers handle them through a uniform interface.
-"""
+"""Unified sandbox errors; each provider maps its low-level exceptions to these."""
 
 from __future__ import annotations
 

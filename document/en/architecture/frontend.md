@@ -183,7 +183,7 @@ Code, math, copy buttons, and chart components are not split. Completion or canc
 
 Markdown HTML uses DOMPurify to remove executable attributes and URLs while retaining new-tab behavior for external links.
 
-Run npm run test:grapheme-reveal for browser component coverage. For full-app coverage, scripts/grapheme-e2e-environment.py creates an isolated Docker network, Redis, temporary SQLite, test model, and Nginx; then run npm run test:grapheme-reveal-app. The environment does not read the real .env. Its down command removes only containers carrying the test label.
+Run npm run test:grapheme-reveal for browser component coverage.
 
 ## Conversation status indicators
 

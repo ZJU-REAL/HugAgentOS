@@ -3,8 +3,8 @@ went away, built-in skills that changed with a deploy.
 
 One daemon thread per process drains a queue of owners. Requests that arrive while it waits are
 merged (a plugin install refreshes the skill caches several times), and one sweep reads each skill's
-files once for all the agents it syncs. Nothing runs until install() starts the queue, so a process
-without the Personal Agent extension, or a test that never installs it, never syncs in the background.
+files once for all the agents it syncs. Nothing runs until start() starts the queue, so a process
+without the Personal Agent extension, or a test that never starts it, never syncs in the background.
 """
 import logging
 import threading
@@ -31,7 +31,7 @@ class Queue:
         threading.Thread(target=self._run, name="pa-capability-sync", daemon=True).start()
 
     def add(self, user_id):
-        """user_id, or ALL for every owner whose binding names a platform skill or plugin."""
+        """user_id, or SYNC_ALL_OWNERS for every owner whose binding names a platform skill or plugin."""
         with self.cond:
             if not self.started: return False
             if user_id is SYNC_ALL_OWNERS: self.everyone = True

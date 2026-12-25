@@ -1,15 +1,13 @@
 """Cross-worker revision for capability configuration: MCP servers, skills, profiles, prompts.
 
-Every API worker keeps its own MCP config and capability-catalog caches. Any ORM
-or session write touching a watched table moves one revision row in the same transaction
-(written at its commit, :mod:`core.db.revision_commit`), and readers compare it
-before serving cached data, so every worker sees a committed change on its next
-lookup instead of after a TTL.
+Any ORM or session write to a watched table moves one revision row at its commit
+(:mod:`core.db.revision_commit`). Each API worker compares it before serving its
+cached MCP config or capability catalog, so a committed change is visible on the
+next lookup instead of after a TTL.
 
-Agent profiles and the prompt pool share this revision rather than owning one
-each: they change only on rare admin or release writes, and one revision keeps
-a single once-a-second observation per process. The price is that such a write
-also refreshes the MCP listings and catalog caches once in every worker.
+Agent profiles and the prompt pool share this revision: they change only on rare
+admin or release writes, and one revision keeps a single once-a-second
+observation per process, at the price of one extra MCP/catalog refresh.
 """
 
 from __future__ import annotations
@@ -40,11 +38,8 @@ def read_revision(db) -> str:
 
 
 def current_revision() -> Optional[str]:
-    """The revision, read at most once a second per process (None if unreadable).
-
-    Several caches consult it on every chat turn; one primary-key read a second
-    keeps them cross-worker fresh without a database hit per lookup.
-    """
+    """The revision, read at most once a second per process because several caches
+    consult it on every chat turn (None if unreadable)."""
     global _observed
     now = time.monotonic()
     checked_at, value = _observed
@@ -106,7 +101,6 @@ def mark_on_commit(session) -> None:
     revision_commit.mark(session, REVISION_KEY, _UPDATED_BY)
 
 
-# Agent profiles and the prompt pool ride on this revision (module docstring).
 revision_commit.watch(REVISION_KEY, _UPDATED_BY, {table: Watch() for table in _WATCHED_TABLES})
 
 # This worker's own write is visible to its next lookup immediately.

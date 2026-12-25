@@ -19,16 +19,13 @@ def _tool_meta(entries: Any, dropper: _Dropper) -> List[Dict[str, Any]]:
             continue
         item: Dict[str, Any] = {"tool": tool}
         for key in ("label", "step_text"):
-            value = _i18n_text(raw.get(key))
-            if value:
+            if value := _i18n_text(raw.get(key)):
                 item[key] = value
-        icon = _text(raw.get("icon"), max_len=300)
-        if icon:
+        if icon := _text(raw.get("icon"), max_len=300):
             item["icon"] = icon
         citation = raw.get("citation")
         if isinstance(citation, dict):
-            ctype = _text(citation.get("type"), max_len=64)
-            if ctype:
+            if ctype := _text(citation.get("type"), max_len=64):
                 item["citation"] = {
                     "type": ctype,
                     "label": _i18n_text(citation.get("label")) or ctype,
@@ -58,11 +55,9 @@ def _tool_views(entries: Any, dropper: _Dropper) -> List[Dict[str, Any]]:
             dropper.drop("tool_views", label, f"未知 view 类型：{view or '(空)'}")
             continue
         item: Dict[str, Any] = {"tools": tool_list, "view": view, "map": _mapping(raw.get("map"))}
-        unwrap = _string_list(raw.get("unwrap"), limit=8)
-        if unwrap:
+        if unwrap := _string_list(raw.get("unwrap"), limit=8):
             item["unwrap"] = unwrap
-        actions = _actions(raw.get("actions"))
-        if actions:
+        if actions := _actions(raw.get("actions")):
             item["actions"] = actions
         primary = raw.get("primary_action")
         if isinstance(primary, dict):
@@ -71,8 +66,7 @@ def _tool_views(entries: Any, dropper: _Dropper) -> List[Dict[str, Any]]:
                 entry: Dict[str, Any] = {"open_canvas": canvas_id}
                 # 卡片文案由插件自己措辞：标题 / 副标题。
                 for key in ("label", "sublabel"):
-                    value = _i18n_text(primary.get(key))
-                    if value:
+                    if value := _i18n_text(primary.get(key)):
                         entry[key] = value
                 item["primary_action"] = entry
         out.append(item)
@@ -97,14 +91,11 @@ def _canvas_views(entries: Any, dropper: _Dropper) -> List[Dict[str, Any]]:
         }
         # Same envelope-peeling as tool_views: a canvas is fed the raw tool
         # output, which upstreams routinely wrap in result/结果 layers.
-        unwrap = _string_list(raw.get("unwrap"), limit=8)
-        if unwrap:
+        if unwrap := _string_list(raw.get("unwrap"), limit=8):
             item["unwrap"] = unwrap
-        icon = _text(raw.get("icon"), max_len=300)
-        if icon:
+        if icon := _text(raw.get("icon"), max_len=300):
             item["icon"] = icon
-        auto = _string_list(raw.get("auto_open_on_tools"), pattern=UI_TOOL_RE)
-        if auto:
+        if auto := _string_list(raw.get("auto_open_on_tools"), pattern=UI_TOOL_RE):
             item["auto_open_on_tools"] = auto
         raw_title_from = raw.get("title_from_input")
         title_from = [
@@ -125,8 +116,7 @@ def _canvas_views(entries: Any, dropper: _Dropper) -> List[Dict[str, Any]]:
                 for k, v in options.items()
                 if isinstance(k, str) and isinstance(v, (str, int, float, bool))
             }
-        actions = _actions(raw.get("actions"))
-        if actions:
+        if actions := _actions(raw.get("actions")):
             item["actions"] = actions
         out.append(item)
     return out
@@ -187,8 +177,7 @@ def _data_sources(entries: Any, dropper: _Dropper) -> List[Dict[str, Any]]:
             "max_bytes": _clamp_int(raw.get("max_bytes"), 1_048_576, 1_024, 8_388_608),
             "params_schema": _params_schema(raw.get("params_schema")),
         }
-        header = _text(auth.get("header"), max_len=64)
-        if header:
+        if header := _text(auth.get("header"), max_len=64):
             item["auth"] = {"header": header, "value": _text(auth.get("value"), max_len=500)}
         out.append(item)
     return out
@@ -264,17 +253,13 @@ def _modules(entries: Any, dropper: _Dropper, *, allow_workspace: bool = False) 
             configuration = resource.get("configuration", {})
             if isinstance(configuration, dict):
                 item["resource"]["configuration"] = configuration
-            binding = _pointer(raw.get("resource_binding"))
-            if binding:
+            if binding := _pointer(raw.get("resource_binding")):
                 item["resource_binding"] = binding
-        icon = _text(raw.get("icon"), max_len=300)
-        if icon:
+        if icon := _text(raw.get("icon"), max_len=300):
             item["icon"] = icon
-        module_unwrap = _string_list(raw.get("unwrap"), limit=8)
-        if module_unwrap:
+        if module_unwrap := _string_list(raw.get("unwrap"), limit=8):
             item["unwrap"] = module_unwrap
-        for_tools = _string_list(raw.get("for_tools"), pattern=UI_TOOL_RE)
-        if for_tools:
+        if for_tools := _string_list(raw.get("for_tools"), pattern=UI_TOOL_RE):
             item["for_tools"] = for_tools
         height = raw.get("height")
         if isinstance(height, dict):

@@ -2,25 +2,19 @@
 
 The local execution plane opens a fresh connection to the cloud for practically
 every message: the gateway's nginx closes idle keep-alive connections after 65
-seconds and a person takes longer than that to type the next question, so the
-pool is empty by the time they hit send. That is normally fine — connecting and
-negotiating TLS to the gateway costs about 40 ms — but resolving the host is not
-always cheap on a user's own machine. On a laptop running a VPN resolver
-alongside several interface resolvers, one lookup was measured at 11.0 seconds,
-consistently, and the local plane paid it once per message: more than the model,
-the payload and the whole agent assembly combined.
+seconds, less than a person takes to type the next question. Reconnecting costs
+about 40 ms, but resolving the host is not always cheap on a user's own machine:
+on a laptop running a VPN resolver alongside several interface resolvers, one
+lookup was consistently measured at 11.0 seconds, paid once per message — more
+than the model, the payload and the whole agent assembly combined.
 
-The operating system is meant to cache this. Where it does, this cache returns
-its first answer and costs nothing. Where it does not, this is what stops a
-misbehaving resolver from being charged to the user on every turn. Only
-successful answers are cached, and only for ``ttl_s``, so a proxy restart or a
-network change is picked up at the next expiry instead of persisting for the
-life of the process.
+Where the operating system caches lookups, as it should, this costs nothing.
+Only successful answers are cached, and only for ``ttl_s``, so a proxy restart
+or a network change is picked up at the next expiry.
 
 Deliberately not installed on a cloud deployment: there the resolver is a
 datacenter cache answering in microseconds, and masking a resolution change
-would be a liability rather than a saving. ``core.config.local_mode`` owns that
-decision.
+would be a liability. ``core.config.local_mode`` owns that decision.
 """
 
 from __future__ import annotations
@@ -34,8 +28,6 @@ from typing import Any, Dict, Optional, Tuple
 
 DEFAULT_TTL_S = 300.0
 MAX_ENTRIES = 256
-
-
 _ttl_s = DEFAULT_TTL_S
 
 
@@ -77,7 +69,6 @@ def install(ttl_s: Optional[float] = None) -> bool:
 
 
 def uninstall() -> None:
-
     clear()
     if process_state().original is not None:
         socket.getaddrinfo = process_state().original

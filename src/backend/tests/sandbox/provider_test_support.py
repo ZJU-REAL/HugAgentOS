@@ -1,42 +1,37 @@
 """Shared isolated fixtures and provider fakes."""
 
 from __future__ import annotations
-from unittest.mock import AsyncMock, MagicMock
+
+import importlib
 import sys
 import types
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import dotenv
+
+
+def _reload_with_env(monkeypatch, provider_module, env):
+    """Rebuild the frozen settings, one provider module and the factory from ``env``."""
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    # settings.py loads the project's .env by itself, which would leak deployment config.
+    monkeypatch.setattr(dotenv, "dotenv_values", lambda *a, **k: {})
+    names = ("core.config.settings", provider_module, "core.sandbox.factory")
+    return [importlib.reload(importlib.import_module(name)) for name in names][-1]
 
 
 def _reload_settings_and_factory(monkeypatch, **env):
-    """Force re-creation of settings + factory so env changes take effect."""
-    for k, v in env.items():
-        monkeypatch.setenv(k, v)
-    # settings.py loads .env by itself: disable it for test isolation, otherwise
-    # deployment config like SANDBOX_PROVIDER in the project's .env pollutes unit-test assumptions
-    import dotenv
-
-    monkeypatch.setattr(dotenv, "dotenv_values", lambda *a, **k: {})
-    # settings is a frozen dataclass instance; re-import the module to rebuild it
-    import importlib
-    import core.config.settings as s
-
-    importlib.reload(s)
-    import core.sandbox.factory as f
-
-    importlib.reload(f)
-    import core.sandbox.providers.script_runner.provider as srp
-
-    importlib.reload(srp)
-    return f
+    return _reload_with_env(monkeypatch, "core.sandbox.providers.script_runner.provider", env)
 
 
-def _import_opensandbox_module():
-    """Import opensandbox_provider for unit testing (does NOT touch SDK init)."""
-    import importlib
-    import core.sandbox.providers.opensandbox.provider as osp
-
-    importlib.reload(osp)
-    return osp
+def _reload_cube(monkeypatch, **env):
+    # The warm pool is off by default so create call counts stay exact.
+    defaults = dict(SANDBOX_PROVIDER="cube", CUBE_TEMPLATE="tpl-test", CUBE_POOL_MIN_IDLE="0")
+    return _reload_with_env(
+        monkeypatch, "core.sandbox.providers.cube.provider", {**defaults, **env}
+    )
 
 
 def _install_fake_e2b(monkeypatch):
@@ -93,29 +88,6 @@ def _fake_sbx(sandbox_id="sbx-1", stdout="ok\n", stderr="", exit_code=0, run_exc
     return sbx
 
 
-def _reload_cube(monkeypatch, **env):
-    env.setdefault("SANDBOX_PROVIDER", "cube")
-    env.setdefault("CUBE_TEMPLATE", "tpl-test")
-    # Warm pool off by default: keeps existing contract tests' create call counts exact; pool behavior is enabled explicitly in separate tests.
-    env.setdefault("CUBE_POOL_MIN_IDLE", "0")
-    for k, v in env.items():
-        monkeypatch.setenv(k, v)
-    import dotenv
-
-    monkeypatch.setattr(dotenv, "dotenv_values", lambda *a, **k: {})
-    import importlib
-    import core.config.settings as s
-
-    importlib.reload(s)
-    import core.sandbox.providers.cube.provider as cp
-
-    importlib.reload(cp)
-    import core.sandbox.factory as f
-
-    importlib.reload(f)
-    return f
-
-
 def _bash_req(**over):
     from core.sandbox import ProcessRequest
 
@@ -145,18 +117,18 @@ def _fake_paginator(items):
 
 def patch_open_settings(monkeypatch, value):
     """Isolate the configuration of the concrete OpenSandbox components under test."""
-    from importlib import import_module
     for name in ("creation", "lifecycle", "snapshots", "volumes", "tracking", "reclamation"):
-        module = import_module("core.sandbox.providers.opensandbox." + name)
+        module = importlib.import_module("core.sandbox.providers.opensandbox." + name)
         if hasattr(module, "settings"):
             monkeypatch.setattr(module, "settings", value)
     for owner in ("dingtalk", "lark", "email", "yida"):
-        module = import_module(f"integrations.{owner}.mounts")
+        module = importlib.import_module(f"integrations.{owner}.mounts")
         monkeypatch.setattr(module, "settings", value)
-def install_session_scope(provider):
-    from contextlib import asynccontextmanager
 
+
+def install_session_scope(provider):
     @asynccontextmanager
     async def use(session_id, user_id=None):
         yield await provider._get_or_create_session(session_id, user_id=user_id)
+
     provider._session_use = use

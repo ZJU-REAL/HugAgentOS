@@ -69,7 +69,7 @@ export function isLocalSidebarChat(id: string, chat: ChatItem): boolean {
 /** 把本机执行面的会话并进侧边栏，并登记 chat→本机路由。
  *
  *  本机会话不归云端管，压根不会出现在云端列表里，所以侧边栏必须两面都问——
- *  与 api.ts 的 listActiveChatRuns / listPendingUserQuestions 是同一套做法。
+ *  与 sidebarStatusApi.ts、api.ts 的 listPendingUserQuestions 是同一套做法。
  *  拉不到就抛错交给调用方：本机执行面就绪后会再并一次。 */
 export async function mergeLocalSessions(apiUrl: string, isCancelled: () => boolean): Promise<void> {
   const r = await authFetch(`${apiUrl}/v1/chats?page_size=100`, {

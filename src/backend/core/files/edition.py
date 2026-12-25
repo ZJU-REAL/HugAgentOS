@@ -79,8 +79,8 @@ workspace_mount_names = ("myspace", "skills", ".skills")
 def team_grants(db, actor):
     return ()
 
-def session_entrypoint(entrypoint, user_id):
-    return list(entrypoint)
+def workspace_layout(layout, user_id):
+    return layout
 
 def project_location(db, project):
     return None

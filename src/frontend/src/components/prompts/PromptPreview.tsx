@@ -10,7 +10,6 @@ const SCENES: Record<string, string> = { project: t('打开项目时'), project_
 
 interface PromptPreviewProps { title: string; dirty: boolean; parts: PromptPart[]; assembled?: AssembledPreview; onBack: () => void }
 
-/** 智能体实际读到的内容。 */
 export function PromptPreview({ title, dirty, parts, assembled, onBack }: PromptPreviewProps) {
   const [tab, setTab] = useState<'prompt' | 'tool' | 'parts'>('prompt');
   const [open, setOpen] = useState<string | null>(null);

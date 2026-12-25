@@ -138,15 +138,14 @@ def _prepare(user_id, root, key=None, *, skill_ids=None, server_ids=None):
     return np, key, definition, digest, comp, children
 
 def _prepare_children(user_id, np, comp, skill_ids, server_ids):
-    children = []
     from core.capabilities.skills.registry import load_skill_metadata_from_str
     for child in np.skills:
         load_skill_metadata_from_str(child.skill_content, child.name)
+    children = []
     with tempfile.TemporaryDirectory(prefix="plugin-skills-") as tmp:
         for child in np.skills:
             child_key = skill_ids[child.name]
             directory = Path(tmp) / child_key
-            from core.harness.registry.local_publication import local_publication
             from core.capabilities.plugins.packaging.skill_transform import files as component_files
             archive.write_files(
                 directory,
@@ -267,8 +266,7 @@ def install(user_id, source_path):
 def _claim(db, inst, expected_revision):
     if not expected_revision or inst.resolved_revision != expected_revision:
         raise ValueError("revision_conflict")
-    changed = local_publication().claim_revision(db, inst.install_id, expected_revision)
-    if changed != 1:
+    if local_publication().claim_revision(db, inst.install_id, expected_revision) != 1:
         raise ValueError("revision_conflict")
 
 @serialized

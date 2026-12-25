@@ -1,6 +1,6 @@
 """Personal Agent capability choices and current account grants."""
 import logging
-from personal_agent.constants import CAPABILITY_SELECTION_KEYS, WORKSPACE
+from personal_agent.constants import CAPABILITY_SELECTION_KEYS, SYNC_MANIFEST, WORKSPACE
 
 from core.capabilities.constants import SKILL_MD_NAME
 
@@ -63,9 +63,7 @@ def installed_plugins(db, user_id, skills, mcps, items=None):
 def available_capabilities(db, user_id):
     from core.capabilities.catalog.resolver import resolve_all_runtime_enabled
     skills, _, mcps = resolve_all_runtime_enabled(db, user_id)
-    if skills is None or mcps is None:
-        raise ValueError("Capability catalog unavailable; try again")
-    items = plugin_inventory(db, user_id)
+    items = None if skills is None or mcps is None else plugin_inventory(db, user_id)
     if items is None:
         raise ValueError("Capability catalog unavailable; try again")
     denied = {ident for item in items
@@ -134,14 +132,14 @@ def task_mcp_ids(config, plugins=()):
 # (SKILL.md per /workspace/skills/<id>/, a bundle per /workspace/plugins/<slug>/). Each
 # directory keeps a manifest of what the platform synced; any other skill directory is the
 # agent's own. A task only reads what is there, and lists what it may still use.
-SKILLS, PLUGINS, MANIFEST = "skills", "plugins", ".synced.json"
+SKILLS, PLUGINS = "skills", "plugins"
 SKILL_SUMMARY_LENGTH = 160
 
 def synced(ident, kind):
     """The manifest entries of /workspace/<kind>/.synced.json ("skills" or "plugins"), {} without one."""
     import json
     from personal_agent.workspace.files import WorkspaceUnavailable, read_text
-    try: data = json.loads(read_text(ident, kind + "/" + MANIFEST) or "{}")
+    try: data = json.loads(read_text(ident, kind + "/" + SYNC_MANIFEST) or "{}")
     except (ValueError, WorkspaceUnavailable): return {}
     entries = data.get(kind) if isinstance(data, dict) and data.get("version") == 1 else None
     return {k: v for k, v in entries.items() if isinstance(v, dict) and _name(k)} if isinstance(entries, dict) else {}
@@ -218,7 +216,7 @@ def platform_synced(ident, rel):
     """True for a workspace path the capability sync owns: a synced skill's directory or any plugin."""
     parts = rel.split("/")
     return (parts[0] == PLUGINS and len(parts) > 1) or (parts[0] == SKILLS and len(parts) > 1
-            and (parts[1] == MANIFEST or parts[1] in synced(ident, SKILLS)))
+            and (parts[1] == SYNC_MANIFEST or parts[1] in synced(ident, SKILLS)))
 
 def front_mcp_ids(config):
     """The main conversation only gets selected lookup tools; tasks get the full selection."""

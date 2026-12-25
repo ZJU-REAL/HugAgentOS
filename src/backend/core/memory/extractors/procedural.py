@@ -121,15 +121,16 @@ async def extract(
     recent_trajectory: str = "",
     verified_correction: bool = False,
 ) -> Optional[dict]:
-    prompt = fill_prompt(
-        PROMPT,
-        user_msg,
-        assistant_msg,
-        extra={"recent_trajectory": recent_trajectory},
-    )
-    raw = await run_llm_with_prompt(prompt, timeout_s=timeout_s, max_tokens=600)
-    parsed = parse_json(raw, require_key="procedures") if raw is not None else None
-    procedures = parsed.get("procedures") if isinstance(parsed, dict) else None
+
+    async def ask(template: str) -> Optional[dict]:
+        prompt = fill_prompt(
+            template, user_msg, assistant_msg, extra={"recent_trajectory": recent_trajectory}
+        )
+        raw = await run_llm_with_prompt(prompt, timeout_s=timeout_s, max_tokens=600)
+        return parse_json(raw, require_key="procedures") if raw is not None else None
+
+    parsed = await ask(PROMPT)
+    procedures = parsed["procedures"] if parsed is not None else None
     if (
         isinstance(procedures, list)
         and procedures
@@ -142,28 +143,11 @@ async def extract(
     # rare deterministic signal, with a focused prompt; ordinary empty turns
     # never pay for a second model call.
     if verified_correction:
-        correction_prompt = fill_prompt(
-            CORRECTION_PROMPT,
-            user_msg,
-            assistant_msg,
-            extra={"recent_trajectory": recent_trajectory},
-        )
-        correction_raw = await run_llm_with_prompt(
-            correction_prompt,
-            timeout_s=timeout_s,
-            max_tokens=600,
-        )
-        correction = (
-            parse_json(correction_raw, require_key="procedures")
-            if correction_raw is not None
-            else None
-        )
-        if isinstance(correction, dict) and isinstance(correction.get("procedures"), list):
+        correction = await ask(CORRECTION_PROMPT)
+        if correction is not None and isinstance(correction["procedures"], list):
             # The focused prompt requires exactly one consolidated procedure.
             # Enforce that output contract even when a model ignores the count.
             correction["procedures"] = correction["procedures"][:1]
             return correction
 
-    if isinstance(parsed, dict) and "procedures" in parsed:
-        return parsed
-    return None
+    return parsed

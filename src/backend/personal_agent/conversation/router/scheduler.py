@@ -19,6 +19,7 @@ from sqlalchemy import or_, select
 
 from core.db.engine import SessionLocal
 from core.db.models import ChatMessage
+from core.infra.time import as_utc, utc_now
 from personal_agent import access
 from personal_agent.conversation.router import kinds
 from personal_agent.models import PersonalAgent, PersonalFrontTurn, PersonalMessageInbox
@@ -54,15 +55,10 @@ def claim_next(owner, user_only=False):
         for agent_id, outcome in ended: record(agent_id, outcome)
 
 
-def expired(inbox, now=None):
+def expired(inbox):
     """True for a Trigger that has waited longer than a proactive task's summary stays worth sending."""
-    from core.infra.time import utc_now
-    created = inbox.created_at
-    if created is None: return False
-    if created.tzinfo is None:
-        from datetime import timezone
-        created = created.replace(tzinfo=timezone.utc)
-    return ((now or utc_now()) - created).total_seconds() > PROACTIVE_RESULT_MAX_SEC
+    if inbox.created_at is None: return False
+    return (utc_now() - as_utc(inbox.created_at)).total_seconds() > PROACTIVE_RESULT_MAX_SEC
 
 
 def drop(inbox, outcome):
@@ -117,12 +113,20 @@ def takeover_lock(turn_id):
             .with_for_update(skip_locked=True).execution_options(populate_existing=True))
 
 
+def claimable(now):
+    """The owners a claim looks at, oldest agent first: a pending Trigger, or a Turn to take over. An owner
+    whose Turn holds a live lease is left out here: most owners a busy deployment lists are such, and
+    each would otherwise cost a row lock and two reads in every cycle of every worker."""
+    waiting = select(PersonalMessageInbox.agent_id).where(PersonalMessageInbox.status == "pending")
+    running = select(PersonalFrontTurn.agent_id).where(PersonalFrontTurn.status == "running")
+    held = running.where(PersonalFrontTurn.lease_until > now)
+    return (select(PersonalAgent.id).where(or_(PersonalAgent.id.in_(waiting), PersonalAgent.id.in_(running)),
+                                           PersonalAgent.id.not_in(held)).order_by(PersonalAgent.created_at))
+
+
 def _claim(owner, is_stale, ended, user_only=False):
     with SessionLocal() as db:
-        waiting = select(PersonalMessageInbox.agent_id).where(PersonalMessageInbox.status == "pending")
-        running = select(PersonalFrontTurn.agent_id).where(PersonalFrontTurn.status == "running")
-        for agent_id in db.scalars(select(PersonalAgent.id).where(or_(PersonalAgent.id.in_(waiting), PersonalAgent.id.in_(running)))
-                                   .order_by(PersonalAgent.created_at)).all():
+        for agent_id in db.scalars(claimable(time.time())).all():
             agent = db.scalar(owner_lock(agent_id))
             if not access.allowed(db, agent.user_id): continue
             # One turn at a time: a live lease keeps the owner's other Triggers waiting. Read without a lock;
@@ -155,13 +159,11 @@ def _claim(owner, is_stale, ended, user_only=False):
             # already runs its share of proactive Turns leaves the rest for what users send.
             held = unasked if user_only or paused else dropped
             rows = [row for row in rows if row not in held]
-            # A Trigger that does not wake is only taken along by a turn of its conversation.
-            if not any(kinds.of(row.inbox.kind).wakes for row in rows):
+            if not rows:
                 if dropped: db.commit()
                 continue
             # What the user sent or asked for goes first, in its order; then a proactive task's result; then a check.
-            head = min((row for row in rows if kinds.of(row.inbox.kind).wakes),
-                       key=lambda row: 2 if row.inbox.kind == "heartbeat" else 1 if row in unasked else 0)
+            head = min(rows, key=lambda row: 2 if row.inbox.kind == "heartbeat" else 1 if row in unasked else 0)
             batch = batch_of(rows, head)
             turn = PersonalFrontTurn(id="pa_turn_" + uuid.uuid4().hex, agent_id=agent_id, chat_id=head.message.chat_id,
                 status="running", owner=owner, lease_until=time.time() + LEASE_SEC, attempts=1, reply_ids=[])
@@ -223,7 +225,6 @@ async def loop(owner, execute=None):
                     if turn_id:
                         active[asyncio.create_task(run(turn_id, owner, execute))] = proactive
                         continue
-            except asyncio.CancelledError: raise
             except Exception as exc: log.warning("Personal turn cycle failed (%s)", type(exc).__name__)
             await asyncio.sleep(IDLE_SEC)
     finally:

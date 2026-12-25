@@ -2,22 +2,17 @@
 
 Replay expands a stored record as is (``core.llm.runtime.model_steps``), so every
 record must already answer each tool call right after the assistant step that made
-it. Records written before that rule could hold a result at the end of the turn, no
-result at all (a run that died mid-tool), or the old synthetic text that claimed an
-interruption the record could not prove. This rewrites those rows into the stored
-shape; rows already in it are left untouched, so running it again changes nothing.
+it. Older records could hold a result at the end of the turn, no result at all (a run
+that died mid-tool), or the old synthetic text claiming an unproven interruption.
+Rows already in the stored shape are left untouched, so rerunning changes nothing.
 
-The rule is a frozen copy of ``core.llm.runtime.model_steps.stored_record`` as it stood
-when this migration shipped, like any data migration: a later change to the runtime's
-rule must not change what a fresh upgrade writes. When it shipped, both produced the
-same records (``tests/misc/test_model_steps_upgrade.py`` pins that); a later rule that
-old rows do not meet needs its own migration, and replay rebuilds such rows meanwhile,
-so none is ever sent unpaired.
+The rule is a frozen copy of ``core.llm.runtime.model_steps.stored_record``: a later
+change to the runtime's rule must not change what a fresh upgrade writes
+(``tests/misc/test_model_steps_upgrade.py`` pins both at shipping time). A later rule
+old rows do not meet needs its own migration; replay rebuilds such rows meanwhile.
 
-Called by the ``stepscanon01`` migration (main chain) and ``ce_0057`` (CE chain).
-SQLite databases skip alembic; their startup runs it once as the
-``data-repair:stepscanon01`` step, and until a database has run it, replay rebuilds
-its old rows on read.
+Called by the ``stepscanon01`` migration (main chain) and ``ce_0057`` (CE chain);
+SQLite startup runs it once as the ``data-repair:stepscanon01`` step.
 """
 
 from __future__ import annotations

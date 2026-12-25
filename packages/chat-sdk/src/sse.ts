@@ -13,7 +13,6 @@ export async function* readSSE(response: Response, signal?: AbortSignal): AsyncG
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
-  let terminal = false;
   const abort = () => { void reader.cancel().catch(() => {}); };
   signal?.addEventListener('abort', abort, { once: true });
   try {
@@ -29,7 +28,7 @@ export async function* readSSE(response: Response, signal?: AbortSignal): AsyncG
       for (const block of blocks) {
         const data = sseData(block);
         if (data === null) continue;
-        if (data.trim() === '[DONE]') { terminal = true; return; }
+        if (data.trim() === '[DONE]') return;
         const parsed: unknown = JSON.parse(data);
         if (!parsed || typeof parsed !== 'object' || typeof (parsed as ChatEvent).type !== 'string') {
           throw new Error('Invalid SSE event');
@@ -37,11 +36,10 @@ export async function* readSSE(response: Response, signal?: AbortSignal): AsyncG
         const event = parsed as ChatEvent;
         yield event;
         if (event.type === 'run_terminal' || event.type === 'end' ||
-          (event.type === 'run_snapshot' && !!event.state && typeof event.state === 'object' && 'terminal' in event.state && event.state.terminal === true)) { terminal = true; return; }
+          (event.type === 'run_snapshot' && !!event.state && typeof event.state === 'object' && 'terminal' in event.state && event.state.terminal === true)) return;
       }
-      if (done) break;
+      if (done) throw new Error('SSE disconnected before completion; resume the run');
     }
-    if (!terminal) throw new Error('SSE disconnected before completion; resume the run');
   } finally {
     signal?.removeEventListener('abort', abort);
     await reader.cancel().catch(() => {});

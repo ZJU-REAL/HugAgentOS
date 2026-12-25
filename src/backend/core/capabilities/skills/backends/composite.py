@@ -10,7 +10,6 @@ from core.capabilities.skills.backends.protocol import SkillBackendProtocol, Ski
 MergeHook = Callable[
     [Dict[str, List[SkillFileInfo]], Callable[[SkillFileInfo], str]], Dict[str, SkillFileInfo]
 ]
-_NO_SCOPE = object()
 _UNBUILT = object()
 
 
@@ -21,12 +20,9 @@ class CompositeBackend:
         self,
         backends: List[SkillBackendProtocol],
         merge: Optional[MergeHook] = None,
-        *,
-        scope_user_id: Any = _NO_SCOPE,
     ):
         self._backends = backends
         self._merge = merge
-        self._scope_user_id = scope_user_id
         self._build_lock = threading.Lock()
         self._skill_map: Dict[str, SkillFileInfo] = {}
         self._map_token: Any = _UNBUILT
@@ -45,26 +41,17 @@ class CompositeBackend:
             return self._skill_map
         with self._build_lock:
             if token != self._map_token:
-                self._skill_map = self._build_map()
+                self._skill_map = self._merge_skill_files()
                 self._map_token = token
             return self._skill_map
-
-    def _build_map(self) -> Dict[str, SkillFileInfo]:
-        if self._scope_user_id is not _NO_SCOPE:
-            return self._select_visible(self._scope_user_id)
-        return self._merge_skill_files()
 
     def refresh(self) -> None:
         self._map_token = _UNBUILT
 
-    def _merge_by_priority(self, *, filter_user: Any = _NO_SCOPE) -> Dict[str, SkillFileInfo]:
+    def _merge_by_priority(self) -> Dict[str, SkillFileInfo]:
         merged: Dict[str, SkillFileInfo] = {}
         for backend in sorted(self._backends, key=lambda b: b.priority):
             for info in backend.list_skill_files():
-                if filter_user is not _NO_SCOPE:
-                    owner = (info.metadata or {}).get("owner_user_id")
-                    if owner and owner != filter_user:
-                        continue
                 prev = merged.get(info.skill_id)
                 if prev is None or info.priority >= prev.priority:
                     merged[info.skill_id] = info
@@ -78,9 +65,6 @@ class CompositeBackend:
                     groups.setdefault(info.skill_id, []).append(info)
             return self._merge(groups, self.content_hash)
         return self._merge_by_priority()
-
-    def _select_visible(self, user_id: str | None) -> Dict[str, SkillFileInfo]:
-        return self._merge_by_priority(filter_user=user_id)
 
     def _owner_backend(self, source_name: str) -> Optional[SkillBackendProtocol]:
         return next((b for b in self._backends if b.source_name == source_name), None)
@@ -100,19 +84,8 @@ class CompositeBackend:
         extra = owner.get_extra_files(info.skill_id) if owner is not None and hasattr(owner, "get_extra_files") else {}
         return skill_content_hash(content, extra)
 
-    @property
-    def source_name(self) -> str:
-        return "composite"
-
-    @property
-    def priority(self) -> int:
-        return 0
-
     def list_skill_files(self) -> List[SkillFileInfo]:
         return list(self._map.values())
-
-    def scoped(self, user_id: str | None = None) -> "CompositeBackend":
-        return CompositeBackend(self._backends, scope_user_id=user_id)
 
     def read_snapshot(self, skill_id: str) -> tuple[str, dict, str | None]:
         info = self.get_skill_info(skill_id)
@@ -134,9 +107,6 @@ class CompositeBackend:
                 raise FileNotFoundError(f"Owning backend not found for DB skill: {skill_id}")
             return owner.read_skill_file(skill_id)
         return info.content if info.content is not None else info.file_path.read_text(encoding="utf-8")
-
-    def exists(self, skill_id: str) -> bool:
-        return skill_id in self._map
 
     def get_extra_files(self, skill_id: str) -> dict:
         info = self._map.get(skill_id)

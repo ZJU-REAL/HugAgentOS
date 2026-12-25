@@ -15,49 +15,17 @@ export function isPrivateKb(item: Pick<KBItem, 'visibility' | 'is_public'>): boo
   return item.visibility ? item.visibility === 'private' : !item.is_public;
 }
 
+/** 毫秒时间戳；后端可能给秒、毫秒或日期字符串。 */
 function parseDocumentTimestamp(rawValue: unknown): number | undefined {
-  if (rawValue === null || rawValue === undefined || rawValue === '') return undefined;
-
-  if (typeof rawValue === 'number' && Number.isFinite(rawValue)) {
-    return rawValue < 1e12 ? rawValue * 1000 : rawValue;
-  }
-
-  if (typeof rawValue === 'string') {
-    const trimmed = rawValue.trim();
-    if (!trimmed) return undefined;
-
-    if (/^\d+$/.test(trimmed)) {
-      const numericValue = Number(trimmed);
-      if (!Number.isFinite(numericValue)) return undefined;
-      return numericValue < 1e12 ? numericValue * 1000 : numericValue;
-    }
-
-    const parsedValue = Date.parse(trimmed);
-    return Number.isNaN(parsedValue) ? undefined : parsedValue;
-  }
-
-  return undefined;
+  const value = typeof rawValue === 'string' && /^\s*\d+\s*$/.test(rawValue) ? Number(rawValue) : rawValue;
+  if (typeof value === 'number' && Number.isFinite(value)) return value < 1e12 ? value * 1000 : value;
+  return typeof value === 'string' ? Date.parse(value.trim()) || undefined : undefined;
 }
 
-export function mapDocument(raw: KBDocumentItem): KBDocument {
-  const createdAtRaw = raw?.created_at ?? raw?.uploaded_at ?? raw?.createdAt ?? raw?.uploadedAt;
-  const createdAt = parseDocumentTimestamp(createdAtRaw);
-  const wordCount = typeof raw?.word_count === 'number'
-    ? raw.word_count
-    // null（尚未分块）不能被 Number() 变成 0 字
-    : raw?.word_count != null && Number.isFinite(Number(raw.word_count))
-      ? Number(raw.word_count)
-      : undefined;
-  const sizeBytes = typeof raw?.size_bytes === 'number'
-    ? raw.size_bytes
-    : typeof raw?.size === 'number'
-      ? raw.size
-      : Number.isFinite(Number(raw?.size_bytes))
-        ? Number(raw.size_bytes)
-        : Number.isFinite(Number(raw?.size))
-          ? Number(raw.size)
-          : undefined;
+/** null（尚未分块）不能被 Number() 变成 0 */
+const toNumber = (value: unknown) => value != null && Number.isFinite(Number(value)) ? Number(value) : undefined;
 
+export function mapDocument(raw: KBDocumentItem): KBDocument {
   return {
     id: String(raw?.id ?? raw?.document_id ?? ''),
     title: String(raw?.title ?? raw?.name ?? raw?.filename ?? ''),
@@ -65,9 +33,9 @@ export function mapDocument(raw: KBDocumentItem): KBDocument {
     content: typeof raw?.content === 'string' ? raw.content : undefined,
     indexing_status: raw?.indexing_status ?? undefined,
     indexing_error: typeof raw?.indexing_error === 'string' ? raw.indexing_error : undefined,
-    word_count: wordCount,
-    size_bytes: sizeBytes,
-    created_at: createdAt && !Number.isNaN(createdAt) ? createdAt : undefined,
+    word_count: toNumber(raw?.word_count),
+    size_bytes: toNumber(raw?.size_bytes) ?? toNumber(raw?.size),
+    created_at: parseDocumentTimestamp(raw?.created_at ?? raw?.uploaded_at ?? raw?.createdAt ?? raw?.uploadedAt) || undefined,
     filename: raw?.filename || undefined,
     original_available: raw?.original_available === true,
   };

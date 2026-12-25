@@ -8,20 +8,15 @@ from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from sqlalchemy.orm import sessionmaker
 
-from api.app import app
 from core.auth import session
-from core.auth.backend import get_current_user
 from core.config.settings import settings
-from core.db.engine import get_db
 from core.db.models import ContentBlock, UserShadow
 from features.workbench import external_auth
 from features.workbench.api import workbench, workbench_auth
 from tests.clock_support import FakeClock
-from tests.db_support import share_factory
 from tests.features.workbench.test_workbench_external_routes import AUTH, BASE, client, create  # noqa: F401
-from tests.http_support import make_user
+from tests.features.workbench.workbench_plugin_support import act_as, use_own_sessions
 
 KEY = "external:wb_reports"
 CONFIG = BASE + "/admin/external-auth/" + KEY
@@ -49,16 +44,8 @@ def _setup_exchange(client):
 
 
 def _seed_legacy_app(db_session):
-    db_session.add(
-        ContentBlock(
-            id="app_config",
-            payload={
-                "apps": [
-                    {"id": "old", "name": "Legacy", "enabled": True, "url": "https://reports.example.org/home"}
-                ]
-            },
-        )
-    )
+    app = {"id": "old", "name": "Legacy", "enabled": True, "url": "https://reports.example.org/home"}
+    db_session.add(ContentBlock(id="app_config", payload={"apps": [app]}))
     db_session.commit()
 
 
@@ -109,16 +96,6 @@ def test_target_can_redeem_once_and_config_never_returns_secret(client):
     assert response.json()["data"]["subject"] == "wb-user"
     assert response.headers["cache-control"] == "no-store"
     assert redeem(client, body).status_code == 401
-
-
-def test_exchange_launch_rejects_cross_origin_json_and_errors_are_private(client):
-    _setup_exchange(client)
-    response = client.post(
-        BASE + "/applications/" + KEY + "/launch",
-        headers={"Origin": "https://evil.example.org"},
-        json={},
-    )
-    assert response.status_code == 403 and response.headers["cache-control"] == "no-store"
 
 
 @pytest.mark.parametrize(
@@ -174,14 +151,7 @@ def test_revocation_and_auth_rotation_reject_outstanding_tickets(client, db_sess
 def test_concurrent_target_exchange_has_exactly_one_winner(client, db_session, monkeypatch):
     _setup_exchange(client)
     body = launch(client)
-    factory = sessionmaker(bind=db_session.get_bind())
-
-    def database():
-        with factory() as db:
-            yield db
-
-    app.dependency_overrides[get_db] = database
-    share_factory(monkeypatch, factory)
+    use_own_sessions(client, db_session, monkeypatch)
     barrier = Barrier(6)
 
     def exchange_once():
@@ -228,14 +198,6 @@ def test_auth_config_cas_and_secret_redaction_in_validation_and_logs(client, cap
     assert invalid.status_code == 422
     combined = invalid.text + caplog.text
     assert SECRET not in combined and body["ticket"] not in combined and body["state"] not in combined
-
-
-def test_legacy_app_uses_explicit_target_adapter_without_host_token(client, db_session):
-    _seed_legacy_app(db_session)
-    legacy = "legacy:old"
-    assert configure(client, key=legacy, audience="old").status_code == 200
-    body = launch(client, key=legacy, audience="old", state="controlled-legacy-browser-state-1234567890")
-    assert redeem(client, body).status_code == 200
 
 
 def test_host_logout_invalidates_unredeemed_session_ticket(client, monkeypatch):
@@ -288,22 +250,11 @@ def test_approved_distinct_frontend_origin_works_but_wildcard_does_not(client, m
         ),
     )
     assert create(client).status_code == 200
-    assert (
-        client.post(
-            BASE + "/applications/" + KEY + "/launch",
-            headers={"Origin": "https://frontend.example.org", "Sec-Fetch-Site": "cross-site"},
-            json={},
-        ).status_code
-        == 200
-    )
-    assert (
-        client.post(
-            BASE + "/applications/" + KEY + "/launch",
-            headers={"Origin": "https://evil.example.org"},
-            json={},
-        ).status_code
-        == 403
-    )
+    path = BASE + "/applications/" + KEY + "/launch"
+    approved = {"Origin": "https://frontend.example.org", "Sec-Fetch-Site": "cross-site"}
+    assert client.post(path, headers=approved, json={}).status_code == 200
+    denied = client.post(path, headers={"Origin": "https://evil.example.org"}, json={})
+    assert denied.status_code == 403 and denied.headers["cache-control"] == "no-store"
 
 
 @pytest.mark.parametrize(
@@ -333,6 +284,6 @@ def test_authorize_cannot_change_launch_user_or_original_session(client, db_sess
     challenge, state = _start_challenge(client, state="target-browser-account-switch-state-1234567890")
     db_session.add(UserShadow(user_id="wb-other", username="Other", extra_data={}))
     db_session.commit()
-    app.dependency_overrides[get_current_user] = lambda: make_user("wb-other", "Other")
+    act_as(client, "wb-other")
     result = client.post(BASE + "/external-auth/authorize", json={"challenge": challenge, "state": state})
     assert result.status_code == 409 and result.json()["detail"]["code"] == "launch_identity_mismatch"

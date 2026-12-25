@@ -11,7 +11,6 @@ interface MemoryGraphViewProps {
   relations: MemoryGraphRelation[];
   enabled: boolean;
   onReload: () => Promise<void>;
-  /** 列表 / 图谱切换和更多菜单 */
   tools: ReactNode;
 }
 

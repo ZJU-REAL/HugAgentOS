@@ -29,20 +29,11 @@ export function useChatWelcome(chat: ChatItem | undefined) {
       .map((shortcut) => ({
         id: shortcut.id,
         label: resolveText(shortcut.label, shortcut.id),
-        icon: shortcut.icon || '',
         prompt: resolveText(shortcut.prompt!),
       }));
   }, [isCE, pluginContributions]);
 
-  // ── Resolve sub-agent details for welcome page ──
   const { agents } = useAgentStore();
-  const agentDetail = useMemo(() => {
-    const aid = chat?.agentId;
-    if (!aid) return null;
-    return agents.find((a) => a.agent_id === aid) || null;
-  }, [chat?.agentId, agents]);
-
-  // ── Page config default values ──
   const hero = homeHero(usePageConfigAll());
   const cfgDisclaimer = usePageConfig('branding.disclaimer', '');
   const cfgInputPlaceholder = usePageConfig('texts.input_placeholder', DEFAULT_PLACEHOLDER);
@@ -50,7 +41,7 @@ export function useChatWelcome(chat: ChatItem | undefined) {
   const configuredHomepageSuggestions = usePageConfig<string[]>('homepage.suggested_questions', []);
   const aiSuggestions = usePageConfig('homepage.ai_suggestions', false);
 
-  // ── Personal questions: the signed-in user's own, else the configured list ──
+  // Personal questions: the signed-in user's own, else the configured list.
   const userId = useAuthStore((s) => s.authUser?.user_id);
   const personalFor = !publicChat && showHomepageSuggestions && aiSuggestions ? userId : undefined;
   const ownSuggestions = useHomeSuggestionsStore((s) => (s.userId === personalFor ? s.questions : undefined));
@@ -84,7 +75,7 @@ export function useChatWelcome(chat: ChatItem | undefined) {
 
   const isAgentChat = !!(chat?.agentId);
   const isSiteChat = !!chat?.siteChat;
-  const suggestedQuestions = isAgentChat ? (agentDetail?.suggested_questions || []) : [];
+  const suggestedQuestions = isAgentChat ? (agents.find((a) => a.agent_id === chat?.agentId)?.suggested_questions || []) : [];
   // 后台改过占位文字就用后台的，没改过用默认的短句。
   const inputPlaceholder = isSiteChat ? t('描述你想要的网站')
     : isAgentChat ? t('向{name}提问...', { name: chat.agentName || t('智能体') })

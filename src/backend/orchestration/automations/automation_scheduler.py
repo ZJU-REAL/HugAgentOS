@@ -44,8 +44,8 @@ class AutomationScheduler:
 
         with SessionLocal() as db:
             pending = candidates(db, MAX_EXECUTIONS)
-            admit(db, max(0, MAX_EXECUTIONS - len(pending)))
-            return candidates(db, MAX_EXECUTIONS)
+            admitted = admit(db, max(0, MAX_EXECUTIONS - len(pending)))
+            return candidates(db, MAX_EXECUTIONS) if admitted else pending
 
     async def _poll_loop(self):
         while self._running:
