@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from . import state
+from core.db.threads import run_db
 from core.jobs.notifications import emit_progress as _emit_progress, _emit_ui_progress, _maybe_wake, _maybe_wake_progress
 from core.jobs.constants import TERMINAL
 from core.jobs import constants as job_constants
@@ -64,7 +65,7 @@ async def wait(jid, timeout=0):
             return await asyncio.shield(entry.task)
         except asyncio.TimeoutError:
             return {"status": "detached"}
-    return _outcome(jid)
+    return await run_db(_outcome, jid)
 
 
 def _outcome(jid):
@@ -76,20 +77,25 @@ async def _settle_exit(execution, row, result):
     jid, attempt = execution.job_id, execution.attempt_id
     # A transport/status error is uncertain, not evidence the process exited.
     if result.get("error"):
-        state.save_execution(jid, attempt, phase="unknown")
-        state.finish(
-            jid, attempt, "interrupted", "进程状态查询失败，原执行状态待确认；禁止自动重跑"
+        await run_db(state.save_execution, jid, attempt, phase="unknown")
+        await run_db(
+            state.finish,
+            jid,
+            attempt,
+            "interrupted",
+            "进程状态查询失败，原执行状态待确认；禁止自动重跑",
         )
         return
-    state.save_execution(jid, attempt, phase="exited")
+    await run_db(state.save_execution, jid, attempt, phase="exited")
     if row["status"] in TERMINAL:
         return
     receipt = await asyncio.wait_for(execution.receipt(), timeout=10)
     if receipt:
-        state.finish(jid, attempt, receipt["status"], receipt.get("error", ""))
+        await run_db(state.finish, jid, attempt, receipt["status"], receipt.get("error", ""))
     else:
         detail = await asyncio.wait_for(execution.log(), timeout=15)
-        state.finish(
+        await run_db(
+            state.finish,
             jid,
             attempt,
             "failed",
@@ -106,7 +112,7 @@ async def _monitor(entry):
     last_settled = -1
     try:
         while True:
-            row = state.snapshot(jid)
+            row = await run_db(state.snapshot, jid)
             if row["meta"].get("execution", {}).get("attempt_id") != attempt:
                 await execution.release()
                 return {"status": "interrupted", "error": "执行批次已转移"}
@@ -125,17 +131,16 @@ async def _monitor(entry):
             current = time.monotonic()
             if row["status"] == "pending" and current - first > job_constants.STARTUP_SECONDS:
                 await execution.stop()
-                state.finish(
-                    jid, attempt, "failed", "作业启动超时：未收到运行回执，已停止该执行实例"
+                await run_db(state.finish, jid, attempt, "failed", "作业启动超时：未收到运行回执，已停止该执行实例"
                 )
                 break
             started = datetime.fromisoformat(row["meta"]["execution"]["started_at"])
             if (state.now() - started).total_seconds() > row["budget"].get("max_seconds", 7200):
                 await execution.stop()
-                state.finish(jid, attempt, "failed", "超出墙钟预算，已停止作业进程")
+                await run_db(state.finish, jid, attempt, "failed", "超出墙钟预算，已停止作业进程")
                 break
             if current - last_renew >= 10:
-                if not state.renew(jid, attempt):
+                if not await run_db(state.renew, jid, attempt):
                     # Ownership moved after a lease expired. Do not kill the new owner's command.
                     await execution.release()
                     return {"status": "interrupted", "error": "监控租约已转移"}
@@ -166,24 +171,24 @@ async def _monitor(entry):
     except asyncio.CancelledError:
         try:
             await execution.stop()
-            state.finish(jid, attempt, "interrupted", "服务停止，作业已中断，可显式续跑")
+            await run_db(state.finish, jid, attempt, "interrupted", "服务停止，作业已中断，可显式续跑")
         except Exception:
-            state.save_execution(jid, attempt, phase="unknown")
-            state.finish(jid, attempt, "interrupted", "服务停止，原进程退出状态待确认")
+            await run_db(state.save_execution, jid, attempt, phase="unknown")
+            await run_db(state.finish, jid, attempt, "interrupted", "服务停止，原进程退出状态待确认")
         raise
     except Exception as exc:
         logger.warning("Job monitor failed job=%s type=%s", jid, type(exc).__name__, exc_info=True)
         try:
             await execution.stop()
-            state.finish(jid, attempt, "failed", f"作业监控失败：{type(exc).__name__}")
+            await run_db(state.finish, jid, attempt, "failed", f"作业监控失败：{type(exc).__name__}")
         except Exception:
-            state.save_execution(jid, attempt, phase="unknown")
-            state.finish(jid, attempt, "interrupted", "作业监控失联，原执行状态待确认")
+            await run_db(state.save_execution, jid, attempt, phase="unknown")
+            await run_db(state.finish, jid, attempt, "interrupted", "作业监控失联，原执行状态待确认")
     finally:
         entry.ready.set()
         if process_state().entries.get(jid) is entry:
             process_state().entries.pop(jid)
-    outcome = _outcome(jid)
+    outcome = await run_db(_outcome, jid)
     _notify(_maybe_wake(jid))
     return outcome
 

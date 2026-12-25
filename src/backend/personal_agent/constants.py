@@ -55,6 +55,8 @@ COMPUTER_TOPIC = "computer"
 # Request key prefixes of PersonalWorkItem rows; history is matched with like(prefix + "%").
 # Heartbeat checks (scheduling.heartbeat, proactive_probe, proactive_tasks, tools.front_tools).
 HEARTBEAT_KEY_PREFIX = "heartbeat:"
+HEARTBEAT_EVENT = "heartbeat"  # inbox kind and extra_data key of a proactive check; scheduling.heartbeat, scheduling.proactive_text
+PROACTIVE_WEB_ONLY = "none"  # config["heartbeat"]["channel_id"] that keeps proactive messages on the web; scheduling.heartbeat, scheduling.proactive_state
 # Tasks created by a schedule: "schedule:<schedule id>:<occurrence epoch>" (scheduling.schedules, conversation.service).
 SCHEDULE_KEY_PREFIX = "schedule:"
 # Calls of the session tool; the run watcher follows the sends made this way (session_tool, session_watch).
@@ -307,7 +309,7 @@ TAG_ID = r"[!-'*-~]{1,300}"
 TAG_KINDS = r"(?:task|approval|run|chat|email|news|pa|msg)"
 # A line that is only a tag, whatever it names. Models make tags up ("(ref: drafts)", "(ref: device:dev_1)",
 # "(security:mail)"): every line that is "(ref ...)" or "(word:id)" with an ASCII id is taken out of what
-# the user reads, and only a heartbeat.KNOWN_TAG is a matter that was told. "(run_once)", "（task:清理）" and an
+# the user reads, and only a proactive_told._KNOWN_TAG is a matter that was told. "(run_once)", "（task:清理）" and an
 # address in brackets stay: they are text (scheduling.heartbeat, router.turn).
 TAG_LINE = re.compile(r"^[ \t]*[(（][ \t]*(?:ref\b[^()（）\n]{0,300}|(?!https?[:：])[a-z][a-z_]{1,19}[:：]" + TAG_ID
                       + "|" + TAG_KINDS + r"_(?=[!-'*-~]*\d)" + TAG_ID + r")[ \t]*[)）][ \t]*$", re.MULTILINE)

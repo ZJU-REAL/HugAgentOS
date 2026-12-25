@@ -72,7 +72,7 @@ def system_settings_access(
 
 
 @router.get("/service-configs", summary="列出个人相关服务配置（白名单分组）")
-async def list_personal_configs(_: str = Depends(require_system_settings)):
+def list_personal_configs(_: str = Depends(require_system_settings)):
     """按分组返回白名单内的服务配置项；密钥类配置已脱敏。"""
     grouped: Dict[str, dict] = {
         gk: {"group_key": gk, "label": label, "testable": gk in _TESTABLE_GROUPS, "items": []}
@@ -86,7 +86,7 @@ async def list_personal_configs(_: str = Depends(require_system_settings)):
 
 
 @router.put("/service-configs", summary="批量更新个人相关服务配置")
-async def update_personal_configs(
+def update_personal_configs(
     body: BulkUpdateRequest,
     _: str = Depends(require_system_settings),
 ):

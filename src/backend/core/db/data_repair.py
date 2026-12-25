@@ -13,6 +13,7 @@ import sqlalchemy as sa
 
 from core.db._sqlite_ddl import table_names
 from core.db.model_steps_upgrade import canonicalize_stored_model_steps
+from core.db.retired_indexes import drop_retired_indexes
 
 # 站点会话的建站 / 编辑规则曾由前端拼在用户消息尾部一起上行，于是原样落进
 # ``chat_messages.content``。拼接格式固定：两个换行 + 下面两个开头之一，方括号块收在消息末尾。
@@ -214,6 +215,7 @@ _ONCE_STEPS = (
     ("data-repair:modeperm01", lambda conn: grant_bit_to_all_roles(conn, "can_switch_chat_mode")),
     ("data-repair:memperm01", lambda conn: copy_permission_bit(conn, "can_use_evolution", "can_use_memory")),
     ("data-repair:stepscanon01", canonicalize_stored_model_steps),
+    ("data-repair:indexslim01", drop_retired_indexes),
 )
 
 

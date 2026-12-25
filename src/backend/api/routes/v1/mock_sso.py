@@ -14,6 +14,7 @@ from urllib.parse import parse_qsl, quote, urlencode, urlparse, urlunparse
 
 from core.auth.mock_ticket_store import consume_ticket
 from core.auth.mock_ticket_store import generate_ticket as _generate_ticket
+from core.db.threads import run_db
 from core.files.content.branding import get_branding_info, is_register_allowed
 from core.infra.logging import get_logger
 from fastapi import APIRouter, Form, Query, Request
@@ -26,10 +27,34 @@ login_router = APIRouter(tags=["Auth Login"])
 
 # Predefined mock users (password is verified locally and never forwarded in user_info)
 MOCK_USERS = [
-    {"user_center_id": "sso_zhangsan_001", "username": "张三", "email": "zhangsan@example.com", "avatar_url": None, "password": "zhangsan123"},
-    {"user_center_id": "sso_lisi_002", "username": "李四", "email": "lisi@example.com", "avatar_url": None, "password": "lisi@456"},
-    {"user_center_id": "sso_wangwu_003", "username": "王五", "email": "wangwu@example.com", "avatar_url": None, "password": "wangwu#789"},
-    {"user_center_id": "sso_gongxinyuan_004", "username": "gongxinyuan", "email": "gongxinyuan@example.com", "avatar_url": None, "password": "gongxinyuan123"},
+    {
+        "user_center_id": "sso_zhangsan_001",
+        "username": "张三",
+        "email": "zhangsan@example.com",
+        "avatar_url": None,
+        "password": "zhangsan123",
+    },
+    {
+        "user_center_id": "sso_lisi_002",
+        "username": "李四",
+        "email": "lisi@example.com",
+        "avatar_url": None,
+        "password": "lisi@456",
+    },
+    {
+        "user_center_id": "sso_wangwu_003",
+        "username": "王五",
+        "email": "wangwu@example.com",
+        "avatar_url": None,
+        "password": "wangwu#789",
+    },
+    {
+        "user_center_id": "sso_gongxinyuan_004",
+        "username": "gongxinyuan",
+        "email": "gongxinyuan@example.com",
+        "avatar_url": None,
+        "password": "gongxinyuan123",
+    },
 ]
 _USER_BY_NAME: Dict[str, Dict[str, Any]] = {u["username"]: u for u in MOCK_USERS}
 
@@ -43,40 +68,132 @@ _SVG_ICONS: Dict[str, str] = {
 }
 
 _REGISTER_FIELD_SPECS = (
-    ("reg-code", "code", "text", "注册码", "请输入注册码", "shield", "", 'autocomplete="off" required'),
-    ("reg-username", "username", "text", "账号", "账号（仅英文、数字、下划线，2-32 位）", "user", " field-user", 'autocomplete="username" pattern="[A-Za-z0-9_]{2,32}" required'),
-    ("reg-nickname", "nickname", "text", "用户名", "请输入用户名（昵称，最多 32 位）", "user", " field-user", 'autocomplete="nickname" maxlength="32" required'),
-    ("reg-email", "email", "email", "邮箱", "请输入邮箱", "email", "", 'autocomplete="email" required'),
-    ("reg-password", "password", "password", "密码", "请设置密码（至少 8 位）", "lock", " field-pass", 'autocomplete="new-password" required'),
-    ("reg-confirm", "confirm_password", "password", "确认密码", "请再次输入密码", "lock", " field-pass", 'autocomplete="new-password" required'),
-    ("reg-realname", "real_name", "text", "真实姓名", "真实姓名（可选）", "badge", "", 'autocomplete="name"'),
-    ("reg-phone", "phone", "text", "联系方式", "联系方式（可选）", "phone", "", 'autocomplete="tel"'),
+    (
+        "reg-code",
+        "code",
+        "text",
+        "注册码",
+        "请输入注册码",
+        "shield",
+        "",
+        'autocomplete="off" required',
+    ),
+    (
+        "reg-username",
+        "username",
+        "text",
+        "账号",
+        "账号（仅英文、数字、下划线，2-32 位）",
+        "user",
+        " field-user",
+        'autocomplete="username" pattern="[A-Za-z0-9_]{2,32}" required',
+    ),
+    (
+        "reg-nickname",
+        "nickname",
+        "text",
+        "用户名",
+        "请输入用户名（昵称，最多 32 位）",
+        "user",
+        " field-user",
+        'autocomplete="nickname" maxlength="32" required',
+    ),
+    (
+        "reg-email",
+        "email",
+        "email",
+        "邮箱",
+        "请输入邮箱",
+        "email",
+        "",
+        'autocomplete="email" required',
+    ),
+    (
+        "reg-password",
+        "password",
+        "password",
+        "密码",
+        "请设置密码（至少 8 位）",
+        "lock",
+        " field-pass",
+        'autocomplete="new-password" required',
+    ),
+    (
+        "reg-confirm",
+        "confirm_password",
+        "password",
+        "确认密码",
+        "请再次输入密码",
+        "lock",
+        " field-pass",
+        'autocomplete="new-password" required',
+    ),
+    (
+        "reg-realname",
+        "real_name",
+        "text",
+        "真实姓名",
+        "真实姓名（可选）",
+        "badge",
+        "",
+        'autocomplete="name"',
+    ),
+    (
+        "reg-phone",
+        "phone",
+        "text",
+        "联系方式",
+        "联系方式（可选）",
+        "phone",
+        "",
+        'autocomplete="tel"',
+    ),
 )
 
 _I18N_EN: Dict[str, str] = {
-    "统一身份认证登录": "Unified Identity Sign-in", "AI 问答": "AI Q&A", "智能体": "Agents", "知识库": "Knowledge Base",
-    "登录": "Sign in", "注册": "Sign up", "注册并登录": "Sign up & Sign in", "切换语言": "Switch language",
-    "请输入账号或邮箱": "Enter username or email", "请输入密码": "Enter password", "记住登录状态": "Keep me signed in",
-    "请输入注册码": "Enter invite code", "请输入邮箱": "Enter email", "请再次输入密码": "Confirm password",
+    "统一身份认证登录": "Unified Identity Sign-in",
+    "AI 问答": "AI Q&A",
+    "智能体": "Agents",
+    "知识库": "Knowledge Base",
+    "登录": "Sign in",
+    "注册": "Sign up",
+    "注册并登录": "Sign up & Sign in",
+    "切换语言": "Switch language",
+    "请输入账号或邮箱": "Enter username or email",
+    "请输入密码": "Enter password",
+    "记住登录状态": "Keep me signed in",
+    "请输入注册码": "Enter invite code",
+    "请输入邮箱": "Enter email",
+    "请再次输入密码": "Confirm password",
     "账号（仅英文、数字、下划线，2-32 位）": "Username (letters, digits, underscore; 2-32 chars)",
     "请输入用户名（昵称，最多 32 位）": "Enter display name (max 32 chars)",
     "请设置密码（至少 8 位）": "Set a password (min 8 chars)",
-    "真实姓名（可选）": "Real name (optional)", "联系方式（可选）": "Phone (optional)",
+    "真实姓名（可选）": "Real name (optional)",
+    "联系方式（可选）": "Phone (optional)",
     "致力于构建面向未来的组织级AI生产力平台": "Building a future-ready, organization-level AI productivity platform",
     "请输入账号和密码": "Enter your username and password",
     "请填写注册码、账号、用户名、邮箱、密码": "Fill in the invite code, username, display name, email and password",
     "账号只能包含英文、数字、下划线，长度 2-32 位": "Username may only contain letters, digits and underscores (2-32 chars)",
     "用户名长度不能超过 32 位": "Display name must be 32 characters or fewer",
-    "请输入正确的邮箱格式": "Enter a valid email address", "两次输入的密码不一致": "Passwords do not match",
+    "请输入正确的邮箱格式": "Enter a valid email address",
+    "两次输入的密码不一致": "Passwords do not match",
     "用户名或密码错误，请重试": "Incorrect username or password. Please try again.",
-    "注册已关闭": "Registration is closed", "注册服务暂不可用": "Registration service is temporarily unavailable",
-    "注册失败，请稍后重试": "Registration failed. Please try again later.", "注册失败": "Registration failed",
-    "账号不能为空": "Username is required", "用户名不能为空": "Display name is required",
-    "邮箱不能为空": "Email is required", "邮箱格式不正确": "Invalid email format",
-    "账号已被占用": "Username is already taken", "邮箱已被使用": "Email is already in use",
-    "注册码无效": "Invalid invite code", "注册码已被使用": "Invite code has already been used",
-    "账号或密码为空": "Username or password is empty", "账号或密码错误": "Incorrect username or password",
-    "账号已被禁用": "This account has been disabled", "账号待审核": "This account is pending approval",
+    "注册已关闭": "Registration is closed",
+    "注册服务暂不可用": "Registration service is temporarily unavailable",
+    "注册失败，请稍后重试": "Registration failed. Please try again later.",
+    "注册失败": "Registration failed",
+    "账号不能为空": "Username is required",
+    "用户名不能为空": "Display name is required",
+    "邮箱不能为空": "Email is required",
+    "邮箱格式不正确": "Invalid email format",
+    "账号已被占用": "Username is already taken",
+    "邮箱已被使用": "Email is already in use",
+    "注册码无效": "Invalid invite code",
+    "注册码已被使用": "Invite code has already been used",
+    "账号或密码为空": "Username or password is empty",
+    "账号或密码错误": "Incorrect username or password",
+    "账号已被禁用": "This account has been disabled",
+    "账号待审核": "This account is pending approval",
 }
 
 _BASE_CSS = """
@@ -160,8 +277,12 @@ def _login_branding() -> Dict[str, str]:
         "name_js": json.dumps(brand["product_name"]).replace("<", "\\u003c"),
         "logo": escape(brand["login_logo_url"]),
         "favicon": escape(brand["favicon_url"]),
-        "background_preload": f'<link rel="preload" as="image" href="{background}"/>' if background else "",
-        "background_layer": f"url('{background}') center center / cover no-repeat," if background else "",
+        "background_preload": (
+            f'<link rel="preload" as="image" href="{background}"/>' if background else ""
+        ),
+        "background_layer": (
+            f"url('{background}') center center / cover no-repeat," if background else ""
+        ),
     }
 
 
@@ -356,8 +477,14 @@ def _render_legacy_mock_page(redirect: str, error: Optional[str]) -> str:
         for i, u in enumerate(MOCK_USERS)
     )
     password_field = _render_field(
-        "password", "password", "password", "密码", "请输入密码", "lock",
-        extra_attrs='autocomplete="current-password" required', i18n=False,
+        "password",
+        "password",
+        "password",
+        "密码",
+        "请输入密码",
+        "lock",
+        extra_attrs='autocomplete="current-password" required',
+        i18n=False,
     )
     card_body = f"""
       <div style="text-align:center"><span class="mock-badge">Mock SSO</span></div>
@@ -432,11 +559,15 @@ async def mock_legacy_login_page(
         from core.config.settings import settings as _settings
 
         if _settings.sso.effective_login_mode == "local":
-            login_target = f"/login?redirect={_encode_query(redirect)}" if redirect and redirect != "/" else "/login"
+            login_target = (
+                f"/login?redirect={_encode_query(redirect)}"
+                if redirect and redirect != "/"
+                else "/login"
+            )
             return RedirectResponse(url=login_target, status_code=302)
     except Exception:
         pass
-    return HTMLResponse(content=_render_legacy_mock_page(redirect, error))
+    return HTMLResponse(content=await run_db(_render_legacy_mock_page, redirect, error))
 
 
 @login_router.get("/login", summary="统一登录页")
@@ -461,7 +592,7 @@ async def mock_login_page(
     except Exception:
         local_enabled, default_lang = True, "zh-CN"
 
-    show_register = local_enabled and is_register_allowed()
+    show_register = local_enabled and await run_db(is_register_allowed)
     register_tab = tab == "register" and show_register
     login_active, register_active = ("", "active") if register_tab else ("active", "")
 
@@ -475,12 +606,29 @@ async def mock_login_page(
         if show_register
         else ""
     )
-    register_form_html = _render_register_form(redirect, register_error_html) if show_register else ""
-    brand = _login_branding()
+    register_form_html = (
+        _render_register_form(redirect, register_error_html) if show_register else ""
+    )
+    brand = await run_db(_login_branding)
 
-    login_fields = (
-        _render_field("username", "username", "text", "账号", "请输入账号或邮箱", "user", " field-user", 'autocomplete="username" required')
-        + _render_field("password", "password", "password", "密码", "请输入密码", "lock", " field-pass", 'autocomplete="current-password" required')
+    login_fields = _render_field(
+        "username",
+        "username",
+        "text",
+        "账号",
+        "请输入账号或邮箱",
+        "user",
+        " field-user",
+        'autocomplete="username" required',
+    ) + _render_field(
+        "password",
+        "password",
+        "password",
+        "密码",
+        "请输入密码",
+        "lock",
+        " field-pass",
+        'autocomplete="current-password" required',
     )
     card_body = f"""
       <h1 class="title" data-i18n="统一身份认证登录">统一身份认证登录</h1>
@@ -665,7 +813,6 @@ async def mock_login_submit(
         return _back_to_login(request, redirect, "请输入账号和密码")
 
     remember_flag = _parse_remember(remember)
-    from core.db.threads import run_db
 
     local_info = await run_db(_try_local_login, username, password)
     if local_info is not None:
@@ -708,7 +855,7 @@ async def mock_register_submit(
     try:
         from core.config.settings import settings as _settings
 
-        if not _settings.auth.local_enabled or not is_register_allowed():
+        if not _settings.auth.local_enabled or not await run_db(is_register_allowed):
             return _back_to_login(request, redirect, "注册已关闭")
     except Exception:
         pass
@@ -726,8 +873,13 @@ async def mock_register_submit(
     try:
         result = await run_in_session(
             lambda db: LocalUserService(db).register(
-                code=code, username=username, nickname=nickname, email=email,
-                password=password, real_name=real_name, phone=phone,
+                code=code,
+                username=username,
+                nickname=nickname,
+                email=email,
+                password=password,
+                real_name=real_name,
+                phone=phone,
             )
         )
     except Exception as exc:  # noqa: BLE001

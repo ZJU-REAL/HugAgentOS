@@ -19,6 +19,7 @@ from api import lifecycle as _lifecycle
 from api.lifecycle import lifespan
 from api.openapi import _build_custom_openapi, _docs_title
 from api.health import router as health_router
+from api.json_rendering import render_json_in_handlers
 from api.middleware.cors import setup_cors
 from api.middleware.edition import edition_router_dependencies, setup_edition_middleware
 from api.middleware.error_handler import setup_error_handlers
@@ -162,6 +163,9 @@ if settings.deploy.is_local:
     from api.local_hosting import mount_frontend_static
 
     mount_frontend_static(app)
+
+
+render_json_in_handlers(app)
 
 
 def main():

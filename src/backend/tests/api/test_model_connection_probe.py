@@ -1,7 +1,7 @@
 """Regression tests for model-provider connectivity probes."""
 
 import pytest
-from api.routes.v1 import models
+from core.models import endpoint_checks
 
 
 @pytest.mark.asyncio
@@ -13,9 +13,9 @@ async def test_non_v1_base_url_is_used_as_entered(monkeypatch):
         urls.append(url)
         return {"success": True, "latency_ms": 1, "error": None}
 
-    monkeypatch.setattr(models, "_http_ping", fake_http_ping)
+    monkeypatch.setattr(endpoint_checks, "_http_ping", fake_http_ping)
 
-    result = await models._test_connection(
+    result = await endpoint_checks.check_connection(
         "openai_compatible",
         "chat",
         "https://api.z.ai/api/paas/v4",

@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional
 
 from core.db.models import ChatSession, SkillCallLog, SubAgentCallLog, ToolCallLog
 from core.infra.responses import paginated_response
+from core.models.labels import load_model_labels
 from fastapi import HTTPException
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
@@ -44,6 +45,16 @@ def session_title_map(db: Session, chat_ids: List[str]) -> Dict[str, str]:
 def serialize_log(row, titles: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     title = (titles or {}).get(getattr(row, "chat_id", None))
     return row_to_dict(row, session_title=title)
+
+
+def label_models(db: Session, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Show the display name on call logs that record a model."""
+    named = [item for item in items if item.get("model")]
+    if named:
+        labels = load_model_labels(db)
+        for item in named:
+            item["model"] = labels.label(item["model"])
+    return items
 
 
 def apply_filters(query, mapping: Dict[Any, Any]):
@@ -110,6 +121,7 @@ def build_subagent_detail(
         q = db.query(model).filter(model.subagent_log_id.in_(subtree_ids))
         q = apply_filters(q, {model.user_id: user_id})
         detail[key] = [serialize_log(item) for item in q.order_by(model.created_at).all()]
+    label_models(db, [detail, *detail["child_steps"]])
     return detail
 
 
@@ -131,7 +143,7 @@ def list_scoped_call_logs(
     rows, total = paginate_ordered(query, page, page_size, model.created_at)
     titles = session_title_map(db, [r.chat_id for r in rows if r.chat_id])
     return paginated_response(
-        items=[serialize_log(r, titles) for r in rows],
+        items=label_models(db, [serialize_log(r, titles) for r in rows]),
         page=page,
         page_size=page_size,
         total_items=total,

@@ -25,7 +25,7 @@ export interface LibraryRow {
 
 export interface LibraryGroup {
   key: string;
-  title?: string;
+  title?: ReactNode;
   rows: LibraryRow[];
   /** 默认收起，只显示标题和数量，例如「停用 2」 */
   folded?: boolean;

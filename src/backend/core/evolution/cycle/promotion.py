@@ -1,11 +1,15 @@
 """Promote recurring tool sequences into skill proposals and find overlapping skills."""
+
 from __future__ import annotations
 
 import logging
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from core.evolution import constants as evolution_constants
-from core.evolution.constants import PATTERN_SUCCESS_SUBSEQUENCE, SKILL_MIN_SUCCESS_RATE
+from core.evolution.constants import (
+    MIN_SUPPORT,
+    PATTERN_SUCCESS_SUBSEQUENCE,
+    SKILL_MIN_SUCCESS_RATE,
+)
 from core.evolution.cycle import patterns, promotion_types
 
 MIN_TOOL_SEQUENCE_LEN = 3
@@ -55,14 +59,20 @@ def promote_tool_sequence_to_skill(
     """Compile a recurring successful tool sequence with shared intent into a skill proposal."""
     if pattern.kind != PATTERN_SUCCESS_SUBSEQUENCE or not pattern.tool_sequence:
         return None
-    support_floor = evolution_constants.MIN_SUPPORT if min_support is None else int(min_support)
+    support_floor = MIN_SUPPORT if min_support is None else int(min_support)
     if len(pattern.tool_sequence) < MIN_TOOL_SEQUENCE_LEN:
-        logger.info("[promotion] skipping %s: %d-step sequence is below the SOP floor", pattern.signature, len(pattern.tool_sequence))
+        logger.info(
+            "[promotion] skipping %s: %d-step sequence is below the SOP floor",
+            pattern.signature,
+            len(pattern.tool_sequence),
+        )
         return None
     if pattern.support < support_floor or pattern.success_rate < SKILL_MIN_SUCCESS_RATE:
         return None
     if workflow_credit > skill_credit:
-        logger.info("[promotion] skipping skill promotion for %s: workflow credit higher", pattern.signature)
+        logger.info(
+            "[promotion] skipping skill promotion for %s: workflow credit higher", pattern.signature
+        )
         return None
 
     intent = dominant_shared_intent(pattern, episodes, support_floor=support_floor)
@@ -92,14 +102,16 @@ def promote_tool_sequence_to_skill(
     )
 
 
-def find_overlaps(signatures: Dict[str, List[str]], *, min_shared: int = 2) -> List[Tuple[str, str, int]]:
+def find_overlaps(
+    signatures: Dict[str, List[str]], *, min_shared: int = 2
+) -> List[Tuple[str, str, int]]:
     """Return pairs of assets sharing at least ``min_shared`` declared tools."""
     overlaps: List[Tuple[str, str, int]] = []
     asset_ids = sorted(signatures)
+    tools = {asset_id: set(names) for asset_id, names in signatures.items()}
     for i, a in enumerate(asset_ids):
-        set_a = set(signatures[a])
         for b in asset_ids[i + 1 :]:
-            shared = len(set_a & set(signatures[b]))
+            shared = len(tools[a] & tools[b])
             if shared >= min_shared:
                 overlaps.append((a, b, shared))
     return overlaps

@@ -113,12 +113,20 @@ def takeover_lock(turn_id):
             .with_for_update(skip_locked=True).execution_options(populate_existing=True))
 
 
+def claimable(now):
+    """The owners a claim looks at, oldest agent first: a pending Trigger, or a Turn to take over. An owner
+    whose Turn holds a live lease is left out here: most owners a busy deployment lists are such, and
+    each would otherwise cost a row lock and two reads in every cycle of every worker."""
+    waiting = select(PersonalMessageInbox.agent_id).where(PersonalMessageInbox.status == "pending")
+    running = select(PersonalFrontTurn.agent_id).where(PersonalFrontTurn.status == "running")
+    held = running.where(PersonalFrontTurn.lease_until > now)
+    return (select(PersonalAgent.id).where(or_(PersonalAgent.id.in_(waiting), PersonalAgent.id.in_(running)),
+                                           PersonalAgent.id.not_in(held)).order_by(PersonalAgent.created_at))
+
+
 def _claim(owner, is_stale, ended, user_only=False):
     with SessionLocal() as db:
-        waiting = select(PersonalMessageInbox.agent_id).where(PersonalMessageInbox.status == "pending")
-        running = select(PersonalFrontTurn.agent_id).where(PersonalFrontTurn.status == "running")
-        for agent_id in db.scalars(select(PersonalAgent.id).where(or_(PersonalAgent.id.in_(waiting), PersonalAgent.id.in_(running)))
-                                   .order_by(PersonalAgent.created_at)).all():
+        for agent_id in db.scalars(claimable(time.time())).all():
             agent = db.scalar(owner_lock(agent_id))
             if not access.allowed(db, agent.user_id): continue
             # One turn at a time: a live lease keeps the owner's other Triggers waiting. Read without a lock;

@@ -10,6 +10,13 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+# What a view reads. The asset bundle (tens of KB per episode) stays in the database.
+_VIEW_COLUMNS = (
+    EvolutionEpisode.episode_id, EvolutionEpisode.chat_id, EvolutionEpisode.user_id, EvolutionEpisode.tenant_id,
+    EvolutionEpisode.task_type, EvolutionEpisode.objective_preview, EvolutionEpisode.objective_hash,
+    EvolutionEpisode.backfilled, EvolutionEpisode.outcome, EvolutionEpisode.quality_score, EvolutionEpisode.created_at,
+)
+
 
 def view_for(episode, events) -> Dict[str, Any]:
     """One Episode plus its events, flattened into what the engines read.
@@ -130,17 +137,22 @@ def view_for(episode, events) -> Dict[str, Any]:
     }
 
 
-def views_for_episodes(db, episodes: Sequence[EvolutionEpisode]) -> List[Dict[str, Any]]:
-    """The view of each episode, joined to its trace events in emission order."""
+def episode_rows(db):
+    """A query over episodes that reads only what their views need."""
+    return db.query(*_VIEW_COLUMNS)
+
+
+def views_for_episodes(db, episodes: Sequence[Any]) -> List[Dict[str, Any]]:
+    """The view of each episode (rows of :func:`episode_rows`), joined to its trace events in emission order."""
     if not episodes:
         return []
     events = (
-        db.query(EvolutionTraceEvent)
+        db.query(EvolutionTraceEvent.episode_id, EvolutionTraceEvent.event_type, EvolutionTraceEvent.payload)
         .filter(EvolutionTraceEvent.episode_id.in_([e.episode_id for e in episodes]))
         .order_by(EvolutionTraceEvent.seq.asc())
         .all()
     )
-    by_episode: Dict[str, List[EvolutionTraceEvent]] = {}
+    by_episode: Dict[str, List[Any]] = {}
     for event in events:
         by_episode.setdefault(event.episode_id, []).append(event)
     return [view_for(episode, by_episode.get(episode.episode_id, [])) for episode in episodes]
@@ -160,7 +172,7 @@ def load_episode_views(*, limit: int = 500, since_days: Optional[int] = None) ->
             # The single enforcement point for per-user opt-out: episodes of users
             # who declined are still recorded for their own card and history, but
             # never feed cross-user mining.
-            query = db.query(EvolutionEpisode).filter(EvolutionEpisode.privacy_class != PRIVACY_PRIVATE)
+            query = episode_rows(db).filter(EvolutionEpisode.privacy_class != PRIVACY_PRIVATE)
             if since_days is not None:
                 query = query.filter(EvolutionEpisode.created_at >= utc_now() - timedelta(days=since_days))
             episodes = (

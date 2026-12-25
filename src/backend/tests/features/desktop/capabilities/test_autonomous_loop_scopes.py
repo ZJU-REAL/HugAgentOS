@@ -27,7 +27,7 @@ async def test_actual_loop_scout_then_two_workers_use_separate_factory_snapshots
 ):
     for key in ("worker-a", "worker-b"):
         publish_local_skill(key, body=skill_md(key, key + "\n", description="synthetic"), owner="unit")
-    original_worker = driver._run_worker_iteration
+    original_worker = driver.run_worker_iteration
     Harness(monkeypatch, [{"id": "R1", "description": "first"}, {"id": "R2", "description": "second"}])
     monkeypatch.setattr(driver, "scout_workspace", planner.scout_workspace)
 
@@ -59,7 +59,7 @@ async def test_actual_loop_scout_then_two_workers_use_separate_factory_snapshots
             return {"text": "completed", "tokens": 1, "tool_calls": 1}
         raise AssertionError("must reach the real factory preflight")
 
-    monkeypatch.setattr(driver, "_run_worker_iteration", worker)
+    monkeypatch.setattr(driver, "run_worker_iteration", worker)
     token = CURRENT_RUN_BINDING.set(("loop-root", "journal-owner"))
     try:
         result = await driver.run_autonomous_loop(
@@ -100,7 +100,7 @@ async def test_resumed_loop_uses_persisted_iteration_and_distinct_review_scopes(
         calls.append(("confirm" if kw.get("second_pass") else "review", kw))
         return {"verdict": DONE, "evidence": "synthetic", "feedback": ""}
 
-    monkeypatch.setattr(driver, "_run_worker_iteration", worker)
+    monkeypatch.setattr(driver, "run_worker_iteration", worker)
     monkeypatch.setattr(driver, "review_requirement", review)
     token = CURRENT_RUN_BINDING.set(("durable-root", "owner"))
     try:

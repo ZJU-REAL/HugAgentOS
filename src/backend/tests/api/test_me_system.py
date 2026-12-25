@@ -127,7 +127,7 @@ def test_update_rejects_key_outside_whitelist(fake_svc, key):
 
     body = BulkUpdateRequest(items=[ConfigUpdateItem(key=key, value="x")])
     with pytest.raises(HTTPException) as exc:
-        _run(update_personal_configs(body, _="tester"))
+        update_personal_configs(body, _="tester")
     assert exc.value.status_code == 400
     assert fake_svc.written is None
 
@@ -141,7 +141,7 @@ def test_update_accepts_whitelisted_keys(fake_svc):
             ConfigUpdateItem(key="internet_search.tavily_api_key", value="tvly-abc"),
         ]
     )
-    resp = _run(update_personal_configs(body, _="tester"))
+    resp = update_personal_configs(body, _="tester")
     assert resp["data"]["updated"] == 2
     assert {i["key"] for i in fake_svc.written} == {
         "internet_search.engine",
@@ -171,7 +171,7 @@ def test_list_masks_secrets(monkeypatch):
             ]
 
     monkeypatch.setattr(me_system, "_svc", lambda: _Svc())
-    resp = _run(list_personal_configs(_="tester"))
+    resp = list_personal_configs(_="tester")
     groups = {g["group_key"]: g for g in resp["data"]}
     assert "dingtalk" not in groups  # non-whitelisted groups do not appear
     items = groups["internet_search"]["items"]

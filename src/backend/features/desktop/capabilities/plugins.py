@@ -136,13 +136,13 @@ def enabled_cloud_skill_intents(user_id):
     if not skill_account.account_authorized_for(user_id):
         return set()
     profile = skill_account.current_account_profile()
-    selected = set()
-    for row in registry.list_installations(kind=KIND_PLUGIN, profile_id=profile):
-        if not row.enabled:
-            continue
-        for entry in (row.payload.get("components") or {}).get("skills", []):
-            sid = _identifier(entry) if isinstance(entry, dict) else str(entry)
-            inst = registry.get(registry.install_id(KIND_SKILL, profile, sid))
-            if inst and inst.enabled and inst.state != "removed":
-                selected.add(sid)
-    return selected
+    intents = {
+        registry.install_id(KIND_SKILL, profile, sid): sid
+        for row in registry.list_installations(kind=KIND_PLUGIN, profile_id=profile) if row.enabled
+        for entry in (row.payload.get("components") or {}).get("skills", [])
+        for sid in [_identifier(entry) if isinstance(entry, dict) else str(entry)]
+    }
+    return {
+        intents[iid] for iid, inst in registry.get_many(intents).items()
+        if inst.enabled and inst.state != "removed"
+    }

@@ -6,7 +6,7 @@ from typing import Any, Dict, Optional
 
 import core.runs.ownership as ownership
 from core.db.models import ChatRun
-from core.db.threads import run_in_session
+from core.db.threads import run_db, run_in_session
 from core.infra.logging import get_logger
 
 logger = get_logger(__name__)
@@ -62,7 +62,8 @@ async def start_autonomous_loop_run(
     except Exception:  # noqa: BLE001 - param snapshot failure must not block launch
         logger.warning("loop start_params persist failed", exc_info=True)
 
-    run = ownership.create_run_record(
+    run = await run_db(
+        ownership.create_run_record,
         on_accept=on_accept,
         chat_id=chat_id,
         user_id=user_id,

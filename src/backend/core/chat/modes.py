@@ -154,7 +154,10 @@ class ChatModeService:
         installed_skill_ids = {str(item.get("id")) for item in (resources.get("skills") or []) if isinstance(item, dict)}
         skills = list(resources.get("skills") or [])
         try:
-            for row in self.db.query(AdminSkill).filter(_owner_or_global(AdminSkill.owner_user_id, owner_user_id)).all():
+            listed = (
+                AdminSkill.skill_id, AdminSkill.display_name, AdminSkill.description, AdminSkill.is_enabled,
+            )
+            for row in self.db.query(*listed).filter(_owner_or_global(AdminSkill.owner_user_id, owner_user_id)).all():
                 if row.skill_id in installed_skill_ids or row.skill_id in plugin_component_skill_ids:
                     continue
                 installed_skill_ids.add(row.skill_id)

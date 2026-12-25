@@ -162,7 +162,7 @@ async def write_sandbox_or_local_file(
     try:
         from core.harness.registry.local_files import maybe_snapshot_local
 
-        maybe_snapshot_local(physical)
+        await asyncio.to_thread(maybe_snapshot_local, physical)
     except Exception as fallback_error:
         from core.infra.failures import record_best_effort_failure
 

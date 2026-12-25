@@ -5,9 +5,9 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
-from core.evolution.assessment.similarity import cosine
+from core.evolution.assessment.similarity import VectorIndex
 from core.evolution.constants import FINDING_CONTRADICTION, FINDING_DUPLICATE, FINDING_STALE
 
 logger = logging.getLogger(__name__)
@@ -144,20 +144,18 @@ def scan_records(
         logger.info("[memory-scan] pairwise scan skipped: no embeddings")
         return findings
 
-    merged_into: Dict[int, int] = {}
+    nearby = VectorIndex(vectors)
+    merged: Set[int] = set()
     for i, rec_i in enumerate(items):
-        if i in merged_into:
+        if i in merged:
             continue
-        for j in range(i + 1, len(items)):
+        others = [j for j in range(i + 1, len(items))
+                  if j not in merged and items[j].workspace_id == rec_i.workspace_id]
+        for j, sim in nearby.close(i, others, SAME_SUBJECT_THRESHOLD):
             rec_j = items[j]
-            if j in merged_into or rec_i.workspace_id != rec_j.workspace_id:
-                continue
-            sim = cosine(vectors[i], vectors[j])
-            if sim < SAME_SUBJECT_THRESHOLD:
-                continue
             opposed = _looks_opposed(rec_i.content, rec_j.content)
             if sim >= DUPLICATE_THRESHOLD and not opposed:
-                merged_into[j] = i
+                merged.add(j)
                 findings.append(ScanFinding(
                     kind=FINDING_DUPLICATE, refs=[ref_of(rec_i), ref_of(rec_j)],
                     memory_ids=[rec_i.memory_id, rec_j.memory_id],

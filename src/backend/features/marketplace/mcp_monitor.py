@@ -38,7 +38,7 @@ async def _run() -> None:
         try:
             for slug in await run_in_session(_monitored_slugs):
                 try:
-                    await revalidate_market_item(slug)
+                    await revalidate_market_item(slug, keep_suspended=True)
                 except Exception as exc:  # noqa: BLE001
                     logger.warning(
                         "mcp_market_revalidate_failed", extra={"slug": slug, "error": str(exc)}

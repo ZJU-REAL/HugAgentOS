@@ -361,13 +361,18 @@ def _resolve() -> tuple[str, str, str, dict, str]:
     )
 
 
+def _facts_unavailable(model: str) -> EmbeddingFactsUnavailable:
+    from core.models.labels import shown_model_name
+
+    return EmbeddingFactsUnavailable(
+        f"向量模型 {shown_model_name(model)} 的输出维度尚未探明且暂时无法连接，请检查向量模型配置后重试。"
+    )
+
+
 def _settle_now(base_url: str, api_key: str, model: str, extra: dict, provider_id: str) -> EmbeddingFacts:
     """First-use fallback when neither save nor startup could settle the facts."""
     target = target_dimension(extra)
     key = _fingerprint(base_url, model, target)
-    unavailable = EmbeddingFactsUnavailable(
-        f"向量模型 {model} 的输出维度尚未探明且暂时无法连接，请检查向量模型配置后重试。"
-    )
     state = process_state()
     with state.lock:
         known = state.facts.get(key)
@@ -375,11 +380,11 @@ def _settle_now(base_url: str, api_key: str, model: str, extra: dict, provider_i
             return known
         failed = state.failed_at.get(key)
         if failed is not None and time.monotonic() - failed < DIM_PROBE_RETRY_SECONDS:
-            raise unavailable
+            raise _facts_unavailable(model)
         facts = probe_embedding_facts(base_url, api_key, model, target)
         if facts is None:
             state.failed_at[key] = time.monotonic()
-            raise unavailable
+            raise _facts_unavailable(model)
         state.failed_at.pop(key, None)
         state.facts[key] = facts
     _log_settled(model, facts, target, "settled on first use")

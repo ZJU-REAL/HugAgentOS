@@ -34,7 +34,7 @@ _EVOLUTION_GATE = Depends(_require_evolution)
 
 
 @router.get("/turns/{message_id}", summary="查询某轮对话的进化结算结果")
-async def get_turn_settlement(
+def get_turn_settlement(
     message_id: str,
     user: UserContext = Depends(get_current_user),
 ):
@@ -57,7 +57,7 @@ class ContributionSettingRequest(BaseModel):
 
 
 @router.get("/settings", summary="获取本账号的进化参与设置")
-async def get_evolution_settings(user: UserContext = Depends(get_current_user)):
+def get_evolution_settings(user: UserContext = Depends(get_current_user)):
     """Legacy view of the single evolution switch.
 
     The separate contribution toggle is gone from the product; participation now
@@ -70,7 +70,7 @@ async def get_evolution_settings(user: UserContext = Depends(get_current_user)):
 
 
 @router.patch("/settings", summary="更新本账号的进化参与设置", dependencies=[_EVOLUTION_GATE])
-async def update_evolution_settings(
+def update_evolution_settings(
     body: ContributionSettingRequest,
     user: UserContext = Depends(get_current_user),
 ):
@@ -84,7 +84,7 @@ async def update_evolution_settings(
 
 
 @router.get("/contributions", summary="查看本账号促成了哪些能力进化", dependencies=[_EVOLUTION_GATE])
-async def get_contributions(user: UserContext = Depends(get_current_user)):
+def get_contributions(user: UserContext = Depends(get_current_user)):
     """The chain from this user's episodes through to candidates.
 
     Answers the question the settings panel raises — "I left it on, so what did
@@ -97,7 +97,7 @@ async def get_contributions(user: UserContext = Depends(get_current_user)):
 
 
 @router.get("/my-candidates", summary="待我审批的能力候选", dependencies=[_EVOLUTION_GATE])
-async def list_my_candidates(user: UserContext = Depends(get_current_user)):
+def list_my_candidates(user: UserContext = Depends(get_current_user)):
     """Candidates this user may accept for themselves.
 
     Only those whose evidence is mostly their own. A capability learned mainly
@@ -116,7 +116,7 @@ async def list_my_candidates(user: UserContext = Depends(get_current_user)):
 
 
 @router.post("/my-candidates/{candidate_id}/approve", summary="批准并为自己启用", dependencies=[_EVOLUTION_GATE])
-async def approve_my_candidate(
+def approve_my_candidate(
     candidate_id: str,
     user: UserContext = Depends(get_current_user),
 ):
@@ -140,7 +140,7 @@ class PrefsPatch(BaseModel):
 
 
 @router.get("/prefs", summary="获取我的进化配置")
-async def get_prefs(user: UserContext = Depends(get_current_user)):
+def get_prefs(user: UserContext = Depends(get_current_user)):
     """The current user's evolution preferences."""
     from core.evolution.profiles.prefs import resolve_prefs
 
@@ -152,12 +152,10 @@ async def get_prefs(user: UserContext = Depends(get_current_user)):
 
 
 @router.patch("/prefs", summary="更新我的进化配置", dependencies=[_EVOLUTION_GATE])
-async def update_prefs_api(
+def update_prefs_api(
     body: PrefsPatch,
     user: UserContext = Depends(get_current_user),
 ):
-    import asyncio
-
     from core.evolution.profiles.prefs import update_prefs
 
     patch = {k: v for k, v in body.model_dump().items() if v is not None}
@@ -167,7 +165,7 @@ async def update_prefs_api(
     if patch.get("enabled") is True:
         from core.evolution.cycle.readiness import check_readiness
 
-        readiness = await asyncio.to_thread(check_readiness)
+        readiness = check_readiness()
         if not readiness.ready:
             missing = "、".join(r.label for r in readiness.requirements if not r.ok)
             raise BadRequestError(
@@ -182,7 +180,7 @@ async def update_prefs_api(
 
 
 @router.post("/my-cycle", summary="立即为我运行一次进化", dependencies=[_EVOLUTION_GATE])
-async def run_my_cycle(user: UserContext = Depends(get_current_user)):
+def run_my_cycle(user: UserContext = Depends(get_current_user)):
     """Run this user's own evolution pass now.
 
     Personal scope, so it needs no administrator: it can only ever mine this

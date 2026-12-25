@@ -108,7 +108,7 @@ def test_builtin_plugin_list_and_install(db_session):
 
 
 def test_plugin_component_dedup_hides_static_plugin_mcp(db_session):
-    from api.routes.v1.catalog import _plugin_component_ids
+    from features.marketplace.api.catalog_ownership import _plugin_component_ids
     _skill_ids, mcp_ids = _plugin_component_ids(db_session)
     assert {"automation_task", "skill_manager"} <= set(mcp_ids)
 

@@ -6,9 +6,15 @@ import time
 from typing import Optional
 from core.harness.registry.system_configuration import system_configuration_store
 import logging
-from core.config.constants import CACHE_TTL_SECONDS, CONFIG_KEY_TO_ENV
+from core.config.constants import CACHE_TTL_SECONDS, CONFIG_KEY_TO_ENV, SWITCH_OFF_VALUES
 
 logger = logging.getLogger(__name__)
+
+# Half-way through its life the cache is reloaded on a thread of its own. Values are still never
+# older than ``CACHE_TTL_SECONDS``, but under steady traffic no caller waits for the reload; many
+# callers are coroutines, where that wait would stall every other request of the process.
+_REFRESH_AHEAD_SECONDS = CACHE_TTL_SECONDS / 2
+
 
 class SystemConfigService:
     """Thread-safe singleton that resolves service configs from DB with env fallback."""
@@ -21,6 +27,7 @@ class SystemConfigService:
         self._cache_meta: dict[str, dict] = {}  # full row metadata
         self._cache_ts: float = 0.0
         self._cache_lock = threading.Lock()
+        self._refreshing = False
 
     @classmethod
     def get_instance(cls) -> "SystemConfigService":
@@ -35,8 +42,9 @@ class SystemConfigService:
     def get(self, key: str, default: str | None = None) -> str | None:
         """Get a config value. DB first, then env fallback, then default."""
         self._maybe_refresh()
-        if key in self._cache and self._cache[key] is not None:
-            return self._cache[key]
+        value = self._cache.get(key)
+        if value is not None:
+            return value
         # env fallback
         env_key = CONFIG_KEY_TO_ENV.get(key)
         if env_key:
@@ -45,6 +53,9 @@ class SystemConfigService:
                 return env_val.strip()
         return default
 
+    def is_on(self, key: str) -> bool:
+        """A default-on switch: off only when an administrator stored an off value."""
+        return str(self.get(key) or "").strip().lower() not in SWITCH_OFF_VALUES
 
     def get_all_configs(self) -> list[dict]:
         """Return all config rows as dicts (for API responses)."""
@@ -70,13 +81,20 @@ class SystemConfigService:
 
     def invalidate_cache(self) -> None:
         with self._cache_lock:
-            self._cache.clear()
-            self._cache_meta.clear()
+            # New dicts: a reader holding the old ones finishes with a consistent snapshot.
+            self._cache = {}
+            self._cache_meta = {}
             self._cache_ts = 0.0
 
     def _maybe_refresh(self) -> None:
         now = time.monotonic()
-        if now - self._cache_ts < CACHE_TTL_SECONDS and self._cache_meta:
+        age = now - self._cache_ts
+        if age < CACHE_TTL_SECONDS and self._cache_meta:
+            if age >= _REFRESH_AHEAD_SECONDS and not self._refreshing:
+                self._refreshing = True
+                threading.Thread(
+                    target=self._refresh_ahead, name="system-config-refresh", daemon=True
+                ).start()
             return
         with self._cache_lock:
             if now - self._cache_ts < CACHE_TTL_SECONDS and self._cache_meta:
@@ -84,15 +102,25 @@ class SystemConfigService:
             self._load_from_db()
             self._cache_ts = time.monotonic()
 
+    def _refresh_ahead(self) -> None:
+        try:
+            with self._cache_lock:
+                # Invalidated or reloaded since: the next read, or that reload, has newer values.
+                if self._cache_meta and time.monotonic() - self._cache_ts >= _REFRESH_AHEAD_SECONDS:
+                    if self._load_from_db():
+                        self._cache_ts = time.monotonic()
+        finally:
+            self._refreshing = False
 
-    def _load_from_db(self) -> None:
+    def _load_from_db(self) -> bool:
         try:
             values, metadata = system_configuration_store().load()
         except Exception as exc:
             logger.warning("[SystemConfigService] DB load failed, keeping stale cache: %s", type(exc).__name__)
-            return
+            return False
         self._cache = values
         self._cache_meta = metadata
+        return True
 
     # ── env overlay for MCP sub-processes ─────────────────────────
 

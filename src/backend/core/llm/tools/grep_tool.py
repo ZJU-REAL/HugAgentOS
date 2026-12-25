@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import shlex
+from functools import partial
 from typing import Optional
 
 from agentscope.tool import Toolkit, ToolResponse
@@ -103,16 +104,8 @@ def register_grep(
             )
 
         head = min(head_limit if head_limit > 0 else DEFAULT_HEAD_LIMIT, MAX_HEAD_LIMIT)
-        probe_exit, probe_out, _ = await sandbox_exec_bash(
-            "command -v rg >/dev/null 2>&1 && echo rg || echo grep",
-            chat_id=_sess,
-            user_id=user_id,
-            timeout=5,
-        )
-        binary = (probe_out.strip() if probe_exit == 0 else "") or "grep"
-
-        cmd = _build_grep_command(
-            binary,
+        search = partial(
+            _build_grep_command,
             pattern=pattern,
             path=physical,
             glob=glob,
@@ -123,9 +116,16 @@ def register_grep(
             context_after=context_after,
             head=head,
         )
+        # One sandbox round trip: the first output line names the engine it picked.
+        cmd = (
+            f"if command -v rg >/dev/null 2>&1; then echo rg; {search('rg')}; "
+            f"else echo grep; {search('grep')}; fi"
+        )
         exit_code, stdout, stderr = await sandbox_exec_bash(
             cmd, chat_id=_sess, user_id=user_id, timeout=30
         )
+        engine, _, stdout = stdout.partition("\n")
+        binary = engine.strip() or "grep"
         if exit_code not in (0, 1):
             return resp_json({"error": f"搜索失败（{binary}）: {stderr or 'unknown'}"})
 

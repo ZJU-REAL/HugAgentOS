@@ -1,5 +1,6 @@
 """Channel inbound responsibilities."""
 from __future__ import annotations
+import asyncio
 from typing import Optional
 import core.chat.runtime.admission as admission
 from integrations.channels.protocol import InboundMsg
@@ -183,14 +184,12 @@ def _abandon(db, run_id: str, reason: str) -> None:
 
 
 async def process_inbound(msg: InboundMsg) -> None:
-    placeholder_id: Optional[str] = None
     try:
         conn = await run_in_session(_inbound_target, msg.channel_id)
         if conn is None:
             logger.warning("[channels] inbound 无对应启用连接 channel_id=%s", msg.channel_id)
             return
 
-        owner_id = conn.owner_user_id
         adapter = get_adapter(conn.channel_type)
 
         # Group listening gate. Only reached at all when the platform actually delivers non-@
@@ -237,26 +236,45 @@ async def process_inbound(msg: InboundMsg) -> None:
 
         chat_id = await run_in_session(_session_for, conn.channel_id, msg)
 
-        # Placeholder first. Everything below this line does real network work —
-        # downloading attachments, pulling group history — and the placeholder exists
-        # precisely so the user is not staring at nothing while that happens.
-        # Prefer the channel's send_placeholder (DingTalk: robot API, recallable) — only that
-        # path yields a message_id supporting the later edit/recall-replace; otherwise plain
-        # send_text.
-        try:
-            send_ph = getattr(adapter, "send_placeholder", None) or adapter.send_text
-            ph = await send_ph(conn, msg, "🤔 正在处理，请稍候…")
-            if ph.success:
-                placeholder_id = ph.message_id
-        except Exception:  # noqa: BLE001
-            logger.debug("[channels] 占位消息发送失败", exc_info=True)
+    except Exception:
+        logger.exception("[channels] inbound 准备阶段失败 channel_id=%s", msg.channel_id)
+        _set_relay_error("本机机器人准备失败")
+        return
 
+    # The placeholder goes out while the turn is prepared (attachments, group history, admission):
+    # neither waits for the other. Whatever the user sees next awaits it first, so nothing overtakes it.
+    async with asyncio.TaskGroup() as group:
+        placeholder = group.create_task(_send_placeholder(adapter, conn, msg))
+        await _answer(conn, adapter, msg, chat_id, placeholder)
+
+
+async def _send_placeholder(adapter, conn, msg: InboundMsg) -> Optional[str]:
+    """Tell the user the message is being worked on; the id of that line when it can be replaced.
+
+    Prefer the channel's send_placeholder (DingTalk: robot API, recallable) — only that
+    path yields a message_id supporting the later edit/recall-replace; otherwise plain
+    send_text."""
+    try:
+        send = getattr(adapter, "send_placeholder", None) or adapter.send_text
+        sent = await send(conn, msg, "🤔 正在处理，请稍候…")
+        return sent.message_id if sent.success else None
+    except Exception:  # noqa: BLE001
+        logger.debug("[channels] 占位消息发送失败", exc_info=True)
+        return None
+
+
+async def _answer(conn, adapter, msg: InboundMsg, chat_id: str, placeholder: asyncio.Task) -> None:
+    """Prepare the turn, run it and deliver its reply. Every way out replaces the placeholder."""
+    owner_id = conn.owner_user_id
+    try:
         uploaded_files = await inbound_attachments.ingest_attachments(adapter, conn, owner_id, chat_id, msg)
         if (msg.text or "").strip():
             user_text = msg.text
         elif uploaded_files:
             user_text = "[收到文件] " + "、".join(f.get("name", "") for f in uploaded_files)
         else:
+            await _notify_failure(adapter, conn, msg, await placeholder,
+                                  "文件没有收到（下载失败或超过大小上限），请重新发送。")
             return
         # Label the speaker in group scenarios so the agent can tell multi-person conversations apart
         if msg.chat_type == "group":
@@ -279,6 +297,7 @@ async def process_inbound(msg: InboundMsg) -> None:
     except Exception:
         logger.exception("[channels] inbound 准备阶段失败 channel_id=%s", msg.channel_id)
         _set_relay_error("本机机器人准备失败")
+        await _notify_failure(adapter, conn, msg, await placeholder, "处理出错了，请稍后重试。")
         return
 
     # Channel adaptation: IM clients like Feishu have no approval UI for MySpace write
@@ -310,7 +329,7 @@ async def process_inbound(msg: InboundMsg) -> None:
         await run_in_session(_abandon, accepted_run.run_id, str(exc))
         logger.exception("[channels] inbound run 启动失败 channel_id=%s", msg.channel_id)
         _set_relay_error("本机机器人启动失败")
-        await _notify_failure(adapter, conn, msg, placeholder_id, "处理出错了，请稍后重试。")
+        await _notify_failure(adapter, conn, msg, await placeholder, "处理出错了，请稍后重试。")
         return
 
     try:
@@ -323,7 +342,7 @@ async def process_inbound(msg: InboundMsg) -> None:
         _set_relay_error("本机机器人执行失败")
         detail = str(exc).strip() if isinstance(exc, inbound_delivery.ChannelRunError) else ""
         await _notify_failure(
-            adapter, conn, msg, placeholder_id, detail or "处理出错了，请稍后重试。"
+            adapter, conn, msg, await placeholder, detail or "处理出错了，请稍后重试。"
         )
         return
 
@@ -332,10 +351,10 @@ async def process_inbound(msg: InboundMsg) -> None:
     # create a duplicate message without usage (tokens recorded as 0).
     try:
         if reply:
-            await inbound_delivery.deliver_reply(adapter, conn, msg, reply, placeholder_id)
+            await inbound_delivery.deliver_reply(adapter, conn, msg, reply, await placeholder)
         else:
             note = "已为你生成文件。" if gen_artifacts else "（本次无文本回复）"
-            await inbound_delivery.replace_placeholder(adapter, conn, msg, placeholder_id, note)
+            await inbound_delivery.replace_placeholder(adapter, conn, msg, await placeholder, note)
         if getattr(adapter, "push_file", None):
             for content, name, mime in await run_db(
                 inbound_attachments.load_generated_files, gen_artifacts

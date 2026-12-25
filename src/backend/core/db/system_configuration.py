@@ -45,8 +45,8 @@ class SystemConfigurationStore:
         except Exception as exc:
             logger.error("[SystemConfigService] bulk_set failed: %s", exc)
             raise
-    def _ensure_seed_rows(self, db) -> None:
-        """Insert any missing seed config rows. Idempotent."""
+    def _ensure_seed_rows(self, db) -> list[SystemConfig]:
+        """Insert any missing seed config rows (idempotent) and return every row."""
         rows_by_key = {row.config_key: row for row in db.query(SystemConfig).all()}
         inserted_keys: set[str] = set()
 
@@ -71,6 +71,8 @@ class SystemConfigurationStore:
                 len(inserted_keys),
                 migrated,
             )
+            return db.query(SystemConfig).all()
+        return list(rows_by_key.values())
     @staticmethod
     def _migrate_legacy_knowledge_config(
         rows_by_key: dict[str, SystemConfig],
@@ -105,8 +107,7 @@ class SystemConfigurationStore:
         new_meta: dict[str, dict] = {}
         try:
             with SessionLocal() as db:
-                self._ensure_seed_rows(db)
-                for row in db.query(SystemConfig).all():
+                for row in self._ensure_seed_rows(db):
                     new_cache[row.config_key] = row.config_value
                     new_meta[row.config_key] = {
                         "config_key": row.config_key,

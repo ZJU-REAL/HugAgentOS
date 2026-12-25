@@ -58,6 +58,19 @@ async def _run_dws(user_id: str, args: List[str], timeout: int = 40) -> Tuple[st
     return await run_cli(_DWS_BIN, args, env=_dws_env(user_id), timeout=timeout, label="dws")
 
 
+def may_run_dws(user_id: str) -> bool:
+    """False only when the user certainly has no DingTalk login: never connected, or disconnected."""
+    from core.db.engine import SessionLocal
+
+    try:
+        with SessionLocal() as db:
+            record = DingTalkConnectionRepository(db).get(user_id)
+            return record is not None and record.status != "disconnected"
+    except Exception as exc:  # noqa: BLE001 - the CLI itself knows better
+        logger.warning("[dingtalk] connection lookup user=%s failed: %s", user_id, exc)
+        return True
+
+
 def _update_connection(user_id: str, data: Dict[str, Any]) -> None:
     update_connection_in_session(DingTalkConnectionRepository, user_id, data, log_tag="dingtalk")
 

@@ -33,9 +33,10 @@ class SpaceFiles:
         return {"space": grant.public(), "path": path, "entries": entries,
             "next_cursor": page.next_cursor}
 
-    @authorized_operation
     def read(self, space, path):
-        key, info = self._readable(space, path)
+        # The grant is read under the account's lock; the transfer does not hold it, or one
+        # large download would stall every other file operation of the account.
+        key, info = self.stat_file(space, path)
         return self.storage.download_bytes(key), info
 
     @authorized_operation
@@ -116,6 +117,20 @@ class SpaceFiles:
         ensure_parents(self.storage, key)
         self.storage.make_directory(key + "/")
         return {"path": path}
+
+    @authorized_operation
+    def ensure_directories(self, space, paths):
+        """Create the folders that do not exist yet; ValueError when a file is in the way."""
+        grant = self.grant(space, write=True)
+        checked = set()
+        for path in sorted(paths):
+            key = grant.key(path)
+            entry = self.storage.stat_object(key)
+            if entry is None:
+                ensure_parents(self.storage, key, checked=checked)
+                self.storage.make_directory(key + "/")
+            elif not entry.is_directory:
+                raise ValueError("A file exists at the directory path")
 
     @authorized_operation
     def delete(self, space, path, *, directory=False):

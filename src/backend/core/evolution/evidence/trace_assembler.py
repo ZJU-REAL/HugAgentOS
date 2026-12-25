@@ -7,7 +7,7 @@ import logging
 import re
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Sequence
 
 from core.db.engine import SessionLocal
 from core.db.models.evolution import EvolutionEpisode, EvolutionTraceEvent
@@ -15,6 +15,7 @@ from core.evolution.constants import PRIVACY_TENANT
 from core.evolution.contract import AssetBundle
 from core.evolution.evidence.trace_store import attach_episode
 from core.memory.preview import sanitized_preview
+from sqlalchemy import case, func, select
 
 logger = logging.getLogger(__name__)
 
@@ -32,22 +33,31 @@ def _count_existing_logs(db, message_id: str) -> Dict[str, int]:
     try:
         from core.db.models import SkillCallLog, SubAgentCallLog, ToolCallLog
 
-        for key, model in (("tool_calls", ToolCallLog), ("skill_calls", SkillCallLog), ("subagent_calls", SubAgentCallLog)):
-            counts[key] = db.query(model).filter(model.message_id == message_id).count()
+        logs = (("tool_calls", ToolCallLog), ("skill_calls", SkillCallLog), ("subagent_calls", SubAgentCallLog))
+        counts.update(db.query(*(
+            select(func.count()).select_from(model).where(model.message_id == message_id).scalar_subquery().label(key)
+            for key, model in logs
+        )).one()._mapping)
     except Exception as exc:
         logger.debug("[assembler] log counting degraded: %s", exc)
     return counts
 
 
-def _tool_rows_for(db, message_id: str, chat_id: str = ""):
+def tool_rows_for(db, message_id: str, chat_id: str = ""):
+    """The run's tool calls in order, without their results (which can be megabytes per turn)."""
     from core.db.models import ChatMessage, ToolCallLog
 
-    rows = db.query(ToolCallLog).filter(ToolCallLog.message_id == message_id).order_by(ToolCallLog.created_at.asc()).all()
+    # Only the path of a file-reading call is ever looked at.
+    args = case((ToolCallLog.tool_name.in_(_FILE_READING_TOOLS), ToolCallLog.tool_args)).label("tool_args")
+    calls = db.query(
+        ToolCallLog.tool_name, ToolCallLog.status, ToolCallLog.duration_ms, ToolCallLog.tool_call_id, args,
+    ).order_by(ToolCallLog.created_at.asc())
+    rows = calls.filter(ToolCallLog.message_id == message_id).all()
     if rows or not chat_id:
         return rows
     if db.query(ChatMessage).filter(ChatMessage.chat_id == chat_id, ChatMessage.role == "assistant").count() != 1:
         return []
-    return db.query(ToolCallLog).filter(ToolCallLog.chat_id == chat_id).order_by(ToolCallLog.created_at.asc()).all()
+    return calls.filter(ToolCallLog.chat_id == chat_id).all()
 
 
 def skill_id_from_path(file_path: str) -> str:
@@ -69,15 +79,19 @@ def _opened_skill_id(row) -> str:
     return ""
 
 
-def emit_tool_events(sink, message_id: str, chat_id: str = "") -> int:
-    """Bridge already-recorded tool calls and skill-open signals into the trace stream."""
+def emit_tool_events(sink, message_id: str, chat_id: str = "", *, rows: Optional[Sequence[Any]] = None) -> int:
+    """Bridge already-recorded tool calls and skill-open signals into the trace stream.
+
+    ``rows`` are the calls when the caller has already read them (:func:`tool_rows_for`).
+    """
     if not message_id:
         return 0
     try:
         from core.evolution.constants import EV_SKILL_OPENED, EV_TOOL_CALLED
 
-        with SessionLocal() as db:
-            rows = _tool_rows_for(db, message_id, chat_id)
+        if rows is None:
+            with SessionLocal() as db:
+                rows = tool_rows_for(db, message_id, chat_id)
         opened: Dict[str, int] = {}
         for position, row in enumerate(rows):
             if not row.tool_name:

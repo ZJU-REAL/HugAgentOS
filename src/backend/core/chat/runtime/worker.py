@@ -6,38 +6,24 @@ import asyncio
 import contextlib
 import datetime as _datetime
 import time
-import typing as _typing
 from typing import Any, Dict, List, Optional
 
 from core.harness.registry.chat_execution import stream_chat_workflow
-from core.db.threads import run_db, run_in_session
+from core.db.threads import run_db
 import core.harness.hooks as hooks
-import core.runs.clock as clock
 import core.runs.events.writer as writer
 import core.runs.ownership as ownership
 import core.runs.runtime as runtime
 from core.runs import constants as run_constants
 import core.runs.watchdog as watchdog
-import core.chat.service as services_ChatService_module
 import core.runs.journal as run_journal
 from core.infra.logging import get_logger
 from core.runs.tool_effects import errors
 
-from core.chat.runtime import chunks, pauses, snapshots
+from core.chat.runtime import chunks, failure, opening, pauses, snapshots
 from core.chat.runtime.turn_state import TurnState
 
 logger = get_logger(__name__)
-
-
-def _pop_compaction_notice(db, chat_id: str) -> Optional[Dict[str, Any]]:
-    """Consume a pending compaction notice; return the state to show, or None."""
-    from core.chat.compaction.service import pop_compaction_notice
-    from core.chat.compaction.usage_projection import get_chat_context_state
-
-    chat_service = services_ChatService_module.ChatService(db)
-    if not pop_compaction_notice(chat_service, chat_id):
-        return None
-    return get_chat_context_state(chat_service, chat_id)["context_compaction"]
 
 
 async def _ensure_live(turn) -> None:
@@ -57,6 +43,189 @@ async def _ensure_live(turn) -> None:
         raise
 
 
+async def _claim_run(
+    turn, *, journal_owner: Optional[str], recovering: bool
+) -> tuple[bool, Optional[_datetime.datetime]]:
+    """Take the run's lease: (owned, when this worker marked it running).
+
+    本轮的墙钟起点：认领这一轮的 worker 手里就有它；只有接管别人未完成的
+    那一轮时才需要回库里取（见 _run_started_at_ms）。
+    """
+    claimed_at: Optional[_datetime.datetime] = None
+    if not recovering:
+        claimed_at = await run_db(ownership._claim_run_execution, turn.run_id)
+        if claimed_at is None:
+            await run_db(ownership._acknowledge_never_started_terminal_writer, turn.run_id)
+            return False, None
+
+    turn.owner = journal_owner or ownership.new_worker_owner(turn.run_id)
+    turn.journal = ownership.journal()
+    if not await run_db(
+        turn.journal.claim,
+        turn.run_id,
+        owner=turn.owner,
+        lease_seconds=run_constants.RUN_LEASE_SECONDS,
+    ):
+        logger.info("chat_run_claim_skipped", run_id=turn.run_id, owner=turn.owner)
+        if claimed_at is not None:
+            await run_db(ownership._acknowledge_terminal_writer, turn.run_id)
+        return False, None
+    try:
+        await run_db(
+            turn.journal.append_operation,
+            turn.run_id,
+            owner=turn.owner,
+            operation_type="worker_started",
+            phase="pre_model",
+            safety="replayable",
+        )
+    except run_journal.RunLeaseLost:
+        logger.warning("chat_run_worker_fenced_before_start", run_id=turn.run_id, owner=turn.owner)
+        return False, None
+    return True, claimed_at
+
+
+def _open_turn(
+    turn, *, assistant_chat_seq: Optional[int], raw_user_message: str
+) -> asyncio.Event:
+    """Start the lease heartbeat and the turn's recorders; returns the lease-lost flag."""
+    from core.chat.tool_log import SegmentRecorder
+    from core.llm.runtime import workspace
+
+    worker_task = asyncio.current_task()
+    if worker_task is None:  # pragma: no cover - asyncio always owns this coroutine
+        raise RuntimeError("chat run worker has no asyncio task")
+    lease_lost = asyncio.Event()
+    turn.lease_task = asyncio.create_task(
+        ownership.lease_heartbeat(turn.run_id, turn.owner, worker_task, lease_lost),
+        name=f"chat_run_lease:{turn.run_id}",
+    )
+    # 本轮回答总耗时（extra_data.duration_ms）的起点
+    turn.run_started_monotonic = time.monotonic()
+    turn.offsets = writer.EventOffsets(
+        turn.journal, turn.run_id, turn.owner, lease_lost=lease_lost
+    )
+    turn.emit = turn.offsets.emit
+
+    # A steer starts a new visible assistant segment in the same backend run.
+    # Each segment gets its own message id so persisted history stays in the
+    # same chronological order the user saw while streaming.
+    turn.current_message_id = turn.message_id
+    turn.current_chat_seq = assistant_chat_seq
+    turn.latest_user_message = raw_user_message
+    workspace.init_state()
+    # 正文 / 思考 / 工具卡片的先后，在它们产生的那一刻就记下来，落进
+    # metadata.segments；刷新后照着渲染，不做任何反推。
+    turn.segments = SegmentRecorder()
+    return lease_lost
+
+
+async def _consume_workflow(turn, workflow) -> bool:
+    """Apply every workflow chunk; False once the turn stopped itself (its commit was fenced)."""
+    # Close both generators here, on every exit from the loop, before the
+    # worker's handlers persist and project the outcome. Otherwise a raise or
+    # return out of the loop leaves them to the garbage collector's
+    # finaliser, which tears the workflow down later in another task.
+    async with contextlib.aclosing(workflow), contextlib.aclosing(
+        watchdog._aiter_with_inactivity_timeout(
+            workflow,
+            run_constants.INACTIVITY_TIMEOUT_SEC,
+            is_activity=lambda item: watchdog._is_chat_run_activity(item, turn.chat_id),
+            first_response_timeout=run_constants.FIRST_RESPONSE_TIMEOUT_SEC,
+        )
+    ) as stream:
+        async for chunk in stream:
+            await _ensure_live(turn)
+            async with turn.state_lock:
+                await chunks.consume_chunk(turn, chunk)
+            if turn.stopped:
+                return False
+    return True
+
+
+async def _finish_stream(turn) -> None:
+    """Close a workflow that ended normally, unless the run was stopped or paused meanwhile.
+
+    AgentScope may absorb a tool adapter exception after ToolEffectMiddleware
+    has already durably paused the run. Re-read the DB before projecting a
+    normal terminal marker; otherwise allocate_event_offset correctly
+    rejects the non-completed run and the outer handler overwrites
+    ``needs_attention`` with ``failed``.
+    """
+    try:
+        current = await run_db(runtime.get_run, turn.run_id)
+    except AttributeError:
+        # Some narrow unit adapters replace SessionLocal with a commit-only
+        # fake that intentionally has no query surface.
+        current = None
+    if current is not None:
+        if current.status == "needs_attention":
+            await pauses._pause_for_tool_outcome(
+                turn, RuntimeError(current.failure_reason or "tool outcome requires recovery")
+            )
+            return
+        if current.status in run_constants.TERMINAL_STATUSES and current.status != "completed":
+            raise asyncio.CancelledError
+    # Workflow returned normally (with or without a meta event): write the terminal marker
+    await turn.emit({"type": run_constants.TERMINAL_TYPE, "chat_id": turn.chat_id}, terminal=True)
+
+
+async def _settle_fenced(turn) -> None:
+    """The lease is gone. Another process owns recovery now, so this worker must not project
+    or persist anything — except when the fencing came from the user's own cancel: nobody
+    will take that run over, so the partial answer must be persisted here."""
+    logger.warning("chat_run_worker_fenced", run_id=turn.run_id, owner=turn.owner)
+    if await run_db(ownership.cancelled_by_user, turn.run_id):
+        await run_db(snapshots._persist_cancelled_partial, turn)
+
+
+async def _settle_cancelled(turn) -> None:
+    """The task was cancelled while it held its lease: by the user, or by an external verdict."""
+    current = await run_db(runtime.get_run, turn.run_id)
+    if current is None or current.status != "cancelled":
+        # Reaper/hard-cap/external recovery may cancel the local task
+        # after publishing its own authoritative terminal verdict.
+        logger.warning(
+            "chat_run_worker_stopped_by_external_terminal",
+            run_id=turn.run_id,
+            status=(current.status if current is not None else None),
+        )
+        return
+    # Triggered by cancel_run: persist what was already produced,
+    # then write a user-cancelled event + terminal marker so
+    # followers exit gracefully.
+    logger.info("chat_run_cancelled", run_id=turn.run_id)
+    await run_db(snapshots._persist_cancelled_partial, turn)
+    await turn.emit(
+        {
+            "type": "error",
+            "error": "任务已被用户取消",
+            "delta": "任务已被用户取消",
+            "chat_id": turn.chat_id,
+            "_cancelled": True,
+        },
+        terminal=True,
+    )
+    await turn.emit(
+        {"type": run_constants.TERMINAL_TYPE, "chat_id": turn.chat_id, "_cancelled": True},
+        terminal=True,
+    )
+
+
+async def _settle_error(turn, exc: Exception) -> None:
+    """Pause a run stopped by a hook or an unknown tool outcome; fail it on anything else."""
+    hook_pause = hooks.find_hook_paused(exc)
+    unknown = None if hook_pause is not None else errors.find_tool_outcome_unknown(exc)
+    if hook_pause is None and unknown is None:
+        await failure.fail_turn(turn, exc)
+        return
+    await snapshots._flush_pending(turn)
+    if hook_pause is not None:
+        await pauses._pause_for_hook(turn, hook_pause)
+    else:
+        await pauses._pause_for_tool_outcome(turn, unknown)
+
+
 async def _run_workflow(
     *,
     run_id: str,
@@ -74,7 +243,7 @@ async def _run_workflow(
 ) -> None:
     """Consume astream_chat_workflow, forward chunks to the Redis Stream, persist at the end.
 
-    Every chunk is written to ``jx:chat:run:{run_id}:events`` via ``_emit``.
+    Every chunk is written to ``jx:chat:run:{run_id}:events`` via ``turn.emit``.
     The first frame is ``run_started`` (run id, message id, start time); the
     rest are the chat stream chunks the frontend already parses.
     """
@@ -86,70 +255,12 @@ async def _run_workflow(
         run_id=run_id,
         user_id=user_id,
     )
-    from core.chat.context import resolve_user_facing_error
-    from core.chat.tool_log import SegmentRecorder
-
-    # 本轮的墙钟起点。认领这一轮的 worker 手里就有它；只有接管别人未完成的
-    # 那一轮时才需要回库里取（见 _run_started_at_ms）。
-    claimed_at: _typing.Optional[_datetime.datetime] = None
-    if not recovering:
-        claimed_at = await run_db(ownership._claim_run_execution, turn.run_id)
-        if claimed_at is None:
-            await run_db(ownership._acknowledge_never_started_terminal_writer, turn.run_id)
-            return
-
-    turn.owner = journal_owner or ownership.new_worker_owner(turn.run_id)
-    turn.journal = ownership.journal()
-    if not await run_db(
-        turn.journal.claim,
-        turn.run_id,
-        owner=turn.owner,
-        lease_seconds=run_constants.RUN_LEASE_SECONDS,
-    ):
-        logger.info("chat_run_claim_skipped", run_id=turn.run_id, owner=turn.owner)
-        if claimed_at is not None:
-            await run_db(ownership._acknowledge_terminal_writer, turn.run_id)
+    owned, claimed_at = await _claim_run(turn, journal_owner=journal_owner, recovering=recovering)
+    if not owned:
         return
-    try:
-        await run_db(
-            turn.journal.append_operation,
-            turn.run_id,
-            owner=turn.owner,
-            operation_type="worker_started",
-            phase="pre_model",
-            safety="replayable",
-        )
-    except run_journal.RunLeaseLost:
-        logger.warning("chat_run_worker_fenced_before_start", run_id=turn.run_id, owner=turn.owner)
-        return
-    worker_task = asyncio.current_task()
-    if worker_task is None:  # pragma: no cover - asyncio always owns this coroutine
-        raise RuntimeError("chat run worker has no asyncio task")
-    lease_lost = asyncio.Event()
-    turn.lease_task = asyncio.create_task(
-        ownership.lease_heartbeat(turn.run_id, turn.owner, worker_task, lease_lost),
-        name=f"chat_run_lease:{turn.run_id}",
+    lease_lost = _open_turn(
+        turn, assistant_chat_seq=assistant_chat_seq, raw_user_message=raw_user_message
     )
-    # 本轮回答总耗时（extra_data.duration_ms）的起点
-    turn.run_started_monotonic = time.monotonic()
-
-    turn.offsets = writer.EventOffsets(
-        turn.journal, turn.run_id, turn.owner, lease_lost=lease_lost
-    )
-    turn.emit = turn.offsets.emit
-
-    from core.llm.runtime import workspace as _workspace_mod
-
-    # A steer starts a new visible assistant segment in the same backend run.
-    # Each segment gets its own message id so persisted history stays in the
-    # same chronological order the user saw while streaming.
-    turn.current_message_id = turn.message_id
-    turn.current_chat_seq = assistant_chat_seq
-    turn.latest_user_message = raw_user_message
-    _workspace_mod.init_state()
-    # 正文 / 思考 / 工具卡片的先后，在它们产生的那一刻就记下来，落进
-    # metadata.segments；刷新后照着渲染，不做任何反推。
-    turn.segments = SegmentRecorder()
 
     # In-flight persistence. The assistant row was created at admission and is
     # refreshed with this turn's display state — right away at tool boundaries,
@@ -158,70 +269,11 @@ async def _run_workflow(
     # refresh is one lease-guarded UPDATE off the event loop carrying only what
     # changed (see inflight_draft); ``turn.state_lock`` keeps the periodic one
     # from capturing a chunk half-applied, and is released while it lands.
-    checkpoint_task: _typing.Optional[asyncio.Task] = None
-
+    checkpoint_task: Optional[asyncio.Task] = None
     try:
-        if recovering:
-            await writer._reset_stream_projection(turn.run_id)
-        # First frame: run_started — carries run_id / message_id; the frontend uses these to resume / cancel
-        started_at = (
-            clock._epoch_ms(claimed_at)
-            if claimed_at
-            else await run_db(clock._run_started_at_ms, turn.run_id)
-        )
-        await turn.emit(
-            {
-                "type": "run_started",
-                "run_id": turn.run_id,
-                "message_id": turn.message_id,
-                "chat_id": turn.chat_id,
-                "started_at": started_at,
-            }
-        )
-        if recovering:
-            await turn.emit(
-                {
-                    "type": "content_replace",
-                    "content": "",
-                    "reason": "run_recovered",
-                    "chat_id": turn.chat_id,
-                }
-            )
-
-        # Compaction notice (mirrors Codex's post-compaction Warning): after the
-        # previous turn's stream closed, a new compaction checkpoint was written
-        # in the background → notify the user once in this turn's first frame.
-        # Failures are silent and must never affect the main conversation.
-        try:
-            _compaction_state = await run_in_session(_pop_compaction_notice, turn.chat_id)
-            if _compaction_state is not None:
-                await turn.emit(
-                    {
-                        "type": "compaction_notice",
-                        "chat_id": turn.chat_id,
-                        "context_compaction": _compaction_state,
-                    }
-                )
-        except Exception as _cn_exc:  # noqa: BLE001
-            logger.debug("compaction_notice_failed", chat_id=turn.chat_id, error=str(_cn_exc))
-
-        # Evidence-plane join keys (GCE ticket 04). Injected here rather than at
-        # every context construction site: this is the one place that owns both
-        # the run and its pre-allocated assistant message id.
-        turn.context["run_id"] = turn.run_id
-        turn.context["message_id"] = turn.message_id
-        turn.context["journal_owner"] = turn.owner
-
-        # Stamp the message id onto tool logging for this run: the evidence plane
-        # joins an episode to its tool sequence on it.
-        try:
-            from core.harness.log_context import set_current_message_id
-
-            set_current_message_id(turn.message_id)
-        except Exception as fallback_error:  # pragma: no cover - logging must never fail a run
-            from core.infra.failures import record_best_effort_failure
-            record_best_effort_failure('core.chat.runtime.worker:_run_workflow', fallback_error)
-
+        await opening.announce_run(turn, claimed_at=claimed_at, recovering=recovering)
+        await opening.announce_compaction(turn)
+        opening.bind_run_identity(turn)
         checkpoint_task = asyncio.create_task(snapshots._checkpoint_loop(turn))
         workflow = stream_chat_workflow(
             raw_user_message=raw_user_message,
@@ -229,166 +281,18 @@ async def _run_workflow(
             user_message=effective_user_message,
             context=turn.context,
         )
-        # Close both generators here, on every exit from the loop, before the
-        # handlers below persist and project the outcome. Otherwise a raise or
-        # return out of the loop leaves them to the garbage collector's
-        # finaliser, which tears the workflow down later in another task.
-        async with contextlib.aclosing(workflow), contextlib.aclosing(
-            watchdog._aiter_with_inactivity_timeout(
-                workflow,
-                run_constants.INACTIVITY_TIMEOUT_SEC,
-                is_activity=lambda item: watchdog._is_chat_run_activity(item, turn.chat_id),
-                first_response_timeout=run_constants.FIRST_RESPONSE_TIMEOUT_SEC,
-            )
-        ) as stream:
-            async for chunk in stream:
-                await _ensure_live(turn)
-                async with turn.state_lock:
-                    await chunks.consume_chunk(turn, chunk)
-                if turn.stopped:
-                    return
-
-        # AgentScope may absorb a tool adapter exception after ToolEffectMiddleware
-        # has already durably paused the run. Re-read the DB before projecting a
-        # normal terminal marker; otherwise allocate_event_offset correctly
-        # rejects the non-completed run and the outer handler overwrites
-        # ``needs_attention`` with ``failed``.
-        try:
-            current = await run_db(runtime.get_run, turn.run_id)
-        except AttributeError:
-            # Some narrow unit adapters replace SessionLocal with a commit-only
-            # fake that intentionally has no query surface.
-            current = None
-        if current is not None:
-            if current.status == "needs_attention":
-                await pauses._pause_for_tool_outcome(
-                    turn, RuntimeError(current.failure_reason or "tool outcome requires recovery")
-                )
-                return
-            if current.status in run_constants.TERMINAL_STATUSES and current.status != "completed":
-                raise asyncio.CancelledError
-
-        # Workflow returned normally (with or without a meta event): write the terminal marker
-        await turn.emit({"type": run_constants.TERMINAL_TYPE, "chat_id": turn.chat_id}, terminal=True)
-
+        if await _consume_workflow(turn, workflow):
+            await _finish_stream(turn)
     except asyncio.CancelledError:
         if lease_lost.is_set():
-            # Another process owns recovery now. The fenced worker must not
-            # project a user cancellation or mutate the durable row. The one
-            # exception is fencing caused by the user's own cancel: nobody will
-            # take that run over, so the partial answer must be persisted here.
-            logger.warning("chat_run_worker_fenced", run_id=turn.run_id, owner=turn.owner)
-            if await run_db(ownership.cancelled_by_user, turn.run_id):
-                await run_db(snapshots._persist_cancelled_partial, turn)
+            await _settle_fenced(turn)
         else:
-            current = await run_db(runtime.get_run, turn.run_id)
-            if current is None or current.status != "cancelled":
-                # Reaper/hard-cap/external recovery may cancel the local task
-                # after publishing its own authoritative terminal verdict.
-                logger.warning(
-                    "chat_run_worker_stopped_by_external_terminal",
-                    run_id=turn.run_id,
-                    status=(current.status if current is not None else None),
-                )
-            else:
-                # Triggered by cancel_run: persist what was already produced,
-                # then write a user-cancelled event + terminal marker so
-                # followers exit gracefully.
-                logger.info("chat_run_cancelled", run_id=turn.run_id)
-                await run_db(snapshots._persist_cancelled_partial, turn)
-                await turn.emit(
-                    {
-                        "type": "error",
-                        "error": "任务已被用户取消",
-                        "delta": "任务已被用户取消",
-                        "chat_id": turn.chat_id,
-                        "_cancelled": True,
-                    },
-                    terminal=True,
-                )
-                await turn.emit(
-                    {"type": run_constants.TERMINAL_TYPE, "chat_id": turn.chat_id, "_cancelled": True},
-                    terminal=True,
-                )
-
-    except errors.ToolOutcomeUnknown as exc:
-        await snapshots._flush_pending(turn)
-        await pauses._pause_for_tool_outcome(turn, exc)
-
-    except hooks.HookPaused as exc:
-        await snapshots._flush_pending(turn)
-        await pauses._pause_for_hook(turn, exc)
-
+            await _settle_cancelled(turn)
     except run_journal.RunLeaseLost:
-        # A takeover/cancel may race with any journal append. Once fenced, the
-        # old worker must not persist fallback messages or publish a terminal —
-        # except when the fencing came from the user's own cancel.
-        logger.warning("chat_run_worker_fenced", run_id=turn.run_id, owner=turn.owner)
-        if await run_db(ownership.cancelled_by_user, turn.run_id):
-            await run_db(snapshots._persist_cancelled_partial, turn)
-
+        # A takeover/cancel may race with any journal append.
+        await _settle_fenced(turn)
     except Exception as exc:
-        nested_pause = hooks.find_hook_paused(exc)
-        if nested_pause is not None:
-            await snapshots._flush_pending(turn)
-            await pauses._pause_for_hook(turn, nested_pause)
-            return
-        nested_unknown = errors.find_tool_outcome_unknown(exc)
-        if nested_unknown is not None:
-            await snapshots._flush_pending(turn)
-            await pauses._pause_for_tool_outcome(turn, nested_unknown)
-            return
-        logger.error("chat_run_failed", run_id=turn.run_id, error=str(exc), exc_info=True)
-        try:
-            user_facing = resolve_user_facing_error(exc)
-        except Exception:
-            user_facing = "请求处理失败，请稍后重试"
-
-        failure_text = str(exc)
-
-        def _commit_failed_output(db) -> None:
-            # Whatever the turn produced before failing stays in the row, with
-            # the error beside it. Runs in the failed-terminal transaction so a
-            # fenced worker can never leave a late message behind.
-            snapshots._upsert_assistant(
-                services_ChatService_module.ChatService(db),
-                turn,
-                model_steps=snapshots._model_steps_payload(turn),
-                error={"error": failure_text, "timestamp": clock._utcnow().isoformat()},
-                extra_data=snapshots._turn_extra(
-                    turn,
-                    duration_ms=int((time.monotonic() - turn.run_started_monotonic) * 1000),
-                    segments=turn.segments.payload(),
-                ),
-            )
-
-        failed = await run_db(
-            turn.journal.complete,
-            turn.run_id,
-            owner=turn.owner,
-            status="failed",
-            failure_reason=str(exc)[:1000],
-            last_event_offset=turn.offsets.last,
-            commit_effect=_commit_failed_output,
-        )
-        if not failed:
-            logger.warning(
-                "chat_run_failure_cas_lost",
-                run_id=turn.run_id,
-                owner=turn.owner,
-            )
-            return
-        await turn.emit(
-            {
-                "type": "error",
-                "error": user_facing,
-                "delta": user_facing,
-                "chat_id": turn.chat_id,
-            },
-            terminal=True,
-        )
-        await turn.emit({"type": run_constants.TERMINAL_TYPE, "chat_id": turn.chat_id}, terminal=True)
-
+        await _settle_error(turn, exc)
     finally:
         if checkpoint_task is not None:
             checkpoint_task.cancel()

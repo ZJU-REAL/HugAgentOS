@@ -54,6 +54,16 @@ class S3DirectoryOperations:
             self.bucket, validate_key(destination),
         )
 
+    def list_keys(self, prefix):
+        """Every object key under ``prefix``, without directory markers."""
+        keys, args = [], dict(Bucket=self.bucket, Prefix=prefix)
+        while True:
+            result = self.s3_client.list_objects_v2(**args)
+            keys.extend(item["Key"] for item in result.get("Contents", []) if not item["Key"].endswith("/"))
+            if not result.get("IsTruncated"):
+                return keys
+            args["ContinuationToken"] = result["NextContinuationToken"]
+
     def remove_directory(self, prefix):
         prefix = validate_key(prefix, directory=True)
         require_empty(self, prefix)

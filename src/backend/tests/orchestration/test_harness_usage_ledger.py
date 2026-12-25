@@ -118,6 +118,16 @@ def test_attempt_rows_are_append_only_and_aggregate_is_derived(ledger_env):
     }
 
 
+def test_a_retry_in_the_same_batch_links_to_the_failed_attempt(ledger_env):
+    ledger = HarnessUsageLedger(ledger_env)
+    failed, retried = ledger.record_attempts([
+        _make_attempt(kind="tool", op="write", effect_id="eff-1", status="failed"),
+        _make_attempt(kind="tool", op="write", effect_id="eff-1"),
+    ])
+    assert (failed.attempt_seq, failed.retry_of) == (1, None)
+    assert (retried.attempt_seq, retried.retry_of) == (2, 1)
+
+
 @pytest.mark.asyncio
 async def test_model_retry_wrapper_records_each_physical_call(ledger_env):
     ledger = HarnessUsageLedger(ledger_env)

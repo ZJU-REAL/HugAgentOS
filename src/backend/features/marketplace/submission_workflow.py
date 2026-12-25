@@ -25,9 +25,11 @@ class SubmissionWorkflow:
     approved_withdraw_message: str
     validate_category: Callable[[str], str]
     reviewed_log_event: str
+    # Loader options for lists, so a list does not read what only the detail shows.
+    list_options: tuple = ()
 
     def list_my_submissions(self, db: Session, owner_user_id: str) -> List[Dict[str, Any]]:
-        rows = db.query(self.model).filter(self.model.owner_user_id == owner_user_id).order_by(self.model.created_at.desc()).all()
+        rows = db.query(self.model).options(*self.list_options).filter(self.model.owner_user_id == owner_user_id).order_by(self.model.created_at.desc()).all()
         return [self.to_dict(r) for r in rows]
 
     def withdraw_submission(self, db: Session, submission_id: str, owner_user_id: str) -> None:
@@ -40,7 +42,7 @@ class SubmissionWorkflow:
         db.commit()
 
     def list_submissions(self, db: Session, status: Optional[str] = None) -> List[Dict[str, Any]]:
-        q = db.query(self.model)
+        q = db.query(self.model).options(*self.list_options)
         if status:
             q = q.filter(self.model.status == status)
         rows = q.order_by(self.model.created_at.desc()).all()

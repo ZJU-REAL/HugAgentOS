@@ -21,7 +21,7 @@ from personal_agent.scheduling import proactive_tasks
 from personal_agent.scheduling.schedules import is_proactive
 from personal_agent.tasks import approvals
 from personal_agent.tasks.views import task_view
-from personal_agent.tools import email, tools
+from personal_agent.tools import email, task_files, tools
 from personal_agent.tools.email import list_messages
 from tests.personal_agent_db_support import patch_pa_db
 from tests.test_personal_agent import personal_agent_on, sessions  # noqa: F401
@@ -35,7 +35,7 @@ GOAL = "Go through the list: mail, tasks, news"
 @pytest.fixture
 def world(sessions, monkeypatch):  # noqa: F811
     made = make_world(sessions, monkeypatch)
-    patch_pa_db(monkeypatch, sessions, approvals, tools, email)
+    patch_pa_db(monkeypatch, sessions, approvals, tools, task_files, email)
     # How a proactive task ended is counted on the agent's heartbeat; the counting itself is the heartbeat's.
     made.outcomes = []
     monkeypatch.setattr("personal_agent.scheduling.heartbeat.record",
@@ -149,7 +149,7 @@ async def test_a_proactive_task_reads_and_drafts_but_cannot_send_deliver_or_use_
 
 async def test_the_file_tools_of_a_proactive_task_write_only_under_drafts(world, monkeypatch):
     box = Sandbox()
-    monkeypatch.setattr(tools, "get_personal_sandbox_provider", lambda: box)
+    monkeypatch.setattr(task_files, "get_personal_sandbox_provider", lambda: box)
     task_id, _, _ = await started(world)
     names, _ = toolkit(world, monkeypatch, task_id)
     await names["pa_write_file"]("/workspace/drafts/reply.md", "Dear Ann")
@@ -190,7 +190,7 @@ async def test_a_proactive_task_downloads_attachments_only_into_drafts(world, mo
 async def test_after_the_user_takes_the_task_over_it_has_the_full_tools_again(world, monkeypatch):
     configure(world, email_enabled=True)
     box = Sandbox()
-    monkeypatch.setattr(tools, "get_personal_sandbox_provider", lambda: box)
+    monkeypatch.setattr(task_files, "get_personal_sandbox_provider", lambda: box)
     task_id, _, _ = await started(world)
     take_over(world, task_id)
     names, shell = toolkit(world, monkeypatch, task_id)

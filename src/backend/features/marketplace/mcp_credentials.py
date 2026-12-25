@@ -26,9 +26,8 @@ def admin_credential_source(
 ) -> Optional[AdminMcpServer]:
     if item.source != "admin" or not version.source_server_id:
         return None
-    return db.query(AdminMcpServer).filter(
-        AdminMcpServer.server_id == version.source_server_id, AdminMcpServer.owner_user_id.is_(None),
-    ).first()
+    source = db.get(AdminMcpServer, version.source_server_id)
+    return source if source is not None and source.owner_user_id is None else None
 
 
 def admin_managed_credential_headers(

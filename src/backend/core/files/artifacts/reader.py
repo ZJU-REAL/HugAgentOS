@@ -9,6 +9,7 @@ from core.infra.time import utc_now
 
 import logging
 from typing import Any, Dict, Optional, Tuple
+from sqlalchemy import func
 from core.files.constants import SOURCE_AI_GENERATED, SOURCE_USER_UPLOAD
 
 logger = logging.getLogger(__name__)
@@ -41,37 +42,35 @@ def resolve_artifact_storage(
 ) -> Tuple[Optional[str], str]:
     """Resolve (storage_key, filename) by file_id.
 
-    Checks the in-process artifact registry first (has extension in key),
-    then the DB. Returns (None, fallback_filename) if neither finds a match.
+    The database row decides, because edits and moves rewrite its key; the artifact
+    registry answers for files without a row and for rows holding a placeholder key.
+    Returns (None, fallback_filename) if neither finds a match.
     """
-    storage_key: Optional[str] = None
+    row_key: Optional[str] = None
     filename = fallback_filename
+    try:
+        from core.db.engine import SessionLocal
+        from core.db.models import Artifact as ArtifactModel
+        with SessionLocal() as db:
+            row = db.query(ArtifactModel.storage_key, ArtifactModel.filename).filter(
+                ArtifactModel.artifact_id == file_id
+            ).first()
+        if row is not None and row.storage_key:
+            row_key, filename = row.storage_key, row.filename or filename
+    except Exception as e:
+        logger.warning(f"Artifact lookup: DB query failed for {file_id}: {e}")
+    if row_key and row_key != f"artifacts/{file_id}":
+        return row_key, filename
 
     try:
         from core.files.artifacts.store import get_artifact
         item = get_artifact(file_id)
         if item and item.get("storage_key"):
-            storage_key = item["storage_key"]
-            filename = item.get("name") or filename
+            return item["storage_key"], item.get("name") or filename
     except Exception as fallback_error:
         from core.infra.failures import record_best_effort_failure
         record_best_effort_failure('core.files.artifacts.reader:resolve_artifact_storage', fallback_error)
-
-    if not storage_key:
-        try:
-            from core.db.engine import SessionLocal
-            from core.db.models import Artifact as ArtifactModel
-            with SessionLocal() as db:
-                artifact_obj = db.query(ArtifactModel).filter(
-                    ArtifactModel.artifact_id == file_id
-                ).first()
-                if artifact_obj and artifact_obj.storage_key:
-                    storage_key = artifact_obj.storage_key
-                    filename = artifact_obj.filename or filename
-        except Exception as e:
-            logger.warning(f"Artifact lookup: DB query failed for {file_id}: {e}")
-
-    return storage_key, filename
+    return row_key, filename
 
 
 def fetch_parsed_text(
@@ -111,69 +110,76 @@ def fetch_parsed_text(
         return ""
 
     with SessionLocal() as db:
+        art = db.query(
+            ArtifactModel.user_id, ArtifactModel.deleted_at, ArtifactModel.parsed_text,
+            ArtifactModel.storage_key, ArtifactModel.filename,
+        ).filter(ArtifactModel.artifact_id == file_id).first()
+    if art is None or art.deleted_at is not None:
+        return ""
+    if user_id and art.user_id != user_id:
+        logger.warning(
+            f"artifact_reader: user {user_id} denied access to {file_id} (owner={art.user_id})"
+        )
+        return ""
+    if art.parsed_text:
+        return art.parsed_text
+
+    # Downloading and parsing may take minutes; no connection is held meanwhile.
+    filename = art.filename or "file"
+    parsed, error = "", None
+    try:
+        from core.files.content.file_parser import parse_file
+        from core.infra.exceptions import StorageError
+        from core.files.storage import get_storage
+
+        file_bytes = (
+            prefetched_bytes
+            if prefetched_bytes is not None
+            else get_storage().download_bytes(art.storage_key)
+        )
+        parsed = parse_file(file_bytes, filename) or ""
+    except (StorageError, RuntimeError) as e:
+        error = f"{type(e).__name__}: {e}"
+        logger.warning(f"artifact_reader: parse failed for {filename} ({file_id}): {error}")
+    except Exception as e:
+        logger.warning(
+            f"artifact_reader: unexpected parse error for {filename} ({file_id}): {e}"
+        )
+    if parsed or error:
+        _save_parse_result(file_id, art.storage_key, parsed, error)
+    return parsed
+
+
+def _save_parse_result(file_id: str, storage_key: str, parsed: str, error: Optional[str]) -> None:
+    """Record a parse on the row, unless the file was replaced or deleted meanwhile."""
+    from core.db.engine import SessionLocal
+    from core.db.models import Artifact as ArtifactModel
+    from core.files.artifacts.summary import build_summary_from_text
+
+    with SessionLocal() as db:
         art = db.query(ArtifactModel).filter(
-            ArtifactModel.artifact_id == file_id
+            ArtifactModel.artifact_id == file_id,
+            ArtifactModel.storage_key == storage_key,
+            ArtifactModel.deleted_at.is_(None),
         ).first()
-        if art is None or art.deleted_at is not None:
-            return ""
-        if user_id and art.user_id != user_id:
-            logger.warning(
-                f"artifact_reader: user {user_id} denied access to {file_id} (owner={art.user_id})"
-            )
-            return ""
-
-        if art.parsed_text:
-            return art.parsed_text
-
-        storage_key = art.storage_key
-        filename = art.filename or "file"
-
-        try:
-            from core.files.content.file_parser import parse_file
-            from core.infra.exceptions import StorageError
-            from core.files.storage import get_storage
-
-            file_bytes = (
-                prefetched_bytes
-                if prefetched_bytes is not None
-                else get_storage().download_bytes(storage_key)
-            )
-            parsed = parse_file(file_bytes, filename) or ""
-        except (StorageError, RuntimeError) as e:
-            err_msg = f"{type(e).__name__}: {e}"
-            logger.warning(
-                f"artifact_reader: parse failed for {filename} ({file_id}): {err_msg}"
-            )
-            art.parse_error = err_msg[:500]
-            db.commit()
-            return ""
-        except Exception as e:
-            logger.warning(
-                f"artifact_reader: unexpected parse error for {filename} ({file_id}): {e}"
-            )
-            return ""
-
-        if parsed:
-            from core.files.artifacts.summary import build_summary_from_text
-
+        if art is None:
+            return
+        if error is not None:
+            art.parse_error = error[:500]
+        else:
             art.parsed_text = parsed
             art.parsed_at = utc_now()
             art.parse_error = None
             if not art.summary:
                 try:
                     art.summary = build_summary_from_text(
-                        parsed,
-                        filename,
-                        art.mime_type or "",
+                        parsed, art.filename or "file", art.mime_type or "",
                     )
                 except Exception as e:
                     logger.debug(
-                        "artifact_reader: summary derivation failed for %s: %s",
-                        file_id,
-                        e,
+                        "artifact_reader: summary derivation failed for %s: %s", file_id, e
                     )
-            db.commit()
-        return parsed
+        db.commit()
 
 
 def load_artifact_meta(file_id: str, user_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
@@ -197,9 +203,13 @@ def load_artifact_meta(file_id: str, user_id: Optional[str] = None) -> Optional[
         return None
 
     with SessionLocal() as db:
-        art = db.query(ArtifactModel).filter(
-            ArtifactModel.artifact_id == file_id
-        ).first()
+        art = db.query(
+            ArtifactModel.artifact_id, ArtifactModel.user_id, ArtifactModel.deleted_at,
+            ArtifactModel.filename, ArtifactModel.mime_type, ArtifactModel.size_bytes,
+            ArtifactModel.summary, ArtifactModel.extra_data, ArtifactModel.parse_error,
+            # Whether there is text, not the text: it can be megabytes.
+            func.coalesce(ArtifactModel.parsed_text != "", False).label("has_parsed_text"),
+        ).filter(ArtifactModel.artifact_id == file_id).first()
         if art is None or art.deleted_at is not None:
             return None
         if user_id and art.user_id != user_id:
@@ -214,5 +224,5 @@ def load_artifact_meta(file_id: str, user_id: Optional[str] = None) -> Optional[
             "summary": art.summary or "",
             "source": infer_source(art),
             "parse_error": art.parse_error,
-            "has_parsed_text": bool(art.parsed_text),
+            "has_parsed_text": bool(art.has_parsed_text),
         }

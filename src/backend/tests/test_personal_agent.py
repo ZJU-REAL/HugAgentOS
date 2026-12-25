@@ -55,7 +55,7 @@ def owned(sessions):
 
 def task_tools(task_id):
     """The personal tools of one of the owner's tasks, by name."""
-    from personal_agent.tools import tools
+    from personal_agent.tools import task_files, tools
     kit = []
     tools.register_personal_tools(kit, SimpleNamespace(profile_ref=task_id, current_user_id="owner"))
     return {tool.name: tool._func for tool in kit}
@@ -139,8 +139,8 @@ def test_expired_worker_cannot_publish_result(sessions):
 
 def test_exact_approval_and_receipt_never_dispatch_twice(sessions, monkeypatch):
     from personal_agent.tasks import approvals
-    from personal_agent.tools import tools
-    patch_pa_db(monkeypatch, sessions, approvals, tools)
+    from personal_agent.tools import task_files, tools
+    patch_pa_db(monkeypatch, sessions, approvals, tools, task_files)
     with owned(sessions) as (db, service):
         task = service.tasks.submit("Send file", "one")
         row = start_run(db, task["id"])
@@ -161,8 +161,8 @@ def test_exact_approval_and_receipt_never_dispatch_twice(sessions, monkeypatch):
 
 def test_approval_mode_skips_only_allowed_actions(sessions, monkeypatch):
     from personal_agent.tasks import approvals
-    from personal_agent.tools import tools
-    patch_pa_db(monkeypatch, sessions, approvals, tools)
+    from personal_agent.tools import task_files, tools
+    patch_pa_db(monkeypatch, sessions, approvals, tools, task_files)
     with owned(sessions) as (db, service):
         task = service.tasks.submit("Use the computer", "one")
         row = start_run(db, task["id"])
@@ -342,10 +342,10 @@ def test_unknown_action_requires_reconciliation_before_retry(sessions):
 
 
 def test_expired_execution_cannot_use_tools_or_dispatch_approval(sessions, monkeypatch):
-    from personal_agent.tools import tools
+    from personal_agent.tools import task_files, tools
     from personal_agent.tasks import approvals
     from personal_agent.tasks.execution import current_execution, bind
-    patch_pa_db(monkeypatch, sessions, tools, approvals)
+    patch_pa_db(monkeypatch, sessions, tools, task_files, approvals)
     with sessions() as db:
         task = AgentContext(db, "owner").tasks.submit("Prepare output", "one")
         row = start_run(db, task["id"], "worker-one", "run-one")

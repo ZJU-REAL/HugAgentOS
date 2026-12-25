@@ -11,7 +11,7 @@ import core.jobs.process as process
 import core.jobs.state as state
 import core.jobs.supervisor as supervisor
 from core.jobs.store import JobService
-from core.db.threads import run_in_session
+from core.db.threads import run_db, run_in_session
 from core.sandbox.constants import DEFAULT_JOB_INTERPRETER
 from core.jobs.constants import LIVE, TERMINAL
 from core.jobs import constants as job_constants
@@ -20,22 +20,23 @@ logger = logging.getLogger(__name__)
 
 
 async def _launch(jid, user_id, *, resume=False, sandbox_launch=None):
+    # The one step kept on the loop: a cancel must never see this attempt without its launch.
     attempt = state.begin_attempt(jid, user_id, resume=resume)
     process_state().launches[jid] = asyncio.current_task()
     execution = None
     try:
         execution = await asyncio.wait_for(
-            process.launch(state.snapshot(jid), sandbox_launch), timeout=90
+            process.launch(await run_db(state.snapshot, jid), sandbox_launch), timeout=90
         )
         entry = supervisor.attach(execution)
         # Confirmation is a runner callback, or a verified terminal receipt.
         await asyncio.wait_for(entry.ready.wait(), timeout=job_constants.STARTUP_SECONDS + 20)
-        row = state.snapshot(jid)
+        row = await run_db(state.snapshot, jid)
         if row["status"] not in ("running", "completed"):
             raise RuntimeError(row["error"] or "作业未能启动")
         return jid
     except Exception as exc:
-        row = state.snapshot(jid)
+        row = await run_db(state.snapshot, jid)
         if execution is not None and row["status"] not in ("running", "completed", "cancelled"):
             # The runner started but its first callback never confirmed the base:
             # the sandbox network may have changed, so the next job probes again.
@@ -47,11 +48,11 @@ async def _launch(jid, user_id, *, resume=False, sandbox_launch=None):
             )
         phase = row["meta"]["execution"].get("phase")
         if phase == "preparing":
-            state.save_execution(jid, attempt, phase="not_started")
+            await run_db(state.save_execution, jid, attempt, phase="not_started")
         elif phase in ("launching", "launched"):
-            state.save_execution(jid, attempt, phase="unknown")
+            await run_db(state.save_execution, jid, attempt, phase="unknown")
         if row["status"] in LIVE:
-            state.finish(jid, attempt, "failed", f"作业启动失败：{type(exc).__name__}: {exc}")
+            await run_db(state.finish, jid, attempt, "failed", f"作业启动失败：{type(exc).__name__}: {exc}")
         raise
     finally:
         process_state().launches.pop(jid, None)
@@ -96,7 +97,7 @@ async def run_and_wait(job_row_id, *, chat_id=None, detach_after=0.0):
 @owner.owned
 async def cancel_job(job_row_id, *, user_id):
     try:
-        row = state.snapshot(job_row_id)
+        row = await run_db(state.snapshot, job_row_id)
     except ValueError:
         return False
     if row["user_id"] != user_id:
@@ -112,13 +113,14 @@ async def cancel_job(job_row_id, *, user_id):
             )
         await run_in_session(_cancel_legacy_job)
         raise RuntimeError("旧作业已撤销回调权限，但无持久进程引用，无法确认停止；请勿自动重跑")
-    state.finish(job_row_id, attempt, "cancelled", "用户取消", require_owner=False)
-    state.take_control(job_row_id, attempt)
+    await run_db(state.finish, job_row_id, attempt, "cancelled", "用户取消", require_owner=False)
+    await run_db(state.take_control, job_row_id, attempt)
     launching = process_state().launches.get(job_row_id)
     if launching:
         await asyncio.gather(asyncio.shield(launching), return_exceptions=True)
-        row = state.snapshot(job_row_id)
-        execution = row["meta"]["execution"]
+    # The launch may have moved on, or finished, since the row was first read.
+    row = await run_db(state.snapshot, job_row_id)
+    execution = row["meta"]["execution"]
     if execution.get("phase") in ("not_started", "exited"):
         return True
     try:
@@ -134,7 +136,7 @@ async def cancel_job(job_row_id, *, user_id):
 @owner.owned
 async def resume_job(job_row_id, *, user_id, chat_id=None, sandbox_launch=None):
     try:
-        if state.snapshot(job_row_id)["status"] in TERMINAL:
+        if (await run_db(state.snapshot, job_row_id))["status"] in TERMINAL:
             await supervisor.wait(job_row_id)
         await _launch(job_row_id, user_id, resume=True, sandbox_launch=sandbox_launch)
         return {"ok": True, "job_id": job_row_id}
@@ -145,19 +147,19 @@ async def resume_job(job_row_id, *, user_id, chat_id=None, sandbox_launch=None):
 @owner.owned
 async def reap_orphan_jobs():
     count = 0
-    for jid in state.claim_expired():
+    for jid in await run_db(state.claim_expired):
         if jid in supervisor.process_state().entries:
             continue
-        row = state.snapshot(jid)
+        row = await run_db(state.snapshot, jid)
         attempt = row["meta"]["execution"]["attempt_id"]
         try:
             managed = await process.recover(row)
             supervisor.attach(managed)
         except Exception as exc:
             preparing = row["meta"]["execution"].get("phase") == "preparing"
-            state.save_execution(jid, attempt, phase="not_started" if preparing else "unknown")
-            state.finish(
-                jid,
+            await run_db(state.save_execution, jid, attempt, phase="not_started" if preparing else "unknown")
+            await run_db(
+                state.finish, jid,
                 attempt,
                 "interrupted",
                 "执行实例失联，已撤销旧回调权限；确认原进程退出后才能 resume：" + str(exc),

@@ -163,13 +163,18 @@ def register_load_plugin(
                     cfgs = runtime["prepared_servers"]
                 else:
                     svc = McpServerConfigService.get_instance()
-                    cfgs = dict(svc.get_all_servers(enabled_only=True))
-                    try:
-                        cfgs.update(svc.get_owned_servers(str(runtime.get("user_id") or ""), enabled_only=False))
-                    except Exception as fallback_error:  # noqa: BLE001
-                        from core.infra.failures import record_best_effort_failure
 
-                        record_best_effort_failure("core.llm.tools.plugin_activation:load_plugin", fallback_error)
+                    def _server_configs():
+                        found = dict(svc.get_all_servers(enabled_only=True))
+                        try:
+                            found.update(svc.get_owned_servers(str(runtime.get("user_id") or ""), enabled_only=False))
+                        except Exception as fallback_error:  # noqa: BLE001
+                            from core.infra.failures import record_best_effort_failure
+
+                            record_best_effort_failure("core.llm.tools.plugin_activation:load_plugin", fallback_error)
+                        return found
+
+                    cfgs = await asyncio.to_thread(_server_configs)
                 wanted_cfgs = _inject_runtime_headers(
                     {k: v for k, v in cfgs.items() if k in set(mcp_ids)},
                     current_user_id=runtime.get("user_id"),

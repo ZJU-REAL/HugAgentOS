@@ -185,3 +185,32 @@ async def test_partial_file_failure_retries_only_unconfirmed_file(sessions, chan
     for _ in range(3): await channel_bridge.deliver_pending()
     assert attempts == ["图表.png", "报告.xlsx", "报告.xlsx"]
     assert len(channel.sent) == 1  # Confirmed text is not repeated.
+
+
+async def test_a_slow_bot_does_not_hold_up_the_others(sessions, channel):
+    """Bots are written to side by side; the messages of one bot keep their order."""
+    released, running = asyncio.Event(), []
+
+    async def send_text(conn, msg, text):
+        if msg.channel_id == "bot":
+            running.append(text)
+            await released.wait()
+        channel.sent.append(text)
+        return SendResult.ok()
+
+    channel.adapter.send_text = send_text
+    first, second = queue(sessions, channel.task, "一"), queue(sessions, channel.task, "二")
+    other = queue(sessions, channel.task, "另一个机器人")
+    with sessions() as db:
+        row = db.get(ChatMessage, other)
+        delivery = row.extra_data["channel_delivery"]
+        origin = {**delivery["origin"], "channel_id": "bot2", "msg": {**delivery["origin"]["msg"], "channel_id": "bot2"}}
+        row.extra_data = {**row.extra_data, "channel_delivery": {**delivery, "origin": origin}}
+        db.commit()
+    cycle = asyncio.create_task(channel_bridge.deliver_pending())
+    async with asyncio.timeout(5):
+        while not (channel.sent and running): await asyncio.sleep(0.01)
+    assert channel.sent == ["另一个机器人"] and running == ["一"]
+    released.set()
+    await cycle
+    assert channel.sent == ["另一个机器人", "一", "二"] and first != second

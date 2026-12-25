@@ -122,7 +122,7 @@ def resolve_artifact_files(
         return None, None
 
     try:
-        from core.files.artifacts.refs import resolve_artifact_storage_key
+        from core.files.artifacts.refs import stored_artifact_key
         from core.files.storage.factory import get_storage
     except Exception as exc:
         return None, f"artifact 解析依赖不可用: {exc}"
@@ -155,7 +155,7 @@ def resolve_artifact_files(
                     if user_id and art.user_id != user_id:
                         owner_ok = False
                     else:
-                        storage_key = resolve_artifact_storage_key(art.artifact_id, art.storage_key)
+                        storage_key = stored_artifact_key(art.artifact_id, art.storage_key)
         except Exception as fallback_error:
             from core.infra.failures import record_best_effort_failure
             record_best_effort_failure('core.llm.tools._tool_helpers:_resolve_artifact_files', fallback_error)

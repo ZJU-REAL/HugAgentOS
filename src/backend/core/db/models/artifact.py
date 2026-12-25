@@ -59,7 +59,6 @@ class Artifact(ArtifactEditionFields, Base):
         CheckConstraint(
             "type IN ('report', 'chart', 'document', 'code', 'other')", name="artifacts_type_check"
         ),
-        Index("idx_artifacts_user_id", "user_id"),
         Index("idx_artifacts_chat_id", "chat_id"),
         Index("idx_artifacts_type", "type"),
         Index("idx_artifacts_created_at", "created_at"),
@@ -82,3 +81,10 @@ class ContentBlock(Base):
     payload = Column(JSONType, nullable=False, default=[])
     updated_at = Column(UTCDateTime(timezone=True), default=utc_now, onupdate=utc_now)
     updated_by = Column(String(64), nullable=True)
+
+    # Prefix searches; see core.db.polling_indexes.
+    __table_args__ = (
+        Index(
+            "ix_content_blocks_id_prefix", "id", postgresql_ops={"id": "varchar_pattern_ops"}
+        ).ddl_if(dialect="postgresql"),
+    )

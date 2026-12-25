@@ -117,7 +117,7 @@ def revoke_mcp_oauth(
 
 
 @router.get("/feishu-cli/app/status", summary="查询飞书插件共享应用初始化状态")
-async def get_feishu_app_status(_: str = Depends(require_system_settings)):
+def get_feishu_app_status(_: str = Depends(require_system_settings)):
     from integrations.lark.configuration import app_status_dict
 
     return success_response(data=app_status_dict())

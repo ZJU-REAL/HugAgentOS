@@ -48,6 +48,11 @@ def has_admin_client(db: Session, slug: str) -> bool:
     return db.query(McpMarketOAuthClient.slug).filter(McpMarketOAuthClient.slug == slug).first() is not None
 
 
+def admin_client_slugs(db: Session) -> set[str]:
+    """Listings with an administrator OAuth App, for annotating a whole list at once."""
+    return {slug for (slug,) in db.query(McpMarketOAuthClient.slug)}
+
+
 def save_admin_client(
     db: Session,
     slug: str,
@@ -81,13 +86,12 @@ def clear_admin_client(db: Session, slug: str) -> None:
     )
 
 
-def present_oauth_methods(db: Session, slug: str, auth_config: Dict[str, Any]) -> Dict[str, Any]:
+def present_oauth_methods(auth_config: Dict[str, Any], *, configured: bool) -> Dict[str, Any]:
     """Annotate OAuth methods with their effective registration for API consumers.
 
-    With an administrator OAuth App configured, installers are never asked for
+    With an administrator OAuth App ``configured``, installers are never asked for
     a Client ID or secret, even on templates that would otherwise require one.
     """
-    configured = has_admin_client(db, slug)
     methods = []
     for method in auth_config.get("methods") or []:
         if method.get("type") == "oauth2":

@@ -29,8 +29,10 @@ def record(db, agent_id, path, before, after, writer, *, source_id=None, run_id=
 
 
 def latest(db, agent_id, path):
-    """The newest version of one file, or None."""
-    return db.scalar(select(PersonalMemoryVersion).where(PersonalMemoryVersion.agent_id == agent_id, PersonalMemoryVersion.path == path)
+    """The newest version of one file, or None. Its texts are read only when asked for: every prompt
+    compares the hashes of three files."""
+    return db.scalar(select(PersonalMemoryVersion).options(defer(PersonalMemoryVersion.before_text),
+                     defer(PersonalMemoryVersion.after_text)).where(PersonalMemoryVersion.agent_id == agent_id, PersonalMemoryVersion.path == path)
                      .order_by(PersonalMemoryVersion.created_at.desc(), PersonalMemoryVersion.id.desc()).limit(1))
 
 

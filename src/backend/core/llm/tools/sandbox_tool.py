@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os  # noqa: F401 - unused here; the hugagent_agent version of this file reads os.name
 import re as _re
+from dataclasses import asdict
 from typing import Any, Optional
 
 from agentscope.tool import Toolkit
@@ -49,6 +51,7 @@ def register_bash(
     ) -> ToolChunk:
         from core.config.local_mode import local_mode_enabled
         from core.files.edition import project_directory
+        from core.harness.run_overrides import records_logs
         from core.llm.ports import command_execution
         from core.sandbox import (
             ProcessRequest as _ProcessRequest, SandboxError as _SandboxError,
@@ -102,6 +105,9 @@ def register_bash(
             cwd=workspace_directory(_sess, scope=scope) if local_mode_enabled() and not _evaluation else None,
         )
         try:
+            if not records_logs():
+                result = await provider.run_to_completion(req)
+                return await finish({**asdict(result), "status": "exited"})
             payload = await command_execution().start(
                 provider, req, chat_id=chat_id, source_run_id=source_run_id,
                 background=run_in_background, yield_time_ms=yield_time_ms,

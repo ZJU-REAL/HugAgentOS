@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import uuid
@@ -46,7 +47,9 @@ async def save(
 ) -> bool:
     if not handle or not messages:
         return False
-    payload = _fit_payload({"agent_id": str(agent_id), "user_id": str(user_id or ""), "chat_id": str(chat_id or ""), "messages": messages})
+    payload = await asyncio.to_thread(_fit_payload, {
+        "agent_id": str(agent_id), "user_id": str(user_id or ""), "chat_id": str(chat_id or ""), "messages": messages,
+    })
     if payload is None:
         logger.info("[subagent_sessions] context too large to persist: agent=%s", agent_id)
         return False

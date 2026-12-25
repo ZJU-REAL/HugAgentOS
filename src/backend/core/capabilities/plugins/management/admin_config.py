@@ -7,32 +7,34 @@ from typing import Any, Dict, List, Optional
 
 from core.infra.exceptions import BadRequestError, ResourceNotFoundError
 from core.capabilities.plugins.packaging import sources as plugin_sources
-from core.capabilities.plugins.packaging.importer import ext_or_top as _ext_or_top, manifest_extensions, normalize_plugin_dir
-
-def _admin_config_for_slug(slug: str) -> Optional[Dict[str, Any]]:
-    """Locate the plugin bundle by slug and read its admin_config declaration; None if absent."""
-    plugin_dir = plugin_sources.resolve_plugin_dir(slug)
-    if plugin_dir is None:
-        return None
-    try:
-        return normalize_plugin_dir(plugin_dir).admin_config
-    except Exception:  # noqa: BLE001
-        return None
+from core.capabilities.plugins.packaging.importer import ext_or_top as _ext_or_top, manifest_extensions, normalize_admin_config
 
 
-def _bundle_manifest_value(slug: str, key: str) -> Any:
-    """One platform field read live from the bundled plugin.json (no full normalize).
+def _bundle_manifest(slug: str) -> Dict[str, Any]:
+    """The bundled plugin.json, without reading the rest of the package.
 
-    Imported plugins have no bundle on disk and yield None.
+    Imported plugins have no bundle on disk and yield an empty manifest.
     """
     plugin_dir = plugin_sources.resolve_plugin_dir(slug)
     if plugin_dir is None:
-        return None
+        return {}
     try:
-        m = json.loads((plugin_dir / "plugin.json").read_text(encoding="utf-8"))
-        return _ext_or_top(m, manifest_extensions(m), key)
-    except Exception:  # noqa: BLE001
-        return None
+        manifest = json.loads((plugin_dir / "plugin.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return manifest if isinstance(manifest, dict) else {}
+
+
+def _admin_config_for_slug(slug: str) -> Optional[Dict[str, Any]]:
+    """The admin_config declaration of a bundled plugin; None if absent."""
+    manifest = _bundle_manifest(slug)
+    return normalize_admin_config(manifest, manifest_extensions(manifest))
+
+
+def _bundle_manifest_value(slug: str, key: str) -> Any:
+    """One platform field of the bundled manifest."""
+    manifest = _bundle_manifest(slug)
+    return _ext_or_top(manifest, manifest_extensions(manifest), key)
 
 
 def connection_for_slug(slug: str) -> Optional[str]:

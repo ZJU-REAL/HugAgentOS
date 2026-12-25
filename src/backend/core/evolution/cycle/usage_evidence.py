@@ -5,6 +5,8 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from sqlalchemy import func
+
 MIN_UPLIFT_SAMPLES = 10
 
 logger = logging.getLogger(__name__)
@@ -111,11 +113,12 @@ def skill_usage_from_views(views: Sequence[Dict[str, Any]]) -> Dict[str, Dict[st
                 entry["opens_followed_through"] += 1
 
     uplift_by_skill = uplift_from_canary(views)
+    days_by_skill = exposure_days_of(list(stats))
     for skill_id, entry in stats.items():
         opens, measurable = entry["opens"], entry["opens_measurable"]
         entry["success_rate"] = entry["opens_succeeded"] / opens if opens else 0.0
         entry["follow_through"] = entry["opens_followed_through"] / measurable if measurable else None
-        entry["exposure_days"] = exposure_days(skill_id)
+        entry["exposure_days"] = days_by_skill[skill_id]
         entry["uplift"] = uplift_by_skill.get(skill_id)
     return stats
 
@@ -177,27 +180,32 @@ def uplift_from_canary(
     return uplift
 
 
-def exposure_days(skill_id: str) -> float:
-    """Return days since this skill first entered ACTIVE or CANARY (``inf`` if hand-authored)."""
+def exposure_days_of(skill_ids: Sequence[str]) -> Dict[str, float]:
+    """Days since each skill first entered ACTIVE or CANARY (``inf`` if hand-authored)."""
+    if not skill_ids:
+        return {}
     try:
         from core.db.engine import SessionLocal
         from core.db.models.evolution import EvolutionRelease
         from core.evolution.constants import ACTIVE, CANARY
 
         with SessionLocal() as db:
-            row = (
-                db.query(EvolutionRelease)
+            exposed_since = dict(
+                db.query(EvolutionRelease.target_asset_id, func.min(EvolutionRelease.created_at))
                 .filter(
                     EvolutionRelease.target_kind == "skill",
-                    EvolutionRelease.target_asset_id == skill_id,
+                    EvolutionRelease.target_asset_id.in_(list(skill_ids)),
                     EvolutionRelease.stage.in_([ACTIVE, CANARY]),
                 )
-                .order_by(EvolutionRelease.created_at.asc())
-                .first()
+                .group_by(EvolutionRelease.target_asset_id)
+                .all()
             )
     except Exception as exc:  # noqa: BLE001
-        logger.debug("[cycle-extras] exposure lookup failed for %s: %s", skill_id, exc)
-        return 0.0
-    if row is None or row.created_at is None:
-        return float("inf")
-    return (datetime.now(timezone.utc) - _ensure_utc(row.created_at)).total_seconds() / 86400.0
+        logger.debug("[cycle-extras] exposure lookup failed: %s", exc)
+        return dict.fromkeys(skill_ids, 0.0)
+    now = datetime.now(timezone.utc)
+    return {
+        skill_id: (now - _ensure_utc(since)).total_seconds() / 86400.0
+        if (since := exposed_since.get(skill_id)) is not None else float("inf")
+        for skill_id in skill_ids
+    }

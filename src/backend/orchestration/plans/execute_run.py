@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import typing as _typing
+from contextlib import aclosing
 from typing import Any, Dict, List, Optional
 
 import core.chat.service as services_ChatService_module
@@ -54,7 +55,7 @@ async def _run_plan_execute_workflow(
     from core.chat.tool_log import upsert_tool_call as _upsert_tool_call
     from core.files.artifacts.service import persist_artifacts as _persist_artifacts
     from core.llm.runtime import workspace as _workspace_mod
-    from orchestration.plans.mode import astream_execute_plan
+    from orchestration.plans.execution import astream_execute_plan
 
     lifecycle = WorkflowRunLifecycle(
         run_id=run_id,
@@ -135,50 +136,55 @@ async def _run_plan_execute_workflow(
                 _commit_plan_result(_db)
                 _db.commit()
         except Exception:  # noqa: BLE001
-            logger.warning("plan_run_cancelled_partial_persist_failed", run_id=run_id, exc_info=True)
+            logger.warning(
+                "plan_run_cancelled_partial_persist_failed", run_id=run_id, exc_info=True
+            )
 
     try:
         await lifecycle.emit_started(plan_id=plan_id)
 
         with lifecycle.bind_tool_context():
             automation_run = await run_in_session(_is_automation_chat, chat_id)
-            async for event in astream_execute_plan(
-                plan_id=plan_id,
-                user_id=user_id,
-                model_name=model_name,
-                enabled_mcp_ids=enabled_mcp_ids,
-                enabled_skill_ids=enabled_skill_ids,
-                enabled_kb_ids=enabled_kb_ids,
-                enabled_agent_ids=enabled_agent_ids,
-                session_messages=session_messages,
-                chat_id=chat_id,
-                run_id=run_id,
-                automation_run=automation_run,
-            ):
-                evt_type = event.get("type")
-                if evt_type == "plan_complete":
-                    result_text = event.get("result_text", "")
-                    completed_steps = event.get("completed_steps", 0)
-                    total_steps = event.get("total_steps", 0)
-                    exec_usage = event.get("usage") or None
-                elif evt_type == "tool_call":
-                    _upsert_tool_call(
-                        tool_calls_log,
-                        {
-                            "tool_name": event.get("tool_name"),
-                            "tool_id": event.get("tool_id"),
-                            "tool_args": event.get("tool_args", {}),
-                            "step_id": event.get("step_id"),
-                        },
-                    )
-                elif evt_type == "tool_result":
-                    _attach_tool_result(
-                        tool_calls_log,
-                        event.get("tool_id"),
-                        event.get("tool_name"),
-                        event.get("result"),
-                    )
-                await lifecycle.emit(event)
+            async with aclosing(
+                astream_execute_plan(
+                    plan_id=plan_id,
+                    user_id=user_id,
+                    model_name=model_name,
+                    enabled_mcp_ids=enabled_mcp_ids,
+                    enabled_skill_ids=enabled_skill_ids,
+                    enabled_kb_ids=enabled_kb_ids,
+                    enabled_agent_ids=enabled_agent_ids,
+                    session_messages=session_messages,
+                    chat_id=chat_id,
+                    run_id=run_id,
+                    automation_run=automation_run,
+                )
+            ) as events:
+                async for event in events:
+                    evt_type = event.get("type")
+                    if evt_type == "plan_complete":
+                        result_text = event.get("result_text", "")
+                        completed_steps = event.get("completed_steps", 0)
+                        total_steps = event.get("total_steps", 0)
+                        exec_usage = event.get("usage") or None
+                    elif evt_type == "tool_call":
+                        _upsert_tool_call(
+                            tool_calls_log,
+                            {
+                                "tool_name": event.get("tool_name"),
+                                "tool_id": event.get("tool_id"),
+                                "tool_args": event.get("tool_args", {}),
+                                "step_id": event.get("step_id"),
+                            },
+                        )
+                    elif evt_type == "tool_result":
+                        _attach_tool_result(
+                            tool_calls_log,
+                            event.get("tool_id"),
+                            event.get("tool_name"),
+                            event.get("result"),
+                        )
+                    await lifecycle.emit(event)
 
         try:
             plan_snapshot = await run_in_session(

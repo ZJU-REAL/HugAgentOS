@@ -146,7 +146,8 @@ class ToolEffectGateway:
             try:
                 if decision.action == "reconcile":
                     if policy.reconciler is None:
-                        self.journal.mark_unknown(
+                        await asyncio.to_thread(
+                            self.journal.mark_unknown,
                             decision.effect_id,
                             owner=owner,
                             claim_owner=claim_owner,
@@ -175,7 +176,8 @@ class ToolEffectGateway:
                             False,
                         )
                     if reconciliation.outcome != "not_applied":
-                        self.journal.mark_unknown(
+                        await asyncio.to_thread(
+                            self.journal.mark_unknown,
                             decision.effect_id,
                             owner=owner,
                             claim_owner=claim_owner,

@@ -10,6 +10,7 @@ import httpx
 from core.config.settings import settings
 from integrations.channels.adapters._common import http_json, push_chunked
 from integrations.channels.protocol import InboundMsg, SendResult
+from integrations.http_client import tls_context
 
 logger = logging.getLogger(__name__)
 _KNOWN_FILE_TYPES = {"opus", "mp4", "pdf", "doc", "xls", "ppt"}
@@ -39,19 +40,31 @@ class LarkDelivery:
         except Exception as exc:  # noqa: BLE001
             return SendResult.fail("transient", str(exc))
         if data.get("code") == 0:
-            return SendResult.ok(ok_id if ok_id is not None else (data.get("data") or {}).get("message_id"))
+            return SendResult.ok(
+                ok_id if ok_id is not None else (data.get("data") or {}).get("message_id")
+            )
         code = data.get("code")
-        kind = "rate_limited" if code in (99991400, 99991401) else "forbidden" if code in (230002, 230013) else "unknown"
+        kind = (
+            "rate_limited"
+            if code in (99991400, 99991401)
+            else "forbidden" if code in (230002, 230013) else "unknown"
+        )
         return SendResult.fail(kind, f"code={code} msg={data.get('msg')}")
 
-    async def _post_message(self, conn: Any, chat_id: str, msg_type: str, content: Dict[str, Any]) -> SendResult:
+    async def _post_message(
+        self, conn: Any, chat_id: str, msg_type: str, content: Dict[str, Any]
+    ) -> SendResult:
         if not chat_id:
             return SendResult.fail("bad_format", "缺少 chat_id")
         return await self._im_call(
             conn,
             "POST",
             "/open-apis/im/v1/messages?receive_id_type=chat_id",
-            payload={"receive_id": chat_id, "msg_type": msg_type, "content": json.dumps(content, ensure_ascii=False)},
+            payload={
+                "receive_id": chat_id,
+                "msg_type": msg_type,
+                "content": json.dumps(content, ensure_ascii=False),
+            },
         )
 
     async def send_text(self, conn: Any, inbound: InboundMsg, text: str) -> SendResult:
@@ -59,7 +72,10 @@ class LarkDelivery:
 
     async def push(self, conn: Any, inbound: InboundMsg, content: str) -> SendResult:
         return await push_chunked(
-            lambda c: self.send_text(conn, inbound, c), content, self.caps.max_message_len, collect_continuations=True
+            lambda c: self.send_text(conn, inbound, c),
+            content,
+            self.caps.max_message_len,
+            collect_continuations=True,
         )
 
     async def edit_message(self, conn: Any, message_id: str, text: str) -> SendResult:
@@ -76,9 +92,13 @@ class LarkDelivery:
     async def recall_message(self, conn: Any, inbound: InboundMsg, message_id: str) -> SendResult:
         if not message_id:
             return SendResult.fail("bad_format", "缺少 message_id")
-        return await self._im_call(conn, "DELETE", f"/open-apis/im/v1/messages/{message_id}", ok_id=message_id)
+        return await self._im_call(
+            conn, "DELETE", f"/open-apis/im/v1/messages/{message_id}", ok_id=message_id
+        )
 
-    async def download_resource(self, conn: Any, inbound: InboundMsg, attachment: Dict[str, Any]) -> Optional[bytes]:
+    async def download_resource(
+        self, conn: Any, inbound: InboundMsg, attachment: Dict[str, Any]
+    ) -> Optional[bytes]:
         msg_id = (inbound.raw or {}).get("lark_message_id") or inbound.message_id
         key = attachment.get("key")
         res_type = "image" if attachment.get("kind") == "image" else "file"
@@ -87,11 +107,15 @@ class LarkDelivery:
         try:
             headers = await self._auth_headers(conn)
             url = f"{settings.channels.lark_api_base}/open-apis/im/v1/messages/{msg_id}/resources/{key}?type={res_type}"
-            async with httpx.AsyncClient(timeout=30) as client:
+            async with httpx.AsyncClient(timeout=30, verify=tls_context()) as client:
                 resp = await client.get(url, headers=headers)
-            if resp.status_code == 200 and not resp.headers.get("content-type", "").startswith("application/json"):
+            if resp.status_code == 200 and not resp.headers.get("content-type", "").startswith(
+                "application/json"
+            ):
                 return resp.content
-            logger.warning("[lark] 资源下载失败 msg=%s key=%s body=%s", msg_id, key, resp.text[:200])
+            logger.warning(
+                "[lark] 资源下载失败 msg=%s key=%s body=%s", msg_id, key, resp.text[:200]
+            )
         except Exception:  # noqa: BLE001
             logger.exception("[lark] 资源下载异常 msg=%s key=%s", msg_id, key)
         return None

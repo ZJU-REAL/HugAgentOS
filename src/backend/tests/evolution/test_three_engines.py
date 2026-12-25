@@ -1,9 +1,9 @@
 """Intent clustering, skill usage evidence and memory findings: when a finding is raised."""
 
+import random
 from datetime import datetime, timedelta, timezone
 
 import pytest
-
 from core.evolution.assessment import similarity as S
 from core.evolution.constants import FINDING_CONTRADICTION, FINDING_DUPLICATE, METHOD_LEXICAL
 from core.evolution.cycle import extra_findings, memory_findings, usage_evidence
@@ -221,3 +221,19 @@ def test_store_scan_tells_duplicates_from_negations(restatement, kind):
     vectors.append([0.0] * 8 + [1.0, 0.02])
     findings = MS.scan_records(records, user_id="u1", vectors=vectors)
     assert {f.kind for f in findings} == {kind}
+
+
+def test_the_vector_index_agrees_with_comparing_every_pair():
+    rng = random.Random(3)
+    centres = [[rng.gauss(0, 1) for _ in range(32)] for _ in range(4)]
+    vectors = [[c + rng.gauss(0, 0.6) for c in rng.choice(centres)] for _ in range(60)] + [
+        [0.0] * 32
+    ]
+    index, everyone = S.VectorIndex(vectors), list(range(len(vectors)))
+    for i in everyone:
+        expected = [(j, S.cosine(vectors[j], vectors[i])) for j in everyone]
+        assert list(index.close(i, everyone, 0.7)) == [
+            (j, sim) for j, sim in expected if sim >= 0.7
+        ]
+    # Vectors of different lengths are never alike, as before.
+    assert list(S.VectorIndex([[1.0, 0.0], [1.0]]).close(0, [0, 1], 0.7)) == [(0, 1.0)]

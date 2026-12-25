@@ -9,6 +9,7 @@ from core.evolution.constants import (
     DRAFT, EV_MEMORY_RETRIEVED, OWN_EVIDENCE_THRESHOLD, PRIVACY_PRIVATE, REPLAY_PASSED,
 )
 from core.evolution.profiles import change_preview
+from sqlalchemy.orm import load_only
 
 logger = logging.getLogger(__name__)
 
@@ -60,9 +61,6 @@ def pending_for_user(user_id: str, *, limit: int = 20) -> List[Dict[str, Any]]:
         from core.db.models.evolution import EvolutionCandidate, EvolutionEpisode
 
         with SessionLocal() as db:
-            own_ids = {r.episode_id for r in db.query(EvolutionEpisode.episode_id).filter(EvolutionEpisode.user_id == user_id).all()}
-            if not own_ids:
-                return []
             candidates = (
                 db.query(EvolutionCandidate)
                 .filter(EvolutionCandidate.status.in_((DRAFT, REPLAY_PASSED)))
@@ -70,6 +68,11 @@ def pending_for_user(user_id: str, *, limit: int = 20) -> List[Dict[str, Any]]:
                 .limit(200)
                 .all()
             )
+            cited = {str(ref) for c in candidates for ref in c.evidence_refs or []}
+            own_ids = {episode_id for (episode_id,) in db.query(EvolutionEpisode.episode_id).filter(
+                EvolutionEpisode.user_id == user_id, EvolutionEpisode.episode_id.in_(cited))} if cited else set()
+            if not own_ids:
+                return []
             already_mine = personally_activated_ids(db, user_id, [c.candidate_id for c in candidates])
             out: List[Dict[str, Any]] = []
             for candidate in candidates:
@@ -136,7 +139,7 @@ def summarise_contributions(user_id: str) -> Dict[str, Any]:
 
         with SessionLocal() as db:
             episodes = (
-                db.query(EvolutionEpisode)
+                db.query(EvolutionEpisode.episode_id, EvolutionEpisode.privacy_class)
                 .filter(EvolutionEpisode.user_id == user_id)
                 .order_by(EvolutionEpisode.created_at.desc())
                 .limit(500)
@@ -147,12 +150,16 @@ def summarise_contributions(user_id: str) -> Dict[str, Any]:
             episode_ids = {e.episode_id for e in episodes}
             contributed = sum(1 for e in episodes if e.privacy_class != PRIVACY_PRIVATE)
             memory_written = sum(
-                int((ev.payload or {}).get("injected") or 0)
-                for ev in db.query(EvolutionTraceEvent).filter(EvolutionTraceEvent.episode_id.in_(list(episode_ids))).all()
-                if ev.event_type == EV_MEMORY_RETRIEVED
+                int((payload or {}).get("injected") or 0)
+                for (payload,) in db.query(EvolutionTraceEvent.payload).filter(
+                    EvolutionTraceEvent.episode_id.in_(list(episode_ids)),
+                    EvolutionTraceEvent.event_type == EV_MEMORY_RETRIEVED)
             )
             candidates = []
-            for cand in db.query(EvolutionCandidate).order_by(EvolutionCandidate.created_at.desc()).limit(200).all():
+            for cand in db.query(EvolutionCandidate).options(load_only(
+                EvolutionCandidate.target_kind, EvolutionCandidate.hypothesis, EvolutionCandidate.status,
+                EvolutionCandidate.risk_tier, EvolutionCandidate.evidence_refs, EvolutionCandidate.created_at,
+            )).order_by(EvolutionCandidate.created_at.desc()).limit(200):
                 refs = set(cand.evidence_refs or [])
                 if not (shared := refs & episode_ids):
                     continue

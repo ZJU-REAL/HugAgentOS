@@ -343,7 +343,7 @@ def probe(db, agent, hb, window, now, mail=(None, None)):
     """Leads for a proactive check: what changed since the last one, and what has been standing for a while.
     Leads are not the whole picture; only the idle check is decided by them. mail is mail_counts()'s
     result, read before the row lock."""
-    from personal_agent.scheduling.heartbeat import hidden_refs
+    from personal_agent.scheduling.proactive_told import hidden_refs
     since = (hb.get("proactive") or {}).get("last_at") or now - 86400
     skip = agent_runs(db, agent.user_id, now - RUN_KEEP_SEC - 86400)
     changed = {                                             # new since the last proactive check

@@ -3,7 +3,6 @@
 from datetime import datetime, timedelta, timezone
 
 import pytest
-
 from core.evolution.cycle import loop as loop_module
 from core.evolution.cycle import trigger as T
 
@@ -85,3 +84,39 @@ def test_status_explains_why_it_has_not_run(episode_count):
     assert state["due"] is False
     assert "insufficient_new_evidence" in state["reason"]
     assert state["min_new_episodes"] == T.MIN_NEW_EPISODES
+
+
+def test_one_worker_runs_a_cycle_per_window(episode_count, monkeypatch):
+    """The debounce is per process; the shared store keeps several workers from repeating the cycle."""
+    import fakeredis
+    from core.infra import redis
+
+    server, ran = fakeredis.FakeServer(), []
+    monkeypatch.setattr(redis, "redis_configured", lambda: True)
+    monkeypatch.setattr(
+        redis,
+        "create_sync_client",
+        lambda: fakeredis.FakeRedis(server=server, decode_responses=True),
+    )
+    monkeypatch.setattr(loop_module, "run_evolution_cycle", lambda **_kw: ran.append(1) or {})
+    episode_count(50)
+    assert T.run_cycle_if_due() == {}
+    T.reset_for_tests()  # another worker, with its own state
+    assert T.run_cycle_if_due() is None and ran == [1]
+    assert T.process_state().running is False
+    assert T.should_trigger()[1].startswith("debounce")
+
+    def down():
+        raise ConnectionError("store down")
+
+    monkeypatch.setattr(redis, "create_sync_client", down)
+    T.reset_for_tests()
+    assert T.run_cycle_if_due() == {} and ran == [1, 1]
+
+
+def test_no_episodes_are_counted_where_the_cycle_may_not_run(monkeypatch):
+    from core.evolution.cycle import candidate_records
+
+    monkeypatch.setattr(candidate_records, "cross_user_mining_available", lambda: False)
+    monkeypatch.setattr(T, "_episode_count", lambda: pytest.fail("counted"))
+    assert T.schedule_if_due() is False

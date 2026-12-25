@@ -13,6 +13,7 @@ from sqlalchemy import select
 
 from core.db.models import ChatMessage
 from core.infra.time import as_utc, utc_now
+from personal_agent.conversation.conversations import light_messages
 from personal_agent.models import PersonalAgent, PersonalMessageInbox, PersonalMessageTask, PersonalWorkItem
 from personal_agent.constants import (
     BOOTSTRAP_EVENT, CONTEXT_ONLY, EVENT_ROLE, PROACTIVE_RESTORED_KEY, SESSION_RUN_EVENT, TURN_FAILED_REPLY,
@@ -175,7 +176,7 @@ def sent_here(db, agent, message):
         return (bool(other) and other.get("channel_id") == origin.get("channel_id")
                 and (other.get("msg") or {}).get("external_conversation_id") == place.get("external_conversation_id"))
     since = utc_now() - timedelta(seconds=FOLLOWUP_SEC)
-    summary = next((row for row in db.scalars(select(ChatMessage).where(ChatMessage.chat_id == agent.chat_id,
+    summary = next((row for row in db.scalars(light_messages().where(ChatMessage.chat_id == agent.chat_id,
         ChatMessage.role == "assistant", ChatMessage.created_at >= since).order_by(ChatMessage.chat_seq.desc()).limit(100))
         if (row.extra_data or {}).get("heartbeat") and here(((row.extra_data or {}).get("channel_delivery") or {}).get("origin"))), None)
     waiting = []
@@ -280,11 +281,11 @@ class TaskResult(TriggerKind):
         event = prompt_part("front_event")
         task = _task(db, trigger)
         if _proactive(task):
-            from personal_agent.scheduling import heartbeat
-            event += "\n" + prompt_part("front_event_proactive") + "\n\n" + heartbeat.told_block(db, agent)
+            from personal_agent.scheduling import proactive_told
+            event += "\n" + prompt_part("front_event_proactive") + "\n\n" + proactive_told.told_block(db, agent)
             # Said last, where it is read last: a rule in the middle of the block is not kept (found in live runs).
             event += "\n\n" + prompt_part("front_event_proactive_last")
-            # The task's goal ends with the check that started it (front_tools.proactive_note).
+            # The task's goal ends with the check that started it (front_tasks.proactive_note).
             note = no_news(agent, "morning proactive check" in (task.goal or "").rstrip().rsplit("\n", 1)[-1])
             if note: event += "\n" + note
         elif task is not None and is_unattended_run(task):
@@ -344,8 +345,8 @@ class Heartbeat(TriggerKind):
         return "user", "[Heartbeat check] " + row.content.removeprefix("[Heartbeat] ")
 
     def context(self, db, agent, trigger):
-        from personal_agent.scheduling import heartbeat
-        block = heartbeat.prompt_block(db, agent, trigger.payload)
+        from personal_agent.scheduling import proactive_text
+        block = proactive_text.prompt_block(db, agent, trigger.payload)
         note = no_news(agent, (trigger.payload or {}).get("window") == "morning")
         return block + "\n" + note if note else block
 
@@ -354,16 +355,16 @@ class Heartbeat(TriggerKind):
 
     def outcome(self, db, turn, reply, task_ids, failed):
         """What a heartbeat turn did. Only "alert" reaches the user."""
-        from personal_agent.scheduling import heartbeat
+        from personal_agent.scheduling import proactive_text, proactive_told
         # The (ref) tag lines are not part of the message: a reply of tags only says nothing.
-        text, _ = heartbeat.take_refs(reply.content)
+        text, _ = proactive_told.take_refs(reply.content)
         if failed: return "failed"
         # A check that started its task says nothing itself: what it found is in the task's goal, and the
         # task's result is the one message of this check.
         if task_ids: return "delegated"
-        if turn.quiet or heartbeat.is_quiet_text(text): return "quiet"
+        if turn.quiet or proactive_text.is_quiet_text(text): return "quiet"
         chat_id = db.get(ChatMessage, reply.id).chat_id
-        if heartbeat.is_duplicate(db, chat_id, text, exclude=reply.id): return "duplicate"
+        if proactive_text.is_duplicate(db, chat_id, text, exclude=reply.id): return "duplicate"
         return "alert"
 
     def settle(self, db, trigger, reply, task_ids):

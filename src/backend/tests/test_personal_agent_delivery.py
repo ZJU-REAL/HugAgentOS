@@ -12,7 +12,7 @@ from sqlalchemy import select
 
 from core.db.models import Artifact, ChatMessage
 from core.infra.ephemeral import LocalEphemeralState
-from personal_agent.tools import tools
+from personal_agent.tools import task_files, tools
 from personal_agent.computer import computer
 from personal_agent.conversation.service import ConversationService
 from personal_agent.delivery import delivery
@@ -41,7 +41,7 @@ def artifacts(sessions):
 
 @pytest.fixture
 def setup(sessions, monkeypatch):
-    patch_pa_db(monkeypatch, sessions, delivery, tools, "personal_agent.computer.computer_wait")
+    patch_pa_db(monkeypatch, sessions, delivery, tools, task_files, "personal_agent.computer.computer_wait")
     monkeypatch.setattr("personal_agent.tools.email.register_email_tools", lambda *args: None)
     current_execution.set(None)
     with owned(sessions) as (db, svc):
@@ -56,7 +56,7 @@ def setup(sessions, monkeypatch):
     storage = Storage()
     monkeypatch.setattr('core.files.storage.get_storage', lambda: storage)
     async def get_file(box, path, user_id=None): return files[path]
-    monkeypatch.setattr(tools, "get_personal_sandbox_provider", lambda: SimpleNamespace(get_file=get_file))
+    monkeypatch.setattr(delivery, "get_personal_sandbox_provider", lambda: SimpleNamespace(get_file=get_file))
     cache = LocalEphemeralState()
     monkeypatch.setattr("core.infra.ephemeral.get_ephemeral_state", lambda: cache)
     yield SimpleNamespace(task=task, functions=task_tools(task), files=files, storage=storage, cache=cache)
@@ -134,7 +134,7 @@ async def test_access_is_rechecked_after_source_read(sessions, setup, monkeypatc
             else: AgentContext(db, "owner").identity.agent().generation += 1
             db.commit()
         return b"verified output"
-    monkeypatch.setattr(tools, "get_personal_sandbox_provider", lambda: SimpleNamespace(get_file=changed))
+    monkeypatch.setattr(delivery, "get_personal_sandbox_provider", lambda: SimpleNamespace(get_file=changed))
     with pytest.raises(PermissionError):
         await setup.functions["pa_deliver"](request_key="cancel-race", path="/workspace/work/report.txt")
     assert artifacts(sessions) == []
@@ -253,7 +253,7 @@ async def test_screenshot_file_and_channel_end_to_end(sessions, setup, monkeypat
 
 async def test_simultaneous_sqlite_deliveries_use_one_artifact_and_message(sessions, setup, monkeypatch, tmp_path):
     with racing_copy(sessions, tmp_path / "deliveries.sqlite", "WHERE personal_work_items.id =", timeout=15) as factory:
-        patch_pa_db(monkeypatch, factory, delivery, tools)
+        patch_pa_db(monkeypatch, factory, delivery, tools, task_files)
         args = dict(request_key="same", path="/workspace/work/report.txt")
         one, two = await asyncio.gather(setup.functions["pa_deliver"](**args), setup.functions["pa_deliver"](**args))
         assert result(one) == result(two)

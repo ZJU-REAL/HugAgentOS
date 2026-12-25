@@ -13,8 +13,8 @@ from personal_agent.models import PersonalFrontTurn, PersonalMessageInbox, Perso
 from tests.test_personal_agent import owned, personal_agent_on  # noqa: F401  (module on, user permitted)
 from tests.test_personal_agent_im_actions import CONN, im, inbound  # noqa: F401
 from tests.test_personal_agent_routing import acting, claim, counting, expire, sessions, tools_for  # noqa: F401
-from personal_agent.scheduling import heartbeat
-from personal_agent.constants import SCHEDULE_KEY_PREFIX
+from personal_agent.scheduling import heartbeat, proactive_state
+from personal_agent.constants import HEARTBEAT_EVENT, SCHEDULE_KEY_PREFIX
 
 
 async def run(turn_id, execute, owner="worker"):
@@ -52,7 +52,7 @@ def platform_row(factory, ident, role, content, extra, trigger=None):
 
 
 def heartbeat_row(factory, ident):
-    platform_row(factory, ident, "system", "[Heartbeat] now", {"event": heartbeat.EVENT, "slot": 1}, "heartbeat")
+    platform_row(factory, ident, "system", "[Heartbeat] now", {"event": HEARTBEAT_EVENT, "slot": 1}, "heartbeat")
 
 
 async def test_five_messages_while_idle_are_answered_in_one_turn(sessions):
@@ -94,7 +94,7 @@ def test_conversations_are_not_merged_and_go_in_order(sessions):
 
 
 def test_a_stale_heartbeat_behind_messages_is_still_dropped(sessions, monkeypatch):
-    monkeypatch.setattr(heartbeat, "SessionLocal", sessions)
+    monkeypatch.setattr(proactive_state, "SessionLocal", sessions)
     heartbeat_row(sessions, "pa_hb_1")
     with sessions() as db:
         db.get(PersonalMessageInbox, "pa_hb_1").created_at = datetime.now(timezone.utc) - timedelta(seconds=heartbeat.STALE_SEC + 60)

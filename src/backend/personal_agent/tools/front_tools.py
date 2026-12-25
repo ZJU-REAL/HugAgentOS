@@ -1,158 +1,35 @@
 """Tools of the agent's own turn: delegate to tasks, read them, remember, schedule.
 
-They act only while the turn that runs them still holds its lease (see router/turn.owned).
 Work with external effects (Bash, files, email, the computer, writes to the user's
 HugAgentOS) belongs to tasks; a turn may only read the user's HugAgentOS sessions.
+What each tool may do is checked at every call (front_access.TurnAccess); which tools a
+turn gets at all follows from its Grants.
 """
-from core.llm.factory.tools.definitions import function_tool
 from contextlib import contextmanager
-from typing import Literal
+
 from agentscope.tool._response import ToolChunk
 from sqlalchemy import select
-from core.db.engine import SessionLocal
-from core.db.models import ChatMessage
-from personal_agent.models import PersonalAgent
-from personal_agent.tasks import task_ops
-from core.db.threads import off_loop
-from personal_agent.tools.responses import response
-from personal_agent.constants import (
-    EVENT_ROLE, HEARTBEAT_KEY_PREFIX, JOURNAL_DIR, MEMORY_DIR, PROACTIVE_DRAFTS, WORKSPACE, WRITER_ONLINE,
-)
 
-def proactive_note(payload, now=None):
-    """The last line of a proactive task's goal: which check started it and the period it covers.
-    The task sees the goal, not the check's context, and its rules differ by the time of day."""
-    import time
-    payload = payload or {}
-    window, since = payload.get("window"), (payload.get("found") or {}).get("since")
-    if window == "idle" and since:
-        hours = str(max(1, -int(-((now or time.time()) - since) // 3600)))
-        return ("This is an idle proactive check: look only at what is new in the last " + hours
-                + " hours (for mail, since_hours=" + hours + ").")
-    return {"morning": "This is the morning proactive check.", "evening": "This is the evening proactive check.",
-            "idle": "This is an idle proactive check: look only at what is new since the last check.",
-            "manual": "The user started this proactive check by hand.",
-            "audit": "This is the weekly full proactive check, in the evening: look at the mail of the last 14 days "
-                     "(since_hours=336).",
-            }.get(window)
+from core.db.models import ChatMessage
+from core.db.threads import off_loop
+from core.llm.factory.tools.definitions import function_tool
+from personal_agent.constants import EVENT_ROLE
+from personal_agent.models import PersonalAgent
+from personal_agent.tools.front_access import TurnAccess
+from personal_agent.tools.front_memory import build_memory_tools
+from personal_agent.tools.front_tasks import build_task_tools
+from personal_agent.tools.responses import response
+
 
 def register_front_tools(toolkit, request, loader=None):
     from personal_agent.conversation.router import kinds
-    from personal_agent.scheduling import proactive_tasks
-    from personal_agent.conversation.router.turn import current_turn, owned
-    from personal_agent.workspace.files import read_file, relative, write_file
+    from personal_agent.conversation.router.turn import current_turn
     from personal_agent.scheduling.schedules import listing
-    from personal_agent.context import AgentContext
-    from personal_agent.memory import store
     ident, uid = request.profile_ref, str(request.current_user_id)
-    versions = {}
-
-    def turn(changes_tasks=False, beat_ok=False):
-        """The running turn. changes_tasks: only the user's messages may change tasks; beat_ok also lets
-        a proactive check start its one task."""
-        state = current_turn.get()
-        if not state or state.id != ident: raise PermissionError("This conversation turn is not active")
-        if changes_tasks and not state.grants.change_tasks and not (beat_ok and state.grants.create_one_task):
-            raise PermissionError("This turn reports a result; tasks change only on the user's request")
-        return state
-
-    @contextmanager
-    def checked(state, lock=False):
-        """A session in which the turn still holds its lease."""
-        with SessionLocal() as db:
-            owned(db, state, lock)
-            yield db
-
-    @contextmanager
-    def changing(state, sources=None):
-        """The owner's service and the message the change comes from (the first of sources);
-        commits when the block succeeds. Read results inside the block: rows are expired after the commit."""
-        sources = sources or state.sources()
-        with checked(state, lock=True) as db:
-            yield AgentContext(db, uid, chat_id=state.chat_id), db.get(ChatMessage, sources[0].message_id)
-            db.commit()
-
-    def attribute(db, task, others, context=False):
-        """Link the other messages a task change came from. context: a new task's context also covers them."""
-        for trigger in others:
-            task_ops.link(db, trigger.message_id, task.id, "related")
-            seq = db.get(ChatMessage, trigger.message_id).chat_seq
-            if context and (task.context_seq or 0) < seq: task.context_seq = seq
-
-    @off_loop
-    def pa_task_create(goal: str, title: str = "", related_task_ids: list[str] | None = None,
-                       from_messages: list[int] | None = None) -> ToolChunk:
-        """Start a background task. goal: a self-contained instruction in the user's language with the
-        requirements and the expected result; the task sees only the last few messages. title: a short
-        name of at most 20 characters. related_task_ids: existing tasks this new deliverable builds on.
-        from_messages: when this turn has numbered inputs, the numbers ([#n]) of the user's messages the task
-        comes from; omitted, all of them. Files attached to those messages go to the task."""
-        state = turn(changes_tasks=True, beat_ok=True)
-        beat = not state.grants.change_tasks
-        if beat and state.count >= 1: raise PermissionError("A proactive check starts at most one task")
-        # The key repeats on a retried turn, so the same task is not started twice.
-        # A heartbeat's key marks the task as unattended: its result may stay quiet.
-        key = (HEARTBEAT_KEY_PREFIX + "task:" + state.head) if beat else "turn:" + state.head + ":" + str(state.count)
-        if beat and (goal or "").strip():
-            # The worker's system prompt is the same for every task (a shared cache prefix), so the
-            # rules of a proactive task follow its goal.
-            from personal_agent.workspace.prompting import prompt_part
-            goal = (goal or "").rstrip() + "\n\n" + prompt_part("task_proactive")
-            note = proactive_note(state.triggers[0].payload)
-            if note: goal += "\n\n" + note
-        sources = state.sources(from_messages)
-        with changing(state, sources) as (svc, message):
-            task = task_ops.create(svc, message, goal, key[:100],
-                attachments=state.attachments(sources), related=related_task_ids or [], title=title)
-            attribute(svc.db, task, sources[1:], context=True)
-            # What a proactive check prepared is the agent's own idea: a task that acts on it asks first.
-            if not beat and (PROACTIVE_DRAFTS.rstrip("/") in goal or kinds.answers_summary(svc.db, state.chat_id, state.messages)):
-                proactive_tasks.mark_followup(task)
-            result = {"started": True, "task_id": task.id, "title": task.label_text}
-        state.count += 1
-        return response(result)
-
-    @off_loop
-    def pa_task_update(task_id: str, instruction: str, from_messages: list[int] | None = None) -> ToolChunk:
-        """Continue or change one existing task, including a completed task. Use only for a clear follow-up to its goal or result, never because it is recent or the only task. Read pa_task_get first before updating a task unless the user explicitly selected its ID. instruction: only what applies to this task. from_messages: as for pa_task_create."""
-        state = turn(changes_tasks=True)
-        sources = state.sources(from_messages)
-        selected = state.selected(sources)
-        if selected and task_id not in selected:
-            # In a turn with several inputs, another message's selection must not block this one.
-            raise ValueError("The user selected a different task for these messages; do not redirect them."
-                             + (" If another input of this turn asks about this task, pass that input's number"
-                                " as from_messages." if from_messages is None and len(state.triggers) > 1 else ""))
-        if task_id not in selected and task_id not in state.inspected_tasks:
-            raise ValueError("Read pa_task_get first and check that the latest user message continues its goal or result. If unrelated, answer directly or create a new task; if ambiguous, ask the user.")
-        with changing(state, sources) as (svc, message):
-            task = task_ops.update_task(svc, message, task_id, instruction, attachments=state.attachments(sources))
-            attribute(svc.db, task, sources[1:])
-            result = {"updated": True, "status": task.status}
-        return response(result)
-
-    @off_loop
-    def pa_task_control(task_id: str, action: Literal["pause", "resume", "cancel"]) -> ToolChunk:
-        """Pause, resume or cancel one task. Resume never approves a pending action; the user approves
-        those in the approval card. Resume applies to waiting tasks; to continue a completed, failed or
-        cancelled task, read it and use pa_task_update with the user's follow-up instruction."""
-        with changing(turn(changes_tasks=True)) as (svc, message):
-            result = {"status": task_ops.control(svc, message, task_id, action).status}
-        return response(result)
-
-    @off_loop
-    def pa_task_get(task_id: str) -> ToolChunk:
-        """Read one task: goal, status, progress, the user's updates and the result."""
-        from personal_agent.conversation.associations import instructions
-        current = turn()
-        with checked(current) as db:
-            task = AgentContext(db, uid, chat_id=current.chat_id).tasks.get(task_id)
-            state = task.checkpoint or {}
-            current.inspected_tasks.add(task_id)
-            return response({"title": task.label_text, "goal": task.goal[:4000], "status": task.status,
-                "waiting_reason": task.waiting_reason, "progress": state.get("progress"), "pending_approval": bool(state.get("pending_approval")),
-                "updates": instructions(db, current.chat_id, task.id, 10),
-                "result": (task.result or "")[:12000], "updated": task.updated_at})
+    access = TurnAccess(ident, uid)
+    turn, checked, attended = access.turn, access.checked, access.attended
+    pa_task_create, pa_task_update, pa_task_control, pa_task_get = build_task_tools(access)
+    pa_memory_read, pa_memory_search, pa_memory_edit, pa_memory_write = build_memory_tools(access)
 
     @off_loop
     def pa_history_search(query: str, limit: int = 10) -> ToolChunk:
@@ -163,92 +40,6 @@ def register_front_tools(toolkit, request, loader=None):
                 ChatMessage.role.in_(["user", "assistant", EVENT_ROLE]), ChatMessage.content.ilike("%" + query[:200] + "%"))
                 .order_by(ChatMessage.chat_seq.desc()).limit(max(1, min(30, limit)))).all()
             return response([{"role": kinds.speaker_role(m), "at": m.created_at, "content": m.content[:3000]} for m in rows])
-
-    def attended():
-        """Refuse a change of memory, persona or the list in a turn nobody attends: what a proactive
-        check or its task read on the internet, in mail or in chats must not be written down as fact."""
-        if turn().grants.unattended: raise PermissionError("A proactive turn does not change memory, persona files or the list")
-
-    def workspace():
-        """The agent whose workspace files the turn may change."""
-        state = turn()
-        with checked(state): return state.agent_id
-
-    def saved(data):
-        # A hand-written name line in IDENTITY.md renames the agent everywhere, as in the editor.
-        if data["path"] == WORKSPACE + "/IDENTITY.md":
-            with SessionLocal() as db: AgentContext(db, uid).identity.adopt_identity_name(data.get("content") or "")
-        return response({"path": data["path"], "saved": True})
-
-    def remember(change):
-        """Save a memory file through the store as this turn (writer ONLINE, the turn's source id)."""
-        state = turn()
-        with checked(state) as db:
-            data = change(db, db.get(PersonalAgent, state.agent_id), state.source_id)
-            version = data.pop("version")
-            db.commit()
-        versions[data["path"]] = data["etag"]
-        return response({"path": data["path"], "saved": True, "changed": version is not None})
-
-    @off_loop
-    def pa_memory_read(path: str, offset: int = 0, limit: int = 60) -> ToolChunk:
-        """Read a memory page or a workspace file. A page under memory/ or journal/ is read by lines:
-        offset is the first line (0-based), limit the number of lines (default the first 60; a large
-        page starts with its ## Current picture). USER.md, MEMORY.md and the persona files
-        (AGENTS.md, SOUL.md, IDENTITY.md, HEARTBEAT.md, BOOTSTRAP.md) are returned whole."""
-        data = read_file(workspace(), path)
-        versions[data["path"]] = data["etag"]
-        text = data["content"] or ""
-        rel = data["path"][len(WORKSPACE) + 1:]
-        if rel.split("/")[0] not in (MEMORY_DIR, JOURNAL_DIR):
-            return response({"path": data["path"], "content": text[:50000], "truncated": data["truncated"] or len(text) > 50000})
-        from personal_agent.memory import usage
-        usage.touch(workspace(), [rel])
-        lines = text.splitlines()
-        start, count = max(0, offset), max(1, min(limit, 400))
-        part = "\n".join(lines[start:start + count])[:50000]
-        return response({"path": data["path"], "content": part, "offset": start, "lines": len(lines),
-                         "more": start + count < len(lines), "truncated": data["truncated"]})
-
-    @off_loop
-    def pa_memory_search(query: str) -> ToolChunk:
-        """Search the memory wiki and the daily records (journal/) for words. Returns the pages whose
-        name, description or aliases match, the matching lines of pages (path and line number) and
-        matching journal lines, newest day first. Search before you create a page."""
-        from personal_agent.memory.search import search
-        return response(search(workspace(), query[:200], used=True))
-
-    @off_loop
-    def pa_memory_edit(path: str, old_string: str, new_string: str) -> ToolChunk:
-        """Replace one exact, unique passage of a memory page (memory/<type>-<name>.md), USER.md,
-        MEMORY.md or a persona file. Read the file first. A fact line you add or change ends with
-        [src: <本轮来源 id> | as-of: <YYYY-MM-DD>]; correct an outdated fact as "was X until <date>"."""
-        attended()
-        if store.is_memory(relative(path)):
-            return remember(lambda db, agent, sid: store.edit(db, agent, path, old_string, new_string,
-                                                              writer=WRITER_ONLINE, source_id=sid))
-        agent = workspace()
-        current = read_file(agent, path)
-        text = current["content"] or ""
-        if not old_string or text.count(old_string) != 1: raise ValueError("old_string must occur exactly once; read the file again")
-        data = write_file(agent, path, text.replace(old_string, new_string, 1), current["etag"])
-        versions[data["path"]] = data["etag"]
-        return saved(data)
-
-    @off_loop
-    def pa_memory_write(path: str, content: str) -> ToolChunk:
-        """Create a memory page, or replace one you have read: memory/<type>-<name>.md with the
-        frontmatter and fact lines that memory/_schema.md describes. Also creates or replaces USER.md,
-        MEMORY.md or a persona file. Search first and update the page that exists instead of making
-        another. memory/_index.md, memory/_schema.md and journal/ are written by the platform."""
-        attended()
-        target = WORKSPACE + "/" + relative(path)
-        if store.is_memory(relative(path)):
-            return remember(lambda db, agent, sid: store.write(db, agent, path, content, versions.get(target, ""),
-                                                               writer=WRITER_ONLINE, source_id=sid))
-        data = write_file(workspace(), path, content, versions.get(target, ""))
-        versions[target] = data["etag"]
-        return saved(data)
 
     from personal_agent.tools._shared import build_schedule_tools, build_set_name_tool
 
@@ -285,22 +76,22 @@ def register_front_tools(toolkit, request, loader=None):
         not want to hear of that matter again. Call it without refs to list the matters told lately (ref,
         title, what was said, date); then call it with the ref of each matter the user means. A whole kind
         of matter is not dismissed here: change its item in HEARTBEAT.md instead."""
-        from personal_agent.scheduling import heartbeat
+        from personal_agent.scheduling import proactive_told
         # Only the user says what not to raise again: a result or a check cannot silence a matter.
         state = turn(changes_tasks=True)
         if refs:
             with checked(state): pass
-            done = heartbeat.dismiss_told(state.agent_id, refs)
+            done = proactive_told.dismiss_told(state.agent_id, refs)
             if not done: raise ValueError("No told matter has this ref; call the tool without refs to list them")
             return response({"dismissed": done})
         with checked(state) as db:
             agent = db.get(PersonalAgent, state.agent_id)
             said = {}
-            for row in db.scalars(select(ChatMessage).where(ChatMessage.chat_id == agent.chat_id, ChatMessage.role == "assistant")
-                                  .order_by(ChatMessage.chat_seq.desc()).limit(200)):
-                for item in (row.extra_data or {}).get("proactive_refs") or []: said.setdefault(item["ref"], item["text"])
+            for extra in db.scalars(select(ChatMessage.extra_data).where(ChatMessage.chat_id == agent.chat_id, ChatMessage.role == "assistant")
+                                    .order_by(ChatMessage.chat_seq.desc()).limit(200)):
+                for item in (extra or {}).get("proactive_refs") or []: said.setdefault(item["ref"], item["text"])
             listed = []
-            for item in heartbeat.told_list(agent.config)[:40]:
+            for item in proactive_told.told_list(agent.config)[:40]:
                 # A tag is kept as the model wrote it, sometimes only the id that the matter's ref carries.
                 text = next((text for ref, text in said.items() if ref == item["ref"] or ref in item["ref"].split(":")), None)
                 listed.append({"ref": item["ref"], "title": item.get("title"), "said": text, "told": item["at"], "dismissed": item["dismissed"]})

@@ -20,6 +20,10 @@ from personal_agent.scheduling.schedules import user_zone, zone
 from personal_agent.constants import DREAMING_KEY, DREAMING_MAX_ATTEMPTS, FILE_MEMORY_KEY, MEMORY_LEASE_KEY
 
 
+# Run rows one statement of plan() reads.
+_PLAN_BATCH = 500
+
+
 class LeaseLost(RuntimeError):
     """The run no longer owns the memory lease, or the agent was paused mid-run."""
 
@@ -60,8 +64,12 @@ def locked(db, ident):
     return db.scalar(select(PersonalAgent).where(PersonalAgent.id == ident).with_for_update().execution_options(populate_existing=True))
 
 
+def _run_id(agent):
+    return ((agent.config or {}).get("dreaming_state") or {}).get("run_id")
+
+
 def current(db, agent):
-    ident = ((agent.config or {}).get("dreaming_state") or {}).get("run_id")
+    ident = _run_id(agent)
     return db.get(ChatMessage, ident) if ident else None
 
 
@@ -75,8 +83,10 @@ def save(row, data):
 
 def pending_query(agent):
     """Journal receipts written to the journal and not yet dreamed, oldest first."""
+    from personal_agent.conversation.conversations import own_chat_ids
     receipt = ChatMessage.extra_data[FILE_MEMORY_KEY]
     return select(ChatMessage).where(
+        ChatMessage.chat_id.in_(own_chat_ids(agent)),
         receipt["agent_id"].as_string() == agent.id,
         receipt["status"].as_string() == "written",
         receipt["dreamed"].as_boolean().is_not(True),
@@ -204,15 +214,16 @@ def renew(sessions, ident, run_id, owner):
         db.commit()
 
 
-def due_at(agent, row, data, now):
+def due_at(agent, exists, data, now):
     """When this agent next needs the Dreaming loop: a timestamp (now or later), or None.
+    exists: the agent has a current run; data is its run_state.
 
     Mirrors claim(): a pending or retrying run waits for its retry time and for a live lease
     to expire (a crashed attempt is recovered then); a failed run waits for the next slot;
     otherwise the next nightly slot, or now when this slot is still unspent."""
     if agent.status != "ready": return None
     status = data.get("status")
-    if row is not None and status in ("pending", "running", "retry"):
+    if exists and status in ("pending", "running", "retry"):
         lease = (agent.config or {}).get(MEMORY_LEASE_KEY) or {}
         return max(now, data.get("next_retry", 0) or 0, lease.get("until", 0) if memory_state.busy(agent) else 0)
     if status == "failed": return max(now, schedule(agent.config, data.get("started_at", 0))[1])
@@ -225,11 +236,23 @@ def plan(sessions, now):
     """(agents due now, the earliest later time any agent is due or None)."""
     due, later = [], None
     with sessions() as db:
-        for agent in db.scalars(select(PersonalAgent).where(PersonalAgent.status == "ready")):
-            row = current(db, agent)
-            at = due_at(agent, row, run_state(row), now)
+        agents = db.scalars(select(PersonalAgent).where(PersonalAgent.status == "ready")).all()
+        states = _run_states(db, agents)
+        for agent in agents:
+            data = states.get(_run_id(agent))
+            at = due_at(agent, data is not None, data or {}, now)
             if at is None: continue
             if at <= now: due.append(agent.id)
             elif later is None or at < later: later = at
     return due, later
+
+
+def _run_states(db, agents):
+    """{run id: run_state} of the agents' current runs that exist, read in batches: plan() looks at every agent."""
+    idents, states = [ident for agent in agents if (ident := _run_id(agent))], {}
+    for start in range(0, len(idents), _PLAN_BATCH):
+        for ident, extra in db.execute(select(ChatMessage.message_id, ChatMessage.extra_data).where(
+                ChatMessage.message_id.in_(idents[start:start + _PLAN_BATCH]))):
+            states[ident] = dict((extra or {}).get(DREAMING_KEY) or {})
+    return states
 

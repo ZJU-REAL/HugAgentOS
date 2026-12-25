@@ -16,6 +16,7 @@ import core.runs.runtime as runtime
 import core.chat.service as services_ChatService_module
 import core.runs.journal as run_journal
 from core.db.models import ChatRun
+from core.db.threads import run_db
 from core.infra.logging import get_logger
 from core.chat.service import ChatService
 
@@ -30,7 +31,7 @@ def _persisted_history(chat_service: ChatService, chat_id: str) -> List[Dict[str
     """
     from core.chat.compaction.service import _load_history
 
-    return writer._json_safe(_load_history(chat_service, chat_id, repair=False))
+    return _load_history(chat_service, chat_id, repair=False)
 
 
 def _commit_queued_handoff_in_session(
@@ -238,7 +239,9 @@ async def _write_queued_run_started_projection(
 ) -> None:
     """Best-effort event projection; the queue API is the durable backfill seam."""
     try:
-        offset = ownership.journal().allocate_event_offset(source_run_id, terminal=True)
+        offset = await run_db(
+            ownership.journal().allocate_event_offset, source_run_id, terminal=True
+        )
         await writer.xadd_event(
             source_run_id,
             offset,

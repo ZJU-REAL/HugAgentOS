@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from functools import partial
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from features.knowledge.wiki.config import WikiConfig
 from features.knowledge.wiki.extract import CandidateItem, parse_candidates
@@ -77,29 +78,28 @@ def _parse_new_slugs(payload: Optional[Dict[str, Any]]) -> Tuple[List[CandidateI
             citations[item.slug] = chunk_ids
     return items, citations
 
-def annotate_citations(
+CitationBatch = List[Tuple[str, Any]]
+
+def citation_calls(
     *,
     candidates: Sequence[CandidateItem],
     chunks: Sequence[Any],
     config: WikiConfig,
     budget: LLMBudget,
-) -> Tuple[Dict[str, List[str]], List[CandidateItem]]:
-    """为候选条目标注支撑分块。"""
+) -> List[Tuple[CitationBatch, Callable[[], Optional[Dict[str, Any]]]]]:
+    """每批分块一次模型调用；各批互不依赖，由调用方决定并发，结果交给 :func:`merge_citations`。"""
     if not candidates or not chunks:
-        return {}, []
-    batches = split_into_batches(chunks, config.citation_chunk_batch)
+        return []
     candidates_xml = render_candidates_xml(candidates)
-    merged: Dict[str, List[str]] = {}
-    discovered: Dict[str, CandidateItem] = {}
-    for batch in batches:
-        short_to_real = {short_id: getattr(chunk, "chunk_id", "") for short_id, chunk in batch}
+
+    def ask(batch: CitationBatch) -> Optional[Dict[str, Any]]:
         prompt = CHUNK_CITATION_PROMPT.format(
             language=config.language,
             candidate_slugs=candidates_xml,
             chunks_xml=render_chunks_xml(batch),
         )
         prompt = append_business_instructions(prompt, config.extraction_instructions, "extraction")
-        payload = call_llm_json(
+        return call_llm_json(
             system=None,
             user=prompt,
             budget=budget,
@@ -107,8 +107,18 @@ def annotate_citations(
             max_tokens=4000,
             purpose="引文标注",
         )
+    return [(batch, partial(ask, batch)) for batch in split_into_batches(chunks, config.citation_chunk_batch)]
+
+def merge_citations(
+    answers: Sequence[Tuple[CitationBatch, Optional[Dict[str, Any]]]],
+) -> Tuple[Dict[str, List[str]], List[CandidateItem]]:
+    """按批次顺序合并各批回答：条目 → 支撑分块，以及标注时新发现的条目。"""
+    merged: Dict[str, List[str]] = {}
+    discovered: Dict[str, CandidateItem] = {}
+    for batch, payload in answers:
         if payload is None:
             continue
+        short_to_real = {short_id: getattr(chunk, "chunk_id", "") for short_id, chunk in batch}
         new_items, new_citations = _parse_new_slugs(payload)
         for item in new_items:
             discovered.setdefault(item.slug, item)
@@ -120,7 +130,7 @@ def annotate_citations(
                 bucket = merged.setdefault(slug, [])
                 if real_id not in bucket:
                     bucket.append(real_id)
-    logger.info("Wiki 引文标注完成：%d 批，%d 个条目获得引文，新发现 %d 个条目", len(batches), len(merged), len(discovered),)
+    logger.info("Wiki 引文标注完成：%d 批，%d 个条目获得引文，新发现 %d 个条目", len(answers), len(merged), len(discovered),)
     return merged, list(discovered.values())
 
 def apply_citations(

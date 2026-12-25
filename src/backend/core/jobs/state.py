@@ -51,7 +51,7 @@ def snapshot(jid):
             created_at=job.created_at,
             error=job.error_message,
             stats=svc.stats(jid),
-            budget_left=svc.budget_left(jid),
+            budget_left=svc.budget_left_of(job),
         )
 
 

@@ -3,8 +3,8 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Sequence
-from core.evolution import constants as evolution_constants
 from core.evolution.constants import (
+    MIN_SUPPORT,
     PATTERN_REPEATED_FAILURE,
     PATTERN_SUCCESS_SUBSEQUENCE,
     SKILL_MIN_SUCCESS_RATE,
@@ -30,7 +30,7 @@ def pattern_signature(items: Sequence[str]) -> str:
     return "→".join(items)
 
 
-def discover_patterns(episodes: List[Dict[str, Any]]) -> List[Pattern]:
+def discover_patterns(episodes: List[Dict[str, Any]], *, min_support: int = MIN_SUPPORT) -> List[Pattern]:
     """Cluster episodes into recurring shapes.
 
     ``episodes`` are plain dicts so this stays testable without a database and
@@ -55,7 +55,7 @@ def discover_patterns(episodes: List[Dict[str, Any]]) -> List[Pattern]:
         failures = [e for e in group if e.get("verdict") == "failed"]
         rate = len(successes) / len(group)
 
-        if len(successes) >= evolution_constants.MIN_SUPPORT and rate >= SKILL_MIN_SUCCESS_RATE:
+        if len(successes) >= min_support and rate >= SKILL_MIN_SUCCESS_RATE:
             patterns.append(
                 Pattern(
                     kind=PATTERN_SUCCESS_SUBSEQUENCE,
@@ -66,7 +66,7 @@ def discover_patterns(episodes: List[Dict[str, Any]]) -> List[Pattern]:
                     tool_sequence=signature.split("→"),
                 )
             )
-        if len(failures) >= evolution_constants.MIN_SUPPORT:
+        if len(failures) >= min_support:
             patterns.append(
                 Pattern(
                     kind=PATTERN_REPEATED_FAILURE,
@@ -79,7 +79,7 @@ def discover_patterns(episodes: List[Dict[str, Any]]) -> List[Pattern]:
             )
 
     for signature, group in by_skill_seq.items():
-        if len(group) >= max(WORKFLOW_MIN_COMBO_FREQUENCY, evolution_constants.MIN_SUPPORT):
+        if len(group) >= max(WORKFLOW_MIN_COMBO_FREQUENCY, min_support):
             successes = [e for e in group if e.get("verdict") == "success"]
             patterns.append(
                 Pattern(

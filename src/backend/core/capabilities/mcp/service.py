@@ -72,15 +72,24 @@ class McpServerConfigService:
         if not use_cache:
             with self._lock:
                 return self._load_from_db(enabled_only, strict=True)
-        if self._cache is not None and (time.monotonic() - self._cache_ts) < _CACHE_TTL and self._revision_current():
-            return self._cached(enabled_only)
+        if (time.monotonic() - self._cache_ts) < _CACHE_TTL and self._revision_current():
+            # Read once: another thread may invalidate the cache at any point here.
+            cached = self._cached(enabled_only)
+            if cached is not None:
+                return cached
         with self._lock:
-            if self._cache is not None and (time.monotonic() - self._cache_ts) < _CACHE_TTL:
-                return self._cached(enabled_only)
+            if (time.monotonic() - self._cache_ts) < _CACHE_TTL:
+                cached = self._cached(enabled_only)
+                if cached is not None:
+                    return cached
             return self._load_from_db(enabled_only)
 
-    def _cached(self, enabled_only: bool) -> Dict[str, dict]:
-        return dict(self._cache if enabled_only else self._cache_all or self._cache)
+    def _cached(self, enabled_only: bool) -> Optional[Dict[str, dict]]:
+        """A copy of the cached servers, or None when nothing is cached."""
+        enabled, everything = self._cache, self._cache_all
+        if enabled is None:
+            return None
+        return dict(enabled if enabled_only else everything or enabled)
 
     def _revision_current(self) -> bool:
         from core.db.capability_revision import current_revision
@@ -127,9 +136,7 @@ class McpServerConfigService:
             logger.warning("[mcp_service] Failed to load from DB: %s", exc)
             if strict:
                 raise
-            if self._cache is not None:
-                return self._cached(enabled_only)
-            return {}
+            return self._cached(enabled_only) or {}
 
         self._cache, self._cache_all = enabled_map, all_map
         self._cache_ts, self._cache_rev = time.monotonic(), revision

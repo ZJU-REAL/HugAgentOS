@@ -109,6 +109,11 @@ JOB_RETRACT = "retract"
 # Wiki job kind: rebuild the index (persisted). Used by wiki/jobs.py, wiki/worker.py.
 JOB_FINALIZE = "finalize"
 
+# Change-signal key announced when a document is queued for indexing.
+# Used by index_queue.py, index_worker.py.
+INDEX_QUEUE_SIGNAL = "kb-index-queue"
+
+
 # ── Limits and timeouts ─────────────────────────────────────────────────────
 
 # Milvus title field size (bytes).

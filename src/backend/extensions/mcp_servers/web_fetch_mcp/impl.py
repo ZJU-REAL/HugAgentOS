@@ -6,6 +6,7 @@ Fetches a URL and extracts content as text, markdown, or raw HTML.
 from __future__ import annotations
 
 import asyncio
+import codecs
 import re
 from datetime import datetime, timezone
 from typing import Literal
@@ -13,6 +14,8 @@ from urllib.parse import urlsplit
 
 import httpx
 from bs4 import BeautifulSoup, Tag
+from bs4.dammit import EncodingDetector
+from extensions.mcp_servers._backend import tls_context
 
 _HEADERS = {
     "User-Agent": (
@@ -53,6 +56,7 @@ async def fetch_url(
             timeout=20.0,
             follow_redirects=True,
             max_redirects=5,
+            verify=tls_context(),
         ) as client:
             async with client.stream("GET", url) as resp:
                 resp.raise_for_status()
@@ -66,11 +70,11 @@ async def fetch_url(
                     if len(chunk) > room:
                         download_truncated = True
                         break
-                html = b"".join(chunks).decode(resp.encoding or "utf-8", errors="replace")
+                declared = resp.encoding if resp.charset_encoding else None
                 final_url = str(resp.url)
 
     # Parsing up to MAX_RESPONSE_BYTES of HTML is CPU-bound; keep it off the event loop.
-    title, content = await asyncio.to_thread(_extract, html, extract_mode)
+    title, content = await asyncio.to_thread(_read_page, b"".join(chunks), declared, extract_mode)
     text = content[:max_chars]
     return {
         "result": text,
@@ -83,6 +87,27 @@ async def fetch_url(
         "content_truncated": download_truncated or len(content) > max_chars,
         "download_truncated": download_truncated,
     }
+
+
+def _read_page(raw: bytes, declared: str | None, extract_mode: str) -> tuple[str | None, str]:
+    return _extract(_decode(raw, declared), extract_mode)
+
+
+def _decode(raw: bytes, declared: str | None) -> str:
+    """The page as text: by the charset of the HTTP header, else UTF-8 when it is UTF-8, else the
+    charset the page itself declares (many Chinese pages say GB2312 only in a <meta> tag)."""
+    if declared:
+        return raw.decode(declared, errors="replace")
+    try:
+        # Not final: the download may have been cut inside a character.
+        codecs.getincrementaldecoder("utf-8")().decode(raw)
+    except UnicodeDecodeError:
+        found = (EncodingDetector.find_declared_encoding(raw, is_html=True) or "utf-8").lower()
+        try:
+            return raw.decode("gb18030" if found in {"gb2312", "gbk"} else found, errors="replace")
+        except LookupError:
+            pass
+    return raw.decode("utf-8", errors="replace")
 
 
 def _extract(html: str, extract_mode: str) -> tuple[str | None, str]:
@@ -101,24 +126,52 @@ def _to_text(soup: BeautifulSoup) -> str:
     """Extract clean text from parsed HTML."""
     text: str = soup.get_text(separator="\n", strip=True)
     # Remove any residual <style>...</style> or <script>...</script> that survived parsing
-    text = re.sub(r"<style[^>]*>.*?</style>", "", text, flags=re.DOTALL | re.IGNORECASE)
-    text = re.sub(r"<script[^>]*>.*?</script>", "", text, flags=re.DOTALL | re.IGNORECASE)
+    text = _without_blocks(text, "style")
+    text = _without_blocks(text, "script")
     # Remove orphaned opening tags (e.g. <style ...> without closing tag)
-    text = re.sub(r"<(?:style|script)[^>]*>[^<]*", "", text, flags=re.IGNORECASE)
+    text = _without_blocks(text, "(?:style|script)", close=r"(?=<)|\Z")
     # Collapse multiple blank lines
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()
 
 
+def _without_blocks(text: str, name: str, close: str | None = None) -> str:
+    """The text without ``<name ...>`` up to and including ``close`` (default ``</name>``), ignoring case.
+
+    What re.sub(r"<name[^>]*>.*?</name>") removes, but in one pass: that expression reads to the end of
+    the text for every opening tag without a closing one, which takes minutes on a page made for it.
+    """
+    opening = re.compile("<" + name, re.IGNORECASE)
+    closing = re.compile(close or "</" + name + ">", re.IGNORECASE)
+    kept, position = [], 0
+    while (start := opening.search(text, position)) is not None:
+        inside = text.find(">", start.end())
+        end = closing.search(text, inside + 1) if inside >= 0 else None
+        if end is None:
+            # Nothing closes this tag, so nothing closes a later one either.
+            break
+        kept.append(text[position : start.start()])
+        position = end.end()
+    return "".join(kept) + text[position:]
+
+
 def _to_markdown(soup: BeautifulSoup) -> str:
     """Convert parsed HTML to simplified Markdown."""
     parts: list[str] = []
+    # The caller keeps at most MAX_CONTENT_CHARS; the rest is room for the blank lines collapsed below.
+    limit = 4 * MAX_CONTENT_CHARS
 
     body = soup.find("body") or soup
 
+    counted = size = 0
     for elem in body.descendants:
         if not isinstance(elem, Tag):
             continue
+        if len(parts) > counted:
+            size += sum(map(len, parts[counted:]))
+            counted = len(parts)
+            if size > limit:
+                break
 
         tag = elem.name
 
@@ -163,7 +216,7 @@ def _to_markdown(soup: BeautifulSoup) -> str:
 
         # Tables
         elif tag == "table":
-            table_md = _table_to_markdown(elem)
+            table_md = _table_to_markdown(elem, limit)
             if table_md:
                 parts.append(f"\n{table_md}\n")
 
@@ -173,8 +226,8 @@ def _to_markdown(soup: BeautifulSoup) -> str:
     return result.strip()
 
 
-def _table_to_markdown(table: Tag) -> str:
-    """Convert an HTML table to Markdown table."""
+def _table_to_markdown(table: Tag, limit: int) -> str:
+    """Convert an HTML table to Markdown table; stops once it is longer than ``limit``."""
     rows: list[list[str]] = []
     for tr in table.find_all("tr"):
         cells = [(td.get_text(strip=True) or "") for td in tr.find_all(["td", "th"])]
@@ -186,16 +239,18 @@ def _table_to_markdown(table: Tag) -> str:
 
     # Normalize column count
     max_cols = max(len(r) for r in rows)
-    for r in rows:
-        while len(r) < max_cols:
-            r.append("")
 
-    lines = []
+    def line(cells: list[str]) -> str:
+        return "| " + " | ".join(cells + [""] * (max_cols - len(cells))) + " |"
+
     # Header row
-    lines.append("| " + " | ".join(rows[0]) + " |")
-    lines.append("| " + " | ".join("---" for _ in rows[0]) + " |")
+    lines = [line(rows[0]), "| " + " | ".join(["---"] * max_cols) + " |"]
+    size = sum(map(len, lines))
     # Data rows
     for row in rows[1:]:
-        lines.append("| " + " | ".join(row) + " |")
+        if size > limit:
+            break
+        lines.append(line(row))
+        size += len(lines[-1])
 
     return "\n".join(lines)

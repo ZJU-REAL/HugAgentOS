@@ -2,7 +2,7 @@
 
 The scheduling side (when a check is due, the leads, the told record) and the task side (what a
 proactive task may do) have their own tests. Nothing of them is replaced here: the `agent` fixture
-only records what a settled summary hands to heartbeat.remember_told and first_summary_note.
+only records what a settled summary hands to proactive_told.remember_told and first_summary_note.
 """
 import time
 import uuid
@@ -16,7 +16,7 @@ from personal_agent.conversation.message_routing import admit
 from personal_agent.identity.config import update_config
 from personal_agent.models import PersonalAgent, PersonalMessageInbox, PersonalWorkItem
 from personal_agent.conversation.router import context as front, kinds, scheduler
-from personal_agent.scheduling import heartbeat, proactive_tasks, schedules
+from personal_agent.scheduling import heartbeat, proactive_state, proactive_tasks, proactive_text, proactive_told, schedules
 from tests.personal_agent_db_support import patch_pa_db
 from tests.test_personal_agent import personal_agent_on  # noqa: F401  (module on, user permitted)
 from tests.test_personal_agent_routing import claim, counting, end, offline, scripted, sessions, tools_for, turn  # noqa: F401
@@ -34,7 +34,7 @@ def agent(sessions, monkeypatch, tmp_path):
     """An agent with a workspace and a proactive list. Spies record what a settled summary remembers and
     which first-summary note it got. The agent has had its first summary, unless a test says otherwise
     (see first_summary_pending), so that a summary's text is exactly what the turn wrote."""
-    patch_pa_db(monkeypatch, sessions, heartbeat)
+    patch_pa_db(monkeypatch, sessions, proactive_state)
     monkeypatch.setenv("PERSONAL_AGENT_LOCAL_VOLUME_ROOT", str(tmp_path))
     with sessions() as db:
         agent_id = AgentContext(db, "owner").identity.ensure()["id"]
@@ -44,7 +44,7 @@ def agent(sessions, monkeypatch, tmp_path):
     workspace.mkdir(parents=True, exist_ok=True)
     (workspace / "HEARTBEAT.md").write_text(CHECKLIST, encoding="utf-8")
     state = {"factory": sessions, "agent_id": agent_id, "told": [], "noted": []}
-    remember, note = heartbeat.remember_told, heartbeat.first_summary_note
+    remember, note = proactive_told.remember_told, proactive_text.first_summary_note
 
     def remember_told(agent_id, refs, now=None, text=None):
         state["told"].append(list(refs))
@@ -53,8 +53,8 @@ def agent(sessions, monkeypatch, tmp_path):
     def first_summary_note(agent_id):
         state["noted"].append(note(agent_id))
         return state["noted"][-1]
-    monkeypatch.setattr(heartbeat, "remember_told", remember_told)
-    monkeypatch.setattr(heartbeat, "first_summary_note", first_summary_note)
+    monkeypatch.setattr(proactive_told, "remember_told", remember_told)
+    monkeypatch.setattr(proactive_text, "first_summary_note", first_summary_note)
     return state
 
 
@@ -186,7 +186,7 @@ async def test_what_a_task_summary_tells_is_under_already_told_at_the_next_check
 
 
 def test_the_task_is_told_which_check_started_it():
-    from personal_agent.tools.front_tools import proactive_note
+    from personal_agent.tools.front_tasks import proactive_note
     now = 1_800_000_000
     assert proactive_note({"window": "evening"}) == "This is the evening proactive check."
     idle = proactive_note({"window": "idle", "found": {"since": now - 2.5 * 3600}}, now)
@@ -291,7 +291,7 @@ async def test_the_user_dismisses_one_told_matter_and_only_the_user_can(factory)
     assert {item["ref"]: (item["said"], item["dismissed"]) for item in listed["told"]} == {
         "email:4813": ("王总来信问报价，我起草了回复。", False), "approval:ap_77": ("「发周报」等你批准已超过 3 小时。", False)}
     assert done == {"dismissed": ["email:4813"]} and unknown == {"error": "ValueError"}
-    assert {item["ref"]: item["dismissed"] for item in heartbeat.told_list(owner_config(factory))} == {"email:4813": True, "approval:ap_77": False}
+    assert {item["ref"]: item["dismissed"] for item in proactive_told.told_list(owner_config(factory))} == {"email:4813": True, "approval:ap_77": False}
 
 
 def pause(factory, status="paused"):
@@ -376,8 +376,8 @@ async def test_only_the_first_summary_carries_the_note_and_a_failed_settlement_d
     monkeypatch.setattr(kinds.TaskResult, "deliver", deliver)
     await turn(check(factory), scripted("(approval:ap_77)\n「发周报」等你批准已超过 3 小时。"))
     [(text, extra)] = replies(factory)
-    assert text == "「发周报」等你批准已超过 3 小时。\n\n" + agent["noted"][0] and agent["noted"][0].startswith(heartbeat.FIRST_NOTE)
-    assert heartbeat.FIRST_NOTE in str(extra.get("segments"))
+    assert text == "「发周报」等你批准已超过 3 小时。\n\n" + agent["noted"][0] and agent["noted"][0].startswith(proactive_text._FIRST_NOTE)
+    assert proactive_text._FIRST_NOTE in str(extra.get("segments"))
     await turn(check(factory), scripted("(approval:ap_78)\n「发合同」等你批准已超过 3 小时。"))
     assert replies(factory)[-1][0] == "「发合同」等你批准已超过 3 小时。"
 

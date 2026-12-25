@@ -8,7 +8,7 @@ from core.capabilities.skills.registry import split_frontmatter
 from features.marketplace import constants, submission_workflow as wf
 from features.marketplace.constants import MANIFEST_NAME, MARKETPLACE_CATEGORIES, REQUIRED_SECRETS_SNAPSHOT
 from features.marketplace.models import MarketplaceSubmission
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 
 def _skill_meta(
@@ -50,12 +50,28 @@ def public_meta(m: Dict[str, Any]) -> Dict[str, Any]:
     )
 
 
+def listed_submissions(db: Session) -> List[Dict[str, Any]]:
+    """Every approved package's listing, without reading its text and files."""
+    rows = (
+        db.query(MarketplaceSubmission, MarketplaceSubmission.extra_files[REQUIRED_SECRETS_SNAPSHOT])
+        .options(defer(MarketplaceSubmission.skill_content), defer(MarketplaceSubmission.extra_files))
+        .filter(MarketplaceSubmission.status == "approved")
+        .order_by(MarketplaceSubmission.created_at.desc())
+        .all()
+    )
+    return [_submission_meta(sub, _parse_required_secrets(snapshot)) for sub, snapshot in rows]
+
+
 def submission_public_meta(sub: MarketplaceSubmission) -> Dict[str, Any]:
+    return _submission_meta(sub, submission_required_secrets(sub))
+
+
+def _submission_meta(sub: MarketplaceSubmission, required_secrets: List[Dict[str, Any]]) -> Dict[str, Any]:
     return _skill_meta(
         slug=sub.slug, entry_name=sub.slug, display_name=sub.display_name, summary=sub.summary or "",
         category=sub.category or "社区共享", tags=sub.tags, version=sub.version or "1.0.0",
         author=sub.submitter_name or sub.owner_user_id, source="community",
-        required_secrets=submission_required_secrets(sub), deletable=True,
+        required_secrets=required_secrets, deletable=True,
     )
 
 
@@ -88,7 +104,10 @@ def get_approved_submission(db: Session, slug: str) -> Optional[MarketplaceSubmi
 
 
 def submission_required_secrets(sub: MarketplaceSubmission) -> List[Dict[str, Any]]:
-    raw = (sub.extra_files or {}).get(REQUIRED_SECRETS_SNAPSHOT)
+    return _parse_required_secrets((sub.extra_files or {}).get(REQUIRED_SECRETS_SNAPSHOT))
+
+
+def _parse_required_secrets(raw: Any) -> List[Dict[str, Any]]:
     if not raw:
         return []
     try:

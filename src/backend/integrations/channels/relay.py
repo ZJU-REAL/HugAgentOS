@@ -8,6 +8,7 @@ import time
 import uuid
 from dataclasses import asdict
 
+from integrations.channels.constants import DELIVERY_LEASE_S
 from integrations.channels.models import (
     ChannelConnection,
     ChannelRelayDelivery,
@@ -18,7 +19,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 
 ONLINE_SECONDS = 35
-LEASE_SECONDS = 45
+_SEEN_FRESH_SECONDS = 10
 MAX_PENDING = 64
 
 
@@ -160,6 +161,8 @@ class ChannelRelayService:
                 DesktopChannelBinding.owner_id == owner,
                 DesktopChannelBinding.device_id == device,
                 DesktopChannelBinding.binding_id.in_(bindings),
+                # A desktop claims every 3 s; a mark this fresh keeps it online (ONLINE_SECONDS) as it is.
+                DesktopChannelBinding.last_seen < time.time() - _SEEN_FRESH_SECONDS,
             )
             .values(last_seen=time.time())
         )
@@ -205,7 +208,7 @@ class ChannelRelayService:
                 ChannelRelayDelivery.delivery_id == row.delivery_id,
                 ChannelRelayDelivery.status == "pending",
             )
-            .values(status="running", lease=lease, deadline=time.time() + LEASE_SECONDS)
+            .values(status="running", lease=lease, deadline=time.time() + DELIVERY_LEASE_S)
         )
         self.db.commit()
         if changed.rowcount != 1:
@@ -238,7 +241,7 @@ class ChannelRelayService:
         row, _ = self.authorized(owner, device, delivery_id, lease)
         if row.created_at < time.time() - 3600:
             raise AccessDeniedError("本机机器人任务超时")
-        row.deadline = time.time() + LEASE_SECONDS
+        row.deadline = time.time() + DELIVERY_LEASE_S
         self.db.execute(
             update(DesktopChannelBinding)
             .where(

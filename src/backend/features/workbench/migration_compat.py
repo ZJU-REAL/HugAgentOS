@@ -13,12 +13,16 @@ def active(db):
     row = db.get(ContentBlock, RECEIPT)
     return bool(row and row.payload.get("status") == "applied")
 
+def legacy_app_config(db):
+    """The stored content-v1 block; the source of legacy applications until the cutover."""
+    from core.files.content.content_blocks_constants import DEFAULT_APP_CONFIG
+    from core.files.content.branding import normalize_app_config
+    row = db.get(ContentBlock, "app_config")
+    return normalize_app_config(row.payload if row else DEFAULT_APP_CONFIG)
+
 def app_config(db):
     if not active(db):
-        from core.files.content.content_blocks_constants import DEFAULT_APP_CONFIG
-        from core.files.content.branding import normalize_app_config
-        row = db.get(ContentBlock, "app_config")
-        return normalize_app_config(row.payload if row else DEFAULT_APP_CONFIG)
+        return legacy_app_config(db)
     values = []
     for item in external.items(db):
         if not item.get("legacy"):

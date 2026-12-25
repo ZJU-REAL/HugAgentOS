@@ -22,7 +22,8 @@ from core.runs.tool_effects.errors import ToolEffectError
 from features.desktop.bridge import identity as bridge_identity, skills as cloud_skills
 from features.desktop.capabilities import registry, runtime, skill_account, skill_candidates
 from features.desktop.capabilities.agents import AgentDefinition
-import orchestration.plans.mode as mode
+import orchestration.plans.execution as plan_execution
+import orchestration.plans.progress as plan_progress
 from tests.db_support import share_factory, share_session
 from tests.features.desktop.capabilities._cloud_identity import skill_md
 from tests.features.desktop.capabilities.test_runtime_recovery import _zip, durable_index, state
@@ -151,14 +152,16 @@ async def test_actual_plan_steps_use_stable_independent_scopes(setup, monkeypatc
         ("_resolve_plugin_capabilities", lambda db, uid, sids, mids: (sids, mids, [])),
         ("_load_visible_agents", lambda *a: []),
         ("_build_file_context", lambda *a, **kw: ""),
-        ("_build_plan_header_lines", lambda *a: ([], [])),
-        ("_build_step_instruction", lambda step, *a, **kw: step.step_id),
+        ("build_plan_header_lines", lambda *a: ([], [])),
+        ("build_step_instruction", lambda step, *a, **kw: step.step_id),
         ("is_run_cancelled", lambda *a: False),
         ("_plan_status", lambda db, plan_id: plan.status),
     ):
-        monkeypatch.setattr(mode, attr, val)
-    monkeypatch.setattr(mode.log_writer, "start_subagent_log", noop)
-    monkeypatch.setattr(mode.log_writer, "finish_subagent_log", noop)
+        for module in (plan_execution, plan_progress):
+            if hasattr(module, attr):
+                monkeypatch.setattr(module, attr, val)
+    monkeypatch.setattr(plan_execution.log_writer, "start_subagent_log", noop)
+    monkeypatch.setattr(plan_execution.log_writer, "finish_subagent_log", noop)
     monkeypatch.setattr("core.harness.log_context.subagent_scope", lambda *a, **kw: nullcontext())
     monkeypatch.setattr("core.projects.edition.build_project_ctx_from_chat_id", lambda *a: None)
     monkeypatch.setattr("core.ontology.runtime_policy.build_user_ontology_runtime", lambda **kw: (False, {}))
@@ -168,7 +171,7 @@ async def test_actual_plan_steps_use_stable_independent_scopes(setup, monkeypatc
     try:
         for _ in range(2):
             plan.status = "approved"
-            events = [e async for e in mode.astream_execute_plan(plan_id="plan-1", user_id="owner", run_id="root-run")]
+            events = [e async for e in plan_execution.astream_execute_plan(plan_id="plan-1", user_id="owner", run_id="root-run")]
             assert not any(e["type"] == "plan_error" for e in events)
             assert events[-1]["completed_steps"] == 2
     finally:

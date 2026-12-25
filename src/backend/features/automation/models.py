@@ -108,4 +108,7 @@ class ScheduledTaskRun(Base):
         ),
         Index("idx_scheduled_task_runs_task_id", "task_id"),
         Index("idx_scheduled_task_runs_started_at", "started_at"),
+        # Unfinished runs only; see core.db.polling_indexes.
+        Index("ix_scheduled_task_runs_live", "started_at",
+              postgresql_where=text("status IN ('pending', 'running')")).ddl_if(dialect="postgresql"),
     )

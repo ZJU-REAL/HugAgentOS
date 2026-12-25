@@ -26,20 +26,20 @@ async def test_catalog_build_does_not_block_the_event_loop(monkeypatch):
     async def collections():
         return []
 
-    def slow_builder(_user, _db, _external):
+    def slow_builder(_db, _user_id, _external):
         time.sleep(0.08)
         return "done"
 
     monkeypatch.setattr(catalog, "get_collections_async", collections)
-    monkeypatch.setattr(catalog, "_get_catalog_items_sync", slow_builder)
+    monkeypatch.setattr(catalog, "build_catalog", slow_builder)
 
-    request = asyncio.create_task(catalog.get_catalog_items(user=object()))
+    request = asyncio.create_task(catalog.get_catalog_items(user=SimpleNamespace(user_id="u1")))
     ticks = 0
     while not request.done():
         ticks += 1
         await asyncio.sleep(0.005)
 
-    assert await request == "done"
+    assert (await request)["data"] == "done"
     assert ticks >= 3, "the event loop must keep scheduling while catalog work is running"
 
 
@@ -51,10 +51,11 @@ async def test_unavailable_directory_still_returns_the_local_catalog(monkeypatch
     received: List[Any] = []
     monkeypatch.setattr(catalog, "get_collections_async", unavailable)
     monkeypatch.setattr(
-        catalog, "_get_catalog_items_sync", lambda _u, _db, external: received.append(external) or "ok"
+        catalog, "build_catalog", lambda _db, _user_id, external: received.append(external) or "ok"
     )
 
-    assert await catalog.get_catalog_items(user=object()) == "ok"
+    response = await catalog.get_catalog_items(user=SimpleNamespace(user_id="u1"))
+    assert response["data"] == "ok"
     assert received == [[]]
 
 

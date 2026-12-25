@@ -40,7 +40,9 @@ def resolve_model_context_window(model_name: str) -> int:
     if ctx_len and ctx_len > 0:
         return ctx_len
 
+    from core.models.labels import shown_model_name
+
     raise ValueError(
-        f"模型 '{model_name}' 未配置 context_length（上下文窗口）。"
+        f"模型 '{shown_model_name(model_name)}' 未配置 context_length（上下文窗口）。"
         "请到 Config 后管平台 → 模型配置中为该模型补齐真实上下文长度。"
     )

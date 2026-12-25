@@ -6,17 +6,22 @@ import asyncio
 import contextlib
 import os
 import socket
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, Optional
 
+from core.infra.change_signal import watch
 from core.infra.logging import get_logger
 from features.knowledge import index_queue
+from features.knowledge.constants import INDEX_QUEUE_SIGNAL
 
 logger = get_logger(__name__)
 
 _POLL_INTERVAL_SECONDS = float(os.getenv("KB_INDEX_POLL_INTERVAL_SECONDS", "3"))
 _IDLE_BACKOFF_SECONDS = float(os.getenv("KB_INDEX_IDLE_BACKOFF_SECONDS", "10"))
+# 心跳只需远密于 index_queue.STALE_AFTER（30 分钟），不必每轮轮询都写库
+_HEARTBEAT_SECONDS = 60
 
 def _concurrency() -> int:
     try:
@@ -35,6 +40,8 @@ class KBIndexWorker:
         self._stopping = asyncio.Event()
         self._pool: Optional[ThreadPoolExecutor] = None
         self._inflight: Dict[str, asyncio.Future] = {}
+        self._slot_freed = asyncio.Event()
+        self._beat_at = 0.0
 
     async def start(self) -> None:
         if self._task is not None:
@@ -60,22 +67,39 @@ class KBIndexWorker:
 
     async def _loop(self) -> None:
         first_round = True
+        queue_signal = watch(INDEX_QUEUE_SIGNAL)
         while not self._stopping.is_set():
             worked = False
+            seen = queue_signal.version  # 先记下，填槽期间新入队的不会漏
+            self._slot_freed.clear()
             try:
                 if first_round:
                     # 启动即接手上个进程留下的僵死文档
                     await asyncio.to_thread(self._release_stale)
                     first_round = False
-                await asyncio.to_thread(self._beat)
+                if time.monotonic() - self._beat_at >= _HEARTBEAT_SECONDS:
+                    await asyncio.to_thread(self._beat)
+                    self._beat_at = time.monotonic()
                 worked = await self._fill_slots()
             except asyncio.CancelledError:
                 raise
             except Exception:  # noqa: BLE001 - 轮询循环绝不能因单次异常退出
                 logger.error("[kb-index] 轮询异常", exc_info=True)
             delay = _POLL_INTERVAL_SECONDS if (worked or self._inflight) else _IDLE_BACKOFF_SECONDS
-            with contextlib.suppress(asyncio.TimeoutError):
-                await asyncio.wait_for(self._stopping.wait(), timeout=delay)
+            await self._wait_for_work(queue_signal, seen, delay)
+
+    async def _wait_for_work(self, queue_signal, seen: int, delay: float) -> None:
+        """等到有事可做：停机、有任务收场腾出并发位、并发位有空时有新文档入队，或到了轮询间隔。"""
+        waits = [self._stopping.wait(), self._slot_freed.wait()]
+        if len(self._inflight) < self.concurrency:
+            waits.append(queue_signal.wait(seen))
+        tasks = [asyncio.ensure_future(wait) for wait in waits]
+        try:
+            await asyncio.wait(tasks, timeout=delay, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _fill_slots(self) -> bool:
         claimed_any = False
@@ -98,6 +122,7 @@ class KBIndexWorker:
         self._inflight[document_id] = future
         def _done(fut: asyncio.Future) -> None:
             self._inflight.pop(document_id, None)
+            self._slot_freed.set()
             exc = None
             with contextlib.suppress(asyncio.CancelledError):
                 exc = fut.exception()

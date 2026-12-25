@@ -143,3 +143,41 @@ def test_claim_stops_after_the_attempt_ceiling(db):
     assert "停止重试" in doc.extra_data["indexing_error"]
 
 
+
+
+def test_a_spent_document_does_not_hide_the_ones_behind_it(db):
+    _add_doc(db, "doc_a", extra={"indexing_attempt": index_queue.MAX_ATTEMPTS})
+    _add_doc(db, "doc_b")
+
+    assert index_queue.claim_next(db, "w")["document_id"] == "doc_b"
+    assert _doc_a(db).indexing_status == index_queue.STATUS_FAILED
+
+
+def test_heartbeat_does_not_overwrite_a_document_that_just_failed(db):
+    """心跳读到旧内容之后任务收场：失败原因必须留下，前端靠它告诉用户怎么办。"""
+    from sqlalchemy import event
+    from sqlalchemy.orm import Session
+
+    _add_doc(db, "doc_a")
+    index_queue.claim_next(db, "w")
+    engine = db.get_bind()
+    db.commit()
+    settled = []
+
+    def settle_between_read_and_write(_conn, _cur, statement, *_rest):
+        if settled or not statement.lstrip().startswith("UPDATE"):
+            return
+        settled.append(True)
+        with Session(engine) as other:
+            doc = _doc_a(other)
+            doc.extra_data = {**doc.extra_data, "indexing_attempt": index_queue.MAX_ATTEMPTS}
+            index_queue.give_up_or_requeue(other, "doc_a", "boom")
+
+    event.listen(engine, "before_cursor_execute", settle_between_read_and_write)
+    try:
+        index_queue.heartbeat(db, ["doc_a"])
+    finally:
+        event.remove(engine, "before_cursor_execute", settle_between_read_and_write)
+    db.expire_all()
+    assert settled and _doc_a(db).extra_data["indexing_error"] == "boom"
+    assert "indexing_heartbeat" not in _doc_a(db).extra_data

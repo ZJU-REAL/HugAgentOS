@@ -2,8 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
+import time
+
 import pytest
+from features.knowledge import index_queue, index_worker
 from features.knowledge.index_worker import KBIndexWorker, _concurrency
+from features.knowledge.models import KBDocument
+from features.knowledge.processing import update_document_status
+from tests.features.knowledge.kb_vector_support import kb_document
 
 
 class _FakeStorage:
@@ -94,3 +101,46 @@ def test_concurrency_is_bounded(monkeypatch):
     assert _concurrency() == 1
     monkeypatch.setenv("KB_INDEX_CONCURRENCY", "不是数字")
     assert _concurrency() == 3
+
+
+async def _until(condition, seconds: float = 3.0) -> None:
+    async with asyncio.timeout(seconds):
+        while not condition():
+            await asyncio.sleep(0.01)
+
+
+async def test_worker_moves_on_without_waiting_for_the_next_poll(monkeypatch, memory_sessions):
+    """腾出并发位、有新文档入队，都要立刻接着干；轮询间隔只是兜底。"""
+    monkeypatch.setattr(index_worker, "_POLL_INTERVAL_SECONDS", 60)
+    monkeypatch.setattr(index_worker, "_IDLE_BACKOFF_SECONDS", 60)
+    monkeypatch.setenv("KB_INDEX_CONCURRENCY", "2")
+    running, peak, finished = set(), [], []
+
+    def run_one(_self, snapshot, _loop=None):
+        running.add(snapshot["document_id"])
+        peak.append(len(running))
+        time.sleep(0.02)
+        running.discard(snapshot["document_id"])
+        update_document_status(snapshot["document_id"], "completed")
+        finished.append(snapshot["document_id"])
+
+    monkeypatch.setattr(KBIndexWorker, "_run_one", run_one)
+
+    def upload(document_id):
+        with memory_sessions() as db:
+            db.add(kb_document(document_id, kb_id="kb_w", status="uploaded"))
+            db.flush()
+            index_queue.enqueue(db, db.get(KBDocument, document_id), user_id="u", chunk_method="semantic")
+
+    for index in range(5):
+        upload(f"d{index}")
+    worker = KBIndexWorker()
+    await worker.start()
+    try:
+        await _until(lambda: len(finished) == 5)
+        await asyncio.sleep(0.1)  # 队列清空，worker 进入长等待
+        await asyncio.to_thread(upload, "late")
+        await _until(lambda: "late" in finished)
+    finally:
+        await worker.stop()
+    assert max(peak) <= 2

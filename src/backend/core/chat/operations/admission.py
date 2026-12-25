@@ -319,7 +319,7 @@ async def start_response_run(request: ChatRequest, user: UserContext) -> Started
         from core.chat.titles import schedule_first_title
 
         try:
-            schedule_first_title(request.chat_id, user_id, run.run_id)
+            await schedule_first_title(request.chat_id, user_id, run.run_id)
         except Exception as title_error:
             logger.warning("chat_title_schedule_failed: %s", type(title_error).__name__)
         return StartedResponse(run.run_id, run.message_id, request.chat_id, user_message_id)

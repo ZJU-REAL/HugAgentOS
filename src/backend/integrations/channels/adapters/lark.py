@@ -82,7 +82,7 @@ class LarkAdapter(LarkMessages, LarkDelivery):
                 raise RuntimeError(f"飞书 tenant_access_token 获取失败: {data.get('msg') or data}")
             return data["tenant_access_token"], int(data.get("expire", 7000))
 
-        return await cached_token(self._token_cache, app_id, _fetch)
+        return await cached_token(self._token_cache, app_id, app_secret, _fetch)
 
     async def _auth_headers(self, conn: Any) -> Dict[str, str]:
         token = await self._tenant_token(conn.app_id, self._app_secret(conn))

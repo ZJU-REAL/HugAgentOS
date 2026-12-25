@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from core.db.threads import run_in_session
 from core.runs import constants as run_constants
 import core.chat.service as services_ChatService_module
+from core.infra.background import spawn
 from core.infra.logging import get_logger
 from core.runs.events.store import Entry
 
@@ -35,7 +36,7 @@ def _spawn_followup_task(
         except Exception as exc:
             logger.warning("background_followup_failed", error=str(exc))
 
-    asyncio.create_task(_bg())
+    spawn(_bg(), name=f"chat_followups:{run_id}")
 
 
 def _drain(

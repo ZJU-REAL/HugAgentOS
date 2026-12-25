@@ -20,6 +20,8 @@ FILE_MEMORY_INTERVAL_SEC = 3
 MEMORY_PRUNE_INTERVAL_SEC = 3600
 TURN_BEAT_SEC = 10
 PRESENCE_INTERVAL_SEC = 5
+# Connected computers looked at side by side.
+_COMPUTER_CHECKS = 8
 
 
 def prune_memory_versions():
@@ -197,7 +199,7 @@ class BackgroundServices:
         if not bindings:
             return
 
-        for ident, box, uid in bindings:
+        async def maintain(ident, box, uid):
             try:
                 async with asyncio.timeout(45):
                     provider = get_personal_sandbox_provider()
@@ -205,7 +207,7 @@ class BackgroundServices:
                     await provider.touch_session(box)
             except ProvisionInProgress:
                 # Another worker is creating it and records the outcome.
-                continue
+                return
             except Exception as exc:
                 log.warning("Personal computer %s maintenance failed: %s: %s", ident, type(exc).__name__, exc)
                 def _mark_degraded(db):
@@ -214,3 +216,14 @@ class BackgroundServices:
                         row.computer_status = "degraded"
                     db.commit()
                 await run_in_session(_mark_degraded)
+
+        gate = asyncio.Semaphore(_COMPUTER_CHECKS)
+
+        async def check(binding):
+            async with gate: await maintain(*binding)
+
+        # A computer this process is connected to only needs a look, so those go side by side and one that
+        # hangs does not hold up the rest. The others may have to be connected or created: one at a time.
+        await asyncio.gather(*(check(binding) for binding in bindings if binding[1] in cached))
+        for binding in bindings:
+            if binding[1] not in cached: await maintain(*binding)

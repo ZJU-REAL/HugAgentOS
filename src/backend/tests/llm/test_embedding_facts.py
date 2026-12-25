@@ -271,7 +271,7 @@ def model_api(db_session, monkeypatch, endpoint):
     async def _connected(*_a, **_kw):
         return {"success": True, "latency_ms": 1, "error": None}
 
-    monkeypatch.setattr(routes, "_test_connection", _connected)
+    monkeypatch.setattr(routes, "check_connection", _connected)
     monkeypatch.setattr(ModelConfigService, "_instance", ModelConfigService())
     monkeypatch.setattr(model_config, "SessionLocal", sessionmaker(bind=db_session.get_bind()))
     app = FastAPI()

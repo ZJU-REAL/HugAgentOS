@@ -36,6 +36,158 @@ def _resolve_call_subagent_name(turn: Any, safe_args: dict[str, Any]) -> str:
     return ""
 
 
+def _tool_call_event(turn: Any, payload: dict[str, Any], *, is_main: bool) -> dict[str, Any] | None:
+    """Record one tool call on the turn; return its event, or None when nothing new shows."""
+    tool_name = payload.get("name", "unknown")
+    tool_id = payload.get("id", "")
+    tool_args = payload.get("args", {})
+
+    if is_main and tool_name in PLAN_TOOLS:
+        return None
+    # Fast-emit tools are re-emitted with their updated args.
+    if (
+        tool_id
+        and tool_id in turn.displayed_tools
+        and not (tool_name in FAST_EMIT_TOOLS and tool_args)
+    ):
+        return None
+    if not tool_payloads._tool_args_ready(tool_name, tool_args):
+        return None
+    if tool_id:
+        turn.displayed_tools.add(tool_id)
+
+    safe_args = tool_args if isinstance(tool_args, dict) else {}
+    file_path = str(safe_args.get("file_path", ""))
+    is_skill_load = tool_name == "view_text_file" and SKILL_MD_NAME in file_path
+    if is_skill_load and tool_id:
+        turn.skill_load_ids.add(tool_id)
+        if skill_id := skills._extract_skill_id_from_path(file_path):
+            turn.skill_id_by_tool_id[tool_id] = skill_id
+    elif tool_name in ("view_text_file", "Read") and tool_id and isinstance(tool_args, dict):
+        turn.view_text_file_args[tool_id] = tool_args
+    turn.ontology_trace.append(
+        {
+            "type": "tool_call",
+            "tool_id": tool_id,
+            "tool_name": tool_name,
+            "input": ontology_evidence._bounded_trace_value(safe_args),
+        }
+    )
+    subagent_name = (
+        _resolve_call_subagent_name(turn, safe_args)
+        if is_main and tool_name == "call_subagent"
+        else ""
+    )
+    return {
+        "type": "tool_call",
+        "tool_name": "load_skill" if is_skill_load else tool_name,
+        "tool_display_name": "加载技能" if is_skill_load else display_names.tool_display_name(tool_name),
+        "tool_args": safe_args,
+        "input": safe_args,
+        "tool_id": tool_id,
+        **({"subagent_name": subagent_name} if subagent_name else {}),
+    }
+
+
+async def _plan_events(turn: Any, tool_name: str, payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """A plan tool shows as the plan it produced, not as a tool card."""
+    plan = (payload.get("metadata") or {}).get("plan")
+    if payload.get("status") != "success" or not isinstance(plan, dict) or not plan:
+        return []
+    turn.last_plan = plan
+    turn.plan_wrapped_up = tool_name == "wrap_up"
+    await run_db(plan_progress.save_plan_progress, str(turn.context.get("chat_id") or ""), plan)
+    return [{"type": "plan_update", **plan}]
+
+
+async def _shown_result(
+    turn: Any, tool_name: str, tool_id: str, content: Any, *, is_skill_load: bool
+) -> Any:
+    """The tool's result in the shape its card displays."""
+    result = ontology_evidence._parse_tool_result_value(content or "")
+    if is_skill_load:
+        skill_id = turn.skill_id_by_tool_id.get(tool_id, "") or skills._extract_skill_id_from_path(
+            str(content)
+        )
+        return await asyncio.to_thread(tool_payloads._build_skill_load_payload, skill_id)
+    if tool_name == "view_text_file":
+        args = turn.view_text_file_args.get(tool_id, {})
+        return tool_payloads._build_view_text_file_payload(args, content)
+    if tool_name == "Read":
+        args = turn.view_text_file_args.get(tool_id, {})
+        return tool_payloads._build_read_tool_payload(args, result)
+    if tool_name == "read_artifact":
+        return tool_payloads._build_read_artifact_payload(result)
+    return result
+
+
+def _queried(result: Any) -> str:
+    data = result.get("result") if isinstance(result, dict) else None
+    return data.get("query", data.get("question", "")) if isinstance(data, dict) else ""
+
+
+def _answering_subagent(result: Any) -> str:
+    """The name a sub-agent signs its result with, as ``【name】``."""
+    text = str(result.get("result", "")) if isinstance(result, dict) else str(result)
+    return text.split("【", 1)[1].split("】", 1)[0] if "【" in text and "】" in text else ""
+
+
+async def _tool_result_events(
+    turn: Any, payload: dict[str, Any], *, is_main: bool
+) -> AsyncIterator[dict[str, Any]]:
+    """Record one tool result on the turn and yield the events that show it."""
+    tool_name = payload.get("name", "unknown")
+    tool_id = payload.get("id", "")
+    if is_main and tool_name in PLAN_TOOLS:
+        for event in await _plan_events(turn, tool_name, payload):
+            yield event
+        return
+
+    content = payload.get("content", "")
+    is_skill_load = bool(tool_id and tool_id in turn.skill_load_ids) or (
+        tool_name == "view_text_file" and SKILL_MD_NAME in str(content)
+    )
+    if is_skill_load:
+        if not is_main:
+            turn.direct_skill_count += 1
+        tool_name = "load_skill"
+    elif not is_main:
+        turn.direct_tool_count += 1
+
+    missing_call = events._synthesize_missing_tool_call(tool_id, tool_name, turn.displayed_tools)
+    if missing_call is not None:
+        turn.ontology_trace.append(
+            {"type": "tool_call", "tool_id": tool_id, "tool_name": tool_name, "input": {}}
+        )
+        yield missing_call
+
+    result = await _shown_result(turn, tool_name, tool_id, content, is_skill_load=is_skill_load)
+    query = _queried(result)
+    citations = allocator.collect_citation_dicts(tool_id, turn.anchor_allocator)
+    turn.all_citations.extend(citations)
+    turn.ontology_trace.append(
+        {
+            "type": "tool_result",
+            "tool_id": tool_id,
+            "tool_name": tool_name,
+            "result": ontology_evidence._bounded_trace_value(result),
+            "citations": citations,
+        }
+    )
+    subagent_name = _answering_subagent(result) if is_main and tool_name == "call_subagent" else ""
+    yield {
+        "type": "tool_result",
+        "tool_name": tool_name,
+        "tool_args": {"query": query} if query else {},
+        "result": result,
+        "tool_id": tool_id,
+        "citations": citations,
+        "status": payload.get("status", "success"),
+        "model_step": payload.get("model_step"),
+        **({"subagent_name": subagent_name} if subagent_name else {}),
+    }
+
+
 async def stream_turn_events(
     turn: Any,
     raw_stream: AsyncIterator[tuple[str, Any]],
@@ -103,171 +255,16 @@ async def stream_turn_events(
                 }
 
         elif event_type == "tool_call":
-            tool_name = payload.get("name", "unknown")
-            tool_id = payload.get("id", "")
-            tool_args = payload.get("args", {})
-
-            if is_main and tool_name in PLAN_TOOLS:
-                continue
-
-            # Fast-emit tools are re-emitted with their updated args.
-            if (
-                tool_id
-                and tool_id in turn.displayed_tools
-                and not (tool_name in FAST_EMIT_TOOLS and tool_args)
-            ):
-                continue
-            if not tool_payloads._tool_args_ready(tool_name, tool_args):
-                continue
-            if tool_id:
-                turn.displayed_tools.add(tool_id)
-
-            is_skill_load = (
-                tool_name == "view_text_file"
-                and isinstance(tool_args, dict)
-                and SKILL_MD_NAME in str(tool_args.get("file_path", ""))
-            )
-            if is_skill_load and tool_id:
-                turn.skill_load_ids.add(tool_id)
-                _sid = skills._extract_skill_id_from_path(str(tool_args.get("file_path", "")))
-                if _sid:
-                    turn.skill_id_by_tool_id[tool_id] = _sid
-            if (
-                tool_name in ("view_text_file", "Read")
-                and not is_skill_load
-                and tool_id
-                and isinstance(tool_args, dict)
-            ):
-                turn.view_text_file_args[tool_id] = tool_args
-            emit_name = "load_skill" if is_skill_load else tool_name
-            display_name = "加载技能" if is_skill_load else display_names.tool_display_name(tool_name)
-            safe_args = tool_args if isinstance(tool_args, dict) else {}
-            turn.ontology_trace.append(
-                {
-                    "type": "tool_call",
-                    "tool_id": tool_id,
-                    "tool_name": tool_name,
-                    "input": ontology_evidence._bounded_trace_value(safe_args),
-                }
-            )
-            subagent_name = (
-                _resolve_call_subagent_name(turn, safe_args)
-                if is_main and tool_name == "call_subagent"
-                else ""
-            )
-            yield {
-                "type": "tool_call",
-                "tool_name": emit_name,
-                "tool_display_name": display_name,
-                "tool_args": safe_args,
-                "input": safe_args,
-                "tool_id": tool_id,
-                **({"subagent_name": subagent_name} if subagent_name else {}),
-            }
+            call_event = _tool_call_event(turn, payload, is_main=is_main)
+            if call_event is not None:
+                yield call_event
 
         elif event_type == "tool_progress":
             yield {"type": "tool_progress", **payload}
 
         elif event_type == "tool_result":
-            tool_name = payload.get("name", "unknown")
-            tool_id = payload.get("id", "")
-            if is_main and tool_name in PLAN_TOOLS:
-                _pu = (payload.get("metadata") or {}).get("plan")
-                if payload.get("status") == "success" and isinstance(_pu, dict) and _pu:
-                    turn.last_plan = _pu
-                    turn.plan_wrapped_up = tool_name == "wrap_up"
-                    await run_db(
-                        plan_progress.save_plan_progress,
-                        str(turn.context.get("chat_id") or ""),
-                        _pu,
-                    )
-                    yield {"type": "plan_update", **_pu}
-                continue
-
-            is_skill_result = (tool_id and tool_id in turn.skill_load_ids) or (
-                tool_name == "view_text_file" and SKILL_MD_NAME in str(payload.get("content", ""))
-            )
-            if is_skill_result:
-                if not is_main:
-                    turn.direct_skill_count += 1
-                tool_name = "load_skill"
-            elif not is_main:
-                turn.direct_tool_count += 1
-
-            _missing_call = events._synthesize_missing_tool_call(
-                tool_id, tool_name, turn.displayed_tools
-            )
-            if _missing_call is not None:
-                turn.ontology_trace.append(
-                    {
-                        "type": "tool_call",
-                        "tool_id": tool_id,
-                        "tool_name": tool_name,
-                        "input": {},
-                    }
-                )
-                yield _missing_call
-
-            tool_content = payload.get("content", "")
-            tool_result_json = ontology_evidence._parse_tool_result_value(tool_content or "")
-
-            if is_skill_result:
-                _sid = turn.skill_id_by_tool_id.get(
-                    tool_id, ""
-                ) or skills._extract_skill_id_from_path(str(tool_content))
-                tool_result_json = await asyncio.to_thread(
-                    tool_payloads._build_skill_load_payload, _sid
-                )
-            elif tool_name == "view_text_file":
-                tool_result_json = tool_payloads._build_view_text_file_payload(
-                    turn.view_text_file_args.get(tool_id, {}), tool_content
-                )
-            elif tool_name == "Read":
-                tool_result_json = tool_payloads._build_read_tool_payload(
-                    turn.view_text_file_args.get(tool_id, {}), tool_result_json
-                )
-            elif tool_name == "read_artifact":
-                tool_result_json = tool_payloads._build_read_artifact_payload(tool_result_json)
-
-            extracted_query = ""
-            if isinstance(tool_result_json, dict) and "result" in tool_result_json:
-                result_data = tool_result_json["result"]
-                if isinstance(result_data, dict):
-                    extracted_query = result_data.get("query", result_data.get("question", ""))
-
-            cit_dicts = allocator.collect_citation_dicts(tool_id, turn.anchor_allocator)
-            turn.all_citations.extend(cit_dicts)
-            turn.ontology_trace.append(
-                {
-                    "type": "tool_result",
-                    "tool_id": tool_id,
-                    "tool_name": tool_name,
-                    "result": ontology_evidence._bounded_trace_value(tool_result_json),
-                    "citations": cit_dicts,
-                }
-            )
-
-            tr_sa_name = ""
-            if is_main and tool_name == "call_subagent":
-                res_str = (
-                    str(tool_result_json.get("result", ""))
-                    if isinstance(tool_result_json, dict)
-                    else str(tool_result_json)
-                )
-                if "【" in res_str and "】" in res_str:
-                    tr_sa_name = res_str.split("【", 1)[1].split("】", 1)[0]
-
-            yield {
-                "type": "tool_result",
-                "tool_name": tool_name,
-                "tool_args": {"query": extracted_query} if extracted_query else {},
-                "result": tool_result_json,
-                "tool_id": tool_id,
-                "citations": cit_dicts,
-                "status": payload.get("status", "success"),
-                "model_step": payload.get("model_step"),
-                **({"subagent_name": tr_sa_name} if tr_sa_name else {}),
-            }
+            async for result_event in _tool_result_events(turn, payload, is_main=is_main):
+                yield result_event
 
         elif event_type in ("heartbeat", "model_progress"):
             yield {"type": event_type}

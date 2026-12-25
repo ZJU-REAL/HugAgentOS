@@ -7,6 +7,7 @@ import logging
 import re
 from typing import Any, Dict, List, Optional
 import httpx
+from integrations.http_client import tls_context
 from integrations.channels.protocol import HistoryItem, InboundMsg
 from core.config.settings import settings
 logger = logging.getLogger(__name__)
@@ -209,7 +210,7 @@ class LarkMessages:
             }
             if since_ms > 0:
                 params["start_time"] = str(int(since_ms // 1000))
-            async with httpx.AsyncClient(timeout=15) as client:
+            async with httpx.AsyncClient(timeout=15, verify=tls_context()) as client:
                 resp = await client.get(
                     f"{settings.channels.lark_api_base}/open-apis/im/v1/messages",
                     params=params,

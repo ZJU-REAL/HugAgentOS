@@ -9,6 +9,7 @@ import fakeredis.aioredis
 import orchestration.loops.driver as driver
 import orchestration.loops.run as loops_run
 import orchestration.plans.execute_run as execute_run
+import orchestration.plans.execution as execution
 import orchestration.plans.generate_run as generate_run
 import orchestration.plans.mode as mode
 import pytest
@@ -29,46 +30,75 @@ def _patch_redis(monkeypatch):
 def _takeover_lease(sessions, run_id: str, owner: str = "successor") -> None:
     with sessions() as db:
         db.query(ChatRun).filter(ChatRun.run_id == run_id).update(
-            {"lease_owner": owner, "lease_expires_at": datetime.now(timezone.utc) + timedelta(seconds=300)}
+            {
+                "lease_owner": owner,
+                "lease_expires_at": datetime.now(timezone.utc) + timedelta(seconds=300),
+            }
         )
         db.commit()
 
 
 async def _run_plan_generate(row, *, journal_owner: str):
     await generate_run._run_plan_generate_workflow(
-        run_id=row.run_id, chat_id=row.chat_id, user_id=row.user_id, message_id=row.message_id,
-        task_description="make a plan", model_name="test-model", model_provider_id=None,
-        enabled_mcp_ids=[], enabled_skill_ids=[], enabled_kb_ids=[], enabled_agent_ids=[],
-        session_messages=[], uploaded_files=[], journal_owner=journal_owner,
+        run_id=row.run_id,
+        chat_id=row.chat_id,
+        user_id=row.user_id,
+        message_id=row.message_id,
+        task_description="make a plan",
+        model_name="test-model",
+        model_provider_id=None,
+        enabled_mcp_ids=[],
+        enabled_skill_ids=[],
+        enabled_kb_ids=[],
+        enabled_agent_ids=[],
+        session_messages=[],
+        uploaded_files=[],
+        journal_owner=journal_owner,
     )
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("worker_kind", ["plan_execute", "autonomous_loop"])
-async def test_non_chat_worker_pauses_nested_unknown_tool_outcome(recovery_env, monkeypatch, worker_kind):
+async def test_non_chat_worker_pauses_nested_unknown_tool_outcome(
+    recovery_env, monkeypatch, worker_kind
+):
     sessions = recovery_env
     _patch_redis(monkeypatch)
     if worker_kind == "plan_execute":
         row = accept_chat_run(
-            sessions, "run-plan-tool-unknown", kind="plan_execute",
-            request_payload={"kind": "plan_execute", "plan_id": "plan-1"}, worker_args={"context": {}},
+            sessions,
+            "run-plan-tool-unknown",
+            kind="plan_execute",
+            request_payload={"kind": "plan_execute", "plan_id": "plan-1"},
+            worker_args={"context": {}},
         )
 
         async def broken_plan(**_kwargs):
             raise ExceptionGroup("plan tool failed", [ToolOutcomeUnknown("effect-plan")])
             yield  # pragma: no cover
 
-        monkeypatch.setattr(mode, "astream_execute_plan", broken_plan)
+        monkeypatch.setattr(execution, "astream_execute_plan", broken_plan)
         await execute_run._run_plan_execute_workflow(
-            run_id=row.run_id, plan_id="plan-1", chat_id=row.chat_id, user_id=row.user_id, message_id=row.message_id,
-            enabled_mcp_ids=[], enabled_skill_ids=[], enabled_kb_ids=[], enabled_agent_ids=[],
-            session_messages=[], model_name="test-model",
+            run_id=row.run_id,
+            plan_id="plan-1",
+            chat_id=row.chat_id,
+            user_id=row.user_id,
+            message_id=row.message_id,
+            enabled_mcp_ids=[],
+            enabled_skill_ids=[],
+            enabled_kb_ids=[],
+            enabled_agent_ids=[],
+            session_messages=[],
+            model_name="test-model",
         )
         expected_effect = "effect-plan"
     else:
         row = accept_chat_run(
-            sessions, "run-loop-tool-unknown", kind="autonomous_loop",
-            request_payload={"kind": "autonomous_loop", "loop_id": "loop-1"}, worker_args={"context": {}},
+            sessions,
+            "run-loop-tool-unknown",
+            kind="autonomous_loop",
+            request_payload={"kind": "autonomous_loop", "loop_id": "loop-1"},
+            worker_args={"context": {}},
         )
 
         async def broken_loop(**_kwargs):
@@ -76,8 +106,14 @@ async def test_non_chat_worker_pauses_nested_unknown_tool_outcome(recovery_env, 
 
         monkeypatch.setattr(driver, "run_autonomous_loop", broken_loop)
         await loops_run._run_autonomous_loop_workflow(
-            run_id=row.run_id, loop_id="loop-1", chat_id=row.chat_id, user_id=row.user_id, message_id=row.message_id,
-            goal_spec={"objective": "finish safely", "acceptance_criteria": []}, budget={}, model_name="test-model",
+            run_id=row.run_id,
+            loop_id="loop-1",
+            chat_id=row.chat_id,
+            user_id=row.user_id,
+            message_id=row.message_id,
+            goal_spec={"objective": "finish safely", "acceptance_criteria": []},
+            budget={},
+            model_name="test-model",
         )
         expected_effect = "effect-loop"
 
@@ -97,8 +133,12 @@ async def test_plan_generate_fences_late_message_after_lease_takeover(recovery_e
 
     async def generated_then_taken_over(**_kwargs):
         yield {
-            "type": "plan_generated", "plan_id": "plan-generated", "title": "Durable plan",
-            "description": "must be owner fenced", "steps": [{"title": "one"}], "usage": {"total_tokens": 3},
+            "type": "plan_generated",
+            "plan_id": "plan-generated",
+            "title": "Durable plan",
+            "description": "must be owner fenced",
+            "steps": [{"title": "one"}],
+            "usage": {"total_tokens": 3},
         }
         _takeover_lease(sessions, row.run_id)
 
@@ -115,15 +155,21 @@ async def test_plan_generate_fences_late_message_after_lease_takeover(recovery_e
 
 
 @pytest.mark.asyncio
-async def test_plan_generate_commits_message_and_terminal_state_atomically(recovery_env, monkeypatch):
+async def test_plan_generate_commits_message_and_terminal_state_atomically(
+    recovery_env, monkeypatch
+):
     sessions = recovery_env
     _patch_redis(monkeypatch)
     row = accept_chat_run(sessions, "run-plan-generate-complete", kind="plan_generate")
 
     async def generated(**_kwargs):
         yield {
-            "type": "plan_generated", "plan_id": "plan-complete", "title": "Atomic plan",
-            "description": "one transaction", "steps": [{"title": "one"}], "usage": {"total_tokens": 4},
+            "type": "plan_generated",
+            "plan_id": "plan-complete",
+            "title": "Atomic plan",
+            "description": "one transaction",
+            "steps": [{"title": "one"}],
+            "usage": {"total_tokens": 4},
         }
 
     monkeypatch.setattr(mode, "astream_generate_plan", generated)
@@ -147,16 +193,22 @@ async def test_plan_generate_commits_message_and_terminal_state_atomically(recov
 
 
 @pytest.mark.asyncio
-async def test_autonomous_project_binding_is_rejected_after_lease_takeover(recovery_env, monkeypatch):
+async def test_autonomous_project_binding_is_rejected_after_lease_takeover(
+    recovery_env, monkeypatch
+):
     from core.projects import edition as project_scope
 
     sessions = recovery_env
     _patch_redis(monkeypatch)
     row = accept_chat_run(
-        sessions, "run-loop-project-fenced", kind="autonomous_loop",
+        sessions,
+        "run-loop-project-fenced",
+        kind="autonomous_loop",
         request_payload={"kind": "autonomous_loop", "loop_id": "loop-project"},
     )
-    monkeypatch.setattr(project_scope, "build_project_ctx", lambda _db, project_id: {"project_id": project_id})
+    monkeypatch.setattr(
+        project_scope, "build_project_ctx", lambda _db, project_id: {"project_id": project_id}
+    )
     original_append = RunJournal.append_operation
 
     def append_after_takeover(self, run_id, *, operation_type, **kwargs):
@@ -170,9 +222,16 @@ async def test_autonomous_project_binding_is_rejected_after_lease_takeover(recov
     monkeypatch.setattr(RunJournal, "append_operation", append_after_takeover)
     monkeypatch.setattr(driver, "run_autonomous_loop", must_not_run)
     await loops_run._run_autonomous_loop_workflow(
-        run_id=row.run_id, loop_id="loop-project", chat_id=row.chat_id, user_id=row.user_id, message_id=row.message_id,
-        goal_spec={"objective": "build", "acceptance_criteria": []}, budget={},
-        model_name="test-model", project_id="project-1", journal_owner="old-worker",
+        run_id=row.run_id,
+        loop_id="loop-project",
+        chat_id=row.chat_id,
+        user_id=row.user_id,
+        message_id=row.message_id,
+        goal_spec={"objective": "build", "acceptance_criteria": []},
+        budget={},
+        model_name="test-model",
+        project_id="project-1",
+        journal_owner="old-worker",
     )
 
     with sessions() as db:

@@ -199,9 +199,10 @@ def test_injection_has_user_pinned_memory_and_index_head_only(workspace, session
 
 
 def test_task_writes_a_page_as_its_own_source(workspace, sessions, monkeypatch):
-    from personal_agent.tools import tools
+    from personal_agent.tools import task_files, tools
     agent, root = workspace
     monkeypatch.setattr(tools, "SessionLocal", sessions)
+    monkeypatch.setattr(task_files, "SessionLocal", sessions)
     monkeypatch.setattr("personal_agent.tools.email.register_email_tools", lambda *args: None)
     with sessions() as db:
         task = AgentContext(db, "owner").tasks.submit("Look up the CRM vendor", "task-page")

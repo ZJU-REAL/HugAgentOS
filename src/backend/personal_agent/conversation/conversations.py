@@ -1,10 +1,16 @@
 """Conversation routing for one identity: web main plus isolated IM peers/rooms."""
 import hashlib
-from sqlalchemy import select
+from sqlalchemy import or_, select
+from sqlalchemy.orm import defer
 from core.db.models import ChatSession, ChatMessage
 from integrations.channels.models import ChannelConnection
 from personal_agent.models import PersonalMessageTask
 from personal_agent.constants import CHANNEL_MARKER
+
+def light_messages():
+    """select(ChatMessage) for scans that read the text and metadata only. The columns left out until
+    they are asked for (the model's steps, thinking and tool calls) are most of a reply's size."""
+    return select(ChatMessage).options(defer(ChatMessage.model_steps), defer(ChatMessage.thinking), defer(ChatMessage.tool_calls))
 
 
 def require_session(db, agent, chat_id=None):
@@ -15,6 +21,12 @@ def require_session(db, agent, chat_id=None):
             or (ident != agent.chat_id and (row.extra_data or {}).get(CHANNEL_MARKER) != agent.id)):
         raise LookupError("Conversation not found")
     return row
+
+def own_chat_ids(agent):
+    """Subquery: every conversation require_session accepts for the agent, deleted ones too. What a scan of
+    the agent's messages is limited to: chat_messages holds everybody's."""
+    return select(ChatSession.chat_id).where(ChatSession.user_id == agent.user_id,
+        or_(ChatSession.chat_id == agent.chat_id, ChatSession.extra_data[CHANNEL_MARKER].as_string() == agent.id))
 
 def channel_session(db, agent, conn, msg):
     """Caller holds the agent admission lock. IDs also fence duplicate creates."""

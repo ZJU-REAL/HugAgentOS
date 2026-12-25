@@ -121,8 +121,8 @@ def commit_result(
 ) -> Any:
     with self._sessions() as db:
         intent = intent_query(db, effect_id).one()
-        if (existing := _existing_terminal_result(self, db, effect_id)) is not _SENTINEL:
-            return existing
+        # Whether a result already exists is asked once, under the lease lock: below when
+        # this claim is over, else by the commit itself.
         lease = locked_lease(db, effect_id)
         now, lease_expiry = as_utc(self._clock()), as_utc(lease.lease_expires_at)
         if (

@@ -15,11 +15,18 @@ def ensure_curated_market_items(db: Session) -> List[str]:
     seeded: List[str] = []
     updated = False
     now = utc_now()
+    slugs = [str(definition["slug"]) for definition in CURATED_MCP_MARKET_ITEMS]
+    items = {item.slug: item for item in db.query(McpMarketItem).filter(McpMarketItem.slug.in_(slugs))}
+    version_ids = [item.latest_version_id for item in items.values() if item.deleted_at is None]
+    versions = {
+        version.version_id: version
+        for version in db.query(McpMarketVersion).filter(McpMarketVersion.version_id.in_(version_ids))
+    }
     for definition in CURATED_MCP_MARKET_ITEMS:
         slug = str(definition["slug"])
         # Soft-deleted rows deliberately count as existing: an administrator's
         # removal choice must survive application restarts.
-        existing_item = db.query(McpMarketItem).filter(McpMarketItem.slug == slug).first()
+        existing_item = items.get(slug)
         if existing_item and existing_item.deleted_at is not None:
             continue
         schema = list(definition["auth_schema"])
@@ -31,11 +38,7 @@ def ensure_curated_market_items(db: Session) -> List[str]:
         }
         texts = {key: str(definition[key]) for key in ("display_name", "description", "user_intro", "icon")}
         if existing_item:
-            existing_version = (
-                db.query(McpMarketVersion)
-                .filter(McpMarketVersion.version_id == existing_item.latest_version_id)
-                .first()
-            )
+            existing_version = versions.get(existing_item.latest_version_id)
             if not existing_version or existing_version.approved_by != "system-curated":
                 continue
             notice = {**(existing_version.listing_notice or {}), **notice}

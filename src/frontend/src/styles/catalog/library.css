@@ -144,11 +144,6 @@ button.jx-libGroup{cursor:pointer;}
 .jx-pluginPartOpen{flex:none;width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;padding:0;border:0;border-radius:6px;background:none;color:var(--color-text-tertiary);cursor:pointer;}
 .jx-pluginPartOpen:hover{background:var(--color-fill-hover);color:var(--color-text);}
 .jx-pluginPartOpen svg{width:16px;height:16px;}
-.jx-libLinks{display:flex;flex-direction:column;align-items:flex-start;gap:4px;}
-.jx-libLink{display:inline-flex;align-items:center;gap:8px;max-width:100%;padding:2px 0;border:0;background:none;color:inherit;font:inherit;line-height:20px;text-align:left;cursor:pointer;}
-.jx-libLinks small{font-size:13px;color:var(--color-text-tertiary);}
-.jx-libLinks svg{width:14px;height:14px;color:var(--color-text-tertiary);}
-.jx-libLink:hover svg{color:var(--color-text);}
 .jx-libCode{max-height:340px;margin:0;padding:14px 16px;overflow:auto;border-radius:12px;background:var(--color-fill-hover);font-size:13px;line-height:20px;white-space:pre;}
 
 /* 智能体：能用什么 */

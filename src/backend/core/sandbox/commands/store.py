@@ -43,8 +43,10 @@ def create(req, chat_id, source_run_id, owner=None, process_id=None):
             lease_until=time.time() + LAUNCH_LEASE_SECONDS, process_id=process_id,
             deadline_at=time.time() + req.timeout if req.timeout else None)
         db.add(row)
+        db.flush()
+        created = {**view(row), "created": True}  # before the commit expires the row
         db.commit()
-        return {**view(row), "created": True}
+        return created
 
 def snapshot(task_id):
     with SessionLocal() as db:
@@ -53,11 +55,36 @@ def snapshot(task_id):
             raise LookupError("Command task does not exist")
         return view(row)
 
-def owned(task_id, user_id, session_id):
-    row = snapshot(task_id)
-    if (row["user_id"], row["sandbox_session_id"]) != (user_id or "", session_id):
-        raise PermissionError("Command task does not belong to this user and sandbox")
+def _facts(db, task_id, *columns):
+    """Some columns of a command: a whole row carries up to half a million characters of output."""
+    row = db.query(*columns).filter(CommandTask.task_id == task_id).first()
+    if row is None:
+        raise LookupError("Command task does not exist")
     return row
+
+def status(task_id):
+    with SessionLocal() as db:
+        return _facts(db, task_id, CommandTask.status).status
+
+def owned(task_id, user_id, session_id):
+    """Refuse a command of another user or sandbox."""
+    with SessionLocal() as db:
+        row = _facts(db, task_id, CommandTask.user_id, CommandTask.sandbox_session_id)
+    if (row.user_id, row.sandbox_session_id) != (user_id or "", session_id):
+        raise PermissionError("Command task does not belong to this user and sandbox")
+
+def control(task_id):
+    """What the collector checks before each observation, without the output.
+
+    None when the command or its conversation is gone or no longer editable.
+    """
+    with SessionLocal() as db:
+        row = db.query(CommandTask.chat_id, CommandTask.user_id, CommandTask.status, CommandTask.owner,
+                       CommandTask.cancel_requested, CommandTask.deadline_at, CommandTask.execution_ref
+                       ).filter(CommandTask.task_id == task_id).first()
+        if row is None or not can_edit(db, row.chat_id, row.user_id):
+            return None
+        return dict(row._mapping)
 
 @contextmanager
 def locked(task_id):
@@ -82,10 +109,13 @@ def _append(row, stream, text):
     setattr(row, stream, current[removed:])
     setattr(row, stream + "_base", getattr(row, stream + "_base") + removed)
 
-def _result(row, result):
-    row.result_metadata = {**row.result_metadata, **{key: result[key] for key in (
+def _metadata(current, result):
+    return {**current, **{key: result[key] for key in (
         "output_files", "lifetime_note", "execution_time_ms", "stdin_supported")
         if key in result}}
+
+def _result(row, result):
+    row.result_metadata = _metadata(row.result_metadata, result)
     row.result_metadata["output_omitted_chars"] = row.result_metadata.get("output_omitted_chars", 0) + result.get("output_omitted_chars", 0)
     _append(row, "stdout", result.get("stdout", ""))
     _append(row, "stderr", result.get("stderr", ""))
@@ -97,6 +127,7 @@ def _result(row, result):
         row.notice_status = "pending" if row.background else "none"
 
 def attach(task_id, owner, result, reference):
+    """Record a launch; returns the command's status and the first payload for the model."""
     with locked(task_id) as (_, row):
         if row.status != "starting" or row.owner not in (None, owner):
             raise RuntimeError("Command launch ownership lost")
@@ -108,19 +139,45 @@ def attach(task_id, owner, result, reference):
         row.background = result.get("status") == "running"
         row.status = "running"
         _result(row, result)
-        return view(row)
+        return row.status, _read(row, "model", consume_notice=False)
+
+def _collect_quiet(task_id, owner, result):
+    """Record an observation that brought nothing new, without loading the output.
+
+    False when there is something to record, or the lease is no longer held.
+    """
+    if (result.get("status") != "running" or result.get("error") or result.get("stdout")
+            or result.get("stderr") or result.get("output_omitted_chars")):
+        return False
+    with SessionLocal() as db:
+        row = _facts(db, task_id, CommandTask.execution_ref, CommandTask.result_metadata)
+        if row.execution_ref is not None and (
+                result.get("execution_cursor", row.execution_ref.get("cursor")) != row.execution_ref.get("cursor")):
+            return False
+        now = time.time()
+        renewed = db.execute(update(CommandTask).where(
+            CommandTask.task_id == task_id, CommandTask.owner == owner,
+            CommandTask.lease_until >= now, CommandTask.status.in_(COMMAND_LIVE_STATUSES),
+        ).values(version=CommandTask.version + 1, lease_until=now + COMMAND_LEASE_SECONDS,
+                 result_metadata={"output_omitted_chars": 0, **_metadata(row.result_metadata, result)}),
+            execution_options={"synchronize_session": False})
+        db.commit()
+        return renewed.rowcount == 1
 
 def collect(task_id, owner, result):
+    """Record one observation; returns whether the command is still live."""
+    if _collect_quiet(task_id, owner, result):
+        return True
     with locked(task_id) as (_, row):
         if row.owner != owner or row.lease_until < time.time():
             raise RuntimeError("Command execution lease lost")
         if row.status not in COMMAND_LIVE_STATUSES:
-            return view(row)
+            return False
         row.lease_until = time.time() + COMMAND_LEASE_SECONDS
         if row.execution_ref is not None and "execution_cursor" in result:
             row.execution_ref = {**row.execution_ref, "cursor": result["execution_cursor"]}
         _result(row, result)
-        return view(row)
+        return row.status in COMMAND_LIVE_STATUSES
 
 def finish(task_id, status, error="", *, owner=None):
     with locked(task_id) as (_, row):
@@ -147,30 +204,34 @@ def pending_recovery():
 def read(task_id, user_id, session_id, *, consumer="model", consume_notice=True):
     owned(task_id, user_id, session_id)
     with locked(task_id) as (_, row):
-        readers = dict(row.readers)
-        previous = readers.get(consumer, {})
-        result = {**row.result_metadata, "task_id": task_id, "session_id": task_id,
-                  "status": "running" if row.status in COMMAND_LIVE_STATUSES else "exited",
-                  "task_status": row.status, "exit_code": row.exit_code,
-                  "error": row.error or "", "background": row.background}
-        upstream_omitted = row.result_metadata.get("output_omitted_chars", 0)
-        omitted = max(0, upstream_omitted - previous.get("provider_omitted_chars", 0))
-        cursor = {"provider_omitted_chars": upstream_omitted}
-        for stream in ("stdout", "stderr"):
-            base, text = getattr(row, stream + "_base"), getattr(row, stream)
-            position = previous.get(stream, 0)
-            omitted += max(0, base - position)
-            result[stream] = text[max(0, position - base):]
-            cursor[stream] = base + len(text)
-        if consumer is not None:
-            readers[consumer] = cursor
-            row.readers = readers
-        result["output_omitted_chars"] = omitted
-        if row.status in COMMAND_LIVE_STATUSES:
-            result["next"] = "Completion will notify this chat. Do independent work; do not poll or restart. If no independent work remains, end this response once; completion will resume this chat."
-        if consume_notice and row.status in COMMAND_TERMINAL_STATUSES and row.notice_status == "pending":
-            row.notice_status = "consumed"
-        return result
+        return _read(row, consumer, consume_notice=consume_notice)
+
+def _read(row, consumer, *, consume_notice):
+    """The output ``consumer`` has not seen yet, inside the transaction that holds ``row``."""
+    readers = dict(row.readers)
+    previous = readers.get(consumer, {})
+    result = {**row.result_metadata, "task_id": row.task_id, "session_id": row.task_id,
+              "status": "running" if row.status in COMMAND_LIVE_STATUSES else "exited",
+              "task_status": row.status, "exit_code": row.exit_code,
+              "error": row.error or "", "background": row.background}
+    upstream_omitted = row.result_metadata.get("output_omitted_chars", 0)
+    omitted = max(0, upstream_omitted - previous.get("provider_omitted_chars", 0))
+    cursor = {"provider_omitted_chars": upstream_omitted}
+    for stream in ("stdout", "stderr"):
+        base, text = getattr(row, stream + "_base"), getattr(row, stream)
+        position = previous.get(stream, 0)
+        omitted += max(0, base - position)
+        result[stream] = text[max(0, position - base):]
+        cursor[stream] = base + len(text)
+    if consumer is not None:
+        readers[consumer] = cursor
+        row.readers = readers
+    result["output_omitted_chars"] = omitted
+    if row.status in COMMAND_LIVE_STATUSES:
+        result["next"] = "Completion will notify this chat. Do independent work; do not poll or restart. If no independent work remains, end this response once; completion will resume this chat."
+    if consume_notice and row.status in COMMAND_TERMINAL_STATUSES and row.notice_status == "pending":
+        row.notice_status = "consumed"
+    return result
 
 def list_owned(user_id, chat_id):
     with SessionLocal() as db:
@@ -236,11 +297,6 @@ def save_recovery(task_id, owner, result, reference):
         row.execution_ref = reference
         _result(row, result)
         return view(row)
-
-def chat_available(task_id):
-    with SessionLocal() as db:
-        row = db.get(CommandTask, task_id)
-        return row is not None and can_edit(db, row.chat_id, row.user_id)
 
 def has_pending(chat_id, user_id):
     with SessionLocal() as db:

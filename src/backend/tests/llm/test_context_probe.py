@@ -1,7 +1,7 @@
 """Context-window auto-discovery: what each source is trusted for, and what it must refuse."""
 import httpx
 import pytest
-from api.routes.v1.models import _autofill_context_length
+from core.models.endpoint_checks import autofill_context_length
 from core.models.providers import context_probe
 from core.models.providers.context_probe import discover_context_length
 
@@ -123,5 +123,5 @@ async def test_implausible_windows_are_rejected(mock_httpx_transport, reported):
 async def test_save_time_autofill_behavior(mock_httpx_transport, handler, ptype, model_name, initial_extra, expected_extra):
     mock_httpx_transport(handler, target=context_probe.httpx)
     extra = dict(initial_extra)
-    await _autofill_context_length("openai_compatible", ptype, "http://vllm.internal/v1", "sk", model_name, extra)
+    await autofill_context_length("openai_compatible", ptype, "http://vllm.internal/v1", "sk", model_name, extra)
     assert extra == expected_extra

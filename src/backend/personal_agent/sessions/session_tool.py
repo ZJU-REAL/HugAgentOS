@@ -8,7 +8,7 @@ like any other external action.
 """
 import asyncio
 
-from core.db.threads import run_in_session
+from core.db.threads import run_db, run_in_session
 import hashlib
 import json
 import time
@@ -207,7 +207,7 @@ async def call(uid, operation, args, target="web", task_id=None):
     from personal_agent.sessions.session_manager import dispatch, normalize_target
     args = dict(args or {})
     if operation == DEVICE_LIST:
-        return {"status": "completed", "result": list_devices(uid)}
+        return {"status": "completed", "result": await run_db(list_devices, uid)}
     if operation not in READS and not task_id:
         raise PermissionError("Only a background task may change the user's HugAgentOS")
     target = normalize_target(target)
@@ -239,7 +239,7 @@ async def follow(uid, args, target, task_id, seconds):
         result = await call(uid, "run.status", args, target, task_id)
         status = result["result"].get("status") if isinstance(result.get("result"), dict) else None
         if status in TERMINAL_STATUSES or status is None or time.monotonic() >= end:
-            if status in TERMINAL_STATUSES and task_id: observed(task_id, uid, args["run_id"])
+            if status in TERMINAL_STATUSES and task_id: await run_db(observed, task_id, uid, args["run_id"])
             return result
         await asyncio.sleep(POLL_SEC)
 

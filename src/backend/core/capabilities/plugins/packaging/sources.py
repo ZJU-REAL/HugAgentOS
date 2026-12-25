@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -72,7 +73,15 @@ def builtin_plugin_component_ids() -> Tuple[set, set]:
     components surface as first-class entries via static paths (e.g. MCP via
     ``_ports.py`` → catalog.json), so callers use this to show them only under
     "Plugins", complementing the DB source (``AdminMcpServer.source_plugin``).
+
+    Bundles change only with a deployment, so each process scans them once.
     """
+    skill_ids, mcp_ids = _bundled_component_ids(PLUGIN_SOURCE_DIRS)
+    return set(skill_ids), set(mcp_ids)
+
+
+@lru_cache(maxsize=4)
+def _bundled_component_ids(_source_dirs: Tuple[Path, ...]) -> Tuple[frozenset, frozenset]:
     skill_ids: set = set()
     mcp_ids: set = set()
     for child in iter_plugin_dirs():
@@ -86,7 +95,7 @@ def builtin_plugin_component_ids() -> Tuple[set, set]:
         except Exception as fallback_error:  # noqa: BLE001
             from core.infra.failures import record_best_effort_failure
             record_best_effort_failure('core.capabilities.plugins.packaging.sources:builtin_plugin_component_ids', fallback_error)
-    return skill_ids, mcp_ids
+    return frozenset(skill_ids), frozenset(mcp_ids)
 
 
 def scan_native_manifest(plugin_dir: Path) -> Optional[Dict[str, Any]]:

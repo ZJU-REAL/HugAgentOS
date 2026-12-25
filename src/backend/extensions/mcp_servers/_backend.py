@@ -2,7 +2,19 @@
 
 from __future__ import annotations
 
+import functools
 import os
+import ssl
+
+import httpx
+
+
+@functools.cache
+def tls_context() -> ssl.SSLContext:
+    """One TLS context per process, for ``verify=``. A client that builds its own reads the whole CA bundle
+    again: over ten milliseconds on the event loop, for each request of a tool that opens several. Clients
+    stay per call, so nothing else is shared. A changed CA file is read at the next start."""
+    return httpx.create_ssl_context()
 
 
 def backend_url() -> str:

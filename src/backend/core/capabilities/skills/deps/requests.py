@@ -35,12 +35,14 @@ def _extract_declared(dependencies: Optional[dict]) -> dict:
     return {k: deps.get(k) or [] for k in DEP_KINDS if deps.get(k)}
 
 
-def _skills_by_id(db: Session, skill_ids: set[str]) -> dict[str, AdminSkill]:
+def _skills_by_id(db: Session, skill_ids: set[str]) -> dict[str, Any]:
+    """Display name and dependencies by skill id (not the skills' text and attachments)."""
     if not skill_ids:
         return {}
     return {
         skill.skill_id: skill
-        for skill in db.query(AdminSkill).filter(AdminSkill.skill_id.in_(skill_ids)).all()
+        for skill in db.query(AdminSkill.skill_id, AdminSkill.display_name, AdminSkill.dependencies)
+        .filter(AdminSkill.skill_id.in_(skill_ids)).all()
     }
 
 

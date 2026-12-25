@@ -14,7 +14,7 @@ from core.capabilities.mcp.management import (
     validate_remote_mcp_url,
 )
 from core.db.models import AdminMcpServer
-from core.db.threads import run_in_session
+from core.db.threads import run_db, run_in_session
 from core.infra.exceptions import BadRequestError, ResourceNotFoundError
 from core.infra.time import utc_now
 from features.marketplace import edition as ml, mcp_copies, mcp_credentials, mcp_validation, mcp_versions
@@ -28,15 +28,21 @@ _CANDIDATE_COPY_FIELDS = (
 )
 
 
-def _plan_installation(
-    db: Session, slug: str, owner_user_id: Optional[str], installed_by: Optional[str],
-    credentials: Optional[Dict[str, str]], auth_method: Optional[str], oauth_bundle: Optional[Dict[str, Any]],
-) -> Dict[str, Any]:
+def _require_installable(db: Session, slug: str, owner_user_id: Optional[str]) -> McpMarketItem:
+    """The listing, when this owner may install it right now."""
     item = mcp_versions.require_installable_item(db, slug)
     if owner_user_id is not None:
         if slug in ml.get_disabled_ids(db, KIND_MCP):
             raise ResourceNotFoundError("mcp_market_item", slug)
         ml.ensure_item_visible(db, KIND_MCP, slug, owner_user_id, resource="mcp_market_item")
+    return item
+
+
+def _plan_installation(
+    db: Session, slug: str, owner_user_id: Optional[str], installed_by: Optional[str],
+    credentials: Optional[Dict[str, str]], auth_method: Optional[str], oauth_bundle: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
+    item = _require_installable(db, slug, owner_user_id)
     version = mcp_versions.version_for_item(db, item)
     auth_config = mcp_validation.normalize_auth_config(version.auth_config, list(version.auth_schema or []))
     selected_method = str(auth_method or auth_config["default_method"])
@@ -117,7 +123,7 @@ async def install_market_item(
 
     managed = await run_in_session(managed_items.try_install, slug, owner_user_id, installed_by)
     if managed is not None:
-        refresh_mcp_caches()
+        await run_db(refresh_mcp_caches)
         return managed
     plan = await run_in_session(_plan_installation, slug, owner_user_id, installed_by, credentials, auth_method, oauth_bundle)
     await validate_remote_mcp_url(plan["runtime_url"], allow_private_network=plan["allow_private_network"], require_https=False)
@@ -125,7 +131,7 @@ async def install_market_item(
     if not ok:
         raise BadRequestError(message=f"MCP 安装检测失败：{error}")
     result = await run_in_session(_commit_installation, slug, owner_user_id, installed_by, plan)
-    refresh_mcp_caches()
+    await run_db(refresh_mcp_caches)
     return result
 
 
@@ -133,7 +139,9 @@ def _commit_installation(
     db: Session, slug: str, owner_user_id: Optional[str], installed_by: Optional[str], plan: Dict[str, Any],
 ) -> Dict[str, Any]:
     candidate, headers, now = plan["candidate"], plan["headers"], plan["now"]
-    item = db.query(McpMarketItem).filter(McpMarketItem.slug == plan["item_id"]).one()
+    # The probe took up to a minute: an administrator may have suspended, unlisted
+    # or deleted the item meanwhile.
+    item = _require_installable(db, plan["item_id"], owner_user_id)
     version = db.get(McpMarketVersion, plan["version_id"])
     existing = db.get(McpMarketInstallation, plan["install_id"]) if plan["install_id"] else None
     existing_server = (

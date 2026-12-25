@@ -12,14 +12,14 @@ from typing import Any, Dict
 
 import httpx
 
-from extensions.mcp_servers._backend import backend_url, internal_json_headers
+from extensions.mcp_servers._backend import backend_url, internal_json_headers, tls_context
 
 
 async def _call_backend(path: str, payload: Dict[str, Any], *, timeout: float) -> Dict[str, Any]:
     headers = internal_json_headers()
     url = f"{backend_url()}{path}"
     try:
-        async with httpx.AsyncClient(timeout=timeout) as client:
+        async with httpx.AsyncClient(timeout=timeout, verify=tls_context()) as client:
             resp = await client.post(url, json=payload, headers=headers)
     except httpx.HTTPError as exc:
         return {"error": f"请求失败（无法连到后端）: {exc}"}
