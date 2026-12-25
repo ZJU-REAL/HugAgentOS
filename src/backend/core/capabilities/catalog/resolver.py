@@ -92,7 +92,7 @@ def resolve_explicit_runtime_capabilities(
 
     from core.db.models import AdminMcpServer, AdminSkill
     from core.harness.registry.execution_catalog import local_plugin_configs as configs
-    from core.harness.registry.run_capabilities import has_run_capabilities
+    from core.harness.registry.run_capabilities import has_run_capabilities, resolve_explicit_ids
 
     if requested_skills:
         for sid, owner, dep_status in db.query(AdminSkill.skill_id, AdminSkill.owner_user_id, AdminSkill.dep_status).filter(
@@ -112,8 +112,6 @@ def resolve_explicit_runtime_capabilities(
 
         allowed_mcp_ids.difference_update(marketplace_catalog().suspended_mcp_ids(db, requested_mcps))
     if has_run_capabilities():
-        from core.harness.registry.run_capabilities import resolve_explicit_ids
-
         allowed_skill_ids, allowed_mcp_ids = resolve_explicit_ids(user_id, allowed_skill_ids, allowed_mcp_ids, requested_skills)
 
     return (
@@ -133,11 +131,9 @@ def _apply_desktop_cloud_bridge(result, *, user_id=None):
         bridged_skills = apply_to_enabled_skill_ids(list(skills)) if skills is not None else None
     except Exception:  # noqa: BLE001
         bridged_skills, _, bridged_mcps = result
-    from core.harness.registry.run_capabilities import has_run_capabilities
+    from core.harness.registry.run_capabilities import filter_available_names, has_run_capabilities
 
     if has_run_capabilities() and bridged_skills is not None:
-        from core.harness.registry.run_capabilities import filter_available_names
-
         bridged_skills = filter_available_names(bridged_skills, user_id=user_id)
     return (bridged_skills, agents, bridged_mcps)
 

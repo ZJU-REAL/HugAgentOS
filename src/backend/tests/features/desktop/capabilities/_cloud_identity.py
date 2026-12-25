@@ -23,6 +23,11 @@ CLOUD_BASE = "https://cloud.example"
 CLOUD_USER = "u1"
 
 
+def signed_token(**claims) -> str:
+    body = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+    return f"dcap2.{body}.sig"
+
+
 def cloud_token(
     uid: str = CLOUD_USER,
     *,
@@ -30,14 +35,11 @@ def cloud_token(
     session: str = "session",
     epoch: int = 1,
 ) -> str:
-    body = (
-        base64.urlsafe_b64encode(
-            json.dumps({"u": uid, "c": center, "a": epoch, "h": session, "d": "device"}).encode()
-        )
-        .decode()
-        .rstrip("=")
-    )
-    return f"dcap2.{body}.sig"
+    return signed_token(u=uid, c=center, a=epoch, h=session, d="device")
+
+
+def cloud_state(uid: str = CLOUD_USER) -> dict:
+    return {"cloud_base": CLOUD_BASE, "token": cloud_token(uid, center="center-" + uid, session="session-" + uid)}
 
 
 def skill_md(skill_id: str, body: str = "Instructions", description: str | None = None) -> str:
@@ -76,6 +78,23 @@ def publish_local_skill(
         owner_user_id=owner,
         **kwargs,
     )
+
+
+def install_cloud_component(kind, key, files, content_hash, *, profile, payload=None):
+    """Record a cloud capability of ``profile`` and publish its files as the ready revision."""
+    from core.capabilities.reference import cloud_ref
+    from features.desktop.capabilities import registry, store
+    from features.desktop.capabilities.paths import revision_for_hash
+
+    inst = registry.upsert(
+        profile_id=profile,
+        ref=cloud_ref(CLOUD_BASE, kind, key, scope="private"),
+        content_hash=content_hash,
+        payload=payload,
+    )
+    comp = store.write_from_files(kind, profile, key, revision_for_hash(content_hash), files)
+    registry.set_state(inst.install_id, "ready", resolved_revision=comp.revision)
+    return inst, comp
 
 
 class FakeResp:

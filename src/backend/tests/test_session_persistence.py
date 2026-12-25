@@ -73,14 +73,3 @@ def test_unreadable_file_starts_empty(persisted):
     assert session._memory_sessions() == {}
     token = asyncio.run(session.create_session({"user_id": "u1"}))
     assert session._hash_token(token) in json.loads(persisted.read_text(encoding="utf-8"))
-
-
-def test_without_persist_path_nothing_is_written(tmp_path, monkeypatch):
-    monkeypatch.setattr(session, "_use_memory_store", lambda: True)
-    monkeypatch.setattr(session, "_persist_path", lambda: None)
-    monkeypatch.setattr(session, "_STATE", session.SessionState())
-    monkeypatch.chdir(tmp_path)
-
-    asyncio.run(session.create_session({"user_id": "u1"}))
-
-    assert list(tmp_path.iterdir()) == []

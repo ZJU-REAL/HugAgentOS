@@ -5,9 +5,7 @@ import type { CitationItem } from '../../types';
 import { GraphemeReveal } from '../../utils/graphemeReveal';
 
 /**
- * CitationHtmlBlock: renders pre-built HTML containing [data-jxcit] placeholder spans,
- * then uses createPortal to inject CitationBadge components inline inside each placeholder.
- *
+ * Renders pre-built HTML and portals a CitationBadge into each [data-jxcit] placeholder span.
  * 每次增量都就地更新 DOM：没变的节点原地保留，[data-jxcit] 占位 span 的子树
  * 归 React portal 管、不被覆盖（角标不闪），落在正文里的选区也不会被冲掉。引用节点或内容
  * 变化时才更新 portal 挂载点。

@@ -1,7 +1,6 @@
-"""mcp revalidation responsibilities."""
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 from core.capabilities.mcp.management import (
     McpHostResolutionError,
@@ -14,6 +13,7 @@ from core.db.threads import run_in_session
 from core.infra.exceptions import BadRequestError
 from core.infra.time import utc_now
 from features.marketplace import mcp_administration, mcp_listing, mcp_validation, mcp_versions
+from features.marketplace.models import McpMarketItem
 from sqlalchemy.orm import Session
 
 
@@ -89,8 +89,31 @@ def _record_probe(
     return _settle(db, item, version, "changed", "远程工具或参数结构已变化，需发布新版本并重新审核")
 
 
-async def revalidate_market_item(slug: str, *, accept_changes: bool = False) -> Dict[str, Any]:
-    plan = await run_in_session(_plan, slug)
+def _unless_suspended(db: Session, step: Callable[..., Dict[str, Any]], slug: str, *args: Any) -> Dict[str, Any]:
+    """Run ``step`` unless an administrator suspended the item, which only they may lift.
+
+    The row lock orders a suspension committed right now before or after this step.
+    """
+    item = db.query(McpMarketItem).filter(McpMarketItem.slug == slug).with_for_update().first()
+    if item is not None and item.status == "suspended":
+        return {"kind": "done", "result": {"slug": slug, "status": item.status}}
+    return step(db, slug, *args)
+
+
+async def revalidate_market_item(
+    slug: str, *, accept_changes: bool = False, keep_suspended: bool = False,
+) -> Dict[str, Any]:
+    """Check a listing against its remote server and record the outcome.
+
+    The periodic monitor passes ``keep_suspended``: its probes take up to a minute, and
+    a success must not re-list an item suspended meanwhile.
+    """
+    async def run(step: Callable[..., Dict[str, Any]], *args: Any) -> Dict[str, Any]:
+        if keep_suspended:
+            return await run_in_session(_unless_suspended, step, slug, *args)
+        return await run_in_session(step, slug, *args)
+
+    plan = await run(_plan)
     if plan["kind"] == "done":
         return plan["result"]
     if plan["kind"] == "endpoint":
@@ -98,16 +121,16 @@ async def revalidate_market_item(slug: str, *, accept_changes: bool = False) -> 
             await validate_remote_mcp_url(plan["url"], require_https=False)
             error = None
         except McpHostResolutionError as exc:
-            return await run_in_session(_record_unresolved, slug, str(exc))
+            return await run(_record_unresolved, str(exc))
         except BadRequestError as exc:
             error = str(exc)
-        return await run_in_session(_record_endpoint, slug, error)
+        return await run(_record_endpoint, error)
     try:
         await validate_remote_mcp_url(plan["url"], allow_private_network=plan["allow_private_network"], require_https=False)
     except McpHostResolutionError as exc:
-        return await run_in_session(_record_unresolved, slug, str(exc))
+        return await run(_record_unresolved, str(exc))
     except BadRequestError as exc:
-        return await run_in_session(_record_unsafe, slug, str(exc))
+        return await run(_record_unsafe, str(exc))
     target = plan["target"]
     ok, error = await probe_mcp_connectivity(target, validate=plan["from_source"])
-    return await run_in_session(_record_probe, slug, ok, error, list(target.tools_json or []), plan["from_source"], accept_changes)
+    return await run(_record_probe, ok, error, list(target.tools_json or []), plan["from_source"], accept_changes)

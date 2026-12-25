@@ -1,20 +1,20 @@
 """Assemble a directly selected agent and its contextual input."""
 
 from __future__ import annotations
-from core.agent_runtime.integrations import memory_identity
-from core.agent_runtime.integrations import memory_session
-from core.llm.runtime import streaming
-from core.llm.citations import allocator
 
 import logging
-import typing as _typing
+import time as _time
 
 import core.agent_runtime.budget as budget
-import core.agent_runtime.targets as targets
 import core.llm.factory as factory
+from core.agent_runtime._turn_common import (
+    init_stream_tracking,
+    inject_turn_session_blocks,
+    shared_executor_kwargs,
+)
 from core.agent_runtime.direct_state import DirectTurn
-
-import time as _time
+from core.llm.citations import allocator
+from core.llm.runtime import streaming
 
 logger = logging.getLogger(__name__)
 
@@ -25,67 +25,25 @@ async def prepare_direct(turn: DirectTurn):
         yield dict(ontology_event)
     turn.ontology_event_cursor = len(turn.ontology_runtime.get("runtime_events", []))
 
-    _stream_user_id = str(turn.context.get("user_id", ""))
-    _stream_model_name = str(turn.context.get("model_name", ""))
-    _stream_model_provider_id = str(turn.context.get("model_provider_id", "") or "")
-    _stream_chat_mode = str(turn.context.get("chat_mode", "") or "")
-    _stream_reranker = bool(turn.context.get("reranker_enabled", False))
-
-    # Create agent with sub-agent config overrides
     turn.agent, turn.mcp_clients = await factory.create_agent_executor(
-        agent_spec=None,
-        enabled_mcp_ids=None,  # overridden by user_agent inside factory
-        enabled_skill_ids=None,  # overridden by user_agent inside factory
-        enabled_kb_ids=None,  # overridden by user_agent inside factory
-        current_user_id=_stream_user_id,
-        reranker_enabled=_stream_reranker,
-        model_name=_stream_model_name,
-        model_provider_id=_stream_model_provider_id,
-        chat_mode=_stream_chat_mode,
-        memory_enabled=turn.memory_enabled,
+        **shared_executor_kwargs(turn),
+        # The factory takes the sub-agent's own capability lists from user_agent.
+        enabled_mcp_ids=None,
+        enabled_skill_ids=None,
+        enabled_kb_ids=None,
         agent_api_scope=turn.context.get("agent_api_scope"),
         user_agent=turn.user_agent,
-        approval_mode=targets._approval_mode(turn.context),
-        required_skill_id=str(turn.context.get("skill_id") or "") or None,
-        required_skill_name=str(turn.context.get("skill_name") or "") or None,
-        required_plugin_id=str(turn.context.get("plugin_id") or "") or None,
-        required_plugin_name=str(turn.context.get("plugin_name") or "") or None,
-        required_plugin_skill_ids=[
-            str(item)
-            for item in (turn.context.get("plugin_skill_ids") or [])
-            if isinstance(item, str) and item
-        ],
-        required_plugin_mcp_ids=[
-            str(item)
-            for item in (turn.context.get("plugin_mcp_ids") or [])
-            if isinstance(item, str) and item
-        ],
-        # Same as the main agent: pass chat_id → the sandbox session uses
-        # the chat_id-keyed "user-bound persistent sandbox" (mounting the
-        # per-user credential volumes for lark/dws/email etc.). Omitting it
-        # falls back to an ephemeral light sandbox (no credentials) — the
-        # root cause of Feishu/DingTalk CLIs reporting "not configured" in
-        # direct sub-agent conversations.
-        chat_id=turn.context.get("chat_id"),
-        sandbox_session_id=turn.context.get("sandbox_session_id"),
-        run_id=str(turn.context.get("run_id") or "") or None,
-        journal_owner=str(turn.context.get("journal_owner") or "") or None,
-        workspace_id=turn.memory_workspace_id,
-        project_ctx=targets._extract_project_ctx(turn.context),
-        channel_origin=turn.context.get("channel_origin"),
-        automation_run=bool(turn.context.get("automation_run")),
-        ontology_runtime=turn.context.get("ontology_runtime"),
     )
 
     logger.info("[subagent] agent created in %.0fms", (_time.monotonic() - turn.wf_start) * 1000)
-    _, turn.ctx_window = budget._resolve_agent_model_runtime(turn.agent, _stream_model_name)
+    _, turn.ctx_window = budget._resolve_agent_model_runtime(
+        turn.agent, str(turn.context.get("model_name", ""))
+    )
 
     # 证据锚点：把发号器绑到 agent 上（中间件与本函数由此共享同一个计数器；
     # 仅靠 ContextVar 不行——本函数是 async generator，与 agent 执行所在的
     # task 上下文不互通）
     allocator.attach_allocator(turn.agent, turn.anchor_allocator)
-
-    from core.agent_runtime._turn_common import init_stream_tracking, inject_turn_session_blocks
 
     await inject_turn_session_blocks(
         turn,
@@ -95,11 +53,6 @@ async def prepare_direct(turn: DirectTurn):
     )
     turn.streaming_agent = streaming.StreamingAgent(turn.agent, turn.mcp_clients)
     init_stream_tracking(turn)
-
-    # Project scope travels as explicit parameters along the call chain, never
-    # via ContextVar: the factory closes ProjectScope into every register_*
-    # tool, and the worker's final _persist_artifacts rebuilds the scope from
-    # the run context and passes it explicitly.
 
     # Never keep a ContextVar token alive across an async-generator
     # ``yield``. The consumer may resume this generator in a copied

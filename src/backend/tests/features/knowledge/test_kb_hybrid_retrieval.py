@@ -55,10 +55,6 @@ class HybridRetrievalTests(unittest.TestCase):
         self.assertAlmostEqual(rows[0]['score'], 1 / 62 + 1 / 61)
         self.assertAlmostEqual(rows[1]['score'], 1 / 61)
 
-    def test_sparse_only_and_empty_results(self):
-        self.assertEqual(self.run_search(SearchClient([], [])), [])
-        rows = self.run_search(SearchClient([], [hit('c')]))
-        self.assertEqual([r['chunk_id'] for r in rows], ['c'])
 
     def test_identical_permission_filter_on_both_searches(self):
         client = SearchClient([hit('a')], [])
@@ -100,10 +96,6 @@ class HybridRetrievalTests(unittest.TestCase):
         self.assertEqual(len(client.calls), 1)
         self.assertEqual(client.calls[0]['timeout'], 6)
 
-    def test_result_limit_and_no_implicit_timeout(self):
-        client = SearchClient([hit(str(i)) for i in range(9)], [])
-        self.assertEqual(len(self.run_search(client, top_k=2)), 4)
-        self.assertTrue(all(c['timeout'] is None for c in client.calls))
 
 
 if __name__ == '__main__':

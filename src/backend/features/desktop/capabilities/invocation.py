@@ -34,10 +34,10 @@ def cloud_plugin_selection(ident, *, user_id):
     if not matches:
         return None
     row = matches[0]
+    from features.desktop.capabilities.preparation import ensure_cloud_ready
+    from core.harness.capability_errors import CapabilityError
     if row.enabled and not row.ready:
         # 用户在对话里直接选了一个尚未下载的云端插件：按需准备定义与组件。
-        from features.desktop.capabilities.preparation import ensure_cloud_ready
-        from core.harness.capability_errors import CapabilityError
         try:
             ensure_cloud_ready(user_id, install_ids=[row.install_id])
         except (CapabilityError, OSError, ValueError):
@@ -47,10 +47,8 @@ def cloud_plugin_selection(ident, *, user_id):
         # 选中的插件还没就绪：如实返回一个没有组件的它，让调用方照常说明，
         # 而不是把整轮打断。
         return {"install_id": row.install_id, "name": row.display_name or row.key, "skills": [], "mcp": []}
-    from features.desktop.capabilities.preparation import ensure_cloud_ready as _ensure_components
-    from core.harness.capability_errors import CapabilityError
     try:
-        _ensure_components(user_id, install_ids=[row.install_id])
+        ensure_cloud_ready(user_id, install_ids=[row.install_id])
         skill_ids, mcp_ids = plugins.cloud_binding_ids([row.install_id], user_id=user_id)
     except (CapabilityError, OSError, ValueError):
         skill_ids, mcp_ids = [], []

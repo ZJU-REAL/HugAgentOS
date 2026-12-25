@@ -46,11 +46,6 @@ export async function uploadMyAvatar(blob: Blob, filename = 'avatar.png'): Promi
 
 export const setMyAvatarUrl = (avatarUrl: string) => apiPut<AvatarUpdateResult>('/v1/me/avatar', { avatar_url: avatarUrl });
 export const exchangeSsoCredential = (body: { code?: string }) => apiPost<AuthUser>('/v1/auth/ticket/exchange', body);
-export async function desktopHandoff(): Promise<string> {
-  const data = await apiPost<{ handoff_ticket?: string }>('/v1/auth/desktop/handoff');
-  if (!data?.handoff_ticket) throw new Error('Missing handoff ticket');
-  return data.handoff_ticket;
-}
 export async function getSsoAuthorizeUrl(): Promise<string | undefined> {
   return (await apiGet<{ authorize_url?: string }>('/v1/auth/sso/authorize-url'))?.authorize_url || undefined;
 }

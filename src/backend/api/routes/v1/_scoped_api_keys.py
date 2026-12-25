@@ -48,18 +48,26 @@ def require_api_key_capability(
         )
 
 
-def scoped_key_dto(row, *, scope_field: str, plaintext=None) -> dict:
+def api_key_fields(row, *, plaintext=None) -> dict:
     return {
-        "id": row.id,
-        scope_field: getattr(row, scope_field),
         "name": row.name,
         "key_prefix": row.key_prefix,
         "enabled": row.enabled,
         "expires_at": row.expires_at.isoformat() if row.expires_at else None,
         "last_used_at": row.last_used_at.isoformat() if row.last_used_at else None,
         "created_at": row.created_at.isoformat() if row.created_at else None,
+        # Older keys were stored without ciphertext: the frontend then hides "Copy".
         "revealable": bool(row.key_enc),
+        # Only create/reveal return the plaintext; it is None in listings.
         "api_key": plaintext,
+    }
+
+
+def scoped_key_dto(row, *, scope_field: str, plaintext=None) -> dict:
+    return {
+        "id": row.id,
+        scope_field: getattr(row, scope_field),
+        **api_key_fields(row, plaintext=plaintext),
     }
 
 

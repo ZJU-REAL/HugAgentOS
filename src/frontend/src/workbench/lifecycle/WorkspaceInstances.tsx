@@ -17,9 +17,7 @@ interface Props<T> {
  ownerScope:string;
  load:(identity:InstanceIdentity,signal:AbortSignal,instanceId:string,moduleId?:string)=>Promise<T>;
  render:(instance:ApplicationInstance<T>,extension:StateExtension,actions:InstanceActions)=>ReactNode;
- onDispose:(instance:ApplicationInstance<T>)=>void;
  onBlocked:(current:InstanceIdentity|undefined)=>void;
- confirmDiscard?:(instance:ApplicationInstance<T>)=>boolean|Promise<boolean>;
  /** Loading is not revocation. Validate only against authoritative catalog evidence. */
  validate:(instance:ApplicationInstance<T>)=>boolean;
  register?:(instance:ApplicationInstance<T>,revoke:()=>void)=>()=>void;
@@ -38,10 +36,7 @@ class OwnedWorkspaceInstances<T> extends Component<Props<T>,{entries:readonly Ap
  private schemas=new Map<string,string|undefined>();
  private mounted=false;
  private unsubscribe:(()=>void)|undefined;
- private pool=new InstancePool<T>({
-  confirmDiscard:entry=>this.props.confirmDiscard?.(entry)??confirmDiscard(),
-  dispose:entry=>this.props.onDispose(entry),
- });
+ private pool=new InstancePool<T>(confirmDiscard);
  private beforeUnload=(event:BeforeUnloadEvent)=>{
   if(this.pool.snapshot().some(entry=>entry.dirty)){event.preventDefault();event.returnValue='';}
  };

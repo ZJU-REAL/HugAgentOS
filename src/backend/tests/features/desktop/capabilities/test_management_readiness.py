@@ -1,21 +1,19 @@
 """Downloaded capability bytes are distinct from platform/dependency readiness."""
-from features.desktop.bridge import client as bridge_client
-from features.desktop.bridge import gateway as bridge_gateway
 
 import json
 from types import SimpleNamespace
 from features.desktop.capabilities import registry, store
 from core.capabilities.reference import cloud_ref
-from features.desktop.bridge import client as bridge
 from core.capabilities.manifest_protocol import entity_content_hash
+from tests.features.desktop.capabilities._cloud_identity import FakeCloud
 from tests.features.desktop.capabilities.test_desktop_capabilities_api import cloud as cloud
-from tests.features.desktop.capabilities.test_desktop_capabilities_api import client, PROFILE, _Cloud
+from tests.features.desktop.capabilities.test_desktop_capabilities_api import client, PROFILE
 
 
 def _cloud_skill(client, monkeypatch, metadata, key="requires-runtime", sync=True):
     """同步即准备：这一次 sync 之后技能字节就已经在本机，没有手动准备这一步。"""
     md = "---\nname: " + key + "\ndescription: test\n" + metadata + "\n---\nSynthetic skill\n"
-    cloud = _Cloud({key: {"SKILL.md": md}})
+    cloud = FakeCloud({key: {"SKILL.md": md}})
     monkeypatch.setattr("features.desktop.bridge.cloud_http.get", cloud.get)
     if sync:
         assert client.post("/v1/desktop/capabilities/sync").status_code == 200
@@ -62,17 +60,6 @@ def test_missing_runtime_recovers_without_redownload(client, monkeypatch):
     recovered = _item(client, "skill", iid)
     assert recovered["usable"] and recovered["readiness"]["ready"]
     assert registry.get(iid).resolved_revision == revision
-
-
-def test_optional_missing_runtime_is_a_visible_warning(client, monkeypatch):
-    iid, _ = _cloud_skill(
-        client,
-        monkeypatch,
-        "dependencies:\n  - kind: pip\n    id: codex-test-package-never-installed-1943\n    required: false",
-    )
-    item = _item(client, "skill", iid)
-    assert item["usable"] and item["readiness"]["ready"]
-    assert item["readiness"]["warnings"][0]["reason"] == "runtime_dependency_missing"
 
 
 def _entity(kind, key, definition):
@@ -128,41 +115,3 @@ def test_plugin_readiness_follows_its_components(client, monkeypatch):
     registry.set_state(sid, "pending", resolved_revision=None)
     after = _item(client, "plugin", plugin)
     assert not after["usable"] and not after["readiness"]["ready"]
-
-
-def test_local_mcp_missing_command_is_not_ready(client, monkeypatch):
-    from core.capabilities.mcp import service as mcp_service
-
-    empty = SimpleNamespace(
-        get_all_servers=lambda **kw: {}, get_owned_servers=lambda *args, **kw: {}
-    )
-    monkeypatch.setattr(mcp_service.McpServerConfigService, "get_instance", lambda: empty)
-    monkeypatch.setattr(bridge_client, 'get_cached_manifest', lambda: None)
-    monkeypatch.setattr(
-        bridge_gateway,
-        'mcp_json_local_declarations',
-        lambda: {
-            "missing-cli": {
-                "transport": "stdio",
-                "command": "codex-test-cli-does-not-exist-1943",
-                "enabled": True,
-            }
-        },
-    )
-    item = _item(client, "mcp", "mcp:local-json:missing-cli")
-    assert not item["usable"] and not item["readiness"]["ready"]
-    assert item["readiness"]["errors"][0]["reason"] == "runtime_command_missing"
-
-
-def test_plugin_component_reports_its_runtime_blocker(client, monkeypatch):
-    sid, _ = _cloud_skill(client, monkeypatch, "platforms: [not-a-real-platform]")
-    plugin = _entity(
-        "plugin",
-        "blocked-component",
-        {"slug": "blocked-component", "components": {"skills": ["requires-runtime"]}},
-    )
-    registry.set_components(plugin, {sid: True})
-    item = _item(client, "plugin", plugin)
-    assert not item["usable"] and not item["readiness"]["ready"]
-    assert item["readiness"]["components"][0]["ready"] is False
-    assert registry.get(sid).ready

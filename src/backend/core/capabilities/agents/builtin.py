@@ -53,10 +53,14 @@ def effective_builtin_capabilities(
     spec: BuiltinSubagentSpec, parent_runtime: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, List[str]]:
     runtime = parent_runtime or {}
+
+    def enabled(key: str) -> List[str]:
+        return list(value) if isinstance(value := runtime.get(key), list) else []
+
     return {
-        "mcp_server_ids": list(v) if isinstance(v := runtime.get("enabled_mcp_ids"), list) else [],
-        "skill_ids": list(v) if isinstance(v := runtime.get("enabled_skill_ids"), list) else [],
-        "kb_ids": list(v) if isinstance(v := runtime.get("enabled_kb_ids"), list) else [],
+        "mcp_server_ids": enabled("enabled_mcp_ids"),
+        "skill_ids": enabled("enabled_skill_ids"),
+        "kb_ids": enabled("enabled_kb_ids"),
     }
 
 

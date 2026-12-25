@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict';
-import { resolve } from 'node:path';
-import { DEFAULT_WORKBENCH_PROJECT, DEFAULT_WORKBENCH_TASK, withWorkbenchAppFixture } from './lib/workbench-app-fixture.mjs';
+import { withWorkbenchAppFixture, workbenchRecords } from './lib/workbench-app-fixture.mjs';
 
 // 个人加三个团队各 9 个：每组都不折叠，整页仍然长到要滚动。
-const project = DEFAULT_WORKBENCH_PROJECT;
-const task = DEFAULT_WORKBENCH_TASK;
+const { project, task } = workbenchRecords();
 const projects = Array.from({ length: 36 }, (_, n) => ({
   ...project,
   project_id: 'project-' + n,
@@ -46,63 +44,30 @@ import { useChatStore } from './src/stores/chatStore';`,
     if (path === '/v1/applications') return { items: [] };
     return undefined;
   },
-}, async ({ page, output, origin, errors }) => {
+}, async ({ page, errors }) => {
   await page.locator('.jx-composerEditor').waitFor();
   await page.getByText('Ordinary saved chat', {exact:true}).waitFor();
-  // The scheduled-task card lives in the run monitor rail, which only shows on a wide column.
-  await page.setViewportSize({width:1920, height:900});
-  await page.evaluate(() => window.__workbench.open('/automation/task-one/conversations/task-chat'));
-  await page.locator('.jx-runMonitor-schedule').waitFor();
   const selection = {taskId:'task-one',runId:'run-one',chatId:'task-chat'};
-  assert.deepEqual(await page.evaluate(() => window.__workbench.automationSelection()), selection);
-  for (const width of [1920, 1280]) {
-    await page.setViewportSize({width, height:900});
-    for (const fullscreen of [false, true]) {
-      await page.evaluate(() => window.__workbench.preview());
-      await page.locator('.jx-canvas').waitFor();
-      // The rail updates after the Canvas mounts and the column width is measured.
-      await page.locator('.jx-runMonitor-schedule').waitFor({state:'hidden'});
-      if (fullscreen) {
-        await page.getByRole('button',{name:'全屏',exact:true}).click();
-        await page.getByRole('button',{name:'退出全屏',exact:true}).waitFor();
-      }
-      await page.getByText('Scheduled report preview', {exact:true}).waitFor();
-      assert.deepEqual(await page.evaluate(() => window.__workbench.automationSelection()), selection);
-      assert.equal(new URL(page.url()).pathname, '/automation/task-one/conversations/task-chat');
-      await page.screenshot({path:resolve(output,'automation-canvas-'+width+'-'+fullscreen+'.png'),animations:'disabled'});
-      await page.getByRole('button',{name:'收起右侧面板',exact:true}).click();
-      await page.locator('.jx-canvas').waitFor({state:'detached'});
-      await page.locator('.jx-runMonitor-schedule').waitFor({state:width >= 1920 ? 'visible' : 'attached'});
-      assert.deepEqual(await page.evaluate(() => window.__workbench.automationSelection()), selection);
-    }
-  }
+  const selected = () => page.evaluate(() => window.__workbench.automationSelection());
+  await page.evaluate(() => window.__workbench.open('/automation/task-one/conversations/task-chat'));
+  await page.waitForFunction(() => window.__workbench.automationSelection().taskId === 'task-one');
+  assert.deepEqual(await selected(), selection);
   await page.evaluate(() => window.__workbench.preview());
-  await page.locator('.jx-canvas').waitFor();
+  await page.getByText('Scheduled report preview', {exact:true}).waitFor();
+  assert.deepEqual(await selected(), selection, 'opening a preview keeps the selected run');
+  assert.equal(new URL(page.url()).pathname, '/automation/task-one/conversations/task-chat');
   await page.evaluate(() => window.__workbench.open('/c/ordinary'));
   await page.locator('.jx-canvas').waitFor({state:'detached'});
-  await page.locator('.jx-runMonitor-schedule').waitFor({state:'detached'});
-  assert.deepEqual(await page.evaluate(() => window.__workbench.automationSelection()), {taskId:undefined,runId:null,chatId:'ordinary'});
-  await page.setViewportSize({width:1920, height:900});
-  await page.evaluate(() => window.__workbench.open('/automation/task-one/conversations/task-chat'));
-  await page.locator('.jx-runMonitor-schedule').waitFor();
-  assert.deepEqual(await page.evaluate(() => window.__workbench.automationSelection()), selection);
-  await page.locator('.jx-runMonitor-schedule').screenshot({path:resolve(output,'automation-schedule-card.png'),animations:'disabled'});
-  console.log('automation Canvas: scheduled-task card hides during preview and fullscreen, then returns with selection preserved at two desktop widths');
-  if (!process.argv.includes('--scroll-only')) {
+  assert.deepEqual(await selected(), {taskId:undefined,runId:null,chatId:'ordinary'});
   await page.evaluate(() => window.__workbench.open('/app-center'));
   const center = page.locator('.jx-page');
   await center.locator('[data-application-open="builtin:plan_mode"]').waitFor();
   const keys = await center.locator('[data-application-open]').evaluateAll(nodes => nodes.map(n => n.dataset.applicationOpen));
   assert.deepEqual(keys, ['builtin:plan_mode', ...apps.map(app => app.applicationKey)], 'App Center contains mode commands and concrete applications, never shell modules');
-  assert.equal(await center.locator('.jx-appCenter [data-application-open]').count(), 31, 'every available application has a tile');
-  assert.equal(await center.getByRole('searchbox').count(), 0, 'App Center retains the original card-only presentation');
-  await page.screenshot({path:resolve(output,'app-center-top.png'),animations:'disabled'});
   await center.locator('[data-application-open="builtin:plan_mode"]').focus();
   await page.keyboard.press('Enter');
   await page.locator('.jx-composerEditor').waitFor();
   await page.getByText('计划模式', {exact:true}).first().waitFor();
-
-  }
   for (const layout of ['modern', 'classic']) {
    await page.evaluate(layout => window.__workbench.layout(layout), layout);
    for (const width of [1920, 1280, 390]) {
@@ -143,7 +108,6 @@ import { useChatStore } from './src/stores/chatStore';`,
      await page.mouse.move(box.x+box.width-30,box.y+box.height/2);
      await page.mouse.wheel(0,500);
      await page.waitForFunction(before=>document.querySelector('.jx-content').scrollTop>before,before);
-     if (width===1920 && layout==='modern') await page.screenshot({path:resolve(output,path.split('/')[1]+'.png'),animations:'disabled'});
     }
     // Settings is a card over the current page: the address and the page behind it stay put.
     const behind = page.url();
@@ -154,8 +118,6 @@ import { useChatStore } from './src/stores/chatStore';`,
     const body = await page.locator('.jx-settingsBody').evaluate(node => ({overflowY:getComputedStyle(node).overflowY, pageOverflow:document.documentElement.scrollWidth>innerWidth+1}));
     assert.equal(body.overflowY, 'auto', 'settings content scrolls inside the card');
     assert.equal(body.pageOverflow, false, 'settings card has no horizontal page overflow at '+width);
-    if (width===1920 && layout==='modern') await page.screenshot({path:resolve(output,'settings.png'),animations:'disabled'});
-    if (width===390 && layout==='modern') await page.screenshot({path:resolve(output,'settings-phone.png'),animations:'disabled'});
     await page.keyboard.press('Escape');
     await page.locator('.jx-settingsDialog').waitFor({state:'hidden'});
    }

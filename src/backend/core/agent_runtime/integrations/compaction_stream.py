@@ -92,15 +92,12 @@ async def stream_with_compaction(
         except Exception as exc:
             stopped = admission.stopped
             if stopped is not None:
+                exc = stopped
                 if not stopped.saved:
                     try:
                         await asyncio.to_thread(checkpoint.save, context, stopped)
                     except Exception as checkpoint_error:
                         exc = checkpoint_error
-                    else:
-                        exc = stopped
-                else:
-                    exc = stopped
             if not closing:
                 await queue.put(exc)
             else:

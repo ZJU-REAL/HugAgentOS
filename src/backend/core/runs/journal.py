@@ -17,6 +17,7 @@ from core.runs.journal_domain import DurableRunBinding, JournalReceipt, Recovery
 from core.infra.time import as_utc, utc_now
 from core.runs.journal_lifecycle import RunLifecycle
 from core.runs.journal_recovery import RunRecovery
+from core.runs.snapshot_json import merged_snapshot
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, sessionmaker, undefer
 
@@ -293,11 +294,9 @@ class RunJournal(RunLifecycle, RunRecovery):
     ) -> JournalReceipt:
         now = self._clock()
         with self._sessions() as db:
-            row = self._locked_owned_run(db, run_id, owner, with_snapshot=True)
+            row = self._locked_owned_run(db, run_id, owner)
             version = int(row.snapshot_version or 0) + 1
-            merged = dict(row.recovery_snapshot or {})
-            merged.update(dict(snapshot or {}))
-            row.recovery_snapshot = merged
+            row.recovery_snapshot = merged_snapshot(db, dict(snapshot or {}))
             row.snapshot_version = version
             receipt = self._append_locked(
                 db,

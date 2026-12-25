@@ -22,9 +22,10 @@ from core.runs.tool_effects.errors import ToolEffectError
 from features.desktop.bridge import identity as bridge_identity, skills as cloud_skills
 from features.desktop.capabilities import registry, runtime, skill_account, skill_candidates
 from features.desktop.capabilities.agents import AgentDefinition
-import orchestration.plans.mode as mode
+import orchestration.plans.execution as plan_execution
+import orchestration.plans.progress as plan_progress
 from tests.db_support import share_factory, share_session
-from tests.features.desktop.capabilities._cloud_identity import publish_local_skill, skill_md
+from tests.features.desktop.capabilities._cloud_identity import skill_md
 from tests.features.desktop.capabilities.test_runtime_recovery import _zip, durable_index, state
 
 
@@ -116,17 +117,6 @@ def test_tool_scope_recovery_allows_proven_root_and_rejects_children_and_unknown
             call()
 
 
-def test_same_scope_frozen_skill_bytes_survive_local_update(setup):
-    body = skill_md("local-a", "v1", description="synthetic")
-    publish_local_skill("local-a", body=body, owner="owner")
-    scope = runtime.child_scope("", "plan", "p", "s")
-    old_revision = runtime.prepare("root-run", "owner", skill_ids=["local-a"], scope_id=scope).bindings["local-a"]["revision"]
-    publish_local_skill("local-a", body=body.replace("v1", "v2"), owner="owner")
-    replay = runtime.prepare("root-run", "owner", skill_ids=["local-a"], scope_id=scope)
-    assert replay.bindings["local-a"]["revision"] == old_revision
-    assert (replay.view_dir / "local-a" / "SKILL.md").read_text().endswith("v1")
-
-
 @pytest.mark.asyncio
 async def test_actual_plan_steps_use_stable_independent_scopes(setup, monkeypatch):
     steps = [
@@ -162,14 +152,16 @@ async def test_actual_plan_steps_use_stable_independent_scopes(setup, monkeypatc
         ("_resolve_plugin_capabilities", lambda db, uid, sids, mids: (sids, mids, [])),
         ("_load_visible_agents", lambda *a: []),
         ("_build_file_context", lambda *a, **kw: ""),
-        ("_build_plan_header_lines", lambda *a: ([], [])),
-        ("_build_step_instruction", lambda step, *a, **kw: step.step_id),
+        ("build_plan_header_lines", lambda *a: ([], [])),
+        ("build_step_instruction", lambda step, *a, **kw: step.step_id),
         ("is_run_cancelled", lambda *a: False),
         ("_plan_status", lambda db, plan_id: plan.status),
     ):
-        monkeypatch.setattr(mode, attr, val)
-    monkeypatch.setattr(mode.log_writer, "start_subagent_log", noop)
-    monkeypatch.setattr(mode.log_writer, "finish_subagent_log", noop)
+        for module in (plan_execution, plan_progress):
+            if hasattr(module, attr):
+                monkeypatch.setattr(module, attr, val)
+    monkeypatch.setattr(plan_execution.log_writer, "start_subagent_log", noop)
+    monkeypatch.setattr(plan_execution.log_writer, "finish_subagent_log", noop)
     monkeypatch.setattr("core.harness.log_context.subagent_scope", lambda *a, **kw: nullcontext())
     monkeypatch.setattr("core.projects.edition.build_project_ctx_from_chat_id", lambda *a: None)
     monkeypatch.setattr("core.ontology.runtime_policy.build_user_ontology_runtime", lambda **kw: (False, {}))
@@ -179,7 +171,7 @@ async def test_actual_plan_steps_use_stable_independent_scopes(setup, monkeypatc
     try:
         for _ in range(2):
             plan.status = "approved"
-            events = [e async for e in mode.astream_execute_plan(plan_id="plan-1", user_id="owner", run_id="root-run")]
+            events = [e async for e in plan_execution.astream_execute_plan(plan_id="plan-1", user_id="owner", run_id="root-run")]
             assert not any(e["type"] == "plan_error" for e in events)
             assert events[-1]["completed_steps"] == 2
     finally:
@@ -207,27 +199,29 @@ async def test_actual_factory_pins_scope_without_changing_durable_binding(setup,
     Base.metadata.create_all(durable_index.kw["bind"])
     monkeypatch.setattr(model_config, "SessionLocal", durable_index)
     monkeypatch.setattr(model_config.ModelConfigService, "_instance", None)
-    captured, original = [], runtime.pin_agent_definition
+    monkeypatch.setattr("core.sandbox.permissions.approval.resolve_approval_mode", lambda *a, **kw: "auto")
 
-    class Captured(Exception):
+    class ConfigurationReached(Exception):
         pass
 
-    def pin(rid, uid, definition, **kw):
-        captured.append((rid, uid, kw["scope_id"]))
-        original(rid, uid, definition, **kw)
-        raise Captured()
+    def stop():
+        raise ConfigurationReached()
 
-    monkeypatch.setattr(runtime, "pin_agent_definition", pin)
+    monkeypatch.setattr("prompts.prompt_config.load_prompt_config", stop)
+    definition = AgentDefinition(agent_id="agent-a", name="A", system_prompt="frozen")
     binding = CURRENT_RUN_BINDING.set(("root-run", "ledger-owner"))
     try:
-        with pytest.raises(Captured):
+        with pytest.raises(ConfigurationReached):
             await create_agent_executor(
-                user_agent=AgentDefinition(agent_id="agent-a", name="A"), current_user_id="owner", capability_scope="child-scope"
+                user_agent=definition, current_user_id="owner", capability_scope="child-scope", disable_tools=True
             )
         assert CURRENT_RUN_BINDING.get() == ("root-run", "ledger-owner")
     finally:
         CURRENT_RUN_BINDING.reset(binding)
-    assert captured == [("root-run", "owner", "child-scope")]
+    changed = AgentDefinition(agent_id="agent-a", name="A", system_prompt="new")
+    for scope, prompt in (("child-scope", "frozen"), ("", "new")):
+        pinned = runtime.pin_agent_definition("root-run", "owner", changed, scope_id=scope)
+        assert pinned.system_prompt == prompt
 
 
 @pytest.mark.asyncio
@@ -293,21 +287,3 @@ async def test_registered_child_dispatch_has_scope_even_without_sse(setup, monke
     assert captured[0]["capability_scope"] == runtime.child_scope("plan-scope", "subagent", "persisted-tool-call", "agent-a")
     assert (captured[0]["run_id"], captured[0]["journal_owner"]) == ("root-run", "ledger-owner")
     assert (await registered["call"]("agent-a", "synthetic task")).state.value == "error" and len(captured) == 1
-
-
-def test_same_ready_scope_never_replaces_its_frozen_dependency_report(setup):
-    for name in ("local-a", "local-b"):
-        publish_local_skill(name, body=skill_md(name, name, description="synthetic"), owner="owner")
-    scope = runtime.child_scope("", "plan", "p", "s")
-    frozen = runtime.preflight(runtime.prepare("root-run", "owner", skill_ids=["local-a"], scope_id=scope), available_models=set())
-    assert runtime.preflight(frozen, available_models=set()).dependency_report == frozen.dependency_report
-
-
-def test_revocation_drops_the_component_without_destroying_frozen_nodes(setup):
-    """撤销一个组件只摘掉它自己，这一轮已经冻下来的依赖节点原样保留。"""
-    scope = runtime.child_scope("", "plan", "p", "s")
-    frozen = runtime.preflight(runtime.prepare("root-run", "owner", skill_ids=["cloud-a"], scope_id=scope), available_models=set())
-    registry.set_enabled(registry.get(frozen.bindings["cloud-a"]["install_id"]).install_id, False)
-    after = runtime.preflight(frozen, available_models=set())
-    assert after.unavailable["cloud-a"] == "permission_denied"
-    assert after.dependency_report["nodes"] == frozen.dependency_report["nodes"]

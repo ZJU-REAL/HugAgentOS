@@ -4,6 +4,7 @@ import io
 import logging
 import os
 import shutil
+from contextlib import contextmanager
 from pathlib import Path
 
 from core.infra.exceptions import StorageError
@@ -13,6 +14,8 @@ from core.files.storage.entries import validate_key
 from core.files.storage import local_paths
 
 logger = logging.getLogger(__name__)
+
+_COPY_BUFFER_BYTES = 1024 * 1024
 
 
 class LocalStorageBackend(LocalDirectoryOperations, StorageBackend):
@@ -78,7 +81,34 @@ class LocalStorageBackend(LocalDirectoryOperations, StorageBackend):
     def download(self, storage_key: str, local_path: str) -> None:
         destination = Path(local_path)
         destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_bytes(self.download_bytes(storage_key))
+        with self._reading(storage_key) as source, destination.open("wb") as output:
+            shutil.copyfileobj(source, output, _COPY_BUFFER_BYTES)
+
+    @contextmanager
+    def _reading(self, storage_key: str):
+        """The stored file opened for streaming; failures surface as StorageError."""
+        try:
+            source = self._get_full_path(storage_key)
+            if not source.exists():
+                raise StorageError(operation="download", error=f"File not found: {storage_key}")
+            with (local_paths.open_file(self.base_path, storage_key)
+                  if os.name == "posix" else source.open("rb")) as stream:
+                yield stream
+        except StorageError:
+            raise
+        except Exception as e:
+            logger.error(f"Failed to read from local storage: {e}")
+            raise StorageError(operation="download", error=str(e))
+
+    def copy_object(self, source, destination):
+        with self._reading(source) as stream:
+            target = self._get_full_path(destination)
+            if os.name == "posix":
+                local_paths.write_stream(self.base_path, destination, stream)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with target.open("wb") as output:
+                    shutil.copyfileobj(stream, output, _COPY_BUFFER_BYTES)
 
     def download_bytes(self, storage_key: str) -> bytes:
         try:

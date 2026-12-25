@@ -43,7 +43,7 @@ def connectors_view(user_id: str) -> Dict[str, Any]:
             profile, manifest.get("servers") or [], mcp_json.managed_enabled(profile)
         )
     res = connectors.resolve_bindings(candidates, user_id=user_id)
-    chosen = {c.install_id for c in res.chosen.values()}
+    chosen = res.chosen_ids()
     shadowed = {c.install_id for cs in res.shadowed.values() for c in cs}
     conflicted = {c.install_id for cs in res.conflicts.values() for c in cs}
     items = []
@@ -51,15 +51,9 @@ def connectors_view(user_id: str) -> Dict[str, Any]:
         entry = c.to_dict()
         entry["server_id"] = connectors.server_id_of(c)
         entry["enabled"] = c.state != "disabled"
-        entry["transport"] = (
-            "cloud_gateway"
-            if c.source == "cloud"
-            else (
-                _mcp_json_local_declarations().get(entry["server_id"], {}).get("transport")
-                if c.profile == MCP_JSON_PROFILE
-                else all_cfgs.get(entry["server_id"], {}).get("transport")
-            )
-        )
+        declared = _mcp_json_local_declarations() if c.profile == MCP_JSON_PROFILE else all_cfgs
+        config = declared.get(entry["server_id"], {})
+        entry["transport"] = "cloud_gateway" if c.source == "cloud" else config.get("transport")
         outcome = (
             "chosen"
             if c.install_id in chosen
@@ -71,11 +65,6 @@ def connectors_view(user_id: str) -> Dict[str, Any]:
         )
         entry["resolution"] = {"outcome": outcome, "reason": res.reasons.get(c.runtime_name)}
         from features.desktop.capabilities.readiness import apply_to_item, connector_readiness
-        config = (
-            _mcp_json_local_declarations().get(entry["server_id"], {})
-            if c.profile == MCP_JSON_PROFILE
-            else all_cfgs.get(entry["server_id"], {})
-        )
         apply_to_item(entry, connector_readiness(c, config))
         items.append(entry)
     return {

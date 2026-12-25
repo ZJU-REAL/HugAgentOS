@@ -117,12 +117,6 @@ async def progressive_bindings(request: AgentRequest, inputs: TurnInputs, *, _ev
             request.enabled_kb_ids, request.current_user_id
         )
 
-    # ── Orchestration profile (the assembly this task type calls for) ───────
-    # Resolved per run, per subject. This is the only place the profile is read,
-    # so everything it governs — which tools are visible, which skills are
-    # offered, what the retrieval budget is — is decided once, here, from one
-    # reviewed artefact rather than from constants scattered across the module.
-
     return (
         _progressive,
         skill_bound_mcp_ids,

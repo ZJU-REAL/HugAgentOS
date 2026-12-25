@@ -218,9 +218,14 @@ requests = []
 from features import register_product_tools, register_run_capabilities
 register_product_tools()
 register_run_capabilities()
+# The scripted model counts requests, so keep the first-use thinking-off probe out (as conftest does).
+from core.models import thinking_off
+async def unsettled(endpoint, key): return None
+thinking_off._settle = unsettled
 import core.llm.factory as factory
 from agentscope.message import ToolCallBlock
-from core.llm.tool_permissions import ToolPermissionSpec, PermissionIntent, DOMAIN_APPROVAL
+from core.sandbox.constants import DOMAIN_APPROVAL
+from core.sandbox.permissions.dispatch_models import PermissionIntent, ToolPermissionSpec
 original_factory = factory.create_agent_executor
 checked = []
 async def checked_factory(**kwargs):
@@ -259,6 +264,9 @@ class Handler(BaseHTTPRequestHandler):
 server = ThreadingHTTPServer(('127.0.0.1',0),Handler)
 threading.Thread(target=server.serve_forever,daemon=True).start()
 with SessionLocal() as db:
+    # Tool dispatch reads the job owner's live account policy.
+    db.add(core.db.models.UserShadow(user_id='test-user', username='test-user'))
+    db.commit()
     provider = create_provider(db, display_name='local-test', provider_type='chat',
         base_url=f'http://127.0.0.1:{server.server_port}/v1', api_key='test-only', model_name='local-test',
         extra_config={'context_length':32768,'api_protocol':'chat_completions'})

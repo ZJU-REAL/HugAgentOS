@@ -8,9 +8,7 @@ from typing import Optional
 
 import core.db.engine as engine
 import core.db.models as models
-from core.infra.logging import get_logger
-
-logger = get_logger(__name__)
+from core.infra.time import as_utc
 
 
 def _utcnow() -> datetime:
@@ -23,11 +21,7 @@ def _epoch_ms(value: Optional[datetime]) -> Optional[int]:
     SQLite hands back naive datetimes; everything written here is UTC, so an
     absent tzinfo is read as UTC rather than as the host's local zone.
     """
-    if value is None:
-        return None
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=_datetime.timezone.utc)
-    return int(value.timestamp() * 1000)
+    return None if value is None else int(as_utc(value).timestamp() * 1000)
 
 
 def _run_started_at_ms(run_id: str) -> Optional[int]:

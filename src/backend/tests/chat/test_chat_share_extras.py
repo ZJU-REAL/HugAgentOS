@@ -112,14 +112,6 @@ def _share(client, **flags):
     return share_id, client.get(f"/v1/chat-shares/{share_id}").json()["data"]
 
 
-def test_share_carries_tool_records_and_files_by_default(env):
-    client, _ = env
-    _, payload = _share(client)
-    assistant = payload["items"][1]
-    assert [c["tool_name"] for c in assistant["tool_record"]["tool_calls"]] == ["make_report", "render"]
-    assert [f["file_id"] for f in assistant["files"]] == ["file_report", "file_page"]
-
-
 def test_turning_both_off_keeps_only_the_transcript(env):
     client, _ = env
     _, payload = _share(client, include_tool_calls=False, include_files=False)
@@ -129,9 +121,13 @@ def test_turning_both_off_keeps_only_the_transcript(env):
         assert key not in assistant
 
 
-def test_tool_record_is_read_from_the_stored_message(env):
+def test_share_carries_stored_tool_records_and_owned_live_files_by_default(env):
     client, _ = env
-    _, payload = _share(client, include_files=False)
+    _, payload = _share(client)
+    files = payload["items"][1]["files"]
+    assert [f["file_id"] for f in files] == ["file_report", "file_page"]
+    assert files[0] == {"file_id": "file_report", "name": "report.pdf",
+                        "mime_type": "application/pdf", "size": 5}
     record = payload["items"][1]["tool_record"]
     first, second = record["tool_calls"]
     assert first["tool_name"] == "make_report" and first["tool_args"] == {"topic": "q3"}
@@ -145,16 +141,6 @@ def test_tool_record_is_read_from_the_stored_message(env):
     assert [seg["type"] for seg in record["segments"]] == ["tool", "text", "tool"]
     assert "private reasoning" not in str(payload)
     assert "tool_record" not in payload["items"][0]
-
-
-def test_only_owned_referenced_live_files_are_shared(env):
-    client, _ = env
-    _, payload = _share(client, include_tool_calls=False)
-    files = payload["items"][1]["files"]
-    assert [f["file_id"] for f in files] == ["file_report", "file_page"]
-    assert files[0] == {"file_id": "file_report", "name": "report.pdf",
-                        "mime_type": "application/pdf", "size": 5}
-    assert "tool_record" not in payload["items"][1]
 
 
 def test_extras_need_access_to_the_chat(env):

@@ -1,40 +1,23 @@
-"""Release control — the only component allowed to move a version pointer.
-
-(GCE tickets 17 / 18 / 19.)
-
-Self-evolution without staged rollout and rollback is just automatic config
-editing.  This module is what makes the difference: a candidate travels
+"""Release control: a candidate travels
 ``draft → replay_passed → shadow → canary → active → retired`` and can drop into
-``rejected`` or ``rolled_back`` from anywhere along the way.
+``rejected`` or ``rolled_back`` along the way.
 
-Design commitments worth stating outright:
-
-* **Only this module writes an active pointer.**  Generators propose; nothing
-  else promotes.
-* **A generator cannot approve its own proposal.**  Enforced by comparing the
-  proposer against the approver, not merely documented.
-* **Shadow output never reaches a user.**  It exists to gather comparison data
-  at zero user-visible risk.
-* **Canary bucketing is stable.**  The same user stays in the same bucket for a
-  release — a user flip-flopping between versions is both a bad experience and
-  a broken experiment.
-* **The rollback target is recorded at promotion time.**  Knowing where to
-  return to is only useful if you wrote it down before things went wrong.
-
-Canary is also the one place in this whole design that produces a genuinely
-randomised comparison. Replay is a screening filter — its sample comes from a
-past policy and its tool environment has since drifted. So the headline effect
-size should come from here, and replay should only report how well it screens.
+* **Only release control moves an active pointer.** Generators propose.
+* **A generator cannot approve its own proposal.**
+* **Shadow output never reaches a user.**
+* **Canary bucketing is stable**: a user stays in the same bucket for a release.
+  Canary is also the only randomised comparison here, so the headline effect size
+  comes from it; replay is a screening filter.
+* **The rollback target is recorded at promotion time.**
 """
 
 from __future__ import annotations
 
 import hashlib
-import logging
 import uuid
-from dataclasses import dataclass
-from datetime import datetime, timezone
+from dataclasses import asdict, dataclass
 from typing import Any, Dict, List, Optional, Tuple
+
 from core.evolution.constants import (
     ACTIVE,
     CANARY,
@@ -46,8 +29,6 @@ from core.evolution.constants import (
     ROLLED_BACK,
     SHADOW,
 )
-
-logger = logging.getLogger(__name__)
 
 # Legal transitions between the stages in ``core.evolution.constants``. Anything
 # absent is refused — an illegal jump is how a candidate would reach production
@@ -90,20 +71,13 @@ def next_traffic(current_percent: int) -> int:
     return CANARY_STEPS[-1]
 
 
-# ── Canary bucketing ─────────────────────────────────────────────────────────
-
-
 def in_canary_bucket(
     *, release_id: str, subject_id: str, traffic_percent: int
 ) -> bool:
     """Stable hash bucketing.
 
-    Keyed on (release, subject) so a subject's assignment is fixed for the
-    life of a release but independent across releases — otherwise the same
-    unlucky cohort would receive every experiment.
-
-    Deterministic, so the assignment can be recomputed during analysis instead
-    of being stored per request.
+    Keyed on (release, subject), so an assignment is fixed for the life of a release,
+    independent across releases, and recomputable during analysis.
     """
     if traffic_percent <= 0:
         return False
@@ -115,9 +89,6 @@ def in_canary_bucket(
     return (int(digest[:8], 16) % 100) < traffic_percent
 
 
-# ── Guardrails ───────────────────────────────────────────────────────────────
-
-
 @dataclass
 class GuardrailBreach:
     metric: str
@@ -126,17 +97,11 @@ class GuardrailBreach:
     window: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
-            "metric": self.metric,
-            "observed": self.observed,
-            "threshold": self.threshold,
-            "window": self.window,
-        }
+        return asdict(self)
 
 
-# Direction each metric must not exceed. Encoded rather than inferred because
-# getting a sign wrong here would auto-roll-back every healthy release — or
-# worse, never roll back a broken one.
+# Direction each metric must not exceed: a wrong sign would roll back every healthy
+# release, or never roll back a broken one.
 _HIGHER_IS_WORSE = {
     "failure_rate",
     "denial_rate",
@@ -164,16 +129,8 @@ def evaluate_guardrails(
 
 
 def should_auto_rollback(breaches: List[GuardrailBreach]) -> bool:
-    """Any breach rolls back.
-
-    No "two out of three" softening: each guardrail is already the level at
-    which the release is deemed unacceptable, so requiring several to trip
-    would just move the real threshold somewhere nobody wrote down.
-    """
+    """Any breach rolls back: each guardrail is already the unacceptable level."""
     return bool(breaches)
-
-
-# ── Verification requirements ────────────────────────────────────────────────
 
 
 def missing_verification(
@@ -204,8 +161,6 @@ def can_promote(
     if not is_legal_transition(current_stage, target_stage):
         return False, f"illegal_transition:{current_stage}->{target_stage}"
 
-    # The generator must not be the approver. This is the structural version of
-    # "a learner cannot be its own judge" — asserted in code, not in a doc.
     if target_stage == ACTIVE:
         if not approver:
             return False, "approval_required"
@@ -221,7 +176,3 @@ def can_promote(
 
 def new_release_id() -> str:
     return f"rel_{uuid.uuid4().hex[:20]}"
-
-
-def now() -> datetime:
-    return datetime.now(timezone.utc)

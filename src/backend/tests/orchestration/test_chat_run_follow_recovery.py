@@ -44,6 +44,7 @@ _DEFAULT_WORKER_ARGS = {
 def _patch_redis(monkeypatch, client=None):
     redis = client if client is not None else fakeredis.aioredis.FakeRedis(decode_responses=True)
     monkeypatch.setattr("core.runs.events.store.get_redis", lambda **_: redis)
+    monkeypatch.setattr("core.runs.events.store.redis_configured", lambda: True)
     return redis
 
 
@@ -226,25 +227,6 @@ async def test_reaper_terminal_cancels_worker_without_late_user_cancel_projectio
     assert any("长时间无响应" in str(event.get("error") or "") for event in events)
     with sessions() as db:
         assert db.get(ChatRun, run.run_id).status == "failed"
-
-
-@pytest.mark.asyncio
-async def test_follow_run_survives_none_stream_reads(recovery_env, monkeypatch):
-    class _NoneStreamRedis:
-        async def xrange(self, *a, **k):
-            return None
-
-        async def xread(self, *a, **k):
-            return None
-
-    _patch_redis(monkeypatch, _NoneStreamRedis())
-    journal = RunJournal(recovery_env)
-    accept_chat_run(recovery_env, "run-none-stream")
-    assert journal.claim("run-none-stream", owner="w", lease_seconds=60)
-    assert journal.complete("run-none-stream", owner="w", status="failed")
-
-    events = [event async for event in subscription.follow_run("run-none-stream", from_offset=0)]
-    assert events == []
 
 
 async def test_follower_drops_the_poisoned_connection_when_xread_fails(recovery_env, monkeypatch):

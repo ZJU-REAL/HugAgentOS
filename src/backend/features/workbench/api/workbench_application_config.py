@@ -43,11 +43,9 @@ def configurable(response: Response, offset: int = Query(default=0, ge=0, le=100
         seen.add(item["applicationKey"])
         try:
             items.append(config.view(db, item, selected))
-        except Exception as error:
-            from fastapi import HTTPException
-            if isinstance(error, HTTPException) and error.status_code in (404, 409):
-                continue
-            raise
+        except HTTPException as error:
+            if error.status_code not in (404, 409):
+                raise
     items.sort(key=lambda item: item["applicationKey"])
     return success_response(data={"items": items[offset:offset + limit],
                                   "offset": offset, "limit": limit,

@@ -1,6 +1,6 @@
 """Safe UI snapshots in the existing durable ContentBlock store."""
 
-from features.workbench.coordination import runtime
+from features.workbench.coordination import records, replace_revision, runtime
 
 import json
 import os
@@ -10,7 +10,6 @@ from hashlib import sha256
 from features.workbench import catalog, external
 from core.db.models import ContentBlock
 from core.infra.time import utc_now
-from sqlalchemy import update
 
 PREFIX = "workbench_application_state:"
 SECRET_KEY = re.compile(
@@ -72,10 +71,9 @@ def scope(db, user_id, key, package_revision, install_id, workspace, origin=None
     if not binding and (origin is not None or execution_scope not in (None, "host")):
         external.fail(409, "origin_unavailable")
     identity = [key, expected_install, expected_origin, expected_scope, workspace]
-    owner = PREFIX
     app = sha256(json.dumps(identity[:4]).encode()).hexdigest()
-    row_id = owner + sha256((user_id + "\0" + json.dumps(identity)).encode()).hexdigest()
-    return owner, app, row_id, item
+    row_id = PREFIX + sha256((user_id + "\0" + json.dumps(identity)).encode()).hexdigest()
+    return app, row_id, item
 
 def read(
     db,
@@ -88,7 +86,7 @@ def read(
     origin=None,
     execution_scope=None,
 ):
-    _, _, row_id, _ = scope(db, user_id, key, package_revision, install_id, workspace, origin, execution_scope)
+    _, row_id, _ = scope(db, user_id, key, package_revision, install_id, workspace, origin, execution_scope)
     row = db.get(ContentBlock, row_id)
     if not row:
         return {"revision": 0, "schemaVersion": schema_version, "payload": None, "resetRequired": False}
@@ -110,7 +108,7 @@ def save(db, user_id, key, package_revision, install_id, workspace, body, origin
     try:
         runtime(db, user_id)
         # Resolve after the transaction lock; the client-supplied binding never grants access.
-        owner, app, row_id, item = scope(
+        app, row_id, item = scope(
             db, user_id, key, package_revision, install_id, workspace, origin, execution_scope
         )
         declared = item["declaration"].get("lifecycle", {}).get("stateSchemaVersion")
@@ -122,14 +120,7 @@ def save(db, user_id, key, package_revision, install_id, workspace, body, origin
             external.fail(409, "revision_conflict")
         if row and body["schemaVersion"] != current["schemaVersion"] and not body["reset"]:
             external.fail(409, "state_reset_required")
-        rows = (
-            db.query(ContentBlock)
-            .filter(
-                ContentBlock.id.startswith(owner, autoescape=True),
-                ContentBlock.updated_by == user_id,
-            )
-            .all()
-        )
+        rows = records(db, PREFIX, ContentBlock.updated_by == user_id)
         size = len(raw.encode())
         others = [r.payload for r in rows if r.id != row_id]
         total = size + sum(v["sizeBytes"] for v in others)
@@ -151,18 +142,8 @@ def save(db, user_id, key, package_revision, install_id, workspace, body, origin
         now = utc_now()
         if not row:
             db.add(ContentBlock(id=row_id, payload=value, updated_by=user_id, updated_at=now))
-        else:
-            count = db.execute(
-                update(ContentBlock)
-                .where(
-                    ContentBlock.id == row_id,
-                    ContentBlock.payload["revision"].as_integer() == current["revision"],
-                )
-                .values(payload=value, updated_by=user_id, updated_at=now)
-                .execution_options(synchronize_session=False)
-            ).rowcount
-            if count != 1:
-                external.fail(409, "revision_conflict")
+        elif not replace_revision(db, row_id, current["revision"], value, user_id, now):
+            external.fail(409, "revision_conflict")
         db.commit()
         db.expire_all()
         return {

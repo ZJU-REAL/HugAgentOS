@@ -1,4 +1,4 @@
-"""Shared state of the desktop capability gateway routes: lazy upstream HTTP client, bearer scheme and the runtime headers a tool call may forward."""
+"""Shared state of the desktop capability gateway routes: lazy upstream HTTP client and bearer scheme."""
 from __future__ import annotations
 from typing import Optional
 import httpx

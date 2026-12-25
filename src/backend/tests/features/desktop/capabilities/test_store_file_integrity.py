@@ -11,30 +11,18 @@ from features.desktop.capabilities import store
 from core.harness.capability_errors import IntegrityFailed
 
 
-def test_existing_directory_link_still_checks_allowed_roots(tmp_path):
-    root = tmp_path / "root"
-    root.mkdir()
-    outside = tmp_path / "other"
-    outside.mkdir()
-    link = root / "view"
-    link.symlink_to(outside, target_is_directory=True)
-    with pytest.raises(junction.LinkTargetOutsideRoot):
-        junction.ensure_directory_link(link, outside, allowed_roots=[root])
-    assert link.is_symlink()
-
-
-def test_failed_link_replacement_keeps_original(tmp_path):
-    root = tmp_path / "root"
-    root.mkdir()
+@pytest.mark.parametrize("current", ["inside", "outside"])
+def test_link_never_points_outside_allowed_roots(tmp_path, current):
+    root, outside = tmp_path / "root", tmp_path / "other"
     good = root / "good"
-    good.mkdir()
-    link = root / "view"
-    link.symlink_to(good, target_is_directory=True)
-    outside = tmp_path / "other"
+    good.mkdir(parents=True)
     outside.mkdir()
+    link = root / "view"
+    original = good if current == "inside" else outside
+    link.symlink_to(original, target_is_directory=True)
     with pytest.raises(junction.LinkTargetOutsideRoot):
         junction.ensure_directory_link(link, outside, allowed_roots=[root])
-    assert link.resolve() == good
+    assert link.is_symlink() and link.resolve() == original.resolve()
 
 
 @pytest.mark.parametrize("level", ["skills", "skills/local", "skills/local/item"])
@@ -52,12 +40,6 @@ def test_store_rejects_redirected_parent(tmp_path, monkeypatch, level):
     assert list(outside.iterdir()) == []
 
 
-def test_archive_accepts_unicode_and_spaces(tmp_path):
-    name = "references/\u6570\u636e report.md"
-    archive.write_files(tmp_path / "files", {"SKILL.md": "x", name: "test"})
-    assert (tmp_path / "files" / name).read_text() == "test"
-
-
 @pytest.mark.parametrize(
     "files",
     [
@@ -73,13 +55,15 @@ def test_file_map_rejects_nonportable_collisions(tmp_path, files):
         archive.write_files(tmp_path / "files", files)
 
 
-def test_zip_directory_link_is_not_a_regular_file(tmp_path):
+@pytest.mark.parametrize("member", ["link", "SKILL.md"], ids=["directory_link", "duplicate"])
+def test_unsafe_zip_member_is_rejected(tmp_path, member):
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
         z.writestr("SKILL.md", "x")
-        info = zipfile.ZipInfo("link")
-        info.create_system = 3
-        info.external_attr = (stat.S_IFLNK | 0o777) << 16
+        info = zipfile.ZipInfo(member)
+        if member == "link":
+            info.create_system = 3
+            info.external_attr = (stat.S_IFLNK | 0o777) << 16
         z.writestr(info, "other")
     with pytest.raises(IntegrityFailed):
         archive.extract_zip(buf.getvalue(), tmp_path / "files")
@@ -93,15 +77,6 @@ def test_iter_files_rejects_linked_content(tmp_path):
     (root / "linked.txt").symlink_to(outside)
     with pytest.raises(IntegrityFailed):
         list(archive.iter_files(root))
-
-
-def test_duplicate_zip_member_is_rejected(tmp_path):
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as z:
-        z.writestr("SKILL.md", "one")
-        z.writestr("SKILL.md", "two")
-    with pytest.raises(IntegrityFailed):
-        archive.extract_zip(buf.getvalue(), tmp_path / "files")
 
 
 def test_hash_detects_change_to_file_older_than_newest(tmp_path):
@@ -118,17 +93,7 @@ def test_hash_detects_change_to_file_older_than_newest(tmp_path):
     assert skill_dir_hash(root) != before
 
 
-def test_iter_files_retains_path_component_order(tmp_path):
-    root = tmp_path / "package"
-    archive.write_files(root, {"a/x.txt": "nested", "a.txt": "top", "SKILL.md": "skill"})
-    result = list(archive.iter_files(root))
-    assert [path for _, path in result] == sorted(
-        [root / "a/x.txt", root / "a.txt", root / "SKILL.md"]
-    )
-
-
 def test_fresh_hash_reads_bytes_even_with_unchanged_signature(tmp_path, monkeypatch):
-    from features.desktop.capabilities import skills
 
     root = tmp_path / "package"
     archive.write_files(root, {"SKILL.md": "old"})

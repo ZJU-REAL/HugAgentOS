@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { usePublicMediaUrl } from '../../hooks/usePublicMediaUrl';
 import { t } from '../../i18n';
 import type { ResourceItem } from '../../types';
@@ -7,7 +7,6 @@ import { DockButton, DockGroup, DockSlot, ViewerLoading, ViewerMessage } from '.
 import { PreviewFileTooLargeError, formatPreviewBytes, getPreviewLimitBytes, readLimitedArrayBuffer, readLimitedText } from '../../utils/filePreviewSafety';
 import { buildRawUrl } from './filePreviewUrls';
 import { fileExtension } from '../../utils/filePreviewKind';
-import { MarkdownHtml } from '../common/MarkdownHtml';
 
 const MAX_TABLE_PREVIEW_ROWS = 200;
 const MAX_TABLE_PREVIEW_COLUMNS = 50;
@@ -17,19 +16,18 @@ const previewErr = (e: unknown) => (e instanceof PreviewFileTooLargeError
   : String((e as Error)?.message || e));
 
 function useFetchText(item: ResourceItem, maxBytes: number) {
-  const url = buildRawUrl(item, true);
+  const url = buildRawUrl(item);
   const [state, setState] = useState<{ text: string | null; err: string | null; loading: boolean }>({ text: null, err: null, loading: true });
   useEffect(() => {
-    let cancelled = false;
     const controller = new AbortController();
     (async () => {
       if (!url) throw new Error(t('缺少下载地址'));
       const resp = await authFetch(url, { signal: controller.signal });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const text = await readLimitedText(resp, maxBytes);
-      if (!cancelled) setState({ text, err: null, loading: false });
-    })().catch((e) => { if (!cancelled) setState({ text: null, err: previewErr(e), loading: false }); });
-    return () => { cancelled = true; controller.abort(); };
+      if (!controller.signal.aborted) setState({ text, err: null, loading: false });
+    })().catch((e) => { if (!controller.signal.aborted) setState({ text: null, err: previewErr(e), loading: false }); });
+    return () => controller.abort();
   }, [maxBytes, url]);
   return state;
 }
@@ -49,23 +47,16 @@ export function FrameViewer({ src }: { src: string }) {
   return <iframe className={`jx-preview-frame${loaded ? ' is-loaded' : ''}`} src={media.url} title={t('文件预览')} onLoad={() => setLoaded(true)} />;
 }
 
-export function TextViewer({ item, maxBytes }: { item: ResourceItem; maxBytes: number }) {
+export function TextFileViewer({ item, maxBytes, render }: { item: ResourceItem; maxBytes: number; render: (text: string) => ReactNode }) {
   const { text, err, loading } = useFetchText(item, maxBytes);
-  return loading ? <ViewerLoading /> : err ? <ViewerMessage text={err} reload /> : <pre className="jx-preview-text">{text}</pre>;
+  return loading ? <ViewerLoading /> : err ? <ViewerMessage text={err} reload /> : render(text || '');
 }
 
-export function JsonViewer({ item, maxBytes }: { item: ResourceItem; maxBytes: number }) {
-  const { text, err, loading } = useFetchText(item, maxBytes);
+export function JsonText({ text }: { text: string }) {
   const pretty = useMemo(() => {
-    if (!text) return '';
     try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text; }
   }, [text]);
-  return loading ? <ViewerLoading /> : err ? <ViewerMessage text={err} reload /> : <pre className="jx-preview-text">{pretty}</pre>;
-}
-
-export function MarkdownViewer({ item, maxBytes }: { item: ResourceItem; maxBytes: number }) {
-  const { text, err, loading } = useFetchText(item, maxBytes);
-  return loading ? <ViewerLoading /> : err ? <ViewerMessage text={err} reload /> : <MarkdownHtml className="jx-preview-md jx-md" markdown={text || ''} />;
+  return <pre className="jx-preview-text">{pretty}</pre>;
 }
 
 function parseCsv(text: string, sep: string): { rows: string[][]; truncated: boolean } {
@@ -94,16 +85,10 @@ export function CsvTable({ text, name }: { text: string; name: string }) {
   return <><PreviewTable rows={rows} header /><TruncatedNote shown={truncated} /></>;
 }
 
-export function CsvViewer({ item, maxBytes }: { item: ResourceItem; maxBytes: number }) {
-  const { text, err, loading } = useFetchText(item, maxBytes);
-  return loading ? <ViewerLoading /> : err ? <ViewerMessage text={err} reload /> : <CsvTable text={text || ''} name={item.name} />;
-}
-
 export function XlsxViewer({ item }: { item: ResourceItem }) {
-  const url = buildRawUrl(item, true);
+  const url = buildRawUrl(item);
   const [state, setState] = useState<{ loading: boolean; err: string | null; sheets: { name: string; rows: string[][]; truncated: boolean }[]; active: string }>({ loading: true, err: null, sheets: [], active: '' });
   useEffect(() => {
-    let cancelled = false;
     const controller = new AbortController();
     (async () => {
       try {
@@ -132,10 +117,10 @@ export function XlsxViewer({ item }: { item: ResourceItem }) {
           const rows = Array.from({ length: maxRow + 1 }, (_, r) => Array.from({ length: maxCol + 1 }, (_, c) => sparseRows.get(r)?.get(c) || ''));
           return { name, rows, truncated };
         });
-        if (!cancelled) setState({ loading: false, err: null, sheets, active: sheets[0]?.name || '' });
-      } catch (e) { if (!cancelled) setState({ loading: false, err: previewErr(e), sheets: [], active: '' }); }
+        if (!controller.signal.aborted) setState({ loading: false, err: null, sheets, active: sheets[0]?.name || '' });
+      } catch (e) { if (!controller.signal.aborted) setState({ loading: false, err: previewErr(e), sheets: [], active: '' }); }
     })();
-    return () => { cancelled = true; controller.abort(); };
+    return () => controller.abort();
   }, [url]);
   if (state.loading) return <ViewerLoading />;
   if (state.err) return <ViewerMessage text={state.err} reload />;

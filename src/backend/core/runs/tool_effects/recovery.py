@@ -102,75 +102,50 @@ async def recover_incomplete_tool_effects(
 
         heartbeat = asyncio.create_task(_heartbeat())
         try:
+            unknown_reason = None
+            action = "reconciled"
             if intent.recovery_policy == "never_replay":
-                journal.mark_unknown(
-                    effect_id,
-                    owner=recovery_owner,
-                    claim_owner=recovery_owner,
-                    reason="non-replayable tool intent has no committed result",
-                )
-                decisions.append(
-                    types.RecoverySweepDecision(effect_id, intent.run_id, "needs_attention")
-                )
-                continue
-            if intent.recovery_policy == "replay_safe":
+                unknown_reason = "non-replayable tool intent has no committed result"
+            elif intent.recovery_policy == "replay_safe":
                 if policy.replayer is None:
                     raise errors.ToolEffectError("replay_safe policy has no replay adapter")
-                result = await _recorded_recovery_call(
-                    policy.replayer, intent, "replay"
+                result = await _recorded_recovery_call(policy.replayer, intent, "replay")
+                action = "replayed"
+            else:
+                if policy.reconciler is None:
+                    raise errors.ToolEffectError("reconcile policy has no reconciliation adapter")
+                reconciliation = gateway.ToolEffectGateway._reconciliation(
+                    await _recorded_recovery_call(policy.reconciler, intent, "reconcile")
                 )
                 if claim_lost.is_set():
                     raise errors.ToolEffectLeaseLost(effect_id)
-                journal.commit_recovered_result(
-                    effect_id, result, recovery_owner=recovery_owner
-                )
-                decisions.append(
-                    types.RecoverySweepDecision(effect_id, intent.run_id, "replayed")
-                )
-                continue
-
-            if policy.reconciler is None:
-                raise errors.ToolEffectError("reconcile policy has no reconciliation adapter")
-            reconciliation = gateway.ToolEffectGateway._reconciliation(
-                await _recorded_recovery_call(policy.reconciler, intent, "reconcile")
-            )
-            if claim_lost.is_set():
-                raise errors.ToolEffectLeaseLost(effect_id)
-            if reconciliation.outcome == "applied":
-                result = reconciliation.result
-            elif (
-                reconciliation.outcome == "not_applied" and policy.replayer is not None
-            ):
-                result = await _recorded_recovery_call(
-                    policy.replayer, intent, "replay_after_reconcile"
-                )
-            else:
+                if reconciliation.outcome == "applied":
+                    result = reconciliation.result
+                elif reconciliation.outcome == "not_applied" and policy.replayer is not None:
+                    result = await _recorded_recovery_call(
+                        policy.replayer, intent, "replay_after_reconcile"
+                    )
+                else:
+                    unknown_reason = "reconciliation could not determine external outcome"
+            if unknown_reason is not None:
                 journal.mark_unknown(
                     effect_id,
                     owner=recovery_owner,
                     claim_owner=recovery_owner,
-                    reason="reconciliation could not determine external outcome",
+                    reason=unknown_reason,
                 )
-                decisions.append(
-                    types.RecoverySweepDecision(effect_id, intent.run_id, "needs_attention")
-                )
-                continue
-            if claim_lost.is_set():
-                raise errors.ToolEffectLeaseLost(effect_id)
-            journal.commit_recovered_result(
-                effect_id, result, recovery_owner=recovery_owner
-            )
-            decisions.append(
-                types.RecoverySweepDecision(effect_id, intent.run_id, "reconciled")
-            )
+                action = "needs_attention"
+            else:
+                if claim_lost.is_set():
+                    raise errors.ToolEffectLeaseLost(effect_id)
+                journal.commit_recovered_result(effect_id, result, recovery_owner=recovery_owner)
         except Exception:  # noqa: BLE001 - release this claim and continue the sweep
-            try:
+            with suppress(errors.ToolEffectError):
                 journal.release_recovery_claim(effect_id, recovery_owner=recovery_owner)
-            except errors.ToolEffectError:
-                pass
-            decisions.append(types.RecoverySweepDecision(effect_id, intent.run_id, "retry"))
+            action = "retry"
         finally:
             heartbeat.cancel()
             with suppress(asyncio.CancelledError):
                 await heartbeat
+        decisions.append(types.RecoverySweepDecision(effect_id, intent.run_id, action))
     return decisions

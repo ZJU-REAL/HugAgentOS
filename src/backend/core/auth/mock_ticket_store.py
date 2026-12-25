@@ -1,20 +1,14 @@
 """One-time ticket store for local-account and mock-SSO login.
 
-Holds the one-time ticket state used by the local-account and mock SSO flows.
-It lives in core so edition authentication can validate tickets without
-importing an API route module; the unified login route and mock SSO route both
-reuse this store.
+It lives in core so edition authentication can validate tickets without importing an
+API route module; the unified login route and the mock SSO route both use it.
 
-The ticket is issued by ``POST /login`` and redeemed by a *separate* request —
-the browser follows the redirect and the frontend posts the ticket back to
-``/v1/auth/ticket/exchange``. Nothing routes those two requests to the same
-uvicorn worker, so the state between them cannot live in one process: with
-``WEB_CONCURRENCY > 1`` an in-process dict loses roughly ``1 - 1/N`` of all
-logins. It is therefore kept in Redis, with the same key/TTL discipline as
-:mod:`core.auth.oa_ticket_store`: sha256 of the token as the key, atomic
-GETDEL on consume, TTL-bounded. Without Redis the backend degrades to
-in-process storage, which is sound because
-:mod:`core.infra.worker_count` already clamps such a deployment to one worker.
+The ticket is issued by ``POST /login`` and redeemed by a *separate* request (the
+frontend posts it to ``/v1/auth/ticket/exchange``), possibly on another uvicorn worker:
+an in-process dict would lose roughly ``1 - 1/N`` of all logins. It is therefore kept in
+Redis: sha256 of the token as the key, atomic GETDEL on consume, TTL-bounded. In-process
+storage without Redis is sound because :mod:`core.infra.worker_count` clamps such a
+deployment to one worker.
 """
 from __future__ import annotations
 
@@ -69,8 +63,7 @@ async def generate_ticket(user_info: Dict[str, Any]) -> str:
 
     from core.infra.redis import get_redis
 
-    r = get_redis()
-    await r.set(
+    await get_redis().set(
         f"{TICKET_KEY_PREFIX}{key}",
         json.dumps(user_info, ensure_ascii=False, default=str),
         ex=TICKET_TTL,
@@ -91,14 +84,7 @@ async def consume_ticket(ticket: str) -> Optional[Dict[str, Any]]:
 
     from core.infra.redis import get_redis
 
-    r = get_redis()
-    full = f"{TICKET_KEY_PREFIX}{key}"
-    try:
-        raw = await r.getdel(full)
-    except AttributeError:  # older clients lack getdel
-        raw = await r.get(full)
-        if raw is not None:
-            await r.delete(full)
+    raw = await get_redis().getdel(f"{TICKET_KEY_PREFIX}{key}")
     if raw is None:
         return None
     try:

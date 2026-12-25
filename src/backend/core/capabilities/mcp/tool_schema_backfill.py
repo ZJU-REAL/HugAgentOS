@@ -1,12 +1,9 @@
 """Capture real tool schemas for MCP servers that only know their tools by name.
 
-A plugin manifest declares its tools for display — ``{name, description}`` with no
-parameters. Probing the running server is what fills ``AdminMcpServer.tools_json``
-with each tool's ``inputSchema``, and that column is the desktop's only source of
-tool parameters: the cloud ships those entries verbatim in the capability manifest
-and the desktop builds the model-facing tool from them. A server left with
-display-only entries therefore offers the model parameter-less tools, so arguments
-have nowhere to go and every call arrives blank.
+A plugin manifest declares its tools for display, as ``{name, description}``. The
+``inputSchema`` of each tool comes from probing the running server into
+``AdminMcpServer.tools_json``, the desktop's only source of tool parameters: without it
+the model is offered parameter-less tools and every call arrives blank.
 
 Backfill runs where the servers are reachable (cloud startup, and after a plugin
 install or upgrade rewrites the manifest), never on the per-message path.
@@ -43,15 +40,14 @@ async def backfill_missing_tool_schemas(server_ids: Optional[List[str]] = None) 
     """
     from core.capabilities.mcp.management import probe_mcp_connectivity
     from core.db.threads import run_in_session
-
     from core.harness.registry import device_catalog
-
     from core.harness.registry.run_capabilities import has_run_capabilities
+
     if has_run_capabilities() and not server_ids:
-        from core.harness.registry.local_publication import migrate_local_plugins as migrate_plugins
-        from core.harness.registry.local_publication import migrate_local_skills as migrate_skills
-        await asyncio.to_thread(migrate_plugins)
-        await asyncio.to_thread(migrate_skills)
+        from core.harness.registry.local_publication import migrate_local_plugins, migrate_local_skills
+
+        await asyncio.to_thread(migrate_local_plugins)
+        await asyncio.to_thread(migrate_local_skills)
 
     if device_catalog.active() and not server_ids:
         # 混合模式下工具 schema 随云端能力清单下发，不靠探活取。业务库里留下的
@@ -74,9 +70,7 @@ async def backfill_missing_tool_schemas(server_ids: Optional[List[str]] = None) 
                     row, validate=True, timeout_seconds=_PROBE_TIMEOUT_S
                 )
             except Exception as exc:  # noqa: BLE001 - one server must not stop the pass
-                logger.warning(
-                    "[mcp-schema] probe raised for '%s': %s", row.server_id, exc
-                )
+                logger.warning("[mcp-schema] probe raised for '%s': %s", row.server_id, exc)
                 return
             if ok and not _needs_backfill(row.tools_json):
                 repaired[row.server_id] = row.tools_json

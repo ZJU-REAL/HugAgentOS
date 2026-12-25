@@ -16,5 +16,5 @@ export function sessionWebPreferences(): WebPreferences {
  * partition: an in-memory partition keeps the user's zoom off these windows.
  */
 export function dialogWebPreferences(): WebPreferences {
-  return { contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, partition: 'hugagent-dialogs' };
+  return { ...sessionWebPreferences(), partition: 'hugagent-dialogs' };
 }

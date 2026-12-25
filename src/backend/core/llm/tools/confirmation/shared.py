@@ -4,15 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-import logging
 from urllib.parse import quote
 
 from core.llm.constants import HUMAN_INTERACTION_IDLE_TTL_S
 from core.llm.runtime import interaction_store
 from core.sandbox.constants import DECISION_ALLOW_SESSION, DECISION_CHOICE, KIND_DESIGN_PICK
 from . import state
-
-logger = logging.getLogger(__name__)
 
 
 def _grant_matches(grant: tuple[str, str, str] | list[str], kind: str, logical_path: str, authority: str | None) -> bool:

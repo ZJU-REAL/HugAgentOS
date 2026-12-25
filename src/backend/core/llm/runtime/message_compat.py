@@ -49,12 +49,7 @@ def dict_to_msg(d: Mapping[str, Any], *, created_seq: int = 0) -> Msg:
     raw_role = d.get("role", "user")
     role = message_defaults.message_role(raw_role)
     name = str(d.get("name", raw_role) or role)
-    content = d.get("content", "")
-    blocks = (
-        content
-        if isinstance(content, list)
-        else ([{"type": "text", "text": content}] if content else [])
-    )
+    blocks = message_defaults.content_blocks(d.get("content"))
     explicit = d.get(SESSION_CONTEXT_META_KEY)
     if not isinstance(explicit, Mapping):
         explicit = {}
@@ -133,17 +128,11 @@ def flatten_tool_output(output: Any) -> str:
 
 def _format_tool_output(output: Any) -> str:
     """Format tool output for inclusion in shared context messages."""
-    if isinstance(output, str):
-        return output[:2000] if len(output) > 2000 else output
-    # In 2.0, output is often list[TextBlock|dict] (pydantic blocks); json.dumps
-    # would fail and degrade to repr. Extract text via flatten_tool_output
-    # first, then truncate.
-    if isinstance(output, (list, tuple)):
-        text = flatten_tool_output(output)
-        return text[:2000] if len(text) > 2000 else text
+    # Block lists hold pydantic TextBlocks: json.dumps would fail and degrade to repr.
+    if isinstance(output, (str, list, tuple)):
+        return flatten_tool_output(output)[:2000]
     try:
-        text = json.dumps(output, ensure_ascii=False)
-        return text[:2000] if len(text) > 2000 else text
+        return json.dumps(output, ensure_ascii=False)[:2000]
     except (TypeError, ValueError):
         return str(output)[:2000]
 
@@ -160,12 +149,8 @@ def extract_messages_from_context(context: List[Msg]) -> list[dict]:
     for msg in context:
         d: dict[str, str] = {"role": msg.role, "content": msg.get_text_content() or ""}
 
-        tool_call_blocks = (
-            msg.get_content_blocks("tool_call") if msg.has_content_blocks("tool_call") else []
-        )
-        tool_result_blocks = (
-            msg.get_content_blocks("tool_result") if msg.has_content_blocks("tool_result") else []
-        )
+        tool_call_blocks = msg.get_content_blocks("tool_call")
+        tool_result_blocks = msg.get_content_blocks("tool_result")
 
         if tool_call_blocks:
             tool_desc = "\n".join(

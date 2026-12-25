@@ -1,14 +1,7 @@
-"""Skill icon service.
+"""Skill icons, stored in ``ContentBlock(id="skill_icons")`` as ``{skill_id: icon}``.
 
-Skill icons are stored in the payload of ``ContentBlock(id="skill_icons")``, structured
-as ``{skill_id: icon}``. icon takes one of three values: ``preset:<key>`` (a key in the
-frontend's built-in SVG icon library), a ``http(s)://...`` URL, or a
-``data:image/...;base64,...`` inline small image (a data-URI converted from a user upload).
-
-Deliberately not adding a column to the ``admin_skills`` table: this repo's alembic is in
-a multi-head forked state, so an add-column migration is risky; ContentBlock is the
-existing key-value JSON store (docs_updates / prompt_versions etc. all use it), zero
-schema change.
+An icon is ``preset:<key>`` (a key in the frontend's built-in SVG icon library), a
+``http(s)://...`` URL, or a ``data:image/...;base64,...`` inline small image.
 """
 
 from __future__ import annotations
@@ -26,10 +19,8 @@ logger = logging.getLogger(__name__)
 
 ICON_BLOCK_ID = "skill_icons"
 
-# category → built-in icon preset key (gives a meaningful default icon by category when a marketplace skill is installed).
-# Key names must match the PRESET keys in the frontend's skillIcons.tsx.
+# Default icon by marketplace category; values are PRESET keys of the frontend's skillIcons.tsx.
 CATEGORY_PRESET: Dict[str, str] = {
-    # Current marketplace's 8 major categories
     "写作助手": "pen",
     "文档处理": "doc",
     "数据分析": "chart",
@@ -39,7 +30,7 @@ CATEGORY_PRESET: Dict[str, str] = {
     "办公效率": "flow",
     "研发效率": "code",
     "社区共享": "book",
-    # Historical category names (compatible with installed skills / old categories filled in by community applications)
+    # Historical names, still carried by installed skills and community applications
     "公文写作": "doc",
     "写作润色": "pen",
     "可视化绘图": "flow",
@@ -60,7 +51,6 @@ CATEGORY_PRESET: Dict[str, str] = {
 
 
 def preset_for_category(category: Optional[str]) -> str:
-    """category → preset icon string (``preset:<key>``); unknown categories fall back to the generic doc."""
     return "preset:" + CATEGORY_PRESET.get((category or "").strip(), "doc")
 
 
@@ -77,7 +67,7 @@ def _commit_change(db: Session) -> None:
 
 
 def get_skill_icons(db: Session) -> Dict[str, str]:
-    """Load the full skill icon mapping ``{skill_id: icon}`` (fault-tolerant, empty dict if absent)."""
+    """``{skill_id: icon}``; empty when absent or unreadable."""
     try:
         row = db.query(ContentBlock).filter(ContentBlock.id == ICON_BLOCK_ID).first()
         if row and isinstance(row.payload, dict):
@@ -92,7 +82,7 @@ def get_skill_icon(db: Session, skill_id: str) -> str:
 
 
 def set_skill_icon(db: Session, skill_id: str, icon: Optional[str]) -> str:
-    """Set/clear a single skill icon. An empty string/None ``icon`` is treated as clear (fall back to default). Returns the final value."""
+    """Set one skill's icon (empty clears it); returns the stored value."""
     icon = (icon or "").strip()
     if len(icon) > MAX_ICON_LEN:
         from core.infra.exceptions import BadRequestError
@@ -114,7 +104,6 @@ def set_skill_icon(db: Session, skill_id: str, icon: Optional[str]) -> str:
 
 
 def delete_skill_icon(db: Session, skill_id: str) -> None:
-    """When deleting a skill, remove its icon entry (ignored if absent)."""
     try:
         row = db.query(ContentBlock).filter(ContentBlock.id == ICON_BLOCK_ID).first()
         if row and isinstance(row.payload, dict) and skill_id in row.payload:

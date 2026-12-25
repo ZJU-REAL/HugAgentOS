@@ -23,7 +23,8 @@ function capRows(groups: LibraryGroup[], limit: number): { shown: LibraryGroup[]
 }
 
 interface CapabilityLibraryProps {
-  title: ReactNode;
+  /** 不传就没有清单标题行：标题、搜索和按钮由外层页面画（后台的 ConsoleLibrary） */
+  title?: ReactNode;
   /** 清单标题下面的分段切换，例如「已安装 / 市场」 */
   tabs?: ReactNode;
   /** 分类筛选等，放在分段切换下面 */
@@ -40,7 +41,6 @@ interface CapabilityLibraryProps {
   loading?: boolean;
   error?: string | null;
   onRetry?: () => void;
-  /** 清单为空时显示的内容 */
   empty?: ReactNode;
   /** 右侧详情，通常是 LibraryDetail */
   children?: ReactNode;
@@ -62,11 +62,11 @@ export function CapabilityLibrary({ title, tabs, filter, search, actions, notice
   const guarded: LibrarySelection = { ...selection, select: id => { if (id !== selection.id || !selection.open) leave(() => selection.select(id)); }, close: () => leave(selection.close) };
   return <div className={`jx-lib${selection.open ? ' is-detail' : ''}`}>
     <section className="jx-libList" aria-busy={waiting || undefined}>
-      <header className="jx-libHead">
+      {title !== undefined && <header className="jx-libHead">
         <h1>{title}</h1>
         {search && <SearchAction {...search} />}
         {actions}
-      </header>
+      </header>}
       {(tabs || filter) && <div className="jx-libTabs">{tabs}{filter}</div>}
       <div className="jx-libRows">
         {notice}
@@ -107,13 +107,11 @@ interface LibraryDetailProps {
   title: ReactNode;
   /** 标题后面的按钮，主按钮在前 */
   actions?: ReactNode;
-  /** ⋯ 菜单 */
   menu?: MenuProps['items'];
   /** 第二层内容（变更记录、某个工具）返回上一层 */
   onBack?: () => void;
   /** 内容是表格时放宽 */
   wide?: boolean;
-  /** 固定在底部的输入框 */
   footer?: ReactNode;
   children?: ReactNode;
 }
@@ -142,12 +140,10 @@ export function LibraryFacts({ items }: { items: Array<{ label: string; value?: 
   return <dl className="jx-libFacts">{shown.map(item => <div key={item.label}><dt>{item.label}</dt><dd>{item.value}</dd></div>)}</dl>;
 }
 
-/** 详情里的一段：小标题加内容。 */
 export function LibrarySection({ title, children }: { title: ReactNode; children: ReactNode }) {
   return <section className="jx-libSection"><h2>{title}</h2>{children}</section>;
 }
 
-/** 说明正文（Markdown）。 */
 export function LibraryProse({ markdown }: { markdown?: string | null }) {
   return markdown?.trim() ? <MarkdownHtml className="jx-md jx-libProse" markdown={markdown} /> : null;
 }

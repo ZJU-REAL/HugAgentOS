@@ -6,7 +6,7 @@ import logging
 import math
 import re
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from core.evolution.constants import METHOD_EMBEDDING, METHOD_LEXICAL, METHOD_NONE
 
@@ -99,11 +99,20 @@ def canonicalise(text: str, aliases: Optional[Dict[str, str]] = None) -> str:
     table = load_entity_aliases() if aliases is None else aliases
     if not table:
         return text
-    result = text
-    for alias in sorted(table, key=len, reverse=True):
-        if alias:
-            result = re.compile(re.escape(alias), re.IGNORECASE).sub(table[alias], result)
-    return result
+    return _rewrite(text, _alias_patterns(table))
+
+
+def _alias_patterns(table: Dict[str, str]) -> List[Tuple[re.Pattern, str]]:
+    return [
+        (re.compile(re.escape(alias), re.IGNORECASE), table[alias])
+        for alias in sorted(table, key=len, reverse=True) if alias
+    ]
+
+
+def _rewrite(text: str, patterns: Sequence[Tuple[re.Pattern, str]]) -> str:
+    for pattern, canonical in patterns:
+        text = pattern.sub(canonical, text)
+    return text
 
 
 def _normalise(text: str) -> str:
@@ -118,13 +127,16 @@ def ngrams(text: str, n: int = 3) -> set:
     return {cleaned[i : i + n] for i in range(len(cleaned) - n + 1)}
 
 
-def lexical_similarity(a: str, b: str, n: int = 3) -> float:
+def lexical_similarity(a: str, b: str) -> float:
     """Jaccard overlap of character n-grams."""
-    ga, gb = ngrams(a, n), ngrams(b, n)
+    return _jaccard(ngrams(a), ngrams(b))
+
+
+def _jaccard(ga: set, gb: set) -> float:
     if not ga or not gb:
         return 0.0
-    union = len(ga | gb)
-    return len(ga & gb) / union if union else 0.0
+    shared = len(ga & gb)
+    return shared / (len(ga) + len(gb) - shared)
 
 
 def cosine(a: Sequence[float], b: Sequence[float]) -> float:
@@ -133,6 +145,36 @@ def cosine(a: Sequence[float], b: Sequence[float]) -> float:
     na = math.sqrt(sum(x * x for x in a))
     nb = math.sqrt(sum(y * y for y in b))
     return sum(x * y for x, y in zip(a, b)) / (na * nb) if na and nb else 0.0
+
+
+class VectorIndex:
+    """Finds the vectors close to one another without a Python ``cosine`` per pair.
+
+    A matrix product narrows the pairs down; :func:`cosine` still decides each remaining one, so the
+    result is the same as comparing every pair.
+    """
+
+    # Far above the rounding difference between the two computations.
+    _SLACK = 1e-6
+
+    def __init__(self, vectors: Sequence[Sequence[float]]) -> None:
+        import numpy as np
+
+        self._vectors = vectors
+        self._units = None
+        if len({len(v) for v in vectors}) == 1:
+            matrix = np.asarray(vectors, dtype=np.float64)
+            norms = np.linalg.norm(matrix, axis=1, keepdims=True)
+            self._units = np.divide(matrix, norms, out=np.zeros_like(matrix), where=norms > 0)
+
+    def close(self, index: int, others: Sequence[int], threshold: float) -> Iterator[Tuple[int, float]]:
+        """``(other, similarity)`` of the ``others`` at ``threshold`` (> 0) or above, in their order."""
+        if self._units is not None and len(others):
+            near = self._units[others] @ self._units[index] >= threshold - self._SLACK
+            others = [other for other, keep in zip(others, near) if keep]
+        for other in others:
+            if (similarity := cosine(self._vectors[other], self._vectors[index])) >= threshold:
+                yield other, similarity
 
 
 def _embed_all(texts: Sequence[str]) -> Optional[List[List[float]]]:
@@ -149,18 +191,18 @@ def _embed_all(texts: Sequence[str]) -> Optional[List[List[float]]]:
     return vectors
 
 
-def _greedy_cluster(items: List[Tuple[str, str]], similarity, threshold: float) -> List[List[int]]:
-    clusters: List[List[int]] = []
+def _greedy_cluster(count: int, first_match: Callable[[List[int], int], Optional[int]]) -> List[List[int]]:
+    """Each item joins the first cluster whose first member ``first_match`` accepts, or starts one."""
+    clusters: Dict[int, List[int]] = {}
     reps: List[int] = []
-    for index in range(len(items)):
-        for slot, rep in enumerate(reps):
-            if similarity(rep, index) >= threshold:
-                clusters[slot].append(index)
-                break
-        else:
-            clusters.append([index])
+    for index in range(count):
+        rep = first_match(reps, index)
+        if rep is None:
+            clusters[index] = [index]
             reps.append(index)
-    return clusters
+        else:
+            clusters[rep].append(index)
+    return list(clusters.values())
 
 
 def cluster_intents(
@@ -174,18 +216,23 @@ def cluster_intents(
     if not usable:
         return [], METHOD_NONE
     aliases = load_entity_aliases()
-    texts = [canonicalise(str(ep.get("objective") or ep.get("objective_preview") or ""), aliases) for ep in usable]
+    patterns = _alias_patterns(aliases)
+    texts = [_rewrite(str(ep.get("objective") or ep.get("objective_preview") or ""), patterns) for ep in usable]
 
     vectors = _embed_all(texts) if prefer_embeddings else None
     if vectors is not None:
-        method, threshold = METHOD_EMBEDDING, EMBED_THRESHOLD
-        similarity = lambda i, j: cosine(vectors[i], vectors[j])  # noqa: E731
+        method, nearby = METHOD_EMBEDDING, VectorIndex(vectors)
+
+        def first_match(reps: List[int], index: int) -> Optional[int]:
+            return next((rep for rep, _ in nearby.close(index, reps, EMBED_THRESHOLD)), None)
     else:
-        method, threshold = METHOD_LEXICAL, LEXICAL_THRESHOLD
-        similarity = lambda i, j: lexical_similarity(texts[i], texts[j])  # noqa: E731
+        method, grams = METHOD_LEXICAL, [ngrams(text) for text in texts]
+
+        def first_match(reps: List[int], index: int) -> Optional[int]:
+            return next((rep for rep in reps if _jaccard(grams[rep], grams[index]) >= LEXICAL_THRESHOLD), None)
 
     clusters: List[IntentCluster] = []
-    for slot, members in enumerate(_greedy_cluster([(t, t) for t in texts], similarity, threshold)):
+    for slot, members in enumerate(_greedy_cluster(len(texts), first_match)):
         if len(members) < min_support:
             continue
         signatures, task_types, memory_refs, chat_ids, success = set(), set(), set(), set(), 0

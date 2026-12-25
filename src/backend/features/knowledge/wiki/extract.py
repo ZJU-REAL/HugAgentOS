@@ -70,16 +70,14 @@ def parse_candidates(payload: Optional[Dict[str, Any]]) -> List[CandidateItem]:
     items.extend(_coerce_items(payload.get("concepts"), "concept"))
     deduped: Dict[str, CandidateItem] = {}
     for item in items:
-        if item.slug not in deduped:
-            deduped[item.slug] = item
+        deduped.setdefault(item.slug, item)
     return list(deduped.values())[:_MAX_ITEMS]
 
 def render_previous_slugs(previous: Sequence[CandidateItem]) -> str:
     """把上一轮的 slug 渲染给模型看，用于强制 slug 复用。"""
     if not previous:
         return "（这是该文档首次处理，没有历史条目）"
-    lines = [f"- {item.slug} = {item.name}" for item in previous]
-    return "\n".join(lines)
+    return "\n".join(f"- {item.slug} = {item.name}" for item in previous)
 
 def extract_candidates(
     *,

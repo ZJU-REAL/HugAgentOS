@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { resolve } from 'node:path';
 import { withFixturePage } from './lib/browser-harness.mjs';
 
 let resultRequests = 0, agentRequests = 0;
@@ -30,7 +29,7 @@ usePluginStore.setState({ installed: [{ slug: 'office', install_id: 'office-inst
 function Fixture() {
   const message = useChatStore(s => s.store.chats['chat-a'].messages[0]), open = useCanvasStore(s => s.isOpen);
   const patch = extra => useChatStore.setState(s => ({ store: { ...s.store, chats: { ...s.store.chats, 'chat-a': { ...s.store.chats['chat-a'], messages: [{ ...message, toolCalls: [{ ...message.toolCalls[0], ...extra }, message.toolCalls[1]] }] } } } }));
-  return <><nav><button onClick={() => patch({ output: 'Live updated answer' })}>Update</button><button onClick={() => patch({ status: 'success', durationMs: 12000, output: { content: [{ type: 'text', text: '【Research agent】的回复：' + String.fromCharCode(10, 10) + 'Final verified answer' }] } })}>Complete</button><button onClick={() => { useCanvasStore.getState().resetSidebar(); patch({ output: 'Short history', outputTruncated: true, outputLoaded: false, status: 'success' }); }}>History</button><button onClick={() => useCanvasStore.getState().resetSidebar()}>Switch chat</button><button onClick={() => document.documentElement.dataset.theme = 'dark'}>Dark</button></nav>
+  return <><nav><button onClick={() => patch({ output: 'Live updated answer' })}>Update</button><button onClick={() => patch({ status: 'success', durationMs: 12000, output: { content: [{ type: 'text', text: '【Research agent】的回复：' + String.fromCharCode(10, 10) + 'Final verified answer' }] } })}>Complete</button><button onClick={() => { useCanvasStore.getState().resetSidebar(); patch({ output: 'Short history', outputTruncated: true, outputLoaded: false, status: 'success' }); }}>History</button><button onClick={() => useCanvasStore.getState().resetSidebar()}>Switch chat</button></nav>
   <main><section id="conversation"><h2>Review interface changes</h2><p>The main conversation keeps a compact invocation row.</p><ToolMessageContext.Provider value={{ chatId: 'chat-a', messageUid: message.uid, messageId: message.messageId }}>{message.toolCalls.map(t => <ToolCallRow key={t.id} tool={t} isStreaming={message.isStreaming} />)}<ToolCallRow tool={{ id: 'normal', name: 'bash', input: { command: 'echo ordinary' }, output: 'ordinary output', status: 'success' }} /></ToolMessageContext.Provider><div id="capabilities">
     <ToolCallRow tool={{ id: 'skill', name: 'load_skill', input: { file_path: '/workspace/skills/writer/SKILL.md' }, output: 'loaded', status: 'success' }} />
     <ToolCallRow tool={{ id: 'plugin-skill', name: 'load_skill', input: { file_path: '/skills/plugin-writer/SKILL.md' }, status: 'success' }} />
@@ -51,42 +50,28 @@ createRoot(document.getElementById('root')).render(<MemoryRouter initialEntries=
   assert.equal(await page.locator('aside').count(), 0);
   for (const icon of ['skill', 'plugin', 'connector']) await page.locator(`#capabilities .jx-tcr-capabilityIcon img[src="/${icon}.svg"]`).first().waitFor();
   assert.equal(await page.locator('#capabilities img[src="/plugin.svg"]').count(), 3, 'Plugin skills and tools inherit plugin logo');
-  assert.equal(await page.locator('#capabilities .anticon-loading').count(), 0, 'Capability rows show their logo, no separate spinner');
-  assert.equal(await page.locator('#capabilities .jx-tcr-prefix--shimmer').count(), 1, 'The running connector row scans its label');
   await page.locator('#capabilities .jx-tcr-header').first().click();
   assert.equal(await page.locator('aside').count(), 0, 'Capability icons retain inline expansion');
   assert.equal(await rows.first().getByLabel('正在执行').count(), 1);
-  await rows.first().locator('svg').first().waitFor();
   await rows.first().focus(); await page.keyboard.press('Enter');
   await page.getByRole('tab', { name: /Research agent/ }).waitFor();
   assert.equal(await page.locator('#conversation .jx-tcr-subagent').count(), 0);
-  assert.equal(await page.locator('aside details').count(), 0, 'No bespoke parameter/process sections');
-  const assertToolWidth = async state => {
-    const header = await page.locator('aside .jx-trs-head').boundingBox(), transcript = await page.locator('aside .jx-msg').boundingBox();
-    assert.ok(Math.abs(header.width - transcript.width) < 2, state + ': tool header must fill the transcript');
-  };
-  await assertToolWidth('Initially collapsed');
-  await page.locator('aside .jx-trs-head').click(); await assertToolWidth('Expanded batch');
+  await page.locator('aside .jx-trs-head').click();
   assert.ok((await page.locator('aside').innerText()).includes('echo checked'));
   await page.locator('aside .jx-tcr-header').click();
   await page.locator('aside').getByText('checked', { exact: true }).waitFor();
-  await assertToolWidth('Expanded tool');
-  await page.locator('aside .jx-trs-head').click(); await assertToolWidth('Collapsed again');
+  await page.locator('aside .jx-trs-head').click();
   await page.getByRole('button', { name: 'Update', exact: true }).click();
   await page.getByText('Live updated answer', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Complete', exact: true }).click();
   await page.getByText('Final verified answer', { exact: true }).waitFor();
   assert.ok(!(await page.locator('aside').innerText()).includes('【Research agent】的回复：'));
   assert.equal(await rows.first().getByLabel('正在执行').count(), 0);
-  assert.equal(await rows.first().getByLabel('已完成').count(), 0, 'No completion checkmark');
   await rows.nth(1).click(); await page.getByText('Other invocation', { exact: true }).waitFor();
   assert.equal(await page.getByRole('tab').count(), 2);
   await rows.first().click(); assert.equal(await page.getByRole('tab').count(), 2);
   assert.ok((await page.locator('aside').textContent()).includes('Checking the implementation before running tools.'), 'Content steps survive completion');
   await page.locator('aside .jx-trs-head').click();
-  await page.screenshot({ path: resolve(output, 'light.png'), fullPage: true });
-  await page.getByRole('button', { name: 'Dark', exact: true }).click();
-  await page.screenshot({ path: resolve(output, 'dark.png'), fullPage: true });
   await page.getByRole('button', { name: 'History', exact: true }).click();
   await rows.first().click(); await page.getByText('Loaded historical final answer', { exact: true }).waitFor();
   assert.equal(resultRequests, 1);

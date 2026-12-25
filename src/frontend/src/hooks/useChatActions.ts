@@ -96,33 +96,26 @@ export function useChatActions(effectiveApiUrl: string) {
         };
       }
       if (Object.keys(backendPatch).length > 0) {
+        const revertFavorite = (reason: string) => {
+          if (patch.favorite === undefined) return;
+          updateStore((prev) => {
+            const target = prev.chats[id];
+            if (!target) return prev;
+            return { ...prev, chats: { ...prev.chats, [id]: { ...target, favorite: !patch.favorite } } };
+          });
+          message.error(reason);
+        };
         void authFetch(`${effectiveApiUrl}/v1/chats/${id}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(backendPatch),
         }).then((resp) => {
-          if (!resp.ok) {
-            console.error(`[patchChat] PATCH /v1/chats/${id} failed: ${resp.status}`);
-            // Revert local state on failure
-            if (patch.favorite !== undefined) {
-              updateStore((prev) => {
-                const target = prev.chats[id];
-                if (!target) return prev;
-                return { ...prev, chats: { ...prev.chats, [id]: { ...target, favorite: !patch.favorite } } };
-              });
-              message.error(t('收藏状态同步失败，请重试'));
-            }
-          }
+          if (resp.ok) return;
+          console.error(`[patchChat] PATCH /v1/chats/${id} failed: ${resp.status}`);
+          revertFavorite(t('收藏状态同步失败，请重试'));
         }).catch((err) => {
           console.error('[patchChat] network error:', err);
-          if (patch.favorite !== undefined) {
-            updateStore((prev) => {
-              const target = prev.chats[id];
-              if (!target) return prev;
-              return { ...prev, chats: { ...prev.chats, [id]: { ...target, favorite: !patch.favorite } } };
-            });
-            message.error(t('网络异常，收藏状态同步失败'));
-          }
+          revertFavorite(t('网络异常，收藏状态同步失败'));
         });
       }
     }
@@ -300,7 +293,6 @@ export function useChatActions(effectiveApiUrl: string) {
     setPanelSafe,
     newChat,
     deleteChat,
-    patchChat,
     toggleChatPinned,
     toggleChatFavorite,
     startRenameChat,

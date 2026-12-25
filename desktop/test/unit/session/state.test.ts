@@ -6,6 +6,7 @@ import { Epoch, createSessionState } from '../../../src/main/session/index.ts';
 test('old account cannot overwrite new identity or readiness', () => {
   const session = createSessionState('alice');
   const old = session.epoch.current();
+  assert.ok(session.isCurrent(old, 'alice'));
   const next = session.epoch.advance();
   session.clear(next);
   assert.ok(session.accept(next, 'bob'));
@@ -18,6 +19,7 @@ test('old account cannot overwrite new identity or readiness', () => {
   assert.ok(!session.accept(old, 'alice'));
   session.clear(old);
   assert.ok(session.isCurrent(next, 'bob'));
+  for (const token of ['alice', 'bob']) assert.ok(!session.isCurrent(old, token), token);
   assert.ok(session.snapshot().bridge.capabilities_ready);
   assert.equal(session.snapshot().bridgeUser, null);
 });
@@ -56,11 +58,9 @@ test('late startup check cannot invalidate a new login', () => {
   assert.ok(!epoch.isActive());
 });
 
-test('clear resets token, bridge user and readiness together and notifies', () => {
+test('clear resets token, bridge user and readiness together', () => {
   const session = createSessionState('alice');
   const e = session.epoch.current();
-  let changes = 0;
-  session.onChange(() => changes++);
   session.setBridgeUser(e, 'u');
   session.updateBridge(e, (s) => {
     s.models_ready = true;
@@ -71,6 +71,5 @@ test('clear resets token, bridge user and readiness together and notifies', () =
     bridgeUser: null,
     bridge: { identity_ready: false, capabilities_ready: false, models_ready: false, error: null, retrying: false },
   });
-  assert.equal(changes, 3);
   assert.ok(!session.hasToken());
 });

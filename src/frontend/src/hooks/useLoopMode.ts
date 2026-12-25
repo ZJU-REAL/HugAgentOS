@@ -3,7 +3,7 @@ import { message } from 'antd';
 import { t } from '../i18n';
 import { createLoop, startLoop, resumeLoop } from '../api';
 import { useChatStore } from '../stores';
-import { isThinkingMode } from '../stores/chatStore';
+import { isThinkingMode, type ChatMode } from '../stores/chatStore';
 import { useModelCapabilitiesStore } from '../stores/modelCapabilitiesStore';
 import { useLoopStore } from '../stores/loopStore';
 import type { LoopPlanReq } from '../stores/loopStore';
@@ -12,16 +12,11 @@ import type { ChatItem, ChatMessage } from '../types';
 import { newMessageUid } from '../utils/messageIdentity';
 
 /**
- * SSE stream processing for the autonomous loop: the worker's body/thinking/tools
- * are rendered into the assistant bubble by the **same** unified stream processor
- * (processChatStream) as normal chat — there is no loop-specific reducer copy anymore.
- * The loop-only structural events (loop_started/loop_plan/iteration_started/
- * requirement_passed/loop_completed/loop_error) are intercepted via the onEvent hook,
- * which only drives the "plan bar" above the input box. Shared by both the send path
- * and the refresh-resume path (resumeRunIfAny).
+ * Autonomous-loop stream: body / thinking / tools go through the same processor as normal chat; the
+ * loop-only events are intercepted via onEvent and only drive the plan bar above the input box.
+ * Shared by the send path and the refresh-resume path.
  *
- * `enableThinking`: the thinking mode of this run (the send path takes the current
- * chatMode, the resume path takes the active-run meta info).
+ * `enableThinking`: the current chatMode on send, the active-run meta on resume.
  */
 export async function processLoopStream(
   resp: Response,
@@ -54,14 +49,12 @@ export async function processLoopStream(
         case 'iteration_started':
           store.setLiveCurrent((ev.requirement_id as string) ?? null, ev.progress as string | undefined);
           return true;
-        // Verification/re-review signals from the read-only review sub-agent (driver-triggered,
-        // maker≠checker) — drives the "reviewing" hint on the plan bar; pure observation
-        // events, just consume them, they don't go into the assistant bubble.
+        // The read-only review sub-agent drives the plan bar's "reviewing" hint, not the bubble.
         case 'loop_review_started':
-          store.setLiveReviewing?.(true, (ev.requirement_id as string) ?? null, !!ev.second_pass);
+          store.setLiveReviewing?.(true, (ev.requirement_id as string) ?? null);
           return true;
         case 'loop_review_result':
-          store.setLiveReviewing?.(false, (ev.requirement_id as string) ?? null, !!ev.second_pass);
+          store.setLiveReviewing?.(false, (ev.requirement_id as string) ?? null);
           return true;
         case 'requirement_passed':
           if (ev.requirement_id) store.markLivePassed(String(ev.requirement_id), ev.progress as string | undefined);
@@ -81,12 +74,30 @@ export async function processLoopStream(
   });
 }
 
+/** Start or resume a loop with the chat's mode and model, then consume its stream. */
+async function runLoopStream(
+  open: typeof startLoop,
+  loopId: string,
+  chatId: string,
+  chatMode: ChatMode,
+  signal: AbortSignal,
+) {
+  const enableThinking = isThinkingMode(chatMode);
+  // worker 模型跟随用户在会话里选定的模型，与普通聊天同源
+  const { capabilities, selectedModelProviderId } = useModelCapabilitiesStore.getState();
+  const resp = await open(loopId, {
+    enable_thinking: enableThinking,
+    // passed through verbatim: the backend sets reasoning_effort from it
+    chat_mode: chatMode,
+    ...(capabilities.user_model_switch_enabled && selectedModelProviderId ? { model_provider_id: selectedModelProviderId } : {}),
+  }, signal, chatId);
+  if (!resp.ok) throw new Error(t('循环启动失败: {status}', { status: resp.status }));
+  return processLoopStream(resp, chatId, enableThinking);
+}
+
 /**
- * Autonomous-loop send in chat mode: treat the user message as the objective, create the
- * loop and follow it streaming (fully bound to the project selected in the input box).
- * The worker's real work each iteration (body + tool cards) flows into the assistant bubble
- * **the same way as normal chat**; the plan and progress are shown in the plan bar above the
- * input box (persisted, recoverable and resumable after refresh).
+ * Autonomous-loop send in chat mode: the user message is the objective; create the loop in the chat's
+ * project and follow it. Plan and progress live in the persisted plan bar above the input box.
  */
 export async function sendLoopMode(
   abortControllersRef: React.MutableRefObject<Map<string, AbortController>>,
@@ -128,9 +139,8 @@ export async function sendLoopMode(
   abortControllersRef.current.set(streamChatId, ac);
 
   try {
-    // The loop is fully bound to the project the user selected in the input box: pass the
-    // project_id bound to the current chat (chat.projectId is the single source of truth);
-    // the worker/reviewer work inside the project folder (where the site source lives) and publish via publish_site.
+    // chat.projectId is the single source of truth: the worker and reviewer work inside that
+    // project folder and publish via publish_site.
     const currentProjectId = useChatStore.getState().store.chats[currentChatId]?.projectId;
     const loop = await createLoop({
       title: msg.slice(0, 40),
@@ -139,25 +149,8 @@ export async function sendLoopMode(
       ...(currentProjectId ? { project_id: currentProjectId } : {}),
     });
     useLoopStore.getState().setLiveLoopId(loop.loop_id);
-    // The worker's thinking mode **fully** follows the mode the user confirmed in the chat:
-    // chat_mode is passed through verbatim (fast/medium/high/max), no longer collapsed to a
-    // boolean — the backend sets reasoning_effort accordingly.
-    const enableThinking = isThinkingMode(chatMode);
-    // worker 模型跟随用户在会话里选定的模型（与普通聊天同源），不再永远默认模型
-    const modelCaps = useModelCapabilitiesStore.getState();
-    const selectedModelProviderId = modelCaps.capabilities.user_model_switch_enabled
-      ? modelCaps.selectedModelProviderId
-      : null;
-    const resp = await startLoop(loop.loop_id, {
-      enable_thinking: enableThinking,
-      chat_mode: chatMode,
-      ...(selectedModelProviderId ? { model_provider_id: selectedModelProviderId } : {}),
-    }, ac.signal, currentChatId);
-    if (!resp.ok) throw new Error(t('循环启动失败: {status}', { status: resp.status }));
-    const outcome = await processLoopStream(resp, currentChatId, enableThinking);
-    // The unified stream processor digests AbortError into a normal wrap-up (the bubble is
-    // finalized) — the plan bar's "cancelled" state is set here based on outcome (abort()
-    // has another fallback for it).
+    const outcome = await runLoopStream(startLoop, loop.loop_id, currentChatId, chatMode, ac.signal);
+    // The stream processor turns AbortError into a normal wrap-up, so the plan bar is settled here.
     if (outcome.aborted) useLoopStore.getState().finishLivePlan('cancelled');
   } catch (e: unknown) {
     const err = e as { name?: string; message?: string };
@@ -174,10 +167,8 @@ export async function sendLoopMode(
 }
 
 /**
- * "Continue" a disconnected/stopped autonomous loop: call resume on the same loop_id, the
- * driver reads feature_list.json in the persistent sandbox and resumes from the breakpoint
- * (does not start over). Reuses the shared abortControllersRef so the stop button also works
- * on the resumed stream. Bound to the chat and loop_id recorded in the plan bar.
+ * "Continue" a disconnected / stopped loop: resume the loop_id recorded in the plan bar; the driver
+ * picks up from feature_list.json in the persistent sandbox.
  */
 export async function continueLoop(
   abortControllersRef: React.MutableRefObject<Map<string, AbortController>>,
@@ -200,18 +191,7 @@ export async function continueLoop(
 
   try {
     const chatMode = useChatStore.getState().chatMode;
-    const enableThinking = isThinkingMode(chatMode);
-    const modelCaps = useModelCapabilitiesStore.getState();
-    const selectedModelProviderId = modelCaps.capabilities.user_model_switch_enabled
-      ? modelCaps.selectedModelProviderId
-      : null;
-    const resp = await resumeLoop(loopId, {
-      enable_thinking: enableThinking,
-      chat_mode: chatMode,
-      ...(selectedModelProviderId ? { model_provider_id: selectedModelProviderId } : {}),
-    }, ac.signal, targetId);
-    if (!resp.ok) throw new Error(t('循环启动失败: {status}', { status: resp.status }));
-    const outcome = await processLoopStream(resp, targetId, enableThinking);
+    const outcome = await runLoopStream(resumeLoop, loopId, targetId, chatMode, ac.signal);
     if (outcome.aborted) useLoopStore.getState().finishLivePlan('cancelled');
   } catch (e: unknown) {
     const err = e as { name?: string; message?: string };

@@ -69,7 +69,6 @@ def make_agent_api_scope(user, chat_id: str) -> dict:
         "sandbox_session_id": "api_"
         + hashlib.sha256(f"{key_id}:{chat_id}".encode()).hexdigest()[:40],
     }
-
     if getattr(user, "public_chat_visitor", None):
         scope["public_chat_visitor"] = user.public_chat_visitor
     return scope

@@ -6,14 +6,15 @@ import { after, before, test } from 'node:test';
 import type { Duplex } from 'node:stream';
 import { FrameMeter, acceptKey, encodeFrame } from '../../../src/main/util/ws.ts';
 import { MAX_CLIENT_MESSAGE } from '../../../src/main/proxy/websocket.ts';
-import { clientFrame, connectWs, listen, request, startHarness, type Harness } from './helpers.ts';
+import { serveHttp } from '../_helpers.ts';
+import { clientFrame, connectWs, startHarness, testHarness, type Harness } from './helpers.ts';
 import { OP_TEXT } from '../../../src/main/constants.ts';
 
 const upgrades: http.IncomingHttpHeaders[] = [];
 
 /** Echo server: sends back each complete text frame's length as text. */
 function echoServer(tag: string) {
-  return listen((_req, res) => res.writeHead(404).end()).then((up) => {
+  return serveHttp((_req, res) => res.writeHead(404).end()).then((up) => {
     up.server.on('upgrade', (req: http.IncomingMessage, socket: Duplex) => {
       upgrades.push(req.headers);
       socket.write(`HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: upgrade\r\nsec-websocket-accept: ${acceptKey(String(req.headers['sec-websocket-key']))}\r\n\r\n`);
@@ -34,8 +35,8 @@ function echoServer(tag: string) {
 }
 
 let h: Harness;
-let cloud: Awaited<ReturnType<typeof listen>>;
-let local: Awaited<ReturnType<typeof listen>>;
+let cloud: Awaited<ReturnType<typeof serveHttp>>;
+let local: Awaited<ReturnType<typeof serveHttp>>;
 before(async () => {
   cloud = await echoServer('cloud');
   local = await echoServer('local');
@@ -100,20 +101,8 @@ test('an account change ends an open stream', async () => {
   await ws.closed;
 });
 
-test('an unreachable upstream answers 502', async () => {
-  const gone = await listen(() => {});
-  const base = gone.base;
-  await gone.close();
-  const h2 = await startHarness({ upstream: base });
-  try {
-    assert.equal((await connectWs(`${h2.base}${STREAM}`, { origin: h2.origin })).status, 502);
-  } finally {
-    await h2.proxy.close();
-  }
-});
-
-test('a page that leaves during the upstream handshake leaves no upstream stream behind', async () => {
-  const { base, server, close } = await listen((_req, res) => res.end());
+test('a page that leaves during the upstream handshake leaves no upstream stream behind', async (t) => {
+  const { base, server } = await serveHttp((_req, res) => res.end(), t);
   const peerGone = new Promise<void>((resolve) => {
     server.on('upgrade', (req: http.IncomingMessage, socket: Duplex) => {
       socket.on('error', () => {});
@@ -124,10 +113,8 @@ test('a page that leaves during the upstream handshake leaves no upstream stream
       }, 150);
     });
   });
-  const h2 = await startHarness({ upstream: base });
+  const h2 = await testHarness(t, { upstream: base });
   const pending = connectWs(`${h2.base}${STREAM}`, { origin: h2.origin }, 50);
   await assert.rejects(pending);
   await Promise.race([peerGone, new Promise((_, reject) => setTimeout(() => reject(new Error('upstream stream left open')), 1_000))]);
-  await h2.proxy.close();
-  await close();
 });

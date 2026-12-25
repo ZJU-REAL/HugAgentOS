@@ -15,18 +15,11 @@ interface PopupFlip {
 }
 
 /**
- * The input box popup (/ skills, @ mentions) pops up by default (CSS `bottom: 100%`). When the input box is
- * too close to the top of the scroll/clip container (e.g. the project detail page, where the input box is in
- * the upper part of the page), popping up gets its top clipped by the container — in that case flip to expand
- * below the cursor's line.
+ * The composer popup (/ skills, @ mentions) opens upwards; when the input is too close to the top of
+ * its container it flips below the cursor's line instead of being clipped.
  *
- * The measurement reference is the **nearest ancestor that clips absolutely positioned overflow** (overflow-y
- * other than visible), or the viewport if none. Measured only once, on the frame the popup appears
- * (useLayoutEffect, before paint, so it doesn't flash once then flip).
- *
- * @param ref     popup element ref (mounted inside composerWrap; the anchor is its parent element)
- * @param visible whether the popup is visible
- * @param popupMaxHeight popup CSS max-height (px), kept consistent with the styles
+ * Measured against the nearest ancestor that clips overflow (or the viewport), once, before the
+ * popup's first paint. `popupMaxHeight` must match the CSS max-height.
  */
 export function usePopupFlip(
   ref: React.RefObject<HTMLElement | null>,

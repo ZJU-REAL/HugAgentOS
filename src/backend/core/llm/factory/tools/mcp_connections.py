@@ -6,6 +6,7 @@ import asyncio
 from typing import List
 
 from core.capabilities.skills import loader_factory
+from core.infra.task_lifecycle import cancel_and_join
 from core.llm.factory.defaults import _SKILL_INSTRUCTION_TEMPLATE
 from core.llm.factory.models import RequiredCapabilities
 from core.llm.factory.request import AgentRequest
@@ -138,7 +139,15 @@ async def mcp_connections(
         from core.db.capability_revision import current_revision
         # One read for every server of this assembly.
         revision = await asyncio.to_thread(current_revision)
-        results = await asyncio.gather(*(load(k, c) for k, c in enabled_servers.items()))
+        loads = [asyncio.create_task(load(k, c)) for k, c in enabled_servers.items()]
+        try:
+            results = await asyncio.gather(*loads)
+        except BaseException:
+            # gather leaves the other connects running; one that finished after
+            # the caller closed this assembly's clients would never be released.
+            for task in loads:
+                await cancel_and_join(task)
+            raise
         mcp_resources = [resource for resource in results if resource is not None]
         failed = [key for key, resource in zip(enabled_servers, results)
                   if resource is None and key not in skipped]

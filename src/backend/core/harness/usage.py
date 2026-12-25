@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import threading
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
 
@@ -85,6 +85,21 @@ async def record_attempts_safely(
         return None
 
 
+async def record_tool_usage(recorder: UsageRecorder, attempt: UsageAttempt) -> None:
+    """Record a tool attempt without holding up its result.
+
+    Only a failed attempt is looked up again (a retry links to it), so only that
+    one is written before the call returns; a finished one joins the background
+    batch. The effect ledger, not this row, is the authority on what ran.
+    """
+    if attempt.status == "success":
+        from core.harness.observation_writer import observation_writer
+
+        observation_writer().submit(recorder, record_attempt_batch, attempt.run_id, (attempt,))
+        return
+    await record_usage_safely(recorder, attempt)
+
+
 async def record_usage_safely(
     recorder: UsageRecorder,
     attempt: UsageAttempt,
@@ -105,12 +120,7 @@ class MemoryUsageRecorder:
     def record_attempt(self, attempt: UsageAttempt) -> UsageAttempt:
         with self._lock:
             rows = self._rows.setdefault(attempt.run_id, [])
-            recorded = UsageAttempt(
-                **{
-                    **attempt.__dict__,
-                    "attempt_seq": len(rows) + 1,
-                }
-            )
+            recorded = replace(attempt, attempt_seq=len(rows) + 1)
             rows.append(recorded)
             return recorded
 

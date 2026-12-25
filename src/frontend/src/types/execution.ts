@@ -1,7 +1,5 @@
 import type { ToolCall } from './messages';
 
-// ── Plan Mode types ───────────────────────────────────────────────────────
-
 export type PlanStatus = 'draft' | 'approved' | 'running' | 'completed' | 'failed' | 'cancelled';
 
 type PlanStepStatus = 'pending' | 'running' | 'success' | 'failed' | 'skipped';
@@ -36,8 +34,6 @@ export interface Plan {
   created_at: string;
   updated_at: string;
 }
-
-/* ───── 批量作业（工作流模式）───── */
 
 /** 台账聚合：分母是 total，**别用 done 当分母**——查无/失败也是结算掉的。 */
 export interface JobStats {
@@ -77,7 +73,6 @@ export interface CommandTaskBrief {
   background?: boolean;
 }
 
-// ── Autonomous Loop (long-running autonomous operation) ─────────────────────
 export interface LoopGoalSpec {
   objective: string;
   /** Acceptance criteria (optional; if left empty the backend extracts them from objective).

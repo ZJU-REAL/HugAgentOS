@@ -22,13 +22,11 @@ export type Signal =
   | { type: 'confirm'; request: ConfirmRequest }
   | { type: 'confirm_expired'; confirmId: string }
   | { type: 'question'; request: QuestionRequest }
-  | { type: 'question_resolved'; requestId: string; outcome: string }
+  | { type: 'question_resolved'; requestId: string }
   | { type: 'context'; percent: number }
   | { type: 'plan'; plan: Plan }
   | { type: 'queued_run'; handoff: QueuedRunHandoff }
-  | { type: 'steer_applied'; message: string }
-  | { type: 'error'; message: string }
-  | { type: 'end' };
+  | { type: 'steer_applied'; message: string };
 
 const SPINNER = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 const spinner = () => SPINNER[Math.floor(Date.now() / 80) % SPINNER.length];
@@ -53,8 +51,6 @@ function indentWrap(text: string, width: number, indent: string, style: (s: stri
   }
   return out;
 }
-
-// ── Leaf components ──────────────────────────────────────────────────────────
 
 class UserMessage implements Component {
   private box: Box;
@@ -81,9 +77,8 @@ export class Notice implements Component {
 }
 
 export class Divider implements Component {
-  constructor(private label = '') {}
+  constructor(private label: string) {}
   render(width: number): string[] {
-    if (!this.label) return [theme.borderMuted('─'.repeat(Math.max(1, width)))];
     const head = `── ${this.label} `;
     const rest = Math.max(0, width - visibleWidth(head));
     return [fit(theme.borderMuted('── ') + theme.muted(this.label + ' ') + theme.borderMuted('─'.repeat(rest)), width)];
@@ -109,24 +104,22 @@ export class TextBlock implements Component {
 
 export class ThinkingBlock implements Component {
   text = '';
-  readonly startedAt: number;
+  private readonly startedAt = Date.now();
   endedAt?: number;
   private md = new Markdown('', 1, 0, markdownTheme, { color: theme.thinking, italic: true });
-  constructor(private view: ViewState, startedAt = Date.now(), private fixedSeconds?: number) {
-    this.startedAt = startedAt;
-  }
+  /** `stored`: read back from history, which keeps no duration. */
+  constructor(private view: ViewState, private stored = false) {}
   append(delta: string): void {
     this.text += delta;
     this.md.setText(this.text.trim());
   }
-  end(at = Date.now()): void { if (this.endedAt === undefined) this.endedAt = at; }
-  get seconds(): number {
-    if (this.fixedSeconds !== undefined) return this.fixedSeconds;
+  end(): void { this.endedAt ??= Date.now(); }
+  private get seconds(): number {
     return Math.max(1, Math.round(((this.endedAt ?? Date.now()) - this.startedAt) / 1000));
   }
   render(width: number): string[] {
     const active = this.endedAt === undefined;
-    const label = active ? `${spinner()} 思考中 ${this.seconds} 秒…` : this.fixedSeconds === 0 ? '思考' : `思考 ${this.seconds} 秒`;
+    const label = active ? `${spinner()} 思考中 ${this.seconds} 秒…` : this.stored ? '思考' : `思考 ${this.seconds} 秒`;
     const hint = this.text.trim() && !this.view.expandThinking ? theme.dim('  ctrl+t 展开') : '';
     const head = fit(' ' + theme.thinking(theme.italic(label)) + hint, width);
     if (!this.view.expandThinking || !this.text.trim()) return [head];
@@ -153,7 +146,7 @@ class ToolLine implements Component {
   subSteps: SubStep[] = [];
   /** Summary and result size, recomputed only when the input or output they came from changes. */
   private derived: { args?: unknown; argsText?: string; summary?: string; output?: unknown; size?: string } = {};
-  constructor(private view: ViewState, public id: string, name: string) {
+  constructor(private view: ViewState, name: string) {
     this.name = name || 'tool';
   }
 
@@ -257,8 +250,6 @@ class ToolLine implements Component {
   }
 }
 
-// ── Assistant turn ──────────────────────────────────────────────────────────
-
 type Segment = TextBlock | ThinkingBlock | ToolLine | Notice;
 
 /** One assistant reply: segments in arrival order, blank lines only around prose. */
@@ -315,7 +306,7 @@ class AssistantTurn implements Component {
     let line = id ? this.tools.get(id) : undefined;
     if (!line) {
       this.endThinking();
-      line = new ToolLine(this.view, id, name);
+      line = new ToolLine(this.view, name);
       if (id) this.tools.set(id, line);
       this.segments.push(line);
     } else if (name && line.name === 'tool') line.name = name;
@@ -326,7 +317,7 @@ class AssistantTurn implements Component {
   findTool(id: string, name: string): ToolLine | undefined {
     if (id && this.tools.has(id)) return this.tools.get(id);
     const running = [...this.tools.values()].reverse();
-    return running.find((t) => t.status === 'running' && (!name || t.name === name)) ?? undefined;
+    return running.find((t) => t.status === 'running' && (!name || t.name === name));
   }
 
   allTools(): ToolLine[] { return [...this.tools.values()]; }
@@ -372,8 +363,6 @@ class AssistantTurn implements Component {
 
   invalidate(): void { for (const s of this.segments) s.invalidate(); }
 }
-
-// ── Transcript ──────────────────────────────────────────────────────────────
 
 export class Transcript {
   readonly container = new Container();
@@ -502,8 +491,8 @@ export class Transcript {
         const parentId = str(ev.parent_tool_id);
         const parentName = str(ev.parent_tool_name) || 'call_subagent';
         const parent = (parentId && turn.findTool(parentId, ''))
-          || [...turn.allTools()].reverse().find((t) => t.name === parentName)
-          || [...turn.allTools()].reverse().find((t) => t.status === 'running');
+          || turn.allTools().reverse().find((t) => t.name === parentName)
+          || turn.findTool('', '');
         parent?.applySubagent(ev);
         break;
       }
@@ -541,7 +530,7 @@ export class Transcript {
         break;
       }
       case 'user_question_resolved':
-        if (ev.request_id) signals.push({ type: 'question_resolved', requestId: str(ev.request_id), outcome: str(ev.outcome) });
+        if (ev.request_id) signals.push({ type: 'question_resolved', requestId: str(ev.request_id) });
         if (ev.outcome === 'timeout') this.turn().addNotice('· 等待回答超时，助手将采用默认方案继续');
         break;
       case 'steer_applied': {
@@ -579,14 +568,8 @@ export class Transcript {
       case 'error': {
         const message = errorText(ev.error) || errorText(ev.message) || '运行出错';
         if (!this.cancelling) this.turn().addNotice('✗ ' + message, theme.error);
-        signals.push({ type: 'error', message });
         break;
       }
-      case 'end': case 'run_terminal':
-        signals.push({ type: 'end' });
-        break;
-      default:
-        break;
     }
     return signals;
   }
@@ -607,9 +590,9 @@ export class Transcript {
         ? (m.thinking as unknown[]).map((b) => (typeof b === 'string' ? b : str((b as Record<string, unknown>)?.content ?? (b as Record<string, unknown>)?.text))).join('\n')
         : str(m.thinking);
       if (thinking.trim()) {
-        const block = new ThinkingBlock(this.view, 0, 0);
+        const block = new ThinkingBlock(this.view, true);
         block.append(thinking);
-        block.end(0);
+        block.end();
         turn.segments.push(block);
       }
       const tools = Array.isArray(m.tool_calls) ? (m.tool_calls as Record<string, unknown>[]) : [];

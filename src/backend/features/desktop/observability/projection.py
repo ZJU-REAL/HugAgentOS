@@ -7,6 +7,7 @@ import json
 import math
 import re
 
+from core.db.models import UserShadow
 from features.desktop.models import DesktopRecord, DesktopSyncDevice, utc_now_iso
 from features.desktop.observability.fields import counterpart_identity, desktop_counterpart, gateway_counterpart
 from sqlalchemy import func, or_, select
@@ -224,6 +225,13 @@ def list_records(db, *, kind=None, user_id=None, device_id=None, chat_id=None, r
     )
     rows = db.scalars(apply_page(q.order_by(*ordering), page=page, page_size=page_size)).all()
     return serialize_records(db, rows), total
+
+def user_names(db, records):
+    user_ids = {r["user_id"] for r in records}
+    if not user_ids:
+        return {}
+    query = select(UserShadow.user_id, UserShadow.username).where(UserShadow.user_id.in_(user_ids))
+    return dict(db.execute(query).all())
 
 def serialize_records(db, rows):
     output = []

@@ -6,8 +6,7 @@ from core.auth.backend import UserContext, get_current_user
 from core.infra.responses import success_response
 
 from personal_agent.api.schemas import Message, ReadPosition
-from personal_agent.api.dependencies import service
-from personal_agent.api.dependencies import perform
+from personal_agent.api.dependencies import perform, service
 
 router = APIRouter()
 
@@ -121,6 +120,8 @@ def channel_conversations(svc=Depends(service)):
 
 @router.get("/monitor")
 async def monitor(svc=Depends(service)):
+    import asyncio
+
     from personal_agent.workspace.file_memory import status as memory_status
     from personal_agent.conversation.message_routing import pending
     from personal_agent.delivery.outputs import listing
@@ -149,12 +150,6 @@ async def monitor(svc=Depends(service)):
             "heartbeat": heartbeat_view(agent["config"], svc.db, svc.identity.agent()) if agent else None,
             "email_connected": bool(email and email.status == "connected"),
         }
-
-    return await monitor_result(snapshot)
-
-
-async def monitor_result(snapshot):
-    import asyncio
 
     try:
         return success_response(data=await asyncio.to_thread(snapshot))

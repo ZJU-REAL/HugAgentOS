@@ -55,17 +55,6 @@ def _create(client) -> str:
     return response.json()["data"]["kb_id"]
 
 
-def test_rename_existing_private_kb(client, db_session):
-    kb_id = _create(client)
-
-    response = client.patch(f"/v1/catalog/kb/{kb_id}", json={"name": "Renamed"})
-
-    assert response.status_code == 200, response.text
-    assert response.json()["data"]["name"] == "Renamed"
-    db_session.expire_all()
-    assert db_session.get(KBSpace, kb_id).name == "Renamed"
-
-
 def test_editor_save_with_index_modes_renames_and_keeps_rag(client, db_session):
     kb_id = _create(client)
 

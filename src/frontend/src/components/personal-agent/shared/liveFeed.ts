@@ -45,19 +45,20 @@ function onVisible() {
   deliver(signal);
 }
 
-async function follow(signal: AbortSignal) {
+/** Read an event stream until `signal` aborts, reconnecting whenever it drops. `onDown` hears each drop. */
+export async function followEvents<T extends { type: string }>(path: string, headers: Record<string, string>, signal: AbortSignal, onEvent: (event: T) => void, onDown?: () => void) {
   let failures = 0;
   while (!signal.aborted) {
     try {
-      const response = await authFetch(getApiUrl() + '/v1/personal-agent/events', { signal, headers: { Accept: 'text/event-stream' } });
-      if (!response.ok) throw new Error('Personal Agent events: ' + response.status);
-      for await (const event of parseSSE<PersonalSignal>(response)) {
+      const response = await authFetch(getApiUrl() + path, { signal, headers: { Accept: 'text/event-stream', ...headers } });
+      if (!response.ok) throw new Error(path + ': ' + response.status);
+      for await (const event of parseSSE<T>(response)) {
         if (event.type === 'ready') failures = 0;
-        deliver(event);
+        onEvent(event);
       }
     } catch { /* reconnect below */ }
     if (signal.aborted) return;
-    deliver({ type: 'down' });
+    onDown?.();
     // Reconnect, sooner after a brief drop than after repeated failures.
     const delay = Math.min(1000 * 2 ** failures++, 30_000);
     await new Promise<void>(resolve => {
@@ -74,7 +75,7 @@ export function subscribePersonalChanges(listener: Listener): () => void {
   if (!controller) {
     controller = new AbortController();
     document.addEventListener('visibilitychange', onVisible);
-    void follow(controller.signal);
+    void followEvents('/v1/personal-agent/events', {}, controller.signal, deliver, () => deliver({ type: 'down' }));
   }
   return () => {
     listeners.delete(listener);

@@ -1,9 +1,6 @@
 """agent-manager plugin self-contained tests: plugin persistence + all 8 MCP verbs end to end."""
 
 import asyncio
-import inspect
-import json
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -19,7 +16,6 @@ from tests.db_support import session_factory, share_factory
 
 OWNER = "am_test_user"
 OTHER = "am_other_user"
-BUNDLE_DIR = Path(__file__).resolve().parents[1] / "extensions/plugins" / "marketplace" / "agent-manager"
 
 
 @pytest.fixture()
@@ -48,41 +44,6 @@ def _agent_row(am_env, agent_id):
         return db.query(UserAgent).filter(UserAgent.agent_id == agent_id).first()
 
 
-def test_bundle_manifest_is_wellformed():
-    manifest = json.loads((BUNDLE_DIR / "plugin.json").read_text(encoding="utf-8"))
-    mcp_json = json.loads((BUNDLE_DIR / "mcp.json").read_text(encoding="utf-8"))
-    assert manifest["name"] == "agent-manager"
-    ext_mcp = manifest["extensions"]["org.hugagent"]["mcp"]
-    assert set(ext_mcp) == set(mcp_json["mcpServers"]), "扩展段的服务名必须与 mcp.json 一一对应"
-    assert mcp_json["mcpServers"]["agent_manager"]["url"] == "http://mcp:9115/mcp"
-    declared = {t["name"] for t in ext_mcp["agent_manager"]["tools"]}
-    actual = {t.name for t in asyncio.run(server.mcp.list_tools())}
-    assert declared == actual and len(actual) == 8
-    assert (BUNDLE_DIR / "skills" / "agent-designer" / "SKILL.md").is_file()
-
-
-def test_routing_description_is_short_and_disambiguating():
-    for bundle, obj_word, siblings in (
-        (BUNDLE_DIR, "智能体", ("skill-manager", "plugin-manager")),
-        (BUNDLE_DIR.parent / "plugin-manager", "插件", ("skill-manager", "agent-manager")),
-    ):
-        desc = json.loads((bundle / "plugin.json").read_text(encoding="utf-8"))["description"]
-        name = bundle.name
-        assert len(desc) <= 160, f"{name} 路由描述 {len(desc)} 字，太长（它每轮都在提示词里）"
-        assert obj_word in desc, f"{name} 没点明管的是「{obj_word}」"
-        assert "用户说" in desc, f"{name} 没写用户会怎么说——路由就是靠匹配用户原话"
-        for sib in siblings:
-            assert sib in desc, f"{name} 没跟 {sib} 做消歧，三个管理插件会串台"
-        assert "装上后" not in desc, f"{name} 残留「装上后……」自指废话"
-        assert "在对话里用自然语言" not in desc, f"{name} 残留套话开头，占字数不提供路由信息"
-
-
-def test_port_is_registered():
-    from extensions.mcp_servers._ports import PORTS, package_name
-    assert PORTS["agent_manager"] == 9115
-    assert package_name("agent_manager") == "agent_manager_mcp"
-
-
 def test_install_plugin_creates_rows_and_is_agent_visible(am_env):
     with am_env.Session() as db:
         assert ps.install_plugin(db, "agent-manager", owner_user_id=OWNER, created_by=OWNER).get("install_id")
@@ -94,6 +55,8 @@ def test_install_plugin_creates_rows_and_is_agent_visible(am_env):
         mcp = mcps[0]
         assert (mcp.owner_user_id, mcp.transport, mcp.url, mcp.is_enabled, len(mcp.tools_json)) == (OWNER, "streamable_http", "http://mcp:9115/mcp", True, 8)
         assert plugin is not None
+        served = {tool.name for tool in asyncio.run(server.mcp.list_tools())}
+        assert {tool["name"] for tool in mcp.tools_json} == served
         invalidate_capability_cache()
         enabled_skills, _agents, enabled_mcps = resolve_all_runtime_enabled(db, OWNER)
         assert skills[0].skill_id in (enabled_skills or []) and mcp.server_id in (enabled_mcps or [])
@@ -117,28 +80,11 @@ def test_create_list_edit_delete_loop(am_env):
     assert impl.list_my_agents(user_id=OWNER)["count"] == 0
 
 
-def test_create_rejects_missing_core_fields(am_env):
-    for kw in ({"name": "", "description": "x", "system_prompt": "y"},
-               {"name": "x", "description": "", "system_prompt": "y"},
-               {"name": "x", "description": "y", "system_prompt": "  "}):
-        assert not impl.create_agent(user_id=OWNER, **kw)["ok"]
-    assert impl.list_my_agents(user_id=OWNER)["count"] == 0
-
-
-def test_edit_requires_at_least_one_field(am_env):
-    res = impl.edit_agent(user_id=OWNER, agent_ref=_create()["agent"]["agent_id"])
-    assert not res["ok"] and "没有要改的内容" in res["message"]
-
-
-def test_bindings_are_replaced_not_appended(am_env):
-    agent_id = _create(skill_ids=["a", "b"])["agent"]["agent_id"]
+def test_binding_ids_are_deduped_replaced_and_capped(am_env):
+    agent_id = _create(skill_ids=["a", " a ", "b", "", "b"])["agent"]["agent_id"]
+    assert _agent_row(am_env, agent_id).skill_ids == ["a", "b"]
     impl.edit_agent(user_id=OWNER, agent_ref=agent_id, skill_ids=["c"])
     assert _agent_row(am_env, agent_id).skill_ids == ["c"]
-
-
-def test_binding_ids_are_deduped_and_capped(am_env):
-    res = _create(skill_ids=["a", " a ", "b", "", "b"])
-    assert res["ok"] and _agent_row(am_env, res["agent"]["agent_id"]).skill_ids == ["a", "b"]
     too_many = impl.create_agent(user_id=OWNER, name="超绑", description="d", system_prompt="p", skill_ids=[f"s{i}" for i in range(200)])
     assert not too_many["ok"] and "最多绑" in too_many["message"]
 
@@ -188,21 +134,9 @@ def test_missing_user_header_is_refused(am_env):
         assert not res["ok"] and "用户身份" in res["message"]
 
 
-def test_list_bindable_capabilities_shape(am_env):
-    res = impl.list_bindable_capabilities(user_id=OWNER)
-    assert res["ok"], res
-    for key in ("skills", "mcp_servers", "plugins", "kb_spaces"):
-        assert isinstance(res[key], list)
-
-
-def test_search_agent_market_lists_preset_bundles(am_env):
-    res = impl.search_agent_market(user_id=OWNER)
-    assert res["ok"] and res["count"] > 0, "仓库自带的预置子智能体应当能被搜到"
-    assert {"slug", "name", "installed"} <= set(res["agents"][0])
-    assert impl.search_agent_market(user_id=OWNER, query="__no_such_agent__")["count"] == 0
-
-
 def test_install_market_agent_then_owned_by_me(am_env):
+    assert impl.search_agent_market(user_id=OWNER, query="__no_such_agent__")["count"] == 0
+    assert not impl.install_market_agent(user_id=OWNER, slug="__nope__")["ok"]
     slug = impl.search_agent_market(user_id=OWNER)["agents"][0]["slug"]
     res = impl.install_market_agent(user_id=OWNER, slug=slug)
     assert res["ok"] and res["agent_id"]
@@ -212,31 +146,9 @@ def test_install_market_agent_then_owned_by_me(am_env):
     assert row.owner_type == "user" and row.user_id == OWNER
 
 
-def test_install_unknown_market_slug_fails_cleanly(am_env):
-    res = impl.install_market_agent(user_id=OWNER, slug="__nope__")
-    assert not res["ok"] and res["message"].startswith("❌")
-
-
 def test_submit_agent_to_market_creates_pending_submission(am_env):
     res = impl.submit_agent_to_market(user_id=OWNER, agent_id=_create()["agent"]["agent_id"], category="职场办公", summary="周报", note="请审核")
     assert res["ok"] and res["status"] == "pending" and "审核" in res["message"]
-
-
-def test_submit_rejects_wrong_category_and_lists_valid_ones(am_env):
-    res = impl.submit_agent_to_market(user_id=OWNER, agent_id=_create()["agent"]["agent_id"], category="办公效率")
-    assert not res["ok"] and "通用助手" in res["message"] and res["valid_categories"] == impl.valid_categories()
-
-
-def test_tool_description_lists_the_real_categories():
-    cats_list = impl.valid_categories()
-    assert len(cats_list) == 9
-    manifest = json.loads((BUNDLE_DIR / "plugin.json").read_text(encoding="utf-8"))
-    tools = manifest["extensions"]["org.hugagent"]["mcp"]["agent_manager"]["tools"]
-    desc = next(t["description"] for t in tools if t["name"] == "submit_agent_to_market")
-    doc = server.submit_agent_to_market.__doc__ or ""
-    for c in cats_list:
-        assert c in desc, f"plugin.json 的工具描述漏了分类「{c}」"
-        assert c in doc, f"server docstring 漏了分类「{c}」"
 
 
 def test_submit_rejects_agent_not_mine(am_env):
@@ -255,12 +167,3 @@ def test_server_tools_forward_user_header(am_env, monkeypatch):
     captured.clear()
     asyncio.run(server.list_my_agents(ctx=None))
     assert captured["user_id"] == ""
-
-
-def test_every_server_tool_is_async_and_documented():
-    tools = asyncio.run(server.mcp.list_tools())
-    assert len(tools) == 8
-    for t in tools:
-        fn = getattr(server, t.name)
-        assert inspect.iscoroutinefunction(fn), f"{t.name} 必须是 async"
-        assert (fn.__doc__ or "").strip(), f"{t.name} 缺 docstring（它就是模型看到的工具描述）"

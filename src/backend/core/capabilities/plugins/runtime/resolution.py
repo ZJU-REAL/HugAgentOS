@@ -150,8 +150,7 @@ def resolve_progressive_plugins(
     server_cfgs = _server_configs(user_id)
     skill_meta = _skill_metadata()
 
-    activated = plugin_activation_history.load_activated_plugin_slugs(chat_id, load_extra_data)
-    activated_set = set(activated)
+    activated = set(plugin_activation_history.load_activated_plugin_slugs(chat_id, load_extra_data))
 
     res = plugin_runtime_models.ProgressiveResolution()
     try:
@@ -174,16 +173,14 @@ def resolve_progressive_plugins(
         if plugin is None:
             continue
         eligible.append(plugin)
-        components = set(in_play_skills) | set(in_play_mcps)
-        if plugin.install_id in activated_set or plugin.slug in activated_set:
-            if plugin.slug not in res.activated_slugs:
-                res.activated_slugs.append(plugin.slug)
-        elif invoked & components:
+        active = plugin.install_id in activated or plugin.slug in activated
+        if not active and not invoked.isdisjoint([*in_play_skills, *in_play_mcps]):
             newly_pinned.append(plugin.install_id)
-            if plugin.slug not in res.activated_slugs:
-                res.activated_slugs.append(plugin.slug)
-        else:
+            active = True
+        if not active:
             res.deferred.append(plugin)
+        elif plugin.slug not in res.activated_slugs:
+            res.activated_slugs.append(plugin.slug)
 
     if newly_pinned:
         plugin_activation_history.record_plugin_activation(chat_id, newly_pinned)

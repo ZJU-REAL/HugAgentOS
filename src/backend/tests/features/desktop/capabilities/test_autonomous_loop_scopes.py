@@ -1,20 +1,12 @@
 """Autonomous loop phases retain durable root ownership and independent snapshots."""
 
 from copy import deepcopy
-from types import SimpleNamespace
 
 import pytest
-import core.capabilities.catalog.api as catalog
-from core.capabilities.mcp.service import McpServerConfigService
-from core.capabilities.skills import loader_factory as loader_factory_module
-from core.db.engine import Base
 from core.harness import log_writer
 from core.harness.tool_call_context import CURRENT_RUN_BINDING
 from core.llm import factory as agent_factory
-from core.llm.factory.selection import capabilities as factory_capabilities
-from core.llm.factory.tools import mcp_config as factory_mcp_config
 import core.llm.runtime.review_text_agent as ontology_text_agent
-from features.desktop.bridge import gateway as bridge_gateway
 from features.desktop.capabilities import runtime
 import orchestration.loops.driver as driver
 import orchestration.loops.planner as planner
@@ -23,7 +15,8 @@ import orchestration.loops.reviewer as loop_reviewer
 from orchestration.loops.constants import DONE
 from orchestration.loops.requirements import GoalSpec
 from tests.features.desktop.capabilities._cloud_identity import publish_local_skill, skill_md
-from tests.features.desktop.capabilities.test_runtime_recovery import durable_index  # noqa: F401
+from tests.features.desktop.capabilities._factory_support import stub_factory_inputs
+from tests.features.desktop.capabilities.runtime_recovery_support import durable_index  # noqa: F401
 from tests.ontology.test_ontology_reviewer import _disable_audit, _runtime
 from tests.orchestration.test_autonomous_loop_driver import Harness
 
@@ -32,11 +25,9 @@ from tests.orchestration.test_autonomous_loop_driver import Harness
 async def test_actual_loop_scout_then_two_workers_use_separate_factory_snapshots(
     durable_index, caps_root, isolated_local_skills, monkeypatch
 ):
-    with durable_index() as db:
-        Base.metadata.create_all(db.get_bind())
     for key in ("worker-a", "worker-b"):
         publish_local_skill(key, body=skill_md(key, key + "\n", description="synthetic"), owner="unit")
-    original_worker = driver._run_worker_iteration
+    original_worker = driver.run_worker_iteration
     Harness(monkeypatch, [{"id": "R1", "description": "first"}, {"id": "R2", "description": "second"}])
     monkeypatch.setattr(driver, "scout_workspace", planner.scout_workspace)
 
@@ -44,21 +35,8 @@ async def test_actual_loop_scout_then_two_workers_use_separate_factory_snapshots
         return False
 
     monkeypatch.setattr(planner, "_workspace_is_empty", nonempty)
-    monkeypatch.setattr("core.sandbox.permissions.approval.resolve_approval_mode", lambda *a, **kw: "auto")
-    monkeypatch.setattr(catalog, "get_enabled_ids", lambda *a: [])
     selected = []
-    monkeypatch.setattr(factory_capabilities, "effective_main_available_skills", lambda: list(selected))
-    monkeypatch.setattr(factory_capabilities, "filter_skill_ids_for_user", lambda ids, uid: ids)
-    monkeypatch.setattr(factory_capabilities, "_mcp_ids_bound_to_skills", lambda *a: [])
-    monkeypatch.setattr(loader_factory_module, "get_skill_loader", lambda: SimpleNamespace(get_skill_dir=lambda sid: None))
-    monkeypatch.setattr(
-        McpServerConfigService,
-        "get_instance",
-        classmethod(lambda cls: SimpleNamespace(get_all_servers=lambda **kw: {}, get_owned_servers=lambda *a, **kw: {})),
-    )
-    monkeypatch.setattr(bridge_gateway, "cloud_gateway_mcp_configs", lambda *a, **kw: {})
-    monkeypatch.setattr(factory_mcp_config, "effective_mcp_server_keys", lambda *a, **kw: [])
-    monkeypatch.setattr(factory_mcp_config, "_filter_mcp_servers_by_keys", lambda *a, **kw: {})
+    stub_factory_inputs(monkeypatch, skills=selected)
     original_preflight, captured, workers = runtime.preflight, [], []
 
     class Prepared(Exception):
@@ -81,7 +59,7 @@ async def test_actual_loop_scout_then_two_workers_use_separate_factory_snapshots
             return {"text": "completed", "tokens": 1, "tool_calls": 1}
         raise AssertionError("must reach the real factory preflight")
 
-    monkeypatch.setattr(driver, "_run_worker_iteration", worker)
+    monkeypatch.setattr(driver, "run_worker_iteration", worker)
     token = CURRENT_RUN_BINDING.set(("loop-root", "journal-owner"))
     try:
         result = await driver.run_autonomous_loop(
@@ -122,7 +100,7 @@ async def test_resumed_loop_uses_persisted_iteration_and_distinct_review_scopes(
         calls.append(("confirm" if kw.get("second_pass") else "review", kw))
         return {"verdict": DONE, "evidence": "synthetic", "feedback": ""}
 
-    monkeypatch.setattr(driver, "_run_worker_iteration", worker)
+    monkeypatch.setattr(driver, "run_worker_iteration", worker)
     monkeypatch.setattr(driver, "review_requirement", review)
     token = CURRENT_RUN_BINDING.set(("durable-root", "owner"))
     try:

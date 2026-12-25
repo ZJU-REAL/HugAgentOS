@@ -24,13 +24,12 @@ import {validateMessage} from '@hugagent/workbench-protocol/message-bounds';
 
 export function connect(options: {timeoutMs?: number; requiredCapabilities?: string[]} = {}): Promise<Connection> {
  return new Promise((resolve,reject) => {
-  let finished=false;
   const clientNonce=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
   const hello=()=>{if(window.document.readyState==='complete')window.parent.postMessage({type:'workbench:hello',protocolVersion:PROTOCOL_VERSION,clientNonce},'*');};
   const retry=setInterval(hello,200);
-  const timer=setTimeout(()=>{if(!finished){finished=true;clearInterval(retry);window.removeEventListener('message',receive);window.removeEventListener('load',hello);reject(new Error('bridge_timeout'));}},Math.max(1,Math.min(8000,options.timeoutMs ?? 8000)));
+  const timer=setTimeout(()=>{finish();reject(new Error('bridge_timeout'));},Math.max(1,Math.min(8000,options.timeoutMs ?? 8000)));
   function receive(event: MessageEvent) {
-   if(finished || event.source!==window.parent || event.data?.type!=='workbench:init') return;
+   if(event.source!==window.parent || event.data?.type!=='workbench:init') return;
    const data=event.data;
    try {validateMessage(data);} catch {return;}
    const port=event.ports[0];
@@ -46,7 +45,7 @@ export function connect(options: {timeoutMs?: number; requiredCapabilities?: str
    port.postMessage({type:'ready',nonce:data.nonce,protocolVersion:PROTOCOL_VERSION});
    resolve(connection);
   }
-  function finish(){finished=true;clearInterval(retry);clearTimeout(timer);window.removeEventListener('message',receive);window.removeEventListener('load',hello);}
+  function finish(){clearInterval(retry);clearTimeout(timer);window.removeEventListener('message',receive);window.removeEventListener('load',hello);}
   window.addEventListener('message',receive);
   window.addEventListener('load',hello,{once:true});
   hello();
@@ -66,7 +65,6 @@ function createConnection(port: MessagePort, nonce: string, initial: HostInfo): 
  const pending=new Map<string,{resolve:(value:unknown)=>void;reject:(error:Error)=>void;clear:()=>void}>();
  const send=(message:Record<string,unknown>)=>{
   if(disposed) throw new Error('session_closed');
-  validateMessage(message);
   const body={...message,nonce};
   validateMessage(body);
   port.postMessage(body);
@@ -101,12 +99,11 @@ function createConnection(port: MessagePort, nonce: string, initial: HostInfo): 
     const cancel=()=>cancelRequest('cancelled');
     const timer=setTimeout(()=>cancelRequest('bridge_timeout'),10000);
     function cancelRequest(code:string){
-     if(!pending.has(id))return;
-     settle(code);
+     if(!pending.delete(id))return;
+     clear();reject(new Error(code));
      try{send({type:'cancel',id});}catch{/* Cancellation must settle even if the port has closed. */}
     }
     function clear(){clearTimeout(timer);signal?.removeEventListener('abort',cancel);}
-    function settle(code:string){pending.delete(id);clear();reject(new Error(code));}
     pending.set(id,{resolve:v=>resolve(v as T),reject,clear});
     signal?.addEventListener('abort',cancel,{once:true});
     try{send({type:'request',id,method,params});}catch(error){pending.delete(id);clear();reject(error);}
@@ -118,7 +115,6 @@ function createConnection(port: MessagePort, nonce: string, initial: HostInfo): 
 export {resources} from './resources';
 
 export {applicationState,type ApplicationSnapshot} from './state';
-
 
 export {applicationSource} from './source';
 

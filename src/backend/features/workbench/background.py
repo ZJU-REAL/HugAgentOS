@@ -89,7 +89,7 @@ async def start(user_id, key, instance_id, resource_id):
     return {"resourceId": resource_id, "expiresAt": expires}
 
 def authorized_resource(db, row):
-    """WB11 must call before background lease/command. Never extends a lease."""
+    """Required before a background lease/command. Never extends a lease."""
     value = activity.read(db, row.user_id)
     record = value["background"].get(row.resource_id)
     if not record:
@@ -158,11 +158,9 @@ async def stop(user_id, key, instance_id, resource_id):
 def _records(db, user_id):
     return list(activity.read(db, user_id)["background"].items())
 
-async def stop_all(user_id, application_key=None, install_id=None):
+async def stop_all(user_id, application_key=None):
     for rid, record in await run_in_session(_records, user_id):
-        if (application_key is None or record["applicationKey"] == application_key) and (
-            install_id is None or record["binding"].get("installId") == install_id
-        ):
+        if application_key is None or record["applicationKey"] == application_key:
             await stop(user_id, record["applicationKey"], record["instanceId"], rid)
 
 def _revoked_row(db, user_id, rid, record):

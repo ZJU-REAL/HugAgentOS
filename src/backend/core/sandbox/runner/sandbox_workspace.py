@@ -119,11 +119,10 @@ def _user_skill_views_root(root: str) -> Path:
 def _skills_dir_for(root: str, user_id: Optional[str]) -> Path:
     """The skill tree one session may see: the user's own view, else shared-only.
 
-    The user view holds that user's private skills plus a link per shared skill,
-    so another user's private skill files (a market skill's secrets.json among
-    them) are never reachable from this session. Falls back to the shared tree
-    when the user has no view yet, and to the legacy single mount when a
-    deployment has not picked up the two skill mounts yet.
+    The view holds the user's private skills plus a link per shared skill, so another user's
+    private files (a market skill's secrets.json) are never reachable. Without a view this
+    falls back to the shared tree, then to the legacy single mount of deployments that do not
+    have the two skill mounts.
     """
     shared = Path(root) / SHARED_SKILLS_DIR
     if user_id:

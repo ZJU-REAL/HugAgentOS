@@ -57,20 +57,6 @@ class EvidenceRef:
         data["confidence"] = round(float(self.confidence), 4)
         return data
 
-    @classmethod
-    def from_dict(cls, raw: Dict[str, Any]) -> "EvidenceRef":
-        return cls(
-            layer=str(raw.get("layer") or ""),
-            external_id=str(raw.get("external_id") or ""),
-            content_hash=str(raw.get("content_hash") or ""),
-            tenant_id=str(raw.get("tenant_id") or "default"),
-            workspace_id=str(raw.get("workspace_id") or "default"),
-            user_id=str(raw.get("user_id") or ""),
-            confidentiality=str(raw.get("confidentiality") or "private"),
-            confidence=float(raw.get("confidence") or 0.0),
-            observed_at=str(raw.get("observed_at") or ""),
-        )
-
 
 def _canonical(value: Any) -> str:
     return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))

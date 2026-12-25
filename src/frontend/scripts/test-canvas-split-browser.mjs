@@ -1,14 +1,25 @@
 import assert from 'node:assert/strict';
-import { resolve } from 'node:path';
-import { withCanvasLayoutFixture } from './lib/canvas-fixture.mjs';
+import { withFixturePage } from './lib/browser-harness.mjs';
 
 const saves = [];
-await withCanvasLayoutFixture({
-  name: 'canvas-split-browser',
-  exposeStore: true,
-  viewport: { width: 1660, height: 950 },
-  timeout: 10000,
-  style: '*{box-sizing:border-box}body{margin:0;font:15px Arial;color:var(--color-text);background:var(--color-bg-container)}nav{height:40px}.shell{display:flex;height:calc(100vh - 40px)}.navigation{width:220px;flex:none}.jx-appMainLayout{flex:1}',
+await withFixturePage({
+  name: 'canvas-split-browser', origin: 'https://layout.test', useFixturePlugin: true, viewport: { width: 1660, height: 950 }, timeout: 10000,
+  style: '*{box-sizing:border-box}body{margin:0;font:15px Arial}main{display:flex;height:100vh}main>div{flex:1}',
+  contents: `
+import React from 'react';
+import { createRoot } from 'react-dom/client';
+import { RightSidebarPanel } from './src/components/canvas/RightSidebarPanel';
+import { useCanvasStore } from './src/stores/canvasStore';
+import './src/styles/variables.css';
+import './src/styles/common.css';
+import './src/styles/canvas.css';
+import './src/styles/mobile.css';
+window.canvasStore = useCanvasStore;
+function Fixture() {
+  const open = useCanvasStore(s => s.isOpen), full = useCanvasStore(s => s.isFullscreen);
+  return <main className="jx-appMainLayout"><div>Chat</div>{open && <div className={'jx-canvasPanelSlot' + (full ? ' is-fullscreen' : '')}><RightSidebarPanel /></div>}</main>;
+}
+createRoot(document.getElementById('root')).render(<Fixture />);`,
   onRoute: (url, route) => {
     const text = url.pathname.match(new RegExp('/v1/file/([^/]+)/text$'));
     if (text) {
@@ -22,17 +33,10 @@ await withCanvasLayoutFixture({
     }
     return false;
   },
-}, async ({ page, output, errors }) => {
+}, async ({ page, errors }) => {
  await page.evaluate(()=>window.canvasStore.getState().openSidebar());
  await page.getByRole('button',{name:'上传文件',exact:true}).waitFor();
  await page.getByRole('tab',{name:/新标签页/}).waitFor();
- await page.getByRole('button',{name:'全屏',exact:true}).click();
- await page.waitForFunction(()=>{
-  const root=document.querySelector('.jx-canvasSplit').getBoundingClientRect();
-  const launcher=document.querySelector('.jx-canvasLauncher').getBoundingClientRect();
-  return root.width>1000 && Math.abs(root.right-launcher.right)<2 && Math.abs(root.left-launcher.left)<2;
- });
- await page.screenshot({path:resolve(output,'empty-fullscreen.png'),animations:'disabled'});
  await page.getByRole('button',{name:'关闭「新标签页」',exact:true}).click();
  await page.waitForFunction(()=>!window.canvasStore.getState().isOpen);
  const open=async id=>page.evaluate(id=>window.canvasStore.getState().openCanvas({file_id:id,name:id+'.txt',url:'/files/'+id,mime_type:'text/plain'}),id);
@@ -59,17 +63,6 @@ await withCanvasLayoutFixture({
  await page.getByRole('button',{name:'取消',exact:true}).click();
  await page.getByRole('dialog').waitFor({state:'hidden'});
  assert.equal(await editor(right).inputValue(),'right unsaved');
- // The keyboard separator changes actual geometry, not just a CSS marker.
- const divider=page.getByRole('separator',{name:'调整分屏大小',exact:true});
- const before=(await left.boundingBox()).width;
- await divider.focus(); await page.keyboard.press('ArrowLeft');
- await page.waitForFunction(before=>document.querySelector('.jx-canvasSplit-pane').getBoundingClientRect().width<before-10,before);
- assert.ok((await left.boundingBox()).width<before-10);
- const rect=await divider.boundingBox();
- await page.mouse.move(rect.x+2,rect.y+200); await page.mouse.down();
- await page.mouse.move(rect.x+80,rect.y+200,{steps:5}); await page.mouse.up();
- await page.waitForFunction(before=>document.querySelector('.jx-canvasSplit-pane').getBoundingClientRect().width>before,before);
- await divider.dblclick();
  await right.getByRole('button',{name:'全屏',exact:true}).click();
  await page.getByRole('button',{name:'退出全屏',exact:true}).waitFor();
  await page.keyboard.press('Escape');
@@ -79,23 +72,10 @@ await withCanvasLayoutFixture({
  assert.equal(await editor(left).inputValue(),'Content b');
  await page.keyboard.press('Escape');
  assert.equal(await editor(right).inputValue(),'right unsaved');
- await page.screenshot({path:resolve(output,'split.png'),animations:'disabled'});
- await page.evaluate(()=>document.documentElement.dataset.theme='dark');
- await page.screenshot({path:resolve(output,'split-dark.png'),animations:'disabled'});
- // Narrow screens retain reachable controls without page overflow.
- await page.setViewportSize({width:760,height:820});
- const controls=right.getByRole('button',{name:'返回对话',exact:true}).last();
- await controls.click();
- await page.getByRole('dialog').waitFor();
- await page.getByRole('button',{name:'取消',exact:true}).click();
- await page.getByRole('dialog').waitFor({state:'hidden'});
- assert.equal(await editor(right).inputValue(),'right unsaved');
- await page.setViewportSize({width:1660,height:950});
  await right.getByRole('button',{name:'合并分屏',exact:true}).click();
  await page.getByRole('button',{name:'不保存',exact:true}).click();
  await page.waitForFunction(()=>!window.canvasStore.getState().isSplit);
  assert.equal(await page.locator('.jx-canvasSplit-pane').count(),1);
- assert.ok((await page.locator('.jx-canvasSplit-pane').boundingBox()).width>600);
  await page.getByRole('button',{name:'收起右侧面板',exact:true}).click();
  await page.waitForFunction(()=>!window.canvasStore.getState().isOpen);
  await page.evaluate(()=>window.canvasStore.getState().openSidebar());

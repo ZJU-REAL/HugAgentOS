@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Awaitable, Callable, Dict, Mapping, Optional, Type
+from typing import Any, Awaitable, Callable, Dict, Optional, Sequence, Type
 
 from core.db.threads import AsyncRepository
 from integrations.cli_connection.parsing import make_qr_data_uri
@@ -18,13 +18,13 @@ def cancel_login_task(tasks: Dict[str, asyncio.Task], user_id: str) -> None:
 def build_device_status_dict(
     record: Any,
     *,
-    identity_fields: Mapping[str, str],
+    identity_fields: Sequence[str],
     log_tag: str,
 ) -> Dict[str, Any]:
     qr_target = record.login_verification_url_complete or record.login_verification_url
     payload: Dict[str, Any] = {"status": record.status}
-    for out_key, attr in identity_fields.items():
-        payload[out_key] = getattr(record, attr)
+    for field in identity_fields:
+        payload[field] = getattr(record, field)
     payload.update(
         {
             "granted_scopes": list(record.granted_scopes or []),
@@ -70,6 +70,11 @@ class CliConnectionService:
 
     def status_dict(self, record: Any) -> Dict[str, Any]:
         raise NotImplementedError
+
+    async def _update_status(self, user_id: str, data: Dict[str, Any]) -> Dict[str, Any]:
+        """Persist ``data`` and return the resulting status payload."""
+        await self.repo.update(user_id, data)
+        return self.status_dict(await self.repo.get(user_id))
 
     async def get_status(self, user_id: str) -> Dict[str, Any]:
         return self.status_dict(await self.repo.ensure(user_id))

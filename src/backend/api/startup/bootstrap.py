@@ -10,12 +10,9 @@ from core.db.threads import run_in_session
 async def _startup_ensure_tables():
     """Ensure database tables exist for SQLite environments.
 
-    Alembic migration files use PostgreSQL-specific DDL that cannot run on
-    SQLite.  When the entrypoint script is bypassed (e.g. direct ``uvicorn``
-    invocation during local development), this handler guarantees that all
-    ORM tables are created via ``Base.metadata.create_all()`` which respects
-    the dialect-aware type variants.  For PostgreSQL this is a no-op because
-    tables are already managed by alembic.
+    Alembic migrations use PostgreSQL-specific DDL that cannot run on SQLite. When the entrypoint
+    script is bypassed (e.g. direct ``uvicorn`` in local development), ``create_all()`` builds the
+    ORM tables with their dialect-aware types. A no-op for PostgreSQL.
     """
     from core.db.engine import DATABASE_URL, init_db, schema_already_reconciled
 
@@ -43,9 +40,8 @@ async def _startup_seed_ce_admin():
 async def _startup_prepare_artifact_records():
     """Split a legacy monolithic artifact index, or restore records from OSS.
 
-    One-time and idempotent. It runs here rather than lazily on first lookup so
-    that no user request ever pays for it — the monolithic index reached 12.9 MB
-    in production and rewriting it per artifact was blocking the whole backend.
+    One-time and idempotent. Runs here rather than on first lookup so no user request pays for it:
+    the monolithic index reached 12.9 MB in production, and rewriting it blocked the whole backend.
     """
     try:
         import asyncio
@@ -74,10 +70,7 @@ async def _startup_seed_page_config():
         logger.warning("[startup] page_config seed failed: %s", exc)
 
 async def _startup_seed_prompt_versions():
-    """Seed the prompt version pool (default versions) if missing.
-
-    Idempotent: only inserts versions that don't already exist.
-    """
+    """Seed the default prompt versions that don't already exist."""
     try:
         result = await run_in_session(lambda db: prompt_versions_module.seed_from_filesystem(db=db))
         added = result.get("added") or []
@@ -89,8 +82,8 @@ async def _startup_seed_prompt_versions():
 async def _startup_seed_roles():
     """Seed default roles (部门成员 / IT管理员) if missing.
 
-    Idempotent (by role name): existing roles are left untouched, so this only
-    populates fresh deployments. When CE has no roles table, degrades entirely to a no-op.
+    Idempotent (by role name): existing roles are left untouched. A no-op in CE, which has no
+    roles table.
     """
     try:
         from orchestration.workers.edition_startup import seed_default_roles

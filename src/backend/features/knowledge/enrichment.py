@@ -1,17 +1,31 @@
-"""enrichment responsibilities."""
 from __future__ import annotations
 import os
 import re
+import time
 import logging
+from concurrent.futures import ThreadPoolExecutor
+from typing import Callable, Sequence
 logger = logging.getLogger(__name__)
+
+# 单篇文档同时在途的抽词 / 造问请求数。每篇各有自己的额度，大文档不会让小文档排在它后面；
+# 全进程上限是它乘以 KB_INDEX_CONCURRENCY。
+_PARALLEL_CALLS_PER_DOCUMENT = 4
+_RATE_LIMIT_ATTEMPTS = 3
+
+def enrich_chunks(contents: Sequence[str], *, keywords: int, questions: int) -> tuple[list[list[str]], list[list[str]]]:
+    """为一篇文档的每个分块抽关键词、造检索问题，按分块顺序返回；数量为 0 的那项全是空列表。"""
+    with ThreadPoolExecutor(_PARALLEL_CALLS_PER_DOCUMENT, thread_name_prefix="kb-enrich") as pool:
+        def run_all(produce: Callable[[str, int], list[str]], count: int):
+            if count <= 0:
+                return [[] for _ in contents]
+            return pool.map(lambda content: produce(content, count), contents)
+        tags, asked = run_all(extract_keywords_llm, keywords), run_all(generate_questions_llm, questions)
+        return list(tags), list(asked)
 
 def _strip_markdown(text: str) -> str:
     text = text.strip()
-    # Remove markdown bold/italic markers
     text = re.sub(r'\*+', '', text)
-    # Remove markdown headers
     text = re.sub(r'^#+\s*', '', text, flags=re.MULTILINE)
-    # Remove bullet points
     text = re.sub(r'^[\-\*]\s*', '', text, flags=re.MULTILINE)
     return text.strip()
 
@@ -49,7 +63,11 @@ def call_main_model(*, system: str, user: str, temperature: float, max_tokens: i
     url, headers, payload = build_request(
         endpoint, turns(user, system), temperature=temperature, max_tokens=max_tokens
     )
-    resp = _requests.post(url, headers=headers, json=payload, timeout=timeout)
+    for attempt in range(1, _RATE_LIMIT_ATTEMPTS + 1):
+        resp = _requests.post(url, headers=headers, json=payload, timeout=timeout)
+        if resp.status_code != 429 or attempt == _RATE_LIMIT_ATTEMPTS:
+            break
+        time.sleep(2 ** attempt)
     resp.raise_for_status()
     return parse_response(endpoint, resp.json()).text
 
@@ -69,11 +87,7 @@ def extract_keywords_llm(content: str, count: int) -> list[str]:
             )
         )
         lines = [ln.strip() for ln in raw.split("\n") if ln.strip()]
-        best_line = raw
-        for line in reversed(lines):
-            if ("," in line or "，" in line) and len(line) < 500:
-                best_line = line
-                break
+        best_line = next((ln for ln in reversed(lines) if ("," in ln or "，" in ln) and len(ln) < 500), raw)
         keywords = [kw.strip() for kw in best_line.replace("，", ",").split(",") if kw.strip() and len(kw.strip()) < 30]
         return keywords[:count]
     except Exception as exc:
@@ -98,11 +112,8 @@ def generate_questions_llm(content: str, count: int) -> list[str]:
         questions = []
         for q in raw.split("\n"):
             q = q.strip().lstrip("0123456789.、）)-— ").strip()
-            if not q or len(q) < 5:
-                continue
-            if q.startswith(("分析", "角色", "任务", "输出", "规则", "示例")):
-                continue
-            questions.append(q)
+            if len(q) >= 5 and not q.startswith(("分析", "角色", "任务", "输出", "规则", "示例")):
+                questions.append(q)
         return questions[:count]
     except Exception as exc:
         logger.warning("LLM question generation failed: %s", exc)

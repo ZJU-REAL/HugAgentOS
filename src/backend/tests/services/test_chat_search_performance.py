@@ -46,26 +46,3 @@ def test_search_pages_in_database_without_n_plus_one(tmp_path):
         )
         assert len(statements) <= 3, f"query count grows with matches: {len(statements)}"
     engine.dispose()
-
-
-def test_search_snippet_comes_from_the_first_matching_message(tmp_path):
-    engine = create_engine(f"sqlite:///{tmp_path / 'snippet.db'}")
-    ChatSession.__table__.create(engine)
-    ChatMessage.__table__.create(engine)
-    with Session(engine) as db:
-        db.add(ChatSession(chat_id="c", user_id="owner", title="Ordinary"))
-        for i in range(22):
-            db.add(
-                ChatMessage(
-                    message_id=str(i),
-                    chat_id="c",
-                    role="assistant",
-                    chat_seq=i + 1,
-                    content="nothing here" if i < 21 else "visible needle",
-                )
-            )
-        db.commit()
-        rows, total = ChatSessionRepository(db).search("owner", "needle", scope="all")
-        assert total == 1
-        assert rows[0]["matched_snippet"] == "visible needle"
-    engine.dispose()

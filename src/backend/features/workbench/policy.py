@@ -1,6 +1,6 @@
 """Administrator layout policy. It narrows discovery; it never grants execution."""
 
-from features.workbench.coordination import configuration
+from features.workbench.coordination import configuration, replace_revision
 
 from copy import deepcopy
 from uuid import uuid4
@@ -8,7 +8,6 @@ from uuid import uuid4
 from features.workbench import external
 from core.db.models import ContentBlock
 from core.infra.time import utc_now
-from sqlalchemy import update
 from features.workbench.constants import AUDIT_PREFIX
 
 KEY = "workbench_policy"
@@ -39,16 +38,7 @@ def save(db, body, actor, trace):
     if current["revision"] == 0:
         db.add(ContentBlock(id=KEY, payload=value, updated_by=actor, updated_at=now))
     else:
-        count = db.execute(
-            update(ContentBlock)
-            .where(
-                ContentBlock.id == KEY,
-                ContentBlock.payload["revision"].as_integer() == current["revision"],
-            )
-            .values(payload=value, updated_by=actor, updated_at=now)
-            .execution_options(synchronize_session=False)
-        ).rowcount
-        if count != 1:
+        if not replace_revision(db, KEY, current["revision"], value, actor, now):
             db.rollback()
             external.fail(409, "revision_conflict")
     db.add(

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useImperativeHandle, forwardRef, useState, useCallback } from 'react';
+import { useEffect, useRef, useImperativeHandle, forwardRef, useState } from 'react';
 import { t } from '../../../i18n';
 import { authFetch } from '../../../api';
 import { readLimitedArrayBuffer } from '../../../utils/filePreviewSafety';
@@ -39,10 +39,9 @@ export const UniverSpreadsheet = forwardRef<UniverSpreadsheetHandle, UniverSprea
     const dirtyRef = useRef(false);
     const initDoneRef = useRef(false);
     const fileNameRef = useRef(fileName);
-    const resetDirty = useCallback(() => { dirtyRef.current = false; }, []);
 
     useImperativeHandle(ref, () => ({
-      resetDirty,
+      resetDirty: () => { dirtyRef.current = false; },
       async exportXlsx(): Promise<File> {
         const wb = univerAPIRef.current?.getActiveWorkbook();
         if (!wb) throw new Error(univerAPIRef.current ? 'No active workbook' : 'Univer not initialised');

@@ -16,24 +16,16 @@ export function publishedRuntimeNames(target, fingerprint) {
   return { archive: `${stem}.tar.gz`, manifest: `${stem}.json` };
 }
 
-// Returns the HTTP status; the body is written to `output` only on 200.
+// Returns the HTTP status. `output` receives the body of any response; the caller removes it.
 function download(url, output) {
-  const partial = `${output}.part`;
-  rmSync(partial, { force: true });
   const result = spawnSync(
     "curl",
-    ["-sS", "-L", "--retry", "3", "-o", partial, "-w", "%{http_code}", url],
+    ["-sS", "-L", "--retry", "3", "-o", output, "-w", "%{http_code}", url],
     { encoding: "utf8", shell: false },
   );
   if (result.error) throw result.error;
-  if (result.status !== 0) {
-    rmSync(partial, { force: true });
-    throw new Error(`Downloading ${url} failed: ${result.stderr.trim()}`);
-  }
-  const status = Number(result.stdout.trim());
-  if (status === 200) renameSync(partial, output);
-  else rmSync(partial, { force: true });
-  return status;
+  if (result.status !== 0) throw new Error(`Downloading ${url} failed: ${result.stderr.trim()}`);
+  return Number(result.stdout.trim());
 }
 
 function fetchInto(source, name, output) {

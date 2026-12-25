@@ -10,15 +10,10 @@ from weakref import WeakValueDictionary
 class SessionLockMixin:
     """Hand out one ``asyncio.Lock`` per session **per event loop**.
 
-    Providers are process-wide singletons, but not every caller is on the
-    serving loop: worker threads, scripts and tests may run event loops of their
-    own (sub-agents share their parent's loop). An ``asyncio.Lock`` binds to the loop that first
-    awaits it and raises "is bound to a different event loop" on any other, so
-    a single lock per session would break every caller but the first loop.
-
-    Entries are weak: a lock nobody holds or awaits disappears on its own. The
-    registry lock only guards the dict (no ``await`` inside), so a thread lock
-    works across loops where an ``asyncio.Lock`` would reintroduce the bug.
+    Providers are process-wide singletons, but worker threads, scripts and tests may call
+    them from loops of their own, and an ``asyncio.Lock`` raises on any loop but the first
+    that awaited it. Entries are weak, so unused locks disappear. The registry lock only
+    guards the dict (no ``await`` inside); it must be a thread lock to work across loops.
     """
 
     def _init_session_locks(self) -> None:

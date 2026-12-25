@@ -29,9 +29,7 @@
 .jx-tcr-liveCode .jx-ce-code, .jx-tcr-liveCode .jx-ce-code .hljs, .jx-tcr-liveCode .jx-ce-code .hljs *{color: var(--color-text-secondary) !important;}
 .jx-tcr-liveCode .jx-ce-codeWrap::-webkit-scrollbar-thumb{background: color-mix(in srgb, var(--color-text-secondary) 16%, transparent);}
 .jx-tcr-liveCode .jx-ce-codeWrap::-webkit-scrollbar-thumb:hover{background: color-mix(in srgb, var(--color-text-secondary) 28%, transparent);}
-.jx-tcr-arrow{flex-shrink: 0;}
 .jx-tcr-progress{margin-left: auto; padding-left: var(--space-sm); font-size: 12px; font-variant-numeric: tabular-nums; color: var(--color-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; min-width: 0;}
-.jx-toolCallsList{display: flex; flex-direction: column; gap: 0;}
 .jx-trs{margin: 6px 0; --fadeInUp-distance: 6px; animation: jx-kf-fadeInUp .22s ease-out both;}
 .jx-trs-body > *{--fadeInUp-distance: -4px; animation: jx-kf-fadeInUp .18s ease-out both;}
 .jx-trs--static, .jx-trs--static .jx-trs-body > *{animation: none;}
@@ -87,7 +85,6 @@
 .jx-expandIcon{font-size:10px; color:color-mix(in srgb, var(--color-text) 55%, transparent);}
 .jx-imagePreviewRoot .ant-modal-mask{background:rgba(0,0,0,.62) !important;}
 .jx-imagePreviewModal .ant-modal{width:fit-content !important; max-width:92vw;}
-.jx-imagePreviewModal .ant-modal-content{border-radius:0; padding:0; background:transparent !important; box-shadow:none !important; border:none !important;}
 .jx-imagePreviewModal .ant-modal-body{padding:0 !important; display:flex; align-items:center; justify-content:center; background:transparent;}
 .jx-imagePreviewStage{position:relative; display:flex; align-items:center; justify-content:center;}
 .jx-imagePreviewCanvas{width:min(90vw, 1120px); height:82vh; display:flex; align-items:center; justify-content:center; overflow:hidden; touch-action:none;}
@@ -190,7 +187,6 @@
 .jx-ce-langDot[data-lang="bash"], .jx-ce-langDot[data-lang="sh"]{background:#4EAA25;} /* dark-ok */
 .jx-ce-langLabel{font-size:11px; font-weight:600; color:var(--color-text-tertiary); letter-spacing:.2px;}
 .jx-ce-lineCount{font-size:10px; color:var(--color-text-placeholder);}
-.jx-ce-codeBarActions{display:flex; gap:2px;}
 .jx-ce-codeWrap{display:flex; max-height:320px; overflow:auto;}
 .jx-ce-codeWrap::-webkit-scrollbar-thumb{background:color-mix(in srgb, var(--color-primary) 12%, transparent);}
 .jx-ce-codeWrap::-webkit-scrollbar-thumb:hover{background:color-mix(in srgb, var(--color-primary) 22%, transparent);}
@@ -199,15 +195,6 @@
 .jx-ce-code{margin:0; padding:10px 14px; flex:1; min-width:0; font-family:var(--ce-mono); font-size:12px; line-height:1.65; color:var(--color-text); white-space:pre; overflow-x:auto; background:transparent; border:none;}
 .jx-ce-code code{font-family:inherit; font-size:inherit; line-height:inherit; background:transparent !important;}
 .jx-ce-code .hljs{background:transparent !important; color:var(--color-text);}
-@keyframes jx-confirmBar-in {
-  from{opacity:0; transform:translateY(8px);}
-  to{opacity:1; transform:translateY(0);}
-}
-@media (prefers-reduced-motion: reduce) {
-  @keyframes jx-confirmBar-in {
-    from, to{opacity:1; transform:translateY(0)}
-  }
-}
 .jx-tcr-loadingFull{padding:6px 0; font-size:12px; color:var(--color-text-tertiary, var(--color-text-tertiary));}
 .jx-tcr-capabilityIcon{display: inline-flex; flex: 0 0 22px; align-items: center; justify-content: center;}
 .jx-intentRoute{display: flex; flex-direction: column; gap: 4px; padding: 4px 0 8px 24px; font-size: 13px; line-height: 1.6;}

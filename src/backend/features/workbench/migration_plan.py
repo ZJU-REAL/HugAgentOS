@@ -144,7 +144,7 @@ def plan(source):
             nav.get("menu_items", DEFAULT_PAGE_CONFIG["navigation"]["menu_items"]),
             "page_config.navigation.menu_items",
         )
-        # Utility placement is fixed in WB-04; ordering regular entries is preserved.
+        # Utility placement is fixed; ordering regular entries is preserved.
         layout = {
             "revision": 1,
             "defaultPinned": [k for k in sidebar if k[8:] not in FIXED],
@@ -170,21 +170,21 @@ def plan(source):
         value["preferences"].pop("pinned_apps", None)
         value["preferences"].pop("app_order", None)
         changed_users[user_id] = value
-    if isinstance(nav, dict):
-        page["navigation"] = {k: v for k, v in nav.items() if k not in {"sidebar_items", "menu_items"}}
+    page["navigation"] = {k: v for k, v in nav.items() if k not in {"sidebar_items", "menu_items"}}
     plugin_versions = Counter(
         str(p["ui"].get("version", "none")) if isinstance(p.get("ui"), dict) else "none"
         for p in source["plugins"].values()
     )
     permission_references = []
-    layers = [("user:" + digest(uid)[:16], meta) for uid, meta in source["users"].items()]
-    layers += [
-        ("role:" + digest(uid)[:16], meta)
-        for uid, meta in source.get("permissions", {}).get("roles", {}).items()
-    ]
-    layers += [
-        ("team:" + digest(uid)[:16], meta)
-        for uid, meta in source.get("permissions", {}).get("teams", {}).items()
+    permissions = source.get("permissions", {})
+    layers = [
+        (f"{kind}:" + digest(uid)[:16], meta)
+        for kind, group in (
+            ("user", source["users"]),
+            ("role", permissions.get("roles", {})),
+            ("team", permissions.get("teams", {})),
+        )
+        for uid, meta in group.items()
     ]
     known_permissions = set(mapping) | {"prompt_hub"}
     for location, meta in layers:
@@ -195,10 +195,7 @@ def plan(source):
         for index, value in enumerate(allowed):
             if not isinstance(value, str) or value not in known_permissions or value in seen:
                 permission_references.append(
-                    {
-                        "path": f"{location}.allowed_apps[{index}]",
-                        "code": "unmapped_permission_preserved",
-                    }
+                    {"path": f"{location}.allowed_apps[{index}]", "code": "unmapped_permission_preserved"}
                 )
             if isinstance(value, str):
                 seen.add(value)

@@ -90,16 +90,8 @@ function buildChatExportHtml(chatTitle: string, messages: ChatMessage[]): string
 }
 /* dark-ok-end */
 
-// html2pdf drags in jsPDF and html2canvas, and none of the three is touched
-// until someone exports a conversation to PDF. Imported statically they sat in
-// the first-load bundle of every visit.
-//
-// The import is started *before* buildChatExportHtml, not after: that call runs
-// marked + highlight.js over every message in the conversation, so on a long
-// chat the download would otherwise wait behind hundreds of ms of synchronous
-// work it has nothing to do with. The off-screen container is still attached
-// immediately before the capture reads it, so it never becomes visible while
-// the module is on the wire.
+// html2pdf (jsPDF + html2canvas) loads on demand. The import starts before buildChatExportHtml, so the
+// download does not wait behind that call's synchronous markdown rendering.
 export async function triggerPdfDownload(filename: string, chatTitle: string, messages: ChatMessage[], chatTimestamp?: number): Promise<void> {
   const loading = import('html2pdf.js');
   await ensureHighlighter().catch(() => {});

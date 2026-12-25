@@ -8,7 +8,7 @@ import { useCatalogStore } from '../../stores/catalogStore';
 import { useProjectStore } from '../../stores/projectStore';
 import { IconButton } from '../ui';
 import { t } from '../../i18n';
-import type { ChatAreaProps } from './ChatArea';
+import type { ComposerActions } from './composerTypes';
 import type { useChatWelcome } from './useChatWelcome';
 import { InputArea } from './InputArea';
 import { ChatAttention } from './ChatAttention';
@@ -16,10 +16,8 @@ import { EvaluationReminder } from './EvaluationReminder';
 import { AgentIcon } from '../agent/AgentIcon';
 import ProjectConversationHistory from '../projects/ProjectConversationHistory';
 
-type ComposerProps = Pick<ChatAreaProps, 'send' | 'abort' | 'activateQueuedMessage' | 'discardQueuedMessage' | 'continueLoop' | 'handleFileSelect' | 'removeFile' | 'inputRef' | 'fileInputRef'>;
-
 /** 新对话：输入框、等你处理的事、可以问的问题。标题和标志只在管理员设置后出现。 */
-export function ChatWelcome({ view, shareAccessLevel, ...composer }: ComposerProps & {
+export function ChatWelcome({ view, shareAccessLevel, ...composer }: ComposerActions & {
   view: ReturnType<typeof useChatWelcome>;
   shareAccessLevel: 'admin' | 'edit' | 'read' | null;
 }) {

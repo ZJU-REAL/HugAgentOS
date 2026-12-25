@@ -10,12 +10,9 @@ def list_all_messages(
 
     Edition-specific sharing policies may also grant read access.
 
-    **Excludes** compaction checkpoint rows (the only writer of role='system' in
-    chat_messages is add_compaction_checkpoint) — internal artifacts, invisible to all
-    downstream consumers (replay/export/sharing/title/memory), filtered at the SQL layer
-    (a checkpoint's extra_data carries the entire replacement_history; loading it just to
-    discard is pure waste). The replay layer (compaction_service) fetches them separately
-    via get_latest_compaction_checkpoint.
+    Compaction checkpoints (the only role='system' rows) are internal and excluded in
+    SQL: each carries a whole replacement_history. Replay reads them separately via
+    get_latest_compaction_checkpoint.
     """
     pair = self.get_session_with_access(chat_id, user_id)
     if pair is None:
@@ -36,7 +33,6 @@ def list_messages(
     self, chat_id: str, user_id: str, page: int = 1, page_size: int = 50
 ) -> Optional[Tuple[List[ChatMessage], int, int]]:
     """List messages in a chat session."""
-    # Check ownership
     session = self.get_session(chat_id, user_id)
     if not session:
         return None

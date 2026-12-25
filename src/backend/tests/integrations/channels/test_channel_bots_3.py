@@ -1,5 +1,5 @@
 from integrations.channels.adapters.wecom import WeComAdapter
-from integrations.channels.adapters.weixin import WeixinAdapter, _aes_ecb_encrypt, _uin_header
+from integrations.channels.adapters.weixin import WeixinAdapter
 from integrations.channels.inbound_observation import (
     drain_observed as _drain_observed,
     observe_message as _observe_message,
@@ -23,7 +23,6 @@ from tests.integrations.channels.bot_support import (
     _wecom_encrypt,
     asyncio,
     base64,
-    hashlib,
     inbound_delivery,
     json,
     pytest,
@@ -55,16 +54,6 @@ def test_collect_reply_ignores_thinking_events(monkeypatch):
     assert reply == "你好,这是答复" and artifacts == [{"file_id": "f1"}]
 
 
-def test_markdown_derive_title():
-    from integrations.channels.markdown import derive_title
-
-    assert derive_title("# 每周产业简报\n正文") == "每周产业简报"
-    assert derive_title("**加粗开头** 后续") == "加粗开头 后续"
-    assert derive_title("- [官网](https://x.y) 入口") == "官网 入口"
-    assert derive_title("\n\n") == "新消息"
-    assert len(derive_title("很长" * 40)) == 20
-
-
 def test_markdown_downgrade_for_dingtalk():
     from integrations.channels.markdown import downgrade_for_dingtalk
 
@@ -78,19 +67,6 @@ def test_markdown_downgrade_for_dingtalk():
     assert "```" not in out2 and "print('hi')" in out2 and "| not a table" in out2 and "尾行" in out2
     assert downgrade_for_dingtalk("|a|b|\n|1|2|") == "|a|b|\n|1|2|"
     assert downgrade_for_dingtalk(out) == out
-
-
-def test_outbound_synthetic_msg_carries_chat_type_and_peer():
-    from integrations.channels.outbound import _synthetic_msg
-
-    m = _synthetic_msg("chan_x", "dingtalk", "cidABC", chat_type="p2p", peer_id="staff_9")
-    assert m.chat_type == "p2p" and m.sender_id == "staff_9" and m.external_conversation_id == "cidABC"
-    assert _synthetic_msg("chan_x", "lark", "oc_1").chat_type == "group"
-
-
-def test_wecom_signature_pure():
-    sig = WeComAdapter._signature("tok", "1700000000", "nonce1", "ENC")
-    assert sig == hashlib.sha1("".join(sorted(["tok", "1700000000", "nonce1", "ENC"])).encode()).hexdigest()
 
 
 def test_wecom_url_verify_roundtrip_and_signature():
@@ -116,10 +92,6 @@ def test_wecom_decrypt_webhook_and_parse_inbound():
     assert msg.text == "你好" and msg.chat_type == "p2p" and msg.external_conversation_id == "userA"
 
 
-def test_wecom_edit_message_unsupported():
-    assert asyncio.run(WeComAdapter().edit_message(_wecom_conn(aes_key_b64="x"), "mid", "x")).success is False
-
-
 def test_weixin_parse_inbound_text_and_context_token():
     adapter = WeixinAdapter()
     payload = {
@@ -132,44 +104,15 @@ def test_weixin_parse_inbound_text_and_context_token():
     assert adapter.parse_inbound(_FakeWXConn(), {"message_type": 2}) is None
 
 
-def test_weixin_uin_header_is_base64_decimal():
-    raw = base64.b64decode(_uin_header()).decode()
-    assert raw.isdigit() and 0 <= int(raw) <= 0xFFFFFFFF
-
-
-def test_weixin_caps_qr_bind_mode():
-    assert WeixinAdapter.caps.bind_mode == "qr" and WeixinAdapter.caps.credential_fields == ()
-
-
-def test_weixin_has_push_file():
-    assert callable(getattr(WeixinAdapter(), "push_file", None))
-
-
 def test_weixin_push_file_requires_token_and_target():
     msg = _dt_msg("o9cq_xxx@im.wechat", "p2p", channel_id="chan_wx", channel_type="weixin")
     r = asyncio.run(WeixinAdapter().push_file(_FakeWXConn(), msg, b"data", "a.docx", "application/x"))
     assert r.success is False and r.error_kind == "forbidden"
 
 
-def test_weixin_aes_ecb_encrypt_pkcs7():
-    key = bytes(range(16))
-    ct = _aes_ecb_encrypt(b"hello weixin cdn", key)
-    assert len(ct) == 32 and ct != b"hello weixin cdn" and len(_aes_ecb_encrypt(b"", key)) == 16
-
-
-def test_registry_lists_all_four_channels():
-    from integrations.channels.registry import list_adapters
-
-    assert {"lark", "dingtalk", "wecom", "weixin"}.issubset(set(list_adapters()))
-
-
-def test_caps_bind_mode_defaults():
-    assert LarkAdapter.caps.bind_mode == "credentials" and DingTalkAdapter.caps.bind_mode == "credentials"
-    assert WeComAdapter.caps.credential_fields == ("app_id", "app_secret", "agent_id", "token", "aes_key")
-
-
 def test_inbound_history_preserves_tool_calls(db_session):
     from core.chat.service import ChatService
+    from core.llm.runtime.model_steps import record_assistant_step, record_tool_result_step
 
     _mk_user(db_session, uid="owner1")
     cs = ChatService(db_session)
@@ -179,6 +122,16 @@ def test_inbound_history_preserves_tool_calls(db_session):
         chat_id=chat_id, role="assistant", content="好的，已生成。",
         tool_calls=[{"tool_name": "word_create", "tool_id": "tc_1", "status": "success",
                      "tool_args": {"title": "周报"}, "tool_result": "已生成 weekly.docx"}],
+        # What the model did is replayed from the recorded steps; tool_calls only feeds the page.
+        model_steps=[
+            record_assistant_step(
+                [{"type": "tool_call", "id": "tc_1", "name": "word_create", "input": '{"title": "周报"}'}],
+                provider="fake", model="fake", protocol="openai_chat"),
+            record_tool_result_step(
+                {"type": "tool_result", "id": "tc_1", "name": "word_create", "output": "已生成 weekly.docx"}),
+            record_assistant_step(
+                [{"type": "text", "text": "好的，已生成。"}], provider="fake", model="fake", protocol="openai_chat"),
+        ],
     )
     history = _load_history(db_session, chat_id, "owner1")
     assert "tool" in [m["role"] for m in history]

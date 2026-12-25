@@ -1,24 +1,9 @@
 """No-Docker local profile: single-origin frontend hosting + API prefix bridge.
 
-In the compose deployment nginx serves the built frontend and reverse-proxies
-``/api/*`` to the backend (stripping the ``/api`` prefix). The local/quick-install
-profile has no nginx — one uvicorn process serves both. This module reproduces
-those two nginx behaviours **only when ``DEPLOY_PROFILE=local``**, so the compose
-path is completely untouched:
-
-1. ``_LocalApiPrefixMiddleware`` — strips a leading ``/api`` from the request path
-   so the frontend's default API base (``/api`` → ``/api/v1/*``, see
-   ``src/frontend/src/api.ts``) reaches the backend routers mounted at ``/v1/*``.
-   This is exactly the rewrite the Vite dev proxy / nginx did; doing it here means
-   we don't have to fork the frontend build for local mode.
-2. ``mount_frontend_static`` — serves the prebuilt ``src/frontend/dist`` with an
-   SPA fallback: hashed assets are served as files, every other non-API GET
-   returns ``index.html`` so the client-side router (``main.tsx`` dispatches
-   ``/``, ``/admin``, ``/config``, ``/api-docs`` and the ``?share`` query) works
-   on hard refresh.
-
-Both are registered late (after all API routers) from ``api.app`` behind an
-``if settings.deploy.is_local`` guard.
+In compose, nginx serves the built frontend and strips ``/api`` before proxying to the backend.
+The local profile has one uvicorn process and no nginx, so this module reproduces both
+behaviours, **only when ``DEPLOY_PROFILE=local``**: the frontend build stays the same, with its
+default ``/api`` base. ``api.app`` registers both after all API routers.
 """
 
 from __future__ import annotations
@@ -58,11 +43,9 @@ class _LocalApiPrefixMiddleware:
             if path == "/api" or path.startswith("/api/"):
                 scope = dict(scope)
                 scope["path"] = path[4:] or "/"
-                raw = scope.get("raw_path")
-                if raw:
-                    # raw_path is the undecoded path bytes (no query string).
-                    stripped = raw[4:]
-                    scope["raw_path"] = stripped or b"/"
+                # raw_path is the undecoded path bytes (no query string).
+                if raw := scope.get("raw_path"):
+                    scope["raw_path"] = raw[4:] or b"/"
         await self.app(scope, receive, send)
 
 
@@ -76,18 +59,12 @@ def _resolve_dist_dir() -> Optional[Path]:
     if env_dir:
         p = Path(env_dir).expanduser().resolve()
         return p if (p / "index.html").exists() else None
-    # src/backend/api/local_hosting.py → parents[2] = src/backend, .parent = src
-    repo_src = Path(__file__).resolve().parents[2]
-    candidate = repo_src / "frontend" / "dist"
+    candidate = Path(__file__).resolve().parents[2] / "frontend" / "dist"
     return candidate if (candidate / "index.html").exists() else None
 
 
 def spa_index_response() -> Optional[FileResponse]:
-    """Return the SPA ``index.html`` as a response, or ``None`` if not built.
-
-    Used by the ``/`` route in local mode so the root path serves the app instead
-    of the API info JSON.
-    """
+    """Return the SPA ``index.html`` as a response, or ``None`` if not built."""
     dist = _resolve_dist_dir()
     if dist is None:
         return None
@@ -101,10 +78,10 @@ def setup_local_api_prefix(app: FastAPI) -> None:
 
 
 def mount_frontend_static(app: FastAPI) -> None:
-    """Mount the prebuilt frontend with SPA fallback (idempotent, best-effort).
+    """Mount the prebuilt frontend with SPA fallback: every non-API GET that is not a file
+    returns ``index.html``, so client-side routes survive a hard refresh.
 
-    No-op with a warning if ``dist/`` isn't present, so the backend still boots
-    (API-only) — the CLI's ``doctor`` surfaces the missing build separately.
+    Without ``dist/`` it only warns: the backend still boots API-only.
     """
     dist = _resolve_dist_dir()
     if dist is None:

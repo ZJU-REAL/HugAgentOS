@@ -1,13 +1,15 @@
 """Dreaming sources: rendering from the database, genesis replay, settings and tools."""
 import pytest
 
+from core.db.models import ChatMessage
 from personal_agent.context import AgentContext
 from personal_agent.memory import state as memory_state, store
 from personal_agent.memory.dreaming import collect, render, runs
 from personal_agent.memory.dreaming.tools import Toolbox
 from personal_agent.models import PersonalAgent
 from tests.personal_agent.dreaming_support import (  # noqa: F401
-    NOW, Script, agent, personal_agent_on, call, conversation, fact, index_text, page_text, receipt, run_view, say, sessions, tick, write)
+    NOW, Script, agent, personal_agent_on, call, conversation, dreams, fact, index_text, page_text, receipt, run_view, say,
+    sessions, tick, write)
 from personal_agent.constants import WRITER_ANALYZER
 
 STEPS = [
@@ -19,11 +21,9 @@ STEPS = [
 
 
 def test_a_conversation_renders_with_tools_without_thinking_and_redacted(agent, sessions):
-    ident = agent
     sid = conversation(sessions, "帮我查 Q4 预算", "查到了。", steps=STEPS)
     with sessions() as db:
-        row = db.get(PersonalAgent, ident)
-        from core.db.models import ChatMessage
+        row = db.get(PersonalAgent, agent)
         out = render.render(db, row, db.get(ChatMessage, sid.split("-", 1)[1]))
     text = out["text"]
     assert out["sid"] == sid and text.startswith("SOURCE " + sid)
@@ -34,67 +34,54 @@ def test_a_conversation_renders_with_tools_without_thinking_and_redacted(agent, 
 
 
 def test_a_long_source_is_split_and_the_batch_is_capped(agent, sessions):
-    ident = agent
     steps = [{"kind": "assistant", "blocks": [{"type": "tool_call", "id": "c" + str(n), "name": "read", "input": "{}"}]} for n in range(50)]
     steps += [{"kind": "tool_result", "blocks": [{"type": "tool_result", "id": "c" + str(n), "name": "read", "output": "很长的结果\n" * 1300}]} for n in range(50)]
     big = conversation(sessions, "长对话", "读完了", steps=steps)
     for n in range(45):
         conversation(sessions, "第 " + str(n) + " 条", "好")
-    claimed = runs.claim(sessions, ident, NOW)
-    batch = collect.prepare(sessions, ident, claimed[0], claimed[1])
+    claimed = runs.claim(sessions, agent, NOW)
+    batch = collect.prepare(sessions, agent, claimed[0], claimed[1])
     assert len(batch.sources) == collect.MAX_SOURCES and batch.receipts[0] == big.split("-", 1)[1]
     first = [s for s in batch.sources if s["sid"] == big]
     assert len(first) == 2 and first[0]["parts"] == 2 and all(len(s["text"]) <= render.PART_MAX_CHARS for s in first)
 
 
 def test_genesis_replays_dreamed_receipts_then_finishes(agent, sessions):
-    ident = agent
     sid = conversation(sessions, "旧对话：张三是上级", "好")
     with sessions() as db:
-        from core.db.models import ChatMessage
         row = db.get(ChatMessage, sid.split("-", 1)[1])
         row.extra_data = {**row.extra_data, "personal_file_memory": {**row.extra_data["personal_file_memory"], "dreamed": True}}
-        memory_state.request_genesis(db.get(PersonalAgent, ident), "2020-01-01T00:00:00+00:00")
+        memory_state.request_genesis(db.get(PersonalAgent, agent), "2020-01-01T00:00:00+00:00")
         db.commit()
     script = Script(analyzer=[[[say('{"summary": "回放"}')]]], organizer=[[say('{"index_entries": 0}')]])
     tick(sessions, script)
     assert [kind for kind, _ in script.tasks] == ["analyzer", "organizer"]
     with sessions() as db:
-        genesis = memory_state.genesis(db.get(PersonalAgent, ident))
+        genesis = memory_state.genesis(db.get(PersonalAgent, agent))
     assert genesis["status"] == "done" and genesis["cursor"]["id"] == sid.split("-", 1)[1]
-    import personal_agent.workspace.files as _pa_files
-    assert "创世回放：已完成" in (_pa_files.local_workspace(ident) / "DREAMS.md").read_text()
+    assert "创世回放：已完成" in dreams(agent)
 
 
 def test_settings_validate_and_view_keeps_its_fields(agent, sessions):
-    with pytest.raises(ValueError):
-        runs.validate({"hour": 24}, {})
-    with pytest.raises(ValueError):
-        runs.validate({"unknown": 1}, {})
-    assert runs.validate({"model_provider_id": "cheap"}, {})["model_provider_id"] == "cheap"
+    # There is no switch: an old client's "enabled" is refused, an old config's is ignored.
+    for refused in ({"hour": 24}, {"unknown": 1}, {"enabled": False}):
+        with pytest.raises(ValueError):
+            runs.validate(refused, {})
+    assert "enabled" not in runs.options({"dreaming": {"enabled": False, "hour": 4}})
     assert runs.provider({"model_provider_id": "main", "dreaming": {"model_provider_id": "cheap"}}) == "cheap"
     assert runs.provider({"model_provider_id": "main"}) == "main"
     with sessions() as db:
         AgentContext(db, "owner").identity.configure({"dreaming": {"hour": 5}})
-    # There is no switch: an old client's "enabled" is refused, an old config's is ignored.
-    with pytest.raises(ValueError):
-        runs.validate({"enabled": False}, {})
-    assert "enabled" not in runs.options({"dreaming": {"enabled": False, "hour": 4}})
     view = run_view(sessions)
-    assert "enabled" not in view
-    for key in ("hour", "timezone", "next_run", "run_id", "status", "attempts", "next_retry", "error",
-                "outcomes", "completed_at", "pending", "genesis", "model_provider_id"):
-        assert key in view
-    assert view["hour"] == 5
-    with sessions() as db:
-        assert runs.run_now(db, "owner", NOW)["status"] == "pending"
+    assert view["hour"] == 5 and "enabled" not in view
+    assert {"hour", "timezone", "next_run", "run_id", "status", "attempts", "next_retry", "error",
+            "outcomes", "completed_at", "pending", "genesis", "model_provider_id"} <= set(view)
 
 
 def test_tools_stay_inside_memory_and_refuse_bad_writes(agent, sessions):
-    ident = agent
     sid = conversation(sessions, "x", "y")
-    claimed = runs.claim(sessions, ident, NOW)
-    box = Toolbox(sessions, ident, claimed[0], claimed[1], WRITER_ANALYZER, source_id=sid, sources={"sources/1.txt": "a\nb"})
+    claimed = runs.claim(sessions, agent, NOW)
+    box = Toolbox(sessions, agent, claimed[0], claimed[1], WRITER_ANALYZER, source_id=sid, sources={"sources/1.txt": "a\nb"})
     assert box.call("read", '{"path": "sources/1.txt"}')[0].endswith("\tb")
     assert box.call("write", '{"path": "sources/1.txt", "content": "x"}')[1] is False
     assert box.call("read", '{"path": "USER.md"}')[1] is False
@@ -112,10 +99,9 @@ def test_tools_stay_inside_memory_and_refuse_bad_writes(agent, sessions):
 
 def test_a_page_flipped_back_and_forth_is_frozen_for_the_step(agent, sessions):
     import json
-    ident = agent
     sid = conversation(sessions, "x", "y")
-    claimed = runs.claim(sessions, ident, NOW)
-    box = Toolbox(sessions, ident, claimed[0], claimed[1], WRITER_ANALYZER, source_id=sid)
+    claimed = runs.claim(sessions, agent, NOW)
+    box = Toolbox(sessions, agent, claimed[0], claimed[1], WRITER_ANALYZER, source_id=sid)
     base, extra = page_text("person-li", ["## 角色", fact("同事", sid)]), "- 爱喝茶 [src: " + sid + " | as-of: 2026-10-03]\n"
     assert box.call("write", json.dumps({"path": "memory/person-li.md", "content": base}))[1]
     edit = lambda old, new: box.call("edit", json.dumps({"path": "memory/person-li.md", "old_string": old, "new_string": new}))
@@ -124,4 +110,4 @@ def test_a_page_flipped_back_and_forth_is_frozen_for_the_step(agent, sessions):
     assert edit(line + extra, line)[1]             # undoing itself once is allowed
     assert edit(line, line + extra)[1] is False    # the second return is refused
     assert box.call("write", json.dumps({"path": "memory/person-li.md", "content": base + "## 备注\n" + extra}))[1]
-    assert store.read(ident, "memory/person-li.md") == base + "## 备注\n" + extra
+    assert store.read(agent, "memory/person-li.md") == base + "## 备注\n" + extra

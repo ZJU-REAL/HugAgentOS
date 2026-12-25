@@ -38,6 +38,8 @@ const generated = (name) => path.join(desktopDir, "generated", name);
 const extraResources = [
   { from: path.join(desktopDir, "..", "src", "frontend", "dist"), to: "web" },
   { from: path.join(desktopDir, "shared"), to: "shared" },
+  // The tray reads its icon at run time (iconDirs in app/bootstrap.ts); the executable's own icon does not cover it.
+  { from: path.join(desktopDir, "build", "icons"), to: "icons", filter: ["*.ico", "*.png"] },
   { from: generated("server-ce.zip"), to: "server-ce.zip" },
   { from: generated("server-ce/desktop-bundle.json"), to: "server-ce-manifest.json" },
   {

@@ -32,13 +32,11 @@ def authenticated_user_id(user: Optional[UserContext]) -> Optional[str]:
 
 def ensure_main_model_configured() -> None:
     """Fail fast with a user-facing error when the main chat model is missing."""
-    resolved = ModelConfigService.get_instance().resolve("main_agent")
-    if resolved is not None:
-        return
-    raise HTTPException(
-        status_code=503,
-        detail="当前未配置主对话模型，请先在管理后台配置模型供应商并绑定 main_agent 角色。",
-    )
+    if ModelConfigService.get_instance().resolve("main_agent") is None:
+        raise HTTPException(
+            status_code=503,
+            detail="当前未配置主对话模型，请先在管理后台配置模型供应商并绑定 main_agent 角色。",
+        )
 
 
 def resolve_selected_model_provider_id(
@@ -86,12 +84,8 @@ def _ensure_chat_session(
         extra_data["agent_id"] = agent_id
         if agent_name:
             extra_data["agent_name"] = agent_name
-    if plan_chat:
-        extra_data["plan_chat"] = True
-    if workflow_chat:
-        extra_data["workflow_chat"] = True
-    if site_chat:
-        extra_data["site_chat"] = True
+    flags = {"plan_chat": plan_chat, "workflow_chat": workflow_chat, "site_chat": site_chat}
+    extra_data.update({name: True for name, on in flags.items() if on})
     # Prefer the edition-aware access resolver before creating a session.
     pair = chat_service.get_session_with_access(chat_id, user_id)
     if pair is not None:
@@ -116,22 +110,14 @@ def _ensure_chat_session(
     # Merge missing metadata flags into existing session
     existing_meta = session.extra_data or {}
     merged = dict(existing_meta)
-    dirty = False
     if agent_id and not existing_meta.get("agent_id"):
         merged["agent_id"] = agent_id
         if agent_name:
             merged["agent_name"] = agent_name
-        dirty = True
-    if plan_chat and not existing_meta.get("plan_chat"):
-        merged["plan_chat"] = True
-        dirty = True
-    if workflow_chat and not existing_meta.get("workflow_chat"):
-        merged["workflow_chat"] = True
-        dirty = True
-    if site_chat and not existing_meta.get("site_chat"):
-        merged["site_chat"] = True
-        dirty = True
-    if dirty:
+    for name, on in flags.items():
+        if on and not existing_meta.get(name):
+            merged[name] = True
+    if merged != existing_meta:
         chat_service.update_session(chat_id, user_id, {"extra_data": merged})
     return session
 
@@ -139,7 +125,7 @@ def _ensure_chat_session(
 def load_session_messages(
     chat_service: chat_services_ChatService_module.ChatService, chat_id: str, user_id: str
 ) -> List[Dict[str, Any]]:
-    # Checkpoint-aware history loading: when a checkpoint exists, fetch only the tail messages from the DB (no more load-everything-then-discard).
+    # Checkpoint-aware history loading: when a checkpoint exists, fetch only the tail messages from the DB.
     # Cross-turn tool results are not truncated. See core/chat/compaction/service.py.
     from core.chat.compaction.service import load_session_history
 

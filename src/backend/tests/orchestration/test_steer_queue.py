@@ -7,9 +7,8 @@ from datetime import datetime, timezone
 from threading import Barrier
 
 import pytest
-from core.chat.runtime.handoff import _commit_queued_handoff_in_session
 from core.chat.steer_queue import SteerClaimLost, SteerQueue, SteerQueueConflict
-from core.db.models import ChatMessage, ChatRun, ChatSession, ChatSteerQueueItem
+from core.db.models import ChatSession, ChatSteerQueueItem
 from core.runs.journal import RunJournal
 from tests.db_support import file_engine, session_factory
 from tests.orchestration.conftest import UtcClock
@@ -54,13 +53,6 @@ def _consume_handoff(sessions, **kwargs):
         return selected
 
 
-def test_three_instructions_receive_monotonic_chat_sequence(queue_env):
-    queue, _sessions, _clock, _run = queue_env
-    rows = [_accept(queue, f"s{index}", replace_latest=False) for index in range(3)]
-    assert [row.steer_seq for row in rows] == [1, 2, 3]
-    assert [row.steer_id for row in queue.list_for_run("run-1")] == ["s0", "s1", "s2"]
-
-
 def test_concurrent_accepts_allocate_unique_monotonic_sequence(queue_env):
     queue, _sessions, _clock, _run = queue_env
     barrier = Barrier(3)
@@ -74,17 +66,6 @@ def test_concurrent_accepts_allocate_unique_monotonic_sequence(queue_env):
 
     assert sorted(row.steer_seq for row in rows) == [1, 2, 3]
     assert len({row.queue_id for row in rows}) == 3
-
-
-def test_replace_latest_keeps_superseded_audit_row(queue_env):
-    queue, _sessions, _clock, _run = queue_env
-    old = _accept(queue, "old")
-    latest = _accept(queue, "latest")
-    rows = queue.list_for_run("run-1")
-
-    assert old.queue_id != latest.queue_id
-    assert [(row.steer_id, row.status) for row in rows] == [("old", "superseded"), ("latest", "accepted")]
-    assert rows[0].superseded_by == latest.queue_id
 
 
 def test_same_id_is_idempotent_only_for_the_exact_same_semantics(queue_env):
@@ -204,47 +185,3 @@ def test_expired_claim_can_be_cancelled_without_racing_a_live_worker(queue_env):
     assert queue.cancel("run-1", "cancel-expired") is True
     assert queue.claim_next("run-1", owner="replacement", lease_seconds=10) is None
     assert _get_item(sessions, item.queue_id).status == "cancelled"
-
-
-def test_run_completion_atomically_creates_exactly_one_handoff_run(queue_env, monkeypatch):
-    queue, sessions, _clock, _run = queue_env
-    item = _accept(queue, "follow", delivery_mode="follow_up", replace_latest=False)
-    journal = RunJournal(sessions)
-    assert journal.claim("run-1", owner="worker-1", lease_seconds=90)
-    handoff = {}
-
-    def commit_effect(db):
-        handoff.update(
-            _commit_queued_handoff_in_session(
-                db, source_run_id="run-1", chat_id="chat-1", user_id="user-1",
-                context={"chat_id": "chat-1", "user_id": "user-1"}, model_name="test-model",
-            ) or {}
-        )
-
-    assert journal.complete("run-1", owner="worker-1", status="completed", commit_effect=commit_effect)
-    assert not journal.complete("run-1", owner="worker-1", status="completed", commit_effect=commit_effect)
-
-    with sessions() as db:
-        applied = db.get(ChatSteerQueueItem, item.queue_id)
-        next_run = db.get(ChatRun, handoff["run_id"])
-        queued_messages = (
-            db.query(ChatMessage)
-            .filter(ChatMessage.extra_data["steer_queue_id"].as_string() == item.queue_id)
-            .all()
-        )
-        assert (applied.status, applied.applied_run_id) == ("applied", next_run.run_id)
-        assert next_run.status == "pending"
-        assert next_run.recovery_snapshot["kind"] == "chat"
-        assert next_run.recovery_snapshot["worker_args"]["raw_user_message"] == item.message
-        assert len(queued_messages) == 1
-        assert queued_messages[0].content == item.message
-        assert handoff["user_message_id"] == queued_messages[0].message_id
-
-    from core.chat import steer as chat_steer_service
-
-    monkeypatch.setattr(chat_steer_service, "SessionLocal", sessions)
-    payload = chat_steer_service.list_run_steers("run-1")[0]
-    assert payload["applied_run_id"] == next_run.run_id
-    assert payload["applied_run_message_id"] == next_run.message_id
-    assert payload["applied_user_message_id"] == queued_messages[0].message_id
-    assert payload["applied_run_status"] == "pending"

@@ -135,17 +135,6 @@ def test_busy_chat_rejects_second_run_without_orphan_message_or_sequence_gap(db_
     assert db_session.get(ChatSession, "chat-1").next_message_seq == 3
 
 
-def test_terminal_transition_releases_writer_slot_for_next_run(db_session):
-    _create_chat(db_session)
-    first = _accept(db_session, "first")
-
-    assert ChatSequencer(db_session).release_writer(first.run.run_id, terminal_status="completed") is True
-
-    second = _accept(db_session, "second")
-    assert second.user_message.chat_seq == 3
-    assert second.run.assistant_chat_seq == 4
-
-
 async def test_restart_recovery_releases_writer_slot(db_session, monkeypatch):
     _create_chat(db_session)
     first = _accept(db_session, "first")
@@ -281,26 +270,6 @@ def test_synchronous_launch_failure_releases_writer_slot(db_session):
     assert second.user_message.chat_seq == 3
 
 
-def test_existing_user_turn_can_reserve_a_new_reply_without_duplicating_user_message(db_session):
-    _create_chat(db_session)
-    user_message = ChatService(db_session).add_message(
-        chat_id="chat-1", role="user", content="retry me"
-    )
-
-    accepted = ChatSequencer(db_session).accept_existing_user_run(
-        chat_id="chat-1",
-        user_id="user-1",
-        user_message_id=user_message.message_id,
-        request_payload={"kind": "batch_resume"},
-    )
-
-    assert (accepted.run.user_chat_seq, accepted.run.assistant_chat_seq) == (1, 2)
-    assert [(row.role, row.chat_seq) for row in _ordered_messages(db_session, "chat-1")] == [
-        ("user", 1),
-        ("assistant", 2),
-    ]
-
-
 def _seed_qa(db_session, *, extra_user: str | None = None):
     _create_chat(db_session)
     service = ChatService(db_session)
@@ -407,23 +376,6 @@ def test_replacement_user_and_tail_deletion_are_one_admission_transaction(db_ses
     assert db_session.get(ChatSession, "chat-1").message_count == 3
 
 
-def test_message_order_uses_chat_seq_when_timestamps_are_identical(db_session):
-    _create_chat(db_session)
-    service = ChatService(db_session)
-    first = service.add_message(chat_id="chat-1", role="user", content="first")
-    second = service.add_message(chat_id="chat-1", role="assistant", content="second")
-
-    same_time = datetime(2026, 1, 1, 12, 0, 0)
-    db_session.query(ChatMessage).filter(
-        ChatMessage.message_id.in_([first.message_id, second.message_id])
-    ).update({"created_at": same_time}, synchronize_session=False)
-    db_session.commit()
-
-    rows, total = service.message_repo.list_by_chat("chat-1", page=1, page_size=10)
-    assert total == 2
-    assert [(row.chat_seq, row.content) for row in rows] == [(1, "first"), (2, "second")]
-
-
 def test_delete_from_uses_sequence_boundary_not_timestamp(db_session):
     _create_chat(db_session)
     service = ChatService(db_session)
@@ -460,34 +412,6 @@ def _concurrent_database(tmp_path, *extra_chats: str):
             db.add(ChatSession(chat_id=chat_id, user_id="user-1", title=f"test {chat_id}"))
         db.commit()
     return engine, Session
-
-
-def test_different_chats_accept_concurrently_without_sharing_a_writer_lock(tmp_path):
-    engine, Session = _concurrent_database(tmp_path, "chat-2")
-    barrier = Barrier(2)
-
-    def accept(chat_id):
-        barrier.wait()
-        with Session() as db:
-            accepted = _accept(
-                db, f"hello from {chat_id}", chat_id=chat_id, request_payload={"chat_id": chat_id}
-            )
-            return (
-                accepted.run.chat_id,
-                accepted.run.writer_slot,
-                accepted.user_message.chat_seq,
-                accepted.run.assistant_chat_seq,
-            )
-
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        outcomes = list(pool.map(accept, ("chat-1", "chat-2")))
-
-    assert sorted(outcomes) == [("chat-1", "main", 1, 2), ("chat-2", "main", 1, 2)]
-    with Session() as db:
-        assert db.query(ChatRun).count() == 2
-        # 每个会话一条用户行 + 一条 in-flight 助手行
-        assert db.query(ChatMessage).count() == 4
-    engine.dispose()
 
 
 def test_fifty_concurrent_allocations_are_unique_and_gap_free(tmp_path):

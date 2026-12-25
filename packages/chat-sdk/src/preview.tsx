@@ -15,15 +15,14 @@ export function PreviewHost({ customization }: { customization: ChatCustomizatio
  const generation = useRef(0);
  useEffect(() => () => { generation.current++; clearTimeout(timer.current); }, []);
  const slots = customization.slots || {};
- const patch = (update: (current: ChatView) => ChatView) => setView(update);
  const send = (text = view.draft) => {
   if (!text.trim() || view.conversation.sending) return;
   const epoch = ++generation.current;
-  patch(v => ({ ...v, draft: '', attachments: [], conversation: { ...v.conversation, sending: true,
+  setView(v => ({ ...v, draft: '', attachments: [], conversation: { ...v.conversation, sending: true,
    messages: [...v.conversation.messages, { id: String(Date.now()), role: 'user', content: text, streaming: false }] } }));
   timer.current = setTimeout(() => {
    if (epoch !== generation.current) return;
-   patch(v => ({ ...v, conversation: { ...v.conversation, sending: false, messages: [...v.conversation.messages,
+   setView(v => ({ ...v, conversation: { ...v.conversation, sending: false, messages: [...v.conversation.messages,
     { id: String(Date.now()), role: 'assistant', content: 'Preview reply: ' + text, streaming: false,
       thinking: ['Sample reasoning'], citations: [{ id: 'sample', title: 'Sample citation', url: '', snippet: 'Preview only' }],
       tools: [{ name: 'sample-tool', status: 'completed' }] }] } }));
@@ -31,16 +30,16 @@ export function PreviewHost({ customization }: { customization: ChatCustomizatio
  };
  const reset = () => { generation.current++; clearTimeout(timer.current); setView(initial()); };
  const actions: ChatActions = {
-  send, setDraft: draft => patch(v => ({ ...v, draft })),
-  cancel: () => { generation.current++; clearTimeout(timer.current); patch(v => ({ ...v, conversation: { ...v.conversation, sending: false } })); setStatus('Preview cancelled'); },
+  send, setDraft: draft => setView(v => ({ ...v, draft })),
+  cancel: () => { generation.current++; clearTimeout(timer.current); setView(v => ({ ...v, conversation: { ...v.conversation, sending: false } })); setStatus('Preview cancelled'); },
   newChat: reset, selectChat: reset,
-  attachFiles: files => patch(v => ({ ...v, attachments: [...v.attachments, ...files.map((f, i) => ({ index: v.attachments.length + i, name: f.name, size: f.size, uploading: false }))] })),
-  removeFile: index => patch(v => ({ ...v, attachments: v.attachments.filter(f => f.index !== index).map((f, i) => ({ ...f, index: i })) })),
+  attachFiles: files => setView(v => ({ ...v, attachments: [...v.attachments, ...files.map((f, i) => ({ index: v.attachments.length + i, name: f.name, size: f.size, uploading: false }))] })),
+  removeFile: index => setView(v => ({ ...v, attachments: v.attachments.filter(f => f.index !== index).map((f, i) => ({ ...f, index: i })) })),
   retryFile: () => setStatus('Preview files stay on this device. Use Live chat to test uploads.'),
   regenerate: () => send('Regenerated preview reply'),
   editAndResend: (_id, text) => send(text),
-  confirm: async id => { patch(v => ({ ...v, confirmations: v.confirmations.filter(c => c.id !== id), designPick: null })); return { ok: true }; },
-  answer: async id => { patch(v => ({ ...v, questions: v.questions.filter(q => q.requestId !== id) })); return { ok: true }; },
+  confirm: async id => { setView(v => ({ ...v, confirmations: v.confirmations.filter(c => c.id !== id), designPick: null })); return { ok: true }; },
+  answer: async id => { setView(v => ({ ...v, questions: v.questions.filter(q => q.requestId !== id) })); return { ok: true }; },
  };
  const wrap = (name: 'welcome' | 'composer' | 'sidebar' | 'conversation', children: ReactNode) => {
   const Slot = slots[name]; return Slot ? <Slot>{children}</Slot> : children;
@@ -66,8 +65,8 @@ export function PreviewHost({ customization }: { customization: ChatCustomizatio
    </>)}</section>
   </div>
   <details><summary>Preview scenarios</summary>
-   <button onClick={() => patch(v => ({ ...v, confirmations: [{ id: 'sample-confirm', operation: 'write', path: '/sample.txt', message: 'Preview file confirmation' }] }))}>Show confirmation</button>
-   <button onClick={() => patch(v => ({ ...v, questions: [{ requestId: 'sample-question', questions: [{ id: 'q1', question: 'Preview question?', multiSelect: false, options: [{ id: 'yes', label: 'Yes' }] }] }] }))}>Show question</button>
+   <button onClick={() => setView(v => ({ ...v, confirmations: [{ id: 'sample-confirm', operation: 'write', path: '/sample.txt', message: 'Preview file confirmation' }] }))}>Show confirmation</button>
+   <button onClick={() => setView(v => ({ ...v, questions: [{ requestId: 'sample-question', questions: [{ id: 'q1', question: 'Preview question?', multiSelect: false, options: [{ id: 'yes', label: 'Yes' }] }] }] }))}>Show question</button>
    {view.confirmations.map(c => <p key={c.id}>{c.message}<button onClick={() => void actions.confirm(c.id, 'allow')}>Allow preview</button></p>)}
    {view.questions.map(q => <p key={q.requestId}>{q.questions[0].question}<button onClick={() => void actions.answer(q.requestId, [{ id: 'q1', selected: ['yes'] }])}>Answer preview</button></p>)}
   </details>

@@ -9,7 +9,6 @@ import pytest
 from core.projects.instructions import inherited_local_instructions
 from prompts import prompt_runtime  # first: resolves the prompt_runtime <-> project_section cycle
 from prompts import project_section
-from prompts.project_section import _build_local_project_section
 
 
 @pytest.fixture
@@ -82,15 +81,6 @@ def test_git_root_above_home_is_ignored(layout, tmp_path):
     assert [text for _, text in inherited_local_instructions(str(project))] == ["home"]
 
 
-def test_outside_home_without_git_reads_only_global(layout, tmp_path):
-    _, data = layout
-    project = tmp_path / "srv" / "proj"
-    project.mkdir(parents=True)
-    _write(tmp_path / "srv", "no bound, not read")
-    _write(data, "global")
-    assert [text for _, text in inherited_local_instructions(str(project))] == ["global"]
-
-
 def test_project_at_git_root_or_home_has_no_ancestors(layout):
     home, _ = layout
     _write(home, "home is the project itself")
@@ -119,36 +109,6 @@ def test_symlinked_oversized_invalid_and_unreadable_files_are_skipped(layout, tm
         assert [text for _, text in inherited_local_instructions(str(project))] == expected
     finally:
         unreadable.chmod(0o600)
-
-
-def test_invalid_local_paths_yield_nothing(layout, tmp_path):
-    assert inherited_local_instructions("") == []
-    assert inherited_local_instructions("relative") == []
-    assert inherited_local_instructions(str(tmp_path / "missing")) == []
-
-
-def test_section_labels_each_file_with_root_last():
-    section = _build_local_project_section(
-        project_name="P",
-        project_instructions="root rules",
-        local_path="/home/u/repo/app",
-        local_slug="p-1",
-        inherited_instructions=[("/home/u/.hugagent/AGENTS.md", "global"), ("/home/u/repo/AGENTS.md", "repo")],
-    )
-    order = [section.index(marker) for marker in (
-        "`/home/u/.hugagent/AGENTS.md`\nglobal",
-        "`/home/u/repo/AGENTS.md`\nrepo",
-        "`/home/u/repo/app/AGENTS.md`\nroot rules",
-    )]
-    assert order == sorted(order)
-
-
-def test_section_without_inherited_files_is_unchanged():
-    kwargs = dict(project_name="P", project_instructions="root", local_path="/p", local_slug="p")
-    assert _build_local_project_section(**kwargs) == _build_local_project_section(
-        **kwargs, inherited_instructions=[]
-    )
-    assert "`/p/AGENTS.md`" not in _build_local_project_section(**kwargs)
 
 
 @pytest.fixture

@@ -3,18 +3,11 @@ import { create } from 'zustand';
 import { setCapabilityPlaneReady, setHybridDual } from '../api';
 
 /**
- * Desktop deployment-mode signal.
+ * Desktop deployment-mode signal. The shell injects ``window.__HG_DESKTOP__`` into index.html, so the
+ * running shape is known synchronously before any store or effect runs; absent on the web.
  *
- * The desktop shell injects ``window.__HG_DESKTOP__`` into the served
- * ``index.html``, so the running shape (provision mode, backend bases) is known
- * synchronously before any store or effect runs. On the web the global is
- * absent and ``isDesktop`` stays false. Used to hide the cloud-only "我的空间"
- * (My Space) entry when running against the local backend.
- *
- * In dual mode the shell also pushes readiness of the local execution plane
- * over the ``/__desktop/events/socket`` WebSocket: ``localReady`` flips once the cloud identity
- * has been bridged to the local backend, i.e. once local-routed requests can
- * be served. The shell and this app ship in one desktop package, so the socket is always there.
+ * In dual mode the shell also pushes local-plane readiness over ``/__desktop/events/socket``:
+ * ``localReady`` flips once the cloud identity is bridged to the local backend.
  */
 interface DesktopBoot {
   provision_mode?: string;
@@ -225,12 +218,8 @@ export function openWorkspaceAfterSync(partial: boolean) {
 }
 
 /**
- * 站点等对外链接的稳定源：壳当前指向的后端地址。
- *
- * 桌面窗口的 origin 是随机端口的本地反代——每次启动都变、仅本机可达，任何相对
- * 路径都会解析成它，写进链接或另开标签都只有本机打得开。所以对外链接一律用这里
- * 的绝对地址：双模式为云端域名，LocalOnly 形态下 serverBase 本身即本机地址，
- * web 端就是页面 origin（本来就是真实后端域名）。
+ * 站点等对外链接的稳定源：壳当前指向的后端地址（web 端就是页面 origin）。
+ * 桌面窗口的 origin 是随机端口的本地反代，每次启动都变、仅本机可达，不能写进对外链接。
  */
 export function stablePublicOrigin(): string {
   const { isDesktop, serverBase } = useDeploymentModeStore.getState();

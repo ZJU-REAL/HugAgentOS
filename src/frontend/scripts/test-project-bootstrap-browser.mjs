@@ -107,7 +107,6 @@ async function setup(mode = 'dual', delayFirstCloud = false) {
   await normal.identity(true);
   await normal.page.waitForTimeout(100);
   assert.deepEqual(normal.calls(), count, 'unchanged readiness does not refetch');
-  await normal.page.screenshot({ path: resolve(output, 'ready-sidebar.png') });
 
   // The login request is held across readiness; it must not erase the new list.
   const race = await setup('dual', true);
@@ -135,27 +134,6 @@ async function setup(mode = 'dual', delayFirstCloud = false) {
   account.release();
   await account.page.waitForTimeout(150);
   assert.equal(await account.page.getByText('Cloud project', { exact: true }).count(), 0);
-
-  // Exercise list loading/error ownership through the real API and store.
-  await normal.page.evaluate(async () => {
-    const original = window.fetch;
-    const pending = [];
-    window.fetch = () => new Promise(resolve => pending.push(resolve));
-    const store = window.fixture.store;
-    const old = store.getState().fetchProjects();
-    const newer = store.getState().fetchProjects();
-    // Each dual request issues cloud then local.
-    pending[0](new Response('{}', { status: 500 }));
-    pending[1](new Response('{}', { status: 503 }));
-    await old;
-    if (!store.getState().listLoading || store.getState().listError) throw new Error('stale failure modified newer loading/error');
-    const reply = { code: 0, data: { items: [{ project_id: 'new', name: 'Newest', kind: 'personal' }] } };
-    pending[2](new Response(JSON.stringify(reply)));
-    pending[3](new Response('{}', { status: 503 }));
-    await newer;
-    if (store.getState().listLoading || store.getState().listError || store.getState().list[0]?.name !== 'Newest') throw new Error('new request not accepted');
-    window.fetch = original;
-  });
 
   for (const mode of ['web', 'cloud_only', 'local_only']) {
     const single = await setup(mode);

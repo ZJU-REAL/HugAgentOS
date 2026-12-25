@@ -110,16 +110,6 @@ def info_candidate(info: Any) -> Candidate:
     """Map a backend ``SkillFileInfo`` onto a resolver candidate."""
     src = info.source_name
     origin = dict(getattr(info, "origin", None) or {})
-    if src == "built-in":
-        return Candidate(
-            install_id=registry.install_id(KIND_SKILL, BUILTIN_PROFILE, info.skill_id),
-            runtime_name=info.skill_id,
-            kind=KIND_SKILL,
-            profile=BUILTIN_PROFILE,
-            source=SOURCE_BUILTIN,
-            path=Path(info.file_path).parent,
-            account_level=False,
-        )
     if src in ("cloud", "device-store"):
         return Candidate(
             install_id=str(origin.get("install_id") or ""),
@@ -143,12 +133,14 @@ def info_candidate(info: Any) -> Candidate:
             path=Path("<db>"),
             account_level=True,
         )
+    builtin = src == "built-in"
+    profile = BUILTIN_PROFILE if builtin else src
     return Candidate(
-        install_id=registry.install_id(KIND_SKILL, src, info.skill_id),
+        install_id=registry.install_id(KIND_SKILL, profile, info.skill_id),
         runtime_name=info.skill_id,
         kind=KIND_SKILL,
-        profile=src,
-        source=SOURCE_LOCAL,
+        profile=profile,
+        source=SOURCE_BUILTIN if builtin else SOURCE_LOCAL,
         path=Path(info.file_path).parent,
         account_level=False,
     )

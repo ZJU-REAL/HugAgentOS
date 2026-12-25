@@ -13,8 +13,6 @@ from features.desktop.capability.security import _guard_value, _known_cloud_secr
 
 logger = logging.getLogger(__name__)
 
-# ── 模型清单 / 网关目标（云端真实凭据永不离开本进程） ─────────────────────
-
 _MODEL_PATHS = {"chat": "chat/completions", "embedding": "embeddings", "reranker": "rerank"}
 
 def _upstream_model_path(provider: ModelProvider) -> Optional[str]:

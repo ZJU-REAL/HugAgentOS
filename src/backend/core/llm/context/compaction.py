@@ -136,10 +136,6 @@ def estimate_content_tokens(content: Any) -> int:
     return approx_token_count(render_content_for_summary(content)) + image_token_reserve(content)
 
 
-def _row_tokens(row: Dict[str, Any]) -> int:
-    return estimate_content_tokens(row.get("content"))
-
-
 def _tool_call_ids(row: Dict[str, Any]) -> Tuple[List[str], List[str]]:
     calls, results = [], []
     if isinstance(content := row.get("content"), list):
@@ -171,7 +167,7 @@ def split_history_for_compaction(
 
     tokens_from: List[int] = [0] * (len(rows) + 1)
     for idx in range(len(rows) - 1, -1, -1):
-        tokens_from[idx] = tokens_from[idx + 1] + _row_tokens(rows[idx])
+        tokens_from[idx] = tokens_from[idx + 1] + estimate_content_tokens(rows[idx].get("content"))
 
     cut = len(rows)
     for idx, row in enumerate(rows):

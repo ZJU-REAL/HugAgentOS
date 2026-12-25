@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import pytest
 from tests.features.workbench.test_workbench_plugin_routes import client, upload, launched
+from tests.features.workbench.workbench_plugin_support import act_as, import_package
 from tests.features.workbench.test_workbench_upgrade_routes import import_upgrade, endpoint, decision
 from core.capabilities.plugins.packaging.runtime_assets import materialize
 
@@ -44,22 +45,7 @@ def test_cloud_candidate_replacement_cleanup_failure_quota_and_retry(client, db_
     assert client.get(old["assetPath"]).status_code == 200
 
 
-def test_cloud_candidate_byte_budget_rejects_before_archive_retention(client, monkeypatch):
-    from features.workbench import plugin_candidate_storage
-
-    install = upload(client)
-    old = launched(client)
-    monkeypatch.setattr(plugin_candidate_storage, "MAX_BYTES", 100)
-    response = import_upgrade(client, grants=["file.save"])
-    assert response.status_code == 413
-    status = client.get(endpoint(install)).json()["data"]
-    assert status["status"] == "current"
-    assert status["candidateStorage"]["count"] == 0
-    assert launched(client)["revision"] == old["revision"]
-
-
 def test_rejected_candidate_cannot_delete_another_users_current_package(client, db_session):
-    from core.auth.backend import UserContext, get_current_user
     from core.db.models import UserShadow
     from tests.features.workbench.test_workbench_upgrade_routes import upgraded
 
@@ -67,30 +53,21 @@ def test_rejected_candidate_cannot_delete_another_users_current_package(client, 
     old = launched(client)
     assert import_upgrade(client, grants=["file.save"]).status_code == 201
     candidate = client.get(endpoint(install)).json()["data"]["candidateRevision"]
-    previous_identity = client.app.dependency_overrides[get_current_user]
     db_session.add(
         UserShadow(
             user_id="candidate-other", username="Other", extra_data={"can_import_plugin": True}
         )
     )
     db_session.commit()
-    client.app.dependency_overrides[get_current_user] = lambda: UserContext(
-        user_id="candidate-other", user_center_id="candidate-other", username="Other"
-    )
-    response = client.post(
-        "/v1/plugins/import",
-        files={"file": ("plugin.zip", upgraded(grants=["file.save"]), "application/zip")},
-    )
-    assert response.status_code == 201, response.text
+    act_as(client, "candidate-other")
+    import_package(client, upgraded(grants=["file.save"]))
     other = launched(client)
     assert other["revision"] == candidate
-    client.app.dependency_overrides[get_current_user] = previous_identity
+    act_as(client, "wb07")
     assert decision(client, install, old, choice="reject").status_code == 200
     assert client.get(endpoint(install)).json()["data"]["candidateStorage"]["count"] == 0
     assert client.get(old["assetPath"]).status_code == 200
-    client.app.dependency_overrides[get_current_user] = lambda: UserContext(
-        user_id="candidate-other", user_center_id="candidate-other", username="Other"
-    )
+    act_as(client, "candidate-other")
     assert client.get(other["assetPath"]).status_code == 200
     assert launched(client)["revision"] == candidate
 
@@ -100,6 +77,10 @@ def test_owner_quota_and_reinstall_orphan_cleanup_are_bounded(client, monkeypatc
 
     install = upload(client)
     old = launched(client)
+    with monkeypatch.context() as budget:
+        budget.setattr(plugin_candidate_storage, "MAX_BYTES", 100)
+        assert import_upgrade(client, grants=["file.save"]).status_code == 413
+    assert client.get(endpoint(install)).json()["data"]["candidateStorage"]["count"] == 0
     assert import_upgrade(client, grants=["file.save"], html="first").status_code == 201
     monkeypatch.setattr(plugin_candidate_storage, "MAX_OWNER_CANDIDATES", 1)
     blocked = import_upgrade(client, grants=["file.save"], html="second")

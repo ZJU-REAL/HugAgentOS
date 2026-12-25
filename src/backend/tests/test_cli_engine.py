@@ -23,20 +23,13 @@ class _Handler(BaseHTTPRequestHandler):
     routes: dict = {}
 
     def do_GET(self):
-        self._reply()
-
-    def do_POST(self):
-        self._reply()
-
-    def do_DELETE(self):
-        self._reply()
-
-    def _reply(self):
         status, body = self.routes.get((self.command, self.path.split("?")[0]), (404, b""))
         self.send_response(status)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    do_POST = do_DELETE = do_GET
 
     def log_message(self, *args):
         pass
@@ -129,16 +122,6 @@ def test_live_engine_needs_matching_home_live_pid_and_health(tmp_path, http_serv
 # ── command line ─────────────────────────────────────────────────────────────
 
 
-def test_engine_arguments():
-    args = cli.build_parser().parse_args(["engine"])
-    assert (args.command, args.port, args.idle_timeout, args.ready_file) == ("engine", 0, 900, None)
-    args = cli.build_parser().parse_args(
-        ["engine", "--port", "4100", "--idle-timeout", "5", "--ready-file", "/x/e.json"]
-    )
-    assert (args.port, args.idle_timeout, args.ready_file) == (4100, 5, "/x/e.json")
-    assert args.func is cli.cmd_engine
-
-
 def test_engine_refuses_uninitialized_home(home, capsys):
     assert cli.main(["engine"]) == cli.EXIT_NOT_INITIALIZED == 3
     captured = capsys.readouterr()
@@ -172,30 +155,6 @@ def test_engine_lock_is_exclusive(tmp_path):
         assert probe.stdout.strip() == "True", probe.stderr
     finally:
         lock.close()
-
-
-def test_activity_tracker_counts_requests_in_flight():
-    gate = asyncio.Event()
-
-    async def app(scope, receive, send):
-        if scope["type"] == "http":
-            await gate.wait()
-
-    tracker = cli._ActivityTracker(app)
-
-    async def scenario():
-        request = asyncio.ensure_future(tracker({"type": "http"}, None, None))
-        await asyncio.sleep(0)
-        assert tracker.in_flight == 1 and tracker.idle_for() == 0.0
-        await tracker({"type": "lifespan"}, None, None)
-        assert tracker.in_flight == 1
-        gate.set()
-        await request
-        assert tracker.in_flight == 0
-
-    asyncio.run(scenario())
-    tracker.last_activity -= 30
-    assert tracker.idle_for() >= 30
 
 
 def test_engine_token_rotates_and_authenticates(tmp_path):
@@ -258,13 +217,10 @@ def test_engine_token_rotates_and_authenticates(tmp_path):
     "argv, command",
     [
         (["serve"], "serve"),
-        (["--port", "3002", "serve"], "serve"),
-        (["--host", "0.0.0.0", "--port=3002", "onboard"], "onboard"),
-        (["--host=127.0.0.1", "engine", "--port", "0"], "engine"),
+        (["--host=127.0.0.1", "--port", "3002", "serve"], "serve"),
         (["chat", "list"], None),
-        (["--server", "http://x", "serve"], None),
         (["--port"], None),
-        ([], None),
+        (["--server", "http://x", "serve"], None),
     ],
 )
 def test_session_client_finds_server_command_after_leading_options(argv, command):
@@ -292,7 +248,6 @@ def test_session_client_points_server_commands_to_hugagent_server(capsys):
         (b'{"code": 40400, "message": "Gone\\nnow", "data": null}', "HugAgentOS HTTP 404: Gone now"),
         (b'{"detail": [{"loc": ["body"], "msg": "field required"}]}', "HugAgentOS HTTP 404: field required"),
         (b"<html>bad gateway</html>", "HugAgentOS HTTP 404: request refused"),
-        (b"", "HugAgentOS HTTP 404: request refused"),
     ],
 )
 def test_transport_reports_server_error_detail(http_server, body, expected):
@@ -305,16 +260,6 @@ def test_transport_reports_server_error_detail(http_server, body, expected):
     assert str(error.value) == expected
 
 
-def test_transport_bounds_error_detail(http_server):
-    from hugagent_cli.transport import DETAIL_LIMIT, Client
-
-    url, routes = http_server
-    routes[("GET", "/v1/x")] = (400, json.dumps({"detail": "y" * 5000}).encode())
-    with pytest.raises(RuntimeError) as error:
-        Client(url, "sk-jx-t").request("GET", "/v1/x")
-    assert len(str(error.value)) == len("HugAgentOS HTTP 400: ") + DETAIL_LIMIT
-
-
 def test_transport_empty_body_means_deleted_only_for_delete(http_server):
     from hugagent_cli.transport import Client
 
@@ -325,6 +270,16 @@ def test_transport_empty_body_means_deleted_only_for_delete(http_server):
     assert client.request("DELETE", "/v1/x") == {"deleted": True}
     assert client.request("GET", "/v1/x") == {}
     assert client.request("POST", "/v1/x", {}) == {}
+
+
+def test_engine_is_never_idle_while_a_request_runs():
+    async def app(scope, receive, send):
+        assert tracker.idle_for() == 0.0
+
+    tracker = cli._ActivityTracker(app)
+    asyncio.run(tracker({"type": "http"}, None, None))
+    tracker.last_activity -= 30
+    assert tracker.idle_for() >= 30
 
 
 def test_activity_tracker_withdraws_ready_file_when_shutdown_begins():

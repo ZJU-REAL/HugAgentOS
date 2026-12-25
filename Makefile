@@ -1,4 +1,4 @@
-.PHONY: help install install-dev dev test selftest lint format type-check type-check-all security-scan \
+.PHONY: help install install-dev dev test selftest test-env test-linux test-frontend lint format type-check type-check-all security-scan \
 	check-tool-versions \
 	migrate migrate-new migrate-down migrate-history db-reset \
 	build build-no-cache up up-recreate down down-volumes restart logs logs-backend logs-frontend ps \
@@ -19,7 +19,10 @@ help:
 	@echo "  make install-dev    - Install project with dev extras"
 	@echo "  make dev            - Start backend in local dev mode"
 	@echo "  make test           - Run backend test suite with coverage (needs dev extras)"
-	@echo "  make selftest       - Run backend self-tests (fail fast)"
+	@echo "  make selftest       - Run backend self-tests (fail fast, one process per CPU pair)"
+	@echo "  make test-env       - Build the Linux test image (docker/test)"
+	@echo "  make test-linux     - Run backend tests in it (ARGS='<pytest arguments>')"
+	@echo "  make test-frontend  - Run every frontend test script"
 	@echo ""
 	@echo "Quality:"
 	@echo "  make lint           - Run format checks"
@@ -68,11 +71,20 @@ test:
 	PYTHONPATH=$(PYTHONPATH_BACKEND) $(PYTEST) src/backend/tests/ -v --cov=src/backend --cov-report=html --cov-report=term
 
 selftest:
-	PYTHONPATH=$(PYTHONPATH_BACKEND) $(PYTEST) src/backend/tests/ -v -x -q
+	PYTHONPATH=$(PYTHONPATH_BACKEND):. $(PYTEST) src/backend/tests/ -x -q -n 6 --dist loadfile
 
+test-env:
+	docker build -f docker/test/Dockerfile -t hugagent-test-env .
+
+test-linux:
+	docker/test/run.sh $(ARGS)
+
+test-frontend:
+	cd src/frontend && npm run prebuild && npm test
+
+# Changed files only: see scripts/check_format.py. LINT_BASE=<rev> picks the comparison.
 lint:
-	black . --line-length=100 --check
-	isort . --profile black --check
+	python3 scripts/check_format.py $(if $(LINT_BASE),--base $(LINT_BASE))
 
 format:
 	black . --line-length=100

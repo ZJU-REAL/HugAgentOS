@@ -3,10 +3,9 @@ import {saveBlob} from '../utils/download';
 import {sourceLabel} from './sourceIdentity';
 import {workbenchRequest as apiRequest,workbenchFetch} from './sourceRequest';
 import type {WorkspaceLaunch} from './PluginWorkspaceFrame';
-import type {PlatformAdapter} from './platformAdapter';
 import type {PlatformApproval} from './platformExtension';
 import { authFetch, getApiUrl } from '../api';
-import { assertActive, safeFileName } from './platformAdapter';
+import { assertActive, safeFileName, type PlatformAdapter } from './platformAdapter';
 import type {WorkspaceExtension} from './workspaceBridge';
 import {workspaceActions} from './workspaceActions';
 import {validateMessage} from '@hugagent/workbench-protocol/message-bounds';
@@ -38,7 +37,7 @@ export function createCapabilityHost(launch:WorkspaceLaunch,confirm:HostConfirm)
  const supported=IMPLEMENTED.filter(c=>c!=='chat.compose'&&c!=='navigation.open'
   || (c==='chat.compose'?!!actions.compose:!!actions.navigate));
  let generation=0,approval:Approval|undefined,approving:Promise<Approval>|undefined;
- const body=(extra:Record<string,unknown>,id=approval?.approvalId)=>({revision:launch.binding.packageRevision,instanceId:launch.context.instanceId,approvalId:id,...extra});
+ const body=(extra:Record<string,unknown>)=>({revision:launch.binding.packageRevision,instanceId:launch.context.instanceId,approvalId:approval?.approvalId,...extra});
  async function call<T>(suffix:string,payload:Record<string,unknown>,signal?:AbortSignal):Promise<T>{
   const result=await apiRequest<{data:T}>(root+suffix,{method:'POST',body:JSON.stringify(payload),signal});
   return result.data;
@@ -89,8 +88,7 @@ export function createCapabilityHost(launch:WorkspaceLaunch,confirm:HostConfirm)
    if(signal.aborted)throw new Error('cancelled');
    const files=result.items.filter(f=>f.file_id).map(f=>({fileId:f.file_id!,name:f.name,size:f.size??0,mimeType:f.mime_type}));
    const fileId=await confirm({kind:'file',detail:'',files},signal);
-   const selected=await call<FileReference>('/files/select',body({fileId}),signal);
-   return reference(selected);
+   return reference(await call<FileReference>('/files/select',body({fileId}),signal));
   },
   'file.save':async(params,signal)=>{
    const p=object(params),fileId=text(p.fileId,128);
@@ -124,15 +122,14 @@ export function createCapabilityHost(launch:WorkspaceLaunch,confirm:HostConfirm)
  }};
 }
 
-interface PlatformFileReference {fileId:string;name:string;size:number;mimeType?:string}
 interface PlatformFileScope {executionScope:'local'|'cloud';origin:string}
 /** Device selection is uploaded only after explicit host approval. The
  * broker then selects it with the same owner and exact installation checks. */
 async function pickPlatformFile(
  adapter:PlatformAdapter,scope:PlatformFileScope,
  authorize:(signal:AbortSignal)=>Promise<void>,
- select:(fileId:string,signal:AbortSignal)=>Promise<PlatformFileReference>,signal:AbortSignal,
-):Promise<PlatformFileReference|null> {
+ select:(fileId:string,signal:AbortSignal)=>Promise<FileReference>,signal:AbortSignal,
+):Promise<FileReference|null> {
  // Caller has already checked the grant before showing its host confirmation.
  // Start the chooser before any await to retain the confirmation button activation.
  assertActive(signal);

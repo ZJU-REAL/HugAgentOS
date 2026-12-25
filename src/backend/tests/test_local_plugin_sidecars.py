@@ -3,12 +3,20 @@
 import asyncio
 from types import SimpleNamespace
 
-import core.infra.local_runtime.lifecycle as local_runtime_lifecycle
+import core.infra.local_runtime.lifecycle as lifecycle
 import core.infra.local_runtime.startup as startup
-import core.infra.local_runtime.startup as host
 import features.desktop.local.plugins.sidecars as native
 import pytest
 from core.config.mcp_config import mcp_http_url as _mcp_http_url
+
+
+@pytest.fixture(autouse=True)
+def _clean_lifecycle(monkeypatch):
+    monkeypatch.setattr(lifecycle, "_spawn_lock", asyncio.Lock())
+    for name, value in {"_PROCS": [], "_SPECS": {}, "_SHUTTING_DOWN": False, "_WATCHDOG": None}.items():
+        monkeypatch.setattr(startup, name, value)
+    monkeypatch.setattr(startup, "_child_env", lambda: {})
+    monkeypatch.setattr(startup, "no_window_kwargs", lambda: {})
 
 
 @pytest.mark.asyncio
@@ -22,12 +30,9 @@ async def test_owned_bundled_server_is_supervised_once(monkeypatch):
     ))
     monkeypatch.setattr("core.infra.local_runtime.dynamic_servers._lock", asyncio.Lock())
     monkeypatch.setattr(startup, "_cloud_serves_tools", lambda: True)
-    monkeypatch.setattr(startup, "_WATCHDOG", None)
-    monkeypatch.setattr(startup, "_PROCS", [])
-    monkeypatch.setattr(startup, "_SPECS", {})
     async def port(*args): return False
     async def spawn(label, argv):
-        calls.append((label, argv)); host._PROCS.append((label, proc)); return proc
+        calls.append((label, argv)); startup._PROCS.append((label, proc)); return proc
     async def ready(*args, **kwargs): calls.append("ready")
     async def tools(*args): return {"browser_open"}
     monkeypatch.setattr(startup, "_tcp_port_ready", port)
@@ -48,7 +53,7 @@ async def test_owned_bundled_server_is_supervised_once(monkeypatch):
                     {"url": "https://third-party.example/mcp"}, {"execution_scope": "cloud"}]:
         assert not native.native_bindings({"ignored": {**cfg, **changed}})
 
-    host._PROCS.clear()
+    startup._PROCS.clear()
     async def occupied(*args): return True
     monkeypatch.setattr(startup, "_tcp_port_ready", occupied)
     with pytest.raises(RuntimeError, match="another process"):
@@ -57,13 +62,6 @@ async def test_owned_bundled_server_is_supervised_once(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_demand_spawn_and_watchdog_reuse_one_lifecycle_owner(monkeypatch):
-    import core.infra.local_runtime.lifecycle as lifecycle
-    monkeypatch.setattr(local_runtime_lifecycle, "_spawn_lock", asyncio.Lock())
-    monkeypatch.setattr(startup, "_PROCS", [])
-    monkeypatch.setattr(startup, "_SPECS", {})
-    monkeypatch.setattr(startup, "_SHUTTING_DOWN", False)
-    monkeypatch.setattr(startup, "_child_env", lambda: {})
-    monkeypatch.setattr(startup, "no_window_kwargs", lambda: {})
     spawned = []
     proc = SimpleNamespace(returncode=None, pid=55)
     async def create(*args, **kwargs):
@@ -74,21 +72,19 @@ async def test_demand_spawn_and_watchdog_reuse_one_lifecycle_owner(monkeypatch):
     argv = ["python", "-m", "extensions.mcp_servers.browser_runtime_mcp.server"]
     # A demand activation during watchdog backoff is allowed to replace the
     # dead child. The watchdog's captured restart then reuses that same child.
-    host._SPECS["plugin_mcp:browser_runtime"] = argv
+    startup._SPECS["plugin_mcp:browser_runtime"] = argv
     first, second = await asyncio.gather(
         lifecycle._spawn("plugin_mcp:browser_runtime", argv),
         lifecycle._spawn("plugin_mcp:browser_runtime", argv, require_registered=True),
     )
     assert first is second is proc and len(spawned) == 1
-    host._SPECS.clear()
+    startup._SPECS.clear()
     assert await lifecycle._spawn("plugin_mcp:browser_runtime", argv, require_registered=True) is None
     assert len(spawned) == 1
 
 
 @pytest.mark.asyncio
 async def test_failed_start_cleanup_has_kill_fallback_and_revokes_restart(monkeypatch):
-    import core.infra.local_runtime.lifecycle as lifecycle
-    monkeypatch.setattr(local_runtime_lifecycle, "_spawn_lock", asyncio.Lock())
     calls = []
     class Child:
         returncode = None
@@ -107,19 +103,11 @@ async def test_failed_start_cleanup_has_kill_fallback_and_revokes_restart(monkey
     monkeypatch.setattr(lifecycle.asyncio, "wait_for", wait_for)
     await lifecycle.discard("plugin_mcp:test", proc)
     assert calls == ["terminate", 5, "kill", 5]
-    assert not host._PROCS and "plugin_mcp:test" not in host._SPECS
+    assert not startup._PROCS and "plugin_mcp:test" not in startup._SPECS
 
 
 @pytest.mark.asyncio
 async def test_shutdown_reaps_spawn_in_flight(monkeypatch):
-    import core.infra.local_runtime.lifecycle as lifecycle
-    monkeypatch.setattr(local_runtime_lifecycle, "_spawn_lock", asyncio.Lock())
-    monkeypatch.setattr(startup, "_PROCS", [])
-    monkeypatch.setattr(startup, "_SPECS", {})
-    monkeypatch.setattr(startup, "_SHUTTING_DOWN", False)
-    monkeypatch.setattr(startup, "_WATCHDOG", None)
-    monkeypatch.setattr(startup, "_child_env", lambda: {})
-    monkeypatch.setattr(startup, "no_window_kwargs", lambda: {})
     monkeypatch.setattr(lifecycle.os, "name", "posix")
     entered, resume = asyncio.Event(), asyncio.Event()
     class Child:
@@ -136,8 +124,8 @@ async def test_shutdown_reaps_spawn_in_flight(monkeypatch):
     await entered.wait()
     shutdown = asyncio.create_task(lifecycle.stop_local_sidecars())
     await asyncio.sleep(0)
-    assert host._SHUTTING_DOWN and not shutdown.done()
+    assert startup._SHUTTING_DOWN and not shutdown.done()
     resume.set()
     await asyncio.gather(spawn, shutdown)
-    assert proc.returncode == -15 and not host._PROCS
+    assert proc.returncode == -15 and not startup._PROCS
     assert await lifecycle._spawn("pending", ["python"]) is None

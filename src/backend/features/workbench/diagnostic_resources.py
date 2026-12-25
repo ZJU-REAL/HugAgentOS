@@ -19,12 +19,8 @@ def registered(db, user_id):
         }
     table = Table("plugin_resources", MetaData(), autoload_with=db.get_bind())
     own = (table.c.user_id == user_id, table.c.application_key.is_not(None))
-    states = {
-        status: count
-        for status, count in db.execute(
-            select(table.c.status, func.count()).where(*own).group_by(table.c.status)
-        )
-    }
+    counts = select(table.c.status, func.count()).where(*own).group_by(table.c.status)
+    states = {status: count for status, count in db.execute(counts)}
     valid = db.scalar(
         select(func.count()).where(
             *own,

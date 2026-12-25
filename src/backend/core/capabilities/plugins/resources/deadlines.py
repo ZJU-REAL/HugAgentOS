@@ -1,6 +1,7 @@
 """Generic runner deadline support; installed owners supply lease policy."""
 from fastapi import HTTPException
 from core.capabilities.plugins.resources import store
+from core.harness.registry.resource_owners import resource_owner
 
 def provider_for(row):
     from core.sandbox.factory import get_sandbox_provider
@@ -15,15 +16,8 @@ def provider_for(row):
     return method, descriptor["process_id"]
 
 
-
-def invalidate(db, row):
-    from core.harness.registry.resource_owners import resource_owner
-    return resource_owner().invalidate(db, row)
-
-
 async def arm(resource_id, *, require_background=False):
     """Arm the runner deadline of an application resource (no-op for chat resources)."""
-    from core.harness.registry.resource_owners import resource_owner
     return await resource_owner().arm(resource_id, require_background=require_background)
 
 

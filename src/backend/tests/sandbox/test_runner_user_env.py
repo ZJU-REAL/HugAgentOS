@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import subprocess
-import sys
 
 import pytest
 
@@ -41,7 +40,16 @@ def test_only_folders_outside_the_runner_workspace_count_as_the_users(tmp_path):
 def user_login(monkeypatch):
     def install(environment):
         monkeypatch.setattr(user_env, "login_environment", lambda: dict(environment))
+
     return install
+
+
+def _fake_python(directory, label):
+    directory.mkdir(parents=True)
+    target = directory / "python3"
+    target.write_text(f"#!/bin/sh\necho {label} \"$@\"\n")
+    target.chmod(0o755)
+    return target
 
 
 def test_user_path_wins_and_managed_tools_follow(tmp_path, user_login):
@@ -65,15 +73,8 @@ def test_user_path_wins_and_managed_tools_follow(tmp_path, user_login):
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX shim")
 def test_shim_sends_skill_scripts_to_the_bundled_interpreter_and_the_rest_to_the_users(tmp_path, user_login):
-    def fake(directory, label):
-        directory.mkdir(parents=True)
-        target = directory / "python3"
-        target.write_text(f"#!/bin/sh\necho {label} \"$@\"\n")
-        target.chmod(0o755)
-        return target
-
-    bundled = fake(tmp_path / "bundled", "BUNDLED")
-    fake(tmp_path / "userbin", "USER")
+    bundled = _fake_python(tmp_path / "bundled", "BUNDLED")
+    _fake_python(tmp_path / "userbin", "USER")
     skills = tmp_path / "workspace" / "skills"
     (skills / "visualize" / "scripts").mkdir(parents=True)
     user_login({"PATH": f"{tmp_path / 'userbin'}:/usr/bin:/bin", "HOME": str(tmp_path)})
@@ -93,17 +94,14 @@ def test_shim_sends_skill_scripts_to_the_bundled_interpreter_and_the_rest_to_the
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX shim")
 def test_shim_falls_back_to_the_bundled_interpreter_when_the_user_has_none(tmp_path, user_login):
-    bundled = tmp_path / "bundled" / "python3"
-    bundled.parent.mkdir()
-    bundled.write_text("#!/bin/sh\necho BUNDLED\n")
-    bundled.chmod(0o755)
+    bundled = _fake_python(tmp_path / "bundled", "BUNDLED")
     empty = tmp_path / "empty"
     empty.mkdir()
     user_login({"PATH": str(empty), "HOME": str(tmp_path)})
     env = user_env.project_environment({"PATH": str(empty), "PY_BIN": str(bundled)}, str(tmp_path / "ws"), [])
     shim = os.path.join(env[user_env.SHIM_DIR_ENV], "python3")
     done = subprocess.run([shim, "x.py"], env=env, capture_output=True, text=True, check=True)
-    assert done.stdout.strip() == "BUNDLED"
+    assert done.stdout.strip() == "BUNDLED x.py"
 
 
 @pytest.mark.skipif(os.name == "nt" or not os.path.exists("/bin/zsh") and not os.path.exists("/bin/bash"),
@@ -116,4 +114,3 @@ def test_the_real_login_shell_answers(monkeypatch):
         user_env.login_environment.cache_clear()
     assert environment.get("PATH")
     assert not any(user_env._SECRET_NAME.search(name) for name in environment)
-    assert sys.executable  # the capture never needs the backend's own interpreter

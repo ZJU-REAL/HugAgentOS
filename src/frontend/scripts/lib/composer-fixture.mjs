@@ -1,7 +1,8 @@
 import { withFixturePage } from './browser-harness.mjs';
 
-export const DOC_START = process.platform === 'darwin' ? 'Meta+ArrowUp' : 'Control+Home';
-export const DOC_END = process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End';
+/** Keys that move the caret to the start and end of the document on this platform. */
+export const documentEdgeKeys = () => (process.platform === 'darwin'
+  ? { start: 'Meta+ArrowUp', end: 'Meta+ArrowDown' } : { start: 'Control+Home', end: 'Control+End' });
 
 export function withComposerFixture(
   { name, origin = 'http://127.0.0.1:5197', extraImports = '', extraSmoke = '', logPageErrors = false },

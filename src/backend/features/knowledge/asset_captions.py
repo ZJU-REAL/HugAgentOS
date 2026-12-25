@@ -1,4 +1,3 @@
-"""asset captions responsibilities."""
 from __future__ import annotations
 from typing import Sequence
 import logging
@@ -49,12 +48,8 @@ def describe_batch(images: list, loop=None) -> list:
 
 def merge_text_content(existing: str, ocr_text: str) -> str:
     """图注 + OCR 转写合成检索用文本，去重后截断。"""
-    parts: list[str] = []
-    for part in ((existing or "").strip(), (ocr_text or "").strip()):
-        if part and part not in parts:
-            parts.append(part)
-    merged = "\n".join(parts)
-    return merged[:MAX_TEXT_CONTENT_CHARS]
+    parts = ((existing or "").strip(), (ocr_text or "").strip())
+    return "\n".join(dict.fromkeys(p for p in parts if p))[:MAX_TEXT_CONTENT_CHARS]
 
 def evidence_digest(result) -> dict:
     """留档进 ``extra_data`` 的证据摘要。"""
@@ -125,8 +120,6 @@ def generate_captions(db, assets: Sequence, *, loop=None) -> int:
             row.caption_status = "completed" if summary else "failed"
             if summary:
                 done += 1
-    # 这里给 ``extra_data`` 赋的是**新字典**（不是原地改键），SQLAlchemy 的属性事件能
-    # 直接捕获，不需要 flag_modified —— 那个只有原地改 JSON 才必须。
     db.commit()
     logger.info("图生文完成 %d/%d", done, len(budget))
     return done

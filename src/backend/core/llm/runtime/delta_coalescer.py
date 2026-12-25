@@ -48,12 +48,7 @@ def _text(kind: str, payload: Any) -> str:
 
 class DeltaCoalescer:
     def __init__(self) -> None:
-        self._key: Optional[Hashable] = None
-        self._kind = ""
-        self._first: Any = None
-        self._parts: List[str] = []
-        self._size = 0
-        self._last_flush = float("-inf")
+        self.reset()
 
     def feed(self, event: Event, now: Optional[float] = None) -> List[Event]:
         """Take one mapped event; return the events to deliver now, in order."""
@@ -101,6 +96,9 @@ class DeltaCoalescer:
 
     def reset(self) -> None:
         """Discard the buffer (the stream was abandoned) and forget the clock."""
-        self._key, self._kind, self._first = None, "", None
-        self._parts, self._size = [], 0
+        self._key: Optional[Hashable] = None
+        self._kind = ""
+        self._first: Any = None
+        self._parts: List[str] = []
+        self._size = 0
         self._last_flush = float("-inf")

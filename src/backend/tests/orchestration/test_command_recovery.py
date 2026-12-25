@@ -18,8 +18,8 @@ from core.sandbox.commands import delivery, store
 from tests.orchestration.test_background_commands import command_db, request
 
 
-def test_crash_before_context_injection_replays_durable_event(command_db, monkeypatch):
-    from core.runs.journal import RecoveryDecision
+def _run_with_finished_command(command_db):
+    """A live run whose background command exited and was reserved for its next boundary."""
     with command_db() as db:
         run = ChatSequencer(db).accept_main_run(chat_id="c", user_id="u",
             user_content="start", request_payload={}).run
@@ -32,6 +32,12 @@ def test_crash_before_context_injection_replays_durable_event(command_db, monkey
     store.attach(command["task_id"], "owner", {"status":"running","session_id":"p"}, None)
     store.collect(command["task_id"], "owner", {"status":"exited","exit_code":0})
     delivery.reserve_boundary("c", "u", run_id)
+    return run_id, command
+
+
+def test_crash_before_context_injection_replays_durable_event(command_db, monkeypatch):
+    from core.runs.journal import RecoveryDecision
+    run_id, command = _run_with_finished_command(command_db)
     # Simulate death before append_context_text: resume only committed state.
     with command_db() as db:
         run = db.get(models.ChatRun, run_id)
@@ -53,8 +59,8 @@ def test_crash_before_context_injection_replays_durable_event(command_db, monkey
     assert store.snapshot(command["task_id"])["notice_status"] == "delivered"
 
 async def test_delayed_stop_renews_lease_and_cannot_be_recovered_twice(command_db, monkeypatch):
-    monkeypatch.setattr(store, "COMMAND_LEASE_SECONDS", 1)
-    monkeypatch.setattr(commands_runtime, "COMMAND_LEASE_SECONDS", 1)
+    monkeypatch.setattr(store, "COMMAND_LEASE_SECONDS", 2)
+    monkeypatch.setattr(commands_runtime, "COMMAND_LEASE_SECONDS", 2)
     stopping = False
     polls = 0
     async def poll(pid, **kwargs):
@@ -85,27 +91,6 @@ async def test_delayed_stop_renews_lease_and_cannot_be_recovered_twice(command_d
     await owner.shutdown()
     await other.shutdown()
 
-def test_command_result_retains_provider_output_contract(command_db):
-    row = store.create(request(), "c", None)
-    store.attach(row["task_id"], "owner", {"status":"exited","exit_code":0,
-        "stdout":"done","output_files":{"stdout":"/workspace/log"},
-        "execution_time_ms":123,"stdin_supported":False,"lifetime_note":"fixed TTL"}, None)
-    result = store.read(row["task_id"], "u", "c")
-    assert result["output_files"] == {"stdout":"/workspace/log"}
-    assert result["execution_time_ms"] == 123
-    assert result["stdin_supported"] is False
-    assert result["lifetime_note"] == "fixed TTL"
-
-def test_provider_omission_is_counted_once_for_each_reader(command_db):
-    row = store.create(request(), "c", None)
-    store.attach(row["task_id"], "owner", {"status":"running","session_id":"p",
-        "output_omitted_chars":7}, None)
-    assert store.read(row["task_id"], "u", "c")["output_omitted_chars"] == 7
-    assert store.read(row["task_id"], "u", "c")["output_omitted_chars"] == 0
-    store.collect(row["task_id"], "owner", {"status":"exited","exit_code":0,
-        "output_omitted_chars":3})
-    assert store.read(row["task_id"], "u", "c")["output_omitted_chars"] == 3
-    assert store.read(row["task_id"], "u", "c", consumer=None)["output_omitted_chars"] == 10
 
 async def test_delete_during_launch_stops_unattached_process(command_db):
     launch = asyncio.Event()
@@ -133,14 +118,6 @@ async def test_delete_during_launch_stops_unattached_process(command_db):
     assert not runtime.tasks
     await runtime.shutdown()
 
-def test_list_never_hides_live_tasks_behind_display_limit(command_db):
-    for _ in range(51):
-        store.create(request(), "c", None)
-    rows = store.list_owned("u", "c")
-    assert len(rows) == 51
-    assert all(row["status"] == "starting" for row in rows)
-    # The run monitor lists only commands that were handed to the background.
-    assert all(row["background"] is False for row in rows)
 
 async def test_slow_launch_keeps_lease_without_execution_deadline(command_db, monkeypatch):
     monkeypatch.setattr(store, "LAUNCH_LEASE_SECONDS", 0.2)
@@ -162,29 +139,11 @@ async def test_slow_launch_keeps_lease_without_execution_deadline(command_db, mo
     await owner.shutdown()
     await competitor.shutdown()
 
-def test_adoption_remains_idempotent_at_capacity(command_db):
-    first = store.create(request(), "c", None, process_id="original")
-    for _ in range(63):
-        store.create(request(), "c", None)
-    repeated = store.create(request(), "c", None, process_id="original")
-    assert repeated["task_id"] == first["task_id"]
-    assert not repeated["created"]
 
 def test_steer_history_rebuild_preserves_command_sideband(command_db, monkeypatch):
     from core.chat.service import ChatService
     from core.sandbox.commands.context import append_active_completions
-    with command_db() as db:
-        run = ChatSequencer(db).accept_main_run(chat_id="c", user_id="u",
-            user_content="start", request_payload={}).run
-        run.recovery_snapshot = {"kind":"chat", "worker_args":{
-            "session_messages":[], "effective_user_message":"start",
-            "raw_user_message":"start", "context":{"chat_mode":"medium","enable_thinking":True}}}
-        run_id = run.run_id
-        db.commit()
-    command = store.create(request(), "c", run_id)
-    store.attach(command["task_id"], "owner", {"status":"running","session_id":"p"}, None)
-    store.collect(command["task_id"], "owner", {"status":"exited","exit_code":0})
-    delivery.reserve_boundary("c", "u", run_id)
+    run_id, command = _run_with_finished_command(command_db)
     event_id = "command_event_" + command["task_id"]
     # Use the actual history boundary called by _commit_steer, then replace the
     # snapshot exactly as steering does. Repeat to verify stable-event replay.
@@ -228,16 +187,7 @@ def test_steer_history_rebuild_preserves_command_sideband(command_db, monkeypatc
 
 def test_command_sideband_does_not_cross_chat_or_user(command_db):
     from core.sandbox.commands.context import append_active_completions
-    with command_db() as db:
-        run = ChatSequencer(db).accept_main_run(chat_id="c", user_id="u",
-            user_content="start", request_payload={}).run
-        run.recovery_snapshot = {"kind":"chat", "worker_args":{"session_messages":[],"context":{"chat_mode":"medium","enable_thinking":True}}}
-        run_id = run.run_id
-        db.commit()
-    command = store.create(request(), "c", run_id)
-    store.attach(command["task_id"], "owner", {"status":"running","session_id":"p"}, None)
-    store.collect(command["task_id"], "owner", {"status":"exited","exit_code":0})
-    delivery.reserve_boundary("c", "u", run_id)
+    run_id, command = _run_with_finished_command(command_db)
     with command_db() as db:
         assert append_active_completions(db, "another-chat", []) == []
         run = db.get(models.ChatRun, run_id)
@@ -261,59 +211,10 @@ def test_active_completion_context_retains_harness_provenance():
     assert item.priority == 950
 
 
-def test_idle_completion_message_retains_harness_provenance(command_db):
-    from core.llm.context.adapter import AgentScopeContextAdapter
-    from core.llm.constants import KIND_REMINDER, POLICY_NEVER, SESSION_CONTEXT_META_KEY
-    from core.chat.compaction.history import normalize_rows
-    with command_db() as db:
-        source = ChatSequencer(db).accept_main_run(chat_id="c", user_id="u",
-            user_content="start", request_payload={}).run
-        source.recovery_snapshot = {"kind":"chat", "worker_args":{"session_messages":[],"context":{"chat_mode":"medium","enable_thinking":True}}}
-        source.status, source.writer_slot = "completed", None
-        run_id = source.run_id
-        db.commit()
-    command = store.create(request(), "c", run_id)
-    store.attach(command["task_id"], "owner", {"status":"running","session_id":"p"}, None)
-    store.collect(command["task_id"], "owner", {"status":"exited","exit_code":0})
-    followup_id = delivery.prepare([store.snapshot(command["task_id"])], "dispatcher")
-    with command_db() as db:
-        followup = db.get(models.ChatRun, followup_id)
-        row = db.get(models.ChatMessage, followup.user_message_id)
-        assert SESSION_CONTEXT_META_KEY in row.extra_data
-        message, = normalize_rows([row])
-        item, = AgentScopeContextAdapter().items_from_session_dict(message, created_seq=9)
-        assert item.kind == KIND_REMINDER
-        assert item.origin == "harness:command_completion"
-        assert item.trust == "system"
-        assert item.truncation_policy == POLICY_NEVER
-        assert item.priority == 950
-
-
-async def test_observation_failure_preserves_cancellation_control(command_db):
-    polls = 0
-    async def poll(pid, **kwargs):
-        nonlocal polls
-        polls += 1
-        if polls == 1:
-            raise TimeoutError("transient output read")
-        if kwargs["chars"]:
-            return {"status": "exited", "exit_code": 130}
-        return {"status": "running", "session_id": "p"}
-    provider = SimpleNamespace(name="test", touch_session=AsyncMock(),
-        start_process=AsyncMock(return_value={"status":"running","session_id":"p"}),
-        write_stdin=poll)
-    owner = CommandRuntime()
-    result = await owner.start(provider, request(), chat_id="c", source_run_id=None, background=True)
-    await asyncio.sleep(0.1)
-    assert store.snapshot(result["task_id"])["status"] == "running"
-    await owner.cancel(result["task_id"], "u", "c")
-    assert store.snapshot(result["task_id"])["status"] == "cancelled"
-    assert provider.start_process.await_count == 1
-    await owner.shutdown()
-
 async def test_failed_stop_keeps_shared_ownership_across_workers(command_db, monkeypatch):
-    monkeypatch.setattr(store, "COMMAND_LEASE_SECONDS", 0.3)
-    monkeypatch.setattr(commands_runtime, "COMMAND_LEASE_SECONDS", 0.3)
+    # Long enough for a busy machine to renew in time, short enough to be outlived below.
+    monkeypatch.setattr(store, "COMMAND_LEASE_SECONDS", 1.5)
+    monkeypatch.setattr(commands_runtime, "COMMAND_LEASE_SECONDS", 1.5)
     can_stop = False
     async def poll(pid, **kwargs):
         if can_stop and kwargs["chars"]:

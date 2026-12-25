@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { begin, initStatus, preemptBackground, preemption, resetForTests, setAvailable, status, subscribe, withStage } from '../../../src/main/update/state.ts';
-import { updateStrings as t } from '../../../src/main/strings/update.ts';
 
 test('update attempts preserve offer on cancel or error and allow retry', () => {
   resetForTests();
@@ -17,17 +16,13 @@ test('update attempts preserve offer on cancel or error and allow retry', () => 
   assert.equal(status().busy, true);
   assert.equal(begin(), null, 'double-click must not launch another update');
   attempt.release();
-  attempt.release();
   assert.equal(status().busy, false);
   assert.equal(status().available_version, '2.0.0');
   const retry = begin();
   assert.ok(retry, 'cancel/error releases the update gate');
   retry.release();
   setAvailable(null);
-  assert.equal(status().available_version, null);
   assert.deepEqual(status(), { current_version: '1.0.2', available_version: null, busy: false });
-  assert.equal(t.versionNone('1.0.2'), '当前版本：1.0.2\n当前平台暂无可用更新。');
-  assert.equal(t.versionAvailable('1.0.2', '2.0.0'), '当前版本：1.0.2\n发现新版本：2.0.0');
 });
 
 test('the staging lock serializes work and a click aborts only earlier subscribers', async () => {

@@ -1,13 +1,3 @@
-/**
- * Renders one contributed view spec, and owns the action lifecycle around it.
- *
- * The views themselves stay pure: they read mapped fields and call
- * `ctx.runAction`. Everything stateful — calling the L1 proxy, tracking
- * loading/error, paging, filters, nesting a result view — lives here so that
- * adding a new view kind never means re-implementing that plumbing.
- */
-
-import { ChevronRight, Network } from 'lucide-react';
 import { memo, useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { callPluginDataSource } from '../api';
@@ -41,14 +31,9 @@ export interface PluginViewProps {
   /** Called when the view parses a better title out of the payload (tab rename). */
   onTitle?: (title: string) => void;
   onOpenCanvas?: (canvasId: string) => void;
-  /** Declared `primary_action`: a card that opens a contributed canvas view. */
-  primaryAction?: { open_canvas: string };
-  /** Card title; defaults to the canvas view's own title. */
-  primaryActionLabel?: string;
-  /** Card subtitle, worded by the plugin. */
-  primaryActionSublabel?: string;
 }
 
+/** Views stay pure; the action lifecycle around them (proxy call, paging, filters, nested result) lives here. */
 function PluginViewInner({
   slug,
   view,
@@ -60,10 +45,6 @@ function PluginViewInner({
   options,
   viewTitle,
   onTitle,
-  onOpenCanvas,
-  primaryAction,
-  primaryActionLabel,
-  primaryActionSublabel,
 }: PluginViewProps) {
   const setDetailModal = useUIStore((state) => state.setDetailModal);
   const [outcome, setOutcome] = useState<ActionOutcome | null>(null);
@@ -96,17 +77,17 @@ function PluginViewInner({
       requestRef.current?.abort();
       const controller = new AbortController();
       requestRef.current = controller;
-      setOutcome({ action, scopes, status: 'loading', page, filters });
+      const request = { action, scopes, page, filters };
+      setOutcome({ ...request, status: 'loading' });
 
       callPluginDataSource(slug, action.data_source, params, controller.signal)
         .then((result) => {
           if (controller.signal.aborted) return;
-          setOutcome({ action, scopes, status: 'success', data: result, page, filters });
+          setOutcome({ ...request, status: 'success', data: result });
         })
         .catch((error: unknown) => {
           if (controller.signal.aborted) return;
-          const message = error instanceof Error ? error.message : String(error);
-          setOutcome({ action, scopes, status: 'error', error: message, page, filters });
+          setOutcome({ ...request, status: 'error', error: error instanceof Error ? error.message : String(error) });
         });
     },
     [data, slug],
@@ -122,10 +103,9 @@ function PluginViewInner({
         output={childData}
         toolName={toolName}
         options={options}
-        onOpenCanvas={onOpenCanvas}
       />
     ),
-    [slug, toolName, options, onOpenCanvas],
+    [slug, toolName, options],
   );
 
   const ctx: ViewContext = useMemo(() => ({
@@ -143,31 +123,11 @@ function PluginViewInner({
   }), [slug, toolName, data, options, viewTitle, onTitle, setDetailModal, runAction, closeOutcome, outcome, renderChild]);
 
   if (!entry) {
-    // A manifest naming a view this build does not have: say so plainly rather
-    // than rendering nothing.
     return <div className="jx-pv-error">{t('该插件声明的展示类型不受支持：{view}', { view })}</div>;
   }
 
   const Component = entry.component;
-  const body = (
-    <>
-      {primaryAction && onOpenCanvas && (
-        <button
-          type="button"
-          className="jx-pv-canvasCard"
-          onClick={() => onOpenCanvas(primaryAction.open_canvas)}
-        >
-          <Network />
-          <span className="jx-pv-canvasCardText">
-            <strong>{primaryActionLabel || t('在画布中查看')}</strong>
-            {primaryActionSublabel && <small>{primaryActionSublabel}</small>}
-          </span>
-          <ChevronRight />
-        </button>
-      )}
-      <Component data={data} map={map || EMPTY_MAP} actions={actions} ctx={ctx} />
-    </>
-  );
+  const body = <Component data={data} map={map || EMPTY_MAP} actions={actions} ctx={ctx} />;
 
   if (entry.handlesOutcome || !outcome) {
     return <div className={`jx-pv-root${entry.fills ? ' jx-pv-root--fill' : ''}`}>{body}</div>;
@@ -197,7 +157,6 @@ function ActionOutcomePanel({
   onClose: () => void;
 }): ReactNode {
   const { action } = outcome;
-  const paged = !!action.result?.paged;
 
   return (
     <section className="jx-pv-outcome">
@@ -213,7 +172,7 @@ function ActionOutcomePanel({
       {outcome.status === 'success' && action.result && ctx.renderChild && (
         <>
           {ctx.renderChild({ view: action.result.view, map: action.result.map }, outcome.data)}
-          {paged && (
+          {action.result.paged && (
             <div className="jx-pv-pager">
               <button
                 type="button"

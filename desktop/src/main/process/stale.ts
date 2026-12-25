@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process';
 import { readFile, readdir, readlink } from 'node:fs/promises';
 import path from 'node:path';
 import type { NativeModule } from '../contracts/index.ts';
-import { localServerStrings as S } from '../strings/index.ts';
+import { localServerStrings as S } from '../strings/local-server.ts';
 import { attempt } from '../util/errors.ts';
 
 /** Whether a macOS/Linux command line is this install's server on this port. */

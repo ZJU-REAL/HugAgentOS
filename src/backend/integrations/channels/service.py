@@ -334,15 +334,13 @@ class ChannelService:
             raise AccessDeniedError(f"URL 校验失败: {exc}")
 
 
-def _mark_failed(db: Session, channel_id: str, error: Exception) -> None:
-    ChannelService(db).mark_failed(channel_id, error)
-
-
 async def _validate_or_fail(conn: ChannelConnection) -> None:
     try:
         await get_adapter(conn.channel_type).validate_credentials(conn)
     except Exception as exc:  # noqa: BLE001
-        await run_in_session(_mark_failed, conn.channel_id, exc)
+        await run_in_session(
+            lambda db, error: ChannelService(db).mark_failed(conn.channel_id, error), exc
+        )
         raise BadRequestError(f"凭据校验失败：{exc}")
 
 

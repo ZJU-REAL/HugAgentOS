@@ -29,7 +29,6 @@ export function ArchiveBrowser({ file, renderMember }: Props) {
   const [searching, setSearching] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
-    let active = true;
     async function load() {
       try {
         if (!url) throw new Error(t('此文件无法在线浏览，请下载后解压'));
@@ -40,13 +39,13 @@ export function ArchiveBrowser({ file, renderMember }: Props) {
             ? t('文件不存在或无权访问') : archiveError(payload.detail),
         );
         const data = unwrapData<ArchiveListing>(payload);
-        if (active) setState({ url, data });
+        if (!controller.signal.aborted) setState({ url, data });
       } catch (error) {
-        if (active) setState({ url, error: error instanceof Error ? error.message : archiveError(null) });
+        if (!controller.signal.aborted) setState({ url, error: error instanceof Error ? error.message : archiveError(null) });
       }
     }
     void load();
-    return () => { active = false; controller.abort(); };
+    return () => controller.abort();
   }, [url, attempt]);
 
   const retry = () => { setState({ url: '' }); setAttempt(value => value + 1); };

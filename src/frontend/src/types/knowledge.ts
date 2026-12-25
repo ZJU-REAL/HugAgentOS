@@ -141,8 +141,6 @@ export interface Catalog {
   kb: KBItem[];
 }
 
-// ── 知识库的 LLM Wiki / 概念图谱（自建库与具备该能力的外接后端共用） ──────────
-
 export type WikiPageType =
   | 'concept'
   | 'entity'

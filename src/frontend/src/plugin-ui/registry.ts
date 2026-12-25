@@ -1,13 +1,3 @@
-/**
- * The material library's registry — the one place a view kind is bound to a
- * component.
- *
- * Adding a view kind is a three-line change here plus the component file and
- * the matching entry in the backend's `VIEW_KINDS`. Nothing else in the host
- * refers to view kinds by name, which is what keeps the library extensible
- * without touching the render path.
- */
-
 import type { ComponentType } from 'react';
 
 import type { ViewProps } from './ViewProps';
@@ -19,18 +9,13 @@ import { GalleryView, LinkCardView, StatusListView, TabsView, TraceView, TreeGra
 
 export interface ViewEntry {
   component: ComponentType<ViewProps>;
-  /**
-   * True when the view places an action's result itself (the graph canvas puts
-   * it in a side panel). Everything else lets the host render the outcome
-   * beneath the view.
-   */
+  /** The view places an action's result itself; otherwise the host renders it beneath the view. */
   handlesOutcome?: boolean;
   /** Views that want the full height of a canvas rather than card flow. */
   fills?: boolean;
 }
 
 const VIEW_REGISTRY: Record<ViewKind, ViewEntry> = {
-  // A — document-shaped
   badge: { component: BadgeView },
   kv: { component: KVView },
   list: { component: ListView },
@@ -39,7 +24,6 @@ const VIEW_REGISTRY: Record<ViewKind, ViewEntry> = {
   sections: { component: SectionsView },
   metrics: { component: MetricsView },
 
-  // B — analytical
   timeseries: { component: TimeseriesView },
   ranking: { component: RankingView },
   comparison: { component: ComparisonView },
@@ -47,7 +31,6 @@ const VIEW_REGISTRY: Record<ViewKind, ViewEntry> = {
   score: { component: ScoreView },
   timeline: { component: TimelineView },
 
-  // C — container / interactive
   'tree-graph': { component: TreeGraphView, handlesOutcome: true, fills: true },
   gallery: { component: GalleryView },
   'status-list': { component: StatusListView },
@@ -56,10 +39,6 @@ const VIEW_REGISTRY: Record<ViewKind, ViewEntry> = {
   tabs: { component: TabsView },
 };
 
-function isViewKind(value: unknown): value is ViewKind {
-  return typeof value === 'string' && value in VIEW_REGISTRY;
-}
-
 export function getViewEntry(kind: string): ViewEntry | null {
-  return isViewKind(kind) ? VIEW_REGISTRY[kind] : null;
+  return kind in VIEW_REGISTRY ? VIEW_REGISTRY[kind as ViewKind] : null;
 }

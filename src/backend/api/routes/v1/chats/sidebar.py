@@ -14,23 +14,13 @@ from sqlalchemy.orm import Session
 
 router = APIRouter()
 
-
 SIDEBAR_ORDER_KEY = "sidebar_chat_order"
-
-
 SIDEBAR_ORDER_MAX = 500
 
 
 def _dedup_id_list(raw: Optional[list]) -> List[str]:
     """Clean + de-duplicate an id list, preserving first-seen order."""
-    seen: set = set()
-    out: List[str] = []
-    for cid in chat_session_context.clean_id_list(raw):
-        if cid in seen:
-            continue
-        seen.add(cid)
-        out.append(cid)
-    return out
+    return list(dict.fromkeys(chat_session_context.clean_id_list(raw)))
 
 
 @router.get("/sidebar-order", summary="获取侧边栏手动排序")

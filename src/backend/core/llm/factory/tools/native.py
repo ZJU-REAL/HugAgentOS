@@ -138,4 +138,3 @@ async def native_tools(
             toolkit, _api_scope, read_only=request.read_only or not request.allow_bash,
             skill_dirs={sid: loader.get_skill_dir(sid) for sid in skill_ids_to_register or []},
         )
-    return None

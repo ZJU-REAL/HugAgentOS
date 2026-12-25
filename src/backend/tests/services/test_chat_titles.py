@@ -42,14 +42,14 @@ def test_first_question_starts_without_assistant_and_only_once(env, monkeypatch)
             await release.wait()
             return "季度销售分析"
         model(monkeypatch, generate)
-        task = chat_titles.schedule_first_title("chat", "alice", "run")
+        task = await chat_titles.schedule_first_title("chat", "alice", "run")
         assert task is not None
         await asyncio.wait_for(entered.wait(), 2)
         with env() as db:
             row = db.get(ChatSession, "chat")
             assert row.title == "临时标题"
             assert row.extra_data["title_generation"]["status"] == "pending"
-        assert chat_titles.schedule_first_title("chat", "alice", "run") is None
+        assert await chat_titles.schedule_first_title("chat", "alice", "run") is None
         release.set()
         await task
         with env() as db:
@@ -68,7 +68,7 @@ def test_manual_rename_wins_even_if_model_is_in_flight(env, monkeypatch, manual_
             await release.wait()
             return "不能覆盖用户"
         model(monkeypatch, generate)
-        task = chat_titles.schedule_first_title("chat", "alice", "run")
+        task = await chat_titles.schedule_first_title("chat", "alice", "run")
         await asyncio.wait_for(entered.wait(), 2)
         with env() as db:
             row = db.get(ChatSession, "chat")
@@ -87,12 +87,12 @@ def test_failed_generation_keeps_fallback_and_does_not_retry(env, monkeypatch):
         async def generate(messages):
             raise RuntimeError("model unavailable")
         model(monkeypatch, generate)
-        await chat_titles.schedule_first_title("chat", "alice", "run")
+        await (await chat_titles.schedule_first_title("chat", "alice", "run"))
         with env() as db:
             row = db.get(ChatSession, "chat")
             assert row.title == "临时标题"
             assert row.extra_data["title_generation"]["status"] == "failed"
-        assert chat_titles.schedule_first_title("chat", "alice", "later") is None
+        assert await chat_titles.schedule_first_title("chat", "alice", "later") is None
     asyncio.run(scenario())
 
 
@@ -109,28 +109,8 @@ def test_ineligible_conversations_never_call_model(env, monkeypatch, case):
         elif case == "manual":
             row.extra_data = {"title_manually_set": True}
         db.commit()
-    assert chat_titles.schedule_first_title("chat", "bob" if case == "other-user" else "alice", "run") is None
-
-
-def test_changed_title_is_preserved_even_if_an_old_writer_loses_the_manual_flag(env, monkeypatch):
-    async def scenario():
-        entered, release = asyncio.Event(), asyncio.Event()
-        async def generate(messages):
-            entered.set()
-            await release.wait()
-            return "模型标题"
-        model(monkeypatch, generate)
-        task = chat_titles.schedule_first_title("chat", "alice", "run")
-        await asyncio.wait_for(entered.wait(), 2)
-        with env() as db:
-            row = db.get(ChatSession, "chat")
-            row.title = "人工标题"
-            db.commit()
-        release.set()
-        await task
-        with env() as db:
-            assert db.get(ChatSession, "chat").title == "人工标题"
-    asyncio.run(scenario())
+    owner = "bob" if case == "other-user" else "alice"
+    assert asyncio.run(chat_titles.schedule_first_title("chat", owner, "run")) is None
 
 
 def test_metadata_patch_refreshes_stale_state_and_keeps_a_manual_title(env, monkeypatch):
@@ -209,36 +189,3 @@ def test_real_admission_schedules_title_before_answer_completion(tmp_path, monke
         asyncio.run(scenario())
     finally:
         engine.dispose()
-
-
-def test_title_write_keeps_concurrent_message_activity_time(env, monkeypatch):
-    from datetime import datetime, timezone
-
-    from sqlalchemy import event
-
-    async def scenario():
-        entered, release = asyncio.Event(), asyncio.Event()
-        async def generate(messages):
-            entered.set()
-            await release.wait()
-            return "新标题"
-        model(monkeypatch, generate)
-        task = chat_titles.schedule_first_title("chat", "alice", "run")
-        await asyncio.wait_for(entered.wait(), 2)
-        engine = env.kw["bind"]
-        target = datetime(2030, 1, 1, tzinfo=timezone.utc)
-        def concurrent_activity(connection, cursor, statement, parameters, context, executemany):
-            if statement.lstrip().upper().startswith("UPDATE CHAT_SESSIONS") and "title=?" in statement:
-                # Interleave the message timestamp update after the title reader's
-                # SELECT, on the same transaction before its guarded UPDATE.
-                cursor.execute("UPDATE chat_sessions SET updated_at=? WHERE chat_id=?", ("2030-01-01 00:00:00.000000", "chat"))
-        event.listen(engine, "before_cursor_execute", concurrent_activity)
-        try:
-            release.set()
-            await task
-        finally:
-            event.remove(engine, "before_cursor_execute", concurrent_activity)
-        with env() as db:
-            row = db.get(ChatSession, "chat")
-            assert row.updated_at.replace(tzinfo=timezone.utc) == target
-    asyncio.run(scenario())

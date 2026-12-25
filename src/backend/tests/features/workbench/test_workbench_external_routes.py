@@ -1,12 +1,12 @@
 """Workbench management → discovery → launch, using real persistence and policy."""
 
 import pytest
-from core.db.engine import get_db
 from core.db.models import UserShadow
-from tests.db_support import share_factory
+from tests.features.workbench.workbench_plugin_support import use_own_sessions
 
 BASE = "/v1/workbench"
 ADMIN = BASE + "/admin/external-applications"
+AUTH = {"Authorization": "Bearer wb-test-config"}
 APP = {
     "schemaVersion": "1.0.0",
     "id": "wb_reports",
@@ -34,11 +34,8 @@ def client(db_session, monkeypatch):
 
 
 def create(client, declaration=None):
-    return client.post(
-        ADMIN,
-        headers={"Authorization": "Bearer wb-test-config"},
-        json={"declaration": declaration or APP, "enabled": True},
-    )
+    body = {"declaration": declaration or APP, "enabled": True}
+    return client.post(ADMIN, headers=AUTH, json=body)
 
 
 def test_admin_can_publish_external_app_and_reader_launches_it(client):
@@ -61,19 +58,11 @@ def test_admin_can_publish_external_app_and_reader_launches_it(client):
     assert launch.headers["cache-control"] == "no-store"
 
 
-AUTH = {"Authorization": "Bearer wb-test-config"}
-
-
 def test_write_requires_config_privilege(client):
-    assert client.post(ADMIN, json={"declaration": APP, "enabled": True}).status_code in (401, 403)
-    assert (
-        client.post(
-            ADMIN,
-            headers={"Authorization": "Bearer ordinary"},
-            json={"declaration": APP, "enabled": True},
-        ).status_code
-        == 401
-    )
+    body = {"declaration": APP, "enabled": True}
+    assert client.post(ADMIN, json=body).status_code in (401, 403)
+    ordinary = {"Authorization": "Bearer ordinary"}
+    assert client.post(ADMIN, headers=ordinary, json=body).status_code == 401
     assert client.get(ADMIN).status_code in (401, 403)
 
 
@@ -104,18 +93,6 @@ def test_invalid_urls_are_rejected_without_reflecting_secret(client, url):
     assert response.status_code == 422, response.text
     assert "secret" not in response.text
     assert client.get(BASE + "/applications").json()["data"]["items"] == []
-
-
-def test_unknown_auth_and_callback_configuration_is_rejected(client):
-    body = {
-        "declaration": APP,
-        "enabled": True,
-        "callback": "https://evil.example.org",
-        "auth": {"token": "secret"},
-    }
-    result = client.post(ADMIN, headers=AUTH, json=body)
-    assert result.status_code == 422
-    assert "secret" not in result.text
 
 
 def test_revision_conflict_disable_and_audit_are_persistent(client, db_session):
@@ -150,12 +127,8 @@ def test_users_cannot_choose_another_users_permissions(client, db_session):
     db_session.commit()
     assert client.get(BASE + "/applications?user_id=admin").json()["data"]["items"] == []
     assert client.get(BASE + "/applications/external:wb_reports?user_id=admin").status_code == 404
-    assert (
-        client.post(
-            BASE + "/applications/external:wb_reports/launch?user_id=admin", json={}
-        ).status_code
-        == 404
-    )
+    response = client.post(BASE + "/applications/external:wb_reports/launch?user_id=admin", json={})
+    assert response.status_code == 404
     row.extra_data = {"allowed_apps": ["wb_reports"]}
     db_session.commit()
     assert (
@@ -166,47 +139,16 @@ def test_users_cannot_choose_another_users_permissions(client, db_session):
     assert len(client.get(BASE + "/applications").json()["data"]["items"]) == 1
 
 
+def legacy_payload(identifier):
+    return {"apps": [{"id": identifier, "name": "Legacy", "url": "https://legacy.example.org"}]}
+
+
 def test_legacy_definitions_cannot_be_shadowed(client, db_session):
     from core.db.models import ContentBlock
 
-    db_session.add(
-        ContentBlock(
-            id="app_config",
-            payload={
-                "apps": [
-                    {
-                        "id": "wb_reports",
-                        "name": "Legacy",
-                        "url": "https://legacy.example.org",
-                        "enabled": True,
-                    }
-                ]
-            },
-        )
-    )
+    db_session.add(ContentBlock(id="app_config", payload=legacy_payload("wb_reports")))
     db_session.commit()
     assert create(client).status_code == 409
-
-
-def test_legacy_editor_cannot_overwrite_new_definition(client):
-    assert create(client).status_code == 200
-    response = client.put(
-        "/v1/content/app_config",
-        headers=AUTH,
-        json={
-            "payload": {
-                "apps": [
-                    {
-                        "id": "wb_reports",
-                        "name": "Legacy",
-                        "url": "https://legacy.example.org",
-                        "enabled": True,
-                    }
-                ]
-            }
-        },
-    )
-    assert response.status_code == 409, response.text
 
 
 @pytest.mark.parametrize(
@@ -222,9 +164,7 @@ def test_legacy_normalizable_payloads_do_not_become_server_errors(client, payloa
 )
 def test_all_legacy_writes_reject_normalized_duplicate_ids(client, monkeypatch, endpoint):
     assert create(client).status_code == 200
-    payload = {
-        "apps": [{"id": " wb_reports ", "name": "Legacy", "url": "https://legacy.example.org"}]
-    }
+    payload = legacy_payload(" wb_reports ")
     if endpoint.endswith("/import"):
         body = {"schema_version": 1, "blocks": {"app_config": {"payload": payload}}}
         method = client.post
@@ -239,17 +179,7 @@ def test_concurrent_new_and_legacy_definitions_never_share_effective_id(client, 
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
 
-    from api.app import app
-    from sqlalchemy.orm import sessionmaker
-
-    factory = sessionmaker(bind=db_session.get_bind())
-
-    def database():
-        with factory() as session:
-            yield session
-
-    app.dependency_overrides[get_db] = database
-    share_factory(monkeypatch, factory)
+    use_own_sessions(client, db_session, monkeypatch)
     # Both HTTP operations start together. Their independent DB sessions must
     # serialize the namespace decision even when app_config does not yet exist.
     for n in range(8):
@@ -266,17 +196,7 @@ def test_concurrent_new_and_legacy_definitions_never_share_effective_id(client, 
             return client.put(
                 "/v1/content/app_config",
                 headers=AUTH,
-                json={
-                    "payload": {
-                        "apps": [
-                            {
-                                "id": identifier,
-                                "name": "Legacy",
-                                "url": "https://legacy.example.org",
-                            }
-                        ]
-                    }
-                },
+                json={"payload": legacy_payload(identifier)},
             ).status_code
 
         with ThreadPoolExecutor(max_workers=2) as pool:

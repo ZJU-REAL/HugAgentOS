@@ -4,6 +4,7 @@ import hashlib
 import json
 
 from core.config.local_mode import local_mode_enabled
+from core.harness.registry.resource_owners import resource_owner
 from fastapi import HTTPException
 
 
@@ -27,13 +28,11 @@ def runtime_session(row):
 
 
 def application_binding(db, user_id, key, install_id, revision, scope, module_id, selected=None):
-    from core.harness.registry.resource_owners import resource_owner
     return resource_owner().binding(db, user_id, key, install_id, revision, scope, module_id, selected)
 
 
 def resolve_installation(db, row, user_id):
     if row.application_key is not None:
-        from core.harness.registry.resource_owners import resource_owner
         return resource_owner().resolve_installation(db, row, user_id)
     from core.capabilities.plugins.resources.installation import resolve
     selected = resolve(db, row.slug, user_id, row.install_id)
@@ -42,14 +41,18 @@ def resolve_installation(db, row, user_id):
     return selected
 
 
+def owns_chat(db, chat_id, user_id):
+    from core.db.models import ChatSession
+
+    chat = db.get(ChatSession, chat_id)
+    return chat is not None and chat.user_id == user_id and chat.deleted_at is None
+
+
 def validate(db, row, user_id, selected=None):
     if row.chat_id is not None:
         if row.application_key is not None or row.instance_id is not None:
             raise HTTPException(403, "resource_owner_invalid")
-        from core.db.models import ChatSession
-
-        chat = db.get(ChatSession, row.chat_id)
-        if chat is None or chat.user_id != user_id or chat.deleted_at is not None:
+        if not owns_chat(db, row.chat_id, user_id):
             raise HTTPException(403, "conversation_unavailable")
     else:
         if not row.application_key or not row.instance_id:

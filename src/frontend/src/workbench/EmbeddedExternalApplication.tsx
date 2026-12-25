@@ -38,9 +38,7 @@ function EmbedLaunchLoader({applicationKey, title, onRetry}: {
   return <ExternalEmbedFrame launch={launch} title={title} onRetry={onRetry}/>;
 }
 
-/** Optional standalone host; the generic route may pass its own validated launch
- * directly to ExternalEmbedFrame instead. Neither host uses a catalog URL.
- */
+/** The embedded URL comes from the validated launch, never from the catalog. */
 export function EmbeddedExternalApplication({applicationKey}: {applicationKey:string}) {
   const catalog = useApplicationDirectory();
   const [retry, setRetry] = useState(0);

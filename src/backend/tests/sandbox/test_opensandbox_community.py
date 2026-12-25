@@ -5,6 +5,7 @@ import builtins
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+from core.sandbox.constants import ADMISSION_TOKEN_KEY
 from core.sandbox.providers.opensandbox.provider import OpenSandboxProvider
 
 
@@ -30,7 +31,10 @@ def test_community_api_session_can_create_without_enterprise_modules(monkeypatch
     result = asyncio.run(provider._create_jupyter_sandbox(user_id="api_ak_test"))
     assert result is sandbox
     assert create.await_args.kwargs["volumes"] is None
-    assert not any("team" in key for key in create.await_args.kwargs["metadata"])
+    metadata = create.await_args.kwargs["metadata"]
+    assert not any("team" in key for key in metadata)
+    # Creation passed through the capacity ledger, which tags what it admitted.
+    assert metadata[ADMISSION_TOKEN_KEY]
 
 
 def test_authenticated_controller_renews_and_completes_snapshot_lifecycle(monkeypatch):

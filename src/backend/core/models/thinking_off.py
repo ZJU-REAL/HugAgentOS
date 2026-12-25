@@ -7,21 +7,19 @@ deployments only honour the ``/no_think`` soft switch in the prompt. Sending eve
 to every endpoint is wrong both ways: strict endpoints reject unknown fields, lenient ones
 ignore them and keep thinking.
 
-So the switch is a fact about the endpoint, observed rather than guessed from the model
-name. :func:`probe_thinking_off` sends one short request with no switch; a reply without
-thinking settles ``not_thinking`` (nothing to send). Otherwise it tries each candidate in
-turn and stops at the first one whose reply carries no thinking; a 400/422 means the
-endpoint refused that candidate. Nothing working settles ``unavailable``. A network, auth
-or 5xx failure is inconclusive and writes nothing.
+So the switch is observed, not guessed from the model name. :func:`probe_thinking_off`
+sends one short request with no switch; a reply without thinking settles ``not_thinking``
+(nothing to send). Otherwise it stops at the first candidate whose reply carries no
+thinking (a 400/422 refuses that candidate); nothing working settles ``unavailable``. A
+network, auth or 5xx failure is inconclusive and writes nothing.
 
-The answer is stored as ``extra_config.thinking_off``: probed on save, backfilled at startup
-for rows saved before this existed, and as a last resort settled once on first use and
-persisted. The request path only reads it. Until it is settled, a request sends what it
-sent before this existed (``chat_template_kwargs``, except auxiliary calls on the Responses
-wire, which sent nothing).
+The answer is stored as ``extra_config.thinking_off``: probed on save, backfilled at
+startup, and as a last resort settled once on first use; the request path only reads it.
+Until it is settled a request sends ``chat_template_kwargs``, except auxiliary calls on the
+Responses wire, which send nothing.
 
 Thinking-off stays a caller's intent ("fast" mode, auxiliary calls); this module only
-translates the intent to the wire. All reading and writing of the key happens here.
+translates it to the wire. All reading and writing of the key happens here.
 """
 
 from __future__ import annotations
@@ -46,12 +44,12 @@ _EFFORT_MINIMAL = "reasoning_effort_minimal"  # reasoning_effort / reasoning.eff
 _PROMPT = "no_think_prompt"  # "/no_think" ahead of the latest user message
 _UNAVAILABLE = "unavailable"  # the model thinks and no candidate turns it off
 
-# Probe order. The template switch goes first: it is what every endpoint received before
-# this was probed, so an endpoint it works for keeps the exact request it had.
+# Probe order. The template switch goes first: it is what unsettled endpoints are sent, so
+# an endpoint it works for keeps the exact request it had.
 _CANDIDATES = (_TEMPLATE_KWARGS, _TOP_LEVEL, _EFFORT_NONE, _EFFORT_MINIMAL, _PROMPT)
 _VALUES = frozenset({_NOT_THINKING, _UNAVAILABLE, *_CANDIDATES})
 _EFFORT_VALUE = {_EFFORT_NONE: "none", _EFFORT_MINIMAL: "minimal"}
-# Sent while an endpoint's control is not settled: the request every endpoint got before.
+# Sent while an endpoint's control is not settled.
 _UNSETTLED = _TEMPLATE_KWARGS
 
 _PROMPT_SWITCH = "/no_think"
@@ -95,9 +93,8 @@ def fingerprint(base_url: str, model_name: str, provider: str, api_protocol: Opt
 
 
 def control_or_unsettled(stored: Optional[str], key: str, *, legacy_switch: bool = True) -> str:
-    """The control to send: recorded, else settled in this process, else what the caller
-    sent before controls were probed (the template switch when ``legacy_switch``, else nothing).
-    """
+    """The control to send: recorded, else settled in this process, else the unsettled
+    default (the template switch when ``legacy_switch``, else nothing)."""
     known = stored or process_state().settled.get(key)
     if known:
         return known
@@ -422,11 +419,10 @@ def settle_in_background(endpoint: Any) -> None:
     task.add_done_callback(lambda t: t.cancelled() or t.exception())
 
 
-
 def control_for_model(resolved: Any) -> str:
     """The control a model built from ``resolved`` (a ``ResolvedModelConfig``) sends when
     its caller wants thinking off. Never waits: an unsettled endpoint gets the template
-    switch it always got, and its control is settled in the background for later builds.
+    switch, and its control is settled in the background for later builds.
     """
     from core.models.completions.single_turn import Endpoint
 

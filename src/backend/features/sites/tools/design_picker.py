@@ -1,9 +1,7 @@
-"""choose_design tool — pick one of three site-building design options (human-in-the-loop suspended choice).
+"""choose_design tool: the user picks one of several site designs.
 
-Piggybacks on the suspension-gating skeleton of ``_tool_confirmation`` (kind=design_pick):
-the tool coroutine ``await``s the user's click on the frontend DesignPickerCard, then
-resumes in place once chosen. Conditionally registered by agent_factory only in
-site-building chats (site-builder skill enabled).
+The tool coroutine waits (through ``core.llm.tools.confirmation``) for the click on the frontend
+DesignPickerCard. Registered only in chats with the site-builder skill enabled.
 """
 from core.llm.factory.tools.definitions import function_tool
 
@@ -30,7 +28,6 @@ _SKILL_MARKER = "site-builder"
 
 
 def skill_uses_choose_design(skill_id: str) -> bool:
-    """Whether the skill declares using choose_design (boundary match on the namespaced id)."""
     sid = skill_id.strip().lower()
     if sid == _SKILL_MARKER:
         return True
@@ -54,13 +51,8 @@ def register_choose_design(
     user_id: Optional[str] = None,
     scope=None,
 ) -> None:
-    """Register the ``choose_design`` tool (site-building chats only).
-
-    With ``interactive=False`` (batch/sub-agent/IM channels) the tool is still
-    registered, but calls immediately return "no selection UI, decide yourself" —
-    letting the same SKILL.md flow degrade gracefully in non-interactive scenarios
-    instead of erroring out on a missing tool.
-    """
+    """With ``interactive=False`` (batch/sub-agent/IM channels) the tool is still registered, but
+    answers "no selection UI, decide yourself", so the same SKILL.md flow works there."""
 
     async def choose_design(question: str, options: List[Dict[str, Any]]) -> ToolChunk:
         """让用户从多个设计方案预览图中选择一个（**会挂起等待用户点选**）。
@@ -115,8 +107,9 @@ def register_choose_design(
                 import asyncio
                 from fastapi import HTTPException
                 from core.infra.logging import user_id_var
-                from core.files.artifacts.local_reference import project_file_path
-                from core.files.artifacts.local_reference import reference_local_file
+                from core.files.artifacts.local_reference import (
+                    project_file_path, reference_local_file,
+                )
 
                 if not isinstance(image_path, str):
                     return _err(f"options[{i}].image_path 必须为字符串")
@@ -150,17 +143,12 @@ def register_choose_design(
             })
 
         result = await _mc.pick(
-            chat_id=chat_id,
-            question=q,
-            options=normalized,
-            interactive=interactive,
+            chat_id=chat_id, question=q, options=normalized, interactive=interactive,
         )
 
         status = result.get("status")
         if status == "chosen":
-            selected = next(
-                (o for o in normalized if o["id"] == result.get("option_id")), None
-            )
+            selected = next((o for o in normalized if o["id"] == result.get("option_id")), None)
             payload: Dict[str, Any] = {
                 "ok": True,
                 "selected_id": result.get("option_id"),

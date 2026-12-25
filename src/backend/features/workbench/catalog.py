@@ -38,8 +38,8 @@ def definitions(db, user_id=None, include_disabled=False, key=None):
         if item.get("legacyIcon") and not item["declaration"].get("icon"):
             item["declaration"] = {**item["declaration"], "icon": {"light": item["legacyIcon"]}}
     values.extend(external_values)
-    from features.workbench.migration_compat import active, app_config
-    config = {"apps": []} if active(db) else app_config(db)
+    from features.workbench.migration_compat import active, legacy_app_config
+    config = {"apps": []} if active(db) else legacy_app_config(db)
     for app in config["apps"]:
         values.append(
             {

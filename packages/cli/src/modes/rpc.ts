@@ -8,7 +8,7 @@
  * the client answers file_confirm / user_question itself.
  */
 import { createInterface } from 'node:readline';
-import type { ChatEvent, Engine, FileDecision, QuestionAnswer } from '../engine/engine.js';
+import type { ChatEvent, Engine, FileDecision, QuestionAnswer, SendOptions } from '../engine/engine.js';
 import { CliError, EXIT, HugAgentOSHttpError, errorMessage } from '../engine/errors.js';
 
 interface RpcOptions {
@@ -63,20 +63,27 @@ export async function runRpc(options: RpcOptions): Promise<number> {
   const streams = new Map<Id, { controller: AbortController; runId?: string }>();
   const pending = new Set<Promise<void>>();
 
-  const stream = async (id: Id, source: AsyncIterable<ChatEvent>, chatId?: string) => {
+  /** `followed` is the run a resume names; a send only learns its run id from the events. */
+  const stream = async (id: Id, open: (signal: AbortSignal) => AsyncIterable<ChatEvent>, chatId?: string, followed?: string) => {
     let runId: string | undefined;
     let status = 'completed';
-    for await (const event of source) {
-      if (event.type === 'run_started' && typeof event.run_id === 'string' && !runId) {
-        runId = event.run_id;
-        const entry = streams.get(id);
-        if (entry) entry.runId = runId;
+    const controller = new AbortController();
+    streams.set(id, { controller, runId: followed });
+    try {
+      for await (const event of open(controller.signal)) {
+        if (event.type === 'run_started' && typeof event.run_id === 'string' && !runId) {
+          runId = event.run_id;
+          const entry = streams.get(id);
+          if (entry) entry.runId = runId;
+        }
+        if (event.type === 'error') status = 'failed';
+        if (event.type === 'end' && typeof event.status === 'string' && event.status !== 'completed') {
+          status = event.status === 'cancelled' ? 'cancelled' : 'failed';
+        }
+        write({ event, request: id });
       }
-      if (event.type === 'error') status = 'failed';
-      if (event.type === 'end' && typeof event.status === 'string' && event.status !== 'completed') {
-        status = event.status === 'cancelled' ? 'cancelled' : 'failed';
-      }
-      write({ event, request: id });
+    } finally {
+      streams.delete(id);
     }
     return { status, chatId: chatId ?? null, runId: runId ?? null };
   };
@@ -93,26 +100,17 @@ export async function runRpc(options: RpcOptions): Promise<number> {
       case 'fork': return engine.fork(str(params, 'chatId')!, str(params, 'messageId', false));
       case 'send': {
         const chatId = str(params, 'chatId')!;
-        const controller = new AbortController();
-        streams.set(id, { controller });
-        try {
-          return await stream(id, engine.send(chatId, str(params, 'message')!, {
-            model: params.model as { providerId: string; modelName: string } | undefined,
-            attachments: params.attachments as { file_id: string; name: string; mime_type: string }[] | undefined,
-            signal: controller.signal,
-          }), chatId);
-        } finally {
-          streams.delete(id);
-        }
+        const message = str(params, 'message')!;
+        return stream(id, (signal) => engine.send(chatId, message, {
+          model: params.model as SendOptions['model'],
+          attachments: params.attachments as SendOptions['attachments'],
+          signal,
+        }), chatId);
       }
       case 'resume': {
-        const controller = new AbortController();
-        streams.set(id, { controller, runId: str(params, 'runId')! });
-        try {
-          return await stream(id, engine.resume(str(params, 'runId')!, num(params, 'fromOffset'), controller.signal));
-        } finally {
-          streams.delete(id);
-        }
+        const runId = str(params, 'runId')!;
+        const fromOffset = num(params, 'fromOffset');
+        return stream(id, (signal) => engine.resume(runId, fromOffset, signal), undefined, runId);
       }
       case 'activeRun': return engine.activeRun(str(params, 'chatId')!);
       case 'cancel': return engine.cancel(str(params, 'runId')!);

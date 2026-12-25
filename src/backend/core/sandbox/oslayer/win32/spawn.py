@@ -1,17 +1,13 @@
 """Starting a process under the sandbox token, and waiting for it.
 
-``subprocess`` cannot attach a token to a child, so the launch goes through
-``CreateProcessAsUserW`` directly. The returned object exposes the small slice
-of :class:`asyncio.subprocess.Process` its caller needs — ``pid``,
-``returncode``, ``kill()`` and ``wait()`` — so the runner's existing timeout and
-descendant-cleanup code works against it unchanged.
+``subprocess`` cannot attach a token to a child, so this calls ``CreateProcessAsUserW``
+directly. The returned object has the part of :class:`asyncio.subprocess.Process` the runner
+uses: ``pid``, ``returncode``, ``kill()`` and ``wait()``.
 
-Two things are deliberate for a long-lived caller. The child's environment is
-passed explicitly rather than inherited, because a server must not rewrite its
-own ``TEMP`` in order to redirect one command's scratch space. And only the
-three stdio handles are made inheritable, matching what ``subprocess`` itself
-does, and only while the child is created, so one command's handles cannot
-travel into another's child.
+The child's environment is passed explicitly, because a server must not rewrite its own
+``TEMP`` to redirect one command's scratch space. Only the three stdio handles are made
+inheritable, and only while the child is created, so one command's handles cannot travel
+into another's child.
 """
 
 from __future__ import annotations
@@ -39,9 +35,7 @@ def _environment_block(env: dict[str, str]) -> ctypes.Array:
 class TokenProcess:
     """A process running under the sandbox token.
 
-    ``returncode`` is read from the OS on demand rather than delivered by a
-    callback, so a caller that polls it — as the runner does — sees the exit as
-    soon as it happens without needing a watcher of its own.
+    ``returncode`` is read from the OS on demand, so a polling caller needs no watcher.
     """
 
     def __init__(

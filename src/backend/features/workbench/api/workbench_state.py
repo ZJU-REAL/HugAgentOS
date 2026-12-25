@@ -40,15 +40,8 @@ def routes(route_class, json_write):
         response.headers["Cache-Control"] = "private, no-store"
         return success_response(
             data=state.read(
-                db,
-                user.user_id,
-                key,
-                scope.packageRevision,
-                scope.installId,
-                scope.workspace,
-                scope.schemaVersion,
-                scope.origin,
-                scope.executionScope,
+                db, user.user_id, key, scope.packageRevision, scope.installId, scope.workspace,
+                scope.schemaVersion, scope.origin, scope.executionScope,
             )
         )
 
@@ -64,15 +57,8 @@ def routes(route_class, json_write):
         response.headers["Cache-Control"] = "private, no-store"
         return success_response(
             data=state.save(
-                db,
-                user.user_id,
-                key,
-                scope.packageRevision,
-                scope.installId,
-                scope.workspace,
-                body.model_dump(),
-                scope.origin,
-                scope.executionScope,
+                db, user.user_id, key, scope.packageRevision, scope.installId, scope.workspace,
+                body.model_dump(), scope.origin, scope.executionScope,
             )
         )
     return router

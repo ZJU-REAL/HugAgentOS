@@ -1,17 +1,8 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
+import { loadJsonPref, saveJsonPref } from '../../storage';
 
 const MIN_WIDTH = 48;
 const LS_PREFIX = 'jx.colw.';
-
-function loadWidths(storageKey?: string): Record<string, number> {
-  if (!storageKey) return {};
-  try { const raw = localStorage.getItem(LS_PREFIX + storageKey); return raw ? JSON.parse(raw) : {}; } catch { return {}; }
-}
-
-function saveWidths(storageKey: string | undefined, widths: Record<string, number>): void {
-  if (!storageKey) return;
-  try { localStorage.setItem(LS_PREFIX + storageKey, JSON.stringify(widths)); } catch { /* ignore */ }
-}
 
 interface HeaderCellProps {
   width?: number; resizable?: boolean; onResize?: (next: number) => void;
@@ -50,9 +41,9 @@ export function useResizableColumns<C extends AnyColumn>(
   opts?: { storageKey?: string },
 ): { columns: C[]; components: typeof RESIZABLE_COMPONENTS; tableProps: { tableLayout: 'fixed' } } {
   const storageKey = opts?.storageKey;
-  const [widths, setWidths] = useState<Record<string, number>>(() => loadWidths(storageKey));
+  const [widths, setWidths] = useState<Record<string, number>>(() => (storageKey ? loadJsonPref(LS_PREFIX + storageKey, {}) : {}));
   const handleResize = useCallback((colKey: string) => (next: number) => {
-    setWidths((prev) => { const merged = { ...prev, [colKey]: next }; saveWidths(storageKey, merged); return merged; });
+    setWidths((prev) => { const merged = { ...prev, [colKey]: next }; if (storageKey) saveJsonPref(LS_PREFIX + storageKey, merged); return merged; });
   }, [storageKey]);
 
   const columns = useMemo(() => baseColumns.map((col, idx) => {

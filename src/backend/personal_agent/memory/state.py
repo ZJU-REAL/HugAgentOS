@@ -21,17 +21,15 @@ def _set(agent, key, value):
     agent.config = config
 
 
-def busy(agent, now=None):
+def busy(agent):
     lease = (agent.config or {}).get(MEMORY_LEASE_KEY) or {}
-    return lease.get("until", 0) > (time.time() if now is None else now)
+    return lease.get("until", 0) > time.time()
 
 
-def hold(agent, owner, now=None, seconds=LEASE_SECONDS):
+def hold(agent, owner):
     """Take or renew the lease; False when another owner holds a live one."""
-    now = time.time() if now is None else now
-    lease = (agent.config or {}).get(MEMORY_LEASE_KEY) or {}
-    if lease.get("owner") not in (None, owner) and lease.get("until", 0) > now: return False
-    _set(agent, MEMORY_LEASE_KEY, {"owner": owner, "until": now + seconds})
+    if ((agent.config or {}).get(MEMORY_LEASE_KEY) or {}).get("owner") not in (None, owner) and busy(agent): return False
+    _set(agent, MEMORY_LEASE_KEY, {"owner": owner, "until": time.time() + LEASE_SECONDS})
     return True
 
 

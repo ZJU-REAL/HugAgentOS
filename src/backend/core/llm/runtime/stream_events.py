@@ -221,4 +221,3 @@ async def map_event(
     # the various *Start/*End) + DataBlockStart/Delta (model-produced
     # image_chunk — currently no downstream consumer and the configured models only take
     # images as input, so intentionally dropped; add a branch when support is needed).
-    return

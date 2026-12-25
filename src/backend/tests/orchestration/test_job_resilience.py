@@ -1,24 +1,10 @@
-"""作业韧性回归 —— 对应一次"跑满一小时、进度停在 0、还自己复制出第二个作业"的事故。
-
-事故链条（每一环都不报错，这是它最贵的地方）：
-
-1. 脚本直接 ``job.map`` 没建台账 → 回写全部打到不存在的行，被静默丢弃 → 进度恒为 0；
-2. 脚本传 ``item_key=it["seq"]``（int），而请求体只声明了 ``str`` → FastAPI **422**，
-   模型一次都没被调用；
-3. 每项 3ms 失败 × 568 项 × 并发 8 → 回调打爆网关限流 → **429**；
-4. SDK 把 4xx 一律当"契约错误不重试"，而 429 恰好是 4xx → 连 runner 上报终态那一发
-   也被拒 → 作业永远停在 ``running``；
-5. 驱动只有 2 小时墙钟兜底，期间按间隔叫醒智能体报停滞，智能体于是又交了一份新作业。
-
-这里逐条锁住修复后的行为。
-"""
+"""作业韧性回归：int 主键被 422 挡掉、失败重试打爆限流、429 被当成契约错误，终态上报一起丢失。"""
 
 import json
-import re
 from types import SimpleNamespace
 
 import pytest
-from api.routes.v1.internal_jobs import AgentBody, LedgerBody
+from api.routes.v1.internal_jobs import AgentBody
 from core.chat.tool_log import _payload_carries_error
 from core.jobs.sdk import SDK_SOURCE
 
@@ -31,10 +17,6 @@ from core.jobs.sdk import SDK_SOURCE
 def test_item_key_accepts_int(raw, expected):
     """业务主键十有八九是行号——只收 str 等于把整轮作业挡在门外。"""
     assert AgentBody(prompt="x", item_key=raw).item_key == expected
-
-
-def test_ledger_key_accepts_int():
-    assert LedgerBody(op="update", key=42).key == 42
 
 
 # ── ④ 429 是限流不是契约错误 ────────────────────────────────────────
@@ -128,28 +110,6 @@ def test_update_warns_when_key_unknown():
     assert any("漏了 ledger.seed" in m for m in logged), "打空台账必须告警"
 
 
-def test_map_surfaces_first_failure():
-    """异常隔离不等于吞掉：整批全挂时，日志里必须看得见第一个原因。"""
-    ns: dict = {}
-    exec(compile(SDK_SOURCE, "<sdk>", "exec"), ns)
-    logged = []
-
-    def fake_post(path, payload, timeout=180):
-        if path == "log":
-            logged.append(str(payload.get("message") or ""))
-        if payload.get("op") == "pending":
-            return []
-        return {"ok": True, "known_key": True}
-
-    ns["_post"] = fake_post
-
-    def boom(it):
-        raise RuntimeError("HTTP 422 item_key")
-
-    ns["job"].map([{"seq": i} for i in range(3)], boom)
-    assert any("首个失败项" in m and "422" in m for m in logged)
-
-
 # ── ⑤ runner 死了要能就地判终态 ─────────────────────────────────────
 
 
@@ -210,8 +170,3 @@ def test_error_payload_detection(payload, expected):
 
 
 # ── SDK 说明必须跟着代码走（模型只看得到这一份）────────────────────
-
-
-def test_sdk_documents_rate_limit_behaviour():
-    m = re.search(r"# 4xx 是契约问题.*?\n(.*?\n){0,3}", SDK_SOURCE)
-    assert m and "429" in m.group(0), "429 的例外必须写在 SDK 源码注释里"

@@ -10,6 +10,7 @@ import httpx
 from core.db.threads import run_in_session
 
 from core.capabilities.plugins.resources import store
+from core.harness.registry.resource_owners import resource_owner
 
 
 def _candidates(db, user_id, after, limit):
@@ -74,8 +75,6 @@ async def reconcile(user_id=None, after="", limit=100):
 
 
 def _collect(db):
-    from core.harness.registry.resource_owners import resource_owner
-
     resource_owner().collect(db)
     db.commit()
 
@@ -83,7 +82,6 @@ def _collect(db):
 @asynccontextmanager
 async def lifespan(app):
     from core.capabilities.plugins.resources import prewarm
-
     from core.capabilities.plugins.resources.deadlines import restore
 
     cursor = ""
@@ -99,8 +97,6 @@ async def lifespan(app):
         while True:
             await asyncio.sleep(int(os.getenv("PLUGIN_RESOURCE_RECONCILE_SECONDS", "30")))
             try:
-                from core.harness.registry.resource_owners import resource_owner
-
                 owner_cursor = await resource_owner().sweep(owner_cursor)
                 cursor = await reconcile(after=cursor)
                 await run_in_session(_collect)
@@ -115,6 +111,4 @@ async def lifespan(app):
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
-        from core.capabilities.plugins.resources.prewarm import stop
-
-        await stop()
+        await prewarm.stop()

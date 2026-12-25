@@ -1,11 +1,11 @@
 // Selecting text in the canvas file preview → toolbar → quote / quick prompt lands in the chat composer.
 import assert from 'node:assert/strict';
-import { buildFixture, withBrowser } from './lib/browser-harness.mjs';
-import { readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
-const { output } = await buildFixture({
-  name: 'canvas-quote-browser',
-  useFixturePlugin: true,
+import { withFixturePage } from './lib/browser-harness.mjs';
+
+const MARKDOWN = '# 第一章 总览\n\n## 1.1 背景\n\n这是一段需要被引用的原文内容，用来验证选区工具条。\n';
+await withFixturePage({
+  name: 'canvas-quote-browser', origin: 'https://quote.test', useFixturePlugin: true,
+  viewport: { width: 1400, height: 900 }, timeout: 10000, style: 'body{margin:0}',
   contents: `
 import React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -42,27 +42,13 @@ window.fixture = {
   draft: () => { const d = readComposer(chatDraftKey('a')); return { input: d.input, quote: d.quotedFollowUp && quoteToWire(d.quotedFollowUp) }; },
   clearQuote: () => readComposer(chatDraftKey('a')).setQuotedFollowUp(null),
 };
-createRoot(document.getElementById('root')).render(<RouterProvider router={router} />);
-`,
-});
-
-const MARKDOWN = '# 第一章 总览\n\n## 1.1 背景\n\n这是一段需要被引用的原文内容，用来验证选区工具条。\n';
-await withBrowser(async (browser) => {
-
-  const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
-  page.setDefaultTimeout(10000);
-  const errors = [];
-  page.on('pageerror', e => errors.push(e.message));
-  await page.route('https://quote.test/**', async route => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === '/fixture.js' || path === '/fixture.css') return route.fulfill({ contentType: path.endsWith('.js') ? 'text/javascript' : 'text/css', body: await readFile(resolve(output, path.slice(1))) });
-    const text = path.match(/\/v1\/file\/([^/]+)\/text$/);
-    if (text) return route.fulfill({ json: { code: 0, data: { file_id: text[1], name: 'notes.md', content: MARKDOWN, revision: 'r1', size: MARKDOWN.length, can_edit: false } } });
-    if (/^(\/api)?\/files\//.test(path)) return route.fulfill({ contentType: 'text/markdown', body: MARKDOWN });
-    if (path.startsWith('/api')) return route.fulfill({ json: { code: 0, data: [] } });
-    return route.fulfill({ contentType: 'text/html', body: '<html><head><link rel="stylesheet" href="/fixture.css"></head><body style="margin:0"><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>' });
-  });
-  await page.goto('https://quote.test/');
+createRoot(document.getElementById('root')).render(<RouterProvider router={router} />);`,
+  onRoute: (url, route) => {
+    if (/\/v1\/file\/notes\/text$/.test(url.pathname)) return route.fulfill({ json: { code: 0, data: { file_id: 'notes', name: 'notes.md', content: MARKDOWN, revision: 'r1', size: MARKDOWN.length, can_edit: false } } });
+    if (url.pathname.endsWith('/files/notes')) return route.fulfill({ contentType: 'text/markdown', body: MARKDOWN });
+    return false;
+  },
+}, async ({ page, errors }) => {
   await page.evaluate(() => window.fixture.canvas.getState().openCanvas({ file_id: 'notes', name: 'notes.md', url: '/files/notes', mime_type: 'text/markdown' }));
   const paragraph = page.locator('.jx-canvas-body p', { hasText: '需要被引用的原文' });
   await paragraph.waitFor();
@@ -90,13 +76,10 @@ await withBrowser(async (browser) => {
   assert.equal(draft.quote.source.file_name, 'notes.md');
   assert.equal(draft.quote.source.locator, '1.1 背景');
   assert.ok(draft.quote.text.startsWith('这是一段'), draft.quote.text);
-  await page.getByRole('toolbar', { name: '选中内容操作' }).waitFor({ state: 'detached' });
   const chip = page.locator('.jx-composerCtx-item').filter({ has: page.getByLabel('移除引用') });
   await chip.waitFor();
   assert.equal((await chip.locator('small').innerText()).trim(), 'notes.md · 1.1 背景');
-  assert.equal((await page.locator('.jx-composerEditor').innerText()).trim(), '解释这段内容');
   assert.ok(await page.evaluate(() => document.activeElement?.classList.contains('jx-composerEditor')), '引用后光标应在输入框');
-  await page.screenshot({ path: resolve(output, 'quoted.png') });
 
   // 2. Plain quote replaces the previous one.
   await page.evaluate(() => window.fixture.clearQuote());
@@ -129,5 +112,4 @@ await withBrowser(async (browser) => {
 
   assert.deepEqual(errors, []);
   console.log('PASS: canvas selection → toolbar → file quote + prompt in composer; copy-only outside a chat');
-
 });

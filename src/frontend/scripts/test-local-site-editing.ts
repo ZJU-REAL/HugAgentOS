@@ -1,26 +1,19 @@
 import assert from 'node:assert/strict';
+import { recordFetch } from './lib/ts-test-helpers';
 import { setHybridDual, listSites, prepareLocalSiteProject, openLocalSiteEditor,
   isLocalProject, isRegisteredLocalChat } from '../src/api';
 
-const requests: Array<{url: string; target: string | null}> = [];
-globalThis.fetch = async (url, init) => {
-  const path = String(url);
-  const target = new Headers(init?.headers).get('x-hugagent-target');
-  requests.push({url: path, target});
-  let data: unknown;
-  if (path.endsWith('/prepare')) data = { project_id: 'local-project', project_name: 'Site', source_dir: '/project/site' };
-  else if (path.endsWith('/edit')) data = { site_id: 'site-1', project_id: 'local-project', project_name: 'Site', chat_id: 'original-chat', source_dir: '/project/site' };
-  else if (path.endsWith('/local/site-sources')) data = { items: [
-    { site_id: 'site-1', project_id: 'local-project', chat_id: 'original-chat', source_dir: '/project/site' },
+const binding = { project_id: 'local-project', project_name: 'Site', source_dir: '/project/site' };
+const site = (site_id: string, permission: string) => ({ site_id, project_id: null, editable: false, permission });
+const requests = recordFetch(({ url }) => {
+  if (url.endsWith('/prepare')) return binding;
+  if (url.endsWith('/edit')) return { ...binding, site_id: 'site-1', chat_id: 'original-chat' };
+  if (url.endsWith('/local/site-sources')) return { items: [
+    { ...binding, site_id: 'site-1', chat_id: 'original-chat' },
     { site_id: 'site-view-only', project_id: 'local-project', chat_id: 'view-chat' },
   ] };
-  else data = { items: [
-    {site_id: 'site-1', project_id: null, editable: false, permission: 'admin'},
-    {site_id: 'site-2', project_id: null, editable: false, permission: 'admin'},
-    {site_id: 'site-view-only', project_id: null, editable: false, permission: 'view'},
-  ] };
-  return new Response(JSON.stringify({code: 200, data}));
-};
+  return { items: [site('site-1', 'admin'), site('site-2', 'admin'), site('site-view-only', 'view')] };
+});
 setHybridDual(true);
 await prepareLocalSiteProject();
 assert.equal(isLocalProject('local-project'), true);

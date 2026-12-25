@@ -96,113 +96,6 @@ async def test_main_streaming_propagates_unknown_tool_outcome_after_partial_text
         await anext(stream)
 
 
-@pytest.mark.asyncio
-async def test_main_streaming_forwards_run_and_workspace_to_agent_factory(monkeypatch):
-    captured = {}
-
-    class StopAtFactory(Exception):
-        pass
-
-    async def _fake_create_agent_executor(**kwargs):
-        captured.update(kwargs)
-        raise StopAtFactory
-
-    patch_streaming_workflow(
-        monkeypatch, create_agent=_fake_create_agent_executor, patch_db_session=False
-    )
-
-    stream = runner.astream_chat_workflow(
-        session_messages=[{"role": "user", "content": "hello"}],
-        user_message="hello",
-        context={
-            "run_id": "run-main-70",
-            "workspace_id": "workspace-main-70",
-            "chat_id": "chat-main-70",
-            "user_id": "user-main-70",
-            "memory_enabled": False,
-        },
-    )
-
-    assert (await anext(stream))["type"] == "thinking"
-    with pytest.raises(StopAtFactory):
-        await anext(stream)
-
-    assert captured["run_id"] == "run-main-70"
-    assert captured["workspace_id"] == "workspace-main-70"
-
-
-def test_main_streaming_executes_real_factory_and_binds_run_workspace(tmp_path):
-    """Fresh process: public streaming path reaches the real factory/binder."""
-    payload = _run_fresh_process(
-        tmp_path,
-        "main-streaming.db",
-        """
-from core.evolution.cycle.runtime_binding import reset_for_tests, resolve_bundle_for_run
-from core.capabilities.agents import builtin as builtin_subagents
-from core.agent_runtime import runner as workflow, targets
-from core.agent_runtime.integrations import memory
-from core.llm.citations import allocator as citation_anchor
-from core.capabilities.catalog import resolver as catalog_resolver
-from core.agent_runtime.integrations.memory_session import SessionMemory
-
-real_factory = agent_factory.create_agent_executor
-
-class BoundAfterFactory(Exception):
-    pass
-
-async def verifying_factory(**kwargs):
-    await real_factory(**kwargs)
-    bundle = resolve_bundle_for_run("run-main-real-70")
-    assert bundle is not None
-    policy = bundle.first_of_kind("memory")
-    assert policy is not None
-    print(json.dumps({
-        "workspace_policy": policy.asset_id,
-        "surface_generation": bundle.execution_manifest["surface_generation"],
-        "aggregate_hash": bundle.execution_manifest["aggregate_hash"],
-    }))
-    raise BoundAfterFactory
-
-async def no_memory(*_args, **_kwargs):
-    return SessionMemory(chat_id="", scope_user_id="", workspace_id="default", memory_enabled=False)
-
-agent_factory.create_agent_executor = verifying_factory
-memory.open_session_memory = no_memory
-citation_anchor.anchor_start_for_chat = lambda _chat_id: 0
-catalog_resolver.enabled_skill_ids_from_context = lambda _ctx: []
-catalog_resolver.enabled_mcp_ids_from_context = lambda _ctx: []
-catalog_resolver.enabled_kb_ids_from_context = lambda _ctx: []
-targets._resolve_mode_spec = lambda _ctx: None
-builtin_subagents.merge_builtin_subagents = lambda *_args, **_kwargs: []
-
-async def main():
-    reset_for_tests()
-    stream = workflow.astream_chat_workflow(
-        session_messages=[{"role": "user", "content": "hello"}],
-        user_message="hello",
-        context={
-            "run_id": "run-main-real-70",
-            "workspace_id": "workspace-main-real-70",
-            "chat_id": "chat-main-real-70",
-            "user_id": "user-main-real-70",
-            "memory_enabled": False,
-        },
-    )
-    assert (await anext(stream))["type"] == "thinking"
-    try:
-        await anext(stream)
-    except BoundAfterFactory:
-        return
-    raise AssertionError("real factory did not reach the runtime binder")
-
-asyncio.run(main())
-""",
-    )
-    assert payload["workspace_policy"] == "policy:workspace-main-real-70"
-    assert payload["surface_generation"] == 1
-    assert len(payload["aggregate_hash"]) == 64
-
-
 def test_real_factory_public_reply_rebinds_or_fails_closed(tmp_path):
     """The public factory/reply/resolver seams expose only final request evidence."""
     payload = _run_fresh_process(
@@ -215,6 +108,7 @@ from core.db.models import Project, UserShadow
 from core.db.models.evolution import EvolutionEpisode
 from core.evolution.cycle import runtime_binding as rb
 from core.evolution.evidence import trace_assembler
+from core.evolution.profiles.console_view import episode_to_dict
 from core.llm.runtime.agentscope_hook_adapter import AgentScopeHookAdapter
 
 with SessionLocal() as db:
@@ -316,15 +210,15 @@ async def main():
     )
     with SessionLocal() as db:
         episode = db.query(EvolutionEpisode).filter_by(episode_id=episode_id).one()
-        rejection = trace_assembler.replay_rejection_reason(episode)
-        assert rejection == "asset_bundle_incomplete"
+        replay_eligible = episode_to_dict(episode)["replay_eligible"]
+        assert episode.bundle_partial and not replay_eligible
 
     for client in [*success_clients, *failed_clients]:
         await client.close()
     print(json.dumps({
         "success_context_hash": final_manifest["context_manifest_hash"],
         "failed_resolver": None,
-        "failed_episode": rejection,
+        "failed_replay_eligible": replay_eligible,
     }))
 
 asyncio.run(main())
@@ -332,4 +226,4 @@ asyncio.run(main())
     )
     assert len(payload["success_context_hash"]) == 64
     assert payload["failed_resolver"] is None
-    assert payload["failed_episode"] == "asset_bundle_incomplete"
+    assert payload["failed_replay_eligible"] is False

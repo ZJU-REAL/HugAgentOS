@@ -27,7 +27,7 @@ export interface AgentItem extends CatalogItemBase {
   routeHint?: string;
 }
 
-// ── Skill Marketplace ────────────────────────────────────────────────────────
+// Skill Marketplace
 // Preloaded installable skills (synced from SkillHub featured). After install they become AdminSkill (user = private / admin = global).
 export interface MarketplaceSecretField {
   key: string;
@@ -77,7 +77,6 @@ export interface MarketplaceListResult {
   categories: string[];
 }
 
-// ── Plugin: an installable/removable unit packaging skills + MCP ─────────────
 export interface PluginRequiredSecret {
   key: string;
   label: string;
@@ -259,7 +258,7 @@ export interface MarketplaceSubmission {
   files?: string[];
 }
 
-// ── Sub-Agent Marketplace ────────────────────────────────────────────────────
+// Sub-Agent Marketplace
 // Preloaded (rewritten from Cherry featured) + community-listed installable sub-agents.
 // Install = clone under the user's own name as a private UserAgent, with "install
 // dependencies along" for the bound skills/tools.

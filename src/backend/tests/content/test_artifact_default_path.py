@@ -1,21 +1,19 @@
 """Relocating artifact modules must not relocate an existing local store."""
 import os
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
 
-@pytest.mark.parametrize("storage_path", [None, "", "configured"])
+@pytest.mark.parametrize("storage_path", ["", "configured"])
 def test_artifact_store_root_survives_module_relocation(tmp_path, storage_path):
     backend = Path(__file__).resolve().parents[2]
     expected = backend.parent / "result" / "artifacts"
-    env = dict(os.environ, PYTHONPATH=str(backend))
-    env.pop("STORAGE_PATH", None)
-    if storage_path is not None:
-        env["STORAGE_PATH"] = "" if not storage_path else str(tmp_path / storage_path)
+    env = dict(os.environ, PYTHONPATH=str(backend), STORAGE_PATH="")
     if storage_path:
+        env["STORAGE_PATH"] = str(tmp_path / storage_path)
         expected = tmp_path / storage_path / "artifacts"
     result = subprocess.run(
         [sys.executable, "-c", "from core.files.artifacts.store import _STORE_DIR; print(_STORE_DIR)"],

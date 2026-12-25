@@ -1,10 +1,8 @@
 """Sandbox session keepalive for long-running workflows.
 
-A worker/reviewer agent can stream model output (thinking, huge tool-call
-arguments) for well past the idle threshold without issuing a single sandbox
-call; the idle reaper then reclaims the session mid-run. Callers start a
-keepalive task for the phase during which the session must stay alive and
-cancel it in their ``finally``.
+An agent can stream model output past the idle threshold without a single sandbox call, and
+the idle reaper would then reclaim its session mid-run. Callers start a keepalive task for
+that phase and cancel it in their ``finally``.
 """
 
 from __future__ import annotations
@@ -24,12 +22,9 @@ def _interval_s() -> float:
 
 
 def start_session_keepalive(session_id: str) -> asyncio.Task:
-    """Spawn a task that periodically marks ``session_id`` as active.
+    """Spawn a task that periodically marks ``session_id`` as active; the caller cancels it.
 
-    The provider and its ``touch_session`` are resolved once; providers whose
-    ``touch_session`` is a no-op (no such session yet) are touched again on the
-    next tick — the session may be created later in the phase.
-    Cancel the returned task when the phase ends.
+    A touch may be a no-op: the session can be created later in the phase.
     """
 
     async def _run() -> None:

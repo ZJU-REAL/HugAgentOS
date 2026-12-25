@@ -1,20 +1,25 @@
 """Browser OAuth install flow for remote MCP servers."""
 from __future__ import annotations
-from core.capabilities.mcp.management import materialize_mcp_http_connection as market_dependency_materialize_mcp_http_connection
 import asyncio
 import contextlib
 import json
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 from urllib.parse import parse_qs, urlparse
 from core.db.models import AdminMcpServer
 from core.harness.registry.marketplace_catalog import marketplace_catalog
 from core.infra.crypto import decrypt_secret, encrypt_secret
 from core.infra.exceptions import BadRequestError, ResourceNotFoundError
 from core.infra.ephemeral import get_ephemeral_state
-from core.capabilities.mcp.management import mcp_oauth_bundle_storage_key, probe_mcp_connectivity, refresh_mcp_caches, validate_remote_mcp_url
+from core.capabilities.mcp.management import (
+    materialize_mcp_http_connection,
+    mcp_oauth_bundle_storage_key,
+    probe_mcp_connectivity,
+    refresh_mcp_caches,
+    validate_remote_mcp_url,
+)
 from mcp.shared.auth import AuthorizationCodeResult, OAuthClientInformationFull, OAuthClientMetadata
 from sqlalchemy.orm import Session
 from core.capabilities.mcp import oauth_client, oauth_storage, private_servers
@@ -23,8 +28,6 @@ from core.capabilities.constants import MCP_OAUTH_CLIENT_NAME
 
 
 FLOW_TTL_SECONDS = 10 * 60
-
-
 DISCOVERY_GRACE_SECONDS = 5.0
 
 
@@ -69,6 +72,10 @@ def state_key(state: str) -> str:
     return f"mcp:oauth:state:{state}"
 
 
+async def _put_state(key: str, payload: Dict[str, Any]) -> None:
+    await get_ephemeral_state().put(key, oauth_storage.compact_json(payload), ttl=FLOW_TTL_SECONDS)
+
+
 async def store_flow_status(flow: OAuthInstallFlow) -> None:
     payload = {
         "flow_id": flow.flow_id,
@@ -79,11 +86,7 @@ async def store_flow_status(flow: OAuthInstallFlow) -> None:
         "error": flow.error,
         "result": dict(flow.result or {}),
     }
-    await get_ephemeral_state().put(
-        flow_key(flow.flow_id),
-        json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
-        ttl=FLOW_TTL_SECONDS,
-    )
+    await _put_state(flow_key(flow.flow_id), payload)
 
 
 def purge_expired_flows() -> None:
@@ -97,12 +100,15 @@ def get_version(db: Session, slug: str) -> tuple[Any, Any]:
     return marketplace_catalog().mcp_version(db, slug)
 
 
+def _auth_methods(version) -> List[Dict[str, Any]]:
+    return marketplace_catalog().normalize_auth_config(
+        version.auth_config, list(version.auth_schema or [])
+    )["methods"]
+
+
 def _oauth_method(db: Session, slug: str, auth_method: str):
     _, version = get_version(db, slug)
-    auth_config = marketplace_catalog().normalize_auth_config(
-        version.auth_config, list(version.auth_schema or [])
-    )
-    method = next((row for row in auth_config["methods"] if row["id"] == auth_method), None)
+    method = next((row for row in _auth_methods(version) if row["id"] == auth_method), None)
     return method, marketplace_catalog().mcp_oauth_admin_client(db, slug) is not None
 
 
@@ -118,8 +124,6 @@ async def start_oauth_install(
     client_secret: str = "",
 ) -> Dict[str, str]:
     """Start a browser OAuth install and wait only until the authorize URL is known."""
-
-
     from core.db.threads import run_in_session
 
     purge_expired_flows()
@@ -134,16 +138,14 @@ async def start_oauth_install(
         raise BadRequestError(message="该 OAuth 服务需要 Client ID")
     if not admin_app and method.get("client_secret_required") and not client_secret.strip():
         raise BadRequestError(message="该 OAuth 服务需要 Client Secret")
-    flow_id = f"mcpoauth_{uuid.uuid4().hex}"
-    callback_url = oauth_client.callback_url(api_base)
     flow = OAuthInstallFlow(
-        flow_id=flow_id,
+        flow_id=f"mcpoauth_{uuid.uuid4().hex}",
         slug=slug,
         owner_user_id=owner_user_id,
         installed_by=installed_by,
         auth_method=auth_method,
         credentials=dict(credentials or {}),
-        callback_url=callback_url,
+        callback_url=oauth_client.callback_url(api_base),
         client_id=client_id.strip(),
         client_secret=client_secret.strip(),
     )
@@ -192,33 +194,50 @@ async def launch(flow: OAuthInstallFlow) -> Dict[str, str]:
     }
 
 
+def probe_candidate(
+    *,
+    display_name: str,
+    description: Optional[str],
+    transport: str,
+    url: Optional[str],
+    headers: Dict[str, str],
+    extra_config: Dict[str, Any],
+) -> AdminMcpServer:
+    """A transient, disabled row that only carries the connection being authorized."""
+    return AdminMcpServer(
+        server_id=f"oauth_probe_{uuid.uuid4().hex[:16]}",
+        display_name=display_name,
+        description=description or "",
+        transport=transport,
+        url=url,
+        headers=headers,
+        args=[],
+        env_vars={},
+        env_inherit=[],
+        is_enabled=False,
+        extra_config=extra_config,
+    )
+
+
 def _flow_inputs(db, flow: "OAuthInstallFlow"):
     """What the OAuth probe needs from the market listing, read in one session."""
     item, version = get_version(db, flow.slug)
-    auth_config = marketplace_catalog().normalize_auth_config(
-        version.auth_config, list(version.auth_schema or [])
-    )
-    method = next(row for row in auth_config["methods"] if row["id"] == flow.auth_method)
+    method = next(row for row in _auth_methods(version) if row["id"] == flow.auth_method)
     headers = marketplace_catalog().installation_secrets(
         version,
         flow.credentials,
         {},
         auth_method=flow.auth_method,
     )
-    candidate = AdminMcpServer(
-        server_id=f"oauth_probe_{uuid.uuid4().hex[:16]}",
+    candidate = probe_candidate(
         display_name=item.display_name,
-        description=item.description or "",
+        description=item.description,
         transport=version.transport,
         url=version.url,
         headers=headers,
-        args=[],
-        env_vars={},
-        env_inherit=[],
-        is_enabled=False,
         extra_config={},
     )
-    runtime_url, _ = market_dependency_materialize_mcp_http_connection(version.url, headers)
+    runtime_url, _ = materialize_mcp_http_connection(version.url, headers)
     policy = marketplace_catalog().mcp_oauth_install_policy(db, flow.slug, runtime_url)
     return method, candidate, runtime_url, policy
 
@@ -237,7 +256,7 @@ def _private_inputs(flow: "OAuthInstallFlow"):
         headers=headers,
         icon=target.get("icon"),
     )
-    runtime_url, _ = market_dependency_materialize_mcp_http_connection(candidate.url, headers)
+    runtime_url, _ = materialize_mcp_http_connection(candidate.url, headers)
     method = {"client_registration": "auto", "scopes": list(target.get("scopes") or [])}
     # A user-supplied endpoint never inherits the admin-published network allowance.
     policy = {
@@ -249,7 +268,7 @@ def _private_inputs(flow: "OAuthInstallFlow"):
 
 async def run_flow(flow: OAuthInstallFlow) -> None:
     """Drive one OAuth install; it may wait minutes for the user and holds no session."""
-    from core.db.threads import run_in_session
+    from core.db.threads import run_db, run_in_session
 
     try:
         if flow.grant_target is not None:
@@ -365,27 +384,20 @@ async def run_flow(flow: OAuthInstallFlow) -> None:
         await store_flow_status(flow)
         if flow.grant_target is not None:
             flow.result = await run_in_session(flow.grant_target.save, bundle, candidate.tools_json)
-            refresh_mcp_caches()
-            flow.status = "completed"
-            await store_flow_status(flow)
-            return
-        if flow.private_target is not None:
+            await run_db(refresh_mcp_caches)
+        elif flow.private_target is not None:
             headers = dict(flow.private_target.get("headers") or {})
-            headers[mcp_oauth_bundle_storage_key()] = json.dumps(
-                bundle, ensure_ascii=False, separators=(",", ":")
-            )
+            headers[mcp_oauth_bundle_storage_key()] = oauth_storage.compact_json(bundle)
             flow.result = await private_servers.save_private_server(candidate, headers)
-            flow.status = "completed"
-            await store_flow_status(flow)
-            return
-        flow.result = await marketplace_catalog().install_market_item(
-            flow.slug,
-            owner_user_id=flow.owner_user_id,
-            installed_by=flow.installed_by,
-            credentials=flow.credentials,
-            auth_method=flow.auth_method,
-            oauth_bundle=bundle,
-        )
+        else:
+            flow.result = await marketplace_catalog().install_market_item(
+                flow.slug,
+                owner_user_id=flow.owner_user_id,
+                installed_by=flow.installed_by,
+                credentials=flow.credentials,
+                auth_method=flow.auth_method,
+                oauth_bundle=bundle,
+            )
         flow.status = "completed"
         await store_flow_status(flow)
     except BaseException as exc:  # noqa: BLE001
@@ -418,37 +430,29 @@ async def complete_callback(
     public_raw = await get_ephemeral_state().get(flow_key(flow_id))
     if not flow and not public_raw:
         raise ResourceNotFoundError("mcp_oauth_flow", flow_id)
-    await get_ephemeral_state().put(
+    await _put_state(
         callback_key(flow_id),
-        json.dumps(
-            {
-                "code": encrypt_secret(code) if code else "",
-                "state": state,
-                "iss": iss,
-                "error": error,
-            },
-            ensure_ascii=False,
-            separators=(",", ":"),
-        ),
-        ttl=FLOW_TTL_SECONDS,
+        {
+            "code": encrypt_secret(code) if code else "",
+            "state": state,
+            "iss": iss,
+            "error": error,
+        },
     )
+    status = "failed" if error else "processing_callback"
     if flow:
         flow.callback_code = code
         flow.callback_state = state
         flow.callback_issuer = iss
         flow.error = error
-        flow.status = "failed" if error else "processing_callback"
+        flow.status = status
         flow.callback_received.set()
         await store_flow_status(flow)
     else:
         payload = json.loads(public_raw)
-        payload["status"] = "failed" if error else "processing_callback"
+        payload["status"] = status
         payload["error"] = error
-        await get_ephemeral_state().put(
-            flow_key(flow_id),
-            json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
-            ttl=FLOW_TTL_SECONDS,
-        )
+        await _put_state(flow_key(flow_id), payload)
 
 
 async def cancel_flow(flow_id: str, *, owner_user_id: Optional[str]) -> Dict[str, Any]:
@@ -478,7 +482,7 @@ async def get_flow_status(flow_id: str, *, owner_user_id: Optional[str]) -> Dict
 
 @dataclass
 class OauthState:
-    flows: Dict[str, OAuthInstallFlow] = field(default_factory=lambda: {})
+    flows: Dict[str, OAuthInstallFlow] = field(default_factory=dict)
 
 
 _STATE = OauthState()

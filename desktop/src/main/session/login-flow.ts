@@ -30,13 +30,6 @@ export async function startDeviceLogin(ctx: FlowContext): Promise<void> {
   const { session, deviceLogin: login, http } = ctx;
   const requestedGeneration = login.generation();
   const releaseStart = await login.startLock.lock();
-  let startHeld = true;
-  const dropStart = () => {
-    if (startHeld) {
-      startHeld = false;
-      releaseStart();
-    }
-  };
   try {
     if (login.generation() !== requestedGeneration) return;
     const existing = login.attempt;
@@ -100,10 +93,10 @@ export async function startDeviceLogin(ctx: FlowContext): Promise<void> {
     login.attempt = attempt;
     login.setView({ status: 'pending', message: sessionStrings.loginPendingConfirm, confirm_code: attempt.grant.confirm_code });
     if (!(await openBrowser(ctx, attempt.grant))) login.setMessage(sessionStrings.loginBrowserOpenFailed);
-    dropStart();
+    releaseStart();
     await pollUntilSettled(ctx, attempt);
   } finally {
-    dropStart();
+    releaseStart();
   }
 }
 

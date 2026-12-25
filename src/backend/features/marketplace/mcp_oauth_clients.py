@@ -45,10 +45,12 @@ def admin_client(db: Session, slug: str) -> Optional[Tuple[str, str]]:
 
 
 def has_admin_client(db: Session, slug: str) -> bool:
-    return (
-        db.query(McpMarketOAuthClient.slug).filter(McpMarketOAuthClient.slug == slug).first()
-        is not None
-    )
+    return db.query(McpMarketOAuthClient.slug).filter(McpMarketOAuthClient.slug == slug).first() is not None
+
+
+def admin_client_slugs(db: Session) -> set[str]:
+    """Listings with an administrator OAuth App, for annotating a whole list at once."""
+    return {slug for (slug,) in db.query(McpMarketOAuthClient.slug)}
 
 
 def save_admin_client(
@@ -84,13 +86,12 @@ def clear_admin_client(db: Session, slug: str) -> None:
     )
 
 
-def present_oauth_methods(db: Session, slug: str, auth_config: Dict[str, Any]) -> Dict[str, Any]:
+def present_oauth_methods(auth_config: Dict[str, Any], *, configured: bool) -> Dict[str, Any]:
     """Annotate OAuth methods with their effective registration for API consumers.
 
-    With an administrator OAuth App configured, installers are never asked for
+    With an administrator OAuth App ``configured``, installers are never asked for
     a Client ID or secret, even on templates that would otherwise require one.
     """
-    configured = has_admin_client(db, slug)
     methods = []
     for method in auth_config.get("methods") or []:
         if method.get("type") == "oauth2":
@@ -132,11 +133,7 @@ def apply_oauth_policy(
     if registration == "admin_app":
         if (client_id or "").strip() or not has_admin_client(db, slug):
             save_admin_client(
-                db,
-                slug,
-                client_id=client_id or "",
-                client_secret=client_secret or "",
-                updated_by=updated_by,
+                db, slug, client_id=client_id or "", client_secret=client_secret or "", updated_by=updated_by,
             )
         elif (client_secret or "").strip():
             row = db.query(McpMarketOAuthClient).filter(McpMarketOAuthClient.slug == slug).first()
@@ -164,9 +161,8 @@ def apply_oauth_policy(
 def submission_auth_config(bundle: Dict[str, Any]) -> Dict[str, Any]:
     """OAuth contract for listing a user's OAuth-connected MCP, never its credentials.
 
-    Installers each authorize on their own.  When the submitter registered
-    automatically, installers will too; when they brought their own OAuth App,
-    installers must as well until an administrator configures a shared one.
+    When the submitter brought their own OAuth App, installers must as well until an
+    administrator configures a shared one.
     """
     manual = bundle.get("client_registration") == "manual"
     scope = str((bundle.get("client_metadata") or {}).get("scope") or "")

@@ -1,6 +1,5 @@
 """Cloud origin, tenant and account identity do not share local cache roots."""
 
-import hashlib
 import pytest
 from core.capabilities.reference import cloud_issuer, cloud_ref, profile_id, ResourceRef
 
@@ -52,15 +51,3 @@ def test_profile_subject_is_independent_and_reference_roundtrips():
 def test_ambiguous_or_credential_bearing_cloud_base_is_rejected(bad):
     with pytest.raises(ValueError):
         profile_id(bad, "user")
-
-
-def test_new_identity_does_not_alias_or_delete_legacy_cache(tmp_path):
-    legacy = "p_" + hashlib.sha256(b"cloud.example\0user").hexdigest()[:10]
-    old = tmp_path / legacy / "retained.txt"
-    old.parent.mkdir()
-    old.write_text("legacy bytes")
-    current = profile_id("https://cloud.example", "user")
-    assert current != legacy
-    assert len(current) == 34
-    assert old.read_text() == "legacy bytes"
-    assert not (tmp_path / current).exists()

@@ -63,12 +63,9 @@ def _safe_exception_chain(exc: BaseException) -> list[dict[str, str]]:
     return chain
 
 
-# Off unless someone creates the marker file inside the container:
-#   docker exec <backend> touch /tmp/jx-wire-dump
-# Then the next model call writes its exact request body to /tmp/jx-wire.json.
-# A marker file rather than an env var so it can be flipped on a running
-# container without a restart — the point is to capture what a live
-# conversation actually sends when a first token comes back slow.
+# While the marker file exists (docker exec <backend> touch /tmp/jx-wire-dump), each model
+# call writes its exact request body to /tmp/jx-wire.json. A file rather than an env var so
+# it can be flipped on a running container, to capture what a live slow conversation sends.
 _WIRE_DUMP_MARKER = "/tmp/jx-wire-dump"
 _WIRE_DUMP_PATH = "/tmp/jx-wire.json"
 
@@ -115,19 +112,16 @@ def _build_chat_template_kwargs(*, reasoning_effort: str | int | None) -> dict:
 def _reasoning_steps(msg: Msg) -> list[list[Any]]:
     """Split one Msg's blocks into the ReAct steps it accumulated.
 
-    A whole ReAct loop lands in a single Msg: ``AgentScope`` extends the last assistant
-    message in place on every step (``agent/_agent.py``), so one Msg can hold
-    think → call → result → think → call → result → think → answer. The parent formatter
-    already flushes a separate assistant row per step; splitting on the same boundaries is
-    what lets each row carry the reasoning that produced *it*. Attaching the Msg's whole
-    reasoning to every row instead would rewrite history — the second tool call would
-    appear to have been reasoned with conclusions drawn after it — and would resend the
-    same text once per step, diverging from what the IR budgeted for it once.
+    AgentScope extends the last assistant message in place on every step
+    (``agent/_agent.py``), so one Msg can hold a whole think → call → result → … → answer
+    loop. The parent formatter flushes an assistant row per step; splitting on the same
+    boundaries lets each row carry the reasoning that produced *it*. Attaching the whole
+    reasoning to every row would rewrite history (a call reasoned with later conclusions)
+    and resend text the IR budgeted for once.
 
     The parent flushes when a tool result or hint arrives and something is pending, so a
     step ends exactly there. Thinking blocks never make a row pending on their own.
     """
-
     steps: list[list[Any]] = []
     current: list[Any] = []
     pending = False
@@ -147,16 +141,13 @@ def _reasoning_steps(msg: Msg) -> list[list[Any]]:
 class ReasoningEchoChatFormatter(ReasoningReplayMixin, NoDiskToolMediaMixin, OpenAIChatFormatter):
     """OpenAI wire format, except the model's own reasoning is handed back to it.
 
-    ``OpenAIChatFormatter`` drops every ThinkingBlock, since the OpenAI API has no field
-    for reasoning in conversation history. Thinking-mode endpoints such as DeepSeek V4
-    invert that rule: an assistant message that arrives without the ``reasoning_content``
-    it produced is refused with a 400, which in practice kills exactly the turns that
-    called a tool — the only ones that send an assistant message back — so the symptom is
-    an answer cut off the moment the tools finish.
+    ``OpenAIChatFormatter`` drops every ThinkingBlock: the OpenAI API has no field for
+    reasoning in history. Thinking-mode endpoints such as DeepSeek V4 refuse with a 400 an
+    assistant message without the ``reasoning_content`` it produced, which kills exactly the
+    turns that called a tool: the answer is cut off the moment the tools finish.
 
-    A step that did no thinking sends no field at all, matching deepseek-harness
-    (``reasoning.length > 0 ? { reasoning_content } : {}``). Endpoints that never emit
-    reasoning on this channel, OpenAI included, therefore see a byte-identical request.
+    A step that did no thinking sends no field at all (as deepseek-harness does), so
+    endpoints that never emit reasoning on this channel see a byte-identical request.
 
     The field is the one the endpoint itself uses, probed at configuration time into
     ``extra_config.reasoning_field`` (see :mod:`core.models.reasoning_fields`).
@@ -179,6 +170,21 @@ class ReasoningEchoChatFormatter(ReasoningReplayMixin, NoDiskToolMediaMixin, Ope
                             row.update(echo)
                 messages.extend(rows)
         return messages
+
+
+def _untyped_body(create):
+    """``chat.completions.create`` with messages and tools sent as given.
+
+    The SDK rebuilds typed parameters key by key on every call, on the event loop, which on
+    a long turn costs more than serialising the request. Ours are plain JSON already, so
+    they go through ``extra_body``, which the SDK merges into the same request body as is.
+    """
+
+    async def issue(*, messages, tools=None, extra_body=None, **params):
+        body = {"messages": messages, **({"tools": tools} if tools else {}), **(extra_body or {})}
+        return await create(messages=[], extra_body=body, **params)
+
+    return issue
 
 
 class OpenAICompatClientMixin:
@@ -229,8 +235,8 @@ class OpenAICompatChatModel(
 ):
     """OpenAIChatModel subclass: injects a custom http_client + extra_body; optional Azure OpenAI client.
 
-    Pinned to agentscope==2.0.0: the ``_call_api`` body is copied from the parent class (2.0.0);
-    sync it when upgrading upstream.
+    The ``_call_api`` body is copied from the parent class (agentscope 2.0.0); sync it when
+    upgrading upstream.
     """
 
     # Recorded on every model step so replay knows which wire format produced it.
@@ -244,11 +250,9 @@ class OpenAICompatChatModel(
         parameters: "OpenAIChatModel.Parameters",
         stream: bool,
         http_client: httpx.AsyncClient,
-        # Required, no default: AS2 uses context_size to compute the compaction trigger threshold
-        # (trigger_ratio × context_size). We once silently inherited the upstream 128000 default,
-        # causing a real 256k model to repeatedly trigger compaction at half its window.
-        # The source of truth is context_length from the Config admin model configuration
-        # (resolved inside make_chat_model).
+        # Required, no default: the compaction trigger is trigger_ratio × context_size, and
+        # silently inheriting the upstream 128000 default once made a real 256k model compact
+        # at half its window. make_chat_model resolves the configured value.
         context_size: int,
         provider_id: str = "openai_compatible",
         extra_body: dict | None = None,
@@ -261,8 +265,8 @@ class OpenAICompatChatModel(
             model=model,
             parameters=parameters,
             stream=stream,
-            # max_retries=0: let the agent layer (ModelConfig.max_retries) own retries
-            # exclusively, avoiding the retry multiplication of documented risk 7 (worst case 24 attempts).
+            # The agent layer (ModelConfig.max_retries) owns retries exclusively; two layers
+            # would multiply (worst case 24 attempts).
             max_retries=0,
             context_size=context_size,
             formatter=ReasoningEchoChatFormatter(
@@ -306,7 +310,6 @@ class OpenAICompatChatModel(
         tool_choice: ToolChoice | None = None,
         **generate_kwargs: Any,
     ) -> ChatResponse | AsyncGenerator[ChatResponse, None]:
-        # ⭐ Only difference from the parent class: inject the reused http_client (with the configured timeout) / optional Azure client
         client = self._build_client()
 
         formatted_messages = await self.formatter.format(messages)
@@ -320,19 +323,14 @@ class OpenAICompatChatModel(
             "messages": formatted_messages,
             "stream": self.stream,
         }
-        if self.parameters.max_tokens is not None:
-            kwargs["max_tokens"] = self.parameters.max_tokens
-        if self.parameters.temperature is not None:
-            kwargs["temperature"] = self.parameters.temperature
-        if self.parameters.top_p is not None:
-            kwargs["top_p"] = self.parameters.top_p
+        for name in ("max_tokens", "temperature", "top_p"):
+            if (value := getattr(self.parameters, name)) is not None:
+                kwargs[name] = value
 
-        # ⭐ Inject the Qwen/minimax thinking-chain switch (via extra_body.chat_template_kwargs).
-        # Azure OpenAI doesn't recognize this custom field; skip it to avoid 4xx.
+        # Azure OpenAI doesn't recognize these custom fields; skip them to avoid 4xx.
         if self._extra_body and not self._azure:
-            merged = dict(self._extra_body)
-            merged.update(generate_kwargs.pop("extra_body", {}) or {})
-            kwargs["extra_body"] = merged
+            override = generate_kwargs.pop("extra_body", None) or {}
+            kwargs["extra_body"] = {**self._extra_body, **override}
 
         kwargs.update(generate_kwargs)
 
@@ -365,7 +363,7 @@ class OpenAICompatChatModel(
         audio_cfg = kwargs.get("audio")
         audio_fmt = audio_cfg.get("format", "wav") if isinstance(audio_cfg, dict) else "wav"
         return await self._issue_with_accounting(
-            client.chat.completions.create,
+            _untyped_body(client.chat.completions.create),
             kwargs,
             model_name,
             lambda started, raw: self._parse_completion_response(started, raw, audio_fmt),

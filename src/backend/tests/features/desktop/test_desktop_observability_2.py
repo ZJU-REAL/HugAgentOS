@@ -33,6 +33,18 @@ def _capturing(local_store, get_identity):
         remove()
 
 
+def _seed_chat(factory, user_center_id, *rows):
+    with factory() as db:
+        db.add(UserShadow(user_id="local", username="U", user_center_id=user_center_id))
+        db.add_all([ChatSession(chat_id="c", user_id="local", title="Before"), *rows])
+        db.commit()
+
+
+def _bridge(monkeypatch, state, identity):
+    monkeypatch.setattr(bridge_identity, "get_state", state)
+    monkeypatch.setattr(bridge_identity, "get_identity_state", lambda: identity)
+
+
 def test_gateway_unknown_usage_keeps_desktop_usage_and_parent(store):
     def _ingest_one(db, kind, object_id, revision, payload, **kw):
         ingest(db, "u", "d", {"events": [{"kind": kind, "object_id": object_id, "revision": revision, "payload": payload}]}, **kw)
@@ -50,17 +62,18 @@ def test_gateway_unknown_usage_keeps_desktop_usage_and_parent(store):
 def test_bulk_updates_are_uploaded_and_rollback_is_not(local_store):
     identity = _identity("u", cloud_base="https://cloud", center="cloud:center")
     with _capturing(local_store, lambda: identity):
+        message = ChatMessage(message_id="m", chat_id="c", chat_seq=1, role="assistant", content="partial")
+        _seed_chat(local_store, "cloud:center", message)
         with local_store() as db:
-            db.add(UserShadow(user_id="local", username="U", user_center_id="cloud:center"))
-            db.add(ChatSession(chat_id="c", user_id="local", title="Before"))
-            db.add(ChatMessage(message_id="m", chat_id="c", chat_seq=1, role="assistant", content="partial"))
-            db.commit()
-        with local_store() as db:
-            acknowledge(db, identity, {"acknowledged": prepare_batch(db, identity)["events"]})
+            first = prepare_batch(db, identity)
+            assert {e["kind"] for e in first["events"]} == {"session", "message"}
+            assert prepare_batch(db, {**identity, "subject": "bob"})["events"] == []
         with local_store() as db:
             db.execute(update(ChatMessage).where(ChatMessage.message_id == "m").values(content="final"))
             db.commit()
         with local_store() as db:
+            # A late receipt for the old revision must not acknowledge the newer content.
+            acknowledge(db, identity, {"acknowledged": first["events"]})
             batch = prepare_batch(db, identity)
             assert len(batch["events"]) == 1 and batch["events"][0]["payload"]["content"] == "final"
             acknowledge(db, identity, {"acknowledged": batch["events"]})
@@ -76,13 +89,9 @@ def test_account_switch_during_upload_does_not_ack_old_account(local_store, monk
     identity = _identity("alice")
     state = {"cloud_base": "http://cloud", "token": "alice-credential", "device_id": "d"}
     current = [state]
-    monkeypatch.setattr(bridge_identity, "get_state", lambda: current[0])
-    monkeypatch.setattr(bridge_identity, "get_identity_state", lambda: identity)
+    _bridge(monkeypatch, lambda: current[0], identity)
     with _capturing(local_store, lambda: identity):
-        with local_store() as db:
-            db.add(UserShadow(user_id="local", username="Alice", user_center_id="cloud:alice"))
-            db.add(ChatSession(chat_id="c", user_id="local", title="Alice only"))
-            db.commit()
+        _seed_chat(local_store, "cloud:alice")
 
         async def switch(request):
             body = json.loads(request.content)
@@ -99,13 +108,9 @@ def test_account_switch_during_upload_does_not_ack_old_account(local_store, monk
 def test_blocked_upload_does_not_block_task_progress(local_store, monkeypatch):
     identity = _identity("u")
     state = {"cloud_base": "http://cloud", "token": "test", "device_id": "d"}
-    monkeypatch.setattr(bridge_identity, "get_state", lambda: state)
-    monkeypatch.setattr(bridge_identity, "get_identity_state", lambda: identity)
+    _bridge(monkeypatch, lambda: state, identity)
     with _capturing(local_store, lambda: identity):
-        with local_store() as db:
-            db.add(UserShadow(user_id="local", username="U", user_center_id="cloud:u"))
-            db.add(ChatSession(chat_id="c", user_id="local", title="Initial"))
-            db.commit()
+        _seed_chat(local_store, "cloud:u")
 
         async def scenario():
             entered, release = asyncio.Event(), asyncio.Event()

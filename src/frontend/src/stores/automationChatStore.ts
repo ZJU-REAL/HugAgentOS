@@ -39,9 +39,7 @@ interface AutomationChatState {
   /** Currently active automation chat group (null = normal chat mode).
    * Drives the scheduled-task card in the run monitor rail. */
   activeGroup: AutomationChatGroup | null;
-  /** Currently selected run ID within the group */
   selectedRunId: string | null;
-  /** Local sidebar-only preferences for automation entries */
   sidebarPrefs: Record<string, AutomationSidebarPref>;
 
   enterAutomationChat: (
@@ -51,7 +49,6 @@ interface AutomationChatState {
     initialRunId?: string,
   ) => void;
   exitAutomationChat: () => void;
-  selectRun: (runId: string) => void;
   setRuns: (runs: AutomationRun[]) => void;
   setSidebarFavorite: (taskId: string, favorite: boolean) => void;
   /** Switch into the given user's context (idempotent). */
@@ -101,15 +98,6 @@ export const useAutomationChatStore = create<AutomationChatState>((set, get) => 
   },
 
   exitAutomationChat: () => set({ activeGroup: null, selectedRunId: null }),
-
-  selectRun: (runId) => {
-    const group = get().activeGroup;
-    const run = group?.runs.find(item => item.run_id === runId);
-    if (!group || !run?.chat_id) return;
-    set({ selectedRunId: runId });
-    prepareRunChat(group.taskId, group.taskName, run);
-    navigateTo(pathForAutomationChat(group.taskId, run.chat_id));
-  },
 
   setRuns: (runs) => {
     const group = get().activeGroup;

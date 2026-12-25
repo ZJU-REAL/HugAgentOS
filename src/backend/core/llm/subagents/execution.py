@@ -90,14 +90,10 @@ async def run_subagent(
     these must be handed back and re-pinned in the main context or they never
     reach the user-visible assistant message.
 
-    When ``emit`` is provided, the sub-agent is consumed **in streaming mode**
-    (``agent.reply_stream``, event by event) and every thinking/tool_call/tool_result/content
-    sub-step is bypass-forwarded back to the main SSE stream via ``emit``; with ``emit``
-    None the behavior matches the old implementation (final text only). The returned text
-    is always taken from the reply's **final Msg** — fully equivalent to the old
-    ``agent.reply()``, leaving the tool result the main agent receives unchanged.
+    With ``emit``, every thinking/tool_call/tool_result/content sub-step is also forwarded
+    to the main SSE stream. The returned text always comes from the reply's final Msg.
     """
-    async def _inner() -> Tuple[bool, str, List[Dict[str, Any]], List[Dict[str, Any]]]:
+    try:
         from agentscope.message import Msg
         from core.capabilities.agents.builtin import build_builtin_runtime_profile, get_builtin_subagent
         from core.capabilities.agents.edition import UserAgentService
@@ -136,11 +132,7 @@ async def run_subagent(
             chat_mode=runtime.get("chat_mode"), ontology_runtime=ontology_runtime,
             approval_mode=runtime.get("approval_mode"),
         )
-        # The sub-agent's task starts from an empty context → no workspace state.
-        # Initialize one so the sub-agent's pin_to_workspace has somewhere to land; after the
-        # run, get_pinned() hands the files back to the main context for re-pinning —
-        # otherwise files pinned to the workspace are lost and never shown in the main conversation.
-
+        # The empty context has no workspace state: without one pin_to_workspace has nowhere to land.
         _ws.init_state()
         try:
             if seed := (resume_messages or shared_messages):
@@ -185,9 +177,6 @@ async def run_subagent(
                 await close_clients(mcp_clients)
             except BaseException as exc:
                 logger.debug("close_clients error (ignored): %s", exc)
-
-    try:
-        return await _inner()
     except Exception as e:
         logger.error("subagent failed: agent=%s, error=%s", agent_name, e, exc_info=True)
         return False, str(e)[:200], [], []

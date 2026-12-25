@@ -5,6 +5,7 @@ import { stat } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import { injectAfterBody } from './chrome.ts';
+import { methodNotAllowed } from './context.ts';
 import { HTML_TYPE } from '../constants.ts';
 
 /** Content types for the file types a frontend dist and its viewers ship. */
@@ -81,14 +82,9 @@ export function injectedIndex(webDir: string, boot: string, spaChrome: string): 
   return Buffer.from(injectAfterBody(raw, `${boot}${spaChrome}`));
 }
 
-function methodNotAllowed(res: ServerResponse): void {
-  res.writeHead(405, { allow: 'GET,HEAD', 'content-length': 0 });
-  res.end();
-}
-
 /** ServeFile for the in-memory injected document. */
 export function sendIndex(req: IncomingMessage, res: ServerResponse, index: Buffer): void {
-  if (req.method !== 'GET' && req.method !== 'HEAD') return methodNotAllowed(res);
+  if (req.method !== 'GET' && req.method !== 'HEAD') return methodNotAllowed(res, 'GET,HEAD');
   res.writeHead(200, { 'content-type': HTML_TYPE, 'content-length': index.length, 'accept-ranges': 'bytes' });
   res.end(req.method === 'HEAD' ? undefined : index);
 }
@@ -124,7 +120,7 @@ export async function serveStatic(
   pathname: string,
   index: Buffer,
 ): Promise<void> {
-  if (req.method !== 'GET' && req.method !== 'HEAD') return methodNotAllowed(res);
+  if (req.method !== 'GET' && req.method !== 'HEAD') return methodNotAllowed(res, 'GET,HEAD');
   let file = safeWebPath(webDir, pathname);
   let info = file ? await fileInfo(file) : null;
   if (file && !info && pathname.endsWith('/')) {

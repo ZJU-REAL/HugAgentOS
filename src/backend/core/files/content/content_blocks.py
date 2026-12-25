@@ -91,6 +91,16 @@ def normalize_docs_snapshot(
     return {"schema_version": SNAPSHOT_SCHEMA_VERSION, "exported_at": exported_at, "blocks": normalized_blocks}
 
 
+def _import_result(imported: list[str], skipped: list[str], overwrite: bool) -> dict[str, Any]:
+    return {
+        "schema_version": SNAPSHOT_SCHEMA_VERSION,
+        "imported": imported,
+        "skipped": skipped,
+        "count": len(imported),
+        "overwrite": overwrite,
+    }
+
+
 def import_docs_snapshot(
     db: Session,
     snapshot: Mapping[str, Any],
@@ -119,13 +129,7 @@ def import_docs_snapshot(
         imported.append(alias)
 
     db.commit()
-    return {
-        "schema_version": normalized["schema_version"],
-        "imported": imported,
-        "skipped": skipped,
-        "count": len(imported),
-        "overwrite": overwrite,
-    }
+    return _import_result(imported, skipped, overwrite)
 
 
 def _prompt_hub_map() -> dict[str, str]:
@@ -180,10 +184,4 @@ def import_prompt_snapshot(
         )
         imported += hub["imported"]
         skipped += hub["skipped"]
-    return {
-        "schema_version": normalized["schema_version"],
-        "imported": imported,
-        "skipped": skipped,
-        "count": len(imported),
-        "overwrite": overwrite,
-    }
+    return _import_result(imported, skipped, overwrite)

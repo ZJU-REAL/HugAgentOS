@@ -1,16 +1,17 @@
 """Real HTTP/routes/storage fixture, with only authentication identity injected."""
 
 import os
-from pathlib import Path
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from features.workbench.api.workbench import router as workbench
 from api.routes.v1.plugins import router as plugins
-from core.auth.backend import get_current_user, UserContext
 from core.db.engine import Base, engine, SessionLocal
 from core.db.models import UserShadow
 from core.infra.exceptions import AppException
+
+# Composing the application registers what plugin import relies on (validators, publication).
+import api.app  # noqa: E402,F401
 
 if (
     not any(marker in os.environ["DATABASE_URL"] for marker in ("workbench-07", "workbench-08"))

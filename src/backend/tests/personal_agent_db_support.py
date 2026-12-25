@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from pathlib import Path
+
 from tests.db_support import file_engine, memory_engine, patch_session_local, session_factory
 
 PA_GUARDS_MODULE = "personal_agent.tasks.guards"
@@ -26,3 +29,23 @@ def pa_file_factory(monkeypatch, path, *extra_modules, timeout=None):
     factory = session_factory(engine)
     patch_pa_db(monkeypatch, factory, *extra_modules)
     return engine, factory
+
+
+@contextmanager
+def migration(filename):
+    """The revision in ``filename`` with its ``op`` bound to an empty in-memory SQLite: ``(module, connection)``."""
+    import importlib.util
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from sqlalchemy import create_engine
+
+    spec = importlib.util.spec_from_file_location(
+        "personal_migration", Path(__file__).resolve().parents[3] / filename
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    engine = create_engine("sqlite://")
+    with engine.begin() as conn, Operations.context(MigrationContext.configure(conn)):
+        yield module, conn
+    engine.dispose()

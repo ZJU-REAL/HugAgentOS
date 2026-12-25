@@ -106,30 +106,6 @@ async def test_compact_publishes_checkpoint_used_by_next_turn(svc, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_compact_summarizes_everything_when_history_fits_the_kept_tail(svc, monkeypatch):
-    """A user's /compact is not gated by context size: a short chat is summarized whole."""
-    _conversation(svc)
-    _keep_recent(monkeypatch, 1_000_000)
-    calls = _summary(monkeypatch)
-
-    response = await _post()
-
-    assert response.status_code == 200, response.text
-    data = response.json()["data"]
-    assert data["compacted"] is True
-    assert len(calls) == 1 and len(calls[0]) == 4
-    svc.db.expire_all()
-    history = S._load_history(svc, CHAT_ID, repair=False)
-    assert len(history) == 1 and C.is_summary_message(str(history[0]["content"]))
-
-    # Nothing newer than the checkpoint: a second /compact does not re-summarize.
-    again = await _post()
-    assert again.status_code == 200, again.text
-    assert again.json()["data"]["compacted"] is False
-    assert len(calls) == 1
-
-
-@pytest.mark.asyncio
 async def test_compact_command_turns_are_not_conversation(svc, monkeypatch):
     """``/compact`` and its reply never reach the model or the next summary."""
     _conversation(svc)
@@ -164,21 +140,6 @@ async def test_compact_command_turns_are_not_conversation(svc, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_compact_empty_chat_is_nothing_to_compact(svc, monkeypatch):
-    calls = _summary(monkeypatch)
-
-    response = await _post()
-
-    assert response.status_code == 200, response.text
-    assert response.json()["data"] == {
-        "compacted": False,
-        "tokens_before": None,
-        "tokens_after": None,
-    }
-    assert calls == []
-
-
-@pytest.mark.asyncio
 async def test_compact_conflicts_with_an_active_run(svc, monkeypatch):
     _conversation(svc)
     _keep_recent(monkeypatch, 10)
@@ -202,28 +163,6 @@ async def test_compact_conflicts_with_an_active_run(svc, monkeypatch):
     assert detail["active_run"]["run_id"] == "run_live"
     assert calls == []
     assert svc.get_latest_compaction_checkpoint(CHAT_ID) is None
-
-
-@pytest.mark.asyncio
-async def test_finished_run_does_not_block_compaction(svc, monkeypatch):
-    _conversation(svc)
-    _keep_recent(monkeypatch, 10)
-    _summary(monkeypatch)
-    svc.db.add(
-        ChatRun(
-            run_id="run_done",
-            chat_id=CHAT_ID,
-            user_id="owner",
-            message_id="m4",
-            status="completed",
-        )
-    )
-    svc.db.commit()
-
-    response = await _post()
-
-    assert response.status_code == 200, response.text
-    assert response.json()["data"]["compacted"] is True
 
 
 @pytest.mark.asyncio

@@ -17,21 +17,14 @@ from prompts.prompt_config import ModelConfig
 
 logger = logging.getLogger(__name__)
 
-# Shared per-event-loop, per-timeout httpx clients. A model instance is built
-# fresh on every chat turn (``create_agent_executor`` → ``make_chat_model``), so
-# a client constructed per instance meant a brand-new connection pool per turn:
-# every turn paid a full TCP handshake to the gateway on the critical path
-# before the first prefill byte moved (measured ~0.7-1.4s through a local TUN
-# proxy, ~1 RTT on a clean link), and the client was never closed — sockets to
-# the gateway grew monotonically (3 → 8 over three turns). Caching by
-# (loop, timeout) keeps keep-alive connections warm across turns while staying
-# correct under pytest-asyncio, which runs each test on its own loop and would
-# otherwise inherit a pool bound to a closed one.
+# httpx clients are shared per event loop and timeout. A model instance is built fresh on
+# every chat turn; a client per instance meant a TCP handshake to the gateway on every
+# turn's critical path (measured ~0.7-1.4s through a local TUN proxy) and, as it was never
+# closed, sockets that grew monotonically. The loop is part of the key because
+# pytest-asyncio runs each test on its own loop and would inherit a pool bound to a closed one.
 
-
-# Keep enough idle sockets for concurrent runs (main agent + subagents + memory
-# extraction all talk to the same gateway) without letting an idle pool pin
-# connections open forever against a gateway that culls them.
+# Enough idle sockets for concurrent runs (main agent + subagents + memory extraction all
+# talk to the same gateway) without pinning connections open forever.
 _POOL_LIMITS = httpx.Limits(
     max_connections=int(os.getenv("LLM_HTTP_MAX_CONNECTIONS", "100")),
     max_keepalive_connections=int(os.getenv("LLM_HTTP_MAX_KEEPALIVE", "40")),
@@ -56,18 +49,16 @@ def _make_http_client(
 
     from core.config.local_mode import install_local_network_tuning
 
-    # The gateway culls idle connections well inside a person's typing pause, so
-    # the next message reconnects and re-resolves. Cheap everywhere except on a
-    # device whose resolver is slow, where it was the single largest cost in the
-    # turn. No-op unless this process is the desktop local backend.
+    # The gateway culls idle connections well inside a person's typing pause, so the next
+    # message re-resolves: the largest cost of the turn on a device with a slow resolver.
+    # No-op unless this process is the desktop local backend.
     install_local_network_tuning()
 
     base_t = float(timeout) if timeout else 600.0
     try:
         loop_key = id(asyncio.get_running_loop())
     except RuntimeError:
-        # No running loop (sync construction in scripts/tests) — don't cache,
-        # since we can't tell which loop will end up driving this client.
+        # Sync construction in scripts/tests: not cached, as the driving loop is unknown.
         loop_key = 0
 
     hooks = {}
@@ -85,12 +76,7 @@ def _make_http_client(
         return client
 
     client = httpx.AsyncClient(
-        timeout=httpx.Timeout(
-            connect=base_t,
-            read=base_t,
-            write=base_t,
-            pool=base_t,
-        ),
+        timeout=httpx.Timeout(base_t),
         limits=_POOL_LIMITS,
         event_hooks=hooks,
     )
@@ -99,29 +85,55 @@ def _make_http_client(
     return client
 
 
+def _openai_wire_kwargs(
+    spec,
+    *,
+    model: str,
+    timeout: int,
+    base_url: str,
+    api_key: str,
+    disable_thinking: bool,
+    stream: bool,
+    context_size: int,
+    thinking_off: Optional[str],
+) -> dict[str, Any]:
+    """Constructor arguments the Chat Completions and Responses models share."""
+    return {
+        "credential": OpenAICredential(
+            api_key=api_key or "DUMMY",
+            base_url=base_url or "https://api.openai.com/v1",
+        ),
+        "model": model or "dummy-model",
+        "stream": stream,
+        "http_client": _make_http_client(
+            timeout,
+            desktop_reference=(api_key if api_key.startswith("desktop-capability:") else ""),
+            base_url=base_url,
+        ),
+        "context_size": context_size,
+        "provider_id": spec.id,
+        "thinking_off_prompt": disable_thinking and _prompt_switch(thinking_off),
+    }
+
+
 def _make_openai_compatible(
     spec,
     *,
     model: str,
     temperature: float,
     max_tokens: Optional[int],
-    timeout: int,
-    base_url: str,
-    api_key: str,
     provider_extra: dict,
     disable_thinking: bool,
     reasoning_effort: str | int | None,
-    stream: bool,
-    context_size: int,
-    reasoning_effort_is_wire: bool = False,
-    reasoning_field: str = "",
-    thinking_off: Optional[str] = None,
+    reasoning_effort_is_wire: bool,
+    reasoning_field: str,
+    thinking_off: Optional[str],
+    **wire: Any,
 ) -> OpenAICompatChatModel:
     azure: dict | None = None
-    actual_model = model
     if spec.id == "azure_openai":
         azure = {"api_version": provider_extra.get("api_version", "")}
-        actual_model = provider_extra.get("deployment") or model
+        model = provider_extra.get("deployment") or model
 
     if disable_thinking:
         extra_body: dict[str, Any] = _thinking_off_body(thinking_off, responses=False)
@@ -135,33 +147,17 @@ def _make_openai_compatible(
             "reasoning_effort": reasoning_effort,
         }
     if spec.reasoning_effort_top_level and reasoning_effort is not None:
-        # OpenAI Responses-backed Chat Completions gateways expose reasoning
-        # only when the effort is sent at the request root. Keep the nested
-        # switch as well so OpenAI-compatible template controls still work.
+        # OpenAI Responses-backed Chat Completions gateways expose reasoning only when the
+        # effort is at the request root. The nested switch stays for template controls.
         extra_body["reasoning_effort"] = reasoning_effort
-    parameters = OpenAIChatModel.Parameters(
-        temperature=temperature,
-        max_tokens=max_tokens,
-    )
     return OpenAICompatChatModel(
-        credential=OpenAICredential(
-            api_key=api_key or "DUMMY",
-            base_url=base_url or "https://api.openai.com/v1",
-        ),
-        model=actual_model or "dummy-model",
-        parameters=parameters,
-        stream=stream,
-        http_client=_make_http_client(
-            timeout,
-            desktop_reference=(api_key if api_key.startswith("desktop-capability:") else ""),
-            base_url=base_url,
-        ),
-        context_size=context_size,
-        provider_id=spec.id,
+        parameters=OpenAIChatModel.Parameters(temperature=temperature, max_tokens=max_tokens),
         extra_body=extra_body,
         azure=azure,
         reasoning_field=reasoning_field,
-        thinking_off_prompt=disable_thinking and _prompt_switch(thinking_off),
+        **_openai_wire_kwargs(
+            spec, model=model, disable_thinking=disable_thinking, thinking_off=thinking_off, **wire
+        ),
     )
 
 
@@ -189,83 +185,49 @@ def wants_responses(spec, api_protocol: Optional[str]) -> bool:
     this module will call. When the two disagreed, every Responses-protocol
     model was proxied to ``/chat/completions`` and came back 404.
 
-    Responses is the default: it carries reasoning as a first-class item instead of
-    forcing it through ``reasoning_content``, so a thinking model's own reasoning can be
-    handed back verbatim. Chat Completions is used only where the endpoint was found not
-    to route ``/responses`` — a fact discovered at configuration time by
-    ``protocol_probe`` and stored in ``extra_config.api_protocol``, never guessed here
-    from the vendor name.
+    Responses is the default: it carries reasoning as a first-class item, so a thinking
+    model's own reasoning can be handed back verbatim. Chat Completions is used only where
+    ``protocol_probe`` found at configuration time that the endpoint does not route
+    ``/responses`` (``extra_config.api_protocol``), never guessed from the vendor name.
     """
-    from core.models.constants import PROTOCOL_CHAT, PROTOCOL_RESPONSES
+    from core.models.constants import PROTOCOL_CHAT
 
-    if not spec.speaks_responses:
-        return False
-    value = (api_protocol or "").strip().lower()
-    if value == PROTOCOL_CHAT:
-        return False
-    if value == PROTOCOL_RESPONSES:
-        return True
-    # Unset: an endpoint nobody has probed yet. Default to Responses, which is what the
-    # save-time probe and the startup backfill write for everything that supports it;
-    # only endpoints positively found to lack the route are pinned to chat completions.
-    return True
+    return spec.speaks_responses and (api_protocol or "").strip().lower() != PROTOCOL_CHAT
 
 
 def _make_openai_responses(
     spec,
     *,
-    model: str,
     temperature: float,
     max_tokens: Optional[int],
-    timeout: int,
-    base_url: str,
-    api_key: str,
     disable_thinking: bool,
     reasoning_effort: str | int | None,
-    stream: bool,
-    context_size: int,
-    reasoning_effort_is_wire: bool = False,
-    thinking_off: Optional[str] = None,
+    reasoning_effort_is_wire: bool,
+    thinking_off: Optional[str],
+    **wire: Any,
 ):
     """Build the Responses-protocol twin of ``_make_openai_compatible``."""
     from core.models.responses import OpenAICompatResponsesModel
 
-    # Thinking on keeps the same mechanism as the chat line: vLLM-style servers read
-    # chat_template_kwargs on both protocols. Thinking off uses the endpoint's probed
-    # control (``reasoning.effort`` travels in the body like the other fields).
+    # Thinking on keeps the chat line's mechanism: vLLM-style servers read
+    # chat_template_kwargs on both protocols.
     if disable_thinking:
         extra_body: dict[str, Any] = _thinking_off_body(thinking_off, responses=True)
     else:
         extra_body = {
             "chat_template_kwargs": _build_chat_template_kwargs(reasoning_effort=reasoning_effort)
         }
-    # The effort deliberately does not go into Parameters: that field is a strict enum
-    # of the API's own vocabulary, and the product's thinking levels are UI concepts
-    # that do not all map onto it ("max" raises a validation error and the model cannot
-    # be built at all). The model decides for itself which values the wire accepts.
-    parameters = OpenAIResponseModel.Parameters(
-        temperature=temperature,
-        max_tokens=max_tokens,
-    )
     return OpenAICompatResponsesModel(
-        credential=OpenAICredential(
-            api_key=api_key or "DUMMY",
-            base_url=base_url or "https://api.openai.com/v1",
-        ),
-        model=model or "dummy-model",
-        parameters=parameters,
-        stream=stream,
-        http_client=_make_http_client(
-            timeout,
-            desktop_reference=(api_key if api_key.startswith("desktop-capability:") else ""),
-            base_url=base_url,
-        ),
-        context_size=context_size,
-        provider_id=spec.id,
+        # The effort deliberately stays out of Parameters: that field is a strict enum of the
+        # API's own vocabulary, and a product level outside it ("max") would fail validation.
+        # The model decides for itself which values the wire accepts.
+        parameters=OpenAIResponseModel.Parameters(temperature=temperature, max_tokens=max_tokens),
         extra_body=extra_body,
         reasoning_effort=reasoning_effort,
         reasoning_effort_is_wire=reasoning_effort_is_wire,
-        thinking_off_prompt=disable_thinking and _prompt_switch(thinking_off),
+        **_openai_wire_kwargs(
+            spec, disable_thinking=disable_thinking, thinking_off=thinking_off, **wire
+        ),
     )
 
 
@@ -293,16 +255,12 @@ def make_chat_model(
     ``disable_thinking`` is the caller's intent; ``thinking_off`` is how this endpoint turns
     thinking off (``extra_config.thinking_off``, see :mod:`core.models.thinking_off`).
 
-    When the provider is unknown or empty, falls back to openai_compatible (backward
-    compatible with existing data).
+    An unknown or empty provider falls back to openai_compatible (existing data relies on it).
 
     ``context_size`` (the model's real context window; AS2 compaction trigger threshold =
-    trigger_ratio × context_size) has **no default fallback**:
-    - Not passed (None) → resolve the real context_length from the Config admin model
-      configuration by model name; if unconfigured a ``ValueError`` is raised, forcing the
-      configuration to be completed;
-    - Explicitly passed a positive number → use the resolved provider's configured window.
-      Connectivity tests and the placeholder dummy model also pass their own window.
+    trigger_ratio × context_size) has **no default fallback**: when not passed, the
+    configured context_length is resolved by model name, and a ``ValueError`` is raised if
+    none is configured.
     """
     # Keep legacy provider/agent settings from restoring shorter stream timeouts.
     timeout = 600
@@ -314,63 +272,36 @@ def make_chat_model(
 
         context_size = resolve_model_context_window(model)
 
+    common: dict[str, Any] = {
+        "model": model,
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+        "timeout": timeout,
+        "context_size": context_size,
+        "stream": stream,
+    }
     if spec.engine == "native":
-        return build_native_model(
-            spec,
-            model=model,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            base_url=base_url,
-            api_key=api_key,
-            context_size=context_size,
-            stream=stream,
-            timeout=timeout,
-        )
+        return build_native_model(spec, base_url=base_url, api_key=api_key, **common)
     if spec.engine == "litellm":
         return build_litellm_model(
             spec,
-            model=model,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            timeout=timeout,
             provider_extra=provider_extra,
-            context_size=context_size,
-            stream=stream,
             http_client=_make_http_client(timeout),
+            **common,
         )
     # engine == "openai" (incl. azure_openai and all OpenAI-compatible vendor presets)
-    if wants_responses(spec, api_protocol):
-        return _make_openai_responses(
-            spec,
-            model=model,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            timeout=timeout,
-            base_url=base_url,
-            api_key=api_key,
-            disable_thinking=disable_thinking,
-            reasoning_effort=reasoning_effort,
-            stream=stream,
-            context_size=context_size,
-            reasoning_effort_is_wire=reasoning_effort_is_wire,
-            thinking_off=thinking_off,
-        )
-    return _make_openai_compatible(
-        spec,
-        model=model,
-        temperature=temperature,
-        max_tokens=max_tokens,
-        timeout=timeout,
+    common.update(
         base_url=base_url,
         api_key=api_key,
-        provider_extra=provider_extra,
         disable_thinking=disable_thinking,
         reasoning_effort=reasoning_effort,
-        stream=stream,
-        context_size=context_size,
         reasoning_effort_is_wire=reasoning_effort_is_wire,
-        reasoning_field=reasoning_field,
         thinking_off=thinking_off,
+    )
+    if wants_responses(spec, api_protocol):
+        return _make_openai_responses(spec, **common)
+    return _make_openai_compatible(
+        spec, provider_extra=provider_extra, reasoning_field=reasoning_field, **common
     )
 
 
@@ -385,14 +316,31 @@ def _resolve_or_dummy(role_key: str):
         return None
 
 
+def _dummy_model(cfg: ModelConfig, **options: Any) -> ChatModelBase:
+    """Placeholder for a deployment without a configured model: constructs, errors on invocation.
+
+    ``context_size`` takes part in no computation; it is explicit because resolving the real
+    window by model name would inevitably fail.
+    """
+    return make_chat_model(
+        model="dummy-model",
+        temperature=cfg.temperature,
+        max_tokens=cfg.max_tokens,
+        timeout=cfg.timeout,
+        base_url="",
+        api_key="",
+        context_size=4096,
+        **options,
+    )
+
+
 def build_model_for_mode(
     resolved, *, mode: Optional[str] = None, stream: bool = True
 ) -> ChatModelBase:
     """Build one chat model from a resolved provider config for a chat mode.
 
-    The single place that turns a ``ResolvedModelConfig`` plus a chat mode into
-    a model, so the primary endpoint and every failover candidate are built the
-    same way rather than by three copies of the same flag arithmetic.
+    The single place that does so: the primary endpoint and every failover candidate are
+    built the same way.
     """
     disable_thinking = mode in ("fast", "turbo")
     from core.models.reasoning_effort import resolve_reasoning_effort
@@ -436,21 +384,8 @@ def get_default_model(
             mode="fast" if disable_thinking else reasoning_effort,
             stream=stream,
         )
-    return make_chat_model(
-        model="dummy-model",
-        temperature=cfg.temperature,
-        max_tokens=cfg.max_tokens,
-        timeout=cfg.timeout,
-        base_url="",
-        api_key="",
-        disable_thinking=disable_thinking,
-        reasoning_effort=reasoning_effort,
-        stream=stream,
-        # Placeholder dummy model: constructs successfully when the deployment has no model
-        # configured, errors on invocation, never enters the compaction loop, and the value
-        # participates in no computation; passed explicitly to bypass "resolve the real window
-        # by model name" (which would inevitably fail).
-        context_size=4096,
+    return _dummy_model(
+        cfg, disable_thinking=disable_thinking, reasoning_effort=reasoning_effort, stream=stream
     )
 
 
@@ -463,9 +398,8 @@ def get_summarize_model(
         from core.models.thinking_off import control_for_model
 
         # 2.0 OpenAIChatModel takes the bare model name; strip the 1.x "openai:" routing prefix.
-        model_name = resolved.model_name.replace("openai:", "")
         return make_chat_model(
-            model=model_name,
+            model=resolved.model_name.replace("openai:", ""),
             temperature=resolved.temperature,
             max_tokens=resolved.max_tokens,
             timeout=resolved.timeout,
@@ -478,16 +412,7 @@ def get_summarize_model(
             disable_thinking=disable_thinking,
             thinking_off=control_for_model(resolved) if disable_thinking else None,
         )
-    return make_chat_model(
-        model="dummy-model",
-        temperature=cfg.temperature,
-        max_tokens=cfg.max_tokens,
-        timeout=cfg.timeout,
-        base_url="",
-        api_key="",
-        disable_thinking=disable_thinking,
-        context_size=4096,  # dummy placeholder, same as above: participates in no computation
-    )
+    return _dummy_model(cfg, disable_thinking=disable_thinking)
 
 
 __all__ = [

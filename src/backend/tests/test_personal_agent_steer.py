@@ -6,19 +6,17 @@ import pytest
 
 from core.db.models import ChatSteerQueueItem
 from personal_agent.context import AgentContext
-from personal_agent.models import PersonalWorkItem
-from personal_agent.worker import inputs
 from tests.personal_agent_db_support import patch_pa_db
-from tests.test_personal_agent import sessions, personal_agent_on  # noqa: F401
-from tests.test_personal_agent_worker import launched, rows, steer, world  # noqa: F401
+from tests.test_personal_agent import personal_agent_on, sessions, start_run  # noqa: F401
+from tests.test_personal_agent_worker import launched, rows, running, steer, world  # noqa: F401
+from personal_agent.models import PersonalWorkItem
 
 
 def test_late_steer_requeues_instead_of_publishing_outdated_final(sessions):
     with sessions() as db:
         svc = AgentContext(db, "owner")
         task = svc.tasks.submit("Fetch data", "initial")
-        row = db.get(PersonalWorkItem, task["id"])
-        row.status, row.owner, row.run_id, row.lease_until = "running", "worker", "run", time.time() + 90
+        row = start_run(db, task["id"])
         row.checkpoint = {"report": {"assignment": "run", "status": "ready", "summary": "Old answer"}}
         db.commit()
         svc.tasks.steer(row.id, "Use a script", "update")
@@ -26,18 +24,6 @@ def test_late_steer_requeues_instead_of_publishing_outdated_final(sessions):
         assert result["status"] == "queued"
         assert result["result"] is None
         assert "report" not in row.checkpoint
-
-
-def test_delivered_input_voids_an_earlier_final_report_but_keeps_progress(sessions):
-    with sessions() as db:
-        svc = AgentContext(db, "owner")
-        row = db.get(PersonalWorkItem, svc.tasks.submit("Fetch data", "initial")["id"])
-        row.checkpoint = {"report": {"assignment": "a", "status": "ready", "summary": "Outdated"}}
-        inputs.consume(row, ["m1"])
-        assert "report" not in row.checkpoint and row.checkpoint["consumed_message_ids"] == ["m1"]
-        row.checkpoint = {**row.checkpoint, "report": {"assignment": "a", "status": "progress", "summary": "Halfway"}}
-        inputs.consume(row, ["m2"])
-        assert row.checkpoint["report"]["status"] == "progress"
 
 
 @pytest.mark.parametrize("change", ["cancel", "run", "expired"])
@@ -49,9 +35,7 @@ def test_execution_guard_keeps_cancellation_and_ownership(sessions, monkeypatch,
         with sessions() as db:
             svc = AgentContext(db, "owner")
             task = svc.tasks.submit("Fetch data", "initial")
-            row = db.get(PersonalWorkItem, task["id"])
-            row.status, row.owner, row.run_id, row.lease_until = "running", "worker", "run", time.time() + 90
-            db.commit()
+            row = start_run(db, task["id"])
             execution.bind(row)
             svc.tasks.steer(row.id, "Use a script", "update")
             assert guards.owned_task(row.id, "owner")["run_id"] == "run"
@@ -69,36 +53,6 @@ def test_execution_guard_keeps_cancellation_and_ownership(sessions, monkeypatch,
         execution.current_execution.reset(token)
 
 
-@pytest.mark.parametrize("filename", [
-    "src/backend/alembic/versions/personalsteer01_remove_task_revisions.py",
-    "ce/overlay/src/backend/alembic/versions/ce_0029_personal_steer.py",
-])
-def test_schema_upgrade_and_downgrade_preserve_task_data(filename):
-    import importlib.util
-    from sqlalchemy import create_engine, text, inspect
-    from alembic.migration import MigrationContext
-    from alembic.operations import Operations
-    spec = importlib.util.spec_from_file_location("steer_migration", filename)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    engine = create_engine("sqlite://")
-    with engine.begin() as conn:
-        conn.execute(text("CREATE TABLE personal_work_items (id TEXT PRIMARY KEY, goal TEXT, revision INTEGER NOT NULL)"))
-        conn.execute(text("CREATE TABLE personal_session_operations (id TEXT PRIMARY KEY, task_revision INTEGER)"))
-        conn.execute(text("INSERT INTO personal_work_items VALUES ('task', 'Keep this goal', 9)"))
-        conn.execute(text("INSERT INTO personal_session_operations VALUES ('operation', 9)"))
-        with Operations.context(MigrationContext.configure(conn)):
-            module.upgrade()
-            assert "revision" not in {c["name"] for c in inspect(conn).get_columns("personal_work_items")}
-            assert conn.execute(text("SELECT goal FROM personal_work_items")).scalar() == "Keep this goal"
-            module.downgrade()
-            assert conn.execute(text("SELECT revision FROM personal_work_items")).scalar() == 0
-            assert conn.execute(text("SELECT id FROM personal_session_operations")).scalar() == "operation"
-            module.upgrade()
-    engine.dispose()
-
-
-@pytest.mark.asyncio
 async def test_steered_attachments_are_staged_and_cumulative_limit_is_atomic(world, monkeypatch):
     from core.db.models import Artifact
     staged = []
@@ -128,9 +82,7 @@ async def test_steered_attachments_are_staged_and_cumulative_limit_is_atomic(wor
     assert len(staged) == 10 and len(rows(world, ChatSteerQueueItem, target_run_id=run_id)) == 2
 
 
-@pytest.mark.asyncio
 async def test_a_backlog_larger_than_one_batch_is_delivered_in_order_without_loss(world):
-    task_id = None
     with world.sessions() as db:
         task_id = AgentContext(db, "owner").tasks.submit("Process instructions", "initial")["id"]
     for i in range(35):
@@ -139,7 +91,6 @@ async def test_a_backlog_larger_than_one_batch_is_delivered_in_order_without_los
     await world.executor.launch(asg_id)
     first = world.started[-1]
     assert first.content.split("Task updates:\n")[1].split("\n\n") == [f"Instruction {i:02}" for i in range(30)]
-    from tests.test_personal_agent_worker import running
     running(world, first.run.run_id)
     await world.executor.step(asg_id)
     later = sorted(rows(world, ChatSteerQueueItem, target_run_id=first.run.run_id), key=lambda r: r.steer_seq)

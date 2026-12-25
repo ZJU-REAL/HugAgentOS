@@ -161,14 +161,9 @@ if ((s.compactionPending || s.segments.some(segment => segment.type === 'compact
     void refreshContextAfterCompaction(s.chatId, previousCheckpointId, s.bubbleStartedAt, s.metaMessageId,
       s.compactionPending ? 'post_turn' : s.segments.find(segment => segment.type === 'compaction')?.compaction?.phase);
 }
-// Settle the plan bar: if this turn produced an agent plan, mark it done so
-// the bar renders as settled (it clears on the next send).
-//
-// 例外 —— 工作流模式把活丢给了后台作业：那一轮在 `run_job(wait=false)` 之后立刻收尾，
-// 计划清单却只走到「提交作业」那一步。照旧标 done 的话，计划栏会在 1/6 步上挂一个绿色
-// 对勾（"已完成"），而作业其实才刚开始跑；此后的进度播报轮不动计划，于是它就永远停在
-// 第 0/1 步——这正是用户看到的"计划模式最后不会更新"。作业还活着就先别收尾，让计划栏
-// 保持真实的进行中状态，由作业跑完那一轮的交付把清单收尾（唤醒提示词已要求收尾）。
+// Settle the plan bar: this turn's agent plan is done (the bar clears on the next send).
+// 例外：工作流模式的 `run_job(wait=false)` 之后本轮立刻收尾，作业才刚开始跑。作业还活着就不收尾，
+// 由作业跑完那一轮的交付来收，否则计划栏会在未完成的步骤上显示「已完成」。
 {
     const _pp = useChatStore.getState().planProgress[s.chatId];
     if (_pp && _pp.source === 'agent' && !_pp.done) {

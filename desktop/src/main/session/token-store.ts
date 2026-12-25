@@ -75,20 +75,18 @@ function saveToken(
   } catch {
     // best effort
   }
-  let persisted = false;
   try {
     if (token !== null) store.write(key, token);
     else store.delete(key);
-    persisted = true;
   } catch (error) {
     console.error(sessionStrings.credentialSaveFailed(errorText(error)));
+    return;
   }
-  if (persisted && token !== null) {
-    try {
-      fs.rmSync(marker, { force: true });
-    } catch {
-      // best effort
-    }
+  if (token === null) return;
+  try {
+    fs.rmSync(marker, { force: true });
+  } catch {
+    // best effort
   }
 }
 

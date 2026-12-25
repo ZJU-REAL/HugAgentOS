@@ -1,23 +1,14 @@
-"""Unit tests for personal call logs (/v1/me/logs).
-
-Covers: self-only filtering (list shows only your own rows), cross-user detail access 404,
-subagent detail subtree aggregation, and personal usage detail & summary (accumulated on
-the Python side, independent of SQLite/PG dialect).
-"""
+"""Personal call logs (/v1/me/logs) show their owner everything and nobody else anything."""
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta
 
 import pytest
-from fastapi import HTTPException
 
-from core.auth.backend import UserContext
+from api.routes.v1.me_logs import router
 from core.db.models import ChatMessage, ChatSession, SkillCallLog, SubAgentCallLog, ToolCallLog
-
-
-def _ctx(user_id: str) -> UserContext:
-    return UserContext(user_id=user_id, user_center_id=user_id, username=user_id)
+from tests.http_support import make_api_client, make_user
 
 
 @pytest.fixture
@@ -62,100 +53,48 @@ def seeded(db_session):
     db_session.commit()
 
 
-# ── Tool logs: self-only filtering ─────────────────────────────────────────────────────
+@pytest.fixture
+def get(db_session, seeded, monkeypatch):
+    def request(path, user_id="alice"):
+        client = make_api_client(
+            router, db_session=db_session, user=make_user(user_id), monkeypatch=monkeypatch
+        )
+        return client.get("/v1/me/logs" + path)
+
+    return request
 
 
-def test_tool_logs_only_own_rows(db_session, seeded):
-    from api.routes.v1.me_logs import list_my_tool_logs
-
-    resp = list_my_tool_logs(
-        chat_id=None, tool_name=None, status=None, source=None,
-        date_from=None, date_to=None, page=1, page_size=50,
-        user=_ctx("alice"), db=db_session,
-    )
-    ids = {i["id"] for i in resp["data"]["items"]}
-    assert "t_alice" in ids and "t_sub" in ids
-    assert "t_bob" not in ids
-    # session title is returned alongside each row
-    by_id = {i["id"]: i for i in resp["data"]["items"]}
-    assert by_id["t_alice"]["session_title"] == "会话一"
-
-
-def test_tool_log_detail_owner_ok_foreign_404(db_session, seeded):
-    from api.routes.v1.me_logs import get_my_tool_log
-
-    resp = get_my_tool_log("t_alice", user=_ctx("alice"), db=db_session)
-    assert resp["data"]["id"] == "t_alice"
-
-    with pytest.raises(HTTPException) as exc:
-        get_my_tool_log("t_bob", user=_ctx("alice"), db=db_session)
-    assert exc.value.status_code == 404
+@pytest.mark.parametrize(
+    "path,key,expected",
+    [
+        ("/tools", "id", {"t_alice", "t_sub"}),
+        ("/skills", "id", {"sk_alice"}),
+        ("/subagents", "id", {"sa_root"}),  # child steps only show inside their parent
+        ("/usage", "message_id", {"m1", "m2"}),
+    ],
+)
+def test_lists_show_only_own_rows(get, path, key, expected):
+    items = get(path).json()["data"]["items"]
+    assert {item[key] for item in items} == expected
+    if path == "/tools":
+        assert next(i for i in items if i["id"] == "t_alice")["session_title"] == "会话一"
 
 
-def test_skill_log_detail_owner_ok_foreign_404(db_session, seeded):
-    from api.routes.v1.me_logs import get_my_skill_log
-
-    resp = get_my_skill_log("sk_alice", user=_ctx("alice"), db=db_session)
-    assert resp["data"]["skill_id"] == "reports"
-    assert resp["data"]["script_args"] == {"format": "docx"}
-
-    with pytest.raises(HTTPException) as exc:
-        get_my_skill_log("sk_bob", user=_ctx("alice"), db=db_session)
-    assert exc.value.status_code == 404
+@pytest.mark.parametrize("path", ["/tools/t_alice", "/skills/sk_alice", "/subagents/sa_root"])
+def test_details_are_hidden_from_other_users(get, path):
+    assert get(path).json()["data"]["id"] == path.rsplit("/", 1)[1]
+    assert get(path, "bob").status_code == 404
 
 
-# ── Subagent detail: subtree aggregation ────────────────────────────────────────────────
-
-
-def test_subagent_detail_includes_subtree(db_session, seeded):
-    from api.routes.v1.me_logs import get_my_subagent_log
-
-    resp = get_my_subagent_log("sa_root", user=_ctx("alice"), db=db_session)
-    data = resp["data"]
+def test_subagent_detail_includes_subtree(get):
+    data = get("/subagents/sa_root").json()["data"]
     assert [s["id"] for s in data["child_steps"]] == ["sa_child"]
     assert [t["id"] for t in data["tool_calls"]] == ["t_sub"]
     assert [s["id"] for s in data["skill_calls"]] == ["sk_alice"]
 
-    with pytest.raises(HTTPException) as exc:
-        get_my_subagent_log("sa_root", user=_ctx("bob"), db=db_session)
-    assert exc.value.status_code == 404
 
-
-def test_subagent_list_only_parents_by_default(db_session, seeded):
-    from api.routes.v1.me_logs import list_my_subagent_logs
-
-    resp = list_my_subagent_logs(
-        chat_id=None, subagent_name=None, status=None, only_parents=True,
-        date_from=None, date_to=None, page=1, page_size=50,
-        user=_ctx("alice"), db=db_session,
-    )
-    ids = {i["id"] for i in resp["data"]["items"]}
-    assert ids == {"sa_root"}
-
-
-# ── Personal usage ──────────────────────────────────────────────────────────────
-
-
-def test_usage_list_only_own_sessions(db_session, seeded):
-    from api.routes.v1.me_logs import list_my_usage
-
-    resp = list_my_usage(
-        date_from=None, date_to=None, page=1, page_size=50,
-        user=_ctx("alice"), db=db_session,
-    )
-    items = resp["data"]["items"]
-    assert {i["message_id"] for i in items} == {"m1", "m2"}
-    assert all(i["model"] == "deepseek" for i in items)
-
-
-def test_usage_summary_by_model(db_session, seeded):
-    from api.routes.v1.me_logs import my_usage_summary
-
-    resp = my_usage_summary(
-        date_from=None, date_to=None, group_by="model",
-        user=_ctx("alice"), db=db_session,
-    )
-    assert resp["data"] == [
+def test_usage_summary_by_model(get):
+    assert get("/usage/summary?group_by=model").json()["data"] == [
         {
             "group_key": "deepseek",
             "total_requests": 2,

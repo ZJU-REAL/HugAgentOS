@@ -1,4 +1,4 @@
-import {randomUUID} from '../uuid';
+import {randomUUID} from '../../utils/uuid';
 /** Bounded instances. Only user activation creates work; catalog entries never do. */
 export interface InstanceIdentity {
  userId:string; applicationKey:string; installId:string; packageRevision:string;
@@ -13,19 +13,16 @@ export function instanceKey(value:InstanceIdentity) {
  return JSON.stringify([value.userId,value.applicationKey,value.installId,value.packageRevision,value.executionScope,value.origin,value.workspace]);
 }
 type Entry<T>=ApplicationInstance<T>&{controller:AbortController;load:(signal:AbortSignal,instanceId:string)=>Promise<T>;keepAlive:boolean;prior:InstanceStatus;documentController?:AbortController;contentKey:string};
-interface PoolOptions<T>{
- confirmDiscard:(instance:ApplicationInstance<T>)=>boolean|Promise<boolean>;
- dispose:(instance:ApplicationInstance<T>)=>void;inactiveLimit?:number;
-}
+const INACTIVE_LIMIT=2;
 export class InstancePool<T> {
- private readonly options:PoolOptions<T>;
+ private readonly confirmDiscard:()=>Promise<boolean>;
  private entries=new Map<string,Entry<T>>();
  private listeners=new Set<()=>void>();
  private current:string|undefined;
  private clock=0;
  private epoch=0;
  private queue:Promise<unknown>=Promise.resolve();
- constructor(options:PoolOptions<T>){this.options=options;}
+ constructor(confirmDiscard:()=>Promise<boolean>){this.confirmDiscard=confirmDiscard;}
  snapshot=():readonly ApplicationInstance<T>[]=>[...this.entries.values()];
  subscribe=(listener:()=>void)=>{this.listeners.add(listener);return ()=>{this.listeners.delete(listener);};};
  get currentId(){return this.current;}
@@ -41,9 +38,21 @@ export class InstancePool<T> {
  }
  private async discard(entry:Entry<T>){
   if(!entry.dirty)return true;
-  if(!await this.options.confirmDiscard(entry))return false;
+  if(!await this.confirmDiscard())return false;
   // Re-check membership after asynchronous native/host confirmation.
   return this.entries.get(entry.id)===entry;
+ }
+ /** Evicts the least recently used instances over the limit; false when the user keeps one. */
+ private async trim(){
+  while(this.entries.size>INACTIVE_LIMIT){
+   const victim=[...this.entries.values()].sort((a,b)=>a.lastUsed-b.lastUsed)[0];
+   if(!await this.discard(victim))return false;
+   this.remove(victim);
+  }
+  return true;
+ }
+ private settle(entry:Entry<T>,status:'loading'|'ready'|'failed'){
+  entry.prior=status;if(entry.status!=='suspended')entry.status=status;this.emit();
  }
  private async open(identity:InstanceIdentity,load:Entry<T>['load'],keepAlive:boolean,contentKey=''){
   const epoch=this.epoch;
@@ -56,14 +65,7 @@ export class InstancePool<T> {
   }
   if(previous && this.entries.has(previous.id) && !previous.keepAlive)this.remove(previous);
   let entry=this.entries.get(id);
-  if(!entry){
-   const maximum=1+Math.max(0,Math.min(this.options.inactiveLimit??2,2));
-   while(this.entries.size>=maximum){
-    const victim=[...this.entries.values()].sort((a,b)=>a.lastUsed-b.lastUsed)[0];
-    if(!await this.discard(victim))return false;
-    this.remove(victim);
-   }
-  }
+  if(!entry && !await this.trim())return false;
   if(entry && entry.contentKey!==contentKey && entry.dirty){
    if(!await this.discard(entry))return false;
    entry.dirty=false;
@@ -90,18 +92,15 @@ export class InstancePool<T> {
   const abort=()=>documentController.abort();
   entry.controller.signal.addEventListener('abort',abort,{once:true});
   entry.documentController=documentController;entry.load=load;
-  entry.value=undefined;entry.error=undefined;entry.prior='loading';
-  if(entry.status!=='suspended')entry.status='loading';
-  this.emit();
+  entry.value=undefined;entry.error=undefined;
+  this.settle(entry,'loading');
   // A document load cannot hold up navigation to other applications.
   void Promise.resolve().then(()=>load(documentController.signal,entry.instanceId)).then(value=>{
    if(documentController.signal.aborted || this.entries.get(entry.id)!==entry)return;
    entry.value=value;this.emit();
   },error=>{
    if(documentController.signal.aborted || this.entries.get(entry.id)!==entry)return;
-   entry.error=error;entry.prior='failed';
-   if(entry.status!=='suspended')entry.status='failed';
-   this.emit();
+   entry.error=error;this.settle(entry,'failed');
   }).finally(()=>entry.controller.signal.removeEventListener('abort',abort));
  }
  replaceCurrent(load:Entry<T>['load'],contentKey=''):Promise<boolean>{
@@ -115,15 +114,14 @@ export class InstancePool<T> {
  }
  markLoading(id:string){
   const entry=this.entries.get(id);if(!entry || entry.error!==undefined)return;
-  entry.prior='loading';if(entry.status!=='suspended')entry.status='loading';this.emit();
+  this.settle(entry,'loading');
  }
  markReady(id:string){
-  const entry=this.entries.get(id);if(!entry)return;
-  entry.prior='ready';if(entry.status!=='suspended')entry.status='ready';this.emit();
+  const entry=this.entries.get(id);if(entry)this.settle(entry,'ready');
  }
  markFailed(id:string,error:unknown){
   const entry=this.entries.get(id);if(!entry)return;
-  entry.error=error;entry.prior='failed';if(entry.status!=='suspended')entry.status='failed';this.emit();
+  entry.error=error;this.settle(entry,'failed');
  }
  setDirty(id:string,dirty:boolean){
   const entry=this.entries.get(id);if(!entry)throw new Error('session_closed');
@@ -136,23 +134,19 @@ export class InstancePool<T> {
    this.remove(entry);this.emit();return true;
   });
  }
- retryCurrent(load?:Entry<T>['load']):Promise<boolean>{
+ retryCurrent():Promise<boolean>{
   return this.serialize(async()=>{
    const entry=this.current ? this.entries.get(this.current) : undefined;
    if(!entry)return false;
    if(!await this.discard(entry))return false;
    this.remove(entry);
-   return this.open(entry.identity,load??entry.load,entry.keepAlive,entry.contentKey);
+   return this.open(entry.identity,entry.load,entry.keepAlive,entry.contentKey);
   });
  }
  private remove(entry:Entry<T>){
   if(this.entries.get(entry.id)!==entry)return;
   this.entries.delete(entry.id);if(this.current===entry.id)this.current=undefined;
   entry.status='closed';entry.controller.abort();entry.documentController?.abort();
-  // Teardown cannot be vetoed by dirty. The host owns ports and resource leases.
-  try{this.options.dispose(entry);}catch{
-   console.error('workbench_instance_cleanup_failed',entry.instanceId);
-  }
  }
  revoke(predicate:(entry:ApplicationInstance<T>)=>boolean){
   let changed=false;
@@ -173,12 +167,7 @@ export class InstancePool<T> {
     else{active.prior=active.status;active.status='suspended';}
    }
    this.current=undefined;
-   const maximum=Math.max(0,Math.min(this.options.inactiveLimit??2,2));
-   while(this.entries.size>maximum){
-    const victim=[...this.entries.values()].sort((a,b)=>a.lastUsed-b.lastUsed)[0];
-    if(!await this.discard(victim))return false;
-    this.remove(victim);
-   }
+   if(!await this.trim())return false;
    this.emit();return true;
   });
  }

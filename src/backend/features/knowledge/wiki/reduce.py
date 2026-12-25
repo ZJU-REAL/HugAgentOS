@@ -20,7 +20,7 @@ _MAX_EVIDENCE_CHARS = 24000
 _MAX_LINK_CANDIDATES = 120
 _PAGE_TYPE_LABELS = {"entity": "实体", "concept": "概念", "summary": "文档摘要"}
 
-def _render_evidence(chunks: Sequence[Any], handles_note: str = "") -> str:
+def _render_evidence(chunks: Sequence[Any]) -> str:
     parts: List[str] = []
     total = 0
     for index, chunk in enumerate(chunks, start=1):
@@ -33,13 +33,10 @@ def _render_evidence(chunks: Sequence[Any], handles_note: str = "") -> str:
         snippet = content[:remaining]
         total += len(snippet)
         parts.append(f"【素材 {index}】\n{snippet}")
-    body = "\n\n".join(parts)
-    return f"{handles_note}{body}" if handles_note else body
+    return "\n\n".join(parts)
 
 def _render_link_candidates(targets: Dict[str, str], handles: SlugHandles) -> str:
-    lines = []
-    for slug, title in list(targets.items())[:_MAX_LINK_CANDIDATES]:
-        lines.append(f"- [[{handles.handle_for(slug)}]] = {title}")
+    lines = [f"- [[{handles.handle_for(slug)}]] = {title}" for slug, title in list(targets.items())[:_MAX_LINK_CANDIDATES]]
     return "\n".join(lines) if lines else "（暂无可用的关联页面）"
 
 def _clean_output(

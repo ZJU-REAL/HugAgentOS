@@ -60,11 +60,7 @@ async def replace_placeholder(
     Edit in place when the channel returned a placeholder ID; otherwise recall
     (if supported) and resend. WeChat's send API does not return a message ID, so
     it must take the direct-send path instead of silently leaving the placeholder
-    as the last visible message.
-
-    Error notices / "no text reply" receipts go through here — the old logic only edited,
-    and since DingTalk edits always fail, users were stuck on "processing" forever with
-    no follow-up ever shown."""
+    as the last visible message."""
     edit = getattr(adapter, "edit_message", None)
     if placeholder_id and edit is not None:
         r = await edit(conn, placeholder_id, text)
@@ -78,7 +74,7 @@ async def replace_placeholder(
 
 
 async def deliver_reply(adapter, conn, msg: InboundMsg, reply: str, placeholder_id: Optional[str]) -> None:
-    """#2+#4: chunk long replies; if there is a placeholder message, edit the first chunk into it and send the rest as follow-up messages.
+    """Chunk long replies; if there is a placeholder message, edit the first chunk into it and send the rest as follow-up messages.
     Channel supports recall but not edit (DingTalk) → recall the placeholder then send, a visually equivalent replacement.
 
     When the channel supports markdown (caps.supports_markdown + send_markdown), send with native rendering;

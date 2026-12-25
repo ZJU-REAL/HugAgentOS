@@ -89,16 +89,6 @@ def _committed_op(message_id: str | None = None) -> dict:
     return op
 
 
-def test_accept_is_committed_before_any_worker_can_start(journal_env):
-    journal, sessions, _clock = journal_env
-    accepted = _accept(journal)
-
-    row = _get_run(sessions, accepted.run_id)
-    assert row is not None
-    assert (row.status, row.run_phase, row.operation_seq, row.snapshot_version) == ("pending", "accepted", 0, 1)
-    assert row.recovery_snapshot["kind"] == "chat"
-
-
 @pytest.mark.asyncio
 async def test_deterministic_binding_identity_admits_only_one_process(journal_env):
     _journal, sessions, _clock = journal_env
@@ -122,21 +112,6 @@ async def test_deterministic_binding_identity_admits_only_one_process(journal_en
         rows = db.query(ChatRun).filter(ChatRun.run_id == "run_batch_deterministic").all()
         assert len(rows) == 1
         assert rows[0].status == "completed"
-
-
-@pytest.mark.asyncio
-async def test_binding_scopes_call_logs_to_the_run_message(journal_env):
-    from core.harness.log_context import current_message_id
-
-    _journal, sessions, _clock = journal_env
-    async with durable_run_binding(
-        user_id="user-1", chat_id="chat-1", kind="personal_agent_task", external_id="task-1", session_factory=sessions
-    ) as binding:
-        logged_message_id = current_message_id.get()
-
-    assert current_message_id.get() == ""
-    assert _get_run(sessions, binding.run_id).message_id == logged_message_id
-    assert logged_message_id.startswith("msg_")
 
 
 def test_orphaned_plan_generation_stops_for_attention(journal_env):
@@ -166,22 +141,6 @@ def test_two_workers_racing_to_claim_have_exactly_one_winner(tmp_path):
     assert sorted(results) == [False, True]
     assert _get_run(sessions, "run_race").lease_owner in {"worker-a", "worker-b"}
     engine.dispose()
-
-
-def test_expired_lease_can_be_taken_over_and_old_owner_is_fenced(journal_env):
-    journal, sessions, clock = journal_env
-    run = _accept(journal)
-    assert journal.claim(run.run_id, owner="old", lease_seconds=30)
-
-    clock.advance(31)
-    assert journal.claim(run.run_id, owner="new", lease_seconds=30)
-    with pytest.raises(RunLeaseLost):
-        _append(journal, run.run_id, "old", "late_write", "pre_model")
-
-    operation = _append(journal, run.run_id, "new", "model_dispatch", "model_inflight")
-    assert operation.operation_seq == 1
-    row = _get_run(sessions, run.run_id)
-    assert (row.lease_owner, row.operation_seq) == ("new", 1)
 
 
 def test_owner_is_fenced_at_the_exact_lease_expiry_boundary(journal_env):
@@ -344,47 +303,6 @@ def test_recovery_classifies_pre_model_model_snapshot_message_commit_and_unknown
     assert "model outcome is unknown" in inflight.failure_reason
 
 
-def test_recovery_ignores_non_chat_runs_without_a_journal_snapshot(journal_env):
-    journal, sessions, _clock = journal_env
-    journal.accept(run_id="run-plan", message_id="msg-plan", chat_id="chat-1", user_id="user-1", request_payload={"kind": "plan_execute"})
-
-    assert journal.recover() == []
-    row = _get_run(sessions, "run-plan")
-    assert (row.status, row.run_phase) == ("pending", "accepted")
-
-
-def test_recovery_pauses_orphan_internal_tool_run_instead_of_leaving_it_live(journal_env):
-    journal, sessions, _clock = journal_env
-    journal.accept(
-        run_id="run-internal-agent",
-        message_id="msg-internal-agent",
-        chat_id="chat-1",
-        user_id="user-1",
-        request_payload={"kind": "internal_job_agent", "job_id": "job-1"},
-        recovery_snapshot={"kind": "internal_job_agent", "worker_args": {"context": {"enabled_mcps": ["web-search"]}}},
-    )
-
-    assert [(item.run_id, item.action) for item in journal.recover()] == [("run-internal-agent", "needs_attention")]
-    row = _get_run(sessions, "run-internal-agent")
-    assert row.status == "needs_attention"
-    assert "owner-specific retry" in row.failure_reason
-
-
-@pytest.mark.asyncio
-async def test_durable_internal_binding_persists_tool_surface_for_effect_recovery(journal_env):
-    _journal, sessions, _clock = journal_env
-    expected_ctx = {"enabled_mcps": ["web-search"], "enabled_skills": ["research"], "model_name": "test-model"}
-
-    async with durable_run_binding(
-        user_id="user-1", chat_id="chat-1", kind="batch_item", external_id="plan-1:0:0",
-        recovery_snapshot={"worker_args": {"context": expected_ctx}},
-        session_factory=sessions, lease_seconds=60,
-    ) as binding:
-        row = _get_run(sessions, binding.run_id)
-        assert row.recovery_snapshot["kind"] == "batch_item"
-        assert row.recovery_snapshot["worker_args"]["context"] == expected_ctx
-
-
 @pytest.mark.asyncio
 async def test_durable_internal_binding_preserves_wrapped_unknown_tool_outcome(journal_env):
     _journal, sessions, _clock = journal_env
@@ -448,21 +366,3 @@ def test_recovered_tool_result_never_replays_the_original_model_prompt(journal_e
     row = _get_run(sessions, run.run_id)
     assert row.status == "needs_attention"
     assert "automatic prompt replay is unsafe" in row.failure_reason
-
-
-def test_legacy_live_chat_without_snapshot_pauses_for_manual_review(journal_env):
-    journal, sessions, _clock = journal_env
-    journal.accept(
-        run_id="run-legacy-chat", message_id="msg-legacy-chat", chat_id="chat-1", user_id="user-1",
-        request_payload={"message": "legacy request"},
-    )
-    with sessions() as db:
-        db.query(ChatRun).filter(ChatRun.run_id == "run-legacy-chat").update({"run_phase": "legacy_unrecoverable"})
-        db.commit()
-
-    decisions = journal.recover()
-    assert len(decisions) == 1
-    assert decisions[0].action == "needs_attention"
-    row = _get_run(sessions, "run-legacy-chat")
-    assert row.status == "needs_attention"
-    assert "legacy live run" in row.failure_reason

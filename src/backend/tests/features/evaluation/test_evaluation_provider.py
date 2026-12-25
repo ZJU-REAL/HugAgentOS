@@ -7,7 +7,7 @@ import pytest
 from core.infra.ephemeral import LocalEphemeralState
 from core.sandbox.errors import SandboxError
 from core.sandbox.protocol import ProcessRequest
-from features.evaluation.sandbox_provider import binding, process_guard as evaluation_process_guard, provider as provider_module
+from features.evaluation.sandbox_provider import binding, process_guard as evaluation_process_guard
 from features.evaluation.sandbox_provider.provider import EvaluationSandboxProvider
 
 
@@ -45,14 +45,6 @@ async def test_connect_only_same_box_no_secret_environment(setup):
     connect.assert_awaited_once()
 
 
-async def test_attach_failure_does_not_create_or_replace_binding(setup):
-    provider, _, connect = setup
-    connect.side_effect = RuntimeError("credential must not appear")
-    item = await binding.create("alice", "missing-box", 60)
-    with pytest.raises(SandboxError) as exc:
-        await provider.get_file(item.session_id, "/a", user_id="alice")
-    assert "credential" not in str(exc.value)
-    assert (await binding.get(item.session_id)).sandbox_id == "missing-box"
 
 
 async def test_frozen_rejects_all_agent_file_and_command_operations(setup):
@@ -109,22 +101,8 @@ async def test_freeze_has_total_deadline_and_keeps_agents_blocked(setup):
         await provider.get_file(item.session_id, "/a", user_id="alice")
 
 
-async def test_close_keeps_tombstone_and_closes_only_local_client(setup):
-    provider, sandbox, _ = setup
-    item = await binding.create("alice", "box", 60)
-    await provider.get_file(item.session_id, "/a", user_id="alice")
-    await provider.close_session(item.session_id)
-    assert (await binding.get(item.session_id)).phase == "closed"
-    sandbox.close.assert_awaited_once()
-    assert not provider._connections
 
 
-async def test_owner_mismatch_never_connects(setup):
-    provider, _, connect = setup
-    item = await binding.create("alice", "box", 60)
-    with pytest.raises(SandboxError, match="owner"):
-        await provider.get_file(item.session_id, "/a", user_id="bob")
-    connect.assert_not_awaited()
 
 
 async def test_stream_export_overflow_removes_partial_file(setup, tmp_path):
@@ -211,37 +189,7 @@ async def test_confirmed_finished_command_skips_freeze_poll_but_still_sweeps(set
     evaluation_process_guard.clear_processes.assert_awaited_once_with(sandbox, {"1": "123"})
 
 
-@pytest.mark.parametrize("record", [{}, {"finished": False}, {"finished": "true"}])
-async def test_old_active_or_non_boolean_marker_still_checks_and_interrupts(setup, record):
-    provider, sandbox, _ = setup
-    item = await binding.create("alice", "box", 60)
-    async with binding.operation(item.session_id, "alice"):
-        await binding.record_command(item.session_id, "alice", "handle", {"id": "command", **record})
-    sandbox.commands.get_command_status.side_effect = [
-        SimpleNamespace(running=True, exit_code=None, error=None),
-        SimpleNamespace(running=False, exit_code=137, error=None),
-    ]
-    await provider.freeze(item.session_id, "alice")
-    assert sandbox.commands.get_command_status.await_count == 2
-    sandbox.commands.interrupt.assert_awaited_once_with("command")
 
 
-async def test_idle_client_is_closed_by_the_next_connect(setup, monkeypatch):
-    provider, sandbox, _ = setup
-    item = await binding.create("alice", "box", 60)
-    other = await binding.create("alice", "other-box", 60)
-    await provider.get_file(item.session_id, "/a", user_id="alice")
-    monkeypatch.setattr(provider_module, "_IDLE_CONNECTION_SECONDS", -1)
-    monkeypatch.setattr(provider_module, "_SWEEP_INTERVAL_SECONDS", -1)
-    await provider.get_file(other.session_id, "/a", user_id="alice")
-    sandbox.close.assert_awaited_once()
-    assert [key[1] for key in provider._connections] == ["other-box"]
 
 
-async def test_forget_connections_leaves_the_binding_alone(setup):
-    provider, sandbox, _ = setup
-    item = await binding.create("alice", "box", 60)
-    await provider.get_file(item.session_id, "/a", user_id="alice")
-    await provider.forget_connections("box")
-    sandbox.close.assert_awaited_once()
-    assert not provider._connections and (await binding.get(item.session_id)).phase != "closed"

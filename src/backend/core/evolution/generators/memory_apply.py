@@ -84,9 +84,7 @@ def apply_memory_ops(
     return {"applied": applied, "refused": refused}
 
 
-def revert_memory_ops(
-    *, candidate_id: str = "", op_ids: Optional[Sequence[str]] = None
-) -> Dict[str, Any]:
+def revert_memory_ops(*, candidate_id: str = "", op_ids: Optional[Sequence[str]] = None) -> Dict[str, Any]:
     """Undo applied memory overlay operations by candidate_id or explicit op_ids."""
     from core.db.engine import SessionLocal
     from core.db.models import EvolutionMemoryOp
@@ -123,7 +121,6 @@ def demote_promoted_memories(
     user_id: str,
     memory_refs: Sequence[str],
     skill_id: str,
-    workspace_id: str = "default",
 ) -> Dict[str, Any]:
     """Down-weight memories compiled into a skill so rollback restores them."""
     refs = [str(ref) for ref in memory_refs if ref]
@@ -141,7 +138,7 @@ def demote_promoted_memories(
         for ref in refs
     ]
     return apply_memory_ops(
-        ops, candidate_id=candidate_id, user_id=user_id, workspace_id=workspace_id, approver="promotion_chain"
+        ops, candidate_id=candidate_id, user_id=user_id, approver="promotion_chain"
     )
 
 

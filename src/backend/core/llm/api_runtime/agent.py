@@ -134,8 +134,7 @@ def artifact_in_scope(file_id: str, scope: AgentApiExecutionScope) -> bool:
     # An output is in the file index before pinning/finalization persists it.
     # Read only index metadata here; get_artifact resolves host project paths.
     from core.files.artifacts.store import _read_record
-    item = _read_record(file_id) if file_id else None
-    metadata = (item or {}).get("metadata") or {}
+    metadata = (_read_record(file_id) or {}).get("metadata") or {}
     return (
         metadata.get("source") == "sandbox_get_artifact"
         and metadata.get("user_id") == scope.owner_user_id

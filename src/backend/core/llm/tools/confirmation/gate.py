@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 import time
 from typing import Any, Dict, Optional
 
@@ -16,8 +15,6 @@ from core.sandbox.constants import (
 from . import state
 from .pending import _register_pending, _wait_pending
 from .shared import _grant_matches, _load_session_grants, _save_session_grant
-
-logger = logging.getLogger(__name__)
 
 
 def _non_interactive_error(kind: str) -> str:

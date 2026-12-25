@@ -1,4 +1,4 @@
-"""WB-20 operator boundary. Explicit freeze, protected snapshot, atomic cutover."""
+"""Operator boundary: explicit freeze, protected snapshot, atomic cutover."""
 
 from features.workbench.coordination import configuration
 

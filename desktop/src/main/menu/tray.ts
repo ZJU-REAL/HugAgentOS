@@ -7,7 +7,7 @@ export function buildTray(shell: Shell): Tray {
   const { rt } = shell;
   const tray = new Tray(rt.platform.trayIcon(rt.iconDirs));
   tray.setToolTip(rt.brand.name);
-  const menu = Menu.buildFromTemplate(trayMenuTemplate({ brand: rt.brand.name }, {
+  const menu = Menu.buildFromTemplate(trayMenuTemplate({
     show: () => shell.windows.showMain(),
     newChat: () => shell.dispatch('new_chat'),
     checkUpdate: () => shell.dispatch('check_update'),

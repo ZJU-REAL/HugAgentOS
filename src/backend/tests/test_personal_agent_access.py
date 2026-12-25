@@ -1,17 +1,18 @@
 """Personal Agent as an optional module: env switch, per-user permission, core seams."""
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 
+from core.config.settings import settings
 from core.db.models import ChatSession, UserShadow
-from core.db.reserved_chats import ordinary_chat_filter, reserved_chat_owner
 from core.harness.registry import registry
-from personal_agent import access
-from personal_agent import extension
+from personal_agent import access, extension
 from personal_agent.context import AgentContext
 from tests.personal_agent_db_support import patch_pa_db
 from tests.test_personal_agent import sessions  # noqa: F401  (shared fixture)
 from personal_agent.constants import MODULE_NAME
+from core.db.reserved_chats import reserved_chat_owner, ordinary_chat_filter
 
 
 @pytest.fixture
@@ -19,6 +20,10 @@ def empty_registry(monkeypatch):
     for name, value in (("_enabled", set()), ("_agent_profiles", {}), ("_sandbox_routes", []),
                         ("_channel_routes", []), ("_lifecycle", []), ("_routers", [])):
         monkeypatch.setattr(registry.registration_state(), name.lstrip("_"), value)
+
+
+def _edition(monkeypatch, edition):
+    monkeypatch.setitem(settings.__dict__, "edition", replace(settings.edition, edition=edition))
 
 
 def grant(db, user_id, value=True):
@@ -36,7 +41,8 @@ def test_disabled_module_registers_nothing(empty_registry, monkeypatch):
         registry.agent_profile(MODULE_NAME)
 
 
-def test_enabled_module_registers_every_hook(empty_registry, monkeypatch):
+def test_enabled_module_registers_every_hook_without_an_enterprise_license(empty_registry, monkeypatch):
+    _edition(monkeypatch, "ce")
     monkeypatch.setenv("PERSONAL_AGENT_ENABLED", "true")
     assert extension.setup() is True
     profile = registry.agent_profile(MODULE_NAME)
@@ -75,8 +81,6 @@ def test_revoked_user_stops_background_work(sessions, empty_registry, monkeypatc
         service.identity.ensure()
         service.tasks.submit("Prepare file", "request-one")
         schedules.create(db, "owner", "Call", "Call Bob", run_at="2099-01-01T09:00")
-        agent = service.identity.agent()
-        db.commit()
         grant(db, "owner", False)
     conn = SimpleNamespace(channel_id="ch1", channel_type="lark", owner_user_id="owner", agent_id=None)
     assert module.Executor().claim() is None
@@ -88,13 +92,9 @@ def test_revoked_user_stops_background_work(sessions, empty_registry, monkeypatc
     assert module.Executor().claim() is not None
 
 
-def test_reserved_chats_stay_hidden_without_the_module(sessions, empty_registry):
-    assert reserved_chat_owner("pa_chat_x") == "Personal Agent" and reserved_chat_owner("chat_x") is None
-    with sessions() as db:
-        db.add_all([ChatSession(chat_id="pa_chat_1", user_id="owner"), ChatSession(chat_id="chat_1", user_id="owner")])
-        db.commit()
-        visible = db.query(ChatSession.chat_id).filter(ordinary_chat_filter(ChatSession.chat_id)).all()
-        assert [row.chat_id for row in visible] == ["chat_1"]
+def add_chats(db):
+    db.add_all([ChatSession(chat_id=ident, user_id="owner") for ident in ("pa_chat_1", "chat_1")])
+    db.commit()
 
 
 def test_reserved_chats_are_unreachable_through_ordinary_chat_access(sessions, empty_registry):
@@ -104,29 +104,13 @@ def test_reserved_chats_are_unreachable_through_ordinary_chat_access(sessions, e
     from core.chat.service import ChatService
 
     with sessions() as db:
-        db.add_all([ChatSession(chat_id="pa_chat_1", user_id="owner"), ChatSession(chat_id="chat_1", user_id="owner")])
-        db.commit()
+        add_chats(db)
         service = ChatService(db)
         assert service.get_session("pa_chat_1", "owner") is None
         assert service.get_session_with_access("pa_chat_1", "owner") is None
         assert service.get_session("chat_1", "owner") is not None
         assert service.get_session_with_access("chat_1", "owner") is not None
         assert [row.chat_id for row in list_referencable_sessions(db, "owner")] == ["chat_1"]
-
-
-def test_community_module_registers_without_enterprise_license(empty_registry, monkeypatch):
-    from core.config.settings import settings
-    from dataclasses import replace
-    monkeypatch.setitem(settings.__dict__, "edition", replace(settings.edition, edition="ce"))
-    monkeypatch.setenv("PERSONAL_AGENT_ENABLED", "true")
-    assert extension.setup() is True
-    assert all(feature is None for _, feature in registry.routers())
-
-
-def _edition(monkeypatch, edition):
-    from core.config.settings import settings
-    from dataclasses import replace
-    monkeypatch.setitem(settings.__dict__, "edition", replace(settings.edition, edition=edition))
 
 
 def test_community_access_requires_existing_user_and_enabled_module(sessions, empty_registry, monkeypatch):
@@ -145,3 +129,11 @@ def test_history_filters_internal_wake_messages():
     assert not _is_internal_message(SimpleNamespace(role="user", content="Hello", extra_data={}))
     assert _is_internal_message(SimpleNamespace(role="user", content="[系统] 进度播报：running", extra_data={}))
     assert _is_internal_message(SimpleNamespace(role="assistant", content="hidden", extra_data={"hidden_in_chat": True}))
+
+
+def test_reserved_chats_stay_hidden_without_the_module(sessions, empty_registry):
+    assert reserved_chat_owner("pa_chat_x") == "Personal Agent" and reserved_chat_owner("chat_x") is None
+    with sessions() as db:
+        add_chats(db)
+        visible = db.query(ChatSession.chat_id).filter(ordinary_chat_filter(ChatSession.chat_id)).all()
+        assert [row.chat_id for row in visible] == ["chat_1"]

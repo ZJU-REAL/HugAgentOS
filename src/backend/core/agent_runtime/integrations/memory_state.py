@@ -8,9 +8,9 @@ from core.memory.retrieval_types import MemoryRetrievalResult
 
 @dataclass
 class MemoryState:
-    last_retrieval: 'weakref.WeakKeyDictionary[asyncio.Task, MemoryRetrievalResult]' = field(default_factory=lambda: weakref.WeakKeyDictionary())
-    retrieval_states: 'weakref.WeakKeyDictionary[asyncio.Task, str]' = field(default_factory=lambda: weakref.WeakKeyDictionary())
-    retrieval_budgets: 'weakref.WeakKeyDictionary[asyncio.Task, float]' = field(default_factory=lambda: weakref.WeakKeyDictionary())
+    last_retrieval: 'weakref.WeakKeyDictionary[asyncio.Task, MemoryRetrievalResult]' = field(default_factory=weakref.WeakKeyDictionary)
+    retrieval_states: 'weakref.WeakKeyDictionary[asyncio.Task, str]' = field(default_factory=weakref.WeakKeyDictionary)
+    retrieval_budgets: 'weakref.WeakKeyDictionary[asyncio.Task, float]' = field(default_factory=weakref.WeakKeyDictionary)
 
 
 _STATE = MemoryState()

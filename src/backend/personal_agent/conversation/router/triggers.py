@@ -75,10 +75,7 @@ def reprocess(db, row):
         decision = dict(item.decision or {})
         item.status, item.turn_id = "pending", None
         item.decision = {**decision, "reprocessed": decision.get("reprocessed", 0) + 1}
-    return batch
 
-
-# ---------------------------------------------------------------- producers without a module of their own
 
 def announce(svc, task, result):
     """A finished task reports to the agent, which tells the user in its own words.

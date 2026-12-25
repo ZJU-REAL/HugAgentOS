@@ -1,12 +1,5 @@
 // shared/update-progress.html page API. Pure: no electron import.
-
-export interface UpdateProgressState {
-  phase: 'download' | 'done';
-  /** -1 = indeterminate. */
-  percent?: number;
-  downloadedMb?: number;
-  totalMb?: number;
-}
+import type { UpdateProgressState } from '../contracts/index.ts';
 
 /** __set(pct, downloadedMb, totalMb) or __done() with the page's own text. */
 export function progressScript(state: UpdateProgressState): string {

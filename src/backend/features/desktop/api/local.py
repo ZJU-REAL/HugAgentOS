@@ -1,4 +1,4 @@
-"""Desktop local-mode permission API (ticket #06)."""
+"""Desktop local-mode permission API."""
 
 from __future__ import annotations
 

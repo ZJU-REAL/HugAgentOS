@@ -8,7 +8,7 @@ from typing import Any, Mapping, Optional
 from core.db.models import ChatRun, ToolEffectLease, ToolEffectLedger
 from core.infra.time import as_utc
 from core.runs.constants import LIVE_STATUSES, RECOVERY_POLICIES
-from core.runs.journal import RunLeaseLost, RunNotFound
+from core.runs.journal_domain import RunLeaseLost, RunNotFound
 from core.runs.tool_effects import arguments, errors, types
 from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError, OperationalError
@@ -22,6 +22,22 @@ def intent_from_row(row: ToolEffectLedger) -> types.ToolIntent:
         tool_call_id=row.tool_call_id or "", args_hash=row.args_hash,
         redacted_args=dict(row.redacted_args or {}), idempotency_key=row.idempotency_key or "",
         recovery_policy=row.recovery_policy, created_at=as_utc(row.created_at),
+    )
+
+
+def intent_query(db: Session, effect_id: str):
+    return db.query(ToolEffectLedger).filter(
+        ToolEffectLedger.effect_id == effect_id,
+        ToolEffectLedger.event_type == "intent",
+    )
+
+
+def locked_lease(db: Session, effect_id: str) -> ToolEffectLease:
+    return (
+        db.query(ToolEffectLease)
+        .filter(ToolEffectLease.effect_id == effect_id)
+        .with_for_update()
+        .one()
     )
 
 
@@ -83,14 +99,11 @@ def existing_decision(
         if intent.run_id != caller_run_id:
             return types.IntentDecision("wait", intent)
 
-        lease = (
-            db.query(ToolEffectLease)
-            .filter(ToolEffectLease.effect_id == intent.effect_id)
-            .with_for_update().one()
-        )
+        lease = locked_lease(db, intent.effect_id)
         run = self._runs._locked_owned_run(db, caller_run_id, run_owner)
         if (terminal := self._terminal_row(db, intent.effect_id)) is not None:
             return self._decision_from_terminal(intent, terminal)
+        action = "reconcile" if intent.recovery_policy == "reconcile" else "execute"
         lease_expiry = as_utc(lease.lease_expires_at)
         if (
             lease.run_owner == run_owner
@@ -101,15 +114,8 @@ def existing_decision(
                 lease.lease_expires_at = self._clock() + timedelta(seconds=max(1, lease_seconds))
                 lease.updated_at = self._clock()
                 db.commit()
-                return types.IntentDecision(
-                    "reconcile"
-                    if intent.recovery_policy == "reconcile"
-                    else "execute",
-                    intent,
-                )
+                return types.IntentDecision(action, intent)
             return types.IntentDecision("wait", intent)
-
-        action = "reconcile" if intent.recovery_policy == "reconcile" else "execute"
 
         clock_now = self._clock()
         affected = (
@@ -197,28 +203,27 @@ def begin_intent(
         """The new intent's decision, or None when its key is already recorded."""
         nonlocal key
         with self._sessions() as db:
-            # A column read keeps the run row out of the identity map, so the
-            # locking read below sees the lease as it is committed now.
-            principal = (
-                db.query(ChatRun.user_id).filter(ChatRun.run_id == run_id).one_or_none()
-            )
-            if principal is None:
-                raise errors.ToolIntentCommitError(f"run does not exist: {run_id}")
-            key, _explicit = arguments.resolved_idempotency_key(
+            try:
+                run = self._runs._locked_owned_run(db, run_id, owner)
+                lease_lost, user_id = None, run.user_id
+            except RunNotFound as exc:
+                raise errors.ToolIntentCommitError(f"run does not exist: {run_id}") from exc
+            except RunLeaseLost as exc:
+                lease_lost = exc
+                user_id = db.query(ChatRun.user_id).filter(ChatRun.run_id == run_id).scalar()
+            key = arguments.resolved_idempotency_key(
                 run_id=run_id,
-                principal_scope=str(principal[0]),
+                principal_scope=str(user_id),
                 tool_name=tool_name,
                 tool_call_id=tool_call_id,
                 explicit_key=explicit_key,
             )
-            # A known key is answered from its own rows (a terminal replay does
-            # not need this run's lease), so look before locking, and again
-            # under the lock for a concurrent first use of the same key.
+            # Asked under the run lock, so a concurrent first use of the key is seen. A known
+            # key is answered from its own rows: a terminal replay does not need this lease.
             if _has_idempotency_key(db, key):
                 return None
-            run = self._runs._locked_owned_run(db, run_id, owner)
-            if _has_idempotency_key(db, key):
-                return None
+            if lease_lost is not None:
+                raise lease_lost
             effect_id = f"eff_{uuid.uuid4().hex}"
             result_id = f"toolres_{uuid.uuid4().hex}"
             receipt = self._runs._append_locked(
@@ -242,8 +247,11 @@ def begin_intent(
                 lease_expires_at=clock_now + timedelta(seconds=max(1, lease_seconds)), updated_at=clock_now,
             ))
             run.updated_at = clock_now
+            db.flush()
+            # Read before the commit expires the row, or it would be selected again.
+            intent = self._intent_from_row(row)
             db.commit()
-            return types.IntentDecision("execute", self._intent_from_row(row))
+            return types.IntentDecision("execute", intent)
 
     retries = _conflict_retries
     while True:
@@ -261,8 +269,6 @@ def begin_intent(
             if retries > 0:
                 retries -= 1
                 continue
-            raise errors.ToolIntentCommitError(str(exc)) from exc
-        except (RunNotFound, RunLeaseLost) as exc:
             raise errors.ToolIntentCommitError(str(exc)) from exc
         except Exception as exc:  # noqa: BLE001
             raise errors.ToolIntentCommitError(str(exc)) from exc

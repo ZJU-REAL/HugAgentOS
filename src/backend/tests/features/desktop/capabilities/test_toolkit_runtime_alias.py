@@ -82,8 +82,13 @@ async def test_native_projection_is_detached_and_custom_alias_reads_frozen_bytes
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("batched", [False, True])
 @pytest.mark.parametrize("mutation", ["revoke", "corrupt"])
-async def test_native_projection_rechecks_frozen_authorization_and_hash_before_cached_read(frozen, mutation):
+async def test_native_projection_rechecks_frozen_authorization_and_hash_before_cached_read(
+    frozen, monkeypatch, mutation, batched
+):
+    if batched:  # Windows reads a run's skills through one batched loader.
+        monkeypatch.setattr(runtime_loader, "os", SimpleNamespace(name="nt"))
     prepared, _, collector = frozen({"mine": "CACHED_BODY"})
     toolkit = _toolkit(collector)
     assert "- `mine`" in await toolkit.get_skill_instructions()
@@ -133,21 +138,3 @@ async def test_parallel_runtime_loader_order_bounds_and_failure():
     with pytest.raises(RuntimeError, match="validation rejected"):
         await ParallelRuntimeSkillLoader([Loader(i, i == 2) for i in range(8)]).list_skills()
     assert sorted(seen) == list(range(8)) and active == 0
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("mutation", ["revoke", "corrupt"])
-async def test_desktop_batched_loader_matches_native_and_rechecks(frozen, monkeypatch, mutation):
-    prepared, _, collector = frozen({"alias": "BODY"})
-    instance = collector.skill_loaders[0]
-    expected = await instance.list_skills()
-    monkeypatch.setattr(runtime_loader, "os", SimpleNamespace(name="nt"))
-    actual = await instance.list_skills()
-    assert actual == expected
-    actual[0].markdown = "poison"
-    assert (await instance.list_skills())[0].markdown == "BODY"
-    if mutation == "revoke":
-        registry.set_enabled("skill:local:alias", False)
-    else:
-        (prepared.view_dir / "alias" / "SKILL.md").write_text("changed")
-    assert await instance.list_skills() == []

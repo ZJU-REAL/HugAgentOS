@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 
 from agentscope.tool import Toolkit
 from core.capabilities.skills.runtime_loader import ParallelRuntimeSkillLoader
@@ -59,11 +59,6 @@ async def tool_surface(
     toolkit,
 ):
     _log.info("[factory] +%s tools registered", _elapsed())
-    _agent_ref: Optional[Dict] = None
-    # Progressive plugin runtime holder — filled in stages: registered with the
-    # collector below, then completed after the real Toolkit / AgentRuntimeState
-    # exist (the load_plugin closure mutates both at activation time).
-    _plugin_runtime: Optional[Dict[str, Any]] = None
 
     _ontology_runtime = (
         request.ontology_runtime if isinstance(request.ontology_runtime, dict) else {}
@@ -187,15 +182,12 @@ async def tool_surface(
         and skill_id in _registered_skill_ids
         and "view_text_file" in visible_tool_names
     ]
-    if required.plugin_id and not (
+    _required_plugin_usable = bool(
         _required_plugin_registered_skill_ids or _required_plugin_mcp_tool_names
-    ):
+    )
+    if required.plugin_id and not _required_plugin_usable:
         _note_unavailable(f"所选插件「{required.plugin_name}」当前没有可执行能力。")
-    if (
-        required.plugin_id
-        and request.chat_id
-        and (_required_plugin_registered_skill_ids or _required_plugin_mcp_tool_names)
-    ):
+    if required.plugin_id and request.chat_id and _required_plugin_usable:
         # Progressive loading normally persists this during its resolution.
         # Persist here as well so explicit activation is sticky in restricted
         # modes, dedicated-agent chats and when progressive loading is disabled.
@@ -217,16 +209,10 @@ async def tool_surface(
             mcp_ids=required.connector_ids if _required_connector_tool_names else None,
         )
     _log.info("[factory] +%s tool schemas computed (%d)", _elapsed(), len(tool_schemas or []))
-    # update_plan 只在下面的非子智能体分支里注册；先给默认值，子智能体分支走完
-    # 也能安全判断「要不要挂计划催更中间件」。
-    _plan_tool_enabled = False
 
     return (
-        _agent_ref,
         _build_toolkit,
         _ontology_hidden_tools,
         _ontology_runtime,
-        _plan_tool_enabled,
-        _plugin_runtime,
         tool_schemas,
     )

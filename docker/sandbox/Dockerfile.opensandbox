@@ -10,7 +10,6 @@
 # 启用：在 .env 中设置
 #   OPENSANDBOX_IMAGE=hugagent-opensandbox-custom:latest
 
-# ─── 在 OpenSandbox 官方镜像上叠加依赖 ──────────────────────────────
 FROM opensandbox/code-interpreter:v1.0.2
 ARG TARGETARCH
 
@@ -45,7 +44,6 @@ RUN sed -i 's|http://archive.ubuntu.com/ubuntu|https://mirrors.huaweicloud.com/u
     && (unopkg sync || true)
 
 # ─── Node.js 全局工具 + Playwright Chromium ─────────────────────────
-# Node.js 22.2.0 已在镜像里
 # Canonical value: docker/tool-versions.env (scripts/check_tool_versions.py).
 ARG PLAYWRIGHT_VERSION=1.59.0
 RUN mkdir -p /ms-playwright \
@@ -65,8 +63,7 @@ RUN /opt/node/v22.2.0/bin/npm install -g firecrawl-cli
 # 复用上面华为云 registry；应用配置与用户登录凭据都不烤进镜像（后端 config init 写入 +
 # auth login 设备流落盘后 bind-mount 进沙盒），均跨会话持久化。
 # ⚠️ 版本与后端镜像 docker/Dockerfile 共用 docker/tool-versions.env 的 LARK_CLI_VERSION：两侧共用同一份
-# 凭据文件（后端写 config/token，沙箱读），且后端解析 `auth status` 的输出。此前这里不锁
-# 版本、浮动到 latest，与后端固定的旧版拉开了几十个小版本，是一类静默故障源。
+# 凭据文件（后端写 config/token，沙箱读），且后端解析 `auth status` 的输出，版本不一致会静默出错。
 # Canonical value: docker/tool-versions.env (scripts/check_tool_versions.py).
 ARG LARK_CLI_VERSION=1.0.78
 RUN /opt/node/v22.2.0/bin/npm install -g @larksuite/cli@${LARK_CLI_VERSION} @larksuite/whiteboard-cli@^0.2.11
@@ -90,10 +87,6 @@ RUN $PY_BIN -m pip install --no-cache-dir -r /tmp/req-script-runner.txt \
 COPY docker/sandbox/requirements-skills.txt /opt/skill-deps/requirements-skills.txt
 RUN $PY_BIN -m pip install --no-cache-dir -r /opt/skill-deps/requirements-skills.txt || \
     (echo "[opensandbox] skill-deps install failed; continuing with empty set"; true)
-
-# ─── docx 预编译 CLI（来自 stage 1） ────────────────────────────────
-# pdf-editing 在 scripts/engine/ 内置引擎包，无共享 office 库可装；引擎随技能
-# 文件在运行时物化进 /workspace。Word / Excel / PPT 走下面预装的 officecli。
 
 # 健康检查：能 import 关键包就算 OK（构建时执行，build 失败立即暴露）
 RUN $PY_BIN -c "import pandas, numpy, matplotlib, openpyxl, docx, pptx, PIL, pdfplumber, reportlab, pikepdf, markitdown, requests, lxml, tabulate, tqdm; print('all script-runner deps OK')"
@@ -196,8 +189,7 @@ RUN CHROME_BIN="$(find /ms-playwright -maxdepth 4 -type f -name chrome -path '*c
 # 文件永远进不了「我的空间」且毫无报错；保持只读才能让误写立刻 Permission denied。
 #
 # 注：execd 自身仍以 root 跑，_persistent_setup 里的 `ln -s ... /myspace` 要写 / ，
-# 那一步必须是 root；历史上试图用 setpriv wrapper 把整个沙盒切到 ubuntu 的做法与此
-# 冲突（且 entrypoint 被 provider 覆盖后根本执行不到），已删除。
+# 那一步必须是 root，所以不能把整个沙盒切到 ubuntu。
 #
 # 这里只是镜像的初始状态。运行时谁拥有什么只由 src/backend/core/sandbox/ownership.py
 # 决定：沙箱每次交给会话（新建、快照恢复、复用）前都按它重建目录约定并修正属主。

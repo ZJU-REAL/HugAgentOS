@@ -11,13 +11,16 @@ def _load_owned_capability_items(db, user_id: str) -> tuple:
     from core.capabilities.skills.icons import get_skill_icons
     from core.db.models import AdminMcpServer, AdminSkill
     from features.marketplace.models import McpMarketInstallation
+    from sqlalchemy.orm import defer
 
     skill_items: List[Dict[str, Any]] = []
     mcp_items: List[Dict[str, Any]] = []
     icons = get_skill_icons(db)
     try:
         market_sids = {str(r[0]) for r in db.query(McpMarketInstallation.server_id).filter(McpMarketInstallation.owner_user_id == user_id).all()}
-        for row in db.query(AdminSkill).filter(AdminSkill.owner_user_id == user_id).order_by(AdminSkill.updated_at.desc()).all():
+        # The catalog lists skills; their attachments are never needed here.
+        owned = db.query(AdminSkill).options(defer(AdminSkill.extra_files)).filter(AdminSkill.owner_user_id == user_id)
+        for row in owned.order_by(AdminSkill.updated_at.desc()).all():
             desc = row.description or ""
             skill_items.append({
                 "id": row.skill_id, "kind": "tool_bundle", "name": row.display_name,
@@ -82,6 +85,6 @@ def _is_owned_capability(db, user_id: str, kind: str, item_id: str) -> bool:
         return False
     model, id_col = target
     try:
-        return db.query(model).filter(id_col == item_id, model.owner_user_id == user_id).first() is not None
+        return db.query(id_col).filter(id_col == item_id, model.owner_user_id == user_id).first() is not None
     except Exception:
         return False

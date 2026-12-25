@@ -28,13 +28,9 @@ def resolve_symlinks(path: str) -> str:
 def normalize_trusted_top_level_alias(path: str) -> str:
     """Resolve only a symlinked *top-level* component of ``path``.
 
-    Some systems expose their real directories through top-level links the OS
-    itself owns and the sandboxed process cannot change — on macOS ``/tmp`` is a
-    link to ``/private/tmp``, and a policy naming ``/tmp`` has to reach the
-    kernel as the resolved path or it matches nothing. Resolving the *whole*
-    path would be unsafe for a writable root, so only that first component is
-    followed, and only when it really is a link. No per-OS table: the filesystem
-    is asked.
+    Such links are owned by the OS and out of the sandboxed process's reach: on macOS ``/tmp``
+    links to ``/private/tmp``, and a policy naming ``/tmp`` matches nothing unless resolved.
+    Resolving the *whole* path would be unsafe for a writable root.
     """
     normalized = normalize_logical(path)
     parts = [part for part in normalized.split(os.sep) if part]

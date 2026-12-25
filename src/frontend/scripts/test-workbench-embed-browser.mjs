@@ -6,7 +6,7 @@ import { buildFixture, withHttpServer, withPage } from './lib/browser-harness.mj
 import { startUvicornFixture } from './lib/workbench-http-harness.mjs';
 import { workbenchTestPython } from './workbench-test-python.mjs';
 
-const smoke = process.argv.includes('--smoke'), root = resolve('../..');
+const root = resolve('../..');
 const scratch = resolve(root, '.scratch/workbench-14/browser-' + Date.now()), output = resolve(scratch, 'static');
 const host = 'http://127.0.0.1:5254', external = 'http://localhost:5255';
 await buildFixture({ output, loader: { '.css': 'empty' }, writeHtml: { css: false }, contents: `
@@ -101,7 +101,7 @@ await withHttpServer(siteHandler, { port: 5256 }, () => withHttpServer(siteHandl
  await page.evaluate(()=>window.postMessage({type:'hugagent.external.ready',nonce:'spoof'},'*'));
  await page.getByRole('button',{name:'Close embed',exact:true}).click();
  assert.equal(await page.locator('iframe').count(),0);
- for(const id of smoke ? [] : ['quiet','wrong','wrong_origin','xfo','csp','redirect']){
+ for(const id of ['quiet','wrong','wrong_origin','xfo','csp','redirect']){
   await page.getByRole('button',{name:'external:'+id,exact:true}).click();
   await page.getByText('未确认就绪。页面可能仍在加载，或不允许嵌入。',{exact:true}).waitFor({timeout:12000});
   assert.equal(await page.getByText('外部页面已确认就绪',{exact:true}).count(),0);
@@ -127,13 +127,7 @@ await withHttpServer(siteHandler, { port: 5256 }, () => withHttpServer(siteHandl
  assert.equal(await page.locator('iframe').count(),0);
  assert.ok(destinations.every(url=>!url.includes('must-never-leak')));
  assert.deepEqual(errors,[]);
- await writeFile(resolve(scratch,'result.json'),JSON.stringify({
-  level:'real HTTP routes and cross-origin Chromium; mock identity only',
-  status:smoke?'permission_boundary_smoke_not_acceptance':'browser_boundary_only',
-  passed:['lazy-load','ready','host-storage','popup-sandbox','safe-fallback','popup-feedback','missing-isolation',
-   ...(smoke?[]:['wrong-source/origin/nonce','timeout-unconfirmed','XFO','CSP','redirect-host-blocked'])],
- },null,2));
- console.log((smoke?'WB14 permission smoke passed; acceptance pending: ':'WB14 browser boundary passed: ')+scratch);
+ console.log('Embedded application: lazy load, readiness, storage and popup isolation, wrong source/origin/nonce, XFO, CSP and redirect blocked');
     });
   } finally { await server.stop(); await writeFile(resolve(scratch, 'http.log'), log); }
 }));

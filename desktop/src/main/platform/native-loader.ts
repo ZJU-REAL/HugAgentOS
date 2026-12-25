@@ -17,11 +17,9 @@ function nativeModuleCandidates(resourceDir: string, appRoot: string): string[] 
 }
 
 class NativeModuleError extends Error {
-  readonly modulePath: string;
   constructor(modulePath: string, cause: unknown) {
     super(fmt(uiStrings.nativeModuleMissing, { path: modulePath, error: errorText(cause) }));
     this.name = 'NativeModuleError';
-    this.modulePath = modulePath;
   }
 }
 

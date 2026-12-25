@@ -8,16 +8,14 @@ from core.evolution.generators import skill_evidence
 MAX_ATTEMPTS = 2
 DRAFT_TIMEOUT_S = 60
 
-
 logger = logging.getLogger(__name__)
+
 
 async def draft_skill(pack: skill_evidence.EvidencePack) -> skill_evidence.DraftResult:
     """Draft and validate, retrying with the specific violations.
 
-    Returns ``ok=False`` rather than raising. A skill that cannot be written to
-    the required standard must produce no candidate at all: shipping a draft
-    that failed validation would put exactly the document the constraints exist
-    to prevent in front of the model.
+    Returns ``ok=False`` rather than raising: a draft that fails validation must
+    produce no candidate at all.
     """
     from core.memory.extractors._base import run_llm_with_prompt
 

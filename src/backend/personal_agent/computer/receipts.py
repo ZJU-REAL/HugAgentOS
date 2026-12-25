@@ -26,19 +26,20 @@ def _signal_key(command_id):
 
 
 def _image_holders(result):
-    """The parts of a receipt that may carry a screenshot: a read answer, and a batch's after."""
-    if not isinstance(result, dict): return []
+    """A copy of a receipt, and its parts that may carry a screenshot: a read answer, and a batch's after."""
+    result = {**result}
     holders = [result]
-    if isinstance(result.get("after"), dict): holders.append(result["after"])
-    return holders
+    if isinstance(result.get("after"), dict):
+        result["after"] = {**result["after"]}
+        holders.append(result["after"])
+    return result, holders
 
 
 async def offload_images(command_id, result):
     """Return the receipt with every image moved to the short-lived store under a reference."""
-    result = {**result}
-    if isinstance(result.get("after"), dict): result["after"] = {**result["after"]}
+    result, holders = _image_holders(result)
     store = ephemeral.get_ephemeral_state()
-    for index, holder in enumerate(_image_holders(result)):
+    for index, holder in enumerate(holders):
         data = holder.pop("image_base64", None)
         if not data: continue
         key = IMAGE_PREFIX + command_id + ":" + str(index)
@@ -50,10 +51,9 @@ async def offload_images(command_id, result):
 async def restore_images(result):
     """Put the images back into a receipt read from the database. A lapsed image is simply absent."""
     if not isinstance(result, dict): return result
-    result = {**result}
-    if isinstance(result.get("after"), dict): result["after"] = {**result["after"]}
+    result, holders = _image_holders(result)
     store = ephemeral.get_ephemeral_state()
-    for holder in _image_holders(result):
+    for holder in holders:
         key = holder.pop("image_ref", None)
         if not isinstance(key, str) or not key.startswith(IMAGE_PREFIX): continue
         # One waiter reads each receipt once; taking the image frees the store at once.

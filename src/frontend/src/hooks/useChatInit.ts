@@ -1,5 +1,5 @@
 import { useChatResourceRecovery } from './useChatResourceRecovery';
-import { useEffect,useRef } from 'react';
+import { useEffect } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { authFetch,chatTargetHeaders,checkSession,isHybridDual } from '../api';
 import { usePanel } from '../routing/usePanel';
@@ -42,19 +42,15 @@ export function useChatInit() {
   const fetchCatalog = useCatalogStore((state) => state.fetchCatalog);
   const panel = usePanel();
 
-  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
   // Auth initialization (normally already started by main.tsx before the first render)
   useEffect(() => { void bootAppAuth(); }, []);
 
-  // Load memory settings when auth is ready
   useEffect(() => {
     if (!authUser) return;
     loadMemorySettings();
     loadOntologySettings();
   }, [authUser]);
 
-  // Proactive session heartbeat
   useEffect(() => {
     if (!authUser) return;
     let lastCheck = Date.now();
@@ -87,7 +83,6 @@ export function useChatInit() {
     };
   }, [authUser, authExpiredUrl]);
 
-  // Fetch docs content
   useEffect(() => {
     if (authChecking || !authUser) return;
     if (panel !== 'docs') return;
@@ -99,14 +94,12 @@ export function useChatInit() {
       .catch(() => {});
   }, [panel, authChecking, authUser, setFeatureUpdates]);
 
-  // 能力目录只有 catalogStore.fetchCatalog 一个取法；这里曾经另写过一份等价实现，
-  // 两份分别演化就会出现「同一个开关两个页面显示不一样」。
+  // 能力目录只有 catalogStore.fetchCatalog 一个取法。
   useEffect(() => {
     if (authChecking || !authUser) return;
     void fetchCatalog();
   }, [effectiveApiUrl, authUser, authChecking, fetchCatalog]);
 
-  // Fetch tool display names
   useEffect(() => {
     if (authChecking || !authUser) return;
     authFetch(`${effectiveApiUrl}/v1/config/tool-names`)
@@ -161,7 +154,6 @@ export function useChatInit() {
         }
 
         if (!cancelled) {
-          // Capture previously selected chat before updating store
           const prevChatId = useChatStore.getState().currentChatId;
 
           updateStore((prev) => {
@@ -200,13 +192,8 @@ export function useChatInit() {
           });
 
           const allChats = { ...chats };
-          // 恢复目标就是地址栏指的那段会话（prevChatId 已由 hydrateForUser 从地址读出）。
-          // 后端已有 → 恢复历史；后端没有（正在流式输出首条消息、或本地会话还没并进来）
-          // → 保留同一 id，空会话渲染出来就是空首页。
-          //
-          // 用 adopt 而不是 setCurrentChatId：这里的输入本来就来自地址栏，再走一遍
-          // 写地址的动作，会在会话列表尚未合并完时把「还没进历史」误判成草稿，
-          // 把用户刚点开的那条链接退回首页。
+          // 恢复目标就是地址栏指的那段会话；后端没有（正在流式输出首条消息、本地会话还没并进来）也保留
+          // 同一 id。用 adopt 而不是 setCurrentChatId：会话列表尚未合并完时再写地址，会把它误判成草稿退回首页。
           const targetChatId = prevChatId || newDraftChatId(authUserId);
           adoptChatFromUrl(targetChatId);
           // Bump epoch so the lazy-load messages effect re-fires even when
@@ -221,11 +208,8 @@ export function useChatInit() {
             && !inflightMsgLoads.has(targetChatId)
           ) {
             inflightMsgLoads.add(targetChatId);
-            // Only mark the chat "loaded" when this quick single-page fetch
-            // fully covered it. On failure (non-2xx, network error) or when
-            // more pages exist, re-bump the epoch so the lazy-load effect
-            // actually retries — otherwise the chat is stuck on the skeleton
-            // until the next full refresh.
+            // Mark "loaded" only when this quick first-page fetch succeeded; on failure re-bump the epoch so
+            // the lazy-load effect retries instead of leaving the skeleton up.
             // 只铺第一屏就算"预载完成"——更早的内容由 ChatArea 滚到顶时续拉。
             let preloadComplete = false;
             try {
@@ -264,13 +248,9 @@ export function useChatInit() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [effectiveApiUrl, authUserId, authChecking]);
 
-  // 「别处在跑」对账的唯一入口：切回前台立刻问一次，人在窗口前时按共享的会话状态
-  // 节拍（CHAT_STATUS_POLL_MS）再问。
-  //
-  // 这盏灯反映的是别处（另一台设备 / 另一个标签页 / Personal Agent）的进度，本标签页
-  // 收不到它的事件，所以跑完之后得有人来灭灯；别处新开的会话也借这份运行列表并进侧边栏；
-  // 屏幕上这条会话若在服务端被别处起了一轮，也是靠这份列表发现并接上（见 useStreaming）。
-  // 隐藏的标签页不请求：人不在窗口前时灯亮不亮没人看。
+  // 「别处在跑」对账的唯一入口：切回前台立刻问一次，之后按 CHAT_STATUS_POLL_MS 再问，隐藏的标签页
+  // 不请求。本标签页收不到别处（另一台设备 / 标签页 / Personal Agent）的事件，灭灯、并入新会话、
+  // 接上当前会话被别处起的那一轮（见 useStreaming）都靠这份列表。
   useEffect(() => {
     if (authChecking || !authUserId) return;
     return subscribeChatStatusPoll(() => useChatStore.getState().refreshRemoteRunningChats());
@@ -287,13 +267,8 @@ export function useChatInit() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [effectiveApiUrl, authUserId, authChecking, localReady]);
 
-  // 计划栏还原 —— 计划清单的真源在服务端（会话 metadata.plan_progress）。
-  //
-  // 计划栏本身是内存态，刷新就没；而工作流模式下一份计划要跨好几轮才走完（提交作业 →
-  // 后台跑几十分钟 → 作业跑完的交付轮收尾）。中途刷新、切走再回来、或者干脆关了页面
-  // 第二天再看，过去都只能看到"什么都没有"，或者停在离开时那一步的转圈。这里按服务端
-  // 快照恢复：包括它是否已经收尾（settled → done），所以收尾也不再依赖"当时这个标签页
-  // 恰好在跟那条流"。本地那份更新（正在跟流）优先，别把实时进度盖回旧快照。
+  // 计划栏还原：真源在服务端（会话 metadata.plan_progress），计划栏本身是内存态，刷新就没，而工作流
+  // 模式下一份计划要跨好几轮才走完。本地那份更新（正在跟流）优先，别把实时进度盖回旧快照。
   useEffect(() => {
     const chatId = currentChatId;
     if (!chatId) return;
@@ -370,12 +345,9 @@ export function useChatInit() {
         discardEarlyPage?.();
         return;
       }
-      // Take the in-flight lock; the "loaded" store mark is only set after
-      // the messages are actually written. Keeping the two separate matters:
-      // the mark drives the skeleton-vs-empty-state UI, so setting it during
-      // the fetch would flash the empty home page while messages load, and
-      // a cancelled/failed load must leave the mark unset so the next visit
-      // retries instead of being stuck on the skeleton forever.
+      // Take the in-flight lock; the "loaded" mark is set only once the messages are written. It drives the
+      // skeleton-vs-empty UI: marking early would flash the empty home page, and a cancelled / failed load
+      // must stay unmarked so the next visit retries.
       inflightMsgLoads.add(chatId);
       let loaded = false;
       try {
@@ -401,11 +373,8 @@ export function useChatInit() {
         }
       } finally {
         inflightMsgLoads.delete(chatId);
-        // Switch-back race: if the user already navigated back to this chat
-        // while this cancelled run still held the in-flight lock, that
-        // navigation's effect run skipped on the lock and nobody will
-        // refetch. Re-fire the effect now that the lock is released. Only on
-        // cancellation — an HTTP failure must not self-retry in a loop.
+        // Switch-back race: a navigation back to this chat may have skipped on the in-flight lock, so re-fire
+        // the effect now. Only on cancellation — an HTTP failure must not self-retry in a loop.
         if (!loaded && cancelled && useChatStore.getState().currentChatId === chatId) {
           bumpSessionLoadEpoch();
         }
@@ -418,9 +387,5 @@ export function useChatInit() {
 
   useChatResourceRecovery(currentChatId, authChecking ? null : authUserId);
 
-  return {
-    effectiveApiUrl,
-    refreshCatalog: fetchCatalog,
-    searchTimerRef,
-  };
+  return { effectiveApiUrl };
 }

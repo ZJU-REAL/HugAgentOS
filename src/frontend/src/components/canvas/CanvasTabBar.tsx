@@ -35,7 +35,7 @@ export function CanvasTabBar({ controlsOnly = false, onWidthChange, actions }: {
     {!controlsOnly && (isMobile ? <MobileTitle state={state} /> : <TabStrip state={state} />)}
     <PanelActions state={state} isMobile={isMobile}>
       {!state.launcherOpen && actions}
-      {controlsOnly && state.tabs.length > 1 && <CanvasTabMenu tabs={state.tabs} onActivate={state.activate} onClose={state.close} onCloseAll={state.closeAll}>
+      {controlsOnly && state.tabs.length > 1 && <CanvasTabMenu state={state}>
         <Button type="text" shape="circle" className="jx-iconBtn" aria-label={t('全部标签')} icon={<ChevronDown />} />
       </CanvasTabMenu>}
     </PanelActions>
@@ -45,7 +45,7 @@ export function CanvasTabBar({ controlsOnly = false, onWidthChange, actions }: {
 /** Phones: the canvas covers the conversation, so one title opens the list of tabs. */
 function MobileTitle({ state }: { state: Tabs }) {
   const active = state.tabs.find(tab => tab.id === state.activeTabId);
-  return <CanvasTabMenu tabs={state.tabs} onActivate={state.activate} onClose={state.close} onCloseAll={state.closeAll}>
+  return <CanvasTabMenu state={state}>
     <Button type="text" className="jx-canvasTabs-title">
       <span>{state.launcherOpen || !active ? t('新标签页') : tabLabel(active)}</span><ChevronDown />
     </Button>
@@ -68,7 +68,7 @@ function TabStrip({ state }: { state: Tabs }) {
       </TabContextMenu>)}
       {launcherOpen && <Tab title={t('新标签页')} label={t('新标签页')} icon={<Plus />} pane={state.pane} active onClose={state.closeLauncher} />}
     </div>
-    {hiddenTabs.length > 0 && <CanvasTabMenu tabs={hiddenTabs} onActivate={state.activate} onClose={state.close} onCloseAll={state.closeAll}>
+    {hiddenTabs.length > 0 && <CanvasTabMenu state={state} tabs={hiddenTabs}>
       <Button type="text" size="small" className="jx-canvasTabs-more">{t('还有 {n} 个', { n: hiddenTabs.length })}<ChevronDown /></Button>
     </CanvasTabMenu>}
     <IconButton label={t('新建标签页')} icon={<Plus />} className="jx-canvasTabs-add" onClick={state.openLauncher} />
@@ -127,22 +127,14 @@ function PanelActions({ state, isMobile, children }: { state: Tabs; isMobile: bo
   </div>;
 }
 
-interface CanvasTabMenuProps {
-  tabs: CanvasTab[];
-  onActivate: (id: string) => void;
-  onClose: (id: string) => void;
-  onCloseAll: () => void;
-  children: ReactNode;
-}
-
-/** Menu of the tabs that do not fit on the strip. Search appears once the list is long. */
-function CanvasTabMenu({ tabs, onActivate, onClose, onCloseAll, children }: CanvasTabMenuProps) {
+/** Menu of all tabs, or only the ones that do not fit on the strip. Search appears once the list is long. */
+function CanvasTabMenu({ state, tabs = state.tabs, children }: { state: Tabs; tabs?: CanvasTab[]; children: ReactNode }) {
   const [keyword, setKeyword] = useState('');
   const matched = tabs.filter(tab => tabTitle(tab).toLowerCase().includes(keyword.trim().toLowerCase()));
   return <Dropdown trigger={['click']} classNames={{ root: 'jx-canvasTabMenu' }}
     onOpenChange={open => { if (!open) setKeyword(''); }}
     menu={{
-      onClick: ({ key }) => { if (key === 'close-all') onCloseAll(); else if (key !== 'find') onActivate(key); },
+      onClick: ({ key }) => { if (key === 'close-all') state.closeAll(); else if (key !== 'find') state.activate(key); },
       items: [
         ...(tabs.length > 2 ? [{
           key: 'find', disabled: true,
@@ -155,7 +147,7 @@ function CanvasTabMenu({ tabs, onActivate, onClose, onCloseAll, children }: Canv
             <span className="jx-canvasTabMenu-name" title={tabTitle(tab)}>{tabLabel(tab)}</span>
             <small>{tabKindLabel(tab)}</small>
             <button type="button" className="jx-canvasTabMenu-close" aria-label={t('关闭「{name}」', { name: tabTitle(tab) })}
-              onClick={event => { event.stopPropagation(); onClose(tab.id); }}><X /></button>
+              onClick={event => { event.stopPropagation(); state.close(tab.id); }}><X /></button>
           </span>,
         })),
         { key: 'line', type: 'divider' as const },

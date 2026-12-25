@@ -9,29 +9,21 @@ from sqlalchemy.orm import Session
 
 class SiteUpdateScopeFields(BaseModel):
     visibility: Optional[str] = Field(
-        None,
-        description="可见性：public / private",
-        pattern="^(public|private)$",
+        None, description="可见性：public / private", pattern="^(public|private)$"
     )
 
 
 class SitePublishScopeFields(BaseModel):
     visibility: str = Field(
-        "public",
-        description="可见性：public / private",
-        pattern="^(public|private)$",
+        "public", description="可见性：public / private", pattern="^(public|private)$"
     )
 
 
 def resolve_site_scope(
-    _db: Session,
-    _user_id: str,
-    visibility: str,
-    _scope_id: Optional[str] = None,
+    _db: Session, _user_id: str, visibility: str, _scope_id: Optional[str] = None
 ) -> None:
     if visibility not in ("public", "private"):
         raise BadRequestError("visibility 仅支持 public / private")
-    return None
 
 
 def site_scope_write_fields(_scope_id: Optional[str]) -> dict:

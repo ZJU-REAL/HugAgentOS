@@ -8,7 +8,6 @@ import json
 import logging
 import mimetypes
 import os
-import shlex
 from typing import Any, Optional
 
 from agentscope.message import Base64Source, DataBlock
@@ -66,7 +65,7 @@ async def sandbox_exec_bash(
     script: str, *, chat_id: Optional[str], user_id: Optional[str] = None, timeout: int = 30,
 ) -> tuple[int, str, str]:
     """Run a bash script in the sandbox and return ``(exit_code, stdout, stderr)``."""
-    from core.sandbox import ProcessRequest, SandboxConnectError, SandboxError, get_sandbox_provider
+    from core.sandbox import ProcessRequest, SandboxError, get_sandbox_provider
 
     try:
         result = await get_sandbox_provider().run_to_completion(
@@ -76,16 +75,12 @@ async def sandbox_exec_bash(
             )
         )
         return result.exit_code, result.stdout, result.stderr
-    except (SandboxError, SandboxConnectError) as exc:
+    except SandboxError as exc:
         return -1, "", str(exc)
 
 
-def shell_quote(value: str) -> str:
-    return shlex.quote(value)
-
-
 def register_file_artifact(
-    *, user_id: str, chat_id: Optional[str], filename: str, content: bytes, scope: Optional[ProjectScope] = None,
+    *, user_id: str, chat_id: Optional[str], filename: str, content: bytes,
 ) -> Optional[dict[str, Any]]:
     """Create an immutable downloadable snapshot of a sandbox file."""
     from core.files.artifacts.generated import store_generated_files as _store_generated_files
@@ -101,31 +96,27 @@ def register_file_artifact(
     return dict(refs[0]) if refs else None
 
 
-def pin_artifact_to_workspace(ref: dict[str, Any]) -> bool:
+def pin_artifact_to_workspace(ref: dict[str, Any]) -> None:
     """Pin an artifact ref into the per-run workspace state."""
-    file_id = ref.get("file_id") if isinstance(ref, dict) else None
-    if not file_id:
-        return False
+    file_id = ref.get("file_id")
     try:
         from core.llm.runtime import workspace as _workspace
 
-        if pinned := _workspace.pin(
-            file_id=str(file_id), name=ref.get("name"), mime_type=ref.get("mime_type"),
+        if _workspace.pin(
+            file_id=file_id, name=ref.get("name"), mime_type=ref.get("mime_type"),
             size=ref.get("size"), url=ref.get("url"),
         ):
             _workspace.mark_active()
-        return pinned
     except Exception as exc:  # noqa: BLE001
         logger.warning("[artifact-sync] pin_to_workspace failed for %s: %s", file_id, exc)
-        return False
 
 
-def make_unified_diff(path: str, old_content: str, new_content: str, n_context: int = 3) -> str:
+def make_unified_diff(path: str, old_content: str, new_content: str) -> str:
     import difflib
 
     return "\n".join(difflib.unified_diff(
-        old_content.splitlines(keepends=False), new_content.splitlines(keepends=False),
-        fromfile=f"a/{path}", tofile=f"b/{path}", n=n_context, lineterm="",
+        old_content.splitlines(), new_content.splitlines(),
+        fromfile=f"a/{path}", tofile=f"b/{path}", lineterm="",
     ))
 
 
@@ -165,13 +156,13 @@ async def write_sandbox_or_local_file(
     *, user_id: Optional[str], is_local: bool, caller_tag: str,
 ) -> Optional[ToolChunk]:
     """Snapshot (best-effort in local mode) and write bytes, returning an error response on failure."""
-    from core.sandbox import SandboxConnectError, SandboxError
+    from core.sandbox import SandboxError
     from core.sandbox.permissions.dispatch_models import PermissionEnforcementError, require_local_path_permission
 
     try:
         from core.harness.registry.local_files import maybe_snapshot_local
 
-        maybe_snapshot_local(physical)
+        await asyncio.to_thread(maybe_snapshot_local, physical)
     except Exception as fallback_error:
         from core.infra.failures import record_best_effort_failure
 
@@ -184,6 +175,6 @@ async def write_sandbox_or_local_file(
             await provider.put_file(session_id, physical, data, user_id=user_id)
     except PermissionEnforcementError as exc:
         return resp_json({"error": str(exc), "blocked": True})
-    except (SandboxError, SandboxConnectError, OSError) as exc:
+    except (SandboxError, OSError) as exc:
         return resp_json({"error": f"写入失败: {exc}"})
     return None

@@ -1,6 +1,6 @@
 import { apiRequest, authFetch, getApiUrl, unwrapData } from '../../api';
 import { saveBlob } from '../../utils/download';
-import type { StorageUsage } from '../../types';
+import type { ResourceItem, StorageUsage } from '../../types';
 import { LOCAL_TARGET_HEADER } from '../../constants/routes';
 
 export interface SpaceRoot {
@@ -8,7 +8,6 @@ export interface SpaceRoot {
   name: string;
   kind: 'personal' | 'team';
   permission: 'view' | 'edit' | 'admin';
-  mount_path: string;
 }
 export interface SpaceEntry {
   name: string;
@@ -21,12 +20,17 @@ export interface SpaceEntry {
 }
 export interface SpacePage {
   space: SpaceRoot;
-  path: string;
   entries: SpaceEntry[];
   next_cursor: string | null;
 }
 const base = '/v1/myspace';
 export const spaceQuery = (space: string, path: string) => new URLSearchParams({ space, path });
+export const isImageName = (name: string) => /\.(png|jpe?g|gif|webp|bmp|svg|avif|ico)$/i.test(name);
+export function spaceResourceItem(space: string, entry: SpaceEntry): ResourceItem {
+  const id = space + ':' + entry.path;
+  return { id, file_id: id, name: entry.name, type: isImageName(entry.name) ? 'image' : 'document', size: entry.size,
+    created_at: entry.modified_at || '', origin: 'cloud', download_url: '/v1/myspace/content?' + spaceQuery(space, entry.path) };
+}
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   return unwrapData<T>(await apiRequest<unknown>(base + path, options, 'cloud'));
 }
@@ -78,9 +82,9 @@ const SEARCH_MAX_FOLDERS = 300;
  * so this walks the tree: large pages, a few folders at a time, and a bounded number of folders
  * so a rare keyword in a huge tree cannot turn into hundreds of sequential requests.
  */
-export async function searchSpaceFiles(keyword: string, limit = 20, signal?: AbortSignal): Promise<import('../../types').ResourceItem[]> {
+export async function searchSpaceFiles(keyword: string, limit = 20, signal?: AbortSignal): Promise<ResourceItem[]> {
   const roots = await listSpaceRoots(signal);
-  const found: import('../../types').ResourceItem[] = [];
+  const found: ResourceItem[] = [];
   const queue = roots.items.map(root => ({ space: root.space_id, path: '' }));
   const needle = keyword.toLowerCase();
   let visited = 0;
@@ -93,11 +97,7 @@ export async function searchSpaceFiles(keyword: string, limit = 20, signal?: Abo
         const page = await listSpaceEntries(current.space, current.path, cursor, signal, undefined, SEARCH_PAGE);
         for (const entry of page.entries) {
           if (entry.is_directory) queue.push({ space: current.space, path: entry.path });
-          else if (found.length < limit && entry.name.toLowerCase().includes(needle)) found.push({
-            id: current.space + ':' + entry.path, file_id: current.space + ':' + entry.path,
-            name: entry.name, type: 'document', size: entry.size, created_at: entry.modified_at || '',
-            origin: 'cloud', download_url: '/v1/myspace/content?' + spaceQuery(current.space, entry.path),
-          });
+          else if (found.length < limit && entry.name.toLowerCase().includes(needle)) found.push(spaceResourceItem(current.space, entry));
         }
         cursor = page.next_cursor || undefined;
       } while (cursor && found.length < limit);

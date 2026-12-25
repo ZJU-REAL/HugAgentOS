@@ -8,6 +8,7 @@ from typing import Any, Callable, Dict, Optional
 from core.db.engine import SessionLocal
 from core.evolution.constants import METADATA_KEY
 from core.evolution.settlement.settlement import EvolutionSummary
+from sqlalchemy.orm import load_only
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +24,12 @@ def _mutate_message_summary(
         from core.db.models import ChatMessage
 
         with SessionLocal() as db:
-            message = db.query(ChatMessage).filter(ChatMessage.message_id == message_id).first()
+            message = (
+                db.query(ChatMessage)
+                .options(load_only(ChatMessage.extra_data))
+                .filter(ChatMessage.message_id == message_id)
+                .first()
+            )
             if message is None:
                 return False
             extra = dict(message.extra_data or {})
@@ -54,8 +60,12 @@ def load_summary(message_id: str) -> Optional[Dict[str, Any]]:
         from core.db.models import ChatMessage
 
         with SessionLocal() as db:
-            message = db.query(ChatMessage).filter(ChatMessage.message_id == message_id).first()
-            return None if message is None else (message.extra_data or {}).get(METADATA_KEY)
+            extra = (
+                db.query(ChatMessage.extra_data)
+                .filter(ChatMessage.message_id == message_id)
+                .scalar()
+            )
+            return (extra or {}).get(METADATA_KEY)
     except Exception as exc:
         logger.warning("[evolution] loading summary failed for %s: %s", message_id, exc)
         return None
@@ -87,14 +97,11 @@ def update_entry_text(message_id: str, handle: str, text: str) -> bool:
 
     def _update(summary: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         entries = [dict(e) for e in (summary.get("entries") or [])]
-        hit = False
-        for item in entries:
-            if item.get("handle") == handle:
-                item["text"] = text
-                item["action"] = "edited"
-                hit = True
-        if not hit:
+        edited = [e for e in entries if e.get("handle") == handle]
+        if not edited:
             return None
+        for item in edited:
+            item.update(text=text, action="edited")
         summary["entries"] = entries
         return summary
 

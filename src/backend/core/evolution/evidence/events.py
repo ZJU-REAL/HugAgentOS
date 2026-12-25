@@ -1,15 +1,9 @@
-"""Trace-event vocabulary for the evolution evidence plane (GCE ticket 04).
+"""Trace events for the evolution evidence plane.
 
-A run's traces are already recorded — tool calls, skill invocations, sub-agent
-calls, ontology gate decisions all have their own tables.  What was missing is a
-single causal view of one task, and a stable place to record the things no
-existing table captures (which memories were injected, which skills were
-*considered but not selected*, when the loop stalled).
-
-This module defines the event vocabulary and a sink that appends without ever
-blocking the answer.  The rule that shapes everything here: **the response path
-only binds versions and appends events**; assembly, joining and attribution all
-happen after the stream closes.
+One causal view of a task, including what no other table records: which memories
+were injected and which skills were considered but not selected. The response path
+only binds versions and appends events; assembly, joining and attribution happen
+after the stream closes.
 """
 
 from __future__ import annotations
@@ -22,13 +16,10 @@ from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
-# Event types (``EV_*``) live in ``core.evolution.constants``.
-
 ACTOR_SYSTEM = "system"
 
-# Anything larger than this is a result body, not evidence. Oversized payloads
-# are replaced by a reference so the event table stays queryable — the full
-# content already lives in its own table.
+# Larger payloads are result bodies that already live in their own table; they are
+# replaced by a reference so the event table stays queryable.
 _MAX_INLINE_PAYLOAD_CHARS = 4000
 
 
@@ -37,9 +28,7 @@ class TraceEvent:
     """One append-only observation about a run."""
 
     event_type: str
-    # Join key. Assistant message ids are pre-allocated and already present on
-    # every existing log table, which is why they — not a new run_id column —
-    # are what ties this to history.
+    # Join key: assistant message ids are already present on every log table.
     message_id: str = ""
     run_id: str = ""
     chat_id: str = ""
@@ -48,29 +37,10 @@ class TraceEvent:
     actor_type: str = ACTOR_SYSTEM
     actor_id: str = ""
     asset_kind: str = ""
-    asset_version_id: str = ""
     payload: Dict[str, Any] = field(default_factory=dict)
     payload_ref: str = ""
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     event_id: str = field(default_factory=lambda: f"ev_{uuid.uuid4().hex[:20]}")
-
-    def to_dict(self) -> Dict[str, Any]:
-        return {
-            "event_id": self.event_id,
-            "event_type": self.event_type,
-            "message_id": self.message_id,
-            "run_id": self.run_id,
-            "chat_id": self.chat_id,
-            "user_id": self.user_id,
-            "seq": self.seq,
-            "actor_type": self.actor_type,
-            "actor_id": self.actor_id,
-            "asset_kind": self.asset_kind,
-            "asset_version_id": self.asset_version_id,
-            "payload": self.payload,
-            "payload_ref": self.payload_ref,
-            "created_at": self.created_at.isoformat(),
-        }
 
 
 def _shrink(payload: Dict[str, Any]) -> tuple[Dict[str, Any], str]:
@@ -90,10 +60,9 @@ def _shrink(payload: Dict[str, Any]) -> tuple[Dict[str, Any], str]:
 class TraceSink:
     """Collects a run's events, then flushes them in one write.
 
-    Buffering matters for two reasons: it keeps per-event database round-trips
-    off the response path, and it makes ``seq`` assignment trivially correct
-    without a shared counter.  A flush failure is logged and swallowed —
-    evidence is worth having, but never at the cost of the user's answer.
+    Buffering keeps per-event database round-trips off the response path and makes
+    ``seq`` correct without a shared counter. A flush failure is logged and
+    swallowed: evidence never costs the user their answer.
     """
 
     def __init__(
@@ -112,9 +81,6 @@ class TraceSink:
         self._seq = 0
         self._flushed = False
 
-    def __len__(self) -> int:
-        return len(self._events)
-
     @property
     def events(self) -> List[TraceEvent]:
         return list(self._events)
@@ -127,7 +93,6 @@ class TraceSink:
         actor_type: str = ACTOR_SYSTEM,
         actor_id: str = "",
         asset_kind: str = "",
-        asset_version_id: str = "",
     ) -> Optional[TraceEvent]:
         """Record one observation. Never raises."""
         try:
@@ -143,7 +108,6 @@ class TraceSink:
                 actor_type=actor_type,
                 actor_id=actor_id,
                 asset_kind=asset_kind,
-                asset_version_id=asset_version_id,
                 payload=body,
                 payload_ref=ref,
             )
@@ -164,8 +128,5 @@ class TraceSink:
             self._flushed = True
             return written
         except Exception as exc:
-            # Losing evidence is bad; failing the turn over it is worse.
             logger.warning("[trace] flush failed for run=%s: %s", self.run_id, exc)
             return 0
-
-

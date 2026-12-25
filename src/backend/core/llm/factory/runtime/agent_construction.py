@@ -6,8 +6,7 @@ import asyncio
 import logging
 import os
 
-from agentscope.agent import ReActConfig
-from agentscope.agent import ModelConfig, InjectionConfig
+from agentscope.agent import InjectionConfig, ModelConfig, ReActConfig
 from core.llm.context.compacting_agent import CompactingAgent
 from core.llm.factory.request import AgentRequest
 
@@ -33,13 +32,13 @@ async def agent_construction(
     _sbx_sess,
     _state,
     _trigger_ratio,
-    asset_bundle,
     context_config,
     default_model,
     execution_manifest,
     system_prompt,
     toolkit,
 ):
+    asset_bundle = None
     try:
         # Resolving the bound assets' versions reads the database.
         asset_bundle = await asyncio.to_thread(_bind_manifest, execution_manifest)
@@ -57,16 +56,12 @@ async def agent_construction(
         _plugin_runtime["toolkit"] = toolkit
         _plugin_runtime["permission_context"] = _state.permission_context
 
-    # Offloader: when compressing/truncating overlong tool results, spill the
-    # complete text to the current tool workspace's .offload/ directory. The model
-    # can read it back via Read/Bash. Only mounted when sandbox tools are enabled;
-    # otherwise the agent has no
-    # Read/Bash and spilling is pointless. Uses the same _sbx_sess as Bash/Read.
+    # Spills overlong tool results to the tool workspace's .offload/ directory (same
+    # _sbx_sess as Bash/Read). Without sandbox tools nothing could read them back.
     _offloader = None
     if not request.disable_tools and os.getenv("SANDBOX_TOOLS_ENABLED", "true").lower() == "true":
         try:
             from core.llm.context.offloader import SandboxOffloader
-            from core.sandbox.factory import get_sandbox_provider
 
             if _api_scope is not None:
                 from core.llm.api_runtime.agent_tools import _provider as api_sandbox_provider
@@ -77,6 +72,8 @@ async def agent_construction(
                     user_id=_api_scope.sandbox_user_id,
                 )
             else:
+                from core.sandbox.factory import get_sandbox_provider
+
                 _offloader = SandboxOffloader(
                     get_sandbox_provider(), _sbx_sess, user_id=request.current_user_id
                 )
@@ -108,11 +105,7 @@ async def agent_construction(
     # Stamp the console-resolved trigger ratio so the step-boundary compaction
     # check stays a pure computation (resolving it per step would put a DB read,
     # and a seed write on a cold config cache, inside the ReAct loop).
-    try:
-        agent._jx_trigger_ratio = _trigger_ratio
-    except Exception as fallback_error:  # pragma: no cover - agent may reject attributes
-        from core.infra.failures import record_best_effort_failure
-        record_best_effort_failure('core.llm.factory.runtime.agent_construction:agent_construction', fallback_error)
+    agent._jx_trigger_ratio = _trigger_ratio
 
     # Set the agent reference so the call_subagent closure can extract shared context
     if _agent_ref is not None:
@@ -123,4 +116,4 @@ async def agent_construction(
     # (by then the versions may already have moved).
     agent.bind_execution_surface(execution_manifest, bundle=asset_bundle)
 
-    return (agent,)
+    return agent

@@ -4,6 +4,7 @@ from datetime import timedelta
 from core.db.models import ChatRun, ToolEffectLease, ToolEffectLedger
 from core.runs.constants import LIVE_STATUSES
 from core.runs.tool_effects import errors
+from core.runs.tool_effects.intent_transactions import intent_query
 
 def acquire_invocation_claim(
     self,
@@ -88,14 +89,7 @@ def renew_recovery_claim(
 
 def intent_run_id(self, effect_id: str) -> str:
     with self._sessions() as db:
-        row = (
-            db.query(ToolEffectLedger.run_id)
-            .filter(
-                ToolEffectLedger.effect_id == effect_id,
-                ToolEffectLedger.event_type == "intent",
-            )
-            .one()
-        )
+        row = intent_query(db, effect_id).with_entities(ToolEffectLedger.run_id).one()
         return str(row[0])
 
 

@@ -43,11 +43,8 @@ def perform_operation(body: InternalOperation, db: Session) -> dict:
             )
         if body.action == "publish_project":
             return ApplicationPublicationService(db, service.engine).publish(
-                body.app_id,
-                body.user_id,
-                install_personal=True,
-                from_project=True,
-                chat_id=body.chat_id,
+                body.app_id, body.user_id,
+                install_personal=True, from_project=True, chat_id=body.chat_id,
             )
         if body.action == "table":
             return service.define_table(
@@ -59,20 +56,13 @@ def perform_operation(body: InternalOperation, db: Session) -> dict:
         if body.action == "query":
             query = QueryOperation.model_validate(payload)
             return service.query(
-                body.app_id,
-                body.user_id,
-                query.table,
-                filters=query.filters,
-                limit=query.limit,
-                offset=query.offset,
+                body.app_id, body.user_id, query.table,
+                filters=query.filters, limit=query.limit, offset=query.offset,
             )
         if body.action == "publish_mcp":
             return ApplicationPublicationService(db, service.engine).publish(
-                body.app_id,
-                body.user_id,
-                MCPPublish.model_validate(payload).tools,
-                install_personal=True,
-                chat_id=body.chat_id,
+                body.app_id, body.user_id, MCPPublish.model_validate(payload).tools,
+                install_personal=True, chat_id=body.chat_id,
             )
         if body.action == "revoke_mcp":
             return ApplicationPublicationService(db, service.engine).revoke(

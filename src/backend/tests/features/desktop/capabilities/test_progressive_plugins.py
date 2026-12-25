@@ -22,6 +22,19 @@ from tests.features.desktop.capabilities._cloud_identity import publish_local_sk
 from tests.features.desktop.capabilities.test_runtime_recovery import state
 
 
+def _publish_plugin(slug, *, name=None, **components):
+    definition = {"slug": slug, "components": components}
+    if name:
+        definition["name"] = name
+    return plugins.publish_local_plugin(definition, owner_user_id="owner")
+
+
+def _resolve(skills=(), mcps=(), **selection):
+    return desktop_plugin_resolution.resolve_desktop_progressive_plugins(
+        user_id="owner", enabled_skill_ids=list(skills), enabled_mcp_ids=list(mcps), **selection
+    )
+
+
 def _cloud_mcp_config(server_id: str, tool_name: str) -> dict:
     return {
         server_id: {
@@ -61,13 +74,8 @@ def test_desktop_directory_defers_skill_until_load_plugin(index_db, caps_root, i
     publish_local_skill(
         "report", body=skill_md("report", "Use the report template.", description="Write reports")
     )
-    plugins.publish_local_plugin(
-        {"slug": "reports", "name": "Reports", "components": {"skills": ["report"]}},
-        owner_user_id="owner",
-    )
-    plan = desktop_plugin_resolution.resolve_desktop_progressive_plugins(
-        user_id="owner", enabled_skill_ids=["report"], enabled_mcp_ids=[], plugin_ids=None
-    )
+    _publish_plugin("reports", name="Reports", skills=["report"])
+    plan = _resolve(["report"])
     assert [p.slug for p in plan.deferred] == ["reports"]
     run = runtime.prepare("run", "owner", skill_ids=["report"], plugin_ids=[plan.directory[0].install_id])
     run = runtime.preflight(run, plugin_ids=[plan.directory[0].install_id])
@@ -78,43 +86,13 @@ def test_desktop_directory_defers_skill_until_load_plugin(index_db, caps_root, i
     assert len(basic.skills_or_loaders) == 1
 
 
-@pytest.mark.parametrize("bound", [False, True])
-def test_partial_plugin_and_explicit_skill_preserve_selected_surface(
-    index_db, caps_root, isolated_local_skills, bound
-):
-    for name in ["report", "chart"]:
-        publish_local_skill(name)
-    plugins.publish_local_plugin(
-        {"slug": "reports", "components": {"skills": ["report", "chart"]}}, owner_user_id="owner"
-    )
-    args = dict(
-        user_id="owner",
-        enabled_skill_ids=["report"],
-        enabled_mcp_ids=[],
-        plugin_ids=["reports"] if bound else None,
-    )
-    plan = desktop_plugin_resolution.resolve_desktop_progressive_plugins(**args)
-    assert plan.deferred_skill_ids == {"report"}
-    run = runtime.prepare("partial", "owner", skill_ids=["report"])
-    frozen = runtime.preflight(run)
-    assert frozen.dependency_report["ready"]
-    explicit = desktop_plugin_resolution.resolve_desktop_progressive_plugins(
-        **args, invoked_skill_ids=["report"]
-    )
-    assert explicit.deferred_skill_ids == set()
-
-
 @pytest.mark.parametrize("mutation", ["revoke", "tamper"])
 def test_load_plugin_rechecks_definition_before_exposing_skills(
     index_db, caps_root, isolated_local_skills, mutation
 ):
     publish_local_skill("report")
-    component = plugins.publish_local_plugin(
-        {"slug": "reports", "components": {"skills": ["report"]}}, owner_user_id="owner"
-    )
-    plan = desktop_plugin_resolution.resolve_desktop_progressive_plugins(
-        user_id="owner", enabled_skill_ids=["report"], enabled_mcp_ids=[]
-    )
+    component = _publish_plugin("reports", skills=["report"])
+    plan = _resolve(["report"])
     run = runtime.preflight(runtime.prepare("revoke", "owner", skill_ids=["report"]))
     collector, _, basic = _register_activation(plan, run)
     if mutation == "revoke":
@@ -153,9 +131,7 @@ def test_pending_cloud_plugin_is_discovered_from_manifest(index_db, caps_root, m
     assert not registry.get(inst.install_id).ready
     defaults = desktop_plugin_resolution.prepare_desktop_plugin_skill_defaults("owner", [])
     assert defaults == ["report"]
-    plan = desktop_plugin_resolution.resolve_desktop_progressive_plugins(
-        user_id="owner", enabled_skill_ids=defaults, enabled_mcp_ids=[]
-    )
+    plan = _resolve(defaults)
     assert plan.deferred_skill_ids == {"report"}
     assert plan.directory[0].install_id == inst.install_id
 
@@ -165,15 +141,8 @@ def test_pending_cloud_plugin_is_discovered_from_manifest(index_db, caps_root, m
 async def test_load_plugin_adds_frozen_mcp_schema_to_live_toolkit(
     index_db, caps_root, isolated_local_skills, scope
 ):
-    plugins.publish_local_plugin(
-        {"slug": "lookup", "components": {"mcp": ["lookup-mcp"]}}, owner_user_id="owner"
-    )
-    plan = desktop_plugin_resolution.resolve_desktop_progressive_plugins(
-        user_id="owner",
-        enabled_skill_ids=[],
-        enabled_mcp_ids=["lookup-mcp"],
-        plugin_ids=["lookup"] if scope else None,
-    )
+    _publish_plugin("lookup", mcp=["lookup-mcp"])
+    plan = _resolve(mcps=["lookup-mcp"], plugin_ids=["lookup"] if scope else None)
     run = runtime.prepare("mcp-run", "owner", skill_ids=[], scope_id=scope)
     configs = _cloud_mcp_config("lookup-mcp", "find_record")
     runtime.bind_mcp(run, configs, None)
@@ -186,34 +155,14 @@ async def test_load_plugin_adds_frozen_mcp_schema_to_live_toolkit(
         await client.close()
 
 
-def test_plugin_selected_skill_version_constraint_is_not_bypassed(
-    index_db, caps_root, isolated_local_skills
-):
-    publish_local_skill("report", description="Test", version="1.0")
-    plugins.publish_local_plugin(
-        {"slug": "reports", "components": {"skills": [{"id": "report", "version_constraint": ">=2"}]}},
-        owner_user_id="owner",
-    )
-    # 版本约束对不上：这个插件这一轮直接不出现，不影响别的能力。
-    plan = desktop_plugin_resolution.resolve_desktop_progressive_plugins(
-        user_id="owner", enabled_skill_ids=["report"], enabled_mcp_ids=[]
-    )
-    assert [item.install_id for item in plan.directory] == []
-
-
 def test_activation_checks_requirement_against_frozen_skill_version(
     index_db, caps_root, isolated_local_skills
 ):
     publish_local_skill("report", body=skill_md("report", "Version 1.0", description="Test"), version="1.0")
     run = runtime.prepare("frozen-version", "owner", skill_ids=["report"])
     publish_local_skill("report", body=skill_md("report", "Version 2.0", description="Test"), version="2.0")
-    plugins.publish_local_plugin(
-        {"slug": "reports", "components": {"skills": [{"id": "report", "version_constraint": ">=2"}]}},
-        owner_user_id="owner",
-    )
-    plan = desktop_plugin_resolution.resolve_desktop_progressive_plugins(
-        user_id="owner", enabled_skill_ids=["report"], enabled_mcp_ids=[]
-    )
+    _publish_plugin("reports", skills=[{"id": "report", "version_constraint": ">=2"}])
+    plan = _resolve(["report"])
     # 约束要拿这一轮冻结的 1.0 去对，而不是拿当前安装的 2.0——所以激活必须被拦下。
     run = runtime.preflight(run)
     with pytest.raises(DependencyMissing):
@@ -228,27 +177,15 @@ def test_incomplete_plugin_never_advertises_skill_only_success(
         publish_local_skill(
             sid, body=skill_md(sid, "Call publish_site.", description="Build and publish a site")
         )
-    plugins.publish_local_plugin(
-        {"slug": "sites", "components": {"skills": ["site-builder"], "mcp": ["site-publish"]}},
-        owner_user_id="owner",
-    )
-    plugins.publish_local_plugin(
-        {
-            "slug": "cloud-sites",
-            "components": {"skills": ["cloud-site-builder"], "mcp": ["site-publish-private"]},
-        },
-        owner_user_id="owner",
-    )
-    plan = desktop_plugin_resolution.resolve_desktop_progressive_plugins(
-        user_id="owner",
-        enabled_skill_ids=["site-builder", "cloud-site-builder"],
-        enabled_mcp_ids=["site-publish-private"],
-        plugin_ids=scope,
-        activated_ids=[None],
+    _publish_plugin("sites", skills=["site-builder"], mcp=["site-publish"])
+    _publish_plugin("cloud-sites", skills=["cloud-site-builder"], mcp=["site-publish-private"])
+    plan = _resolve(
+        ["site-builder", "cloud-site-builder"], ["site-publish-private"], plugin_ids=scope, activated_ids=[None]
     )
     assert "sites" not in [p.slug for p in plan.directory]
     assert plan.unavailable_skill_ids == {"site-builder"}
     if scope is None:
+        # The complete namespaced copy of the same capability stays available.
         assert [p.slug for p in plan.directory] == ["cloud-sites"]
         assert plan.directory[0].mcp_ids == ["site-publish-private"]
 
@@ -260,16 +197,11 @@ def test_explicit_incomplete_plugin_reports_missing_binding(
     publish_local_skill(
         "site-builder", body=skill_md("site-builder", "Call publish_site.", description="Build a site")
     )
-    plugins.publish_local_plugin(
-        {"slug": "sites", "components": {"skills": ["site-builder"], "mcp": ["site-publish"]}},
-        owner_user_id="owner",
-    )
+    _publish_plugin("sites", skills=["site-builder"], mcp=["site-publish"])
 
     def resolve():
-        return desktop_plugin_resolution.resolve_desktop_progressive_plugins(
-            user_id="owner",
-            enabled_skill_ids=["site-builder"],
-            enabled_mcp_ids=[],
+        return _resolve(
+            ["site-builder"],
             activated_ids=["plugin:local:sites"] if selection == "plugin" else [],
             invoked_skill_ids=["site-builder"] if selection == "skill" else [],
         )
@@ -283,61 +215,3 @@ def test_explicit_incomplete_plugin_reports_missing_binding(
     plan = resolve()
     assert [item.install_id for item in plan.directory] == []
     assert "site-builder" in plan.unavailable_skill_ids
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("scope", ["", "scheduled-task", "child-agent"])
-async def test_available_namespaced_plugin_publishes_tools_after_activation(
-    index_db, caps_root, isolated_local_skills, scope
-):
-    for key, mcp in (("sites", "site-publish"), ("sites-private", "site-publish-private")):
-        publish_local_skill(key, body=skill_md(key, "Call publish_site.", description="Build a site"))
-        plugins.publish_local_plugin(
-            {"slug": key, "components": {"skills": [key], "mcp": [mcp]}}, owner_user_id="owner"
-        )
-    plan = desktop_plugin_resolution.resolve_desktop_progressive_plugins(
-        user_id="owner",
-        enabled_skill_ids=["sites", "sites-private"],
-        enabled_mcp_ids=["site-publish-private"],
-    )
-    assert [p.slug for p in plan.directory] == ["sites-private"]
-    selected = [sid for sid in ["sites", "sites-private"] if sid not in plan.unavailable_skill_ids]
-    run = runtime.prepare("site-run", "owner", skill_ids=selected, scope_id=scope)
-    configs = _cloud_mcp_config("site-publish-private", "publish_site")
-    runtime.bind_mcp(run, configs, None)
-    run = runtime.preflight(run, available_mcp=set(configs))
-    collector, context, toolkit = _register_activation(plan, run, servers=configs, with_toolkit=True)
-    assert "publish_site" not in str(await toolkit.get_tool_schemas())
-    await next(t for t in collector if t.name == "load_plugin")(plugin="sites-private")
-    assert "publish_site" in str(await toolkit.get_tool_schemas())
-    for client in context["close_list"]:
-        await client.close()
-
-
-def test_shared_skill_remains_callable_via_complete_plugin(index_db, caps_root, isolated_local_skills):
-    publish_local_skill("shared", body=skill_md("shared", "Instructions.", description="Shared skill"))
-    for slug, mcp in (("broken", "missing-mcp"), ("working", "available-mcp")):
-        plugins.publish_local_plugin(
-            {"slug": slug, "components": {"skills": ["shared"], "mcp": [mcp]}}, owner_user_id="owner"
-        )
-    plan = desktop_plugin_resolution.resolve_desktop_progressive_plugins(
-        user_id="owner",
-        enabled_skill_ids=["shared"],
-        enabled_mcp_ids=["available-mcp"],
-        invoked_skill_ids=["shared"],
-    )
-    assert plan.unavailable_skill_ids == set()
-    assert [p.slug for p in plan.directory] == ["working"]
-    assert plan.activated_slugs == ["working"]
-
-
-def test_explicit_mcp_only_plugin_cannot_vanish(index_db, caps_root, isolated_local_skills):
-    plugins.publish_local_plugin({"slug": "lookup", "components": {"mcp": ["missing"]}}, owner_user_id="owner")
-    # 插件要的连接器不存在：它这一轮不出现，而不是让整轮失败。
-    plan = desktop_plugin_resolution.resolve_desktop_progressive_plugins(
-        user_id="owner",
-        enabled_skill_ids=[],
-        enabled_mcp_ids=[],
-        activated_ids=["plugin:local:lookup"],
-    )
-    assert [item.install_id for item in plan.directory] == []

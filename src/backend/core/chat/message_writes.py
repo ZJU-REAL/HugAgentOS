@@ -6,7 +6,9 @@ from typing import Any, Dict, List, Optional
 
 from core.chat import limits
 from core.db.models import ChatCompactionState, ChatMessage, ChatSession
+from core.db.repository.chat import _strip_nul
 from core.infra.time import as_utc, utc_now
+from sqlalchemy.orm import defer
 
 
 def _clamp_extra(thinking: Optional[List[Dict[str, Any]]], extra: Optional[Dict[str, Any]]):
@@ -77,7 +79,16 @@ def upsert_message(
     invalidate_mid_turn_checkpoint: bool = False,
 ) -> ChatMessage:
     """Idempotently upsert a message by message_id: overwrite in place if it exists, otherwise create."""
-    existing = self.message_repo.get_by_id(message_id)
+    # The stored JSON is replaced, never read: on a turn with many tool results decoding it
+    # costs as much as the write itself.
+    existing = (
+        self.db.query(ChatMessage)
+        .options(
+            defer(ChatMessage.thinking), defer(ChatMessage.tool_calls), defer(ChatMessage.model_steps)
+        )
+        .filter(ChatMessage.message_id == message_id)
+        .first()
+    )
     if existing is None:
         return self.add_message(
             chat_id=chat_id, role=role, content=content, model=model, thinking=thinking,
@@ -107,9 +118,15 @@ def upsert_message(
             checkpoint_ms = int(as_utc(checkpoint.created_at).timestamp() * 1000) if checkpoint else 0
             if manifest.get("phase") == "mid_turn" and type(captured) is int and captured > checkpoint_ms:
                 self._invalidate_compaction_lineage_for_rewrite(chat_id, rewritten_seq=int(existing.chat_seq or 0))
-    msg = self.message_repo.update(message_id, patch, commit=commit)
-    _touch_session(self, chat_id, inc_count=False, commit=commit)
-    return msg or existing
+    for key, value in patch.items():
+        setattr(existing, key, _strip_nul(value))
+    if commit:
+        self.db.commit()
+        self.db.refresh(existing)
+    else:
+        self.db.flush()
+    _touch_session(self, chat_id, commit=commit)
+    return existing
 
 
 def delete_messages_from(self, chat_id: str, message_id: str) -> int:

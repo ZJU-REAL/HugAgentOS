@@ -1,19 +1,8 @@
-"""Default user-facing intros for skills and MCP servers.
+"""Default user-facing intros (「能力中心」detail pages) for skills and MCP servers.
 
-These Markdown blocks power the "能力中心" (Capability Center) detail pages.
-They describe each capability from the *end user's* perspective — what it
-does, when to use it, and what to expect — rather than the Agent-facing
-instructions or developer-facing tool signatures.
-
-Priority chain when populating a catalog item's ``detail`` field:
-
-    1. Admin DB ``AdminSkill.user_intro`` / ``AdminMcpServer.user_intro``
-    2. Built-in defaults from this module
-    3. Empty string (frontend shows "暂无介绍")
-
-Admins can override any entry via the management console; this module just
-provides the seed content. Format: structured Markdown with three sections —
-``## 用途`` / ``## 适用场景`` / ``## 输出示例``.
+Written from the end user's perspective, as Markdown with ``## 用途`` / ``## 适用场景`` /
+``## 输出示例``. The admin DB value (``AdminSkill.user_intro`` / ``AdminMcpServer.user_intro``)
+wins over these; with neither, the frontend shows "暂无介绍".
 """
 
 from __future__ import annotations
@@ -21,8 +10,6 @@ from __future__ import annotations
 from typing import Dict
 
 from core.config.edition import edition_mcp_user_intros
-
-# ── Skills ────────────────────────────────────────────────────────────
 
 SKILL_USER_INTROS: Dict[str, str] = {
     "capability-guide-brief": """\
@@ -296,12 +283,6 @@ MCP_SERVER_USER_INTROS: Dict[str, str] = {
 - 信息时效标注（发布时间）
 - 来源可靠性提示（官媒 / 自媒体 / 论坛等）
 """,
-    # Word / Excel / PPT capability has migrated to the officecli-* skills
-    # (see src/backend/extensions/skills/default/officecli-*), which drive the
-    # pre-installed `officecli` binary through Bash — word_mcp / excel_mcp /
-    # ppt_mcp no longer exist.
-    # PDF capability has migrated to the pdf-editing skill (see src/backend/extensions/skills/default/pdf-editing/).
-    # The MCP layer no longer exposes pdf_mcp; the skill's scripts/pdf-cli is the single entry point.
     "web_fetch": """\
 ## 用途
 抓取指定 URL 的网页内容，提取正文或转为 Markdown，也能解析搜索引擎结果页。补充互联网搜索之外的"指定页面深读"能力。

@@ -37,9 +37,7 @@ export function CanvasLauncher() {
     return () => { mounted.current = false; };
   }, []);
   const pane = useCanvasPaneId();
-  const paneState = useCanvasPane();
-  const tabs = paneState.tabs;
-  const activeTabId = paneState.activeTabId;
+  const { tabs, activeTabId, pluginTarget, artifact } = useCanvasPane();
   const items = usePluginUiStore(s => s.items);
   const navigateBound = useCanvasLauncherStore(s => activeTabId ? s.navigations[activeTabId] : undefined);
   const dismiss = useCanvasLauncherStore(s => s.dismiss);
@@ -83,11 +81,11 @@ export function CanvasLauncher() {
       void useSideChatStore.getState().open(parentChatId, undefined, null);
     });
   };
-  const openPanel = (panel: 'chat') => guard(() => {
+  const backToChat = () => {
     dismiss();
     useCanvasStore.getState().closeCanvas();
-    useCatalogStore.getState().setPanel(panel);
-  }, 'all');
+    useCatalogStore.getState().setPanel('chat');
+  };
   const openFile = async (file: File) => {
     setBusy(true); setError('');
     const { currentChatId, currentUserId } = useChatStore.getState();
@@ -122,9 +120,8 @@ export function CanvasLauncher() {
     openInCanvas(item);
   };
   const openModule = async (slug: string, module: ModuleContribution, address?: string) => {
-    const canvas = paneState;
     const chat = useChatStore.getState();
-    const chatId = canvas.pluginTarget?.chatId || canvas.artifact?.chat_id || chat.currentChatId;
+    const chatId = pluginTarget?.chatId || artifact?.chat_id || chat.currentChatId;
     const existing = tabs.find(tab => tab.kind === 'plugin' && tab.target.slug === slug
       && tab.target.canvasId === module.id && tab.target.status === 'success'
       && tab.target.resource?.status !== 'closed' && (!chatId || tab.target.chatId === chatId));
@@ -158,7 +155,7 @@ export function CanvasLauncher() {
     const owner = store.scopes[store.activeKey];
     if (!owner) { setError(t('请先打开对话')); return; }
     composerActions(owner).setInput(prompt);
-    dismiss(); useCanvasStore.getState().closeCanvas(); useCatalogStore.getState().setPanel('chat');
+    backToChat();
   }, 'all');
 
   return <CanvasFrame label={t('新标签页')} className="jx-canvasLauncher">
@@ -176,7 +173,7 @@ export function CanvasLauncher() {
           title={sideChatReady ? undefined : t('对话有回答后可用')}>{t('侧边对话')}</Button>
         {shortcuts.map(entry => <Button key={entry.key} size="small" disabled={busy} icon={<Zap />}
           onClick={() => runShortcut(resolveText(entry.prompt))}>{resolveText(entry.label)}</Button>)}
-        <Button size="small" type="text" disabled={busy} onClick={() => openPanel('chat')}>{t('返回对话')}</Button>
+        <Button size="small" type="text" disabled={busy} onClick={() => guard(backToChat, 'all')}>{t('返回对话')}</Button>
       </div>
       {error && <p className="jx-canvasLauncher-error" role="alert">{error}</p>}
       <List>

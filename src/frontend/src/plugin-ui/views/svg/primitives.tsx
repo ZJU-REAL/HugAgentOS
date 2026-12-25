@@ -1,16 +1,4 @@
-/**
- * The four chart primitives the analytical views are drawn with.
- *
- * Deliberately hand-written SVG rather than a charting library: the product
- * ships no chart dependency today, these four shapes cover every analytical
- * payload the plugins actually emit (a one-dimensional series, a grouped share,
- * a multi-axis score), and staying small keeps the declarative contract from
- * degrading into "pass arbitrary chart-library options through", which is what
- * would happen the moment a real engine were exposed to manifests.
- *
- * All colours come from CSS custom properties defined in `../../styles.css`, so
- * the charts follow the product's light/dark theme without any JS.
- */
+/** Hand-written SVG on purpose (see ../../README.md). Callers pass at least one point. */
 
 import type { ReactNode } from 'react';
 
@@ -45,17 +33,15 @@ export function formatNumber(value: number): string {
 /** Line or bar chart over a single ordered series. */
 export function SeriesChart({
   points,
-  kind = 'line',
-  unit = '',
-  height = 200,
+  kind,
+  unit,
 }: {
   points: Point[];
-  kind?: 'line' | 'bar';
-  unit?: string;
-  height?: number;
+  kind: 'line' | 'bar';
+  unit: string;
 }): ReactNode {
-  if (points.length === 0) return null;
   const width = 640;
+  const height = 200;
   const padLeft = 56;
   const padRight = 16;
   const padTop = 16;
@@ -138,26 +124,21 @@ export function SeriesChart({
   );
 }
 
-/** Donut chart with a legend, for share-of-total payloads. */
-export function DonutChart({ points, total }: { points: Point[]; total?: number }): ReactNode {
-  if (points.length === 0) return null;
-  const sum = total ?? points.reduce((acc, point) => acc + Math.max(0, point.value), 0);
-  if (sum <= 0) return null;
-
+/** Donut chart with a legend; every value is positive. */
+export function DonutChart({ points }: { points: Point[] }): ReactNode {
+  const sum = points.reduce((acc, point) => acc + point.value, 0);
   const size = 168;
-  const radius = 66;
-  const thickness = 26;
+  const outer = 66;
+  const inner = 40;
   const center = size / 2;
   let cursor = -Math.PI / 2;
 
   const arcs = points.map((point, index) => {
-    const fraction = Math.max(0, point.value) / sum;
+    const fraction = point.value / sum;
     const start = cursor;
     const end = cursor + fraction * Math.PI * 2;
     cursor = end;
     const large = end - start > Math.PI ? 1 : 0;
-    const outer = radius;
-    const inner = radius - thickness;
     const p = (angle: number, r: number) => `${center + r * Math.cos(angle)},${center + r * Math.sin(angle)}`;
     // A full-circle single slice cannot be expressed as one arc; nudge the end.
     const safeEnd = fraction >= 0.999 ? end - 0.0001 : end;
@@ -200,9 +181,8 @@ export function DonutChart({ points, total }: { points: Point[]; total?: number 
   );
 }
 
-/** Radar chart for multi-dimensional scores (3+ axes; fewer falls back to bars). */
+/** Radar chart for multi-dimensional scores (3+ axes). */
 export function RadarChart({ points, max }: { points: Point[]; max?: number }): ReactNode {
-  if (points.length < 3) return null;
   const size = 240;
   const center = size / 2;
   const radius = 88;
@@ -256,7 +236,6 @@ export function RadarChart({ points, max }: { points: Point[]; max?: number }): 
 
 /** Horizontal proportion bars — the fallback shape for distributions and scores. */
 export function BarList({ points, unit = '' }: { points: Point[]; unit?: string }): ReactNode {
-  if (points.length === 0) return null;
   const max = Math.max(...points.map((p) => Math.abs(p.value)), 1);
   return (
     <ul className="jx-pv-barList">

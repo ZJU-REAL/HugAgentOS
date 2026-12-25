@@ -46,6 +46,10 @@ ROLE_DEFINITIONS: dict[str, dict] = {
     # 复跑评判和一次归因复核，宜配成与「纠错」不同的模型，审查意见才独立。未配置时都回落 main_agent。
     "correction": {"label": "纠错", "type": "chat"},
     "correction_review": {"label": "纠错审查", "type": "chat"},
+    # 夜间巡检（企业版）：「巡检」做初判、核查和报告摘要；「巡检复核」设法推翻核查结论。
+    # 未配置时都回落 main_agent。
+    "inspection": {"label": "巡检", "type": "chat"},
+    "inspection_review": {"label": "巡检复核", "type": "chat"},
     # 视觉桥：主模型是纯文本时，由这个多模态模型把图片转成结构化文字证据再注入。
     # ``requires`` 把「必须是多模态模型」从口头约定变成硬约束：只有 extra_config 里
     # 勾了该能力位的供应商才能被指派（指派接口校验 + 前端下拉过滤）。指到纯文本模型

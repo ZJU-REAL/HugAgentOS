@@ -48,7 +48,6 @@ export function KbWiki({ item, view, width, tabs, tools, onView, onBack }: KbWik
     return () => { active = false; clearTimeout(timer); };
   }, [item.id, keyword]);
 
-  // ── 图谱 ──
   const [graph, setGraph] = useState<WikiGraphData | null>(null);
   const [graphError, setGraphError] = useState(false);
   const [center, setCenter] = useState('');
@@ -113,7 +112,7 @@ export function KbWiki({ item, view, width, tabs, tools, onView, onBack }: KbWik
         : <Blank inline title={t('未找到“{name}”相关页面', { name: keyword })} />)}
     </> : <>
       <List><Row title={t('全部')} end={knowledge?.toLocaleString()} selected={view === 'wiki' && place.kind === 'all'} onClick={() => { setPlace({ kind: 'all', slug: '' }); onView('wiki'); }} /></List>
-      <WikiTree key={`${item.id}:${revision}`} kbId={item.id} pageTypes={KNOWLEDGE_TYPES} activeSlug={place.slug} onSelectPage={open} />
+      <WikiTree key={`${item.id}:${revision}`} kbId={item.id} activeSlug={place.slug} onSelectPage={open} />
       {!!stats?.pages_by_type.summary && <List><Row title={t('文档摘要')} end={stats.pages_by_type.summary.toLocaleString()} selected={view === 'wiki' && place.kind === 'summary'}
         onClick={() => { setPlace({ kind: 'summary', slug: '' }); onView('wiki'); }} /></List>}
     </>}
@@ -150,30 +149,28 @@ interface FolderContent { folders: WikiFolder[]; pages: WikiPageBrief[]; total: 
 
 interface WikiTreeProps {
   kbId: string;
-  /** 逗号分隔的页面类型，决定这棵树统计与展示哪些页 */
-  pageTypes: string;
-  activeSlug: string | null;
+  activeSlug: string;
   onSelectPage: (slug: string) => void;
 }
 
 /** Wiki 目录：展开才加载下一层。换库由调用方通过 key 重挂载。 */
-function WikiTree({ kbId, pageTypes, activeSlug, onSelectPage }: WikiTreeProps) {
+function WikiTree({ kbId, activeSlug, onSelectPage }: WikiTreeProps) {
   const [roots, setRoots] = useState<WikiFolder[] | null>(null);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [loaded, setLoaded] = useState<Record<string, FolderContent>>({});
   useEffect(() => {
     let active = true;
-    getWikiFolders(kbId, '', pageTypes).then(list => { if (active) setRoots(list); }, () => { if (active) setRoots([]); });
+    getWikiFolders(kbId, '', KNOWLEDGE_TYPES).then(list => { if (active) setRoots(list); }, () => { if (active) setRoots([]); });
     return () => { active = false; };
-  }, [kbId, pageTypes]);
+  }, [kbId]);
 
   const load = useCallback(async (folder: WikiFolder, path: string[]) => {
     const [folders, pages] = await Promise.all([
-      folder.has_children ? getWikiFolders(kbId, folder.id, pageTypes) : [],
-      getWikiPages(kbId, { pageType: pageTypes, categoryPath: path.join('/'), categoryDepth: path.length, pageSize: 100 }),
+      folder.has_children ? getWikiFolders(kbId, folder.id, KNOWLEDGE_TYPES) : [],
+      getWikiPages(kbId, { pageType: KNOWLEDGE_TYPES, categoryPath: path.join('/'), categoryDepth: path.length, pageSize: 100 }),
     ]);
     setLoaded(value => ({ ...value, [folder.id]: { folders, pages: pages.pages, total: pages.total } }));
-  }, [kbId, pageTypes]);
+  }, [kbId]);
   const toggle = (folder: WikiFolder, path: string[]) => {
     const opening = !open.has(folder.id);
     setOpen(value => { const next = new Set(value); if (opening) next.add(folder.id); else next.delete(folder.id); return next; });

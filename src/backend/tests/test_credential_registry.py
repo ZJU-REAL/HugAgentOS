@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 import pytest
 
-from core.harness.registry import registry, SandboxCredentials, register_sandbox_credentials
+from core.harness.registry import SandboxCredentials, register_sandbox_credentials, registry
 from core.sandbox import credential_dispatch as dispatch
 from integrations import register_credentials as register_defaults
 
@@ -9,13 +9,6 @@ from integrations import register_credentials as register_defaults
 @pytest.fixture(autouse=True)
 def isolate_registry(monkeypatch):
     monkeypatch.setattr(registry.registration_state(), 'sandbox_credentials', {})
-
-
-def test_environment_and_mount_order_preserve_registered_contributions():
-    register_sandbox_credentials(SandboxCredentials("one", lambda: {"A": "1"}, lambda user: [(user, "one")]))
-    register_sandbox_credentials(SandboxCredentials("two", lambda: {"B": "2"}, lambda user: [(user, "two")]))
-    assert dispatch.credential_environment() == {"A": "1", "B": "2"}
-    assert dispatch.credential_mounts("owner") == [("owner", "one"), ("owner", "two")]
 
 
 @pytest.mark.asyncio
@@ -41,3 +34,10 @@ async def test_builtin_command_order_identity_and_writeback_are_preserved():
     await dispatch.prepare_credentials(host, sandbox, "owner", "echo hello")
     await dispatch.persist_credentials(host, sandbox, "owner", "echo hello")
     assert calls == []
+
+
+def test_registered_environment_and_mounts_are_combined():
+    register_sandbox_credentials(SandboxCredentials("one", lambda: {"A": "1"}, lambda user: [(user, "one")]))
+    register_sandbox_credentials(SandboxCredentials("two", lambda: {"B": "2"}, lambda user: [(user, "two")]))
+    assert dispatch.credential_environment() == {"A": "1", "B": "2"}
+    assert dispatch.credential_mounts("owner") == [("owner", "one"), ("owner", "two")]

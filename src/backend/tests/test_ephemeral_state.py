@@ -1,22 +1,13 @@
-"""Both ephemeral-state backends must behave identically.
-
-Every case runs twice — once against Redis, once against the in-process map —
-because callers (mutexes, daily budgets, one-shot handoffs) pick their backend
-from deployment config and must not care which one they got.
-
-The Redis side is exercised through ``fakeredis`` as a *test double*, which is
-a different thing from shipping one as a runtime substitute: here a mismatch
-fails a test, in production it stalled a chat turn.
-"""
-
-from __future__ import annotations
-
+"""Redis and in-process ephemeral state must behave identically: callers (mutexes,
+budgets, one-shot handoffs) get either one from deployment config."""
 
 import fakeredis.aioredis
 import pytest
 
 from core.infra.ephemeral import LocalEphemeralState, RedisEphemeralState
 from tests.clock_support import FAKEREDIS_CLOCK_MODULE, FakeClock
+
+pytestmark = pytest.mark.asyncio
 
 
 @pytest.fixture
@@ -31,91 +22,51 @@ def state(request, monkeypatch):
         return LocalEphemeralState()
     client = fakeredis.aioredis.FakeRedis(decode_responses=True, protocol=2)
     monkeypatch.setattr("core.infra.ephemeral.get_redis", lambda **_kwargs: client)
+    monkeypatch.setattr("core.infra.ephemeral.redis_configured", lambda: True)
     return RedisEphemeralState()
 
 
-@pytest.mark.asyncio
-async def test_put_get_roundtrip(state):
-    assert await state.get("absent") is None
-    await state.put("k", "value", ttl=60)
-    assert await state.get("k") == "value"
-
-
-@pytest.mark.asyncio
-async def test_hold_takes_a_free_mutex_and_extends_its_own(state):
-    assert await state.hold("role", "worker-a", ttl=60) is True
-    # Renewing is the same call: the holder says "still me" and keeps it.
-    assert await state.hold("role", "worker-a", ttl=60) is True
-
-
-@pytest.mark.asyncio
-async def test_hold_refuses_a_mutex_another_token_owns(state):
-    await state.hold("role", "worker-a", ttl=60)
-
-    assert await state.hold("role", "worker-b", ttl=60) is False
-    # The loser must not have extended or stolen it on the way past.
-    assert await state.hold("role", "worker-a", ttl=60) is True
-
-
-@pytest.mark.asyncio
-async def test_hold_moves_the_mutex_once_it_lapses(state, clock):
-    """A leader that stops renewing hands its role to the next process."""
-    await state.hold("role", "worker-a", ttl=1)
-    clock.advance(1.05)
-
-    assert await state.hold("role", "worker-b", ttl=60) is True
-    assert await state.hold("role", "worker-a", ttl=60) is False
-
-
-@pytest.mark.asyncio
-async def test_take_reads_once(state):
+async def test_take_reads_once_and_drop_tolerates_missing(state):
     """One-shot handoffs (login tickets, steer notes) must not be redeemable twice."""
     await state.put("ticket", "payload", ttl=60)
+    assert await state.get("ticket") == "payload"
     assert await state.take("ticket") == "payload"
     assert await state.take("ticket") is None
-
-
-@pytest.mark.asyncio
-async def test_drop_removes_and_tolerates_missing(state):
     await state.put("a", "1", ttl=60)
     await state.drop("a", "never-existed")
     assert await state.get("a") is None
 
 
-@pytest.mark.asyncio
-async def test_bump_counts_up_and_down(state):
-    assert await state.bump("count", ttl=60) == 1.0
-    assert await state.bump("count", ttl=60) == 2.0
-    assert await state.bump("count", -1, ttl=60) == 1.0
-
-
-@pytest.mark.asyncio
-async def test_bump_accumulates_fractions(state):
+async def test_bump_accumulates_fractions_both_ways(state):
     """The daily cost budget adds USD amounts, not whole units."""
-    await state.bump("cost", 0.25, ttl=60)
-    assert await state.bump("cost", 0.5, ttl=60) == pytest.approx(0.75)
-    assert float(await state.get("cost")) == pytest.approx(0.75)
+    assert await state.bump("cost", ttl=60) == 1.0
+    assert await state.bump("cost", 0.25, ttl=60) == pytest.approx(1.25)
+    assert await state.bump("cost", -1, ttl=60) == pytest.approx(0.25)
+    assert float(await state.get("cost")) == pytest.approx(0.25)
 
 
-@pytest.mark.asyncio
-async def test_claim_is_exclusive_until_dropped(state):
+async def test_hold_is_owner_exclusive_until_it_lapses(state, clock):
+    assert await state.hold("role", "worker-a", ttl=60) is True
+    assert await state.hold("role", "worker-b", ttl=60) is False
+    # Renewing is the same call; the loser must not have extended or stolen it.
+    assert await state.hold("role", "worker-a", ttl=1) is True
+    clock.advance(1.05)
+    assert await state.hold("role", "worker-b", ttl=60) is True
+    assert await state.hold("role", "worker-a", ttl=60) is False
+
+
+async def test_claim_is_exclusive_until_dropped_or_expired(state, clock):
+    """A lapsed lock must become claimable again, or a crashed holder wedges it."""
     assert await state.claim("lock", ttl=60) is True
     assert await state.claim("lock", ttl=60) is False
     await state.drop("lock")
+    assert await state.claim("lock", ttl=1) is True
+    await state.put("short", "x", ttl=1)
+    clock.advance(1.1)
+    assert await state.get("short") is None
     assert await state.claim("lock", ttl=60) is True
 
 
-@pytest.mark.asyncio
-async def test_entries_expire_and_release_their_mutex(state, clock):
-    """A lapsed lock must become claimable again, or a crashed holder wedges it."""
-    await state.put("short", "x", ttl=1)
-    assert await state.claim("held", ttl=1) is True
-    clock.advance(1.1)
-    assert await state.get("short") is None
-    assert await state.claim("held", ttl=60) is True
-
-
-@pytest.mark.asyncio
 async def test_non_positive_ttl_is_rejected_the_same_way(state):
     """Redis refuses these outright; the in-process map must not quietly accept them."""
     for write in (
@@ -127,7 +78,6 @@ async def test_non_positive_ttl_is_rejected_the_same_way(state):
             await write()
 
 
-@pytest.mark.asyncio
 async def test_release_checks_owner_and_allows_immediate_reacquisition(state):
     assert await state.hold("desktop", "first", ttl=60)
     assert not await state.release("desktop", "other")
@@ -138,21 +88,23 @@ async def test_release_checks_owner_and_allows_immediate_reacquisition(state):
     assert await state.get("desktop") == "second"
 
 
-@pytest.mark.asyncio
-async def test_guarded_mutation_publishes_both_directions_and_retires_together(state):
+async def test_guarded_mutation_is_all_or_nothing(state):
     await state.put("lease", "owner", ttl=60)
     assert await state.mutate_if({"lease": "owner"}, {"forward": "sandbox", "reverse": "chat"}, ttl=60)
-    assert await state.get("forward") == "sandbox"
-    assert await state.get("reverse") == "chat"
-    assert await state.mutate_if({"lease": "owner", "forward": "sandbox"}, {}, remove=("forward", "reverse"), ttl=60)
-    assert await state.get("forward") is None
-    assert await state.get("reverse") is None
+    assert (await state.get("forward"), await state.get("reverse")) == ("sandbox", "chat")
+    # An old lease holder neither writes nor deletes anything.
+    assert not await state.mutate_if({"lease": "old"}, {"new": "wrong"}, remove=("forward",), ttl=60)
+    assert (await state.get("new"), await state.get("forward")) == (None, "sandbox")
+    assert await state.mutate_if(
+        {"lease": "owner", "forward": "sandbox"}, {}, remove=("forward", "reverse"), ttl=60
+    )
+    assert (await state.get("forward"), await state.get("reverse")) == (None, None)
 
 
-@pytest.mark.asyncio
-async def test_guarded_mutation_refuses_old_lease_without_partial_writes_or_deletes(state):
-    await state.put("lease", "new-owner", ttl=60)
-    await state.put("preserve", "value", ttl=60)
-    assert not await state.mutate_if({"lease": "old-owner"}, {"new": "wrong"}, remove=("preserve",), ttl=60)
-    assert await state.get("new") is None
-    assert await state.get("preserve") == "value"
+async def test_get_many_returns_only_live_entries(state, clock):
+    await state.put("a", "1", ttl=5)
+    await state.put("b", "2", ttl=500)
+    assert await state.get_many(["a", "b", "missing"]) == {"a": "1", "b": "2"}
+    assert await state.get_many([]) == {}
+    clock.advance(10)
+    assert await state.get_many(["a", "b"]) == {"b": "2"}

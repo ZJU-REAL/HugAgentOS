@@ -13,17 +13,10 @@ def memory_findings(
 ) -> Dict[str, Any]:
     """Reorganisation proposals for the memory layer.
 
-    Two independent sources, because they answer different questions and only
-    one of them is answerable from a run's evidence:
-
-    * **inventory** (``scan_findings``) — duplicates, contradictions and stale
-      entries, which require reading the store;
-    * **behaviour** (``views``) — memories that keep being injected into turns
-      that fail, which requires reading the runs.
-
-    The behavioural signal is deliberately *not* framed as duplication. A
-    memory injected repeatedly is either helping or not, and the difference is
-    the outcome of the turns it landed in — never the count on its own.
+    * **inventory** (``scan_findings``): duplicates, contradictions and stale
+      entries, read from the store;
+    * **behaviour** (``views``): memories that keep being injected into turns that
+      fail. Judged by the outcome of those turns, never by the count alone.
     """
     from core.evolution.generators.memory_ops import MemoryOp, partition_by_approval
     from core.evolution.constants import (
@@ -77,9 +70,7 @@ def memory_findings(
                 )
             )
         elif kind == FINDING_CONTRADICTION:
-            # Neither side is automatically right, and picking by recency is
-            # how a corrected mistake becomes the new truth. This is reported
-            # for a human, with both sides and their dates.
+            # Neither side is automatically right; reported for a human.
             contradictions.append(payload)
 
     # 2. Behavioural: injected often, associated with failure. Down-weighted,

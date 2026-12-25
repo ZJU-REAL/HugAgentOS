@@ -9,11 +9,11 @@ import core.chat.runtime.worker as worker
 import core.db.engine as engine
 import core.db.models as models
 import core.runs.clock as clock
-import core.runs.events.writer as writer
 import core.runs.ownership as ownership
 import core.runs.runtime as runtime
 from core.db.models import ChatRun
 from core.infra.logging import get_logger
+from core.runs.snapshot_json import snapshot_value
 
 logger = get_logger(__name__)
 
@@ -38,18 +38,16 @@ async def start_run(
     """
 
     def persist_launch():
-        recovery_snapshot = writer._json_safe(
-            {
-                "kind": "chat",
-                "worker_args": {
-                    "session_messages": session_messages,
-                    "effective_user_message": effective_user_message,
-                    "raw_user_message": raw_user_message,
-                    "context": context,
-                    "model_name": model_name,
-                },
-            }
-        )
+        recovery_snapshot = {
+            "kind": "chat",
+            "worker_args": {
+                "session_messages": session_messages,
+                "effective_user_message": effective_user_message,
+                "raw_user_message": raw_user_message,
+                "context": context,
+                "model_name": model_name,
+            },
+        }
         if accepted_run is None:
             run = ownership.create_run_record(
                 chat_id=chat_id,
@@ -65,7 +63,7 @@ async def start_run(
                 durable_run = db.get(models.ChatRun, run.run_id)
                 if durable_run is None or durable_run.status != "pending":
                     raise ValueError("accepted_run is no longer pending")
-                durable_run.recovery_snapshot = recovery_snapshot
+                durable_run.recovery_snapshot = snapshot_value(db, recovery_snapshot)
                 durable_run.snapshot_version = max(int(durable_run.snapshot_version or 0), 1)
                 durable_run.run_phase = durable_run.run_phase or "accepted"
                 durable_run.last_operation_safety = (

@@ -1,7 +1,7 @@
 """Channel observation responsibilities."""
 from __future__ import annotations
-from typing import Any, Dict, List
-from integrations.channels.protocol import InboundMsg
+from typing import Any, Dict, List, Optional, Tuple
+from integrations.channels.protocol import HistoryItem, InboundMsg
 from core.db.models import ChatSession
 from integrations.channels.models import ChannelConnection
 import logging
@@ -33,7 +33,7 @@ async def resolve_addressed(adapter, conn: ChannelConnection, msg: InboundMsg) -
         return True
 
 
-def observe_text(msg: InboundMsg) -> str:
+def observe_text(msg: InboundMsg | HistoryItem) -> str:
     """The bystander message's own text, truncated. Attachments are handled separately."""
     text = (msg.text or "").strip()
     if len(text) > OBSERVE_TEXT_MAX:
@@ -41,21 +41,40 @@ def observe_text(msg: InboundMsg) -> str:
     return text
 
 
-def observe_attachment_refs(msg: InboundMsg) -> List[Dict[str, Any]]:
+def observe_attachment_refs(msg: InboundMsg | HistoryItem) -> List[Dict[str, Any]]:
     """Attachment handles for a bystander message — recorded, never downloaded.
 
     Eagerly downloading everything a group shares would pull the whole group's file traffic
-    into our storage: large I/O and a far wider privacy footprint than reading text. But
-    *discarding the key* (the earlier behavior) left the agent able to see that a file existed
-    while being unable to ever open it. Keeping the key costs nothing and turns this into
-    lazy loading: the model asks for a file by key via ``channel_read_attachment`` only when
-    it decides the file matters.
+    into our storage: large I/O and a far wider privacy footprint than reading text. Keeping
+    the key costs nothing and makes this lazy loading: the model asks for a file by key via
+    ``channel_read_attachment`` only when it decides the file matters.
     """
     return [
         {"kind": a.get("kind") or "file", "key": a.get("key") or "", "name": a.get("name") or ""}
         for a in (msg.attachments or [])
         if a.get("key")
     ]
+
+
+def observation(
+    speaker: str, item: InboundMsg | HistoryItem
+) -> Tuple[Optional[Dict[str, Any]], Dict[str, Any]]:
+    """Buffer entry and file-index entries for one message; the entry is None when it is empty."""
+    text = observe_text(item)
+    refs = observe_attachment_refs(item)
+    if not text and not refs:
+        return None, {}
+    entry: Dict[str, Any] = {"n": speaker, "t": text}
+    if refs:
+        entry["a"] = refs
+    files = {
+        ref["key"]: {
+            "name": ref["name"], "kind": ref["kind"],
+            "message_id": item.message_id, "raw": dict(item.raw or {}),
+        }
+        for ref in refs
+    }
+    return entry, files
 
 
 def observe_message(db, conn: ChannelConnection, msg: InboundMsg) -> None:
@@ -67,45 +86,23 @@ def observe_message(db, conn: ChannelConnection, msg: InboundMsg) -> None:
     it into the triggering turn keeps the group log in one coherent block instead of scattered
     fragments.
     """
-    text = observe_text(msg)
-    refs = observe_attachment_refs(msg)
-    if not text and not refs:
+    entry, files = observation(speaker_label(msg), msg)
+    if entry is None:
         return
     session = inbound_sessions.find_or_create_session(db, conn, msg)
-    meta = dict(session.extra_data or {})
-
-    entry: Dict[str, Any] = {"n": speaker_label(msg), "t": text}
-    if refs:
-        entry["a"] = refs
-    buf = list(meta.get("observed") or [])
-    buf.append(entry)
-    meta["observed"] = buf[-OBSERVE_MAX:]
-
-    if refs:
-        # Separate, longer-lived index than the message buffer: the buffer is drained into a
-        # prompt on the next @, but the model may only decide to open a file several turns
-        # later. Keyed by attachment key, it stores what the adapter needs to fetch the bytes
-        # (Lark resolves resources by message_id, DingTalk by the robotCode in raw) so none of
-        # that plumbing has to appear in the prompt.
-        index = dict(meta.get("observed_files") or {})
-        for ref in refs:
-            index.pop(ref["key"], None)  # re-insert so recency ordering stays correct
-            index[ref["key"]] = {
-                "name": ref["name"], "kind": ref["kind"],
-                "message_id": msg.message_id, "raw": dict(msg.raw or {}),
-            }
-        while len(index) > OBSERVE_FILE_INDEX_MAX:
-            index.pop(next(iter(index)))
-        meta["observed_files"] = index
-
-    session.extra_data = meta  # reassign: in-place JSON mutation is not change-tracked
-    db.commit()
+    record_observed_batch(db, session, [entry], files)
 
 
 def record_observed_batch(
     db, session: ChatSession, items: List[Dict[str, Any]], file_index: Dict[str, Any]
 ) -> None:
-    """Append a pulled batch to the observation buffer + file index, respecting the caps."""
+    """Append messages to the observation buffer + file index, respecting the caps.
+
+    The file index outlives the buffer: the buffer is drained into a prompt on the next @, but
+    the model may only decide to open a file several turns later. Keyed by attachment key, it
+    stores what the adapter needs to fetch the bytes (Lark resolves resources by message_id,
+    DingTalk by the robotCode in raw) so none of that plumbing has to appear in the prompt.
+    """
     meta = dict(session.extra_data or {})
     buf = list(meta.get("observed") or [])
     buf.extend(items)
@@ -113,12 +110,12 @@ def record_observed_batch(
     if file_index:
         index = dict(meta.get("observed_files") or {})
         for key, entry in file_index.items():
-            index.pop(key, None)
+            index.pop(key, None)  # re-insert so recency ordering stays correct
             index[key] = entry
         while len(index) > OBSERVE_FILE_INDEX_MAX:
             index.pop(next(iter(index)))
         meta["observed_files"] = index
-    session.extra_data = meta
+    session.extra_data = meta  # reassign: in-place JSON mutation is not change-tracked
     db.commit()
 
 

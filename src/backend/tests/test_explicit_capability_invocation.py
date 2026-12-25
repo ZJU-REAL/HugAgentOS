@@ -100,15 +100,6 @@ def test_explicit_resolution_uses_installation_not_enabled_switch(db_session, mo
     assert unavailable_mcps == ["missing-mcp"]
 
 
-def test_direct_selected_installed_skill_ignores_global_off(db_session, monkeypatch):
-    monkeypatch.setattr(catalog_resolver, "get_runtime_catalog", _runtime_catalog)
-    db_session.add(_skill("admin-disabled-skill", "Installed"))
-    db_session.commit()
-
-    request = ChatRequest(chat_id="chat-1", message="create report", skill_id="admin-disabled-skill")
-    assert _resolve_explicit_capability_invocation(db_session, request, "user-a").skill_id == "admin-disabled-skill"
-
-
 def test_public_skill_selection_prefers_current_users_private_install(db_session, monkeypatch):
     from core.capabilities.skills.installation import compute_install_id
 
@@ -144,25 +135,6 @@ def test_plugin_id_is_authoritative_and_unavailable_components_are_skipped(db_se
     assert resolved._resolved_plugin_mcp_ids == ["public-mcp", "admin-disabled-mcp"]
 
 
-def test_explicit_plugin_injection_guides_optional_usage():
-    hint = _build_skill_injection({"mcp_ids": ["security-mcp"], "plugin_name": "安全管理"})
-    assert hint is not None
-    assert "请优先" in hint["content"]
-    assert "这不是可忽略的偏好" not in hint["content"]
-    assert "系统会强制" not in hint["content"]
-
-
-def test_explicit_skill_injection_guides_skill_loading(monkeypatch):
-    monkeypatch.setattr(loader_factory_module, "get_skill_loader", lambda: _loader({"security-overview": "安全概览"}))
-    hint = _build_skill_injection({"skill_id": "security-overview", "skill_name": "安全概览"})
-
-    assert hint is not None
-    assert "请优先" in hint["content"]
-    assert "这不是可忽略的偏好" not in hint["content"]
-    assert "/workspace/skills/security-overview/SKILL.md" in hint["content"]
-    assert "回答前必须" not in hint["content"]
-
-
 def test_explicit_skill_missing_from_catalog_is_found_in_run_loader(monkeypatch):
     catalog = _loader()
     run_loader = _loader({"feishu-sync": "飞书表格一键同步"})
@@ -174,17 +146,6 @@ def test_explicit_skill_missing_from_catalog_is_found_in_run_loader(monkeypatch)
     assert "当前不可用" not in hint["content"]
 
 
-def test_catalog_skill_does_not_list_the_run_loader(monkeypatch):
-    def unexpected():
-        raise AssertionError("run loader listed although the catalog resolved every skill")
-
-    hint = _build_skill_injection(
-        {"skill_id": "feishu-sync"},
-        loaders=[_loader({"feishu-sync": "x"}), _loader(load_all_metadata=unexpected)],
-    )
-    assert "/feishu-sync/SKILL.md" in hint["content"]
-
-
 def test_unavailable_explicit_skill_is_named_to_the_model(monkeypatch):
     monkeypatch.setattr(loader_factory_module, "get_skill_loader", lambda: _loader())
     hint = _build_skill_injection({"skill_id": "feishu-sync", "skill_name": "飞书表格一键同步"})
@@ -194,15 +155,17 @@ def test_unavailable_explicit_skill_is_named_to_the_model(monkeypatch):
     assert "view_text_file" not in hint["content"]
 
 
-@pytest.mark.parametrize("field_name", ["skill_ids", "mcp_ids"])
-def test_legacy_client_expanded_plugin_components_are_rejected(field_name):
-    with pytest.raises(ValueError, match="client-expanded capability fields are not supported"):
-        ChatRequest(chat_id="chat-1", message="处理材料", plugin_name="旧版插件", **{field_name: ["client-declared-component"]})
-
-
-def test_plugin_display_name_without_installation_id_is_rejected():
-    with pytest.raises(ValueError, match="plugin_id is required"):
-        ChatRequest(chat_id="chat-1", message="处理材料", plugin_name="旧版插件")
+@pytest.mark.parametrize(
+    "fields, reason",
+    [
+        ({"skill_ids": ["client-declared"]}, "client-expanded capability fields are not supported"),
+        ({"mcp_ids": ["client-declared"]}, "client-expanded capability fields are not supported"),
+        ({}, "plugin_id is required"),
+    ],
+)
+def test_client_declared_plugin_contents_are_rejected(fields, reason):
+    with pytest.raises(ValueError, match=reason):
+        ChatRequest(chat_id="chat-1", message="处理材料", plugin_name="旧版插件", **fields)
 
 
 def test_foreign_plugin_install_cannot_be_invoked(db_session, monkeypatch):

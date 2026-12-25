@@ -1,8 +1,7 @@
 """Environment-backed configuration values."""
 from __future__ import annotations
-import os
 from dataclasses import dataclass, field
-from .environment import _env as env_value, _bool as env_bool, _int as env_int
+from .environment import _env as env_value, _bool as env_bool, _int as env_int  # noqa: F401
 
 from .identity_settings import (
     AuthSettings,
@@ -37,7 +36,7 @@ from .product_settings import (
 
 @dataclass(frozen=True)
 class AppSettings:
-    """Top-level settings container — one read from env at startup."""
+    """Top-level settings container, read from env once at startup."""
 
     deploy: DeploySettings = field(default_factory=DeploySettings)
     auth: AuthSettings = field(default_factory=AuthSettings)
@@ -63,5 +62,4 @@ class AppSettings:
     branding: BrandingSettings = field(default_factory=BrandingSettings)
 
 
-# Singleton — import this everywhere
 settings = AppSettings()

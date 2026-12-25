@@ -57,16 +57,12 @@ app = FastAPI(
     dependencies=[Depends(_require_token)],
 )
 
-# ── Configuration ──
-# Workspace root. In the Docker sidecar this stays the container-absolute
-# ``/workspace`` (a mounted tmpfs). In the no-Docker local profile the runner is
-# a plain host subprocess, so the CLI points it at a real host dir such as
-# ``~/.hugagent/workspace`` via ``SCRIPT_RUNNER_WORKSPACE``. Everything under here
-# is created on first use; ``.sessions/<hash>`` is the per-conversation boundary
-# and ``_validate_workspace_path`` confines file API access to that directory.
-# Skills reach this container as two read-only mounts (see docker-compose.yml):
-# the shared tree, and the root holding every user's per-user view. A session
-# gets its own user's view linked in as ``<workspace>/skills``.
+# Workspace root: the container-absolute ``/workspace`` (a mounted tmpfs) in the Docker
+# sidecar, a real host dir from ``SCRIPT_RUNNER_WORKSPACE`` in the no-Docker local profile.
+# ``.sessions/<hash>`` is the per-conversation boundary, and ``_validate_workspace_path``
+# confines file API access to it. Skills reach the container as two read-only mounts (see
+# docker-compose.yml), the shared tree and the root holding every user's view; a session gets
+# its own user's view linked in as ``<workspace>/skills``.
 MAX_SCRIPT_SIZE = 512 * 1024  # 512KB
 # Same env var and default as settings.sandbox.artifact_max_bytes
 # (core/config/sandbox_settings.py); the runner process does not load settings.
@@ -170,13 +166,10 @@ _LOCAL_SKILL_CLI_IDS = ("pdf-editing",)
 
 
 def _local_safe_path_entries() -> list[str]:
-    """Return trusted executable directories for the no-Docker runner.
+    """Trusted executable directories for the no-Docker runner.
 
-    The quick installer runs the backend from ``~/.hugagent/venv`` while the
-    subprocess sandbox intentionally starts from a clean PATH. Include that
-    venv explicitly so skill shims use the same Python dependencies as the
-    server, then expose each materialized built-in Office CLI without copying
-    executables into a system directory.
+    The backend runs from its own venv while commands start from a clean PATH: include that
+    venv so skill shims find the server's Python dependencies, plus the built-in Office CLIs.
     """
     entries = [os.path.dirname(sys.executable)]
     skills_root = os.getenv("SANDBOX_SKILLS_DIR", "").strip()
@@ -199,10 +192,9 @@ def _local_safe_path_entries() -> list[str]:
     return list(dict.fromkeys(entry for entry in entries if entry))
 
 
-# No-Docker local profile: the Docker sandbox image bakes the Office CLI shims,
-# Python dependencies, and Node modules into the image; the host runner needs
-# explicit equivalents. Pass the site-building/Node env through and prepend
-# only trusted executable directories to the clean PATH. No-op elsewhere.
+# The Docker image bakes in the Office CLI shims, Python dependencies and Node modules; the
+# no-Docker host runner gets the site-building/Node env passed through and only trusted
+# executable directories prepended to the clean PATH.
 if _is_local():
     # Keep the bundled native tool at the version verified by the desktop release.
     SAFE_ENV["OFFICECLI_SKIP_UPDATE"] = "1"
@@ -325,15 +317,19 @@ def _validate_workspace_path(
         workspace,
         *(p.resolve() for p in rules.extra_roots(paths.WORKSPACE, user_id, read_only=read_only)),
     ]
-    for allowed in allowed_roots:
-        try:
-            p.relative_to(allowed)
-            break
-        except ValueError:
-            continue
-    else:
+    if not any(p.is_relative_to(allowed) for allowed in allowed_roots):
         raise HTTPException(400, f"路径必须在当前会话工作目录 {workspace} 下: {path}")
     return p
+
+
+def _readable_file(req: GetFileRequest, max_size: int) -> tuple[Path, int]:
+    p = _validate_workspace_path(req.path, req.session_id, req.user_id, read_only=True)
+    if not p.is_file():
+        raise HTTPException(404, f"文件不存在: {req.path}")
+    size = p.stat().st_size
+    if size > max_size:
+        raise HTTPException(413, f"文件过大: {size} > {max_size}")
+    return p, size
 
 
 def _write_bytes(path: Path, content: bytes) -> None:
@@ -358,23 +354,16 @@ async def put_file(req: PutFileRequest):
     return {"ok": True, "size": len(content)}
 
 
-# /get_file returns Base64 for the file tools and the internal site-publish flow,
-# whose tar pack is allowed up to 40MB (internal_sites
-# MAX_PACK_BYTES) — a fetch cap below that makes larger site publishes fail
-# after a successful in-sandbox tar. Keep a generous ceiling here; callers
-# enforce their own tighter budgets.
+# /get_file serves the file tools and the internal site publish, whose tar pack may reach 40MB
+# (internal_sites MAX_PACK_BYTES); a lower cap would fail it after a successful in-sandbox
+# tar. Callers enforce their own tighter budgets.
 MAX_FETCH_FILE_SIZE = 64 * 1024 * 1024
 
 
 @app.post("/get_file", response_model=GetFileResponse)
 async def get_file(req: GetFileRequest):
     """Read a file from the sandbox and return it base64-encoded."""
-    p = _validate_workspace_path(req.path, req.session_id, req.user_id, read_only=True)
-    if not p.is_file():
-        raise HTTPException(404, f"文件不存在: {req.path}")
-    size = p.stat().st_size
-    if size > MAX_FETCH_FILE_SIZE:
-        raise HTTPException(413, f"文件过大: {size} > {MAX_FETCH_FILE_SIZE}")
+    p, _ = _readable_file(req, MAX_FETCH_FILE_SIZE)
     data = await asyncio.to_thread(p.read_bytes)
     return GetFileResponse(
         content_b64=base64.b64encode(data).decode("ascii"),
@@ -385,15 +374,7 @@ async def get_file(req: GetFileRequest):
 @app.post("/get_file_raw", response_class=FileResponse)
 async def get_file_raw(req: GetFileRequest) -> FileResponse:
     """Stream a sandbox file without Base64 expansion."""
-    p = _validate_workspace_path(req.path, req.session_id, req.user_id, read_only=True)
-    if not p.is_file():
-        raise HTTPException(404, f"文件不存在: {req.path}")
-    size = p.stat().st_size
-    if size > MAX_ARTIFACT_EXPORT_BYTES:
-        raise HTTPException(
-            413,
-            f"文件过大: {size} > {MAX_ARTIFACT_EXPORT_BYTES}",
-        )
+    p, size = _readable_file(req, MAX_ARTIFACT_EXPORT_BYTES)
     media_type = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
     return FileResponse(
         path=p,

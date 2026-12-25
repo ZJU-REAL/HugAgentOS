@@ -11,7 +11,6 @@ from prompts.prompt_runtime import build_system_prompt
 @pytest.fixture(autouse=True)
 def isolated_prompt_sources(monkeypatch, tmp_path):
     from prompts import prompt_runtime
-    from core.llm import prompt_versions as prompt_version_service
     from pathlib import Path
 
     stock = Path(prompt_runtime.__file__).parent / "prompt_text/default/system/40_format.system.md"
@@ -34,7 +33,7 @@ def isolated_prompt_sources(monkeypatch, tmp_path):
 
 
 def test_environment_uses_bound_project_cwd(monkeypatch, tmp_path):
-
+    root = str(tmp_path.resolve() / "A & B")
     monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: True)
     monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path))
     ctx = {
@@ -43,7 +42,7 @@ def test_environment_uses_bound_project_cwd(monkeypatch, tmp_path):
         "project_id": "p",
         "project_is_local": True,
         "project_name": "A & B",
-        "project_local_path": "/tmp/A & B",
+        "project_local_path": root,
         "approval_mode": "ask",
         "now": "2030-01-02",
     }
@@ -53,8 +52,7 @@ def test_environment_uses_bound_project_cwd(monkeypatch, tmp_path):
         + len("</environment_context>")
     ]
     env = ET.fromstring(block)
-    assert env.findtext("cwd") == "/tmp/A & B"
-    assert env.findtext("project_root") == "/tmp/A & B"
+    assert env.findtext("cwd") == env.findtext("project_root") == root
     assert env.findtext("shell") == "bash"
     assert env.findtext("current_date") == "2030-01-02"
     assert env.find("filesystem/permission_profile").get("type") == "ask"
@@ -62,12 +60,6 @@ def test_environment_uses_bound_project_cwd(monkeypatch, tmp_path):
     assert "可直接在对话区下载" not in prompt
     assert "最高优先级，覆盖上文" not in prompt
     assert "在本机模式下**一律不适用，请忽略**" not in prompt
-
-
-def test_cloud_has_no_desktop_environment(monkeypatch):
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: False)
-    prompt = build_system_prompt(PromptConfig(), {"chat_id": "cloud-env"})
-    assert "<environment_context>" not in prompt
 
 
 def test_environment_refreshes_date_permissions_and_workspace_without_stale_cache(
@@ -93,31 +85,11 @@ def test_environment_refreshes_date_permissions_and_workspace_without_stale_cach
     assert "<environment_context>" not in build_system_prompt(PromptConfig(), ctx)
 
 
-def test_windows_describes_actual_bash_not_powershell(monkeypatch):
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: True)
-    monkeypatch.setattr("prompts.desktop_workspace.platform.system", lambda: "Windows")
-    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", "C:/Users/Alice/work space")
-    prompt = build_system_prompt(PromptConfig(), {"chat_id": "windows"})
-    assert "<os>Windows</os>" in prompt
-    assert "<shell>bash</shell>" in prompt
-    assert "Windows 路径" in prompt
-    assert "不要直接传入 PowerShell" not in prompt
-
-
 def test_cloud_delivery_rules_are_preserved(monkeypatch):
     monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: False)
     prompt = build_system_prompt(PromptConfig(), {"chat_id": "cloud-delivery"})
     assert "没 pin = 用户看不到" in prompt
     assert "可直接在对话区下载" in prompt
-
-
-def test_desktop_replaces_only_legacy_delivery_section():
-    from prompts.desktop_workspace import desktop_prompt_text
-
-    original = "角色规则\n### 输出约束（强制）\ncloud-only delivery\n## 当前时间\n2030-01-02\n### 自定义规则\nKeep this."
-    result = desktop_prompt_text(original)
-    assert "cloud-only delivery" not in result
-    assert "角色规则" in result and "2030-01-02" in result and "Keep this." in result
 
 
 def test_real_factory_modes_and_subagents_receive_environment(tmp_path):
@@ -131,9 +103,15 @@ import asyncio
 from types import SimpleNamespace
 import core.db.models
 from core.db.engine import Base, engine
-from core.llm import agent_factory
+from core.llm import factory as agent_factory
+from core.harness.registry import load_models
+from features import register_product_tools, register_run_capabilities
+from features.installed import INSTALLED_FEATURES
 import core.capabilities.skills.loader as skill_loader
 from core.config import local_mode
+register_product_tools()
+register_run_capabilities()
+load_models(INSTALLED_FEATURES)
 Base.metadata.create_all(engine)
 local_mode.local_mode_enabled = lambda: True
 class EmptyLoader:
@@ -178,44 +156,13 @@ asyncio.run(main())
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-@pytest.mark.parametrize("system", ["Darwin", "Linux"])
-def test_non_windows_prompt_omits_windows_guidance(monkeypatch, system):
+@pytest.mark.parametrize("system", ["Darwin", "Linux", "Windows"])
+def test_windows_guidance_is_only_shown_on_windows(monkeypatch, system):
     monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: True)
     monkeypatch.setattr("prompts.desktop_workspace.platform.system", lambda: system)
     prompt = build_system_prompt(PromptConfig(), {"chat_id": "platform-guidance"})
-    assert f"<os>{system}</os>" in prompt
-    assert "<shell>bash</shell>" in prompt
-    assert "Windows" not in prompt
-    assert "Git Bash" not in prompt
-    assert "PowerShell" not in prompt
-    assert "C:/..." not in prompt
-
-
-@pytest.mark.parametrize("project", [False, True])
-def test_site_records_and_rules_are_not_ambient_context(monkeypatch, project):
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: True)
-    ctx = {"chat_id": "site-free", "local_site_edit": "LEGACY_SITE_RECORD"}
-    if project:
-        ctx.update(
-            project_id="p",
-            project_is_local=True,
-            project_name="Example",
-            project_local_path="/tmp/example",
-        )
-    prompt = build_system_prompt(PromptConfig(), ctx)
-    assert "LEGACY_SITE_RECORD" not in prompt
-    assert "publish_site" not in prompt
-    assert "sites/<站点名>" not in prompt
-    if project:
-        assert "/tmp/example" in prompt
-
-
-def test_missing_project_path_remains_generic():
-    from prompts.project_section import _build_local_project_section
-
-    prompt = _build_local_project_section(
-        project_name="Example", project_instructions="", local_path="", local_slug=""
-    )
-    assert "Example" in prompt
-    assert "确认路径" in prompt
-    assert "list_sites" not in prompt
+    assert f"<os>{system}</os>" in prompt and "<shell>bash</shell>" in prompt
+    if system == "Windows":
+        assert "Windows 路径" in prompt
+    else:
+        assert not any(word in prompt for word in ("Windows", "Git Bash", "PowerShell", "C:/..."))

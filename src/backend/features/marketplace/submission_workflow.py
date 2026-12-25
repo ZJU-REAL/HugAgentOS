@@ -18,13 +18,63 @@ _STATUS_SORT_ORDER = {"pending": 0, "approved": 1, "rejected": 2}
 
 
 @dataclass(frozen=True)
-class SubmissionSpec:
+class SubmissionWorkflow:
     model: Any
     to_dict: Callable[..., Dict[str, Any]]
     resource_name: str
     approved_withdraw_message: str
     validate_category: Callable[[str], str]
     reviewed_log_event: str
+    # Loader options for lists, so a list does not read what only the detail shows.
+    list_options: tuple = ()
+
+    def list_my_submissions(self, db: Session, owner_user_id: str) -> List[Dict[str, Any]]:
+        rows = db.query(self.model).options(*self.list_options).filter(self.model.owner_user_id == owner_user_id).order_by(self.model.created_at.desc()).all()
+        return [self.to_dict(r) for r in rows]
+
+    def withdraw_submission(self, db: Session, submission_id: str, owner_user_id: str) -> None:
+        sub = db.query(self.model).filter(self.model.submission_id == submission_id, self.model.owner_user_id == owner_user_id).first()
+        if sub is None:
+            raise ResourceNotFoundError(self.resource_name, submission_id)
+        if sub.status == "approved":
+            raise BadRequestError(message=self.approved_withdraw_message)
+        db.delete(sub)
+        db.commit()
+
+    def list_submissions(self, db: Session, status: Optional[str] = None) -> List[Dict[str, Any]]:
+        q = db.query(self.model).options(*self.list_options)
+        if status:
+            q = q.filter(self.model.status == status)
+        rows = q.order_by(self.model.created_at.desc()).all()
+        rows.sort(key=lambda r: _STATUS_SORT_ORDER.get(r.status, 3))
+        return [self.to_dict(r) for r in rows]
+
+    def _require(self, db: Session, submission_id: str) -> Any:
+        sub = db.query(self.model).filter(self.model.submission_id == submission_id).first()
+        if sub is None:
+            raise ResourceNotFoundError(self.resource_name, submission_id)
+        return sub
+
+    def get_submission(self, db: Session, submission_id: str) -> Dict[str, Any]:
+        return self.to_dict(self._require(db, submission_id), with_content=True)
+
+    def review_submission(
+        self, db: Session, submission_id: str, *, approve: bool, review_note: str = "", category: str = "",
+    ) -> Dict[str, Any]:
+        sub = self._require(db, submission_id)
+        if approve and sub.status != "pending":
+            state = "已上架" if sub.status == "approved" else "已驳回"
+            raise HTTPException(status_code=409, detail=f"该申请{state}，不能重复审核通过（如需重新上架请让用户重新提交）")
+        if not approve and sub.status == "rejected":
+            raise HTTPException(status_code=409, detail="该申请已是驳回状态")
+        sub.status = "approved" if approve else "rejected"
+        sub.review_note = (review_note or "").strip()
+        if approve and (category or "").strip():
+            sub.category = self.validate_category(category)
+        sub.reviewed_at = sub.updated_at = utc_now()
+        db.commit()
+        logger.info("%s: id=%s slug=%s status=%s", self.reviewed_log_event, sub.submission_id, sub.slug, sub.status)
+        return self.to_dict(sub)
 
 
 def existing_slugs(db: Session, market_dir: Path, model: Any) -> set:
@@ -63,60 +113,6 @@ def ensure_no_active_submission(
         raise HTTPException(status_code=409, detail=f"该{item_label}已有{state}的上架申请")
 
 
-def list_my_submissions(db: Session, spec: SubmissionSpec, owner_user_id: str) -> List[Dict[str, Any]]:
-    rows = db.query(spec.model).filter(spec.model.owner_user_id == owner_user_id).order_by(spec.model.created_at.desc()).all()
-    return [spec.to_dict(r) for r in rows]
-
-
-def withdraw_submission(db: Session, spec: SubmissionSpec, submission_id: str, owner_user_id: str) -> None:
-    sub = db.query(spec.model).filter(spec.model.submission_id == submission_id, spec.model.owner_user_id == owner_user_id).first()
-    if sub is None:
-        raise ResourceNotFoundError(spec.resource_name, submission_id)
-    if sub.status == "approved":
-        raise BadRequestError(message=spec.approved_withdraw_message)
-    db.delete(sub)
-    db.commit()
-
-
-def list_submissions(db: Session, spec: SubmissionSpec, status: Optional[str] = None) -> List[Dict[str, Any]]:
-    q = db.query(spec.model)
-    if status:
-        q = q.filter(spec.model.status == status)
-    rows = q.order_by(spec.model.created_at.desc()).all()
-    rows.sort(key=lambda r: _STATUS_SORT_ORDER.get(r.status, 3))
-    return [spec.to_dict(r) for r in rows]
-
-
-def _require_submission(db: Session, spec: SubmissionSpec, submission_id: str) -> Any:
-    sub = db.query(spec.model).filter(spec.model.submission_id == submission_id).first()
-    if sub is None:
-        raise ResourceNotFoundError(spec.resource_name, submission_id)
-    return sub
-
-
-def get_submission(db: Session, spec: SubmissionSpec, submission_id: str) -> Dict[str, Any]:
-    return spec.to_dict(_require_submission(db, spec, submission_id), with_content=True)
-
-
-def review_submission(
-    db: Session, spec: SubmissionSpec, submission_id: str, *, approve: bool, review_note: str = "", category: str = "",
-) -> Dict[str, Any]:
-    sub = _require_submission(db, spec, submission_id)
-    if approve and sub.status != "pending":
-        state = "已上架" if sub.status == "approved" else "已驳回"
-        raise HTTPException(status_code=409, detail=f"该申请{state}，不能重复审核通过（如需重新上架请让用户重新提交）")
-    if not approve and sub.status == "rejected":
-        raise HTTPException(status_code=409, detail="该申请已是驳回状态")
-    sub.status = "approved" if approve else "rejected"
-    sub.review_note = (review_note or "").strip()
-    if approve and (category or "").strip():
-        sub.category = spec.validate_category(category)
-    sub.reviewed_at = sub.updated_at = utc_now()
-    db.commit()
-    logger.info("%s: id=%s slug=%s status=%s", spec.reviewed_log_event, sub.submission_id, sub.slug, sub.status)
-    return spec.to_dict(sub)
-
-
 def read_json_bundle(base_dir: Path, slug: str, filename: str, required_key: str, label: str) -> Optional[Dict[str, Any]]:
     if not slug or "/" in slug or ".." in slug:
         return None
@@ -140,6 +136,13 @@ def approved_submissions(db: Session, model: Any) -> List[Any]:
 
 def get_approved_submission(db: Session, model: Any, slug: str) -> Optional[Any]:
     return db.query(model).filter(model.slug == slug, model.status == "approved").first()
+
+
+def validate_category(category: str, allowed: List[str]) -> str:
+    category = (category or "").strip()
+    if category not in allowed:
+        raise BadRequestError(message=f"请从固定分类中选择：{'、'.join(allowed)}")
+    return category
 
 
 def merge_categories(fixed: Any, items: List[Dict[str, Any]]) -> List[str]:

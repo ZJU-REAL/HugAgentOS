@@ -8,11 +8,7 @@ import https from 'node:https';
 import type { SessionSnapshot } from '../contracts/index.ts';
 import { sessionCookie } from '../session/cookie.ts';
 import { proxyStrings } from '../strings/proxy.ts';
-import {
-  sendJson,
-  sendText,
-  type ProxyContext,
-} from './context.ts';
+import { sendJson, sendText, type ProxyContext } from './context.ts';
 import { DeadlineError, UploadWatch, responseHeaders } from './deadline.ts';
 import { isCloudSitePath, isModuleAssetRequest, isSameOrigin, queryTargetsLocal } from './origin.ts';
 import { BRIDGE_SECRET_HEADER, BRIDGE_USER_HEADER, TARGET_HEADER, WORKBENCH_KEY_HEADER } from '../constants.ts';
@@ -103,7 +99,7 @@ function openUpstream(
     method,
     // Array headers keep duplicates and casing, but Node then adds no Host of its own.
     headers: [['host', target.host], ...headers].flat(),
-    agent: ctx.agentFor(target),
+    agent: ctx.deps.http.agentFor(target),
   } as http.RequestOptions);
   const response = new Promise<http.IncomingMessage>((resolve, reject) => {
     request.once('response', resolve);

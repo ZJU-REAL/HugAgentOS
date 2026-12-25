@@ -84,8 +84,6 @@ class _OpenSandboxSnapshotsMixin:
         while not self._snapshot_workers_shutdown.is_set():
             try:
                 await fn()
-            except asyncio.CancelledError:
-                raise
             except Exception as e:  # noqa: BLE001
                 logger.warning("[opensandbox] %s loop iteration failed: %s", name, e)
             try:
@@ -135,8 +133,6 @@ class _OpenSandboxSnapshotsMixin:
                     await self._fail_snapshot_job(job, f"controller reported {state}", remote_left=True)
             elif await session_registry.lookup(job.chat_id) != job.sandbox_id:
                 await asyncio.to_thread(snapshot_store.forget_job, job.chat_id)
-        except asyncio.CancelledError:
-            raise
         except Exception as e:  # noqa: BLE001
             logger.warning("[opensandbox] settle snapshot job chat=%s snapshot=%s failed: %s", job.chat_id, job.snapshot_id, e)
 
@@ -205,8 +201,6 @@ class _OpenSandboxSnapshotsMixin:
             async with sem:
                 try:
                     await self._delete_snapshot(snapshot_id)
-                except asyncio.CancelledError:
-                    raise
                 except Exception as e:  # noqa: BLE001
                     attempts = await asyncio.to_thread(snapshot_store.deletion_failed, snapshot_id, str(e))
                     log = logger.error if attempts and attempts % 60 == 0 else logger.warning
@@ -290,8 +284,6 @@ class _OpenSandboxSnapshotsMixin:
                     logger.warning("[opensandbox] snapshot chat=%s rejected: %s", chat_id, exc)
                     return
                 logger.info("[opensandbox] snapshot chat=%s sandbox=%s started snapshot=%s", chat_id, sandbox_id, snapshot_id)
-        except asyncio.CancelledError:
-            raise
         except Exception as e:  # noqa: BLE001
             logger.warning("[opensandbox] snapshot chat=%s sandbox=%s failed to start: %s", chat_id, sandbox_id, e)
 

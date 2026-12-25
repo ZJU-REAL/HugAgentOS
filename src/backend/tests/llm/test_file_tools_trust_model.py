@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
 
 import pytest
 
@@ -12,7 +13,7 @@ from core.llm.tools import register_edit, register_read, register_write
 from core.llm.tools.text_match import EditMatchError, apply_edit
 
 PATH = "/workspace/demo.py"
-SMALL = "".join(f"line {i}\n" for i in range(1, 51)).encode()
+NAME = "demo.py"
 BIG = "".join(f"line {i}\n" for i in range(1, 2501)).encode()
 
 
@@ -25,13 +26,14 @@ class _Sandbox:
     async def get_file(self, session, path, user_id=None):
         from core.sandbox import SandboxError
 
-        if path not in self.files:
+        name = Path(path).name  # the physical directory depends on the host's workspace mapping
+        if name not in self.files:
             raise SandboxError("not found")
         await asyncio.sleep(0)  # let a concurrent call interleave if nothing serializes them
-        return self.files[path]
+        return self.files[name]
 
     async def put_file(self, session, path, data, user_id=None):
-        self.files[path] = data
+        self.files[Path(path).name] = data
 
 
 @pytest.fixture
@@ -58,65 +60,64 @@ def tools(monkeypatch):
     return sandbox, call
 
 
-async def test_edit_without_any_read(tools):
+async def test_edit_needs_no_read_or_only_a_partial_one(tools):
     sandbox, call = tools
-    sandbox.files[PATH] = SMALL
-    result = await call("Edit", file_path=PATH, old_string="line 12\n", new_string="LINE 12\n")
-    assert result["ok"] is True and result["fuzzy_match"] is False
-    assert b"LINE 12\n" in sandbox.files[PATH]
-
-
-async def test_edit_after_partial_read_of_a_large_file(tools):
-    sandbox, call = tools
-    sandbox.files[PATH] = BIG
+    sandbox.files[NAME] = BIG
+    first = await call("Edit", file_path=PATH, old_string="line 12\n", new_string="LINE 12\n")
+    assert first["ok"] is True and first["fuzzy_match"] is False
     read = await call("Read", file_path=PATH, offset=2400, limit=10)
     assert read["start_line"] == 2400
-    result = await call("Edit", file_path=PATH, old_string="line 2405\n", new_string="X\n")
-    assert result["ok"] is True
-    assert sandbox.files[PATH].count(b"\n") == 2500
+    assert (await call("Edit", file_path=PATH, old_string="line 2405\n", new_string="X\n"))["ok"]
+    assert sandbox.files[NAME] == BIG.replace(b"line 12\n", b"LINE 12\n").replace(
+        b"line 2405\n", b"X\n"
+    )
 
 
 async def test_write_overwrites_an_unread_existing_file(tools):
     sandbox, call = tools
-    sandbox.files[PATH] = b"old\n"
+    sandbox.files[NAME] = b"old\n"
     result = await call("Write", file_path=PATH, content="new\n")
     assert result["ok"] is True and result["type"] == "update"
     assert "-old" in result["diff"] and "+new" in result["diff"]
-    assert sandbox.files[PATH] == b"new\n"
+    assert sandbox.files[NAME] == b"new\n"
 
 
 async def test_edit_still_rejects_missing_and_ambiguous_text(tools):
     sandbox, call = tools
-    sandbox.files[PATH] = b"a = 1\na = 1\n"
+    sandbox.files[NAME] = b"a = 1\na = 1\n"
     missing = await call("Edit", file_path=PATH, old_string="b = 2", new_string="b = 3")
     assert "找不到" in missing["error"]
     ambiguous = await call("Edit", file_path=PATH, old_string="a = 1", new_string="a = 2")
     assert "出现 2 次" in ambiguous["error"]
-    assert sandbox.files[PATH] == b"a = 1\na = 1\n"
+    assert sandbox.files[NAME] == b"a = 1\na = 1\n"
 
 
 async def test_concurrent_edits_on_one_file_are_serialized(tools):
     sandbox, call = tools
-    sandbox.files[PATH] = SMALL
+    sandbox.files[NAME] = BIG
     first, second = await asyncio.gather(
         call("Edit", file_path=PATH, old_string="line 3\n", new_string="THREE\n"),
         call("Edit", file_path=PATH, old_string="line 7\n", new_string="SEVEN\n"),
     )
     assert first["ok"] and second["ok"]
-    assert b"THREE\n" in sandbox.files[PATH] and b"SEVEN\n" in sandbox.files[PATH]
+    assert b"THREE\n" in sandbox.files[NAME] and b"SEVEN\n" in sandbox.files[NAME]
 
 
-def test_fuzzy_match_rewrites_only_touched_lines():
-    raw = "keep  \nprint(“hi”)   \ntail\t\n"
-    result = apply_edit(raw, 'print("hi")', 'print("bye")')
-    assert result.fuzzy is True
-    assert result.new_raw == 'keep  \nprint("bye")\ntail\t\n'
-
-
-def test_crlf_and_bom_are_preserved():
-    raw = "﻿one\r\ntwo\r\nthree\r\n"
-    result = apply_edit(raw, "two\n", "2\n")
-    assert result.new_raw == "﻿one\r\n2\r\nthree\r\n"
+@pytest.mark.parametrize(
+    "raw,old,new,expected",
+    [
+        (
+            "keep  \nprint(“hi”)   \ntail\t\n",
+            'print("hi")',
+            'print("bye")',
+            'keep  \nprint("bye")\ntail\t\n',
+        ),
+        ("\ufeffone\r\ntwo\r\nthree\r\n", "two\n", "2\n", "\ufeffone\r\n2\r\nthree\r\n"),
+    ],
+    ids=["fuzzy-quotes-and-trailing-space", "crlf-and-bom"],
+)
+def test_only_the_touched_lines_are_rewritten(raw, old, new, expected):
+    assert apply_edit(raw, old, new).new_raw == expected
 
 
 def test_replace_all_and_no_op_edits():

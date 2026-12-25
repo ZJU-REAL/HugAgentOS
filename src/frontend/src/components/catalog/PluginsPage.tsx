@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button, Dropdown, Form, Input, Segmented, message, type MenuProps } from 'antd';
+import { Button, Dropdown, Form, Input, message, type MenuProps } from 'antd';
 import { CloudUpload, Pencil, Plus, Power, Store, Trash2, Upload } from 'lucide-react';
 import { getInstalledPluginDetail, importPlugin, setInstalledPluginMeta, setPluginEnabled, uninstallPlugin, updateCatalogItem } from '../../api';
 import { usePanelHeader } from '../../hooks/usePageConfig';
@@ -10,14 +10,13 @@ import { sortCapabilitiesByCreation } from '../../utils/capabilityOrder';
 import { AskCard, confirmDanger } from '../ui';
 import { CapabilityChanges } from './CapabilityChanges';
 import { CapabilityComposer } from './CapabilityComposer';
-import { CapabilityLibrary, DetailError, LibraryDetail, useLibrarySelection, useMarketGroups, type LibraryGroup, type LibraryRow } from './library';
+import { CapabilityLibrary, DetailError, LibraryDetail, type LibraryGroup, type LibraryRow } from './library';
 import { LibraryEmpty } from './LibraryEmpty';
 import { PluginComponentDetail, PluginDetailView, type SelectedComponent } from './PluginDetails';
 import { PluginAvatar, PluginIconPicker } from './PluginIconPicker';
 import { useDeviceCapability } from './useDeviceCapability';
-import { useLibraryPage, type LibraryTab } from './useLibraryPage';
+import { deviceRow, useLibraryPage, useLibraryView } from './useLibraryPage';
 import { usePluginMcpAuthorization } from './usePluginMcpAuthorization';
-import { searchGroups } from './library/selection';
 import { usePluginMarket } from './usePluginMarket';
 import { ABILITY_TAB_TITLE } from '../../constants/catalog';
 
@@ -30,13 +29,13 @@ export function PluginsPage() {
   const canImport = useAuthStore(state => state.authUser?.can_import_plugin === true);
   const canInstall = useAuthStore(state => state.authUser?.can_install_market_plugin === true);
   const device = useDeviceCapability('plugin');
-  const { tab, setTab, query, setQuery } = useLibraryPage();
+  const page = useLibraryPage<'rename' | 'changes'>();
+  const { inMarket, setTab, query, needle, setTask } = page;
   const [loading, setLoading] = useState(true);
   const [importing, setImporting] = useState(false);
   const [detail, setDetail] = useState<InstalledPluginDetail | null>(null);
   const [detailError, setDetailError] = useState('');
   const [component, setComponent] = useState<{ kind: SelectedComponent['kind']; id: string } | null>(null);
-  const [task, setTask] = useState<{ id: string; kind: 'rename' | 'changes' } | null>(null);
   const [report, setReport] = useState<{ id: string; report: PluginImportReport } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -45,7 +44,6 @@ export function PluginsPage() {
   // 装、卸、启停都会影响技能和连接器目录、插件自带的界面，一起重新读
   const afterChange = useCallback(() => Promise.all([refresh(), fetchCatalog(), usePluginUiStore.getState().fetchContributions(true)]), [refresh, fetchCatalog]);
 
-  const begin = (id: string, kind: NonNullable<typeof task>['kind']) => { selection.select(id); setTask({ id, kind }); };
   const toggle = async (plugin: InstalledPluginItem) => {
     try { await setPluginEnabled(plugin.install_id, plugin.enabled === false); await afterChange(); await loadDetail(); }
     catch (error) { message.error((error as Error).message || t('操作失败')); }
@@ -63,16 +61,12 @@ export function PluginsPage() {
     { key: 'power', icon: <Power />, label: plugin.enabled === false ? t('启用') : t('停用'), onClick: () => void toggle(plugin) },
     ...(plugin.is_global ? [] : [{ type: 'divider' as const }, { key: 'delete', icon: <Trash2 />, label: t('卸载'), onClick: () => remove(plugin) }]),
   ].filter(Boolean) as MenuProps['items'];
-  const rowOf = (plugin: InstalledPluginItem): LibraryRow => {
-    const { note, installId } = device(plugin.slug);
-    return {
-      id: plugin.install_id, name: plugin.name, icon: <PluginAvatar icon={plugin.icon} name={plugin.name} />, menu: menuOf(plugin), note,
-      action: installId ? <Button size="small" onClick={() => begin(plugin.install_id, 'changes')}>{t('提交')}</Button> : undefined,
-    };
-  };
+  const rowOf = (plugin: InstalledPluginItem): LibraryRow => ({
+    id: plugin.install_id, name: plugin.name, icon: <PluginAvatar icon={plugin.icon} name={plugin.name} />, menu: menuOf(plugin),
+    ...deviceRow(device(plugin.slug), () => begin(plugin.install_id, 'changes')),
+  });
 
   const plugins = sortCapabilitiesByCreation(installed);
-  const needle = query.trim().toLowerCase();
   const matched = plugins.filter(plugin => !needle || `${plugin.name} ${plugin.description} ${plugin.slug}`.toLowerCase().includes(needle));
   const on = matched.filter(plugin => plugin.enabled !== false);
   const groups: LibraryGroup[] = [
@@ -81,21 +75,16 @@ export function PluginsPage() {
     { key: 'off', title: t('停用'), folded: !needle, rows: matched.filter(plugin => plugin.enabled === false).map(rowOf) },
   ];
   const market = usePluginMarket({
-    active: canInstall && (tab === 'market' || !!needle), scopeLabel: t('仅自己可用'),
+    active: canInstall && (inMarket || !!needle), scopeLabel: t('仅自己可用'),
     onInstalled: result => { setReport({ id: result.install_id, report: result.import_report }); void afterChange(); },
     open: entry => {
       const plugin = plugins.find(item => item.slug === entry.slug);
-      return plugin && (() => { setTab('installed'); setQuery(''); selection.select(plugin.install_id); });
+      return plugin && (() => openInstalled(plugin.install_id));
     },
   });
-  const { groups: marketGroups, filter } = useMarketGroups(market, query);
-  const inMarket = tab === 'market';
-  const shown = inMarket ? marketGroups : searchGroups(groups, marketGroups, needle);
-  const selection = useLibrarySelection(shown);
-  if (task && task.id !== selection.id) setTask(null);
+  const { selection, begin, doing, openInstalled, marketDetail, libraryProps } = useLibraryView(page, groups, loading, market, canInstall);
   const selected = inMarket ? undefined : plugins.find(plugin => plugin.install_id === selection.id);
   const selectedId = selected?.install_id ?? '';
-  const doing = task && task.id === selectedId ? task.kind : undefined;
 
   const latest = useRef('');
   const loadDetail = useCallback(async () => {
@@ -110,12 +99,9 @@ export function PluginsPage() {
   const authId = detail?.mcp.some(item => item.transport !== 'stdio') ? detail.install_id : null;
   // 登录后才能读到连接器的工具
   const mcpAuth = usePluginMcpAuthorization(authId, loadDetail);
-  const opened: SelectedComponent | undefined = (() => {
-    if (!detail || !component) return undefined;
-    const skill = component.kind === 'skill' ? detail.skills.find(item => item.skill_id === component.id) : undefined;
-    const mcp = component.kind === 'mcp' ? detail.mcp.find(item => item.server_id === component.id) : undefined;
-    return skill ? { kind: 'skill', data: skill } : mcp ? { kind: 'mcp', data: mcp } : undefined;
-  })();
+  const skill = component?.kind === 'skill' ? detail?.skills.find(item => item.skill_id === component.id) : undefined;
+  const mcp = component?.kind === 'mcp' ? detail?.mcp.find(item => item.server_id === component.id) : undefined;
+  const opened: SelectedComponent | undefined = skill ? { kind: 'skill', data: skill } : mcp && { kind: 'mcp', data: mcp };
 
   // 单独开关插件里的一项，和技能页、连接器页是同一个开关
   const toggleComponent = async (target: SelectedComponent, enabled: boolean) => {
@@ -138,9 +124,7 @@ export function PluginsPage() {
       message.success(t('已导入插件：{name}', { name: result.name }));
       setReport({ id: result.install_id, report: result.import_report });
       await afterChange();
-      setTab('installed');
-      setQuery('');
-      selection.select(result.install_id);
+      openInstalled(result.install_id);
     } catch (error) { message.error((error as Error).message || t('导入失败')); }
     finally { setImporting(false); }
   };
@@ -154,13 +138,10 @@ export function PluginsPage() {
   ] : [];
 
   return <>
-    <CapabilityLibrary title={title} groups={shown} selection={selection} loading={inMarket ? market.loading : loading} error={inMarket ? market.error : null} onRetry={() => void market.reload()}
-      search={{ value: query, onChange: setQuery }}
-      tabs={canInstall && <Segmented<LibraryTab> value={tab} onChange={next => { setTab(next); selection.close(); }} options={[{ value: 'installed', label: t('已安装') }, { value: 'market', label: t('市场') }]} />}
-      filter={inMarket && filter}
+    <CapabilityLibrary {...libraryProps} title={title}
       actions={addMenu.length > 0 && <Dropdown trigger={['click']} placement="bottomRight" menu={{ items: addMenu }}><Button size="small" icon={<Plus />} loading={importing}>{t('导入')}</Button></Dropdown>}
       empty={<LibraryEmpty query={query} title={t('暂无插件')} onMarket={canInstall && !inMarket ? () => setTab('market') : undefined} onCreate={canImport ? pickFile : undefined} createText={t('导入插件包')} />}>
-      {!selected ? selection.id && market.detail(selection.id.replace(/^market:/, ''))
+      {!selected ? marketDetail()
         : doing === 'changes' ? <CapabilityChanges key={selectedId} name={selected.name} installId={device(selected.slug).installId ?? ''} onClose={() => setTask(null)} />
           : doing === 'rename' ? <PluginNameForm key={selectedId} plugin={selected} onClose={() => setTask(null)} onSaved={async () => { setTask(null); await afterChange(); await loadDetail(); }} />
             : opened ? <PluginComponentDetail component={opened} onBack={() => setComponent(null)} onToggle={(target, enabled) => void toggleComponent(target, enabled)} mcpAuth={mcpAuth} />

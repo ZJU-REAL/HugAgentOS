@@ -68,7 +68,8 @@ class SingleTurnError(RuntimeError):
 
 
 def turns(prompt: str, system: Optional[str] = None) -> list[dict[str, str]]:
-    return ([*([] if not system else [{"role": "system", "content": system}]), {"role": "user", "content": prompt}])
+    head = [{"role": "system", "content": system}] if system else []
+    return [*head, {"role": "user", "content": prompt}]
 
 
 def build_request(

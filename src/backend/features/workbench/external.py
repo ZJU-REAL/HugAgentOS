@@ -6,13 +6,12 @@ from copy import deepcopy
 from urllib.parse import parse_qsl, urlsplit
 from uuid import uuid4
 
-from features.workbench.coordination import configuration
+from features.workbench.coordination import configuration, replace_revision
 from features.workbench.protocol import validate_application
 from core.files.content.branding import normalize_app_config
 from core.db.models import ContentBlock
 from core.infra.time import utc_now
 from fastapi import HTTPException
-from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
 from features.workbench.constants import AUDIT_PREFIX, EXTERNAL_PREFIX
 
@@ -111,19 +110,9 @@ def save(db, declaration, enabled, actor, trace, revision=None, key=None, embedd
     now = utc_now()
     if revision is None:
         db.add(ContentBlock(id=row_id, payload=value, updated_by=actor, updated_at=now))
-    else:
-        count = db.execute(
-            update(ContentBlock)
-            .where(
-                ContentBlock.id == row_id,
-                ContentBlock.payload["revision"].as_integer() == revision,
-            )
-            .values(payload=value, updated_by=actor, updated_at=now)
-            .execution_options(synchronize_session=False)
-        ).rowcount
-        if count != 1:
-            db.rollback()
-            fail(409, "revision_conflict")
+    elif not replace_revision(db, row_id, revision, value, actor, now):
+        db.rollback()
+        fail(409, "revision_conflict")
     db.add(
         ContentBlock(
             id=AUDIT_PREFIX + uuid4().hex,

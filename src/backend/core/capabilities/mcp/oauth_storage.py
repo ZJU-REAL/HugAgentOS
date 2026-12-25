@@ -9,6 +9,14 @@ from core.capabilities.mcp.management import decrypt_mcp_headers, encrypt_mcp_he
 from mcp.client.auth import OAuthClientProvider, TokenStorage
 from mcp.shared.auth import OAuthClientInformationFull, OAuthClientMetadata, OAuthMetadata, OAuthToken, ProtectedResourceMetadata
 
+def compact_json(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def _dump(model) -> Optional[Dict[str, Any]]:
+    return model.model_dump(mode="json", exclude_none=True) if model else None
+
+
 class OAuthBundleStorage(TokenStorage):
     """SDK token storage backed by an encrypted MCP installation row."""
 
@@ -24,7 +32,7 @@ class OAuthBundleStorage(TokenStorage):
         previous = self.bundle.get("tokens") if isinstance(self.bundle.get("tokens"), dict) else {}
         if not tokens.refresh_token and previous.get("refresh_token"):
             tokens = tokens.model_copy(update={"refresh_token": previous["refresh_token"]})
-        self.bundle["tokens"] = tokens.model_dump(mode="json", exclude_none=True)
+        self.bundle["tokens"] = _dump(tokens)
         self.bundle["expires_at"] = (
             time.time() + int(tokens.expires_in) if tokens.expires_in is not None else None
         )
@@ -35,25 +43,15 @@ class OAuthBundleStorage(TokenStorage):
         return OAuthClientInformationFull.model_validate(raw) if isinstance(raw, dict) else None
 
     async def set_client_info(self, client_info: OAuthClientInformationFull) -> None:
-        self.bundle["client_info"] = client_info.model_dump(mode="json", exclude_none=True)
+        self.bundle["client_info"] = _dump(client_info)
         self._persist()
 
     def capture_context(self, provider: OAuthClientProvider) -> Dict[str, Any]:
         context = provider.context
         self.bundle["server_url"] = context.server_url
-        self.bundle["client_metadata"] = context.client_metadata.model_dump(
-            mode="json", exclude_none=True
-        )
-        self.bundle["oauth_metadata"] = (
-            context.oauth_metadata.model_dump(mode="json", exclude_none=True)
-            if context.oauth_metadata
-            else None
-        )
-        self.bundle["protected_resource_metadata"] = (
-            context.protected_resource_metadata.model_dump(mode="json", exclude_none=True)
-            if context.protected_resource_metadata
-            else None
-        )
+        self.bundle["client_metadata"] = _dump(context.client_metadata)
+        self.bundle["oauth_metadata"] = _dump(context.oauth_metadata)
+        self.bundle["protected_resource_metadata"] = _dump(context.protected_resource_metadata)
         self.bundle["auth_server_url"] = context.auth_server_url
         self.bundle["protocol_version"] = context.protocol_version
         self._persist()
@@ -70,9 +68,7 @@ class OAuthBundleStorage(TokenStorage):
             if not row:
                 return
             headers = decrypt_mcp_headers(row.headers)
-            headers[mcp_oauth_bundle_storage_key()] = json.dumps(
-                self.bundle, ensure_ascii=False, separators=(",", ":")
-            )
+            headers[mcp_oauth_bundle_storage_key()] = compact_json(self.bundle)
             row.headers = encrypt_mcp_headers(headers)
             db.commit()
         finally:
@@ -90,7 +86,6 @@ def build_oauth_provider(
     allow_private_network: Optional[bool] = None,
 ) -> OAuthClientProvider:
     """Rehydrate an SDK provider for first login or automatic refresh."""
-    actual_storage = storage or OAuthBundleStorage(bundle)
     metadata_raw = bundle.get("client_metadata") or {
         "redirect_uris": ["http://localhost/oauth/callback"],
         "client_name": "HugAgentOS MCP Client",
@@ -100,7 +95,7 @@ def build_oauth_provider(
     provider = OAuthClientProvider(
         server_url=server_url,
         client_metadata=OAuthClientMetadata.model_validate(metadata_raw),
-        storage=actual_storage,
+        storage=storage or OAuthBundleStorage(bundle),
         redirect_handler=redirect_handler,
         callback_handler=callback_handler,
         client_metadata_url=client_metadata_url,
@@ -112,11 +107,10 @@ def build_oauth_provider(
     )
 
     async def _validate_oauth_request(request) -> None:
-        # OAuth discovery metadata is controlled by the remote resource.  Apply
-        # the same DNS/IP SSRF boundary to every SDK-generated request, not only
-        # to the original MCP URL.
-        # Intranet MCPs whose install was admitted to a private network keep
-        # that allowance; link-local and metadata ranges stay blocked regardless.
+        # OAuth discovery metadata is controlled by the remote resource, so every
+        # SDK-generated request gets the MCP URL's DNS/IP SSRF boundary. An install
+        # admitted to a private network keeps that allowance; link-local and metadata
+        # ranges stay blocked regardless.
         await validate_remote_mcp_url(
             str(request.url), allow_private_network=private_ok, require_https=False
         )

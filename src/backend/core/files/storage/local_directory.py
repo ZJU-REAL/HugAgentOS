@@ -59,9 +59,6 @@ class LocalDirectoryOperations:
                 return
         self._get_full_path(prefix, directory=True).mkdir(parents=True, exist_ok=True)
 
-    def copy_object(self, source, destination):
-        self.upload_bytes(self.download_bytes(source), destination)
-
     def remove_directory(self, prefix):
         key = validate_key(prefix, directory=True).rstrip("/")
         if os.name == "posix":

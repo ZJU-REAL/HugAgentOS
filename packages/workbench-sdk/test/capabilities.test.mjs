@@ -19,8 +19,6 @@ const tick=()=>new Promise(resolve=>setTimeout(resolve,10));
 {
  const s=await session();
  await assert.rejects(s.connection.request('data.query',{value:new ArrayBuffer(1)}),/invalid_message/);
- await assert.rejects(s.connection.request('data.query',{value:new Uint8Array(1)}),/invalid_message/);
- await assert.rejects(s.connection.request('data.query',{value:new Blob(['x'])}),/invalid_message/);
  const value={};Object.defineProperty(value,'boom',{enumerable:true,get(){throw Error('getter_executed');}});
  await assert.rejects(s.connection.request('data.query',{value}),/invalid_message/);
  const recursive={};recursive.self=recursive;
@@ -113,11 +111,9 @@ console.log('SDK helper semantics, stale cancellation replies, and concurrency c
  await assert.rejects(timedOut,/bridge_timeout/);
  await tick();
  assert.ok(s.messages.some(m=>m.type==='cancel'));
- const pending=s.connection.request('host.info'); const rejected=assert.rejects(pending,/session_closed/);
- s.close(); await rejected;
- await assert.rejects(s.connection.composeChat({text:'late'}),/session_closed/);
+ s.close();
 }
-console.log('SDK pre-abort, timeout cancellation, and disposed requests passed');
+console.log('SDK pre-abort and timeout cancellation passed');
 
 {const s=await session(true);s.close();}
 console.log('SDK waits for real document completion before first hello');

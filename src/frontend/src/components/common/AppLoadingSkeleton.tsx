@@ -7,5 +7,3 @@ export function AppLoadingSkeleton() {
     <main className="jx-appLoading-main"><div className="jx-appLoading-composer" /><div className="jx-appLoading-lines">{bars(3)}</div></main>
   </div>;
 }
-
-export default AppLoadingSkeleton;

@@ -11,17 +11,13 @@ from sqlalchemy.orm import Session
 from core.db.paging import apply_page
 
 class KBRepository:
-    """Repository for knowledge base operations."""
-
     def __init__(self, db: Session):
         self.db = db
 
     def get_space(self, kb_id: str) -> Optional[KBSpace]:
-        """Get KB space by ID."""
         return (self.db.query(KBSpace).filter(KBSpace.kb_id == kb_id, KBSpace.deleted_at.is_(None)).first())
 
     def list_spaces(self, user_id: str) -> List[KBSpace]:
-        """List all KB spaces for a user."""
         return (self.db.query(KBSpace).filter(KBSpace.user_id == user_id, KBSpace.deleted_at.is_(None)).all())
 
     def list_shared_spaces(self) -> List[KBSpace]:
@@ -46,7 +42,6 @@ class KBRepository:
         )
 
     def create_space(self, space_data: Dict[str, Any]) -> KBSpace:
-        """Create a new KB space."""
         space = KBSpace(**space_data)
         self.db.add(space)
         self.db.commit()
@@ -54,7 +49,6 @@ class KBRepository:
         return space
 
     def update_space(self, kb_id: str, update_data: Dict[str, Any]) -> Optional[KBSpace]:
-        """Update a KB space."""
         space = self.get_space(kb_id)
         if not space:
             return None
@@ -66,7 +60,6 @@ class KBRepository:
         return space
 
     def get_document(self, document_id: str) -> Optional[KBDocument]:
-        """Get KB document by ID."""
         return (
             self.db.query(KBDocument)
             .filter(KBDocument.document_id == document_id, KBDocument.deleted_at.is_(None))
@@ -122,11 +115,8 @@ class KBRepository:
         return counts
 
     def create_document(self, document_data: Dict[str, Any]) -> KBDocument:
-        """Create a new KB document."""
         document = KBDocument(**document_data)
         self.db.add(document)
         self.db.commit()
         self.db.refresh(document)
         return document
-
-#: folder_id sentinel for list_by_user_with_chat: root directory only (user_folder_id IS NULL).

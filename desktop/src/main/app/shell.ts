@@ -35,9 +35,9 @@ export function createShell(rt: ShellRuntime, lifecycle: Lifecycle): Shell {
     isQuitting: () => lifecycle.isQuitting(),
     url: (path) => `${ownOrigin(rt.port)}${path}`,
     homeUrl: () => shell.url('/'),
-    async info(message, title) {
+    async info(message) {
       const parent = BrowserWindow.getFocusedWindow();
-      const options = { type: 'info' as const, title: title ?? rt.brand.name, message, buttons: [okLabel()] };
+      const options = { type: 'info' as const, title: rt.brand.name, message, buttons: [okLabel()] };
       await (parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options));
     },
     async pickFolder(parent) {

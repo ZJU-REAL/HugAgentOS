@@ -35,7 +35,6 @@ ManifestDPIAwareness PerMonitorV2
 
 !define MANUFACTURER "${HUGAGENT_MANUFACTURER}"
 !define PRODUCTNAME "${PRODUCT_NAME}"
-!define HOMEPAGE ""
 !define MAINBINARYNAME "${HUGAGENT_MAIN_BINARY}"
 !define BUNDLEID "${HUGAGENT_BUNDLE_ID}"
 !define COPYRIGHT ""
@@ -47,7 +46,6 @@ ManifestDPIAwareness PerMonitorV2
 !else
   !define ESTIMATEDSIZE "0"
 !endif
-!define STARTMENUFOLDER ""
 
 Var PassiveMode
 Var UpdateMode
@@ -339,10 +337,6 @@ SectionEnd
 Section Install
   SetOutPath $INSTDIR
 
-  !ifmacrodef NSIS_HOOK_PREINSTALL
-    !insertmacro NSIS_HOOK_PREINSTALL
-  !endif
-
   !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
 
   ; Replace the previous app files (1.0.x or later) with this version's.
@@ -392,9 +386,7 @@ Section Install
     Call CreateOrUpdateDesktopShortcut
   ${EndIf}
 
-  !ifmacrodef NSIS_HOOK_POSTINSTALL
-    !insertmacro NSIS_HOOK_POSTINSTALL
-  !endif
+  !insertmacro NSIS_HOOK_POSTINSTALL
 
   ; Auto close this page for passive mode
   ${If} $PassiveMode = 1
@@ -433,9 +425,7 @@ FunctionEnd
 
 Section Uninstall
 
-  !ifmacrodef NSIS_HOOK_PREUNINSTALL
-    !insertmacro NSIS_HOOK_PREUNINSTALL
-  !endif
+  !insertmacro NSIS_HOOK_PREUNINSTALL
 
   !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
 
@@ -507,10 +497,6 @@ Section Uninstall
     RmDir /r "$APPDATA\${BUNDLEID}"
     RmDir /r "$LOCALAPPDATA\${BUNDLEID}"
   ${EndIf}
-
-  !ifmacrodef NSIS_HOOK_POSTUNINSTALL
-    !insertmacro NSIS_HOOK_POSTUNINSTALL
-  !endif
 
   ; Auto close if passive mode or updating
   ${If} $PassiveMode = 1

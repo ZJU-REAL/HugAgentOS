@@ -2,11 +2,15 @@
 from __future__ import annotations
 from datetime import timedelta
 from typing import Any, Optional
-from core.db.models import ChatRun, ToolEffectLease, ToolEffectLedger
+from core.db.models import ChatRun, ToolEffectLease
 from core.runs.constants import LIVE_STATUSES
 from sqlalchemy import or_
 from core.runs.tool_effects import errors
 from core.runs.tool_effects import types
+from core.runs.tool_effects.intent_transactions import intent_query, locked_lease
+
+# How long a failed adapter waits before recovery may claim the effect again.
+_RETRY_SECONDS = 30
 
 def claim_recovery_intent(
     self,
@@ -16,14 +20,7 @@ def claim_recovery_intent(
     lease_seconds: int = 120,
 ) -> Optional[types.ToolIntent]:
     with self._sessions() as db:
-        intent = (
-            db.query(ToolEffectLedger)
-            .filter(
-                ToolEffectLedger.effect_id == effect_id,
-                ToolEffectLedger.event_type == "intent",
-            )
-            .one_or_none()
-        )
+        intent = intent_query(db, effect_id).one_or_none()
         if intent is None or self._terminal_row(db, effect_id) is not None:
             return None
         now = self._clock()
@@ -111,18 +108,8 @@ def commit_recovered_result(
         reconciled=True,
     )
     with self._sessions() as db:
-        lease = (
-            db.query(ToolEffectLease)
-            .filter(ToolEffectLease.effect_id == effect_id)
-            .with_for_update()
-            .one()
-        )
-        run = (
-            db.query(ChatRun)
-            .filter(ChatRun.run_id == lease.run_id)
-            .with_for_update()
-            .one()
-        )
+        lease = locked_lease(db, effect_id)
+        run = db.query(ChatRun).filter(ChatRun.run_id == lease.run_id).with_for_update().one()
         if lease.run_owner != recovery_owner or run.lease_owner != recovery_owner:
             raise errors.ToolEffectLeaseLost(effect_id)
         run.lease_owner = None
@@ -137,27 +124,16 @@ def release_recovery_claim(
     effect_id: str,
     *,
     recovery_owner: str,
-    retry_seconds: int = 30,
 ) -> None:
     """Defer a failed adapter without letting RunJournal resume past the pending effect."""
     with self._sessions() as db:
-        lease = (
-            db.query(ToolEffectLease)
-            .filter(ToolEffectLease.effect_id == effect_id)
-            .with_for_update()
-            .one()
-        )
+        lease = locked_lease(db, effect_id)
         if lease.run_owner != recovery_owner or lease.claim_owner != recovery_owner:
             raise errors.ToolEffectLeaseLost(effect_id)
-        run = (
-            db.query(ChatRun)
-            .filter(ChatRun.run_id == lease.run_id)
-            .with_for_update()
-            .one()
-        )
+        run = db.query(ChatRun).filter(ChatRun.run_id == lease.run_id).with_for_update().one()
         if run.lease_owner != recovery_owner:
             raise errors.ToolEffectLeaseLost(effect_id)
-        retry_at = self._clock() + timedelta(seconds=max(1, retry_seconds))
+        retry_at = self._clock() + timedelta(seconds=_RETRY_SECONDS)
         lease.claim_owner = None
         lease.lease_expires_at = retry_at
         lease.updated_at = self._clock()

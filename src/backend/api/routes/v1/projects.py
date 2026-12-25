@@ -1,11 +1,8 @@
 """Projects (Claude-style workspaces) API.
 
-New design: strong project ↔ folder linkage
+Each project is linked to one folder, and its files are the artifacts under that folder,
+in the same storage as MySpace:
 - Personal project ↔ user_folders (``linked_folder_id``)
-- File operations no longer go through a separate table; they are essentially artifact browsing
-  under a MySpace folder + uploads use the same OSS / Artifact storage as MySpace
-- The "reference a file from MySpace" endpoint is gone — the folder-linkage redesign
-  simplified it away at the root
 
 Endpoints:
 
@@ -52,11 +49,7 @@ from sqlalchemy.orm import Session
 
 router = APIRouter(prefix="/v1/projects", tags=["projects"])
 
-# ── Request / Response models ────────────────────────────────────────────
-
 from .project_schemas import CreateProjectBody, UpdateInstructionsBody, UpdateProjectBody
-
-# ── List / Create / Helpers ──────────────────────────────────────────────
 
 @router.get("", summary="列出可见项目")
 def list_projects(
@@ -139,8 +132,6 @@ def resolve_local_project(
         ensure_workspace_grant(data["local_path"])
     return success_response(data=data)
 
-# ── Detail / Update / Delete ─────────────────────────────────────────────
-
 @router.get("/{project_id}", summary="项目详情")
 def get_project(
     access: ProjectAccess = Depends(require_project_access("view")),
@@ -157,12 +148,10 @@ def update_project(
     db: Session = Depends(get_db),
 ):
     """更新项目元信息（名称 / 描述 / pin / 图标 / instructions / 项目级记忆开关）；需 edit 权限。"""
-    svc = ProjectService(db)
-    patch = {k: v for k, v in body.model_dump(exclude_unset=True).items()}
-    data = svc.update(
+    data = ProjectService(db).update(
         access.project.project_id,
         access.user_id,
-        patch,
+        body.model_dump(exclude_unset=True),
         level=access.level,
         is_owner=access.is_owner,
     )
@@ -176,11 +165,8 @@ def delete_project(
     db: Session = Depends(get_db),
 ):
     """软删项目（仅项目创建人），不删除挂钩文件夹及其文件。"""
-    svc = ProjectService(db)
-    svc.soft_delete(access.project.project_id, access.user_id)
+    ProjectService(db).soft_delete(access.project.project_id, access.user_id)
     return success_response(message="已删除")
-
-# ── Favorite ──────────────────────────────────────────────────────────────
 
 @router.post("/{project_id}/favorite", summary="收藏项目")
 def favorite_project(
@@ -188,8 +174,7 @@ def favorite_project(
     db: Session = Depends(get_db),
 ):
     """收藏（star）当前项目。"""
-    svc = ProjectService(db)
-    svc.toggle_favorite(access.project.project_id, access.user_id, on=True)
+    ProjectService(db).toggle_favorite(access.project.project_id, access.user_id, on=True)
     return success_response(data={"favorite": True})
 
 @router.delete("/{project_id}/favorite", summary="取消收藏")
@@ -198,11 +183,8 @@ def unfavorite_project(
     db: Session = Depends(get_db),
 ):
     """取消收藏当前项目。"""
-    svc = ProjectService(db)
-    svc.toggle_favorite(access.project.project_id, access.user_id, on=False)
+    ProjectService(db).toggle_favorite(access.project.project_id, access.user_id, on=False)
     return success_response(data={"favorite": False})
-
-# ── Instructions ──────────────────────────────────────────────────────────
 
 @router.patch("/{project_id}/instructions", summary="更新项目指令（system prompt 末段注入）")
 def update_instructions(
@@ -211,8 +193,7 @@ def update_instructions(
     db: Session = Depends(get_db),
 ):
     """更新项目指令（instructions），会注入到 system prompt 末段；需 edit 权限。"""
-    svc = ProjectService(db)
-    data = svc.update(
+    data = ProjectService(db).update(
         access.project.project_id,
         access.user_id,
         {"instructions": body.instructions, "instructions_revision": body.instructions_revision},
@@ -221,8 +202,6 @@ def update_instructions(
     if data is None:
         raise HTTPException(status_code=404, detail="项目不存在")
     return success_response(data=data, message="项目指令已更新")
-
-# ── Files (based on the linked-folder subtree) ──────────────────────────────
 
 @router.get("/{project_id}/files", summary="项目文件列表（递归挂钩文件夹子树）")
 def list_project_files(
@@ -247,13 +226,12 @@ def list_project_files(
         from core.sandbox.workspace.mounts import list_local_files
 
         local = (access.project.extra_data or {}).get("local") or {}
-        raw = list_local_files(local.get("path") or "")
         pid = access.project.project_id
         # 对齐云端项目文件的条目形态（ProjectFileItem），download_url 指向本地文件
         # 原始内容端点，前端预览/下载直接可用；artifact_id 复用相对路径（本地文件
         # 没有 artifact，删除入口在前端对本地项目隐藏）。
         items = []
-        for f in raw:
+        for f in list_local_files(local.get("path") or ""):
             rel = f["path"]
             mime = mimetypes.guess_type(f["name"])[0] or "application/octet-stream"
             items.append(
@@ -382,8 +360,7 @@ def upload_project_file(
     # Same per-file cap as the user's other uploads; unset = none.
     from core.auth.capabilities import enforce_upload_limit
     enforce_upload_limit(db, access.user_id, "my_space_upload_limit_mb", len(contents), "项目")
-    pf_svc = ProjectFileService(db)
-    data = pf_svc.upload(
+    data = ProjectFileService(db).upload(
         access.project,
         access.user_id,
         contents,
@@ -401,8 +378,6 @@ def remove_project_file(
 ):
     ProjectFileService(db).delete(access.project.project_id, access.user_id, file_path)
     return success_response(message="已删除")
-
-# ── Chats within a project ───────────────────────────────────────────────
 
 @router.get("/{project_id}/chats", summary="项目内的会话列表")
 def list_project_chats(

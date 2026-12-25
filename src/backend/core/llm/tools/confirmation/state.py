@@ -130,14 +130,6 @@ def _live_pending_locked(chat_id: Optional[str]) -> list[tuple[str, _Pending]]:
     return live
 
 
-def get_pending(chat_id: Optional[str]) -> Optional[Dict[str, Any]]:
-    """Return the chat's most recent undecided pending confirmation, or None."""
-    with process_state().LOCK:
-        if not (live := _live_pending_locked(chat_id)):
-            return None
-        return _pending_to_info(*max(live, key=lambda kv: kv[1].ts))
-
-
 def get_all_pending(chat_id: Optional[str]) -> list[Dict[str, Any]]:
     """Return all undecided pending confirmations for the chat in FIFO order."""
     with process_state().LOCK:
@@ -182,7 +174,6 @@ def set_decision(
             return {"ok": False, "reason": "bad_decision", "error": f"非法 decision: {decision}"}
         st.last_ts = time.monotonic()
         p.decision = decision
-        op, lp = p.op, p.logical_path
         cascaded: list[str] = []
         wake: list[_Pending] = [p]
         if decision == DECISION_ALLOW_SESSION and cascade:
@@ -206,7 +197,7 @@ def set_decision(
         except RuntimeError:
             same_loop = False
         pending.event.set() if same_loop else pending.loop.call_soon_threadsafe(pending.event.set)
-    return {"ok": True, "decision": decision, "op": op, "logical_path": lp, "cascaded": cascaded}
+    return {"ok": True, "decision": decision, "op": p.op, "logical_path": p.logical_path, "cascaded": cascaded}
 
 
 def _confirm_enabled(kind: str = KIND_MYSPACE) -> bool:
@@ -214,7 +205,7 @@ def _confirm_enabled(kind: str = KIND_MYSPACE) -> bool:
         from core.config.settings import settings as _s
 
         if kind == KIND_AUTOMATION:
-            return bool(getattr(_s.sandbox, "automation_write_confirm", True))
+            return bool(_s.sandbox.automation_write_confirm)
         if (
             kind == KIND_LOCAL_CMD
             or kind.startswith(KIND_LOCAL_PATH_PREFIX)

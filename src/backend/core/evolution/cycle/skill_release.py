@@ -81,7 +81,7 @@ def advance_skill_release(
         if target_stage == ACTIVE:
             if activation_policy.has_graph_conflict(candidate):
                 raise activation_types.ActivationError("graph_conflict_requires_review", "候选的 L3 图谱证据存在未裁决的冲突，禁止放量到 active")
-            activation_policy.check_pace(db, tenant_id=str((release.scope_filter or {}).get("tenant_id") or "default"))
+            activation_policy.check_pace(db)
 
         release.stage, release.traffic_percent, release.approved_by = target_stage, target_traffic, actor
         guardrails["completed_verification"] = completed

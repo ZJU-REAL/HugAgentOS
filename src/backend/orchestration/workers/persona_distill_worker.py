@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from typing import Optional
 
 from features.distillation.models import PersonaDistillJob
@@ -51,10 +52,8 @@ class PersonaDistillWorker:
         self._running = False
         if self._task:
             self._task.cancel()
-            try:
+            with contextlib.suppress(asyncio.CancelledError):
                 await self._task
-            except asyncio.CancelledError:
-                pass
         logger.info("[%s] worker stopped", _LOG_TAG)
 
     async def _loop(self) -> None:
@@ -64,7 +63,6 @@ class PersonaDistillWorker:
                 await asyncio.to_thread(
                     recover_stale,
                     PersonaDistillJob,
-                    started_field="started_at",
                     timeout_minutes=STALE_TIMEOUT_MINUTES,
                     log_tag=_LOG_TAG,
                 )

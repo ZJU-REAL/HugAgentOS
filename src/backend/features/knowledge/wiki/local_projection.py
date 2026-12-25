@@ -1,4 +1,3 @@
-"""local projection responsibilities."""
 from __future__ import annotations
 from typing import Any, Dict, List, Sequence
 from features.knowledge.models import KBDocument, KBWikiPage

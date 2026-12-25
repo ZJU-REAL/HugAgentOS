@@ -10,13 +10,7 @@ interface AppErrorBoundaryState {
   error: Error | null;
 }
 
-/**
- * Last-resort protection for render-time failures.
- *
- * Chat streams can resume after a reload, so keeping a recovery action on
- * screen is safer than allowing one malformed message payload to blank the
- * entire React root.
- */
+/** Last resort for render-time failures. Chat streams resume after a reload, so offering one is safe. */
 export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorBoundaryState> {
   state: AppErrorBoundaryState = { error: null };
 
@@ -28,10 +22,6 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
     console.error('[ui] render failed', error, info.componentStack);
   }
 
-  private handleReload = () => {
-    window.location.reload();
-  };
-
   render() {
     if (!this.state.error) return this.props.children;
 
@@ -40,10 +30,8 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
       <main className="jx-appError" role="alert">
         <h1>{isEnglish ? 'The page did not load' : '页面没有加载出来'}</h1>
         <p>{isEnglish ? 'Running tasks continue.' : '正在跑的任务不受影响。'}</p>
-        <button type="button" onClick={this.handleReload}>{isEnglish ? 'Reload' : '重新加载'}</button>
+        <button type="button" onClick={() => window.location.reload()}>{isEnglish ? 'Reload' : '重新加载'}</button>
       </main>
     );
   }
 }
-
-export default AppErrorBoundary;

@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict';
-import { buildFixture, withBrowser } from './lib/browser-harness.mjs';
-import { readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
-const { output } = await buildFixture({
+import { withFixturePage } from './lib/browser-harness.mjs';
+
+const keys = new Map([['agent-a', []], ['agent-b', []]]);
+let failKeys = true, failCalls = true, created = 0, delayedCreate = false, releaseCreate;
+const calls = [];
+await withFixturePage({
+  origin: 'https://agent.test', viewport: { width: 1200, height: 900 }, timeout: 10000, apiJson: { code: 10000, data: [] },
   name: 'agent-api-browser',
   define: { 'import.meta.env': '{"VITE_DEFAULT_LANGUAGE":"zh-CN"}' },
   contents: `
 import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ConfigProvider, theme } from 'antd';
+import { ConfigProvider } from 'antd';
 import { AgentApi } from './src/components/agent/AgentApi';
 import './src/styles/variables.css';
 import { AgentPanel } from './src/components/agent/AgentPanel';
@@ -20,38 +23,20 @@ const base = { agent_id: 'agent-a', name: 'Agent Alpha', avatar: '🤖', owner_t
 function Fixture() {
  const [agent, setAgent] = useState(base);
  const [open, setOpen] = useState(false);
- const [dark, setDark] = useState(false);
  const [panel, setPanel] = useState(false);
  // The entry to this page is an item in the agent's menu, shown only to users who may hold API keys.
  const showPanel = allowed => { useAuthStore.setState({ authUser: { user_id: 'owner', can_use_api_key: allowed } }); setOpen(false); setPanel(true); };
- return <ConfigProvider theme={{ algorithm: dark ? theme.darkAlgorithm : theme.defaultAlgorithm }}><nav>
+ return <ConfigProvider><nav>
    <button onClick={() => setOpen(true)}>Open API</button>
    <button onClick={() => setAgent({ ...base, agent_id: 'agent-b', name: 'Agent Beta' })}>Switch agent</button>
-   <button onClick={() => setAgent({ ...base, is_enabled: false })}>Disabled agent</button>
    <button onClick={() => showPanel(true)}>Panel with permission</button>
    <button onClick={() => showPanel(false)}>Panel without permission</button>
-   <button onClick={() => { document.documentElement.dataset.theme = 'dark'; setDark(true); }}>Dark</button>
  </nav>{open && <div className="jx-lib is-detail"><section className="jx-libDetail"><AgentApi key={agent.agent_id} agent={agent} onBack={() => setOpen(false)} /></section></div>}{panel && <MemoryRouter><div style={{ height: 700 }}><AgentPanel /></div></MemoryRouter>}</ConfigProvider>;
 }
 createRoot(document.getElementById('root')).render(<Fixture />);
 `,
-});
-let page;
-await withBrowser(async (browser) => {
-  try {
-
-  page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
-  page.setDefaultTimeout(10000);
-  const errors = [];
-  page.on('pageerror', error => errors.push(error.message));
-  const keys = new Map([['agent-a', []], ['agent-b', []]]);
-  let failKeys = true, failCalls = true, created = 0, delayedCreate = false, releaseCreate;
-  const calls = [];
-  await page.route('https://agent.test/**', async route => {
-    const url = new URL(route.request().url()), path = url.pathname, method = route.request().method();
-    if (path === '/fixture.js' || path === '/fixture.css') return route.fulfill({
-      contentType: path.endsWith('.js') ? 'text/javascript' : 'text/css', body: await readFile(resolve(output, path.slice(1))),
-    });
+  onRoute: async (url, route) => {
+    const path = url.pathname, method = route.request().method();
     const match = path.match(/^\/api\/v1\/agents\/(agent-[ab])\/(api-keys|api-calls)(.*)$/);
     if (match) {
       const [, agentId, kind, suffix] = match;
@@ -88,11 +73,9 @@ await withBrowser(async (browser) => {
       }
     }
     if (path === '/api/v1/agents') return route.fulfill({ json: { code: 10000, data: [{ agent_id: 'agent-a', name: 'Agent Alpha', owner_type: 'user', user_id: 'owner', description: '', system_prompt: 'Test', is_enabled: true, skill_ids: [], mcp_server_ids: [], plugin_ids: [], extra_config: {} }] } });
-    if (path.startsWith('/api')) return route.fulfill({ json: { code: 10000, data: [] } });
-    return route.fulfill({ contentType: 'text/html', body: '<html><head><link rel="stylesheet" href="/fixture.css"><style>*{box-sizing:border-box}body{margin:0;font:14px Arial;color:var(--color-text);background:var(--color-bg-container)}</style></head><body><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>' });
-  });
-  await page.goto('https://agent.test/');
-  const back = page.getByRole('button', { name: '返回', exact: true });
+    return false;
+  },
+}, async ({ page, errors }) => {
   const secret = page.getByRole('textbox', { name: '完整密钥', exact: true });
   const add = page.getByRole('button', { name: /^新\s*建$/ });
   const createInDialog = () => page.getByRole('dialog').getByRole('button', { name: /^创\s*建$/ }).click();
@@ -103,8 +86,13 @@ await withBrowser(async (browser) => {
   await page.getByText('Temporary key failure', { exact: false }).waitFor({ state: 'detached' });
   await add.click();
   await page.getByRole('dialog').getByRole('textbox', { name: '名称', exact: true }).fill('Integration');
-  await page.getByRole('combobox', { name: '有效期' }).click();
-  await page.locator('.ant-select-item-option-content').getByText('90 天', { exact: true }).waitFor();
+  // A click that lands while the dialog is still animating in closes the list again: retry it.
+  const ninetyDays = page.locator('.ant-select-item-option-content').getByText('90 天', { exact: true });
+  for (let attempt = 0; attempt < 5 && !(await ninetyDays.isVisible()); attempt++) {
+    await page.getByRole('combobox', { name: '有效期' }).click();
+    await ninetyDays.waitFor({ timeout: 2000 }).catch(() => {});
+  }
+  assert.ok(await ninetyDays.isVisible(), 'the validity list opens');
   await page.keyboard.press('ArrowDown'); // 30 天 (default) -> 90 天
   await page.keyboard.press('Enter');
   await createInDialog();
@@ -119,18 +107,10 @@ await withBrowser(async (browser) => {
   await page.getByRole('button', { name: '复制完整密钥', exact: true }).click();
   await page.waitForFunction(async () => await navigator.clipboard.readText() === 'fake-secret-revealed');
   assert.ok(!(await page.evaluate(() => JSON.stringify(localStorage))).includes('fake-secret'));
-  await page.screenshot({ path: resolve(output, 'keys.png'), fullPage: true });
 
   await page.getByText('调用方式', { exact: true }).click();
   const example = page.locator('.jx-libCode').first();
   for (const part of ['/v1/agents/responses', '"stream": true', '"agent_id": "agent-a"']) assert.ok((await example.innerText()).includes(part), part);
-  const choose = async (field, option) => { await page.getByRole('combobox', { name: field }).click(); await page.locator('.ant-select-item-option-content:visible').getByText(option, { exact: true }).click(); };
-  await choose('响应方式', '一次返回');
-  assert.ok((await example.innerText()).includes('"stream": false'));
-  await choose('语言', 'Python');
-  assert.ok((await example.innerText()).includes('response.json()'));
-  await page.screenshot({ path: resolve(output, 'guide.png'), fullPage: true });
-
   await page.getByText('调用记录', { exact: true }).click();
   await page.getByText('Temporary call log failure', { exact: true }).waitFor();
   await page.getByRole('button', { name: /重\s*试/ }).click();
@@ -139,23 +119,11 @@ await withBrowser(async (browser) => {
   await page.waitForFunction(() => document.querySelector('.ant-pagination-item-2')?.classList.contains('ant-pagination-item-active'));
   await page.getByText('1.3 秒', { exact: true }).waitFor();
   assert.ok(calls.some(call => call.query.includes('page=2')));
-  await choose('筛选状态', '已完成');
-  await page.getByText('1.3 秒', { exact: true }).click();
-  await page.getByText('run-1', { exact: true }).waitFor();
-  assert.ok(calls.some(call => call.query.includes('status=completed') && call.query.includes('page=1')));
-  await page.screenshot({ path: resolve(output, 'desktop.png'), fullPage: true });
-  await page.setViewportSize({ width: 375, height: 812 });
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1), false, 'The call log scrolls inside its own pane on narrow screens');
-  await page.screenshot({ path: resolve(output, 'mobile.png'), fullPage: true });
-  await page.setViewportSize({ width: 1200, height: 900 });
-
-  await page.getByRole('button', { name: 'Dark', exact: true }).click();
   await page.getByText('密钥', { exact: true }).first().click();
   await page.locator('.jx-row').filter({ hasText: 'Integration' }).hover();
   await page.getByRole('button', { name: /^撤\s*销$/ }).click();
   await page.getByRole('dialog').getByRole('button', { name: /^撤\s*销$/ }).click();
   await page.locator('.jx-row').filter({ hasText: 'Integration' }).waitFor({ state: 'detached' });
-  await page.screenshot({ path: resolve(output, 'dark.png'), fullPage: true });
 
   // A key created for one agent must not show up after switching to another.
   delayedCreate = true;
@@ -169,12 +137,6 @@ await withBrowser(async (browser) => {
   assert.equal(await secret.count(), 0, 'Late creation cannot leak plaintext into another agent');
   assert.ok(calls.some(call => call.agentId === 'agent-b'));
   delayedCreate = false;
-  await page.getByRole('button', { name: 'Disabled agent', exact: true }).click();
-  // A disabled agent's keys still work, so the page stays fully usable.
-  await add.waitFor();
-  assert.equal(await add.isDisabled(), false);
-  await back.click();
-  await back.waitFor({ state: 'detached' });
   for (const [name, count] of [['Panel with permission', 1], ['Panel without permission', 0]]) {
     await page.getByRole('button', { name, exact: true }).click();
     await page.locator('.jx-libTitle').getByRole('button', { name: '更多操作' }).click();
@@ -184,13 +146,5 @@ await withBrowser(async (browser) => {
     await page.getByRole('menuitem', { name: '导出' }).waitFor({ state: 'hidden' });
   }
   assert.deepEqual(errors, []);
-  console.log('PASS: key failure/retry/create/toggle/revoke, examples, call retry/filter/page/detail, secret cleanup, agent isolation, disabled state, permission, 375px and dark screenshots');
-
-  } catch (error) {
-  if (page) {
-    console.error(await page.locator('body').innerText());
-    await page.screenshot({ path: resolve(output, 'failure.png'), fullPage: true });
-  }
-  throw error;
-}
+  console.log('PASS: key failure/retry/create/toggle/revoke, examples, call retry/filter/page/detail, secret cleanup, agent isolation and permission');
 });

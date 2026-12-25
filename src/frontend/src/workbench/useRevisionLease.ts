@@ -37,8 +37,5 @@ export function useRevisionLease(launch:WorkspaceLaunch,onRevoked:()=>void,insta
  },[applicationKey,revision,origin.id,executionScope,instanceId,identity]);
  const canInvoke=useCallback(()=>current.current?.canInvoke()??false,[]);
  const status=state.identity===identity?state.status:'creating';
- return {
-  ready:['ready','recovering'].includes(status),status,instanceId,
-  canInvoke,
- };
+ return {ready:['ready','recovering'].includes(status),status,canInvoke};
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, Dropdown, message, type MenuProps } from 'antd';
 import {
   ArrowLeft, ChevronsUpDown, FileUp, FolderInput, FolderOpen, FolderPlus, FolderUp, Image, ListChecks, LoaderCircle,
@@ -15,19 +15,18 @@ import { formatStorageSize } from '../../utils/storageSize';
 import { AskCard, Blank, confirmDanger, FileGlyph, FrameTop, IconButton, List, ListSkeleton, MoreMenu, Page, Row, SearchAction, Section } from '../ui';
 import { useCatalogStore, useChatStore } from '../../stores';
 import { chatDraftKey, readComposer } from '../../stores/composerStore';
-import { referenceSpaceFile } from './spaceFilesApi';
 import { SpaceFileRow, NameRow } from './SpaceFileRow';
 import { SpaceImageGrid } from './SpaceImageGrid';
 import { SpacePermissions } from './SpacePermissions';
 import {
-  createSpaceDirectory, deleteSpaceEntry, downloadSpaceFile, getMySpaceUsage, joinPath, moveSpaceEntry, parentPath, spaceQuery, type SpaceEntry,
+  createSpaceDirectory, deleteSpaceEntry, downloadSpaceFile, getMySpaceUsage, isImageName, joinPath, moveSpaceEntry, parentPath,
+  referenceSpaceFile, spaceResourceItem, type SpaceEntry,
 } from './spaceFilesApi';
 import { useSpaceCanvas } from './useSpaceCanvas';
 import { useSpaceDirectory } from './useSpaceDirectory';
 import { useSpaceUploads } from './useSpaceUploads';
 import { MB } from '../../constants/units';
 
-const isImage = (name: string) => /\.(png|jpe?g|gif|webp|bmp|svg|avif|ico)$/i.test(name);
 const newest = (a: SpaceEntry, b: SpaceEntry) => (b.modified_at || '').localeCompare(a.modified_at || '');
 
 export function SpaceFileBrowser({ kind }: { kind: 'personal' | 'team' }) {
@@ -78,7 +77,7 @@ export function SpaceFileBrowser({ kind }: { kind: 'personal' | 'team' }) {
   useEffect(() => setDeleting(new Set()), [page]);
   const entries = (page?.entries ?? []).filter(entry => !deleting.has(entry.path));
   const folders = entries.filter(entry => entry.is_directory);
-  const files = entries.filter(entry => !entry.is_directory && (!images || isImage(entry.name)))
+  const files = entries.filter(entry => !entry.is_directory && (!images || isImageName(entry.name)))
     .sort(bySize ? (a, b) => b.size - a.size : newest);
   const pickedEntries = entries.filter(entry => picked?.has(entry.path));
   const pickedFiles = pickedEntries.filter(entry => !entry.is_directory);
@@ -86,10 +85,8 @@ export function SpaceFileBrowser({ kind }: { kind: 'personal' | 'team' }) {
   const openFile = useSpaceCanvas();
   const openedPath = useCanvasStore(state => state.isOpen && state.artifact?.space?.id === selected ? state.artifact.space.path : null);
   const openEntry = (entry: SpaceEntry) => {
-    if (entry.is_directory) { setPath(entry.path); return; }
-    const id = selected + ':' + entry.path;
-    openFile({ id, file_id: id, name: entry.name, type: isImage(entry.name) ? 'image' : 'document', size: entry.size,
-      created_at: entry.modified_at || '', origin: 'cloud', download_url: '/v1/myspace/content?' + spaceQuery(selected, entry.path) });
+    if (entry.is_directory) setPath(entry.path);
+    else openFile(spaceResourceItem(selected, entry));
   };
   const download = (entry: SpaceEntry) => void downloadSpaceFile(selected, entry).catch(reason => message.error(t('下载失败：{reason}', { reason: String(reason) })));
   const ask = (targets: SpaceEntry[]) => void askSpaceFiles(selected, targets.map(entry => entry.path))
@@ -188,11 +185,9 @@ export function SpaceFileBrowser({ kind }: { kind: 'personal' | 'team' }) {
   </Section>;
 
   const fresh = sending.length > 0 ? entries.filter(entry => uploads.stored.has(entry.path)) : [];
-  let groups: ReactNode;
-  if (fresh.length) groups = <>{section(t('最近上传'), fresh)}{section(t('其他'), [...(images ? [] : folders), ...files].filter(entry => !fresh.includes(entry)))}</>;
-  else if (bySize) groups = section(null, files);
-  // 文件夹和文件放在同一个列表里：文件夹在前，每行自己带时间，不再按日期分组。
-  else groups = section(null, [...(images ? [] : folders), ...files]);
+  const listed = images ? files : [...folders, ...files];
+  const groups = fresh.length ? <>{section(t('最近上传'), fresh)}{section(t('其他'), listed.filter(entry => !fresh.includes(entry)))}</>
+    : section(null, bySize ? files : listed);
 
   const empty = !pending && !files.length && (images || bySize || !folders.length) && !uploads.items.length && editing !== 'directory';
   const body = error ? <Blank inline error title={t('文件加载失败：{reason}', { reason: error.replace(/^Error: /, '') })} onRetry={reload} />

@@ -62,6 +62,10 @@ WRITE_TOOL = "space_files_write"
 # Used by internet_search_mcp/impl.py, internet_search_mcp/server.py.
 MAX_INFLIGHT = 8
 
+# Characters of one industry upstream response a tool result may hold.
+# Used by ai_chain_information_mcp/client.py, ai_chain_information_mcp/normalize.py.
+INDUSTRY_RESPONSE_MAX_CHARS = 25_000
+
 
 # ── Paths and file names ────────────────────────────────────────────────────
 

@@ -1,12 +1,11 @@
 import { clientTools } from './client-tools.js';
-import type {AgentContext, ClientCapabilities} from '@agentclientprotocol/sdk';
 import { mcpConfig } from './mcp.js';
 import { realpath, stat } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
-import { RequestError, type NewSessionRequest } from '@agentclientprotocol/sdk';
+import { RequestError, type AgentContext, type ClientCapabilities, type NewSessionRequest } from '@agentclientprotocol/sdk';
 import { HttpEngine } from '../engine/base.js';
 import { buildEngine } from '../engine/index.js';
-import type { Mode, SendOptions } from '../engine/engine.js';
+import type { AcpOptions } from './agent.js';
 import { configOptions, configure, modes, type Configuration } from './configuration.js';
 
 export interface Session extends Configuration {
@@ -20,14 +19,14 @@ export interface Session extends Configuration {
   closing?: boolean;
   configuring?: boolean;
   replaying?: boolean;
-  active?: { started: Promise<string | undefined>; transport: AbortController; controller: AbortController; runId?: string; done: Promise<void>; cancelling?: Promise<void>; resolve(): void };
+  active?: { started: Promise<string | undefined>; transport: AbortController; controller: AbortController; runId?: string; done: Promise<void>; cancelling?: Promise<void> };
 }
 export class Sessions {
   readonly entries = new Map<string, Session>();
   private closed = false;
   private workspaces = new Map<string,string>();
   private loading = new Set<string>();
-  constructor(private options: { mode: Mode; permissionMode?: 'ask'|'auto'|'full'; server?: string; model?: SendOptions['model'] }) {}
+  constructor(private options: AcpOptions) {}
   async create(params: NewSessionRequest, existingId?: string, peer?: {client:AgentContext; capabilities:ClientCapabilities}): Promise<Session> {
     if (this.closed) throw RequestError.invalidRequest(undefined, 'Connection closed');
     if (!isAbsolute(params.cwd)) throw RequestError.invalidParams(undefined, 'cwd must be absolute');
@@ -85,10 +84,6 @@ export class Sessions {
   describe(s: Session) {
     return { sessionId: s.id, configOptions: configOptions(s), modes: { currentModeId: s.mode, availableModes: modes } };
   }
-  async cancel(s: Session): Promise<void> {
-    await cancelTurn(s);
-  }
-
   async configure(id:string, key:string, value:unknown) {
     const s=this.get(id);
     if(s.active || s.closing || s.configuring || s.replaying || s.unavailable)
@@ -107,7 +102,7 @@ export class Sessions {
     s.closing = true;
     clearInterval(s.timer);
     try {
-      await this.cancel(s);
+      await cancelTurn(s);
       await s.active?.done;
       await s.engine.releaseClientSession(s.id, s.leaseId);
       if (remove) await s.engine.deleteSession(id);
@@ -155,7 +150,7 @@ export class Sessions {
     await Promise.allSettled([...this.entries.values()].map(async s => {
       s.closing = true;
       clearInterval(s.timer);
-      try { await this.cancel(s); await s.active?.done; }
+      try { await cancelTurn(s); await s.active?.done; }
       finally { try {await s.engine.releaseClientSession(s.id, s.leaseId);} finally {await s.bridge?.close(); await s.engine.close();} }
     }));
     this.entries.clear();

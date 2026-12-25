@@ -26,6 +26,14 @@ class ChannelConnectionRepository:
             .first()
         )
 
+    def get_enabled_detached(self, channel_id: str) -> Optional[ChannelConnection]:
+        """The enabled connection, usable after the session closes; None when missing or disabled."""
+        conn = self.get_by_id(channel_id)
+        if conn is None or not conn.enabled:
+            return None
+        self.db.expunge(conn)
+        return conn
+
     def get_by_app_id(self, channel_type: str, app_id: str) -> Optional[ChannelConnection]:
         return (
             self.db.query(ChannelConnection)

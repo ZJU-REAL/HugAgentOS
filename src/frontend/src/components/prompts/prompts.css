@@ -1,11 +1,13 @@
 /* 提示词编辑：正文直接可改，没有框。 */
-.jx-promptParts{display:flex;flex-direction:column;align-items:flex-start;gap:16px;}
-.jx-promptParts>section{width:100%;}
+.jx-promptParts{display:flex;flex-direction:column;align-items:flex-start;}
+.jx-promptParts>section{box-sizing:border-box;width:100%;padding:12px 0;border-bottom:1px solid var(--color-border);}
+.jx-promptParts>section:first-child{padding-top:0;}
+.jx-promptParts>:is(.jx-promptOff,.ant-btn){margin-top:16px;}
 .jx-promptParts header{display:flex;align-items:center;gap:8px;min-height:28px;}
 .jx-promptParts h2,.jx-promptSection>h2{margin:0;font-size:14px;line-height:20px;font-weight:500;}
-.jx-promptParts textarea.ant-input{width:calc(100% + 20px);margin:0 -10px;padding:6px 10px;border-radius:10px;line-height:22px;}
+.jx-promptParts textarea.ant-input{width:calc(100% + 20px);margin:0 -10px;padding:6px 10px;border-radius:8px;line-height:22px;color:var(--color-text-secondary);}
 .jx-promptParts textarea.ant-input:hover{background:var(--color-fill-hover);}
-.jx-promptParts textarea.ant-input:focus{background:var(--color-bg-container);box-shadow:inset 0 0 0 1px var(--color-primary);}
+.jx-promptParts textarea.ant-input:focus{color:var(--color-text);background:var(--color-bg-container);box-shadow:inset 0 0 0 1px var(--color-primary);}
 .jx-promptParts .is-off{color:var(--color-text-tertiary);}
 .jx-promptRename{display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
 .jx-promptRename>.ant-input{flex:0 1 180px;}
@@ -13,9 +15,12 @@
 .jx-promptOff>svg{width:14px;height:14px;}
 .jx-promptOff[aria-expanded=true]>svg{transform:rotate(90deg);}
 .jx-promptNote{color:var(--color-text-tertiary);}
-.jx-promptText{margin:0;font:inherit;line-height:24px;white-space:pre-wrap;overflow-wrap:anywhere;}
+.jx-promptText{box-sizing:border-box;margin:0;padding:16px 20px;border:1px solid var(--color-border);border-radius:12px;font:inherit;font-size:13px;line-height:22px;white-space:pre-wrap;overflow-wrap:anywhere;}
 .jx-promptTabs.ant-segmented{width:fit-content;max-width:100%;overflow-x:auto;}
 .jx-promptError{margin:8px 0 0;color:var(--color-error-text);}
+
+.jx-promptSection,.jx-promptScene{display:flex;flex-direction:column;align-items:flex-start;gap:8px;}
+.jx-promptSection>pre,.jx-promptScene>pre{width:100%;}
 
 /* 社区版的独立页面 */
 .jx-promptPage{height:100dvh;background:var(--color-bg-container);}
@@ -24,7 +29,10 @@
 .jx-promptSignIn>div{display:flex;gap:8px;}
 
 /* 版本列表 */
-.jx-promptVersions{display:flex;flex-direction:column;gap:8px;}
+.jx-promptVersions{display:flex;flex-direction:column;gap:12px;}
+.jx-promptVersions .jx-list{margin:0 -12px;border-top:1px solid var(--color-border);}
+.jx-promptVersions .jx-row{min-height:44px;border-bottom:1px solid var(--color-border);border-radius:0;}
+.jx-promptVersions :is(.jx-rowDetail,.jx-rowEnd){font-size:13px;}
 .jx-promptBar{display:flex;align-items:center;gap:12px;}
 .jx-promptActive{color:var(--color-text);}
 .jx-promptVersions .jx-rowTitle{flex:0 0 auto;max-width:50%;}

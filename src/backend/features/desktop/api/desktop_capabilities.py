@@ -3,20 +3,18 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 from typing import Any, Callable, Dict, List, Optional
 
 from core.auth.backend import UserContext, get_current_user
 from core.infra.logging import quiet_access_log
 from core.infra.responses import success_response
 from fastapi import APIRouter, Depends, HTTPException
-from features.desktop.capabilities import skill_account, skill_candidates, skill_views, skills
+from features.desktop.capabilities import skill_candidates, skill_views, skills
 from features.desktop.capabilities.management_context import (
-    connectors_view as _connectors_view, management_context as _readiness_context,
+    _authorized_profile, connectors_view as _connectors_view, management_context as _readiness_context,
 )
 from pydantic import BaseModel, Field
 
-logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1/desktop/capabilities", tags=["Desktop Capabilities"])
 
 class ChangePreviewBody(BaseModel):
@@ -35,9 +33,6 @@ def _require_desktop_store() -> None:
         raise HTTPException(status_code=403, detail="仅桌面双端本机后端可用")
     if not has_run_capabilities():
         raise HTTPException(status_code=403, detail="本机未配置能力文件存储（HUGAGENT_CAPS_ROOT）")
-
-def _authorized_profile(user_id: str) -> Optional[str]:
-    return skill_account.current_account_profile() if skill_account.account_authorized_for(user_id) else None
 
 def _bridge_state(user_id: str) -> Dict[str, Any]:
     from features.desktop.bridge.identity import get_state

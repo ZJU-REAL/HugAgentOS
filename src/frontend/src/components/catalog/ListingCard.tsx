@@ -9,7 +9,6 @@ interface ListingCardProps {
   title: string;
   categories: readonly string[];
   summary?: string;
-  /** 上次被驳回的原因 */
   rejected?: string;
   /** 连接器还要填版本和标签 */
   versioned?: boolean;

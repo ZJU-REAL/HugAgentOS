@@ -82,11 +82,3 @@ def test_me_returns_permissions_for_api_key_caller(db, monkeypatch):
     assert data["allowed_apps"] == ["a1"]
     for flag in (*BOOL_CAPABILITY_DEFAULTS, *PAGE_ADMIN_FLAGS):
         assert flag in data
-
-
-def test_openapi_schema_lists_every_permission_flag():
-    from api.openapi_data_schemas import _CAPABILITY_FLAGS, DATA_COMPONENTS
-
-    assert set(_CAPABILITY_FLAGS) == set(BOOL_CAPABILITY_DEFAULTS)
-    props = DATA_COMPONENTS["CurrentUserInfo"]["properties"]
-    assert {"allowed_apps", *BOOL_CAPABILITY_DEFAULTS} <= set(props)

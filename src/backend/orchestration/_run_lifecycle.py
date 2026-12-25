@@ -18,6 +18,11 @@ from core.runs.tool_effects import errors as errors_module
 
 logger = get_logger(__name__)
 
+# Terminal status -> (commit effect, committed operation) for the partial output.
+PartialEffectFactory = Callable[
+    [str], tuple[Optional[Callable[[Any], None]], Optional[Dict[str, Any]]]
+]
+
 
 class WorkflowRunLifecycle:
     """Encapsulates run-lease claim, heartbeat, event offset tracking, and terminal transitions."""
@@ -185,13 +190,28 @@ class WorkflowRunLifecycle:
         ):
             await self._emit_error("工具调用结果无法安全确定，任务已暂停等待处理")
 
+    async def _finish_partial(
+        self, status: str, reason: str, partial_effect_factory: Optional[PartialEffectFactory]
+    ) -> bool:
+        commit_effect, committed_operation = (
+            partial_effect_factory(status) if partial_effect_factory else (None, None)
+        )
+        return await run_db(
+            self.journal.complete,
+            self.run_id,
+            owner=self.owner,
+            status=status,
+            failure_reason=reason,
+            last_event_offset=self.offsets.last,
+            commit_effect=commit_effect,
+            committed_operation=committed_operation,
+        )
+
     async def handle_cancelled(
         self,
         *,
         on_fenced_cancelled: Optional[Callable[[], None]] = None,
-        partial_effect_factory: Optional[
-            Callable[[str], tuple[Optional[Callable[[Any], None]], Optional[Dict[str, Any]]]]
-        ] = None,
+        partial_effect_factory: Optional[PartialEffectFactory] = None,
         check_already_cancelled: bool = False,
     ) -> None:
         if self.lease_lost.is_set():
@@ -202,21 +222,9 @@ class WorkflowRunLifecycle:
                 await run_db(on_fenced_cancelled)
             return
 
-        commit_effect, committed_op = (
-            partial_effect_factory("cancelled") if partial_effect_factory else (None, None)
+        cancelled = await self._finish_partial(
+            "cancelled", self.cancel_reason, partial_effect_factory
         )
-        complete_kwargs: Dict[str, Any] = {
-            "owner": self.owner,
-            "status": "cancelled",
-            "failure_reason": self.cancel_reason,
-            "last_event_offset": self.offsets.last,
-        }
-        if commit_effect is not None:
-            complete_kwargs["commit_effect"] = commit_effect
-        if committed_op is not None:
-            complete_kwargs["committed_operation"] = committed_op
-
-        cancelled = await run_db(self.journal.complete, self.run_id, **complete_kwargs)
         if check_already_cancelled:
             current = await run_db(runtime.get_run, self.run_id)
             if cancelled or (current is not None and current.status == "cancelled"):
@@ -237,9 +245,7 @@ class WorkflowRunLifecycle:
         self,
         exc: Exception,
         *,
-        partial_effect_factory: Optional[
-            Callable[[str], tuple[Optional[Callable[[Any], None]], Optional[Dict[str, Any]]]]
-        ] = None,
+        partial_effect_factory: Optional[PartialEffectFactory] = None,
     ) -> None:
         nested_unknown = errors_module.find_tool_outcome_unknown(exc)
         if nested_unknown is not None:
@@ -247,22 +253,7 @@ class WorkflowRunLifecycle:
             return
 
         logger.error(f"{self.log_prefix}_failed", run_id=self.run_id, error=str(exc), exc_info=True)
-        commit_effect, committed_op = (
-            partial_effect_factory("failed") if partial_effect_factory else (None, None)
-        )
-        complete_kwargs: Dict[str, Any] = {
-            "owner": self.owner,
-            "status": "failed",
-            "failure_reason": str(exc)[:1000],
-            "last_event_offset": self.offsets.last,
-        }
-        if commit_effect is not None:
-            complete_kwargs["commit_effect"] = commit_effect
-        if committed_op is not None:
-            complete_kwargs["committed_operation"] = committed_op
-
-        failed = await run_db(self.journal.complete, self.run_id, **complete_kwargs)
-        if failed:
+        if await self._finish_partial("failed", str(exc)[:1000], partial_effect_factory):
             await self._emit_error(str(exc)[: self.error_max_len])
 
     async def close(self) -> None:

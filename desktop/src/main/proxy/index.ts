@@ -1,6 +1,7 @@
 // Local reverse proxy: the window always loads http://127.0.0.1:<random port>, which
 // serves the SPA and shell pages and forwards backend paths with the session injected.
 // Route order matters: exact desktop routes, then backend forwarding, then the SPA fallback.
+import { once } from 'node:events';
 import http from 'node:http';
 import type { Socket } from 'node:net';
 import type { Duplex } from 'node:stream';
@@ -8,7 +9,7 @@ import type { ProxyDeps, ProxyHandle, StartProxy } from '../contracts/index.ts';
 import { createWorkbenchPlatform } from '../workbench/index.ts';
 import { menuFlags } from '../menu/app-menu.ts';
 import { loadChromeAssets, platformTitlebarBlock } from './chrome.ts';
-import { ProxyContext, sendJson, sendStatus, type ProxyTuning } from './context.ts';
+import { ProxyContext, methodNotAllowed, sendJson, sendStatus, type ProxyTuning } from './context.ts';
 import { StatusHub, desktopEventsSocket, setupStatus, startLocalInstall } from './events.ts';
 import { isOwnHost, isProxyPath, isSameOrigin, ownOrigin } from './origin.ts';
 import { loadPageTemplates, renderShellPages } from './pages.ts';
@@ -16,15 +17,14 @@ import { bootScript, injectedIndex, sendIndex, serveStatic } from './spa.ts';
 import { proxyHandler } from './transport.ts';
 import { resourceUpgrade } from './websocket.ts';
 import { rejectUpgrade } from '../util/ws.ts';
+import { zoomDelta } from '../windows/zoom-steps.ts';
 import { HTML_TYPE, PROXY_DEFAULT_TUNING, RESOURCE_STREAM } from '../constants.ts';
-
-const ZOOM_ACTIONS = new Set(['zoom_in', 'zoom_out', 'zoom_reset']);
 
 type Route = { method: 'GET' | 'POST'; handle: (req: http.IncomingMessage, res: http.ServerResponse, url: URL) => void | Promise<void> };
 
-/** null for a request target that is not a URL (`//`): new URL() throws on it. */
+/** null for a request target that is not a URL (`//`). */
 function requestUrl(req: http.IncomingMessage): URL | null {
-  return URL.canParse(req.url ?? '/', 'http://127.0.0.1') ? new URL(req.url ?? '/', 'http://127.0.0.1') : null;
+  return URL.parse(req.url ?? '/', 'http://127.0.0.1');
 }
 
 function sendHtml(req: http.IncomingMessage, res: http.ServerResponse, html: string): void {
@@ -87,8 +87,7 @@ export async function startProxyWith(deps: ProxyDeps, tuning: Partial<ProxyTunin
         method: 'GET',
         handle: (req, res) => {
           if (!isSameOrigin(req.headers, ctx.port)) return sendStatus(res, 403);
-          const view = deps.loginView();
-          sendJson(res, 200, view, { 'cache-control': 'no-store' });
+          sendJson(res, 200, deps.loginView(), { 'cache-control': 'no-store' });
         },
       },
     ],
@@ -103,15 +102,10 @@ export async function startProxyWith(deps: ProxyDeps, tuning: Partial<ProxyTunin
 
   const zoom = (req: http.IncomingMessage, res: http.ServerResponse, action: string): void => {
     if (!isSameOrigin(req.headers, ctx.port)) return sendStatus(res, 403);
-    if (!ZOOM_ACTIONS.has(action)) return sendStatus(res, 400);
+    if (zoomDelta(action) === null) return sendStatus(res, 400);
     // Same action ids as the native menu, which maps them to zoom steps.
     deps.shell.dispatchAction(action);
     sendStatus(res, 204);
-  };
-
-  const methodNotAllowed = (res: http.ServerResponse, allow: string): void => {
-    res.writeHead(405, { allow, 'content-length': 0 });
-    res.end();
   };
 
   const dispatch = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
@@ -163,13 +157,8 @@ export async function startProxyWith(deps: ProxyDeps, tuning: Partial<ProxyTunin
     socket.once('close', () => sockets.delete(socket));
   });
 
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      server.off('error', reject);
-      resolve();
-    });
-  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
   const address = server.address();
   if (address === null || typeof address === 'string') throw new Error('proxy listener has no port');
   ctx.port = address.port;

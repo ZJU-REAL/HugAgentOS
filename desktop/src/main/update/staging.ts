@@ -28,7 +28,6 @@ export interface Source {
   url: string;
   signature: string;
   publicKey: string;
-  headers?: Record<string, string>;
   fetch?: FetchFn;
 }
 
@@ -104,8 +103,7 @@ export async function fetchPackage(
   const cancelled = () => new FetchError('cancelled');
   mkdirSync(dir, { recursive: true });
   const part = join(dir, `${key}.part`);
-  const headers: Record<string, string> = { 'user-agent': UPDATE_USER_AGENT, ...source.headers };
-  if (!Object.keys(headers).some((name) => name.toLowerCase() === 'accept')) headers.accept = 'application/octet-stream';
+  const headers: Record<string, string> = { 'user-agent': UPDATE_USER_AGENT, accept: 'application/octet-stream' };
   if (background) headers[MODE_HEADER] = 'background';
   const deadline = background ? Infinity : Date.now() + FOREGROUND_TIMEOUT_MS;
   // A second pass covers a partial file the source cannot continue (changed or no Range).

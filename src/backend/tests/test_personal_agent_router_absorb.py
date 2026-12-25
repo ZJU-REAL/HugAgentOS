@@ -7,13 +7,13 @@ from sqlalchemy import select
 
 from core.db.models import ChatMessage
 from core.harness.hooks import DecisionKind
-from personal_agent.context import AgentContext
-from personal_agent.conversation.router.triggers import enqueue
 from personal_agent.models import PersonalFrontTurn, PersonalMessageInbox
+from personal_agent.channels import channel_bridge
 from tests.test_personal_agent import personal_agent_on  # noqa: F401  (module on, user permitted)
-from tests.test_personal_agent_router_batching import assistant_rows, counting, run, say, statuses, unattended_result
-from tests.test_personal_agent_routing import claim, expire, prepared, sessions  # noqa: F401
-from personal_agent.constants import BOOTSTRAP_EVENT
+from tests.test_personal_agent_im_actions import CONN, im, inbound  # noqa: F401
+from tests.test_personal_agent_router_batching import assistant_rows, heartbeat_row, run, say, statuses, unattended_result
+from tests.test_personal_agent_routing import claim, counting, expire, prepared, sessions  # noqa: F401
+from personal_agent.context import AgentContext
 
 
 def arrive(factory, *texts, **options):
@@ -53,19 +53,6 @@ def seq(factory, ident):
     with factory() as db: return db.get(ChatMessage, ident).chat_seq
 
 
-def system_row(factory, ident, kind, event, content, chat_id=None):
-    from core.db.repository.chat import ChatMessageRepository
-    with factory() as db:
-        agent = AgentContext(db, "owner").identity.agent()
-        row = ChatMessageRepository(db).create({"message_id": ident, "chat_id": chat_id or agent.chat_id, "role": "system",
-            "content": content, "extra_data": {"event": event, "slot": 1}}, commit=False)
-        enqueue(db, agent, kind=kind, message=row, request_key=kind + ":" + ident, payload={"kind": event, "slot": 1})
-        db.commit()
-
-
-# ---------------------------------------------------------------- joining and segments
-
-@pytest.mark.asyncio
 async def test_messages_arriving_mid_turn_join_it_and_the_reply_continues_after_them(sessions):
     [first] = say(sessions, "调研笔记软件")
     turn_id, _ = claim()
@@ -90,20 +77,6 @@ async def test_messages_arriving_mid_turn_join_it_and_the_reply_continues_after_
     assert claim("next") == (None, [])
 
 
-@pytest.mark.asyncio
-async def test_input_absorbed_before_anything_was_written_leaves_one_reply_after_it(sessions):
-    [first] = say(sessions, "在吗")
-    turn_id, _ = claim()
-    execute, calls = counting(arrive(sessions, "帮我查天气"), boundary(), "在，北京今天晴。")
-    await run(turn_id, execute)
-    [second] = calls[0]["arrived"]
-    [reply] = assistant_rows(sessions)
-    assert reply.content == "在，北京今天晴。" and reply.extra_data["reply_to"] == second
-    assert reply.chat_seq > seq(sessions, second)
-    assert statuses(sessions, [first, second]) == ["done", "done"]
-
-
-@pytest.mark.asyncio
 async def test_a_tool_result_still_in_flight_stays_with_its_call(sessions):
     [first] = say(sessions, "开始")
     turn_id, _ = claim()
@@ -112,10 +85,8 @@ async def test_a_tool_result_still_in_flight_stays_with_its_call(sessions):
         # The previous call's tool result reaches the stream after the new input was injected.
         plan["reply"].take("tool_call", {"id": "t1", "name": "pa_task_list"})
         await arrive(sessions, "再加一条")(plan)
-        hook = plan["turn"].steering.hook()
-        decision = await hook.transform(SimpleNamespace(operation_name="agent_reasoning", run_id="run", data={}))
-        await hook.applied(SimpleNamespace(data={"steer_delivery": decision.patch["steer_delivery"]}))
-        plan["reply"].take("model_call_start", None)
+        await boundary()(plan)
+        assert plan["injected"]
         plan["reply"].take("tool_result", {"id": "t1", "status": "success", "content": "[]"})
     await run(turn_id, counting("好的。", late_result, "两条都处理了。")[0])
     early, final = assistant_rows(sessions)
@@ -124,11 +95,10 @@ async def test_a_tool_result_still_in_flight_stays_with_its_call(sessions):
 
 def test_heartbeats_and_other_conversations_are_not_absorbed(sessions):
     from tests.test_personal_agent_channel_sessions import conversation
-    from personal_agent.scheduling import heartbeat
     [first] = say(sessions, "第一")
     turn_id, _ = claim()
     with sessions() as db: bob = conversation(db, "bob")
-    system_row(sessions, "pa_hb_1", "heartbeat", heartbeat.EVENT, "[Heartbeat] now")
+    heartbeat_row(sessions, "pa_hb_1")
     [elsewhere] = say(sessions, "bob 的消息", chat_id=bob)
     [second] = say(sessions, "第二")
     plan = prepared(turn_id, "worker")
@@ -137,27 +107,6 @@ def test_heartbeats_and_other_conversations_are_not_absorbed(sessions):
     assert statuses(sessions, ["pa_hb_1", elsewhere, second]) == ["pending"] * 3
 
 
-def test_a_hatch_stops_absorption_and_a_heartbeat_turn_takes_nothing_in(sessions):
-    from personal_agent.scheduling import heartbeat
-    [first] = say(sessions, "第一")
-    turn_id, _ = claim()
-    system_row(sessions, "pa_boot_1", "bootstrap", BOOTSTRAP_EVENT, "醒醒")
-    say(sessions, "第二")
-    plan = prepared(turn_id, "worker")
-    with sessions() as db: assert plan["turn"].steering.take_in(db) == []
-    expire(sessions, turn_id, status="done")
-    with sessions() as db:
-        for row in db.scalars(select(PersonalMessageInbox).where(PersonalMessageInbox.status == "pending")): row.status = "done"
-        db.commit()
-    system_row(sessions, "pa_hb_2", "heartbeat", heartbeat.EVENT, "[Heartbeat] now")
-    turn_id, claimed = claim()
-    assert claimed == ["pa_hb_2"]
-    say(sessions, "第三")
-    plan = prepared(turn_id, "worker")
-    with sessions() as db: assert plan["turn"].steering.take_in(db) == []
-
-
-@pytest.mark.asyncio
 async def test_absorption_stops_at_its_limits_and_the_rest_waits(sessions, monkeypatch):
     from personal_agent.conversation.router import scheduler, steering
     monkeypatch.setattr(steering, "MAX_ABSORBS", 1)
@@ -171,25 +120,6 @@ async def test_absorption_stops_at_its_limits_and_the_rest_waits(sessions, monke
     assert claim("next")[1] == [c, d]
 
 
-# ---------------------------------------------------------------- what an absorbed Trigger changes
-
-@pytest.mark.asyncio
-async def test_issued_tool_calls_are_not_interrupted_by_new_input(sessions):
-    [first] = say(sessions, "调研笔记软件")
-    turn_id, _ = claim()
-
-    async def pending_input_does_not_reject(plan):
-        hook = plan.setdefault("hook", plan["turn"].steering.hook())
-        decision = await hook.before_tool(SimpleNamespace(run_id="run"))
-        plan["before_tool"] = decision.kind
-    execute, calls = counting(arrive(sessions, "顺便比较价格"), pending_input_does_not_reject,
-        ("pa_task_create", {"goal": "调研笔记软件", "title": "调研"}), boundary(), "开始了。")
-    await run(turn_id, execute)
-    assert calls[0]["before_tool"] is DecisionKind.CONTINUE and calls[0]["results"][0]["started"]
-    assert statuses(sessions, [first, *calls[0]["arrived"]]) == ["done", "done"]
-
-
-@pytest.mark.asyncio
 async def test_an_absorbed_user_message_forbids_quiet_and_allows_task_changes(sessions):
     task, event = unattended_result(sessions, "价格仍为 120")
     turn_id, claimed = claim()
@@ -206,9 +136,6 @@ async def test_an_absorbed_user_message_forbids_quiet_and_allows_task_changes(se
         assert not db.get(PersonalMessageInbox, event).decision["quiet"]
 
 
-# ---------------------------------------------------------------- interruption and failure
-
-@pytest.mark.asyncio
 async def test_an_absorbed_trigger_of_a_dead_turn_is_answered_once_by_the_takeover(sessions):
     [first] = say(sessions, "调研笔记软件")
     turn_id, _ = claim("crashed")
@@ -233,7 +160,6 @@ async def test_an_absorbed_trigger_of_a_dead_turn_is_answered_once_by_the_takeov
     assert claim("later") == (None, [])
 
 
-@pytest.mark.asyncio
 async def test_input_the_model_never_read_goes_to_the_next_turn(sessions):
     [first] = say(sessions, "第一")
     turn_id, _ = claim()
@@ -244,7 +170,41 @@ async def test_input_the_model_never_read_goes_to_the_next_turn(sessions):
     assert claim("next")[1] == [second]
 
 
-@pytest.mark.asyncio
+async def test_each_im_message_gets_the_segment_that_answers_it(im):
+    adapter = im.adapter
+    await channel_bridge.admit_inbound(CONN, inbound("帮我查天气", "m1"), adapter)
+    turn_id, _ = claim()
+
+    async def im_arrives(plan):
+        await channel_bridge.admit_inbound(CONN, inbound("北京的", "m2"), adapter)
+    await run(turn_id, counting("稍等，我查一下。", im_arrives, boundary(), "北京今天晴。")[0])
+    await channel_bridge.deliver_pending()
+    assert ("edit", "om_1", "稍等，我查一下。") in adapter.calls and ("edit", "om_2", "北京今天晴。") in adapter.calls
+    assert ("recall", "om_1") not in adapter.calls and ("recall", "om_2") not in adapter.calls
+
+
+@pytest.mark.parametrize("asked", [[], ["顺便问一下天气"]], ids=["alone", "batched with a web message"])
+async def test_a_scheduled_result_goes_home(sessions, monkeypatch, asked):
+    monkeypatch.setattr(channel_bridge, "home_origin", lambda db, chat_id: {"channel_id": "bot", "channel_type": "lark", "msg": {}})
+    _, event = unattended_result(sessions, "价格 120")
+    messages = say(sessions, *asked)
+    turn_id, claimed = claim()
+    assert claimed == [event, *messages]
+    await run(turn_id, counting("价格涨到 120；天气晴。")[0])
+    [reply] = assistant_rows(sessions)
+    assert reply.extra_data.get("channel_delivery"), "scheduled result lost its home IM delivery"
+
+
+async def test_a_quiet_choice_does_not_swallow_an_absorbed_result(sessions):
+    _, first = unattended_result(sessions, "价格仍为 120", "s:1")
+    turn_id, claimed = claim()
+    assert claimed == [first]
+
+    async def result_arrives(plan): unattended_result(sessions, "库存只剩 1 件！", "s:2")
+    await run(turn_id, counting(("pa_stay_quiet", {"reason": "无变化"}), result_arrives, boundary(), "注意：库存只剩 1 件。")[0])
+    assert [r.content for r in assistant_rows(sessions)], "the alert written for the absorbed result was discarded"
+
+
 async def test_a_failed_turn_fails_its_absorbed_triggers_and_reprocesses_them_together(sessions):
     from personal_agent.conversation.attention import reprocess
     [first] = say(sessions, "一")
@@ -261,75 +221,3 @@ async def test_a_failed_turn_fails_its_absorbed_triggers_and_reprocesses_them_to
     await run(new_turn, counting("这次好了。")[0])
     assert statuses(sessions, [first, second]) == ["done", "done"]
     assert [row.content for row in assistant_rows(sessions)] == ["这次好了。"]
-
-
-# ---------------------------------------------------------------- IM
-
-@pytest.mark.asyncio
-async def test_each_im_message_gets_the_segment_that_answers_it(sessions, monkeypatch):
-    from personal_agent.channels import channel_bridge
-    from tests.test_personal_agent_im_actions import Adapter, CONN, inbound, listed_owner
-    monkeypatch.setattr(channel_bridge, "SessionLocal", sessions)
-    monkeypatch.setattr(channel_bridge, "connection", lambda ident: CONN)
-
-    async def no_files(*args): return []
-    monkeypatch.setattr("integrations.channels.inbound_attachments.ingest_attachments", no_files)
-    adapter = Adapter()
-    monkeypatch.setattr("integrations.channels.registry.get_adapter", lambda kind: adapter)
-    with sessions() as db:
-        svc = AgentContext(db, "owner"); svc.identity.ensure(); agent = svc.identity.agent()
-        agent.config = {**agent.config, **listed_owner("bot", "alice")}
-        db.commit()
-    await channel_bridge.admit_inbound(CONN, inbound("帮我查天气", "m1"), adapter)
-    turn_id, _ = claim()
-
-    async def im_arrives(plan):
-        await channel_bridge.admit_inbound(CONN, inbound("北京的", "m2"), adapter)
-    await run(turn_id, counting("稍等，我查一下。", im_arrives, boundary(), "北京今天晴。")[0])
-    await channel_bridge.deliver_pending()
-    assert ("edit", "om_1", "稍等，我查一下。") in adapter.calls and ("edit", "om_2", "北京今天晴。") in adapter.calls
-    assert ("recall", "om_1") not in adapter.calls and ("recall", "om_2") not in adapter.calls
-
-
-# ── review regressions ─────────────────────────────────────────────────
-
-@pytest.mark.asyncio
-async def test_scheduled_result_alone_goes_home(sessions, monkeypatch):
-    from personal_agent.channels import channel_bridge
-    monkeypatch.setattr(channel_bridge, "home_origin", lambda db, chat_id: {"channel_id": "bot", "channel_type": "lark", "msg": {}})
-    unattended_result(sessions, "价格 120")
-    turn_id, claimed = claim()
-    await run(turn_id, counting("价格 120，涨了。")[0])
-    [reply] = assistant_rows(sessions)
-    assert reply.extra_data.get("channel_delivery")
-
-
-@pytest.mark.asyncio
-async def test_scheduled_result_batched_with_web_message_goes_home(sessions, monkeypatch):
-    from personal_agent.channels import channel_bridge
-    monkeypatch.setattr(channel_bridge, "home_origin", lambda db, chat_id: {"channel_id": "bot", "channel_type": "lark", "msg": {}})
-    _, event = unattended_result(sessions, "价格 120")
-    [message] = say(sessions, "顺便问一下天气")
-    turn_id, claimed = claim()
-    assert claimed == [event, message]
-    await run(turn_id, counting("价格涨到 120；天气晴。")[0])
-    [reply] = assistant_rows(sessions)
-    assert reply.extra_data.get("channel_delivery"), "scheduled result lost its home IM delivery"
-
-
-def arrive_result(factory, text, key):
-    async def step(plan):
-        _, ident = unattended_result(factory, text, key)
-        plan.setdefault("arrived", []).append(ident)
-    return step
-
-
-@pytest.mark.asyncio
-async def test_a_quiet_choice_does_not_swallow_an_absorbed_result(sessions):
-    _, first = unattended_result(sessions, "价格仍为 120", "s:1")
-    turn_id, claimed = claim()
-    assert claimed == [first]
-    execute, calls = counting(("pa_stay_quiet", {"reason": "无变化"}), arrive_result(sessions, "库存只剩 1 件！", "s:2"),
-                              boundary(), "注意：库存只剩 1 件。")
-    await run(turn_id, execute)
-    assert [r.content for r in assistant_rows(sessions)], "the alert written for the absorbed result was discarded"

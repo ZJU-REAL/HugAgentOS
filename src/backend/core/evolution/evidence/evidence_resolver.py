@@ -1,18 +1,13 @@
-"""Evidence Resolver — 把分散在四个存储里的证据解析成一个不可变 pack（P2）.
+"""Evidence Resolver：把分散在四个存储里的证据解析成一个不可变 pack。
 
-上游（意图聚类 / 工具序列模式）只知道 Episode 的 id 和它检索过什么；这里把
-它们变成 :class:`CapabilityEvidencePackV2`：
+* Episode 证据直接来自 episode views；
+* L2 procedures 由 loop 侧解析，这里补上 :class:`EvidenceRef`；
+* L3 relations 来自 Episode 记录的检索事件，实体文本从 ref-shadow 的 preview 兜底解析，
+  Neo4j 不可用时证据仍可反查；
+* L1 只投影成策略引用；共享技能里出现 L1 原文即违规，由 ``pack.validate()`` 拒绝。
 
-* Episode 证据直接来自 episode views（PostgreSQL 已经装配好的形态）；
-* L2 procedures 由 loop 侧解析（内容 + mref），这里补上 :class:`EvidenceRef`；
-* L3 relations 来自 Episode 记录的检索事件（relation_id / predicate /
-  confidence 都在事件负载里），实体文本从 ref-shadow 的 preview 兜底解析——
-  Neo4j 不可用时证据仍然可反查，只是少了展示文本；
-* L1 永远只投影成策略引用。共享技能里出现任何一条 L1 原文都是违规，
-  由 ``pack.validate()`` 拒绝。
-
-隔离在这里执行：pack 只收 scope 覆盖的 Episode / 记忆 / 关系。产出内容寻址，
-同一批证据永远解析出同一个 ``pack_id``。
+隔离在这里执行：pack 只收 scope 覆盖的证据。产出内容寻址，同一批证据永远解析出
+同一个 ``pack_id``。
 """
 
 from __future__ import annotations
@@ -38,13 +33,14 @@ def _relation_display(
 ) -> Dict[str, str]:
     """(source, relationship, target) for one traced relation.
 
-    The trace event deliberately carries refs, not entity text. The shadow row's
-    preview is exactly ``"A → 关系 → B"``, so it recovers the display text
-    without touching Neo4j — and degrades to empty strings, never to a failure.
+    The trace event carries refs, not entity text. The shadow row's preview is
+    exactly ``"A → 关系 → B"``, which recovers the text without touching Neo4j;
+    a miss degrades to empty strings.
     """
+    empty = {"source": "", "relationship": "", "target": ""}
     content_hash = str(relation.get("content_hash") or "")
     if not content_hash:
-        return {"source": "", "relationship": "", "target": ""}
+        return empty
     try:
         from core.memory.ref_shadow import resolve_ref
 
@@ -60,7 +56,7 @@ def _relation_display(
             return {"source": parts[0], "relationship": parts[1], "target": parts[2]}
     except Exception as exc:  # noqa: BLE001 - display text is best-effort
         logger.debug("[evidence-resolver] relation display lookup failed: %s", exc)
-    return {"source": "", "relationship": "", "target": ""}
+    return empty
 
 
 def _episode_entry(view: Dict[str, Any]) -> Dict[str, Any]:
@@ -93,8 +89,9 @@ def resolve_capability_pack(
     different tenant is dropped, never silently included — a workspace skill
     must not be compiled from another tenant's behaviour.
     """
-    scope = dict(scope or {"level": "workspace"})
-    scope_level = str(scope.get("level") or "workspace")
+    scope = dict(scope or {})
+    scope_level = str(scope.pop("level", "") or "workspace")
+    tenant_id = tenant_id or "default"
 
     episodes: List[Dict[str, Any]] = []
     failures: List[Dict[str, Any]] = []
@@ -107,8 +104,7 @@ def resolve_capability_pack(
     signatures: set = set()
 
     for view in views:
-        view_tenant = str(view.get("tenant_id") or "default")
-        if view_tenant != (tenant_id or "default"):
+        if str(view.get("tenant_id") or "default") != tenant_id:
             # 跨租户证据直接丢弃：隔离是 resolver 的责任，不是调用方的默契。
             continue
         entry = _episode_entry(view)
@@ -137,7 +133,7 @@ def resolve_capability_pack(
             )
             negatives.append(entry)
 
-    # ── L3：Episode 检索到过的图谱关系，带稳定 relation_id ────────────────────
+    # L3：Episode 检索到过的图谱关系，带稳定 relation_id。
     graph_context: List[Dict[str, Any]] = []
     seen_relations: set = set()
     for view in views:
@@ -170,14 +166,14 @@ def resolve_capability_pack(
         if len(graph_context) >= _MAX_RELATIONS:
             break
 
-    # ── L2：procedures 补齐 EvidenceRef（引用进血缘，内容进文档） ─────────────
+    # L2：引用进血缘，内容进文档。
     typed_procedures: List[Dict[str, Any]] = []
     for procedure in list(procedures)[:_MAX_PROCEDURES]:
         ref = EvidenceRef(
             layer=LAYER_PROCEDURE,
             external_id=str(procedure.get("ref") or ""),
             content_hash=str(procedure.get("content_hash") or ""),
-            tenant_id=tenant_id or "default",
+            tenant_id=tenant_id,
             workspace_id=str(procedure.get("workspace_id") or "default"),
             user_id=str(procedure.get("user_id") or ""),
             confidentiality=str(procedure.get("confidentiality") or "private"),
@@ -192,7 +188,7 @@ def resolve_capability_pack(
             }
         )
 
-    # ── L1：只投影策略引用。个性化在运行时绑定，绝不进共享技能正文。──────────
+    # L1：只投影策略引用。个性化在运行时绑定，绝不进共享技能正文。
     profile_policy_refs: List[Dict[str, Any]] = []
     if users - {""}:
         profile_policy_refs.append(
@@ -216,14 +212,10 @@ def resolve_capability_pack(
     }
 
     return CapabilityEvidencePackV2(
-        candidate_scope={"level": scope_level, "tenant_id": tenant_id or "default", **{
-            k: v for k, v in scope.items() if k not in ("level",)
-        }},
+        candidate_scope={"level": scope_level, "tenant_id": tenant_id, **scope},
         intent_cluster={
             "representative": str(cluster.get("representative") or "")[:160],
-            "task_types": sorted(
-                {e["task_type"] for e in episodes if e["task_type"]}
-            ),
+            "task_types": sorted({e["task_type"] for e in episodes}),
             "excluded_task_types": [
                 str(t)
                 for rule in ordering_constraints
@@ -239,6 +231,5 @@ def resolve_capability_pack(
         failure_recoveries=failures[:_MAX_FAILURES],
         negative_examples=negatives[:_MAX_FAILURES],
         required_tools=tools,
-        forbidden_tools=[],
         support=support,
     )

@@ -4,16 +4,6 @@ import { Spinner } from './ComposerStrip';
 import type { PlanProgressState } from '../../types';
 import { t } from '../../i18n';
 
-/* ───────────────────────────────────────────
-   Agent plan card — the update_plan checklist,
-   shown inside the latest reply just above its
-   tool calls. Fed by chatStore planProgress.
-   Manual plan-mode plans show in PlanStrip while
-   running and as a PlanCard line afterwards.
-   A plain list of steps, always open, in neutral
-   tones: the current step carries the only motion.
-   ─────────────────────────────────────────── */
-
 type StepStatus = PlanProgressState['steps'][number]['status'] | 'stopped';
 
 /** One outline ring per status, plus the mark drawn inside it. */
@@ -39,7 +29,8 @@ function StepGlyph({ status }: { status: StepStatus }) {
   );
 }
 
-/** Memoized: the reply it sits in re-renders on every streamed token, the plan does not. */
+/** The update_plan checklist; manual plan-mode plans show in PlanStrip / PlanCard instead.
+ *  Memoized: the reply it sits in re-renders on every streamed token, the plan does not. */
 export const AgentPlanCard = memo(function AgentPlanCard({ chatId }: { chatId: string }) {
   const view = usePlanView(chatId);
   if (!view) return null;

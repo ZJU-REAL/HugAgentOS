@@ -1,9 +1,5 @@
-"""Server-side check of the sites permission (``sites_enabled``).
-
-Sites used to ride on the lab permission; they now have their own capability bit with the
-same layered resolution (personal → role → team → system default, on by default). The
-management API and the agent's publish/list callbacks both check it. Public site hosting
-(``/site/{slug}``) stays open to visitors.
+"""Check of the ``sites_enabled`` capability for the management API and the agent's publish/list
+callbacks. Public site hosting (``/site/{slug}``) stays open to visitors.
 """
 
 from __future__ import annotations

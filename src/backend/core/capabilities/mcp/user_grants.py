@@ -9,7 +9,11 @@ import json
 import logging
 from typing import Any, Callable, Dict, Iterable, List
 
-from core.capabilities.mcp.oauth_storage import OAuthBundleStorage, build_oauth_provider
+from core.capabilities.mcp.oauth_storage import (
+    OAuthBundleStorage,
+    build_oauth_provider,
+    compact_json,
+)
 from core.db.engine import SessionLocal
 from core.db.models import AdminMcpServer, McpUserGrant
 from core.infra.crypto import decrypt_secret, encrypt_secret
@@ -36,7 +40,7 @@ class UserGrantStorage(OAuthBundleStorage):
 
 
 def _seal(bundle: Dict[str, Any]) -> str:
-    return encrypt_secret(json.dumps(bundle, ensure_ascii=False, separators=(",", ":")))
+    return encrypt_secret(compact_json(bundle))
 
 
 def save(db: Session, *, server_id: str, user_id: str, bundle: Dict[str, Any]) -> None:

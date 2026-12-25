@@ -1,10 +1,14 @@
 """Turn file attachments into context: file handles for documents, base64 for images."""
 from __future__ import annotations
 from core.files import artifact_bytes
+from core.files.constants import SOURCE_AI_GENERATED, SOURCE_USER_UPLOAD
 import base64
 from typing import Any, Dict, List, Optional
 import logging
 logger = logging.getLogger(__name__)
+
+_SOURCE_LABELS = {SOURCE_USER_UPLOAD: "用户上传", SOURCE_AI_GENERATED: "AI 生成"}
+
 
 def fetch_image_base64(
     f: Dict[str, Any],
@@ -60,12 +64,6 @@ def build_file_context(uploaded_files: List[Dict[str, Any]]) -> str:
     )
 
 
-def describe_source(source: str) -> str:
-    from core.files.constants import SOURCE_AI_GENERATED, SOURCE_USER_UPLOAD
-
-    return {SOURCE_USER_UPLOAD: "用户上传", SOURCE_AI_GENERATED: "AI 生成"}.get(source, "")
-
-
 def build_historical_files_context(historical_files: List[Dict[str, Any]]) -> str:
     """Build a compact summary block for files from previous turns.
 
@@ -88,17 +86,15 @@ def build_historical_files_context(historical_files: List[Dict[str, Any]]) -> st
         mime = f.get("mime_type") or ""
         summary = (f.get("summary") or "").strip()
         source = f.get("source") or ""
-        deleted = bool(f.get("deleted"))
 
-        source_label = describe_source(source)
         header_parts = [f"file_id: {file_id}"]
-        if source_label:
-            header_parts.append(source_label)
+        if source in _SOURCE_LABELS:
+            header_parts.append(_SOURCE_LABELS[source])
         if mime:
             header_parts.append(mime)
         header = f"- {name}  ({', '.join(header_parts)})"
 
-        if deleted:
+        if f.get("deleted"):
             lines.append(header + "  [文件已删除，无法读取]")
             continue
 
@@ -107,7 +103,7 @@ def build_historical_files_context(historical_files: List[Dict[str, Any]]) -> st
         # directly with Read/Edit/Write — better suited than read_artifact for
         # "modify HTML/CSS/MD/source code" text-editing scenarios, and changes sync
         # back to "My Space" immediately.
-        if name and source == ai_source():
+        if name and source == SOURCE_AI_GENERATED:
             lines.append(f"  沙盒路径: /myspace/{name}   ← 用 Read/Edit/Write 直接读改写")
         if summary:
             indented = "\n".join(f"  {ln}" for ln in summary.splitlines())
@@ -124,10 +120,3 @@ def build_historical_files_context(historical_files: List[Dict[str, Any]]) -> st
         "`read_artifact(file_id, offset, limit)` 拿解析后的文本。"
     )
     return header + "\n\n" + "\n".join(lines)
-
-
-def ai_source() -> str:
-    """Lazy resolve to avoid circular import at module load."""
-    from core.files.constants import SOURCE_AI_GENERATED
-
-    return SOURCE_AI_GENERATED

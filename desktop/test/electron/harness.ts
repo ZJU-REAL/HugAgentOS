@@ -1,5 +1,4 @@
-// Launches the real shell (fixtures/main.ts: real UI shell + fake service modules) with
-// Playwright's _electron, each run in its own temporary profile/config root.
+// Launches the real shell (fixtures/main.ts) with Playwright's _electron, each run in its own temporary profile root.
 import { _electron, type ElectronApplication, type Page } from 'playwright';
 import { mkdtempSync } from 'node:fs';
 import os from 'node:os';
@@ -7,14 +6,12 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 
 const here = import.meta.dirname;
-export const desktopDir = path.resolve(here, '..', '..');
-const require = createRequire(path.join(desktopDir, 'package.json'));
+const require = createRequire(import.meta.url);
 
 export interface Launched {
   app: ElectronApplication;
   root: string;
   main: Page;
-  logs: string[];
 }
 
 export async function launch(env: Record<string, string> = {}, root = mkdtempSync(path.join(os.tmpdir(), 'hug-shell-'))): Promise<Launched> {
@@ -24,12 +21,10 @@ export async function launch(env: Record<string, string> = {}, root = mkdtempSyn
     args: [path.join(here, 'fixtures')],
     env: { ...process.env, HUGAGENT_TEST_ROOT: root, ...env } as Record<string, string>,
   });
-  const logs: string[] = [];
-  app.process().stderr?.on('data', (d: Buffer) => logs.push(d.toString()));
   const main = await app.firstWindow();
-  await main.waitForSelector('#ready', { timeout: 20_000 });
+  await main.waitForURL((url) => url.protocol === 'http:', { waitUntil: 'load', timeout: 20_000 });
   await waitFor(app, () => !!(globalThis as any).__shellTest);
-  return { app, root, main, logs };
+  return { app, root, main };
 }
 
 /** Poll a main-process predicate. */

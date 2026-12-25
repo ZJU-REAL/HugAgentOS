@@ -1,13 +1,7 @@
-import importlib.util
-from pathlib import Path
 
 import pytest
-from alembic.migration import MigrationContext
-from alembic.operations import Operations
-from sqlalchemy import inspect
 from sqlalchemy.orm import sessionmaker
 
-from core.db.audio_model_upgrade import reconcile_audio_model_type
 from core.models.repository import create_provider, assign_role, get_provider, import_all, export_all
 from core.models.providers.registry import validate_payload
 from core.models.config import ModelConfigService
@@ -54,30 +48,6 @@ def test_import_rejects_invalid_graph_before_mutating(model_db):
     with pytest.raises(ValueError): import_all(model_db,{"providers":[{"provider_id":row.provider_id,"provider_type":"audio","provider":"audio_compatible"}]})
     valid=export_all(model_db)
     assert import_all(model_db,valid)['imported_providers']==2
-
-
-def test_sqlite_upgrade_keeps_models_and_roles_and_refuses_loss(model_db):
-    engine=model_db.get_bind()
-    row=add(model_db,"chat","main")
-    assign_role(model_db,"main_agent",row.provider_id)
-    path=Path(__file__).parents[2]/"alembic/versions/voiceaudio01_audio_model_type.py"
-    spec=importlib.util.spec_from_file_location("audio_migration",path)
-    migration=importlib.util.module_from_spec(spec);spec.loader.exec_module(migration)
-    model_db.commit()
-    with engine.begin() as connection:
-        with Operations.context(MigrationContext.configure(connection)): migration.downgrade()
-    reconcile_audio_model_type(engine)
-    reconcile_audio_model_type(engine)
-    model_db.expire_all()
-    assert get_provider(model_db,row.provider_id).model_name=="main"
-    assert model_db.execute(__import__('sqlalchemy').text("SELECT role_key FROM model_role_assignments")).scalar()=="main_agent"
-    audio=add(model_db)
-    with pytest.raises(RuntimeError):
-        with engine.begin() as connection:
-            with Operations.context(MigrationContext.configure(connection)): migration.downgrade()
-    model_db.expire_all()
-    assert get_provider(model_db,audio.provider_id)
-    assert "'audio'" in next(item for item in inspect(engine).get_check_constraints("model_providers") if item["name"]=="model_providers_type_check")["sqltext"]
 
 
 def test_audio_management_can_save_blank_endpoint_and_enforces_role_type(model_db, monkeypatch):

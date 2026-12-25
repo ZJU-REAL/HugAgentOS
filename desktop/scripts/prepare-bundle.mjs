@@ -31,6 +31,7 @@ const npmCommand =
   process.platform === "win32" ? process.env.ComSpec || "cmd.exe" : "npm";
 const npmPrefix =
   process.platform === "win32" ? ["/d", "/s", "/c", "npm.cmd"] : [];
+const pythonUtf8 = { PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" };
 const desktopVersion = readDesktopVersion(desktopDir);
 const bundleFlavor = process.env.HUGAGENT_DESKTOP_BUNDLE || "full";
 if (!["full", "thin"].includes(bundleFlavor)) {
@@ -101,12 +102,7 @@ if (existsSync(ceBuilder)) {
     maxRetries: 3,
     retryDelay: 200,
   });
-  run("uv", ceArgs, {
-    env: {
-      PYTHONUTF8: "1",
-      PYTHONIOENCODING: "utf-8",
-    },
-  });
+  run("uv", ceArgs, { env: pythonUtf8 });
 } else {
   console.log(
     "[desktop] CE generator not present; staging the current derived CE repository",
@@ -163,7 +159,6 @@ const revision = spawnSync("git", ["rev-parse", "HEAD"], {
 });
 if (revision.status !== 0)
   throw new Error("Unable to resolve the Git revision for the bundle.");
-mkdirSync(generatedRoot, { recursive: true });
 writeFileSync(
   join(generatedRoot, "desktop-bundle.json"),
   `${JSON.stringify(
@@ -199,12 +194,7 @@ run(
     "--output",
     generatedArchive,
   ],
-  {
-    env: {
-      PYTHONUTF8: "1",
-      PYTHONIOENCODING: "utf-8",
-    },
-  },
+  { env: pythonUtf8 },
 );
 
 console.log(`[desktop] Local server payload ready: ${generatedArchive}`);

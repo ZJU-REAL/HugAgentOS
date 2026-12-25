@@ -148,8 +148,7 @@ def render(db, agent, row):
     body = "\n\n".join(lines)
     tail = ["", "=== 白天的记忆改动 ===", *changes] if changes else []
     text = redact("\n".join(head) + body + "\n" + "\n\n".join(tail))
-    return {"sid": sid, "text": text, "owner_words": owner_words, "changes": len(changes),
-            "day": str(receipt.get("at") or "")[:10]}
+    return {"sid": sid, "text": text, "owner_words": owner_words, "changes": len(changes)}
 
 
 def split(text, limit=PART_MAX_CHARS):

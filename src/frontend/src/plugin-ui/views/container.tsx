@@ -5,7 +5,7 @@ import { DockButton, DockGroup, DockSlot, ViewerLoading, ViewerMessage } from '.
 import { IconButton } from '../../components/ui';
 import { t } from '../../i18n';
 import { fillTemplate, resolveText } from '../i18n';
-import { readArray, readNumber, readRecord, readRecords, readText } from '../pointer';
+import { isRecord, readArray, readNumber, readRecord, readRecords, readText } from '../pointer';
 import { usableActions, type ViewContext, type ViewProps } from '../ViewProps';
 import type { ChildViewSpec, ViewAction } from '../types';
 import { InlineActions, RawValue } from './shared';
@@ -21,13 +21,12 @@ interface TreeNode {
   children: TreeNode[];
 }
 
-/** Walk the payload into a tree using the manifest's pointers. */
 function buildTree(data: unknown, map: Record<string, unknown>, maxLevels: number): TreeNode | null {
   const visit = (record: Record<string, unknown>, level: number, path: string): TreeNode | null => {
     const label = readText(record, map.label);
     if (!label) return null;
     const children = (level < maxLevels ? readArray(record, map.children) : [])
-      .filter((child): child is Record<string, unknown> => child !== null && typeof child === 'object' && !Array.isArray(child))
+      .filter(isRecord)
       .map((child, index) => visit(child, level + 1, `${path}.${index}`))
       .filter((child): child is TreeNode => child !== null);
     const declared = readNumber(record, map.badge);
@@ -262,11 +261,7 @@ function flatten(
       raw: row,
       depth: declaredDepth !== undefined ? Math.min(MAX_DEPTH, Math.max(0, declaredDepth)) : depth,
     });
-    const children = readArray(row, map.children).filter(
-      (child): child is Record<string, unknown> =>
-        child !== null && typeof child === 'object' && !Array.isArray(child),
-    );
-    if (children.length > 0) flatten(children, map, depth + 1, out);
+    flatten(readRecords(row, map.children), map, depth + 1, out);
   }
 }
 

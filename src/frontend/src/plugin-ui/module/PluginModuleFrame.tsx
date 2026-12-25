@@ -1,19 +1,4 @@
 import { resourceBinding, resourceAssetUrl } from './resource';
-/**
- * Host for an L2 plugin module.
- *
- * The module's assets live inside the plugin package and are served from
- * `/v1/plugins/{slug}/web/…`; none of that code is part of the host frontend
- * build. It runs in a sandboxed iframe with `allow-scripts` but deliberately
- * **without** `allow-same-origin`, so the frame is a null origin: inline script
- * cannot read the host's cookies or localStorage, and cannot call `/api` with
- * the user's session. The same posture the artifact preview already uses.
- *
- * If the module fails to load or never completes the handshake, the view falls
- * back to whatever L0 spec the manifest declared — a broken module degrades to
- * a plain card instead of a blank panel.
- */
-
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 
 import { pluginWebAssetUrl } from '../../api';
@@ -41,6 +26,11 @@ export interface PluginModuleFrameProps {
   onChatSend?: (text: string) => void;
 }
 
+/**
+ * Host for an L2 plugin module: assets served from the plugin package, run in a
+ * null-origin iframe (see bridge.ts). A module that fails to load or never
+ * completes the handshake degrades to the L0 view its manifest declares.
+ */
 export function PluginModuleFrame(props: PluginModuleFrameProps) {
   const binding = resourceBinding(props.payload, props.module);
   const identity = [props.slug, props.module.id, props.module.entry, binding?.resource_id,
@@ -79,10 +69,7 @@ function ModuleFrameContent({
     void resourceAssetUrl(binding, controller.signal).then(setAssetSrc).catch(() => { if (!controller.signal.aborted) setStatus("failed"); });
     return () => controller.abort();
   }, [binding]);
-  const ordinarySrc = useMemo(() => {
-    const url = new URL(pluginWebAssetUrl(slug, module.entry), location.href);
-    return url.href;
-  }, [slug, module.entry]);
+  const ordinarySrc = useMemo(() => new URL(pluginWebAssetUrl(slug, module.entry), location.href).href, [slug, module.entry]);
   const src = binding ? assetSrc : ordinarySrc;
   const bridgeRef = useRef<ReturnType<typeof attachBridge> | null>(null);
   const isDark = themeMode === 'dark' || (themeMode === 'system' && systemPrefersDark());
@@ -98,7 +85,7 @@ function ModuleFrameContent({
       onNewTab: () => handlersRef.current.onNewTab?.(),
       onOpenCanvas: (canvasId) => handlersRef.current.onOpenCanvas?.(canvasId),
       onChatSend: (text) => handlersRef.current.onChatSend?.(text),
-      onHeight: (height) => setAutoHeight(height),
+      onHeight: setAutoHeight,
       onReady: () => setStatus('ready'),
       onError: () => setStatus('failed'),
   }));
@@ -140,7 +127,6 @@ function ModuleFrameContent({
             actions={module.fallback.actions}
             output={payload}
             toolName={toolName}
-            onOpenCanvas={onOpenCanvas}
           />
         </div>
       );
@@ -168,8 +154,7 @@ function ModuleFrameContent({
         className="jx-pv-moduleFrame"
         src={src || undefined}
         title={resolveText(module.title, module.id)}
-        // No allow-same-origin on purpose: keeps the frame at a null origin so
-        // it cannot reach the host's storage or authenticated API.
+        // No allow-same-origin on purpose: the null origin cannot reach the host's storage or authenticated API.
         sandbox="allow-scripts"
         referrerPolicy="no-referrer"
         loading={module.surface === 'canvas' ? 'eager' : 'lazy'}

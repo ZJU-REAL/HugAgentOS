@@ -13,10 +13,10 @@ import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { formatStatus } from '../net/index.ts';
 import {
-  availableSpace, fileSha256, fileSize, gb, type RuntimeDownload, type VerifiedArchive,
+  availableSpace, fileSize, gb, sha256File, type RuntimeDownload, type VerifiedArchive,
 } from '../payload/index.ts';
 import { SPACE_MARGIN_BYTES } from '../constants.ts';
-import { localServerStrings as S } from '../strings/index.ts';
+import { localServerStrings as S } from '../strings/local-server.ts';
 import { attemptAsync, errorText } from '../util/errors.ts';
 import { trimTrailingSlashes } from '../util/url.ts';
 
@@ -136,7 +136,7 @@ async function fetchFrom(
 
 /** Compare against the signed manifest; hashes the file only when no streamed digest exists. */
 async function verify(file: string, expected: string, streamed: string | null): Promise<string> {
-  const actual = streamed ?? (await fileSha256(file));
+  const actual = streamed ?? (await sha256File(file));
   if (actual.toLowerCase() !== expected.toLowerCase()) {
     await rm(file, { force: true });
     throw new Error(S.downloadHashMismatch);

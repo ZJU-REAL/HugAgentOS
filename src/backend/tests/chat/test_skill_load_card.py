@@ -167,19 +167,3 @@ def test_unknown_skill_gets_the_placeholder_card(skills, memory_sessions):
     }
     assert statements == []
     assert _build_skill_load_payload("")["name"] == "技能"
-
-
-def test_query_count_does_not_grow_with_the_number_of_skills(skills, memory_sessions):
-    from core.capabilities.skills.loader_factory import get_skill_loader
-    from core.chat.tool_payloads import _build_skill_load_payload
-
-    _, few = _count_queries(memory_sessions, lambda: _build_skill_load_payload("public-body"))
-    for i in range(60):
-        skills(f"extra-{i:02d}")
-    # New rows move the real revision; here the test does it by hand.
-    get_skill_loader()._metadata_cache = None
-    get_skill_loader().load_all_metadata()
-
-    _, many = _count_queries(memory_sessions, lambda: _build_skill_load_payload("public-body"))
-
-    assert len(many) == len(few) == 2

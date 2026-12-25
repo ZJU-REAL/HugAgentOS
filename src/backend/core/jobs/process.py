@@ -6,6 +6,7 @@ import sys
 from dataclasses import dataclass
 from typing import Any
 
+from core.db.threads import run_db
 from core.sandbox import ProcessRequest, get_sandbox_provider
 from core.sandbox.providers.opensandbox.recovery import (
     execution_reference,
@@ -32,20 +33,24 @@ class Execution:
     # Base the runner reports to; a launch that never calls back invalidates it.
     callback_base: str = ""
 
-    async def poll(self, wait_ms=250):
+    async def _exchange(self, **kwargs):
+        """One stdin write or poll, while the process is still running."""
         sid = self.result.get("session_id")
         if sid and self.result.get("status") == "running":
             self.result = await self.provider.write_stdin(
                 sid,
                 sandbox_session_id=self.request.session_id,
                 user_id=self.request.user_id,
-                yield_time_ms=wait_ms,
+                **kwargs,
             )
         return self.result
 
+    async def poll(self, wait_ms=250):
+        return await self._exchange(yield_time_ms=wait_ms)
+
     async def stop(self):
         # Renew atomically before I/O: a stale monitor must never kill a new owner.
-        if not state.renew(self.job_id, self.attempt_id):
+        if not await run_db(state.renew, self.job_id, self.attempt_id):
             await self.release()
             return False
         return await asyncio.wait_for(self._stop(), timeout=15)
@@ -57,22 +62,16 @@ class Execution:
         )
 
     async def _stop(self):
-        sid = self.result.get("session_id")
-        if sid and self.result.get("status") == "running":
-            self.result = await self.provider.write_stdin(
-                sid,
-                sandbox_session_id=self.request.session_id,
-                user_id=self.request.user_id,
-                chars="\x03",
-                yield_time_ms=1000,
-            )
-            for _ in range(10):
-                if self.result.get("status") != "running":
-                    break
-                await self.poll(1000)
+        await self._exchange(chars="\x03", yield_time_ms=1000)
+        for _ in range(10):
+            if self.result.get("status") != "running":
+                break
+            await self.poll(1000)
         if self.result.get("status") != "exited" or self.result.get("error"):
             raise RuntimeError("无法确认原作业进程已停止，禁止自动重启")
-        return state.save_execution(self.job_id, self.attempt_id, phase="exited")
+        return await run_db(
+            state.save_execution, self.job_id, self.attempt_id, phase="exited"
+        )
 
     async def receipt(self):
         try:
@@ -153,16 +152,20 @@ async def launch(row, sandbox_launch=None):
         f"exec {interpreter} -u _runner.py > runner.log 2>&1"
     )
     req = request_for(row, script, sandbox_launch)
-    current = state.snapshot(row["job_id"])
+    current = await run_db(state.snapshot, row["job_id"])
     if current["status"] != "pending":
         raise RuntimeError("作业在准备期间已取消")
-    if not state.save_execution(row["job_id"], attempt, phase="launching", directory=directory):
+    if not await run_db(
+        state.save_execution, row["job_id"], attempt, phase="launching", directory=directory
+    ):
         raise RuntimeError("作业执行权已转移")
     result = await provider.start_process(req, yield_time_ms=250)
     managed = Execution(row["job_id"], attempt, directory, req, result, provider, callback)
     try:
         ref = await execution_reference(provider, result.get("session_id"), req)
-        state.save_execution(row["job_id"], attempt, phase="launched", reference=ref)
+        await run_db(
+            state.save_execution, row["job_id"], attempt, phase="launched", reference=ref
+        )
     except BaseException:
         await managed.stop()
         raise

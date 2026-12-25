@@ -3,7 +3,6 @@
 from .state import (
     allow_session,
     get_all_pending,
-    get_pending,
     get_ui_queue,
     has_pending,
     list_pending_chat_ids,
@@ -15,7 +14,6 @@ from .shared import get_all_pending_shared, list_pending_chat_ids_shared, set_de
 __all__ = [
     "allow_session",
     "get_all_pending",
-    "get_pending",
     "get_ui_queue",
     "has_pending",
     "list_pending_chat_ids",

@@ -1,11 +1,4 @@
-/**
- * The single prop contract every view in the material library implements.
- *
- * Adding a new view kind means: write a component taking `ViewProps`, register
- * it in `registry.ts`, and add its name to the backend's `VIEW_KINDS`. Nothing
- * else in the host needs to change — that is the extensibility the library is
- * built for.
- */
+/** The prop contract of every view. Adding a view kind: see README.md. */
 
 import type { ReactNode } from 'react';
 import type { ViewAction, ViewKind, ViewMap } from './types';
@@ -35,7 +28,6 @@ export interface ViewContext {
   viewTitle?: string;
   /** Report a better title parsed out of the payload (updates the canvas tab). */
   setTitle?: (title: string) => void;
-  /** Open the host's detail modal. */
   openDetail?: (title: string, body: ReactNode) => void;
   /** Run a declared action; the host handles the proxy call and paging. */
   runAction?: (
@@ -43,7 +35,6 @@ export interface ViewContext {
     scopes: { node?: unknown; item?: unknown },
     opts?: { page?: number; filters?: Record<string, string[]> },
   ) => void;
-  /** Outcome of the action currently being displayed, if any. */
   outcome?: ActionOutcome | null;
   /** Dismiss the current action outcome (views that render it in their own chrome). */
   closeOutcome?: () => void;
@@ -54,9 +45,7 @@ export interface ViewContext {
 export interface ViewProps {
   /** Business payload after `unwrap`. */
   data: unknown;
-  /** Field mapping from the manifest. */
   map: ViewMap;
-  /** Actions declared on this view. */
   actions?: ViewAction[];
   ctx: ViewContext;
 }

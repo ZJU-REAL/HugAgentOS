@@ -3,8 +3,6 @@ from core.harness.context_items import reminder_item
 from core.harness.hooks import Decision, FailureMode, HookSpec, HookStage
 
 
-
-
 class IterationBudgetHook:
     def __init__(self, threshold=2):
         from core.config.settings import env_bool as _bool, env_value as _env

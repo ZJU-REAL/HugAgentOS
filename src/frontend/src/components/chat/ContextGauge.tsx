@@ -5,7 +5,7 @@ import { useContextUsageView } from './useContextUsageView';
 import { CONTEXT_CATEGORIES } from '../../constants/chat';
 
 /** 上下文快用满了才出现：点开看被什么占了，一键压缩。平时在运行监控里看。 */
-export function ContextGauge({ draftKey, onCompact }: { draftKey?: string; onCompact?: () => void } = {}) {
+export function ContextGauge({ draftKey, onCompact }: { draftKey?: string; onCompact?: () => void }) {
   const [open, setOpen] = useState(false);
   const view = useContextUsageView(draftKey);
   // Only a real window can say "almost full"; with no window there is nothing to warn about.
@@ -30,5 +30,3 @@ export function ContextGauge({ draftKey, onCompact }: { draftKey?: string; onCom
     <button type="button" className="jx-composerChip jx-ctxGauge" data-level={view.level} aria-label={t('上下文占用 {pct}%', { pct })}>{pct}%</button>
   </Popover>;
 }
-
-export default ContextGauge;

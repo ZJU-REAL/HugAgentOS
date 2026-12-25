@@ -22,8 +22,6 @@ interface AuthState {
 
   setAuthUser: (user: AuthUser | null) => void;
   setAvatarUrl: (avatarUrl: string | null) => void;
-  setAuthChecking: (v: boolean) => void;
-  setAuthExpiredUrl: (url: string | null) => void;
   triggerExpired: (loginUrl?: string) => void;
   initAuth: () => Promise<void>;
   doLogout: () => Promise<void>;
@@ -109,8 +107,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       authUser: state.authUser ? { ...state.authUser, avatar_url: avatarUrl || undefined } : state.authUser,
     }));
   },
-  setAuthChecking: (v) => set({ authChecking: v }),
-  setAuthExpiredUrl: (url) => set({ authExpiredUrl: url }),
 
   triggerExpired: (loginUrl?: string) => {
     const state = get();
@@ -153,7 +149,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
 
     authInitPromise = (async () => {
-    // Register global 401 handler
       onUnauthorized((loginUrl: string) => {
         get().triggerExpired(loginUrl);
       });

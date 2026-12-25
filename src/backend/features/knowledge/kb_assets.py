@@ -1,4 +1,3 @@
-"""kb assets responsibilities."""
 from __future__ import annotations
 import os
 import uuid
@@ -21,7 +20,7 @@ def multimodal_indexing_enabled(indexing_config: Optional[dict]) -> bool:
     return (os.getenv("KB_MULTIMODAL_INDEXING", "true") or "").strip().lower() not in ("false", "0", "no",)
 
 def asset_public_url(asset_id: str) -> str:
-    """Frontend-resolvable URL for an asset. Matches the route in ``api/routes/v1/kb.py``."""
+    """Frontend-resolvable URL for an asset. Matches the route in ``api/kb_assets.py``."""
     prefix = (os.getenv("KB_ASSET_URL_PREFIX", "/api") or "").rstrip("/")
     return f"{prefix}/v1/catalog/kb/assets/{asset_id}"
 
@@ -44,10 +43,7 @@ def is_worth_indexing(asset: RawAsset) -> bool:
 
 def locate_parent_chunk(parents: Sequence, placeholder: str) -> Optional[object]:
     """Find the parent chunk whose text references this asset."""
-    for parent in parents:
-        if placeholder and placeholder in (parent.content or ""):
-            return parent
-    return None
+    return next((p for p in parents if placeholder and placeholder in (p.content or "")), None)
 
 def rewrite_placeholder(parents: Sequence, placeholder: str, url: str) -> None:
     """Point the markdown image link at the stored asset."""

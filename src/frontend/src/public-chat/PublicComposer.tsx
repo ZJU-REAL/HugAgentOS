@@ -1,11 +1,10 @@
 import { useVoiceInput } from '../components/voice/useVoiceInput';
 import { VoiceInput } from '../components/voice/VoiceInput';
-import { useComposerStore } from '../stores/composerStore';
 import type React from 'react';
 import { Plus } from 'lucide-react';
 import { t } from '../i18n';
 import { useChatStore } from '../stores/chatStore';
-import { chatDraftKey, useComposerDraft, readComposer } from '../stores/composerStore';
+import { chatDraftKey, useComposerDraft, useComposerStore, readComposer } from '../stores/composerStore';
 import { useModelCapabilitiesStore } from '../stores/modelCapabilitiesStore';
 import { RichTextField } from '../components/chat/RichTextField';
 import { ComposerSendButton } from '../components/chat/ComposerSendButton';

@@ -1,30 +1,13 @@
-"""Who may actually load an evolved skill right now.
+"""Who may load an evolved skill right now, decided from its release record.
 
-The release state machine models ``shadow → canary 5/25/100 → active`` and the
-IR declares a ``scope``.  Neither meant anything at runtime: a materialised skill
-was written as a global public ``AdminSkill``, and the capability resolver hands
-every global public skill to every user.  So a brand-new, ``risk_tier=high``
-capability the system wrote about itself went to 100% of users the moment it was
-activated — more aggressive than the design it ships with claims to be.
+* **Fail closed.** An evolved skill with no readable, in-flight release is not
+  exposed: guessing "yes" would let an unvetted change reach everyone.
+* **Shadow reaches nobody.**
+* **Bucketing is stable per (release, subject)**, so a user does not flip between
+  versions mid-ramp and the assignment can be recomputed during analysis.
 
-This module is the missing enforcement point.  It answers one question —
-*may this subject load this evolved skill?* — from the release record, and the
-agent factory consults it on every run.
-
-Three properties worth stating:
-
-* **Fail closed.**  An evolved skill with no readable, in-flight release is not
-  exposed.  The default for a capability the system authored about itself is
-  "no", because the failure mode of guessing "yes" is that an unvetted change
-  reaches everyone.
-* **Shadow reaches nobody.**  That is what makes shadow zero-risk; a shadow
-  stage that leaked to users would just be an unannounced canary.
-* **Bucketing is stable per (release, subject).**  A user does not flip between
-  versions mid-ramp, and the assignment is recomputable during analysis rather
-  than stored per request.
-
-Hand-authored skills are untouched: only ids carrying the evolution prefix are
-ever filtered, so this cannot hide a capability a person created.
+Only ids carrying the evolution prefix are ever filtered, so this cannot hide a
+hand-authored skill.
 """
 
 from __future__ import annotations
@@ -32,7 +15,7 @@ from __future__ import annotations
 import logging
 from typing import Dict, Iterable, List, Sequence, Set
 
-from core.evolution.constants import EVOLUTION_PREFIX
+from core.evolution.constants import ACTIVE, CANARY, EVOLUTION_PREFIX, SHADOW
 
 logger = logging.getLogger(__name__)
 
@@ -44,9 +27,8 @@ def is_evolved_skill_id(skill_id: str) -> bool:
 def _latest_releases_by_asset(db, asset_ids: Sequence[str]) -> Dict[str, object]:
     """The most recent release per asset.
 
-    An asset may accumulate several release rows over its life (activation,
-    rollback, re-activation). Only the newest one describes the current state;
-    an older ``active`` row must not resurrect a rolled-back skill.
+    Only the newest row describes the current state: an older ``active`` row must
+    not resurrect a rolled-back skill.
     """
     from core.db.models.evolution import EvolutionRelease
 
@@ -59,10 +41,7 @@ def _latest_releases_by_asset(db, asset_ids: Sequence[str]) -> Dict[str, object]
         .order_by(EvolutionRelease.created_at.asc())
         .all()
     )
-    latest: Dict[str, object] = {}
-    for row in rows:
-        latest[row.target_asset_id] = row
-    return latest
+    return {row.target_asset_id: row for row in rows}
 
 
 def _scope_permits(release, *, user_id: str, tenant_id: str) -> bool:
@@ -77,9 +56,7 @@ def _scope_permits(release, *, user_id: str, tenant_id: str) -> bool:
     if owner:
         return owner == user_id
     tenant = str(scope.get("tenant_id") or "")
-    if tenant and tenant != (tenant_id or "default"):
-        return False
-    return True
+    return not tenant or tenant == (tenant_id or "default")
 
 
 def visible_evolved_skill_ids(
@@ -91,7 +68,6 @@ def visible_evolved_skill_ids(
 ) -> Set[str]:
     """Of ``candidate_ids``, the evolved skill ids this subject may load."""
     from core.evolution.cycle.release import in_canary_bucket
-    from core.evolution.constants import ACTIVE, CANARY
 
     evolved = {sid for sid in candidate_ids if is_evolved_skill_id(sid)}
     if not evolved:
@@ -100,8 +76,7 @@ def visible_evolved_skill_ids(
     try:
         latest = _latest_releases_by_asset(db, sorted(evolved))
     except Exception as exc:  # noqa: BLE001
-        # Fail closed: without release state we cannot show that a change was
-        # vetted, and an unvetted self-authored capability must not be loaded.
+        # Fail closed: without release state nothing shows the change was vetted.
         logger.warning("[exposure] release lookup failed, withholding evolved skills: %s", exc)
         return set()
 
@@ -115,15 +90,13 @@ def visible_evolved_skill_ids(
         stage = str(release.stage or "")
         if stage == ACTIVE:
             visible.add(skill_id)
-        elif stage == CANARY:
-            if in_canary_bucket(
-                release_id=release.release_id,
-                subject_id=user_id,
-                traffic_percent=int(release.traffic_percent or 0),
-            ):
-                visible.add(skill_id)
-        # shadow / draft / replay_passed / rejected / rolled_back / retired:
-        # not exposed. Shadow in particular is defined by reaching nobody.
+        elif stage == CANARY and in_canary_bucket(
+            release_id=release.release_id,
+            subject_id=user_id,
+            traffic_percent=int(release.traffic_percent or 0),
+        ):
+            visible.add(skill_id)
+        # Every other stage is not exposed.
     return visible
 
 
@@ -166,13 +139,12 @@ def filter_skill_ids(
     Called on the request path, so it does nothing at all when the list contains
     no evolved ids — the common case, and one that must not cost a query.
 
-    ``task_type``, when the caller knows it, additionally applies the manifest's
-    L3-derived applicability boundary — a skill whose graph evidence excluded
-    this task type is withheld even though its release reaches the user.
+    ``task_type``, when the caller knows it, also applies the manifest's
+    applicability boundary.
     """
     ids = [sid for sid in skill_ids if sid]
     if not any(is_evolved_skill_id(sid) for sid in ids):
-        return list(ids)
+        return ids
 
     def _resolve(session) -> Set[str]:
         allowed = visible_evolved_skill_ids(
@@ -199,10 +171,7 @@ def filter_skill_ids(
 
 def exposure_state(db, skill_id: str) -> Dict[str, object]:
     """Human-readable exposure of one evolved skill, for the console."""
-    from core.evolution.constants import ACTIVE, CANARY, SHADOW
-
-    latest = _latest_releases_by_asset(db, [skill_id])
-    release = latest.get(skill_id)
+    release = _latest_releases_by_asset(db, [skill_id]).get(skill_id)
     if release is None:
         return {"skill_id": skill_id, "stage": "none", "exposed_to": "nobody"}
     stage = str(release.stage or "")

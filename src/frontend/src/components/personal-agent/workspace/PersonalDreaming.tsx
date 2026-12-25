@@ -56,18 +56,14 @@ export function PersonalDreaming({ pages, agentName, onChanged, onOpen }: Person
     if ((was === 'running' || was === 'pending') && runState !== was) { void loadReport(); void loadSnapshots(); onChanged(); }
   }, [runState, loadReport, loadSnapshots, onChanged]);
 
-  const update = async (patch: { hour?: number }) => {
+  const act = async (action: () => Promise<void>) => {
     setBusy(true); setError('');
-    try { await personalApi.settings({ dreaming: patch }); await refresh(); }
+    try { await action(); }
     catch (exc) { setError(errorText(exc)); }
     finally { setBusy(false); }
   };
-  const run = async () => {
-    setBusy(true); setError('');
-    try { setStatus(await personalApi.runDreaming()); }
-    catch (exc) { setError(errorText(exc)); }
-    finally { setBusy(false); }
-  };
+  const changeHour = (hour: number) => act(async () => { await personalApi.settings({ dreaming: { hour } }); await refresh(); });
+  const run = () => act(async () => setStatus(await personalApi.runDreaming()));
   const restore = (snapshot: MemorySnapshot) => confirmDanger({
     title: t('恢复到{time}？', { time: when(snapshot.at, true) }), content: t('所有记忆将恢复到快照时的状态，之后新建的页面会被删除。每处修改均可单独撤销。'), okText: t('恢复'),
     onOk: async () => {
@@ -101,7 +97,7 @@ export function PersonalDreaming({ pages, agentName, onChanged, onOpen }: Person
     <article className="pa-view">
       <div className="pa-scroll"><div className="pa-doc">
         {status === undefined ? (error ? <Blank error title={error} action={<Button size="small" onClick={() => void refresh()}>{t('重试')}</Button>} /> : <SkeletonLines rows={3} />) : <div className="pa-sentence">{t('每天')}
-          <Select aria-label={t('每天整理时间')} value={status.hour} disabled={busy} options={HOURS} onChange={hour => void update({ hour })} />{t('整理一次')}</div>}
+          <Select aria-label={t('每天整理时间')} value={status.hour} disabled={busy} options={HOURS} onChange={hour => void changeHour(hour)} />{t('整理一次')}</div>}
         {report === undefined ? <SkeletonLines rows={4} /> : !report?.trim() ? <Blank title={t('尚未整理')} action={<Button size="small" disabled={active} onClick={() => setAsking(true)}>{t('立即整理')}</Button>} />
           : <div className="jx-md pa-mem-report" dangerouslySetInnerHTML={{ __html: html }} onClick={event => {
             const name = (event.target as HTMLElement).closest('strong')?.textContent;

@@ -33,9 +33,10 @@ class SpaceFiles:
         return {"space": grant.public(), "path": path, "entries": entries,
             "next_cursor": page.next_cursor}
 
-    @authorized_operation
     def read(self, space, path):
-        key, info = self._readable(space, path)
+        # The grant is read under the account's lock; the transfer does not hold it, or one
+        # large download would stall every other file operation of the account.
+        key, info = self.stat_file(space, path)
         return self.storage.download_bytes(key), info
 
     @authorized_operation
@@ -53,9 +54,17 @@ class SpaceFiles:
 
     def occupied(self, space, path):
         """A file, directory marker or implicit directory already sits at ``path``."""
-        key = self.grant(space).key(path)
+        return self._taken(self.grant(space).key(path))
+
+    def _taken(self, key):
         return (self.storage.stat_object(key) is not None or self.storage.stat_object(key + "/") is not None
                 or bool(self.storage.list_directory(key + "/", limit=1).entries))
+
+    def _is_directory(self, key, info):
+        """``info`` is ``stat_object(key)``; a directory may exist only as a marker or through its files."""
+        marker = self.storage.stat_object(key + "/")
+        return bool((info and info.is_directory) or (marker and marker.is_directory)
+                    or self.storage.list_directory(key + "/", limit=2).entries)
 
     @authorized_operation
     def write(self, space, path, data):
@@ -81,8 +90,7 @@ class SpaceFiles:
         key = grant.key(path)
         ensure_parents(self.storage, key)
         existing = self.storage.stat_object(key)
-        marker = self.storage.stat_object(key + "/")
-        if (existing and existing.is_directory) or (marker and marker.is_directory) or self.storage.list_directory(key + "/", limit=2).entries:
+        if self._is_directory(key, existing):
             raise HTTPException(409, "A directory exists at that path")
         if check_quota:
             from core.files.spaces.quota import ensure_space_quota
@@ -111,6 +119,20 @@ class SpaceFiles:
         return {"path": path}
 
     @authorized_operation
+    def ensure_directories(self, space, paths):
+        """Create the folders that do not exist yet; ValueError when a file is in the way."""
+        grant = self.grant(space, write=True)
+        checked = set()
+        for path in sorted(paths):
+            key = grant.key(path)
+            entry = self.storage.stat_object(key)
+            if entry is None:
+                ensure_parents(self.storage, key, checked=checked)
+                self.storage.make_directory(key + "/")
+            elif not entry.is_directory:
+                raise ValueError("A file exists at the directory path")
+
+    @authorized_operation
     def delete(self, space, path, *, directory=False):
         grant = self.grant(space, write=True)
         key = grant.key(path)
@@ -129,8 +151,7 @@ class SpaceFiles:
         if src == dst:
             return {"path": destination}
         info = self.storage.stat_object(src)
-        marker = self.storage.stat_object(src + "/")
-        if info and info.is_directory or marker and marker.is_directory or self.storage.list_directory(src + "/", limit=2).entries:
+        if self._is_directory(src, info):
             return self._move_directory(grant, source, destination)
         if info is None:
             raise HTTPException(404, "Source file not found")
@@ -146,7 +167,7 @@ class SpaceFiles:
         src, dst = grant.key(source), grant.key(destination)
         if dst.startswith(src + "/"):
             raise HTTPException(400, "A directory cannot be moved into itself")
-        if self.storage.stat_object(dst) or self.storage.stat_object(dst + "/") or self.storage.list_directory(dst + "/", limit=1).entries:
+        if self._taken(dst):
             raise HTTPException(409, "Destination exists")
         ensure_parents(self.storage, dst)
         objects = tree_entries(self.storage, src + "/")
@@ -162,7 +183,7 @@ class SpaceFiles:
         if dst == src or dst.startswith(src + "/"):
             raise HTTPException(400, "Invalid copy destination")
         ensure_parents(self.storage, dst)
-        if self.storage.stat_object(dst) or self.storage.stat_object(dst + "/") or self.storage.list_directory(dst + "/", limit=1).entries:
+        if self._taken(dst):
             raise HTTPException(409, "Destination exists")
         info = self.storage.stat_object(src)
         children = self.storage.list_directory(src + "/", limit=1).entries

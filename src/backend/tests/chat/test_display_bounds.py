@@ -14,7 +14,8 @@ from core.infra.text_bounds import (
 
 def test_small_payload_is_returned_untouched():
     """常规大小的结果必须原样返回，连对象都不该新建——绝大多数调用走这条路。"""
-    payload = {"ok": True, "file_id": "f1", "url": "/files/f1", "items": [{"title": "甲"}]}
+    payload = {"ok": True, "file_id": "f1", "url": "/files/f1", "n": 1.5, "none": None,
+               "items": [{"title": "甲"}]}
     bounded, clipped = bound_result_for_display(payload)
     assert clipped is False
     assert bounded is payload
@@ -39,13 +40,7 @@ def test_long_string_is_clipped_but_structure_survives():
     assert len(body) > DISPLAY_STRING_MAX
     assert body.startswith("中" * 100)
     assert "完整内容共" in body
-
-
-def test_input_is_never_mutated():
-    original = {"content": "中" * (DISPLAY_STRING_MAX * 2)}
-    before = original["content"]
-    bound_result_for_display(original)
-    assert original["content"] == before
+    assert len(payload["result"]["content"]) == DISPLAY_STRING_MAX * 3  # 输入不被改动
 
 
 def test_history_tier_is_much_tighter_than_live_tier():
@@ -64,10 +59,3 @@ def test_total_budget_stops_many_medium_strings():
     assert clipped is True
     assert len(bounded) == 200  # 字段一个不少
     assert sum(len(v) for v in bounded.values()) < sum(len(v) for v in payload.values())
-
-
-def test_non_string_leaves_are_preserved():
-    payload = {"n": 1, "f": 1.5, "b": False, "none": None, "list": [1, 2, 3]}
-    bounded, clipped = bound_result_for_display(payload)
-    assert clipped is False
-    assert bounded == payload

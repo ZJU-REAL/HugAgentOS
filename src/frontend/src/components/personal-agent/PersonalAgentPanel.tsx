@@ -139,14 +139,13 @@ function ConversationPanel({ chatId, onSelectChat, drafts, saveDraft, view, chan
     const content = draft.trim() || t('请读取附件，并根据内容给出回复。');
     saveDraft(draftKey, previous => ({ ...previous, requestKey: key }));
     setSending(true);
-    // Shown now, not when the request returns; the composer keeps the draft until it succeeds.
     setSent({ key, text: content, afterSeq: messages.reduce((max, row) => Math.max(max, row.seq), 0) });
     scroll.stickToBottom();
     try {
       const files = attachments.map(file => file.file_id);
       // The agent answers directly, or starts or changes background tasks itself; an answer goes to the task that asked.
-      if (answering?.task) await personalApi.send(content, key, [answering.task.id], files, 'update', undefined, chatId);
-      else await personalApi.send(content, key, [], files, 'auto', undefined, chatId);
+      const task = answering?.task;
+      await personalApi.send(content, key, task ? [task.id] : [], files, task ? 'update' : 'auto', chatId);
       saveDraft(draftKey, previous => previous.requestKey === key ? { text: '', attachments: [] } : previous);
       setProblem(undefined);
       await refresh();
@@ -261,7 +260,6 @@ const MODES: { key: ApprovalMode; label: string; detail: string }[] = [
   { key: 'full', label: '全部允许', detail: '什么都不问' },
 ];
 
-/** How much the agent asks before it acts; sits in the composer. */
 function PersonalApprovalPill({ mode = 'ask', onChange }: { mode?: ApprovalMode; onChange: () => Promise<void> }) {
   const [saving, setSaving] = useState<ApprovalMode>();
   const current = MODES.find(item => item.key === mode) || MODES[0];

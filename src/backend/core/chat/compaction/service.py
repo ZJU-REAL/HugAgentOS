@@ -40,13 +40,19 @@ def _live_run_ids(chat_service: Any, rows: List[Any]) -> frozenset:
 
 
 def _rows_after_seq(chat_service: Any, chat_id: str, covered_seq: int, *, repair: bool = True) -> List[Any]:
-    """Fetch rows strictly after a durable sequence watermark (pass ``repair=False`` on read paths)."""
+    """Fetch rows strictly after a durable sequence watermark (pass ``repair=False`` on read paths).
+
+    Only what :func:`normalize_rows` reads: the display columns (``tool_calls`` repeats
+    every tool's full output) would double what a long chat transfers and decodes.
+    """
     from core.db.models import ChatMessage
 
     if repair:
         chat_service._ensure_message_sequences(chat_id)
     return (
-        chat_service.db.query(ChatMessage)
+        chat_service.db.query(
+            ChatMessage.role, ChatMessage.content, ChatMessage.extra_data, ChatMessage.model_steps
+        )
         .filter(ChatMessage.chat_id == chat_id, ChatMessage.chat_seq > int(covered_seq))
         .order_by(ChatMessage.chat_seq)
         .all()
@@ -234,6 +240,8 @@ def pop_compaction_notice(chat_service: Any, chat_id: str) -> bool:
     if not config_settings.settings.compaction.enabled:
         return False
     try:
+        if not chat_service.has_pending_compaction_notice(chat_id):
+            return False
         ckpt = chat_service.get_latest_compaction_checkpoint(chat_id)
         if ckpt is None or not (getattr(ckpt, "extra_data", None) or {}).get("notice_pending"):
             return False

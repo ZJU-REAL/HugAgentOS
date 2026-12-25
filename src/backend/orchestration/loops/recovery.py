@@ -36,15 +36,12 @@ async def resume_running_loops() -> int:
     """
     from core.db.models import AgentLoop
 
-    auto = os.getenv("LOOP_AUTO_RESUME", "false").strip().lower() in (
-        "1",
-        "true",
-        "yes",
-    )
+    auto = os.getenv("LOOP_AUTO_RESUME", "false").strip().lower() in ("1", "true", "yes")
     resumed = 0
+
     def _running_loop_specs(db):
         loops = db.query(AgentLoop).filter(AgentLoop.status == "running").all()
-        specs = [
+        return [
             (
                 x.loop_id,
                 x.chat_id,
@@ -56,7 +53,7 @@ async def resume_running_loops() -> int:
             )
             for x in loops
         ]
-        return specs
+
     specs = await run_in_session(_running_loop_specs)
 
     if not auto:

@@ -15,11 +15,7 @@ export function useMessageSelection(m: ChatMessage, chatId: string) {
   const onServer = useChatStore((s) => s.backendSessionIds.has(chatId));
   const parentChatId = useSideChatStore((s) => {
     if (!side) return undefined;
-    for (const group of Object.values(s.byParent)) {
-      const hit = group.items.find((item) => item.chat_id === chatId);
-      if (hit) return hit.parent_chat_id;
-    }
-    return undefined;
+    return Object.values(s.byParent).flatMap((group) => group.items).find((item) => item.chat_id === chatId)?.parent_chat_id;
   });
   const actions = useMemo(() => {
     const all = buildSelectionActions({

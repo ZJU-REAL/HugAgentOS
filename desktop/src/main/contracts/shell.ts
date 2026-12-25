@@ -3,11 +3,16 @@
 // non-UI modules reach windows, dialogs and menus; they never import 'electron'.
 
 export interface OpenFileOptions {
-  title?: string;
-  filters?: { name: string; extensions: string[] }[];
-  multiple?: boolean;
-  directory?: boolean;
+  title: string;
   defaultPath?: string;
+}
+
+export interface UpdateProgressState {
+  phase: 'download' | 'done';
+  /** -1 = indeterminate. */
+  percent?: number;
+  downloadedMb?: number;
+  totalMb?: number;
 }
 
 export interface ShellHost {
@@ -30,7 +35,7 @@ export interface ShellHost {
     /** May return a Promise that rejects when the page fails to load within 15 s. */
     show(): void | Promise<void>;
     /** 'download' shows the transfer (percent -1 = indeterminate), 'done' the installing state. */
-    set(state: { phase: 'download' | 'done'; percent?: number; downloadedMb?: number; totalMb?: number }): void;
+    set(state: UpdateProgressState): void;
     close(): void;
   };
   /** Open an http(s) URL in the system browser. */

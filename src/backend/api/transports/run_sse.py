@@ -33,12 +33,9 @@ async def follow_run_as_sse(
 
     factory = error_event_factory or _default_err
 
-    # Decouple follow_run from the yield cadence via an intermediate queue: it
-    # lets wait_for write an SSE comment line to the wire when the stream has
-    # been silent longer than _HEARTBEAT_INTERVAL_SEC, serving as nginx /
-    # reverse-proxy keepalive. Cancelling queue.get via wait_for is safe
-    # (asyncio.Queue handles the cancel race); the underlying follow_run
-    # coroutine is never interrupted.
+    # The queue decouples follow_run from the yield cadence, so wait_for can write an SSE comment
+    # (nginx / reverse-proxy keepalive) after HEARTBEAT_INTERVAL_SEC of silence. Cancelling
+    # queue.get is safe; follow_run itself is never interrupted.
     queue: asyncio.Queue = asyncio.Queue()
 
     async def _pump() -> None:

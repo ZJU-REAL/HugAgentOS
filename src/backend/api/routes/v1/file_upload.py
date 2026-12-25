@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -17,7 +16,6 @@ from core.files.storage import get_storage
 from core.files.upload_retry import prepare_upload
 from .file_text import router as text_router
 
-logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/v1/file", tags=["file"])
 

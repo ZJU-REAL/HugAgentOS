@@ -45,7 +45,7 @@ export function resourceUpgrade(ctx: ProxyContext, req: http.IncomingMessage, so
 
   // The shared agents carry the TLS policy and the connect timeout; an upgraded socket leaves its agent.
   const transport = target.protocol === 'https:' ? https : http;
-  const upstreamRequest = transport.request(target, { method: 'GET', headers, agent: ctx.agentFor(target) });
+  const upstreamRequest = transport.request(target, { method: 'GET', headers, agent: ctx.deps.http.agentFor(target) });
   let settled = false;
   const fail = (): void => {
     if (settled) return;

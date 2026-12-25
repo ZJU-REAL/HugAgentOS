@@ -1,5 +1,5 @@
-from tests.test_personal_agent_routing import sessions, AgentContext, admit
-from tests.test_personal_agent import personal_agent_on
+from tests.test_personal_agent_routing import AgentContext, admit, sessions  # noqa: F401
+from tests.test_personal_agent import personal_agent_on  # noqa: F401
 from tests.personal_agent_db_support import patch_pa_db
 
 

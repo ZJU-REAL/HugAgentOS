@@ -15,7 +15,6 @@ export async function startPreview(root,port=4179) {
  const checked=readManifest(join(root,'plugin.json'),{assets:root});
  if(!checked.valid)throw Error('invalid_manifest');
  const module=checked.contributions.modules.find(m=>m.id===checked.contributions.applications[0].target.moduleId);
- if(!module)throw Error('missing_module');
  const entry=readAsset(root,module.entry);
  const publicContributions={applications:checked.contributions.applications,modules:checked.contributions.modules.map(({id,grants})=>({id,grants}))};
  const script=readFileSync(new URL('./preview.mjs',import.meta.url),'utf8');

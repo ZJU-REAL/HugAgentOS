@@ -8,12 +8,12 @@ import subprocess
 import sys
 from pathlib import Path
 
-import httpx
 import pytest
 from core.sandbox.oslayer import AccessMode
 from core.sandbox.permissions import os_gate
 from core.sandbox.permissions.dispatch_models import LocalCommandAuthorization
 from core.sandbox.runner import desktop_workspace, server
+from tests.sandbox.test_process_sessions import runner  # noqa: F401
 
 needs_seatbelt = pytest.mark.skipif(
     sys.platform != "darwin" or not os.path.exists("/usr/bin/sandbox-exec"),
@@ -138,17 +138,6 @@ def test_a_preset_that_forbids_writing_still_runs_commands(install):
     ran = subprocess.run(command, cwd=session, capture_output=True, text=True)
     assert ran.stdout == "READABLE"
     assert not (session / "made").exists()
-
-
-@pytest.fixture
-async def runner(tmp_path, monkeypatch):
-    monkeypatch.setenv("DEPLOY_PROFILE", "local")
-    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path))
-    monkeypatch.setattr(server, "_AUTH_TOKEN", "")
-    transport = httpx.ASGITransport(app=server.app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://runner") as client:
-        yield client
-    await server.process_sessions.close_all()
 
 
 async def _start(runner, script, language="bash", **fields):

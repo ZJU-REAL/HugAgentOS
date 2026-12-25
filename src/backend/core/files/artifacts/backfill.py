@@ -12,19 +12,12 @@ _BACKFILL_BATCH = 500
 def backfill_artifacts_from_messages(user_id: str, db: Session) -> int:
     """Scan historical messages for file references not yet in the Artifact table.
 
-    Source priority depends on whether the message was written under the
-    strict ``pin_to_workspace`` regime:
-
-      • Strict-mode message (``extra_data.workspace_files`` is present —
-        even as ``[]``): trust ``extra_data.artifacts`` only. Do NOT
-        scrape ``tool_calls[].result``, since those carry every transient
-        docx the agent emitted but did not pin.
-      • Legacy message (no ``workspace_files`` field): fall back to
-        scraping ``tool_calls[].result`` for AI-generated files so old
-        chats don't lose their files. Plus ``extra_data.artifacts``.
-
-    User attachments (``extra_data.attachments``) are always scraped —
-    those represent files the user explicitly uploaded.
+    Messages written under the strict ``pin_to_workspace`` regime
+    (``extra_data.workspace_files`` is present, even as ``[]``): trust
+    ``extra_data.artifacts`` only. Their ``tool_calls[].result`` carry every transient
+    file the agent emitted but did not pin. Older messages are also scraped from
+    ``tool_calls[].result`` so old chats keep their files. User attachments
+    (``extra_data.attachments``) are always scraped.
     """
     # Pass A — stream the messages and collect candidate refs. A heavy account
     # carries hundreds of MB of ``tool_calls``/``metadata`` JSON, so hold at most a
@@ -55,17 +48,14 @@ def backfill_artifacts_from_messages(user_id: str, db: Session) -> int:
             isinstance(extra_data, dict) and extra_data.get("workspace_files") is not None
         )
 
-        # Source 1: tool_calls[].result (legacy assistant messages only)
         if role == "assistant" and not is_strict_message:
             for tc in tool_calls_col or []:
                 file_refs.extend(extract_file_refs(tc.get("result")))
 
         if isinstance(extra_data, dict):
-            # Source 2: extra_data.artifacts — pinned-only under strict mode
             for art in extra_data.get("artifacts") or []:
                 file_refs.extend(extract_file_refs(art))
 
-            # Source 3: extra_data.attachments (user uploads — always)
             for att in extra_data.get("attachments") or []:
                 file_refs.extend(extract_file_refs(att))
 
@@ -80,12 +70,10 @@ def backfill_artifacts_from_messages(user_id: str, db: Session) -> int:
     if not pending:
         return 0
 
-    # Dedup against the GLOBAL artifact_id space, not this user's rows:
-    # ``Artifact.artifact_id`` is a single-column global primary key, so a
-    # content-hash file id already owned by another user/chat would otherwise
-    # slip past a user-filtered set and blow up the whole INSERT batch. Look the
-    # candidates up by id instead of pulling every id in the table — that scan
-    # grows with the whole install, not with what this user actually references.
+    # Dedup against the GLOBAL artifact_id space, not this user's rows: it is a global
+    # primary key, so a content-hash id owned by another user would slip past a
+    # user-filtered set and fail the INSERT. Looked up by candidate id, because a scan of
+    # every id grows with the whole install.
     existing_ids: set = set()
     candidates = list(candidate_ids)
     for i in range(0, len(candidates), _BACKFILL_BATCH):
@@ -96,9 +84,8 @@ def backfill_artifacts_from_messages(user_id: str, db: Session) -> int:
             )
         )
 
-    # Pass B — insert what is missing. A chat with no project can only ever
-    # resolve to the empty scope, so skip the lookup entirely for those; it used
-    # to cost one ChatSession round-trip per referenced message.
+    # Pass B — insert what is missing. A chat with no project only ever resolves to the empty
+    # scope, so those skip the lookup (one ChatSession round-trip per message).
     from core.projects.edition import project_scope_from_chat_id
 
     rootless_fields = artifact_scope_fields(None)
@@ -117,10 +104,8 @@ def backfill_artifacts_from_messages(user_id: str, db: Session) -> int:
         else:
             scope_fields = artifact_scope_fields(project_scope_from_chat_id(db, chat_id))
             scope_cache[project_id] = scope_fields
-        # Per-row SAVEPOINT: a residual collision (cross-process race, or a
-        # duplicate id we couldn't see) rolls back ONLY this row, never the
-        # whole batch. Plain ``db.add`` + a single trailing commit would let
-        # one bad row abort the entire transaction (the old behaviour).
+        # Per-row SAVEPOINT: a residual collision (cross-process race, or a duplicate id we
+        # couldn't see) rolls back ONLY this row, never the whole batch.
         existing_ids.add(fid)  # claim before insert so dup refs in-batch skip
         try:
             with db.begin_nested():

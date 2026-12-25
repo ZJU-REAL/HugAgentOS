@@ -181,8 +181,7 @@ async def cancel_run(
         return False
     await link_request(run_id, "cancel")
 
-    payload = run.request_payload if isinstance(run.request_payload, dict) else {}
-    cooperative_only = payload.get("kind") in run_constants.COOPERATIVE_KINDS
+    cooperative_only = _run_kind(run) in run_constants.COOPERATIVE_KINDS
 
     # Cooperative workers are fenced by the cancelled DB row and therefore
     # deliberately stay silent when their heartbeat cancels them. Project the
@@ -264,10 +263,10 @@ def has_local_runs() -> bool:
 
 def list_active_runs_for_user(
     user_id: str, recent_seconds: int = 0
-) -> Tuple[List[ChatRun], List[str]]:
-    """Backing query for GET /v1/chats/active-runs, in one query.
+) -> Tuple[List[Any], List[str]]:
+    """Backing query for GET /v1/chats/active-runs.
 
-    Returns one live run per chat: only genuinely live rows (``pending`` /
+    Returns one live run per chat (``run_id``, ``chat_id``, ``status``, ``started_at``): only genuinely live rows (``pending`` /
     ``running``) qualify. The per-chat probe additionally accepts a lingering
     ``writer_slot`` so a reconnecting client can clean its own zombie UI up;
     this listing feeds the sidebar's "still running" dot, where a terminal row
@@ -288,20 +287,27 @@ def list_active_runs_for_user(
     conditions = [live]
     if recent_seconds:
         conditions.append((models.ChatRun.created_at >= since) & ~live)
-    rows: _typing.List[models.ChatRun] = []
+    # Polled by every open sidebar: the request payloads (whole user messages) stay in
+    # the database, only their kind is read.
+    listed = (
+        models.ChatRun.run_id, models.ChatRun.chat_id, models.ChatRun.status,
+        models.ChatRun.started_at, models.ChatRun.created_at,
+        models.ChatRun.request_payload["kind"].as_string().label("kind"),
+    )
+    rows: _typing.List[Any] = []
     with engine.SessionLocal() as db:
         for condition in conditions:
-            rows.extend(db.query(models.ChatRun).filter(
+            rows.extend(db.query(*listed).filter(
                 models.ChatRun.user_id == user_id,
                 condition,
                 # Module-owned chats (Personal Agent) never belong in the ordinary sidebar.
                 reserved_chats.ordinary_chat_filter(models.ChatRun.chat_id),
             ))
     rows.sort(key=lambda row: row.created_at, reverse=True)
-    latest_per_chat: _typing.Dict[str, models.ChatRun] = {}
+    latest_per_chat: _typing.Dict[str, Any] = {}
     recent: _typing.Dict[str, None] = {}
     for row in rows:
-        if _run_kind(row) in run_constants.BACKGROUND_RUN_KINDS:
+        if row.kind in run_constants.BACKGROUND_RUN_KINDS:
             continue
         if row.status in run_constants.LIVE_STATUSES:
             latest_per_chat.setdefault(row.chat_id, row)

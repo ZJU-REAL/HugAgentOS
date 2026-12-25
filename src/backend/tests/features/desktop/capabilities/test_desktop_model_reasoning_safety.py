@@ -1,31 +1,35 @@
-from features.desktop.api import desktop_capability
 """Model synchronization must distinguish reasoning labels from credentials."""
-from features.desktop.api import capability_dependencies
 
 import pytest
-from core.models.repository import assign_role, create_provider
-from features.desktop.capability import service as cap
-from features.desktop.capability import credentials as credentials
-from features.desktop.capability import models as models
-from features.desktop.capability import security as security
 from core.models import config as model_config
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
+from core.models.repository import assign_role, create_provider
+from features.desktop.capability import credentials, models, security
+from features.desktop.capability import service as cap
 from sqlalchemy.orm import sessionmaker
 
 
+def _chat_provider(db, display_name, model_name, api_key, **fields):
+    return create_provider(
+        db,
+        display_name=display_name,
+        provider_type="chat",
+        provider="openai",
+        base_url="https://fixture.example/v1",
+        api_key=api_key,
+        model_name=model_name,
+        **fields,
+    )
+
+
 @pytest.fixture
-def model_cloud(monkeypatch, db_session):
+def model_cloud(monkeypatch, db_session, capability_client):
     factory = sessionmaker(bind=db_session.get_bind())
     monkeypatch.setattr(security, "SessionLocal", factory)
     monkeypatch.setattr(models, "SessionLocal", factory)
     monkeypatch.setattr(model_config, "SessionLocal", factory)
     monkeypatch.setattr(security, "_user_capability_configs", lambda *a, **k: ([], [], {}))
     cap.invalidate_model_gateway_cache()
-    app = FastAPI()
-    app.include_router(desktop_capability.router)
-    app.dependency_overrides[capability_dependencies.require_capability_user] = lambda: "fixture-user"
-    with TestClient(app) as client:
+    with capability_client("fixture-user") as client:
         yield db_session, client
 
 
@@ -42,25 +46,8 @@ def test_reasoning_levels_survive_model_sync_and_followup_role(model_cloud):
         ],
         "default_reasoning_effort": "low",
     }
-    reasoning = create_provider(
-        db,
-        display_name="Reasoning",
-        provider_type="chat",
-        provider="openai",
-        base_url="https://fixture.example/v1",
-        api_key="synthetic-model-credential",
-        model_name="fixture-model",
-        extra_config=extra,
-    )
-    auxiliary = create_provider(
-        db,
-        display_name="Auxiliary",
-        provider_type="chat",
-        provider="openai",
-        base_url="https://fixture.example/v1",
-        api_key="synthetic-other-credential",
-        model_name="auxiliary-model",
-    )
+    reasoning = _chat_provider(db, "Reasoning", "fixture-model", "synthetic-model-credential", extra_config=extra)
+    auxiliary = _chat_provider(db, "Auxiliary", "auxiliary-model", "synthetic-other-credential")
     assert assign_role(db, "followup", auxiliary.provider_id)
     response = client.get("/v1/desktop/capability/models")
     assert response.status_code == 200, response.text
@@ -75,49 +62,40 @@ def test_reasoning_levels_survive_model_sync_and_followup_role(model_cloud):
     assert "synthetic-model-credential" not in response.text
 
 
+
+
+
+
+
+
+def _levels(level):
+    return {"extra_config": {"reasoning_effort_levels": [level]}}
+
+
 @pytest.mark.parametrize(
-    "config",
+    "config, secret",
     [
-        {"api_key": "low"},
-        {"headers": {"X-Private-Key": "low"}},
-        {"extra_config": {"reasoning_effort_levels": [{"key": "low", "api_key": "low"}]}},
+        ({"api_key": "low"}, "low"),
+        ({"headers": {"X-Private-Key": "low"}}, "low"),
+        (_levels({"key": "low", "api_key": "low"}), "low"),
+        (_levels({"key": "low", "settings": {"key": "low"}}), "low"),
+        (_levels({"key": "synthetic-secret"}), "synthetic-secret"),
     ],
 )
-def test_real_short_keys_remain_credentials_in_model_config(config):
-    assert "low" in credentials._secrets_from_config(config, model_config=True)
+def test_real_keys_remain_credentials_in_model_config(config, secret):
+    assert secret in credentials._secrets_from_config(config, model_config=True)
 
 
-def test_reasoning_shape_is_not_an_exemption_for_connector_credentials():
-    config = {"extra_config": {"reasoning_effort_levels": [{"key": "low", "value": "low"}]}}
+def test_reasoning_label_is_exempt_only_in_model_config():
+    config = _levels({"key": "low", "value": "low"})
     assert "low" in credentials._secrets_from_config(config)
     assert "low" not in credentials._secrets_from_config(config, model_config=True)
 
 
-def test_unrecognized_model_level_key_is_still_guarded():
-    config = {"extra_config": {"reasoning_effort_levels": [{"key": "synthetic-secret"}]}}
-    assert "synthetic-secret" in credentials._secrets_from_config(config, model_config=True)
-
-
 def test_real_short_credential_in_followup_role_still_returns_422(model_cloud):
     db, client = model_cloud
-    create_provider(
-        db,
-        display_name="Credential owner",
-        provider_type="chat",
-        provider="openai",
-        base_url="https://fixture.example/v1",
-        api_key="low",
-        model_name="credential-owner",
-    )
-    followup = create_provider(
-        db,
-        display_name="Auxiliary",
-        provider_type="chat",
-        provider="openai",
-        base_url="https://fixture.example/v1",
-        api_key="synthetic-other-credential",
-        model_name="other-model",
-    )
+    _chat_provider(db, "Credential owner", "credential-owner", "low")
+    followup = _chat_provider(db, "Auxiliary", "other-model", "synthetic-other-credential")
     assert assign_role(db, "followup", followup.provider_id)
     response = client.get("/v1/desktop/capability/models")
     assert response.status_code == 422
@@ -127,28 +105,13 @@ def test_real_short_credential_in_followup_role_still_returns_422(model_cloud):
 def test_real_credential_in_reasoning_value_is_withheld(model_cloud):
     db, client = model_cloud
     secret = "synthetic-real-model-key"
-    create_provider(
-        db,
-        display_name="Safe",
-        provider_type="chat",
-        provider="openai",
-        base_url="https://fixture.example/v1",
-        api_key=secret,
-        model_name="safe-model",
-    )
-    leaking = create_provider(
-        db,
-        display_name="Leaking",
-        provider_type="chat",
-        provider="openai",
-        base_url="https://fixture.example/v1",
-        api_key="synthetic-other-key",
-        model_name="leaking-model",
-        extra_config={
+    _chat_provider(db, "Safe", "safe-model", secret)
+    leaking = _chat_provider(
+        db, "Leaking", "leaking-model", "synthetic-other-key", extra_config={
             "supports_reasoning_effort": True,
             "reasoning_effort_levels": [{"key": "low", "value": secret}],
             "default_reasoning_effort": "low",
-        },
+        }
     )
     response = client.get("/v1/desktop/capability/models")
     assert response.status_code == 200
@@ -158,8 +121,3 @@ def test_real_credential_in_reasoning_value_is_withheld(model_cloud):
     ]
 
 
-def test_nested_key_inside_reasoning_level_is_still_a_credential():
-    config = {
-        "extra_config": {"reasoning_effort_levels": [{"key": "low", "settings": {"key": "low"}}]}
-    }
-    assert "low" in credentials._secrets_from_config(config, model_config=True)

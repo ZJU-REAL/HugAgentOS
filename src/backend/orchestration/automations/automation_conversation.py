@@ -1,6 +1,7 @@
 """Scheduled execution uses the same live run lifecycle as interactive conversations."""
 
 import asyncio
+import json
 import uuid
 from typing import Dict, Optional, Tuple
 
@@ -28,32 +29,20 @@ class ConversationStopped(Exception):
         super().__init__("用户已停止执行")
 
 
-def _prepare(
-    user_id,
-    task_id,
-    task_name,
-    content,
-    model_name,
-    automation_run_id,
-    metadata=None,
-    lease_token=None,
-):
+def _prepare(user_id, task_id, task_name, automation_run_id):
     chat_id = f"chat_{automation_run_id}" if automation_run_id else f"chat_{uuid.uuid4().hex[:16]}"
     with db_engine.SessionLocal() as db:
         task = AutomationService(db).get_task(task_id, user_id)
         if task is None:
             raise ValueError("任务不存在或无权访问")
         context = task_execution_context(db, task)
-        service = ChatService(db)
-        service.ensure_session(
+        ChatService(db).ensure_session(
             chat_id=chat_id,
             user_id=user_id,
             title=task_name,
             project_id=context.get("project_id"),
-            extra_data={"automation_task_id": task_id, "automation_run": True, **(metadata or {})},
+            extra_data={"automation_task_id": task_id, "automation_run": True},
         )
-        if content is not None:
-            service.add_message(chat_id=chat_id, role="user", content=content, model=model_name)
     return chat_id, context
 
 
@@ -76,7 +65,6 @@ def _accept_link(run_id, task_id, token, recovery_snapshot=None):
     def link(db, child):
         _link_run(db, run_id, task_id, child.chat_id, lease_token=token)
         if recovery_snapshot is not None:
-            import json
             child.recovery_snapshot = json.loads(json.dumps(recovery_snapshot, ensure_ascii=False, default=str))
             child.snapshot_version = 1
             child.run_phase = "accepted"
@@ -221,7 +209,7 @@ async def execute_prompt(
 ):
     model = user_model_selection.resolve_effective_chat_model_name() or DEFAULT_CHAT_MODEL_ALIAS
     chat_id, project_context = await run_db(
-        _prepare, user_id, task_id, task_name, None, model, automation_run_id, lease_token=lease_token
+        _prepare, user_id, task_id, task_name, automation_run_id
     )
     skills, agents, mcps = await run_in_session(
         resolve_enabled_capabilities,
@@ -284,12 +272,8 @@ async def execute_prompt(
             accepted_run=accepted_run,
             chat_id=chat_id,
             user_id=user_id,
-            session_messages=[{"role": "user", "content": prompt}],
-            effective_user_message=prompt,
-            raw_user_message=prompt,
-            context=context,
             request_payload=payload,
-            model_name=model,
+            **worker_args,
         )
     except BaseException as exc:
         await run_in_session(_abandon_run, accepted_run.run_id, str(exc) or type(exc).__name__)

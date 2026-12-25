@@ -15,10 +15,10 @@ export interface ConceptGraphHandle { fitToView: () => void; }
 
 interface GNode {
   x: number; y: number; vx: number; vy: number;
-  slug: string; title: string; type: string; linkCount: number; pinned: boolean; raw: WikiGraphNode;
+  slug: string; title: string; linkCount: number; pinned: boolean; raw: WikiGraphNode;
 }
 interface NodeEl { g: SVGGElement; circle: SVGCircleElement; text: SVGTextElement; node: GNode; }
-interface EdgeEl { line: SVGLineElement; label?: SVGTextElement; labelOpacity: number; source: string; target: string; }
+interface EdgeEl { line: SVGLineElement; label?: SVGTextElement; labelOpacity: number; source: GNode; target: GNode; }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const EDGE_COLOR = 'var(--color-fill-deep)';
@@ -37,7 +37,8 @@ function svgEl<K extends keyof SVGElementTagNameMap>(
 
 const nodeRadius = (n: GNode) => Math.max(5, Math.min(11, 4 + Math.log(n.linkCount + 1) * 1.8));
 
-function setEdgeGeometry(e: EdgeEl, s: GNode, target: GNode): void {
+function setEdgeGeometry(e: EdgeEl): void {
+  const { source: s, target } = e;
   const dx = target.x - s.x, dy = target.y - s.y;
   const dist = Math.hypot(dx, dy) || 1;
   const ux = dx / dist, uy = dy / dist;
@@ -64,7 +65,7 @@ export const ConceptGraph = forwardRef<ConceptGraphHandle, ConceptGraphProps>(
     const animFrameRef = useRef(0);
     const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const disposersRef = useRef<Array<() => void>>([]);
-    const panZoomRef = useRef<{ getScale: () => number; flyTo: (tx: number, ty: number, s?: number, duration?: number) => void } | null>(null);
+    const panZoomRef = useRef<{ getScale: () => number; flyTo: (tx: number, ty: number, s?: number) => void } | null>(null);
     const selectedRef = useRef<string | null>(selectedSlug || null);
     const hoveredRef = useRef<string | null>(null);
     const cbRef = useRef({ onSelectNode, onExpandNode, onClearSelect });
@@ -92,7 +93,7 @@ export const ConceptGraph = forwardRef<ConceptGraphHandle, ConceptGraphProps>(
         g.style.opacity = isFocus || isAdj ? '1' : '0.2';
       }
       for (const e of edgeElsRef.current) {
-        const onFocus = e.source === slug || e.target === slug || (!!hoverSlug && (e.source === hoverSlug || e.target === hoverSlug));
+        const onFocus = e.source.slug === slug || e.target.slug === slug || (!!hoverSlug && (e.source.slug === hoverSlug || e.target.slug === hoverSlug));
         e.line.setAttribute('stroke-opacity', onFocus ? '0.5' : '0.08');
         e.line.setAttribute('stroke-width', onFocus ? '1.2' : '1');
         e.line.setAttribute('stroke', onFocus ? EDGE_HL : EDGE_COLOR);
@@ -121,13 +122,9 @@ export const ConceptGraph = forwardRef<ConceptGraphHandle, ConceptGraphProps>(
     const fitToView = () => {
       const container = containerRef.current, pz = panZoomRef.current, nodes = nodesRef.current;
       if (!container || !pz || !nodes.length) return;
-      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-      for (const n of nodes) {
-        if (n.x < minX) minX = n.x;
-        if (n.y < minY) minY = n.y;
-        if (n.x > maxX) maxX = n.x;
-        if (n.y > maxY) maxY = n.y;
-      }
+      const xs = nodes.map((n) => n.x), ys = nodes.map((n) => n.y);
+      const minX = Math.min(...xs), maxX = Math.max(...xs);
+      const minY = Math.min(...ys), maxY = Math.max(...ys);
       const boxW = Math.max(maxX - minX, 100) + 120;
       const boxH = Math.max(maxY - minY, 100) + 120;
       const s = Math.max(0.2, Math.min(2, Math.min(container.clientWidth / boxW, container.clientHeight / boxH)));
@@ -179,7 +176,7 @@ export const ConceptGraph = forwardRef<ConceptGraphHandle, ConceptGraphProps>(
         const node: GNode = {
           x: width / 2 + ringR * Math.cos(angle) + (Math.random() - 0.5) * 50,
           y: height / 2 + ringR * Math.sin(angle) + (Math.random() - 0.5) * 50,
-          vx: 0, vy: 0, slug: n.slug, title: n.title, type: n.page_type,
+          vx: 0, vy: 0, slug: n.slug, title: n.title,
           linkCount: n.link_count || 0, pinned: false, raw: n,
         };
         nodeMap.set(n.slug, node);
@@ -190,7 +187,8 @@ export const ConceptGraph = forwardRef<ConceptGraphHandle, ConceptGraphProps>(
 
       const edgeEls: EdgeEl[] = [];
       for (const edge of data.edges) {
-        if (!nodeMap.has(edge.source) || !nodeMap.has(edge.target)) continue;
+        const source = nodeMap.get(edge.source), target = nodeMap.get(edge.target);
+        if (!source || !target) continue;
         const line = edgeG.appendChild(svgEl(
           'line',
           { stroke: EDGE_COLOR, 'stroke-width': 1.2, 'stroke-opacity': 0.4 },
@@ -205,7 +203,7 @@ export const ConceptGraph = forwardRef<ConceptGraphHandle, ConceptGraphProps>(
           ));
           label.textContent = edge.label.length > 10 ? `${edge.label.substring(0, 10)}…` : edge.label;
         }
-        edgeEls.push({ line, label, labelOpacity: 0.85, source: edge.source, target: edge.target });
+        edgeEls.push({ line, label, labelOpacity: 0.85, source, target });
       }
       edgeElsRef.current = edgeEls;
 
@@ -236,7 +234,7 @@ export const ConceptGraph = forwardRef<ConceptGraphHandle, ConceptGraphProps>(
           hoverTimerRef.current = setTimeout(() => {
             hoverTimerRef.current = null;
             hoveredRef.current = null;
-            if (selectedRef.current) applyHighlight(selectedRef.current); else clearHighlight();
+            clearHighlight();
           }, 60);
         });
 
@@ -277,9 +275,7 @@ export const ConceptGraph = forwardRef<ConceptGraphHandle, ConceptGraphProps>(
             n.x = p.x - startX; n.y = p.y - startY; n.vx = 0; n.vy = 0;
             g.setAttribute('transform', `translate(${n.x},${n.y})`);
             for (const edge of edgeEls) {
-              if (edge.source !== n.slug && edge.target !== n.slug) continue;
-              const sn = nodeMap.get(edge.source), tn = nodeMap.get(edge.target);
-              if (sn && tn) setEdgeGeometry(edge, sn, tn);
+              if (edge.source === n || edge.target === n) setEdgeGeometry(edge);
             }
           };
           const detach = () => {
@@ -314,11 +310,11 @@ export const ConceptGraph = forwardRef<ConceptGraphHandle, ConceptGraphProps>(
 
       panZoomRef.current = {
         getScale: () => scale,
-        flyTo: (tx, ty, s, duration = 400) => {
+        flyTo: (tx, ty, s) => {
           cancelAnimationFrame(flyAnimId);
           const sx = translateX, sy = translateY, ss = scale, ts = s || scale, t0 = performance.now();
           const animate = (time: number) => {
-            const p = Math.min(1, (time - t0) / duration);
+            const p = Math.min(1, (time - t0) / 400);
             const ease = 1 - Math.pow(1 - p, 3);
             translateX = sx + (tx - sx) * ease;
             translateY = sy + (ty - sy) * ease;
@@ -379,10 +375,7 @@ export const ConceptGraph = forwardRef<ConceptGraphHandle, ConceptGraphProps>(
 
       const syncGeometry = () => {
         for (const { g, node } of nodeEls) g.setAttribute('transform', `translate(${node.x},${node.y})`);
-        for (const e of edgeEls) {
-          const s = nodeMap.get(e.source), target = nodeMap.get(e.target);
-          if (s && target) setEdgeGeometry(e, s, target);
-        }
+        for (const e of edgeEls) setEdgeGeometry(e);
       };
 
       let alpha = 1.0;
@@ -407,9 +400,7 @@ export const ConceptGraph = forwardRef<ConceptGraphHandle, ConceptGraphProps>(
             if (!n2.pinned) { n2.vx += fx; n2.vy += fy; }
           }
         }
-        for (const edge of edgeEls) {
-          const s = nodeMap.get(edge.source), target = nodeMap.get(edge.target);
-          if (!s || !target) continue;
+        for (const { source: s, target } of edgeEls) {
           const dx = target.x - s.x, dy = target.y - s.y, dist = Math.hypot(dx, dy) || 1;
           const force = (dist - 120) * 0.005 * alpha;
           const fx = (dx / dist) * force, fy = (dy / dist) * force;
@@ -454,5 +445,3 @@ export const ConceptGraph = forwardRef<ConceptGraphHandle, ConceptGraphProps>(
     return <div ref={containerRef} className="jx-wikiGraphCanvas" role="img" aria-label={t('概念图谱')} />;
   },
 );
-
-export default ConceptGraph;

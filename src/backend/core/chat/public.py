@@ -12,8 +12,6 @@ from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError
 
 
-
-
 def require_manager(db, user_id, kind, resource_id):
     from core.auth.capabilities import resolve_user_capabilities
     from core.auth.agent_api import require_agent_manager
@@ -108,8 +106,6 @@ def set_enabled(db, user_id, kind, resource_id, enabled):
     if not key:
         raise HTTPException(404, detail="Link not found")
     return get_link(db, user_id, kind, resource_id)
-
-
 
 
 def _scope_name(user):

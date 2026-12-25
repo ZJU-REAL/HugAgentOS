@@ -1,17 +1,21 @@
 """Shadow re-run through the real main-agent turn: fake model, real MCP tools.
 
-The scripted model reads the overridden skill, then calls a recorded read (replayed),
-a new read (run live), a write (blocked) and asks the user a new question (the run
-cannot be verified). Nothing of the run may be persisted.
+The scripted model reads the overridden skill, then calls a tool that reads and one that
+writes. Both really run when the task is done again; restricted to read-only tools the
+write does not. Nothing of the run may be persisted.
 """
 import os
 import subprocess
 import sys
 
+import pytest
 
-def test_shadow_run_replays_runs_live_blocks_and_flags_unverifiable(tmp_path):
+
+@pytest.mark.parametrize("read_only", [False, True])
+def test_shadow_run_uses_the_draft_and_persists_nothing(tmp_path, read_only):
     script = r'''
-import asyncio, json, socket
+import asyncio, json, os, socket
+READ_ONLY = os.environ["TEST_READ_ONLY"] == "1"
 import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.responses import StreamingResponse
@@ -33,11 +37,8 @@ from core.agent_runtime import shadow
 
 SCRIPT = [
     ("view_text_file", {"file_path": "/workspace/skills/demo/SKILL.md"}),
-    ("lookup", {"q": "recorded"}),
     ("lookup", {"q": "fresh"}),
     ("submit", {"x": 1}),
-    ("ask_user_question", {"questions": [{"id": "dept", "question": "哪个部门？",
-                                          "options": [{"label": "甲"}, {"label": "乙"}]}]}),
 ]
 
 async def run():
@@ -98,14 +99,6 @@ async def run():
                 db.add(AdminSkill(skill_id="demo", display_name="demo", description="fixture",
                                   skill_content="---\nname: demo\ndescription: fixture\n---\nLIVE-BODY\n"))
                 db.commit()
-            recorded = [
-                # The original run read the old skill with the very same arguments.
-                shadow.RecordedCall(tool_name="view_text_file",
-                                    args={"file_path": "/workspace/skills/demo/SKILL.md"},
-                                    result="OLD-RECORDED-SKILL-BODY"),
-                shadow.RecordedCall(tool_name="lookup", args={"q": "recorded"}, result="REC-RESULT"),
-                shadow.RecordedCall(tool_name="submit", args={"x": 99}, result="old submit"),
-            ]
             result = await shadow.run_shadow(
                 user_id="owner",
                 question="请按技能处理",
@@ -114,7 +107,7 @@ async def run():
                     skill_content="---\nname: demo\ndescription: fixture\n---\nDRAFT-BODY\n")},
                 prompt_overrides={"system": {"parts": [
                     {"part_id": "core", "content": "SHADOW-PROMPT-MARKER", "is_enabled": True}]}},
-                recorded_calls=recorded,
+                read_only_tools=() if READ_ONLY else None,
                 timeout_s=120,
                 base_context={"model_name": None, "enabled_mcps": ["probe-server"],
                               "enabled_skills": ["demo"], "enabled_agents": [], "enabled_kbs": [],
@@ -130,17 +123,13 @@ async def run():
     messages = json.dumps(requests, ensure_ascii=False)
     assert "SHADOW-PROMPT-MARKER" in json.dumps(requests[0]["messages"][0], ensure_ascii=False)
     assert "DRAFT-BODY" in messages and "LIVE-BODY" not in messages
-    assert "OLD-RECORDED-SKILL-BODY" not in messages
-    assert "REC-RESULT" in messages
     assert "live-fresh" in messages
-    assert shadow.SKIPPED_TEXT in messages
-    assert shadow.NO_ANSWER_TEXT in messages
-    assert calls == {"lookup": ["fresh"], "submit": []}, calls
+    assert (shadow.SKIPPED_TEXT in messages) is READ_ONLY
+    assert calls == {"lookup": ["fresh"], "submit": [] if READ_ONLY else [1]}, calls
     sources = [(c["tool_name"], c["source"]) for c in result.tool_calls]
-    assert sources == [("view_text_file", "live"), ("lookup", "replayed"), ("lookup", "live"),
-                       ("submit", "blocked"), ("ask_user_question", "blocked")], sources
-    assert result.status == "unverifiable", result
-    assert "无法得知用户的回答" in (result.reason or "")
+    assert sources == [("view_text_file", "live"), ("lookup", "live"),
+                       ("submit", "blocked" if READ_ONLY else "live")], sources
+    assert result.status == "completed", result
     assert result.answer == "shadow answer"
     await asyncio.sleep(0.5)  # let any (wrongly) scheduled log writes land
     with SessionLocal() as db:
@@ -156,6 +145,7 @@ engine.dispose()
         os.environ,
         DATABASE_URL=f"sqlite:///{tmp_path / 'shadow.db'}",
         REDIS_URL="",
+        TEST_READ_ONLY="1" if read_only else "0",
         JX_CAPABILITIES_ENABLED="false",
         LOCAL_MODE="false",
         SANDBOX_TOOLS_ENABLED="false",

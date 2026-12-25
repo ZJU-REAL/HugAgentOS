@@ -1,7 +1,7 @@
 """Owner-scoped conversation operations."""
-from sqlalchemy import select, or_, func
-
 import uuid
+
+from sqlalchemy import select, or_, func
 
 from core.db.models import ChatSession, ChatMessage, Artifact
 from core.db.repository.chat import ChatMessageRepository
@@ -34,7 +34,7 @@ class ConversationService:
         message = ChatMessageRepository(self.db).create({"message_id": message_id or "pa_msg_" + uuid.uuid4().hex,
             "chat_id": chat_id, "role": role, "content": text,
             "extra_data": {"work_item_id": task_id, "request_key": request_key}}, commit=False)
-        if task_id and self.db.get(PersonalWorkItem, task_id):
+        if task:
             self.db.add(PersonalMessageTask(message_id=message.message_id, work_item_id=task_id,
                 relation=relation or ("final" if role == "assistant" else "update"), instruction=text))
         if role == "assistant":
@@ -42,16 +42,15 @@ class ConversationService:
             # Unattended (scheduled or heartbeat) work has no IM message; it goes to the home bot.
             from personal_agent.channels.channel_bridge import mark_for_delivery
             from personal_agent.scheduling.schedules import is_unattended_run
-            task = self.db.get(PersonalWorkItem, task_id) if task_id else None
             mark_for_delivery(self.db, message, task.id if task else None, reply_to, home=is_unattended_run(task))
         session = self.db.get(ChatSession, chat_id)
         session.message_count += 1
         from core.infra.time import utc_now
         session.last_message_at = utc_now()
-        if task_id and self.db.get(PersonalWorkItem, task_id):
+        if task:
             self.db.flush()
             from personal_agent.tasks.task_threads import sync_thread
-            sync_thread(self.db, self.db.get(PersonalWorkItem, task_id), self.user_id)
+            sync_thread(self.db, task, self.user_id)
         return message
 
     def _scheduled_titles(self, rows):

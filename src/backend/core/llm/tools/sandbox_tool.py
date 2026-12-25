@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
+import os  # noqa: F401 - unused here; the hugagent_agent version of this file reads os.name
 import re as _re
+from dataclasses import asdict
 from typing import Any, Optional
 
 from agentscope.tool import Toolkit
@@ -14,7 +15,7 @@ from agentscope.tool._response import ToolChunk
 from core.llm.factory.tools.definitions import function_tool
 from core.llm.tools._common import resolve_sandbox_session
 from core.llm.tools._tool_helpers import resp_json as _resp_json
-from .sandbox_artifact_tools import register_sandbox_get_artifact, register_sandbox_put_artifact
+from .sandbox_artifact_tools import _sandbox_enabled, register_sandbox_get_artifact, register_sandbox_put_artifact
 
 logger = logging.getLogger(__name__)
 _PAT_URL_RE = _re.compile(r"PAT_AUTHORIZATION_URL=(\S+)")
@@ -37,7 +38,7 @@ def register_bash(
     scope: Any = None, source_run_id: Optional[str] = None,
 ) -> None:
     """Register the generic ``Bash`` tool and companion process-control tools."""
-    if os.getenv("SANDBOX_TOOLS_ENABLED", "true").lower() != "true":
+    if not _sandbox_enabled():
         return
 
     _sess = resolve_sandbox_session(sandbox_session_id, chat_id)
@@ -50,10 +51,10 @@ def register_bash(
     ) -> ToolChunk:
         from core.config.local_mode import local_mode_enabled
         from core.files.edition import project_directory
+        from core.harness.run_overrides import records_logs
         from core.llm.ports import command_execution
         from core.sandbox import (
-            ProcessRequest as _ProcessRequest, SandboxConnectError as _SandboxConnectError,
-            SandboxError as _SandboxError, SandboxTimeoutError as _SandboxTimeoutError,
+            ProcessRequest as _ProcessRequest, SandboxError as _SandboxError,
             get_sandbox_provider as _get_provider,
         )
         from core.sandbox.permissions.dispatch_models import (
@@ -104,13 +105,16 @@ def register_bash(
             cwd=workspace_directory(_sess, scope=scope) if local_mode_enabled() and not _evaluation else None,
         )
         try:
+            if not records_logs():
+                result = await provider.run_to_completion(req)
+                return await finish({**asdict(result), "status": "exited"})
             payload = await command_execution().start(
                 provider, req, chat_id=chat_id, source_run_id=source_run_id,
                 background=run_in_background, yield_time_ms=yield_time_ms,
             )
         except HTTPException as exc:
             return _resp_json({"error": exc.detail, "status": exc.status_code})
-        except (_SandboxTimeoutError, _SandboxConnectError, _SandboxError) as exc:
+        except _SandboxError as exc:
             return _resp_json({"error": str(exc), "exit_code": -1})
 
         return _resp_json(payload) if payload.get("status") == "running" else await finish(payload)

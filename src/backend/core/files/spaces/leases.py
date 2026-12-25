@@ -1,12 +1,12 @@
 """Order an account's file operations and grant reads against its permission changes.
 
-The lock is a transaction-scoped database lock: its holder keeps a database
-transaction open, and other requests for the account wait on it. A permission
-change holds it from closing the account's sandboxes until its commit, so a grant
-read under the lock never falls in between. Sandbox creation, mount checks and
-controller requests for a sandbox run without it; only the grant read before a
+A transaction-scoped database lock: its holder keeps a transaction open and other requests
+for the account wait on it. A permission change holds it from closing the account's
+sandboxes until its commit, so a grant read under the lock never falls in between. Sandbox
+creation, mount checks and controller requests run without it; only the grant read before a
 newly bound sandbox's first use takes it (``core.files.spaces.mounts.authorized_grants``).
 """
+
 from __future__ import annotations
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -94,8 +94,8 @@ def authorized_operation(method):
 
 @dataclass
 class LeasesState:
-    local_guard: object = field(default_factory=lambda: threading.Lock())
-    local_locks: object = field(default_factory=lambda: {})
+    local_guard: object = field(default_factory=threading.Lock)
+    local_locks: object = field(default_factory=dict)
 
 
 _STATE = LeasesState()

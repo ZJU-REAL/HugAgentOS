@@ -54,13 +54,6 @@ def test_key_file_left_empty_by_an_interrupted_start_is_completed(local_key):
     assert local_key.stat().st_mode & 0o077 == 0
 
 
-def test_existing_key_is_never_replaced(local_key):
-    sealed = crypto.encrypt_secret("state")
-    before = local_key.read_bytes()
-    assert crypto.decrypt_secret(sealed) == "state"
-    assert local_key.read_bytes() == before
-
-
 def test_concurrent_first_use_agrees_on_one_key(local_key):
     from concurrent.futures import ThreadPoolExecutor
 

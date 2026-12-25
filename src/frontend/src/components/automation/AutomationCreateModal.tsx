@@ -14,10 +14,7 @@ import { channelKey, channelTargetOptions, formatTimezone } from './automationUt
 import { ScheduleSelector } from './ScheduleSelector';
 import { isOnceScheduleExpired, type ScheduleValue } from './scheduleTime';
 
-/**
- * 新建定时任务。「什么时候」和「每次做什么」分开填：
- * 内容会在每次到点时原样交给智能体执行，所以里面不该再写「每天 / 定时」。
- */
+/** 「每次做什么」会在每次到点时原样交给智能体执行，所以里面不该再写「每天 / 定时」。 */
 function CreateTaskForm({ preset, onCancel, onCreated }: { preset?: AutomationPreset | null; onCancel: () => void; onCreated: () => void }) {
   const deployment = useDeploymentModeStore();
   const { list: projects, currentProject, fetchProjects } = useProjectStore();

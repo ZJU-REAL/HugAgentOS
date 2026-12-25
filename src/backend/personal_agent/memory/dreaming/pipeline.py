@@ -21,7 +21,7 @@ def _today(sessions, ident, now):
         return datetime.fromtimestamp(now, zone(user_zone(agent.config if agent else {}))).date().isoformat()
 
 
-async def dream(sessions, ident, run_id, owner, attempt, now, make_model):
+async def dream(sessions, ident, run_id, owner, now, make_model):
     snapshot_id, results = None, []
     try:
         # An attempt that died without abort() (a crash or a kill) left memory/ half
@@ -72,8 +72,8 @@ async def tick(sessions=None, now=None, make_model=None):
         await asyncio.to_thread(_seeded, ident)
         claimed = await asyncio.to_thread(runs.claim, sessions, ident, moment)
         if not claimed: continue
-        run_id, owner, attempt = claimed
-        await dream(sessions, ident, run_id, owner, attempt, moment, make_model)
+        run_id, owner, _attempt = claimed
+        await dream(sessions, ident, run_id, owner, moment, make_model)
     # Recomputed after the runs: one that finished may have left a continuation, or failed into a retry.
     _due, later = await asyncio.to_thread(runs.plan, sessions, time.time() if now is None else now)
     return time.time() if _due else later

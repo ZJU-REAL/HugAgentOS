@@ -13,7 +13,6 @@ export interface ConfirmRequest {
   op: string;
   path: string;
   message?: string;
-  kind?: string;
   options: ConfirmOption[];
   /** design_pick: pick one option or let the assistant decide; no allow/deny. */
   pickOnly: boolean;
@@ -35,7 +34,7 @@ export interface QuestionRequest { requestId: string; questions: Question[] }
 export type PlanStatus = 'pending' | 'in_progress' | 'completed';
 export interface Plan { title: string; steps: { title: string; status: PlanStatus }[] }
 
-export interface QueuedRunHandoff { runId: string; message: string; deliveryMode: string }
+export interface QueuedRunHandoff { runId: string; message: string }
 
 const RECOMMENDED_SUFFIX = /\s*(?:\((?:recommended|推荐)\)|（(?:recommended|推荐)）)\s*$/i;
 
@@ -48,7 +47,6 @@ export function parseConfirm(ev: Record<string, unknown>): ConfirmRequest | null
     op: str(ev.op),
     path: str(ev.logical_path ?? ev.path),
     message: str(ev.message ?? ev.question) || undefined,
-    kind: str(ev.kind) || undefined,
     options: rawOptions
       .map((o) => ({ id: str(o.id ?? o.option_id), title: str(o.title ?? o.label), brief: str(o.brief ?? o.description) || undefined }))
       .filter((o) => o.id && o.title),
@@ -94,7 +92,7 @@ export function parsePlan(ev: Record<string, unknown>): Plan | null {
 
 export function parseQueuedRun(ev: Record<string, unknown>): QueuedRunHandoff | null {
   const runId = str(ev.run_id);
-  return runId ? { runId, message: str(ev.message), deliveryMode: str(ev.delivery_mode) } : null;
+  return runId ? { runId, message: str(ev.message) } : null;
 }
 
 export function errorText(value: unknown): string {

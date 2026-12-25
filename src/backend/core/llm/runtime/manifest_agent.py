@@ -6,7 +6,7 @@ import inspect
 import logging
 from dataclasses import dataclass
 from functools import cached_property
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Mapping, Optional
 
 from agentscope.agent import Agent, InjectionConfig
 from core.llm.context.adapter import AgentScopeContextAdapter
@@ -88,9 +88,10 @@ class ManifestBoundAgent(Agent):
         del context_config, instructions
 
     @property
-    def request_context_manifest(self) -> dict[str, Any]:
+    def request_context_manifest(self) -> Mapping[str, Any]:
+        """The latest request's context manifest, shared and read-only."""
         assembly = getattr(self, "_jx_context_assembly", None)
-        return assembly.manifest if assembly is not None else {}
+        return assembly.payload if assembly is not None else {}
 
     @property
     def execution_manifest(self) -> Any:

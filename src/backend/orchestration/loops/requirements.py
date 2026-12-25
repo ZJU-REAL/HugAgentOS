@@ -3,15 +3,7 @@
 Verdicts are not made here: script checks and the worker's own report proved unreliable
 (a run with no verify command was judged 5/5 achieved although the site never changed), so
 the read-only reviewer in ``orchestration/loops/reviewer.py`` opens the real output instead.
-This module keeps two pieces of pre-run preparation:
-
-  1. :func:`decompose_requirements`: split a natural-language goal into a set of discrete,
-     independently verifiable requirements (the driver's exclusive ledger).
-  2. :func:`extract_acceptance_criteria`: split the goal into 3~5 checkable acceptance
-     criteria, fed to the reviewer for item-by-item judgment.
-
-Both use only a one-shot disable-tools fast agent with pure-text output — no sandbox
-access, no verdicts, no scripts run.
+This module keeps the pre-run preparation: requirements and acceptance criteria.
 """
 
 from __future__ import annotations
@@ -20,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
 from core.harness.registry.capability_runtime import child_scope
+from core.infra.json_output import parse_json_array_lenient as _parse_json_array_lenient
 from core.infra.logging import get_logger
 
 logger = get_logger(__name__)
@@ -27,17 +20,12 @@ logger = get_logger(__name__)
 
 @dataclass
 class GoalSpec:
-    """The goal a loop must achieve + its acceptance criteria.
-
-    Verdicts no longer depend on any verify command / numeric score / threshold — the
-    reviewer sub-agent personally verifies the real output.
-    """
+    """The goal a loop must achieve + its acceptance criteria."""
 
     objective: str
     acceptance_criteria: List[str] = field(default_factory=list)
 
 
-# ── Initializer: split the goal into the driver's exclusive requirement ledger (feature_list) ──
 async def decompose_requirements(
     *,
     goal_spec: "GoalSpec",
@@ -45,12 +33,9 @@ async def decompose_requirements(
     user_id: str,
     capability_scope: str = "",
 ) -> List[Dict[str, Any]]:
-    """Split a natural-language goal into a set of **discrete, independently verifiable** requirements.
+    """Split a goal into discrete, independently verifiable ``{id, description}`` requirements.
 
-    Each entry carries only ``{id, description}`` — verdicts are uniformly delegated to
-    the reviewer sub-agent verifying real output item by item; no more script-verification
-    metadata like verify commands / optimization thresholds. On decomposition failure the
-    fallback is "1 entry = the goal itself"; it must never drag down the loop.
+    On failure the single requirement is the goal itself; this must never drag down the loop.
     """
     prompt = (
         "你是一个自主循环的初始化器（Initializer）。把下面的目标拆成一组**离散、可独立核验**"
@@ -101,11 +86,9 @@ async def extract_acceptance_criteria(
     user_id: str,
     capability_scope: str = "",
 ) -> List[str]:
-    """Before the run, use one LLM call to split the natural-language goal into 3-5 checkable acceptance criteria.
+    """Split the goal into 3-5 checkable acceptance criteria for the reviewer.
 
-    Used by the reviewer sub-agent to verify real output item by item each round. On
-    extraction failure/exception returns ``[]`` (the driver falls back to ``[objective]``);
-    this must never drag down the loop.
+    On failure returns ``[]`` (the driver falls back to ``[objective]``).
     """
     prompt = (
         "把下面这个任务目标拆解成 3-5 条**可核对**的验收标准（每条是一个能客观判断"
@@ -128,47 +111,42 @@ async def extract_acceptance_criteria(
     return []
 
 
-# ── Parsing helpers ──────────────────────────────────────────────────────────
-from core.infra.json_output import parse_json_array_lenient as _parse_json_array_lenient
-
-
-# ── LLM side: standalone fast agent, disable_tools, pure-text decomposition only (no verdicts, no sandbox) ──
-async def _make_judge_agent(model_name: Optional[str], user_id: str, capability_scope: str = ""):
-    """One-shot pure-text agent (following the disable_tools mode of astream_generate_plan)."""
+async def _judge_once(
+    prompt: str,
+    *,
+    model_name: Optional[str],
+    user_id: str,
+    capability_scope: str = "",
+    chat_mode: str = "fast",
+    scope_name: str = "judge",
+) -> str:
+    """One-shot pure-text call: a tool-less agent with no sandbox access."""
     from core.llm.factory import create_agent_executor
+    from core.llm.mcp.manager import close_clients
+    from core.llm.runtime.streaming import StreamingAgent
 
     agent, clients = await create_agent_executor(
         disable_tools=True,
         enabled_skill_ids=[],  # Required; otherwise the all-skills fallback lets the pure-text agent run tools
-        chat_mode="fast",
+        chat_mode=chat_mode,
         model_name=model_name,
         # 与评审员/规划器同一个后台可配角色（模型管理 → 自主循环评审与规划）；
         # 未配置时回落 main_agent。
         model_role="loop_reviewer",
         current_user_id=user_id,
-        capability_scope=child_scope(capability_scope, "loop-model", "judge"),
+        capability_scope=child_scope(capability_scope, "loop-model", scope_name),
     )
-    return agent, clients
-
-
-async def _judge_once(
-    prompt: str, *, model_name: Optional[str], user_id: str, capability_scope: str = ""
-) -> str:
-    from core.llm.mcp.manager import close_clients
-    from core.llm.runtime.streaming import StreamingAgent
-
-    agent, clients = await _make_judge_agent(model_name, user_id, capability_scope=capability_scope)
     sa = StreamingAgent(agent, clients)
     text = ""
     try:
         async for et, payload in sa.stream(
             [{"role": "user", "content": prompt}],
-            {"user_id": user_id, "enable_thinking": False, "chat_mode": "fast"},
+            {"user_id": user_id, "enable_thinking": False, "chat_mode": chat_mode},
         ):
             if et == "text_delta":
                 text += payload
             elif et == "error":
-                logger.warning("[loop-eval] judge LLM error: %s", payload)
+                logger.warning("[loop-eval] %s LLM error: %s", scope_name, payload)
                 break
     finally:
         await close_clients(clients)

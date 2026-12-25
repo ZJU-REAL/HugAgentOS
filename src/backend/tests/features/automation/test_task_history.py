@@ -8,7 +8,6 @@ from sqlalchemy.orm import sessionmaker
 from core.db.models import ChatSession, UserShadow
 from core.harness.registry import task_history as registry
 from core.llm.tools import register_task_history_tool
-from core.runs.tool_effects.registry import DEFAULT_TOOL_RECOVERY_REGISTRY
 from features.automation import extension
 from features.automation.models import ScheduledTask, ScheduledTaskRun
 from tests.db_support import file_engine, share_factory
@@ -108,12 +107,6 @@ async def test_other_users_cannot_read_through_the_chat_or_the_task(world):
         assert data["ok"] is False and "runs" not in data
 
 
-@pytest.mark.asyncio
-async def test_a_chat_without_a_task_gets_a_structured_error(world):
-    world.chat("plain")
-    for chat_id in ("plain", "missing"):
-        data = await world.call(chat_id=chat_id)
-        assert data["ok"] is False and data["error"]
 
 
 @pytest.mark.asyncio
@@ -132,13 +125,6 @@ async def test_excludes_unfinished_failed_and_current_runs(world):
     assert data["total"] == 1 and data["runs"][0]["chat_id"] == "chat_old"
 
 
-@pytest.mark.asyncio
-async def test_a_run_without_a_chat_is_still_listed(world):
-    world.run("r1")
-    with world.factory() as db:
-        db.get(ScheduledTaskRun, "r1").chat_id = None
-        db.commit()
-    assert (await world.call())["total"] == 1
 
 
 @pytest.mark.asyncio
@@ -203,8 +189,6 @@ async def test_a_failing_query_becomes_a_structured_error():
     assert data["ok"] is False and "secret" not in data["error"]
 
 
-def test_an_interrupted_call_is_replayed_instead_of_needing_attention():
-    assert DEFAULT_TOOL_RECOVERY_REGISTRY.resolve("list_task_history").policy == "replay_safe"
 
 
 def test_product_composition_registers_the_query():

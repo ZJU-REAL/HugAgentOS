@@ -1,15 +1,14 @@
 """OpenAI **Responses** 线路：OpenAI 兼容上游的默认协议，与 OpenAICompatChatModel 对应。
 
-``/chat/completions`` 没有放思考的地方，思考模型又要求把上一步的思考原样带回（否则
-调过工具的那轮 400），chat 线为此靠 ``ReasoningEchoChatFormatter`` 塞
-``reasoning_content``。Responses 把思考做成独立的 ``reasoning`` 条目，排在它产生的
-``function_call`` 前即可。走哪条由 ``extra_config.api_protocol`` 决定，是
-``providers/protocol_probe`` 配置期探测出来的事实，不靠厂商名猜。
+``/chat/completions`` 没有放思考的地方，而思考模型要求把上一步的思考原样带回（否则
+调过工具的那轮 400），chat 线只能靠 ``ReasoningEchoChatFormatter`` 补字段。Responses 把
+思考做成独立的 ``reasoning`` 条目，排在它产生的 ``function_call`` 前即可。走哪条由
+``providers/protocol_probe`` 在配置期探测出的 ``extra_config.api_protocol`` 决定，不靠厂商名猜。
 
-AgentScope 自带的 ``OpenAIResponseModel`` 回发 reasoning 条目时只带 id，``content``
-恒为空、也不带 ``encrypted_content`` —— 而这两样正是 codex 做思考回传所依赖的
-（``codex-rs/core/src/client.rs``、``codex-rs/protocol/src/models.rs``）。本模块补上：
-留下上游给出的整条条目，下一轮原样发回，不解释也不重拼。上游没多给东西时自然空转。
+AgentScope 自带的 ``OpenAIResponseModel`` 回发 reasoning 条目时只带 id，没有 ``content``
+和 ``encrypted_content``，而思考回传正依赖这两样（见 ``codex-rs/core/src/client.rs``、
+``codex-rs/protocol/src/models.rs``）。本模块留下上游给出的整条条目，下一轮原样发回，
+不解释也不重拼；上游没多给东西时自然空转。
 """
 
 from __future__ import annotations
@@ -21,7 +20,7 @@ from typing import Any, AsyncGenerator, Optional, get_args
 import httpx
 from agentscope.credential import OpenAICredential
 from agentscope.formatter import OpenAIResponseFormatter
-from agentscope.message import Msg, ThinkingBlock, ToolCallBlock
+from agentscope.message import Msg, ThinkingBlock
 from agentscope.model import ChatResponse, OpenAIResponseModel
 from agentscope.tool._types import ToolChoice
 from core.models.providers._image_tokens import ImageTokenCountingMixin
@@ -60,19 +59,17 @@ def _wire_reasoning_efforts() -> frozenset[str]:
     return frozenset(values)
 
 
-# 产品档位名与 Responses 的词汇表大多同名，只有「超高」两边叫法不同：产品叫 max，
-# API 叫 xhigh。翻译它而不是丢掉它——在这条线上思考开关就是 reasoning.effort（实测
-# DeepSeek 的 Responses 端点只认它，不看 chat_template_kwargs），丢掉等于把用户选的
-# 「思考·超高」悄悄变成不思考。
+# 产品档位名与 Responses 的词汇表大多同名，只有「超高」产品叫 max、API 叫 xhigh。必须翻译
+# 而不是丢掉：DeepSeek 的 Responses 端点只认 reasoning.effort（不看 chat_template_kwargs），
+# 丢掉等于把用户选的「思考·超高」悄悄变成不思考。
 _PRODUCT_TO_WIRE_EFFORT = {"max": "xhigh"}
 
 
 def native_reasoning_effort(effort: Optional[str]) -> Optional[str]:
     """把产品的思考档位翻译成 ``reasoning.effort`` 认得的词。
 
-    词汇表从 SDK 的类型声明里读，不写死：翻译后的值若不在其中（换了 SDK 版本、或传进来
-    一个新档位），宁可不发这个字段，也不要把上游一定会 400 的值送出去——实测两个自建
-    端点对 ``effort: "max"`` 直接返回 400。
+    词汇表从 SDK 的类型声明里读；翻译后的值不在其中就不发这个字段，免得上游直接 400
+    （实测两个自建端点对 ``effort: "max"`` 就是如此）。
     """
     if not effort:
         return None
@@ -124,17 +121,15 @@ class _ReasoningItemCapture:
 
     def _collect(self, response: Any) -> None:
         for item in getattr(response, "output", None) or []:
-            if is_responses_reasoning_item(item):
-                data = _as_dict(item)
-                if data:
-                    self.items.append(data)
+            if is_responses_reasoning_item(item) and (data := _as_dict(item)):
+                self.items.append(data)
 
 
 def _attach_reasoning_items(content: Any, items: list[dict[str, Any]]) -> None:
     """把完整条目挂到这一轮产出的 ThinkingBlock 上，顺带兜住没走增量通道的思考。
 
-    有的上游只在终态条目里给思考正文，一帧增量都不发；那样界面上会是个空思考块。
-    只在块本身没有正文时才回填，绝不覆盖已经逐字流出来的内容。
+    有的上游只在终态条目里给思考正文，一帧增量都不发，界面上会是个空思考块。
+    只在块本身没有正文时才回填，绝不覆盖已经流出来的内容。
     """
     if not items:
         return
@@ -149,9 +144,8 @@ def _attach_reasoning_items(content: Any, items: list[dict[str, Any]]) -> None:
 def _restore_reasoning_items(msgs: list[Msg], items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """把 AgentScope 发的精简 reasoning 条目换回上游原本给的那一条。
 
-    AgentScope 只保留了最后一个 reasoning 条目的 id，一轮里若有多条，它也只发一条
-    占位。这里按 id 找回整组，原样铺开——顺序就是上游给的顺序，紧挨着它产生的
-    ``function_call``，与 codex 的历史布局一致。
+    AgentScope 只保留最后一个 reasoning 条目的 id，一轮有多条时也只发一条占位。这里按 id
+    找回整组，按上游给的顺序原样铺开，紧挨着它产生的 ``function_call``。
     """
     groups: dict[str, list[dict[str, Any]]] = {}
     for msg in msgs:
@@ -161,7 +155,6 @@ def _restore_reasoning_items(msgs: list[Msg], items: list[dict[str, Any]]) -> li
             captured = getattr(block, REASONING_ITEMS_ATTR, None) or []
             if not captured:
                 continue
-            # AgentScope 回发的是最后一条的 id；按它建索引才对得上占位条目。
             anchor = str(captured[-1].get("id") or "")
             if anchor:
                 groups[anchor] = captured
@@ -186,21 +179,15 @@ class ResponsesReplayFormatter(
     """Responses 线格式化：思考按上游原样回传，工具媒体绝不落盘。
 
     ``ReasoningReplayMixin`` 负责跨模型安全——只有同一 provider/model/protocol 产出的
-    思考才会被当作原生思考回传，别的模型留下的会降级成一段带标注的普通文本，不会伪
-    造成当前模型的推理。
+    思考才会被当作原生思考回传，别的模型留下的不回传。
     """
 
     def _format_response_data_block(self, block: Any) -> Any:
         """给每个 ``input_image`` 补上 ``detail``——严格实现少了它直接 400。
 
-        AgentScope 只产出 ``type`` + ``image_url``，而 OpenAI 的
-        ``ResponseInputImageParam`` 把 ``detail`` 列为必填。官方端点和 DeepSeek 官方
-        都不校验，所以缺字段在那两家看着完全正常；生产在用的 vLLM 严格校验，整轮请求
-        直接 ``1 validation error ... detail Field required``。codex 的 ``view_image``
-        也是每次都带。
-
-        管这条线上的每张图，不只工具返回的：用户上传的图走的是同一个方法。
-        ``setdefault`` 是为了不覆盖上游将来自己给出的值。
+        AgentScope 只产出 ``type`` + ``image_url``，而 ``ResponseInputImageParam`` 把
+        ``detail`` 列为必填。OpenAI 和 DeepSeek 官方端点不校验，vLLM 严格校验，整轮请求
+        直接 ``detail Field required``。用户上传的图和工具返回的图都走这个方法。
         """
         item = super()._format_response_data_block(block)  # type: ignore[misc]
         if isinstance(item, dict) and item.get("type") == "input_image":
@@ -222,11 +209,7 @@ class OpenAICompatResponsesModel(
     ImageTokenCountingMixin,
     OpenAIResponseModel,
 ):
-    """OpenAIResponseModel 子类：复用本项目的 http 客户端、失败记账与思考留存。
-
-    与 ``OpenAICompatChatModel`` 一一对应，区别只在线路：那边打
-    ``/chat/completions``，这边打 ``/responses``。
-    """
+    """OpenAIResponseModel 子类：复用本项目的 http 客户端、失败记账与思考留存。"""
 
     wire_protocol = WIRE_PROTOCOL
 
@@ -250,8 +233,7 @@ class OpenAICompatResponsesModel(
             model=model,
             parameters=parameters,
             stream=stream,
-            # max_retries=0：重试只由 agent 层（ModelConfig.max_retries）负责，
-            # 避免两层相乘。
+            # 重试只由 agent 层（ModelConfig.max_retries）负责，避免两层相乘。
             max_retries=0,
             context_size=context_size,
             formatter=ResponsesReplayFormatter(
@@ -281,7 +263,6 @@ class OpenAICompatResponsesModel(
         tool_choice: ToolChoice | None = None,
         **generate_kwargs: Any,
     ) -> ChatResponse | AsyncGenerator[ChatResponse, None]:
-        client = self.client
         formatted_input = await self.formatter.format(messages)
         if self._thinking_off_prompt:
             from core.models.thinking_off import with_prompt_switch
@@ -303,9 +284,8 @@ class OpenAICompatResponsesModel(
         if self._reasoning_effort:
             kwargs["reasoning"] = {"effort": self._reasoning_effort}
         if self._extra_body:
-            merged = dict(self._extra_body)
-            merged.update(generate_kwargs.pop("extra_body", {}) or {})
-            kwargs["extra_body"] = merged
+            override = generate_kwargs.pop("extra_body", None) or {}
+            kwargs["extra_body"] = {**self._extra_body, **override}
 
         kwargs.update(generate_kwargs)
 
@@ -316,7 +296,7 @@ class OpenAICompatResponsesModel(
             kwargs["tool_choice"] = fmt_tool_choice
 
         return await self._issue_with_accounting(
-            client.responses.create,
+            self.client.responses.create,
             kwargs,
             model_name,
             self._parse_completion_response,

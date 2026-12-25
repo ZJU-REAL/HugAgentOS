@@ -4,9 +4,8 @@ import { Check } from 'lucide-react';
 import { t } from '../../i18n';
 import { isCurrentReason, type EvaluationReason, type EvaluationRecord, type EvaluationVerdict } from '../../api/evaluation';
 import { useEvaluationStore } from '../../stores/evaluationStore';
-import { EVALUATION_REASON_LABEL as REASON_LABELS, EVALUATION_REASONS } from '../../constants/chat';
+import { EVALUATION_REASON_LABEL as REASON_LABELS, EVALUATION_REASONS, EVALUATION_VERDICT_LABEL as VERDICT_WORDS } from '../../constants/chat';
 
-const VERDICT_WORDS: Record<EvaluationVerdict, string> = { adopt: t('满意'), revise: t('需修改'), reject: t('不满意') };
 const VERDICT_ORDER: readonly EvaluationVerdict[] = ['adopt', 'revise', 'reject'];
 
 export function EvaluationCard({ chatId, messageId }: { chatId: string; messageId: string }) {

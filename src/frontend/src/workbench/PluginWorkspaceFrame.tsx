@@ -3,20 +3,17 @@ import type {ModuleContribution} from '../plugin-ui/types';
 import {attachWorkspaceBridge,type WorkspaceInfo,type WorkspaceExtension,type WorkspaceRoute} from './workspaceBridge';
 import {t} from '../i18n';
 import {identityKey,registerWorkbenchSession} from './invalidation';
-import {createCapabilityHost} from './capabilityHost';
-import { useCallback } from 'react';
+import {createCapabilityHost,type HostPrompt} from './capabilityHost';
 import { Modal } from 'antd';
 import { Check, FileText } from 'lucide-react';
 import { List, Row } from '../components/ui';
-import { HostButton } from './ui';
-import type { HostConfirm, HostPrompt } from './capabilityHost';
+import { HostButton, HostNotice } from './ui';
 import {combineExtensions} from './combineExtensions';
 import { createHostPlatform } from './platformHost';
 import { createPlatformExtension } from './platformExtension';
-import { usePlatformConfirmation } from './usePlatformConfirmation';
+import { usePendingConfirmation, usePlatformConfirmation } from './usePlatformConfirmation';
 import {useRevisionLease} from './useRevisionLease';
 import {DiagnosticFailure} from './DiagnosticFailure';
-import {HostNotice} from './ui';
 import './workspace.css';
 import {applicationText} from './externalApi';
 import {packageAssetPath,sourceLabel,type WorkbenchOrigin,type WorkbenchSource} from './sourceIdentity';
@@ -102,36 +99,25 @@ export function PluginWorkspaceFrame({launch,theme,locale,onRetry,extension,onRe
  </section>;
 }
 
-interface Pending {prompt:HostPrompt;resolve:(id:string)=>void;reject:(error:Error)=>void;clear:()=>void}
 const TITLES={approval:'批准插件能力',file:'选择供插件使用的文件',save:'保存插件文件',compose:'填写聊天草稿',navigate:'打开另一个应用'} as const;
 function useWorkspaceConfirmation(){
- const [pending,setPending]=useState<Pending|null>(null);
- const [selection,setSelection]=useState('');
- const active=useRef<Pending|null>(null);
- const cancel=useCallback(()=>{const p=active.current;active.current=null;setPending(null);if(p){p.clear();p.reject(new Error('cancelled'));}},[]);
- useEffect(()=>cancel,[cancel]);
- const confirm:HostConfirm=useCallback((prompt,signal)=>new Promise<string>((resolve,reject)=>{
-  if(signal.aborted){reject(new Error('cancelled'));return;}
-  if(active.current){reject(new Error('confirmation_busy'));return;}
-  const onAbort=()=>cancel();
-  const value={prompt,resolve,reject,clear:()=>signal.removeEventListener('abort',onAbort)};
-  signal.addEventListener('abort',onAbort,{once:true});active.current=value;setSelection('');setPending(value);
- }),[cancel]);
+ const {pending,ask,take,cancel}=usePendingConfirmation<HostPrompt,string>();
+ // A selection belongs to the prompt it was made in; the next prompt starts empty.
+ const [picked,setPicked]=useState<{prompt:HostPrompt;fileId:string}|null>(null);
+ const selection=picked&&picked.prompt===pending?picked.fileId:'';
  const allow=(event:React.MouseEvent)=>{
-  if(!event.nativeEvent.isTrusted)return;
-  const p=active.current;if(!p)return;
-  if(p.prompt.kind==='file'&&!selection)return;
-  active.current=null;p.clear();setPending(null);p.resolve(selection);
+  if(!event.nativeEvent.isTrusted||(pending?.kind==='file'&&!selection))return;
+  take()?.resolve(selection);
  };
- const dialog=pending?<Modal open centered width={400} title={t(TITLES[pending.prompt.kind])} onCancel={cancel} footer={<>
+ const dialog=pending?<Modal open centered width={400} title={t(TITLES[pending.kind])} onCancel={cancel} footer={<>
   <HostButton tone="text" onClick={cancel}>{t('取消')}</HostButton>
-  <HostButton tone="primary" onClick={allow} disabled={pending.prompt.kind==='file'&&!selection}>{t('允许')}</HostButton>
+  <HostButton tone="primary" onClick={allow} disabled={pending.kind==='file'&&!selection}>{t('允许')}</HostButton>
  </>}>
-  <p>{pending.prompt.detail}</p>
-  {pending.prompt.files&&<div role="listbox" aria-label={t('文件')}><List>{pending.prompt.files.map(file=><Row key={file.fileId} icon={<FileText/>}
-   title={file.name} selected={selection===file.fileId} end={selection===file.fileId&&<Check/>} onClick={()=>setSelection(file.fileId)}/>)}</List></div>}
+  <p>{pending.detail}</p>
+  {pending.files&&<div role="listbox" aria-label={t('文件')}><List>{pending.files.map(file=><Row key={file.fileId} icon={<FileText/>}
+   title={file.name} selected={selection===file.fileId} end={selection===file.fileId&&<Check/>} onClick={()=>setPicked({prompt:pending,fileId:file.fileId})}/>)}</List></div>}
  </Modal>:null;
- return {confirm,dialog};
+ return {confirm:ask,dialog};
 }
 
 function usePlatformExtension(authorize:(method:string,signal:AbortSignal)=>Promise<void>){

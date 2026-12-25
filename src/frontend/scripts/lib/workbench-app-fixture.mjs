@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { withFixturePage } from './browser-harness.mjs';
 
-export const WORKLET_URL_PLUGIN = {
+const WORKLET_URL_PLUGIN = {
   name: 'worklet-url',
   setup(b) {
     b.onResolve({ filter: /\?url$/ }, () => ({ path: 'worklet', namespace: 'voice' }));
@@ -10,14 +10,16 @@ export const WORKLET_URL_PLUGIN = {
   },
 };
 
-export const DEFAULT_WORKBENCH_PROJECT = {
+const DEFAULT_WORKBENCH_PROJECT = {
   project_id: 'project-one', name: 'Research project', description: 'Fixture project',
   kind: 'personal', favorite: false, owner_type: 'user', created_at: '2026-10-01T10:00:00Z',
 };
-export const DEFAULT_WORKBENCH_TASK = {
+const DEFAULT_WORKBENCH_TASK = {
   task_id: 'task-one', name: 'Daily report', status: 'active',
   task_type: 'prompt', schedule_type: 'recurring', cron_expression: '0 9 * * *',
 };
+/** The project and automation the fixture API serves, for tests that extend them. */
+export const workbenchRecords = () => ({ project: { ...DEFAULT_WORKBENCH_PROJECT }, task: { ...DEFAULT_WORKBENCH_TASK } });
 const user = { user_id: 'wb-user', username: 'tester', lab_enabled: true, sites_enabled: true, allowed_apps: null };
 const sessions = [
   { chat_id: 'ordinary', title: 'Ordinary saved chat', created_at: '2026-10-01T10:00:00Z', metadata: {}, messages: [] },

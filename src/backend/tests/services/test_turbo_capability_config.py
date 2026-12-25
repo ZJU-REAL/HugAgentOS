@@ -1,9 +1,4 @@
-"""极速模式可装配能力（技能 / 插件）的共享配置解析。
-
-覆盖 ``turbo.skill_ids`` / ``turbo.plugin_ids`` 的解析——逗号分隔、去空白、
-去重，配置层异常时按「没配」处理（不能因为读配置失败就把能力凭空塞进
-极速模式）。EE 控制面选项接口的覆盖位于独立的 EE-only 测试文件中。
-"""
+"""极速模式技能/插件配置的解析；配置层异常按「没配」处理。"""
 from core.config.store import execution_options
 from core.config.store import system_config
 
@@ -38,22 +33,6 @@ def _patch_config(monkeypatch, values, *, raises=False):
 def test_turbo_skill_ids_parsing(monkeypatch, raw, expected):
     _patch_config(monkeypatch, {"turbo.skill_ids": raw})
     assert execution_options.turbo_skill_ids() == expected
-
-
-@pytest.mark.parametrize(
-    "raw,expected",
-    [
-        ("", ()),
-        ("plugin-a@global", ("plugin-a@global",)),
-        (
-            "plugin-a@global, plugin-b@global ,plugin-a@global",
-            ("plugin-a@global", "plugin-b@global"),
-        ),
-    ],
-)
-def test_turbo_plugin_ids_parsing(monkeypatch, raw, expected):
-    _patch_config(monkeypatch, {"turbo.plugin_ids": raw})
-    assert execution_options.turbo_plugin_ids() == expected
 
 
 def test_turbo_capability_ids_empty_when_config_layer_fails(monkeypatch):

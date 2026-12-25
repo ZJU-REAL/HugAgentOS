@@ -1,9 +1,7 @@
-"""自主循环规划器 v2 —— 侦察式规划 + 运行中重规划。
+"""自主循环规划器 —— 侦察式规划 + 运行中重规划。
 
-旧规划链路（loop_evaluator.decompose_requirements）的问题：用 fast 模型、disable_tools、
-看不到任何项目文件，凭目标文本一次盲拆定终身；拆错方向整个 run 陪葬（Codex goal 模式是
-主模型带工具在 repo 里调查后再规划）。本模块把规划拆成三步，全部以「循环评审与规划」
-模型角色（模型管理 → 角色分配 → loop_reviewer，未配置回落 main_agent）驱动：
+规划分三步，全部以「循环评审与规划」模型角色（模型管理 → 角色分配 → loop_reviewer，
+未配置回落 main_agent）驱动：
 
   1. :func:`scout_workspace` —— 只读侦察 agent 绑到与 worker 相同的沙箱/项目，亲自
      ls/read/grep 摸清现状（已有文件、已有进展、缺口），产出一段结构化侦察纪要。
@@ -23,10 +21,9 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from core.harness.registry.capability_runtime import child_scope
 from core.infra.logging import get_logger
 from core.infra.json_output import parse_json_array_lenient as _parse_json_array_lenient
-from orchestration.loops.requirements import GoalSpec
+from orchestration.loops.requirements import GoalSpec, _judge_once
 
 logger = get_logger(__name__)
 
@@ -149,35 +146,15 @@ _CHECK_CMD_RULES = (
 async def _plan_llm_once(
     prompt: str, *, model_name: Optional[str], user_id: str, capability_scope: str = ""
 ) -> str:
-    """规划专用的一次性纯文本调用：loop_reviewer 角色 + medium 档（规划值得比 fast 更强的模型）。"""
-    from core.llm.factory import create_agent_executor
-    from core.llm.mcp.manager import close_clients
-    from core.llm.runtime.streaming import StreamingAgent
-
-    agent, clients = await create_agent_executor(
-        disable_tools=True,
-        enabled_skill_ids=[],
-        chat_mode="medium",
+    """规划专用的一次性纯文本调用：medium 档（规划值得比 fast 更强的模型）。"""
+    return await _judge_once(
+        prompt,
         model_name=model_name,
-        model_role=_MODEL_ROLE,
-        current_user_id=user_id,
-        capability_scope=child_scope(capability_scope, "loop-model", "planner"),
+        user_id=user_id,
+        capability_scope=capability_scope,
+        chat_mode="medium",
+        scope_name="planner",
     )
-    sa = StreamingAgent(agent, clients)
-    text = ""
-    try:
-        async for et, payload in sa.stream(
-            [{"role": "user", "content": prompt}],
-            {"user_id": user_id, "enable_thinking": False, "chat_mode": "medium"},
-        ):
-            if et == "text_delta":
-                text += payload
-            elif et == "error":
-                logger.warning("[loop-plan] plan LLM error: %s", payload)
-                break
-    finally:
-        await close_clients(clients)
-    return text
 
 
 def _sanitize_requirements(
@@ -262,10 +239,7 @@ async def replan_remaining(
         return None
 
     def _fmt(r: Dict[str, Any]) -> str:
-        flags = []
-        if r.get("blocked"):
-            flags.append(f"已尝试 {r.get('attempts', 0)} 轮未过被搁置")
-        note = f"（{'；'.join(flags)}）" if flags else ""
+        note = f"（已尝试 {r.get('attempts', 0)} 轮未过被搁置）" if r.get("blocked") else ""
         fb = str(r.get("last_feedback", "") or "")[:200]
         fb_line = f"\n  最近评审反馈：{fb}" if fb else ""
         return f"- {r['id']}: {r['description']}{note}{fb_line}"

@@ -28,17 +28,22 @@ def is_reset_command(text: Optional[str]) -> bool:
     return (text or "").strip().lower() in RESET_COMMANDS
 
 
-def reset_session(db, conn: ChannelConnection, msg: InboundMsg) -> None:
-    """Soft-delete the current channel session. The next non-command message creates a fresh empty session via _find_or_create_session."""
-    existing = (
+def active_session(db, channel_id: str, conversation_id: str) -> Optional[ChatSession]:
+    """The conversation's current session; soft-deleted ones are excluded, which is how /new clears."""
+    return (
         db.query(ChatSession)
         .filter(
-            ChatSession.channel_id == conn.channel_id,
-            ChatSession.external_conversation_id == msg.external_conversation_id,
+            ChatSession.channel_id == channel_id,
+            ChatSession.external_conversation_id == conversation_id,
             ChatSession.deleted_at.is_(None),
         )
         .first()
     )
+
+
+def reset_session(db, conn: ChannelConnection, msg: InboundMsg) -> None:
+    """Soft-delete the current channel session; the next message creates a fresh empty one."""
+    existing = active_session(db, conn.channel_id, msg.external_conversation_id)
     if existing is not None:
         ChatService(db).delete_session_force(
             existing.chat_id, actor_user_id=conn.owner_user_id
@@ -49,18 +54,7 @@ def find_or_create_session(
     db, conn: ChannelConnection, msg: InboundMsg
 ) -> ChatSession:
     """Reuse or create a session keyed by (channel_id, external_conversation_id), owned by the owner."""
-    existing = (
-        db.query(ChatSession)
-        .filter(
-            ChatSession.channel_id == conn.channel_id,
-            ChatSession.external_conversation_id == msg.external_conversation_id,
-            # Exclude soft-deleted sessions: the channel-side /new clear works by soft-deleting
-            # the current session — without this filter the next message would hit the old
-            # session again, making the clear a no-op.
-            ChatSession.deleted_at.is_(None),
-        )
-        .first()
-    )
+    existing = active_session(db, conn.channel_id, msg.external_conversation_id)
     if existing is not None:
         # Backfill the p2p peer id: proactive delivery (automation etc.) needs it to locate
         # the recipient when sending back in a private chat; old sessions predate this field,
@@ -73,7 +67,6 @@ def find_or_create_session(
                 db.commit()
         return existing
 
-    chat_service = ChatService(db)
     title = (msg.text or "渠道会话").strip()[:40] or "渠道会话"
     extra: Dict[str, Any] = {
         "source": f"channel:{conn.channel_type}",
@@ -81,7 +74,7 @@ def find_or_create_session(
     }
     if msg.chat_type == "p2p" and msg.sender_id:
         extra["channel_peer_id"] = msg.sender_id
-    session = chat_service.create_session(
+    session = ChatService(db).create_session(
         user_id=conn.owner_user_id,
         title=title,
         extra_data=extra,
@@ -94,25 +87,14 @@ def find_or_create_session(
 
 
 def load_history(db, chat_id: str, owner_id: str) -> List[Dict[str, Any]]:
-    """Load history as session_messages — same source as the web path (checkpoint-aware + keeps tool calls/results).
+    """Load history as session_messages through the same loader as the web path.
 
-    Goes through ``compaction_service.load_session_history`` (the same entry point as the web
-    pipeline), not the old "``list_all_messages`` + keep only user/assistant plain text". The
-    old approach **dropped wholesale** the assistant turns' ``tool_calls`` and tool results, as
-    well as empty-text pure-tool turns — so in multi-turn channel sessions the model couldn't
-    see which tools it called last turn or what results it got. With thinking disabled it would
-    very easily redo the same work from scratch, degenerating into "I'll get right on generating…"
-    style idling until hitting max_iters. With the same-source loader, the model gets real tool
-    context across turns and reuses compaction checkpoints (large sessions no longer replay in full).
-
-    When there is no access permission (theoretically impossible — the session was just created
-    by _find_or_create_session and belongs to the owner), load_session_history returns None;
-    we fall back to empty history here.
+    It keeps tool calls/results and reuses compaction checkpoints. Loading only plain
+    user/assistant text would hide last turn's tool work from the model, which then redoes it.
     """
     from core.chat.compaction.service import load_session_history
 
-    chat_service = ChatService(db)
-    return load_session_history(chat_service, chat_id, owner_id) or []
+    return load_session_history(ChatService(db), chat_id, owner_id) or []
 
 
 def resolve_enabled(

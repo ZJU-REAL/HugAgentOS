@@ -51,8 +51,7 @@ def configured_public_base() -> str:
 
 def public_api_base(request: Any) -> str:
     """Browser-reachable API base without reflecting an arbitrary Host header."""
-    configured = configured_public_base()
-    if configured:
+    if configured := configured_public_base():
         return configured
     origin = str(request.headers.get("origin") or "").rstrip("/")
     parsed_origin = urlparse(origin)
@@ -182,8 +181,6 @@ async def inspect_authorization(server_url: str, *, allow_private_network: bool)
     result["dcr"] = metadata.registration_endpoint is not None
     result["cimd"] = metadata.client_id_metadata_document_supported is True
     result["scopes_supported"] = list(metadata.scopes_supported or [])
-    if result["cimd"] and result["cimd_usable"]:
-        result["recommended_registration"] = "auto"
-    elif result["dcr"]:
+    if result["dcr"] or (result["cimd"] and result["cimd_usable"]):
         result["recommended_registration"] = "auto"
     return result

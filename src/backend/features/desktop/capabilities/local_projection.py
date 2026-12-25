@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
-from sqlalchemy import inspect as inspect_model
+from sqlalchemy import inspect
 from features.desktop.capabilities import skill_publication
 from features.desktop.capabilities import skill_views
 
@@ -25,8 +25,7 @@ def sync_local_skills() -> None:
     owners = set()
     with _lock:
         with registry._session() as db:
-            from sqlalchemy import inspect
-            if not inspect(db.get_bind()).has_table(inspect_model(AdminSkill).local_table.name):
+            if not inspect(db.get_bind()).has_table(inspect(AdminSkill).local_table.name):
                 return
             rows = db.query(AdminSkill).order_by(AdminSkill.skill_id).all()
             # 混合模式：本机业务库里的插件整体不参与（见 plugin_service.list_installed），
@@ -88,9 +87,8 @@ def sync_local_skills() -> None:
                 payload_update={"runtime_dependencies": definition["runtime_dependencies"]},
             )
         for inst in registry.list_installations(kind="skill", profile_id="local"):
-            if inst.payload.get("from_db") and inst.key not in live:
-                if inst.payload.get("owner_user_id"):
-                    owners.add(inst.payload["owner_user_id"])
+            if inst.payload.get("from_db") and inst.key not in live and inst.payload.get("owner_user_id"):
+                owners.add(inst.payload["owner_user_id"])
         skill_publication.prune_local(live)
     # Views depend on identity; do not hold the projection lock while resolving it.
     skill_views.rebuild_views(None)

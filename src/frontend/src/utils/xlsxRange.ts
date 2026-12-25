@@ -3,19 +3,9 @@ import type { WorkBook } from 'xlsx';
 type XlsxModule = typeof import('xlsx');
 
 /**
- * Recompute every sheet's `!ref` from the actual cells SheetJS parsed.
- *
- * SheetJS reads `!ref` straight from the worksheet's `<dimension>` tag and
- * trusts it verbatim — it only scans real cells when `<dimension>` is absent.
- * Some editors (the retired excel-editing skill before its dimension fix, and any
- * tool that appends rows without updating `<dimension>`) leave a stale,
- * too-small `<dimension>`. The file is fine — Excel re-derives the used range
- * on open — but our SheetJS-based previews (`sheet_to_html`, the Univer
- * importer) would silently drop every row/column outside the stale range.
- *
- * Scanning the parsed cells and unioning with the declared range makes the
- * preview render exactly what the file contains. Union-only: a deliberately
- * wider `<dimension>` is never shrunk.
+ * Recompute every sheet's `!ref` from the parsed cells. SheetJS trusts the worksheet's `<dimension>`
+ * tag; tools that append rows without updating it leave a too-small range, and the previews would
+ * silently drop everything outside. Union-only: a wider `<dimension>` is never shrunk.
  */
 export function recomputeSheetRefs(wb: WorkBook, XLSX: XlsxModule): void {
   for (const name of wb.SheetNames || []) {

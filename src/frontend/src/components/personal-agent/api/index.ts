@@ -17,14 +17,11 @@ export interface CapabilitySelection { skill_ids: string[]; mcp_ids: string[]; p
  * The last copy of the bound skills and plugins into the agent's workspace. skipped: skills left out
  * because the agent already has its own skill of that name (reason "name_taken"). Absent before the first copy.
  */
-export interface CapabilitySync { status: 'ok' | 'failed'; synced_at: number; error?: string | null; skipped?: { id: string; reason: string }[] }
-/** A skill every Personal Agent has; it is not in the catalog and cannot be unbound. */
-interface BuiltinSkill { id: string; name: string; description: string }
+interface CapabilitySync { status: 'ok' | 'failed'; synced_at: number; error?: string | null; skipped?: { id: string; reason: string }[] }
 export interface PersonalCapabilityOptions {
   skill_ids: string[];
   mcp_ids: string[];
   plugins: { id: string; name: string; skill_ids: string[]; mcp_ids: string[] }[];
-  builtin_skills: BuiltinSkill[];
 }
 /** ask: every action waits for approval; auto: only email and deletions ask; full: nothing asks. */
 export type ApprovalMode = 'ask' | 'auto' | 'full';
@@ -40,7 +37,6 @@ interface ChannelAccess { allowed: ChannelAccount[]; recent: ChannelAccount[] }
 interface ComputerPreview { image: string; taken_at: number }
 export interface PersonalSchedule { id: string; title: string; instruction: string; cron?: string | null; timezone: string; next_run?: string | null; run_at?: string | null; enabled?: boolean; revision?: number }
 export type PersonalSchedulePatch = Partial<Pick<PersonalSchedule, "title" | "instruction" | "timezone" | "enabled" | "revision">> & { cron?: string; run_at?: string };
-type MessageIntent = "auto" | "new" | "update" | "status" | "pause" | "resume" | "cancel";
 /** A message the agent is still answering, or a finished task it is still reporting. */
 interface PersonalTurn { message_id: string; status: string; work_item_ids: string[]; heartbeat?: boolean }
 /** Outcome of the last proactive run. "skipped" comes with a reason and made no model call. */
@@ -68,8 +64,6 @@ export interface DeviceLinkStatus {
   /** The worse of what the heartbeat and the mailbox pass last saw. */
   /** signed_out: the desktop's cloud sign-in is missing; only state and link are set then. */
   state: 'unlinked' | 'connecting' | 'connected' | 'offline' | 'error' | 'unavailable' | 'signed_out';
-  error?: string | null;
-  last_contact?: number | null;
   /** The action this computer is running for the agent right now, if any. */
   activity?: { kind: 'command' | 'session'; id: string; since: number } | null;
 }
@@ -77,27 +71,22 @@ export type DeviceConsent = Partial<Pick<DeviceLink, 'control_enabled' | 'sessio
 export interface PersonalOutput { id: string; name: string; mime_type: string; size_bytes: number; task_id?: string; url: string; created_at: string }
 export interface OutputPage { total: number; images: number; documents: number; other: number; has_more: boolean; items: PersonalOutput[] }
 export interface PersonalDreamingStatus {
-  hour: number; timezone: string; next_run: number; run_id?: string | null;
+  hour: number; next_run: number; started_at?: number | null; completed_at?: number | null;
   status?: 'pending' | 'running' | 'retry' | 'failed' | 'done' | null;
-  started_at?: number | null; completed_at?: number | null; attempts?: number | null;
-  next_retry?: number | null; error?: string | null; outcomes?: string[] | null;
+  next_retry?: number | null; error?: string | null;
 }
 /** One topic page of the memory wiki, as /memory/pages describes it. */
-type MemoryPageType = 'person' | 'org' | 'project' | 'topic' | 'procedure';
 export interface MemoryPage {
-  path: string; rel: string; name: string; type: MemoryPageType | string; description: string; aliases: string[];
-  status: 'active' | 'archived' | string; updated: string | null; size: number; sources: number;
-  pending: boolean; moved_to: string | null; links: string[];
+  path: string; name: string; type: string; description: string; aliases: string[];
+  status: 'active' | 'archived' | string; pending: boolean; moved_to: string | null;
 }
 export interface MemoryPages {
-  available: boolean; pages?: MemoryPage[]; index_head?: string; where_to_start?: string;
-  index_path?: string; schema_path?: string; report_path?: string; types?: { key: string; label: string }[]; busy?: boolean;
+  available: boolean; pages?: MemoryPage[]; where_to_start?: string; busy?: boolean;
 }
-/** Who wrote a memory change: the agent's turn, Dreaming's two passes, the owner, or the platform. */
-type MemoryWriter = 'online' | 'analyzer' | 'organizer' | 'user' | 'system';
 export interface MemoryVersion {
-  id: string; path: string; file: string; writer: MemoryWriter | string; source_id: string | null; run_id: string | null;
-  created: boolean; deleted: boolean; bytes_changed: number; reverted_by: string | null; created_at: string | null;
+  /** writer: online (the agent's turn), analyzer or organizer (Dreaming's two passes), user, or system. */
+  id: string; file: string; writer: string; source_id: string | null;
+  created: boolean; deleted: boolean; reverted_by: string | null; created_at: string | null;
   revertable: boolean; before?: string | null; after?: string | null;
 }
 interface MemoryVersionPage { items: MemoryVersion[]; page: number; page_size: number; has_more: boolean; available?: boolean }
@@ -163,8 +152,7 @@ export const deviceLinkApi = {
 };
 export interface PersonalConversation { chat_id: string; title: string; channel_id: string; channel_type: ChannelType; chat_type: 'p2p' | 'group'; bot_name: string; preview: string; last_message_at: string | null }
 const base = '/v1/personal-agent';
-const sessionQuery = (chatId?: string) => chatId ? 'chat_id=' + encodeURIComponent(chatId) : '';
-const withSession = (path: string, chatId?: string) => path + (chatId ? (path.includes('?') ? '&' : '?') + sessionQuery(chatId) : '');
+const withSession = (path: string, chatId?: string) => path + (chatId ? (path.includes('?') ? '&' : '?') + 'chat_id=' + encodeURIComponent(chatId) : '');
 export const personalApi = {
   capabilities: (signal?: AbortSignal) => personalRequest<PersonalCapabilityOptions>(base + '/capabilities', { signal }),
   initialize: () => personalRequest<PersonalAgent>(base + '/initialize', { method: 'POST', body: JSON.stringify({ timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }) }),
@@ -172,7 +160,7 @@ export const personalApi = {
   conversations: (signal?: AbortSignal) => personalRequest<PersonalConversation[]>(base + '/conversations', { signal }),
   messages: (after: number, signal?: AbortSignal, chatId?: string, limit = 100) => personalRequest<PersonalMessage[]>(withSession(base + '/messages?after_seq=' + after + '&limit=' + limit, chatId), { signal }),
   history: (before: number, chatId?: string, limit = 100) => personalRequest<PersonalMessage[]>(withSession(base + '/messages?before_seq=' + before + '&limit=' + limit, chatId)),
-  send: (content: string, request_key: string, work_item_ids: string[] = [], artifact_ids: string[] = [], intent: MessageIntent = 'auto', reply_to_message_id?: string, chatId?: string) => personalRequest<PersonalTurn>(withSession(base + '/messages', chatId), { method: 'POST', body: JSON.stringify({ content, request_key, work_item_ids, artifact_ids, intent, reply_to_message_id }) }),
+  send: (content: string, request_key: string, work_item_ids: string[] = [], artifact_ids: string[] = [], intent: 'auto' | 'update' = 'auto', chatId?: string) => personalRequest<PersonalTurn>(withSession(base + '/messages', chatId), { method: 'POST', body: JSON.stringify({ content, request_key, work_item_ids, artifact_ids, intent }) }),
   approve: (id: string, approval_id: string, accept: boolean, scope: 'once' | 'task' = 'once') => personalRequest<PersonalTask>(base + '/work-items/' + id + '/approve', { method: 'POST', body: JSON.stringify({ approval_id, accept, scope }) }),
   channels: () => personalRequest<PersonalChannel[]>(base + '/channels'),
   allowChannelAccount: (id: string, account: { key?: string; sender_id?: string }) => personalRequest<PersonalChannel[]>(base + '/channels/' + id + '/allowed', { method: 'POST', body: JSON.stringify(account) }),
@@ -201,11 +189,10 @@ export const personalApi = {
   runHeartbeat: () => personalRequest<{ started: boolean; message_id: string }>(base + '/heartbeat/run', { method: 'POST' }),
   settings: (body: object) => personalRequest<PersonalAgent>(base + '/settings', { method: 'PATCH', body: JSON.stringify(body) }),
   memoryPages: (signal?: AbortSignal) => personalRequest<MemoryPages>(base + '/memory/pages', { signal }),
-  memoryVersions: (query: MemoryVersionQuery = {}, signal?: AbortSignal) => {
+  memoryVersions: (query: MemoryVersionQuery, signal?: AbortSignal) => {
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== '') params.set(key, String(value));
-    const text = params.toString();
-    return personalRequest<MemoryVersionPage>(base + '/memory/versions' + (text ? '?' + text : ''), { signal });
+    return personalRequest<MemoryVersionPage>(base + '/memory/versions?' + params, { signal });
   },
   memoryVersion: (id: string, signal?: AbortSignal) => personalRequest<MemoryVersion>(base + '/memory/versions/' + encodeURIComponent(id), { signal }),
   revertMemoryVersion: (id: string) => personalRequest<{ reverted: string; file: string }>(base + '/memory/versions/' + encodeURIComponent(id) + '/revert', { method: 'POST' }),

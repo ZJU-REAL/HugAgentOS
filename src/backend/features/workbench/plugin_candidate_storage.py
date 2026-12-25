@@ -5,6 +5,8 @@ import json
 import time
 
 from features.workbench.external import fail
+from features.workbench import coordination
+from features.workbench.constants import PLUGIN_LEASE_PREFIX, PLUGIN_REVISION_PREFIX, PLUGIN_UPGRADE_PREFIX
 from features.workbench.coordination import configuration
 from core.db.models import ContentBlock, InstalledPlugin
 from features.desktop.models import DeviceCapabilityInstallation
@@ -20,8 +22,7 @@ MAX_OWNER_BYTES = 200 * 1024 * 1024
 RESERVATION_SECONDS = 300
 
 def records(db, binding=None):
-    rows = db.query(ContentBlock).filter(ContentBlock.id.startswith(PREFIX, autoescape=True)).all()
-    return [r for r in rows if binding is None or r.payload["binding"] == binding]
+    return [r for r in coordination.records(db, PREFIX) if binding is None or r.payload["binding"] == binding]
 
 def identifier(binding, revision):
     return PREFIX + sha256((binding + ":" + revision).encode()).hexdigest()
@@ -44,9 +45,6 @@ def live_bindings(db):
 
 def protected(db):
     """Existing authoritative references win over candidate cleanup."""
-    from features.workbench.constants import PLUGIN_REVISION_PREFIX
-    from features.workbench.constants import PLUGIN_UPGRADE_PREFIX
-    from features.workbench.constants import PLUGIN_LEASE_PREFIX
     active_bindings = live_bindings(db)
     keep = {(r.import_report or {}).get("package_revision") for r in db.query(InstalledPlugin).all()}
     keep.update(
@@ -56,18 +54,11 @@ def protected(db):
         .all()
     )
     keep.update(r.revision for r in db.query(PluginResource).filter(PluginResource.expires_at > time.time()).all())
-    for row in (
-        db.query(ContentBlock).filter(ContentBlock.id.startswith(PLUGIN_LEASE_PREFIX, autoescape=True)).all()
-    ):
+    for row in coordination.records(db, PLUGIN_LEASE_PREFIX):
         if row.payload["expiresAt"] > time.time():
             keep.add(row.payload["revision"])
-    for row in (
-        db.query(ContentBlock).filter(ContentBlock.id.startswith(PLUGIN_REVISION_PREFIX, autoescape=True)).all()
-    ):
-        keep.add(row.payload["revision"])
-    for row in (
-        db.query(ContentBlock).filter(ContentBlock.id.startswith(PLUGIN_UPGRADE_PREFIX, autoescape=True)).all()
-    ):
+    keep.update(row.payload["revision"] for row in coordination.records(db, PLUGIN_REVISION_PREFIX))
+    for row in coordination.records(db, PLUGIN_UPGRADE_PREFIX):
         if row.payload.get("status") == "pending" and row.id[len(PLUGIN_UPGRADE_PREFIX) :] in active_bindings:
             keep.add(row.payload.get("candidateRevision"))
     for row in records(db):
@@ -91,7 +82,6 @@ def collect(db, binding=None, owner_scope=None):
         if value["binding"] not in active_bindings:
             value = {**value, "status": "discarded"}
             row.payload = value
-            from features.workbench.constants import PLUGIN_UPGRADE_PREFIX
             orphan = db.get(ContentBlock, PLUGIN_UPGRADE_PREFIX + value["binding"])
             if orphan is not None:
                 db.delete(orphan)

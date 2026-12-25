@@ -35,8 +35,6 @@ function loadPanelWidth(): number | null {
   return clampPanelWidth(width, typeof window === 'undefined' ? Infinity : window.innerWidth);
 }
 
-
-
 export interface CanvasArtifact extends ArtifactLocation {
   space?: { id: string; path: string; writable: boolean; name?: string; kind?: 'personal' | 'team' };
   file_id: string;
@@ -62,7 +60,6 @@ export interface OntologyPanelTarget {
 export interface PluginPanelTarget {
   resource?: ResourceBinding;
   chatId?: string;
-  /** Plugin that contributed the canvas view. */
   slug: string;
   /** `canvas_views[].id` inside that plugin's declaration. */
   canvasId: string;

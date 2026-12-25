@@ -6,11 +6,6 @@ run through ``core.db.threads.run_in_session``, which opens
 this too, so both kinds of route see the same data.
 """
 
-import os
-import subprocess
-import sys
-from pathlib import Path
-
 from sqlalchemy.orm import sessionmaker
 
 
@@ -31,6 +26,25 @@ class _Borrowed:
 
     def __getattr__(self, name):
         return getattr(self._session, name)
+
+
+def empty_all_tables(engine):
+    """Delete every row, children first. Commits stay real, so the code under test sees an
+    ordinary Engine-bound session (``db.get_bind()`` is the engine, as in production)."""
+    from core.db.engine import Base
+
+    tables = list(reversed(Base.metadata.sorted_tables))
+    with engine.begin() as connection:
+        if engine.dialect.name == "postgresql":
+            connection.exec_driver_sql(
+                "TRUNCATE " + ", ".join(f'"{t.name}"' for t in tables) + " RESTART IDENTITY CASCADE")
+        else:
+            for table in tables:
+                connection.execute(table.delete())
+            # AUTOINCREMENT counters restart too, as they did when each test rebuilt the schema.
+            if connection.exec_driver_sql(
+                    "SELECT 1 FROM sqlite_master WHERE name = 'sqlite_sequence'").first():
+                connection.exec_driver_sql("DELETE FROM sqlite_sequence")
 
 
 def share_session(monkeypatch, session):
@@ -97,20 +111,6 @@ def patch_session_local(monkeypatch, factory, *modules):
         else:
             monkeypatch.setattr(module, "SessionLocal", factory)
     return factory
-
-
-def run_alembic(repo_root: Path, database_url: str, *args: str) -> None:
-    """Run ``alembic <args>`` against ``database_url`` from the repository root."""
-    env = dict(os.environ)
-    env["DATABASE_URL"] = database_url
-    subprocess.run(
-        [sys.executable, "-m", "alembic", *args],
-        cwd=repo_root,
-        env=env,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
 
 
 def memory_session(*, tables=None, monkeypatch=None, patch_modules=()):

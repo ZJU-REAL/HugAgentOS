@@ -20,6 +20,12 @@ BACKEND = Path(__file__).resolve().parents[2]
 
 # Packages whose async code is also checked for indirect session use.
 INDIRECT_SCOPE = (
+    "api/",
+    "core/auth/",
+    "core/config/",
+    "core/db/",
+    "core/infra/",
+    "edition_ee/",
     "core/agent_runtime/",
     "core/chat/",
     "core/harness/",

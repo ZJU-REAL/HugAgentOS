@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-import logging
 import re
 from typing import Any, Dict, List, Optional
 from features.workbench.constants import UI_ID_RE, UI_TOOL_RE, VIEW_KINDS
-
-logger = logging.getLogger(__name__)
 
 # ``tabs`` nests child views; depth is capped so a manifest cannot build an
 # unbounded render tree.
@@ -60,16 +57,13 @@ def _mapping(value: Any, *, depth: int = 0) -> Dict[str, Any]:
         if isinstance(raw, str):
             # Pointers start with "$"; anything else is a literal (unit, kind, …).
             out[key] = _pointer(raw) or (raw.strip()[:200] if not raw.startswith("$") else "")
-        elif isinstance(raw, bool):
-            out[key] = raw
-        elif isinstance(raw, (int, float)):
+        elif isinstance(raw, (bool, int, float)):
             out[key] = raw
         elif isinstance(raw, list):
             items = [_child_spec(x, depth=depth + 1) if isinstance(x, dict) else _text(x) for x in raw[:64]]
             out[key] = [x for x in items if x]
         elif isinstance(raw, dict):
-            child = _child_spec(raw, depth=depth + 1)
-            if child:
+            if child := _child_spec(raw, depth=depth + 1):
                 out[key] = child
     return {k: v for k, v in out.items() if v not in ("", [], {})}
 
@@ -78,16 +72,14 @@ def _child_spec(value: Any, *, depth: int) -> Dict[str, Any]:
         return {}
     view = _text(value.get("view"), max_len=32)
     out: Dict[str, Any] = {}
-    label = _i18n_text(value.get("label"))
-    if label:
+    if label := _i18n_text(value.get("label")):
         out["label"] = label
     if view:
         if view not in VIEW_KINDS:
             return {}
         out["view"] = view
         out["map"] = _mapping(value.get("map"), depth=depth)
-        actions = _actions(value.get("actions"))
-        if actions:
+        if actions := _actions(value.get("actions")):
             out["actions"] = actions
     elif not out:
         return {}
@@ -96,12 +88,8 @@ def _child_spec(value: Any, *, depth: int) -> Dict[str, Any]:
 def _string_list(value: Any, *, pattern: Optional[re.Pattern] = None, limit: int = 64) -> List[str]:
     if not isinstance(value, list):
         return []
-    out = []
-    for item in value[:limit]:
-        text = _text(item, max_len=128)
-        if text and (pattern is None or pattern.match(text)):
-            out.append(text)
-    return out
+    texts = (_text(item, max_len=128) for item in value[:limit])
+    return [text for text in texts if text and (pattern is None or pattern.match(text))]
 
 def _actions(value: Any) -> List[Dict[str, Any]]:
     if not isinstance(value, list):
@@ -138,9 +126,7 @@ def _actions(value: Any) -> List[Dict[str, Any]]:
                 result["page_param"] = _text(result_raw.get("page_param"), max_len=64) or "page"
                 result["page_size_param"] = (_text(result_raw.get("page_size_param"), max_len=64) or "page_size")
                 result["page_size"] = _clamp_int(result_raw.get("page_size"), 10, 1, 100)
-            # Drill-panel chrome the plugin words itself: column headers and
-            # state texts (pending / loading / empty / total). Purely display —
-            # the material renders its layout, the plugin supplies the words.
+            # Drill-panel column headers and state texts (pending / loading / empty / total).
             columns = [c for c in (_i18n_text(x) for x in (result_raw.get("columns") or [])[:8]) if c]
             if columns:
                 result["columns"] = columns

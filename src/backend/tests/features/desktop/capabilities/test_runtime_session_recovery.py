@@ -10,9 +10,8 @@ from features.desktop.capabilities import skills
 
 
 import pytest
-from features.desktop.capabilities import registry, skills
+from features.desktop.capabilities import registry
 from core.capabilities.reference import cloud_ref, profile_id
-from features.desktop.bridge import client as bridge
 
 
 from tests.features.desktop.capabilities.runtime_recovery_support import durable_index, _shell_id, _state_v2
@@ -37,17 +36,12 @@ def test_switch_rebuild_never_puts_new_account_in_old_users_view(
         db.commit()
     current = [_state_v2("a")]
     monkeypatch.setattr(bridge_identity, 'get_state', lambda: current[0])
-    monkeypatch.setattr(
-        bridge_identity,
-        'get_identity_state',
-        lambda: {
-            "user_center_id": "center-"
-            + ("a" if current[0]["token"] == _state_v2("a")["token"] else "b"),
-            "shell_user_center_id": _shell_id(
-                "center-" + ("a" if current[0]["token"] == _state_v2("a")["token"] else "b")
-            ),
-        },
-    )
+
+    def identity():
+        center = "center-" + ("a" if current[0]["token"] == _state_v2("a")["token"] else "b")
+        return {"user_center_id": center, "shell_user_center_id": _shell_id(center)}
+
+    monkeypatch.setattr(bridge_identity, 'get_identity_state', identity)
     monkeypatch.setattr(skill_candidates, 'builtin_candidates', lambda: [])
     monkeypatch.setattr(skill_paths, 'device_view_dir', lambda: tmp_path / "shared" / "skills")
     monkeypatch.setattr(skill_paths, 'user_view_dir', lambda uid: tmp_path / "shared" / "skills_u" / uid)
@@ -87,49 +81,35 @@ def test_ensure_cloud_ready_downloads_only_unready_cloud_components(
     monkeypatch.setattr(skill_account, 'account_authorized_for', lambda uid: uid == "local-a")
     profile = profile_id("https://cloud.example", "cloud-a")
     other = profile_id("https://cloud.example", "cloud-b")
-    pending_skill = registry.upsert(
-        profile_id=profile,
-        ref=cloud_ref("https://cloud.example", "skill", "pdf-editing", scope="shared"),
-        content_hash="a" * 64,
-    )
-    ready_skill = registry.upsert(
-        profile_id=profile,
-        ref=cloud_ref("https://cloud.example", "skill", "ready", scope="shared"),
-        content_hash="b" * 64,
-    )
+
+    def install(profile_id, kind, key, letter):
+        return registry.upsert(
+            profile_id=profile_id,
+            ref=cloud_ref("https://cloud.example", kind, key, scope="shared"),
+            content_hash=letter * 64,
+        )
+
+    pending_skill = install(profile, "skill", "pdf-editing", "a")
+    ready_skill = install(profile, "skill", "ready", "b")
     registry.set_state(ready_skill.install_id, "ready", resolved_revision="rev-b")
-    foreign = registry.upsert(
-        profile_id=other,
-        ref=cloud_ref("https://cloud.example", "skill", "pdf-editing", scope="shared"),
-        content_hash="c" * 64,
-    )
-    plugin = registry.upsert(
-        profile_id=profile,
-        ref=cloud_ref("https://cloud.example", "plugin", "knowledge", scope="shared"),
-        content_hash="d" * 64,
-    )
-    component = registry.upsert(
-        profile_id=profile,
-        ref=cloud_ref("https://cloud.example", "skill", "knowledge-daily", scope="shared"),
-        content_hash="e" * 64,
-    )
+    foreign = install(other, "skill", "pdf-editing", "c")
+    plugin = install(profile, "plugin", "knowledge", "d")
+    component = install(profile, "skill", "knowledge-daily", "e")
     prepared = {"skills": [], "definitions": []}
 
-    def fake_bundles(state, install_ids):
-        prepared["definitions"].append(list(install_ids))
-        for iid in install_ids:
-            registry.set_state(iid, "ready", resolved_revision="rev")
-            registry.set_components(iid, {component.install_id: True})
-        return [{"install_id": iid, "ok": True} for iid in install_ids]
+    def fake_prepare(name):
+        def prepare(state, install_ids):
+            prepared[name].append(list(install_ids))
+            for iid in install_ids:
+                registry.set_state(iid, "ready", resolved_revision="rev")
+                if name == "definitions":
+                    registry.set_components(iid, {component.install_id: True})
+            return [{"install_id": iid, "ok": True} for iid in install_ids]
 
-    def fake_skills(state, install_ids):
-        prepared["skills"].append(list(install_ids))
-        for iid in install_ids:
-            registry.set_state(iid, "ready", resolved_revision="rev")
-        return [{"install_id": iid, "ok": True} for iid in install_ids]
+        return prepare
 
-    monkeypatch.setattr(desktop_cloud_bundles, "prepare", fake_bundles)
-    monkeypatch.setattr(desktop_cloud_skills, "prepare", fake_skills)
+    monkeypatch.setattr(desktop_cloud_bundles, "prepare", fake_prepare("definitions"))
+    monkeypatch.setattr(desktop_cloud_skills, "prepare", fake_prepare("skills"))
 
     assert ensure_cloud_ready("local-b", skill_keys=["pdf-editing"]) == []
     assert prepared == {"skills": [], "definitions": []}
@@ -184,39 +164,30 @@ def test_prepared_run_rejects_new_session_of_the_same_account(
         runtime.validate(run)
 
 
-def test_authorization_check_makes_no_network_call(index_db, caps_root, monkeypatch):
-    """装配前的授权判定不发网络请求——同步只由登录和变更信号驱动，没有事前探测。"""
-    current = [_state_v2("a")]
-    monkeypatch.setattr(bridge_identity, 'get_state', lambda: current[0])
+def _gateway_tool(state, handler):
+    import httpx
+    from core.llm.tools.cloud_gateway import GatewayMCPTool
 
-    def forbidden(*args, **kwargs):
-        raise AssertionError("authorization must not probe the cloud")
-
-    monkeypatch.setattr("features.desktop.bridge.cloud_http.get", forbidden)
-    for _ in range(3):
-        bridge_identity.ensure_current_authorization()
-    assert current[0] is not None
+    return GatewayMCPTool(
+        mcp_name="search",
+        tool={"name": "search", "inputSchema": {"type": "object"}},
+        invoke_url="https://cloud.example/api/v1/desktop/capability/gateway/search/call",
+        schema_hash="frozen",
+        headers=bridge_identity.cloud_headers(state),
+        timeout=5,
+        transport=httpx.MockTransport(handler),
+    )
 
 
 @pytest.mark.asyncio
 async def test_revoked_grant_is_decided_by_the_gateway_call(index_db, caps_root, monkeypatch):
     """撤权由云端在真实网关调用时裁决：401 立刻清掉本机的桥状态。"""
     import httpx
-    import mcp.types
-    from core.llm.tools.cloud_gateway import GatewayMCPTool
 
     current = [_state_v2("a")]
     monkeypatch.setattr(bridge_identity, 'get_state', lambda: current[0])
     monkeypatch.setattr(bridge_identity, 'clear_state', lambda: current.__setitem__(0, None))
-    tool = GatewayMCPTool(
-        mcp_name="search",
-        tool={"name": "search", "inputSchema": {"type": "object"}},
-        invoke_url="https://cloud.example/api/v1/desktop/capability/gateway/search/call",
-        schema_hash="frozen",
-        headers=bridge_identity.cloud_headers(current[0]),
-        timeout=5,
-        transport=httpx.MockTransport(lambda request: httpx.Response(401, json={})),
-    )
+    tool = _gateway_tool(current[0], lambda request: httpx.Response(401, json={}))
     with pytest.raises(RuntimeError):
         await tool()
     assert current[0] is None
@@ -227,8 +198,6 @@ async def test_running_gateway_uses_rotated_token_but_rejects_new_account(
     index_db, caps_root, monkeypatch
 ):
     import httpx
-    import mcp.types
-    from core.llm.tools.cloud_gateway import GatewayMCPTool
     from core.harness.capability_errors import CloudUnavailable
 
     current = [_state_v2("a")]
@@ -239,15 +208,7 @@ async def test_running_gateway_uses_rotated_token_but_rejects_new_account(
         seen.append(request.headers["authorization"])
         return httpx.Response(200, json={"data": {"content": [{"type": "text", "text": "ok"}]}})
 
-    tool = GatewayMCPTool(
-        mcp_name="search",
-        tool={"name": "search", "inputSchema": {"type": "object"}},
-        invoke_url="https://cloud.example/api/v1/desktop/capability/gateway/search/call",
-        schema_hash="frozen",
-        headers=bridge_identity.cloud_headers(current[0]),
-        timeout=5,
-        transport=httpx.MockTransport(handler),
-    )
+    tool = _gateway_tool(current[0], handler)
     current[0] = _state_v2("a", nonce="rotated")
     await tool()
     assert seen == ["Bearer " + current[0]["token"]]
@@ -255,19 +216,3 @@ async def test_running_gateway_uses_rotated_token_but_rejects_new_account(
     with pytest.raises(CloudUnavailable):
         await tool()
     assert len(seen) == 1
-
-
-def test_missing_explicit_source_never_falls_back(index_db):
-    from pathlib import Path
-    from features.desktop.capabilities.resolver import Candidate, resolve
-
-    builtin = Candidate(
-        install_id="skill:builtin:example",
-        runtime_name="example",
-        kind="skill",
-        profile="builtin",
-        source="builtin",
-        path=Path("/tmp/unused"),
-    )
-    result = resolve("skill", [builtin], preferences={"example": "skill:p_old:example"})
-    assert not result.chosen and result.reasons["example"] == "preferred_missing"

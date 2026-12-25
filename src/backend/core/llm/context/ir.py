@@ -229,7 +229,7 @@ class ContextAssembler:
             payload["budget_details"] = dict(self.budget_details)
         return ContextAssembly(
             included=tuple(included), excluded=tuple(excluded),
-            document=CanonicalDocument.of_json_data(payload),
+            document=CanonicalDocument.of_json_data(payload), payload=payload,
             used_tokens=used, total_budget=self.total_budget,
             over_budget=over_budget, cut_units=cut_units, pruned_items=pruned_items,
             budget_details=self.budget_details,

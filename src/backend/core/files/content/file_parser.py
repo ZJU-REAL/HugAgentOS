@@ -10,10 +10,8 @@ from core.files.content import word_parser
 from core.files.constants import PARSER_EXT_MAP, PARSER_RAW_TEXT_EXTS
 
 def parse_file(file_bytes: bytes, filename: str) -> Optional[str]:
-    """
-    Dispatch to the correct parser by file extension.
+    """Extracted text/markdown by file extension, or None if the format is unsupported.
 
-    Returns extracted text/markdown, or None if the format is unsupported.
     Raises RuntimeError with a Chinese message on parse failure.
     """
     suffix = os.path.splitext(filename.lower())[1]
@@ -21,23 +19,22 @@ def parse_file(file_bytes: bytes, filename: str) -> Optional[str]:
 
     if kind == "pdf":
         return pdf_parser.parse_pdf(file_bytes, filename)
-    elif kind == "docx":
+    if kind == "docx":
         return word_parser.parse_docx(file_bytes)
-    elif kind == "doc_wps":
+    if kind == "doc_wps":
         return word_parser.parse_doc_wps(file_bytes, suffix)
-    elif kind == "txt":
+    if kind == "txt":
         return text_parser.parse_txt(file_bytes)
-    elif kind == "xlsx":
+    if kind == "xlsx":
         return spreadsheet_parser.parse_xlsx(file_bytes)
-    elif kind == "xls":
+    if kind == "xls":
         return spreadsheet_parser.parse_xls(file_bytes, suffix)
-    elif kind == "csv":
+    if kind == "csv":
         return spreadsheet_parser.parse_csv(file_bytes)
-    elif kind == "pptx":
+    if kind == "pptx":
         return presentation_parser.parse_pptx(file_bytes)
-    elif kind == "dps":
+    if kind == "dps":
         return presentation_parser.parse_dps(file_bytes)
-    elif suffix in PARSER_RAW_TEXT_EXTS:
+    if suffix in PARSER_RAW_TEXT_EXTS:
         return text_parser.parse_raw_text(file_bytes)
-    else:
-        return None
+    return None

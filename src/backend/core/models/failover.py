@@ -182,14 +182,11 @@ class FailoverChatModel(ToolCallIdentityMixin, ImageTokenCountingMixin, ChatMode
                     candidate.model, candidate_messages, tools, tool_choice, **kwargs
                 )
                 if not isinstance(result, AsyncGenerator):
-                    self._adopt(candidate)
                     return result
                 try:
                     first = await result.__anext__()
                 except StopAsyncIteration:
-                    self._adopt(candidate)
                     return _replay([], result)
-                self._adopt(candidate)
                 return _replay([first], result)
             except Exception as exc:  # noqa: BLE001
                 last_exc = exc

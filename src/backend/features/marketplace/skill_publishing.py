@@ -1,4 +1,3 @@
-"""skill publishing responsibilities."""
 from __future__ import annotations
 
 import logging
