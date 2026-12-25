@@ -1,11 +1,7 @@
 """WB08 public HTTP boundary: exact installation, disabled discovery and declared views."""
-import io
-import json
-import zipfile
 from urllib.parse import quote
-from core.auth.backend import UserContext, get_current_user
-from tests.features.workbench.test_workbench_plugin_routes import client, upload, plugin_items
-from tests.features.workbench.workbench_plugin_support import package
+from tests.features.workbench.test_workbench_plugin_routes import client, upload
+from tests.features.workbench.workbench_plugin_support import act_as, plugin_items, ui_of
 
 def test_disabled_deep_link_retains_safe_reason_without_changing_directory(client):
     installed = upload(client)
@@ -17,24 +13,21 @@ def test_disabled_deep_link_retains_safe_reason_without_changing_directory(clien
     assert response.status_code == 200
     assert response.json()["data"]["availability"] == {"available": False, "reason": "app_disabled"}
     assert client.post(path + "/launch").status_code == 404
-    client.app.dependency_overrides[get_current_user] = lambda: UserContext(user_id="other", user_center_id="other", username="other", email="")
+    act_as(client, "other", "other")
     assert client.get(path).status_code == 404
 
 def test_secondary_module_launch_is_limited_to_this_application_views(client):
-    raw = zipfile.ZipFile(io.BytesIO(package()))
-    manifest = json.loads(raw.read("plugin.json"))
-    contributions = manifest["extensions"]["org.hugagent"]["ui"]["contributes"]
-    contributions["modules"].append({"id": "detail", "surface": "workspace", "entry": "web/detail.html", "title": "Details", "grants": []})
-    contributions["modules"].append({"id": "unlisted", "surface": "workspace", "entry": "web/unlisted.html", "title": "Other", "grants": []})
-    contributions["applications"][0]["views"] = [{"id": "details", "title": "Details", "path": "details", "moduleId": "detail"}]
-    output = io.BytesIO()
-    with zipfile.ZipFile(output, "w") as archive:
-        archive.writestr("plugin.json", json.dumps(manifest))
-        archive.writestr("web/index.html", "<h1>Main</h1>")
-        archive.writestr("web/detail.html", "<h1>Details</h1>")
-        archive.writestr("web/unlisted.html", "<h1>Other</h1>")
-    response = client.post("/v1/plugins/import", files={"file": ("plugin.zip", output.getvalue(), "application/zip")})
-    assert response.status_code == 201, response.text
+    def _add_modules(manifest):
+        ui = ui_of(manifest)
+        for mid in ("detail", "unlisted"):
+            ui["modules"].append({"id": mid, "surface": "workspace", "entry": f"web/{mid}.html", "grants": []})
+        ui["applications"][0]["views"] = [
+            {"id": "details", "title": "Details", "path": "details", "moduleId": "detail"}
+        ]
+
+    upload(client, mutate_manifest=_add_modules, assets={
+        "web/detail.html": "<h1>Details</h1>", "web/unlisted.html": "<h1>Other</h1>",
+    })
     item = plugin_items(client)[0]
     path = "/v1/workbench/applications/" + quote(item["applicationKey"], safe="") + "/launch"
     response = client.post(path, params={"moduleId": "detail"})

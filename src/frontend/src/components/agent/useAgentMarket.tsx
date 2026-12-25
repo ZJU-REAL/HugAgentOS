@@ -18,7 +18,6 @@ export interface AgentMarketOptions {
   open?: (agent: MarketplaceAgent) => (() => void) | undefined;
 }
 
-/** 智能体市场的数据和详情。 */
 export function useAgentMarket({ active, fetchers, onInstalled, scopeLabel, installText, open }: AgentMarketOptions): MarketSource {
   // 装好的排后面；只在加载时排一次
   const load = useCallback(async () => [...((await fetchers.loadList()).items || [])].sort((a, b) => Number(!!a.installed) - Number(!!b.installed)), [fetchers]);

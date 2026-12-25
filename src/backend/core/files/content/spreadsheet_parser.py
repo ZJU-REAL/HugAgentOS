@@ -30,6 +30,11 @@ def open_xlsx(file_bytes: bytes):
     return openpyxl.load_workbook(io.BytesIO(file_bytes), read_only=True, data_only=True)
 
 
+def _cell_text(value) -> str:
+    """A cell as text; only a missing value is blank (0 and False are values)."""
+    return "" if value is None else str(value)
+
+
 def xlsx_sheet_to_markdown(sheet) -> str | None:
     """Render one openpyxl sheet to a markdown table, or None if empty.
     Returns None (not raise) so callers can decide whether emptiness is an
@@ -37,9 +42,9 @@ def xlsx_sheet_to_markdown(sheet) -> str | None:
     rows = list(sheet.iter_rows(values_only=True))
     if not rows:
         return None
-    header = [str(c or "") for c in rows[0]]
+    header = [_cell_text(c) for c in rows[0]]
     data_rows = [
-        [str(c or "") for c in row]
+        [_cell_text(c) for c in row]
         for row in rows[1:]
         if not all(c is None for c in row)
     ]
@@ -106,10 +111,10 @@ def _parse_with_xlrd(file_bytes: bytes) -> str | None:
     for sheet in wb.sheets():
         if sheet.nrows == 0:
             continue
-        header = [str(sheet.cell_value(0, c) or "") for c in range(sheet.ncols)]
+        header = [_cell_text(sheet.cell_value(0, c)) for c in range(sheet.ncols)]
         data_rows = []
         for r in range(1, sheet.nrows):
-            row = [str(sheet.cell_value(r, c) or "") for c in range(sheet.ncols)]
+            row = [_cell_text(sheet.cell_value(r, c)) for c in range(sheet.ncols)]
             if all(v == "" for v in row):
                 continue
             data_rows.append(row)
@@ -126,19 +131,14 @@ def convert_xls_to_xlsx(file_bytes: bytes, suffix: str = ".xls") -> bytes:
 
 def parse_csv(file_bytes: bytes) -> str:
     """Parse CSV bytes → markdown table."""
-    # Decode with encoding detection
     text = text_parser.parse_txt(file_bytes)
 
-    # Sniff dialect
     try:
-        sample = text[:8192]
-        dialect = csv.Sniffer().sniff(sample)
+        dialect = csv.Sniffer().sniff(text[:8192])
     except csv.Error:
         dialect = csv.excel
 
-    reader = csv.reader(io.StringIO(text), dialect)
-    rows = list(reader)
-
+    rows = list(csv.reader(io.StringIO(text), dialect))
     if not rows:
         raise RuntimeError("CSV 文件无有效数据")
 
@@ -147,10 +147,7 @@ def parse_csv(file_bytes: bytes) -> str:
     for row in rows[1:]:
         if all(c.strip() == "" for c in row):
             continue
-        # Pad or trim to match header length
-        padded = [c.strip() for c in row]
-        while len(padded) < len(header):
-            padded.append("")
-        data_rows.append(padded[:len(header)])
+        cells = [c.strip() for c in row] + [""] * (len(header) - len(row))
+        data_rows.append(cells[:len(header)])
 
     return rows_to_markdown(header, data_rows)

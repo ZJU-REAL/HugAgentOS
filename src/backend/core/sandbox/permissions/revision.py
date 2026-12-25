@@ -1,11 +1,9 @@
 """Authorization facts resolved once and reused until a grant write moves their stamp.
 
-A run resolves who may do what when it is assembled. Before each tool call it
-only compares :func:`authorization_stamp` with the stamp its facts were resolved
-at; the facts are recomputed when, and only when, a write that could revoke them
-was committed in between (:mod:`core.db.access_revision`,
-:mod:`core.db.capability_revision`) or this process refreshed its capability
-caches (the desktop device catalog changes through that refresh).
+Before each tool call a run only compares :func:`authorization_stamp` with the stamp its
+facts were resolved at. They are recomputed only when a write that could revoke them was
+committed in between (:mod:`core.db.access_revision`, :mod:`core.db.capability_revision`) or
+this process refreshed its capability caches (which the desktop device catalog changes through).
 """
 
 from __future__ import annotations
@@ -41,15 +39,12 @@ _register_refresh_listener()
 
 
 def authorization_stamp() -> Optional[tuple]:
-    """The current grant revisions, or None when they cannot be read.
+    """The current grant revisions, or None (which never matches) when they cannot be read.
 
-    The access revision is read exactly (one primary-key query, never on the
-    event loop), so a revocation committed by any worker is seen by the next
-    tool call. The capability part is the observation the capability catalog
-    caches are themselves keyed by (refreshed at most once a second, at once
-    after this worker's own write): facts recomputed under a stamp therefore
-    always come from caches at that same revision. None never matches, so
-    callers recompute.
+    The access revision is read exactly (one primary-key query, never on the event loop), so
+    the next tool call sees a revocation committed by any worker. The capability part is the
+    observation the catalog caches are keyed by, so facts recomputed under a stamp always
+    come from caches at that same revision.
     """
     from core.db import access_revision
     from core.db.capability_revision import current_revision
@@ -95,6 +90,7 @@ class RunAuthorization:
         default_factory=lambda: RevisionMemo(keep=lambda policy: policy.settled)
     )
     scope: RevisionMemo[Any] = field(default_factory=RevisionMemo)
+
     def scope_verdict(self, stamp, scope, actor):
         """The verdict for this dispatch; a local folder is checked live (blocking)."""
         from core.projects.source import read_scope_access, scope_verdict

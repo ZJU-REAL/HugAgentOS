@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import time
 from typing import Any, Awaitable, Callable, Dict, Optional
@@ -9,6 +10,7 @@ from typing import Any, Awaitable, Callable, Dict, Optional
 import httpx
 from core.infra.crypto import decrypt_secret
 from integrations.channels.protocol import SendResult, chunk_text
+from integrations.http_client import tls_context
 
 logger = logging.getLogger(__name__)
 
@@ -21,12 +23,17 @@ def decrypt_config_field(conn: Any, key: str) -> str:
 
 async def cached_token(
     cache: Dict[str, tuple],
-    cache_key: str,
+    app_id: str,
+    secret: str,
     fetch: Callable[[], Awaitable[tuple[str, int]]],
     *,
     ttl_margin: int = 60,
 ) -> str:
-    """Return a cached bearer/access token or fetch and cache ``(token, expires_in)``."""
+    """Return a cached bearer/access token or fetch and cache ``(token, expires_in)``.
+
+    The secret is part of the key: a token fetched with another secret neither proves
+    a newly typed one right nor belongs to the app it was replaced for."""
+    cache_key = app_id + ":" + hashlib.sha256((secret or "").encode()).hexdigest()
     cached = cache.get(cache_key)
     if cached and cached[1] > time.time() + ttl_margin:
         return cached[0]
@@ -105,7 +112,7 @@ async def http_json(
     files: Any = None,
 ) -> tuple[int, Any]:
     """Perform a single async HTTP request and return ``(status_code, parsed_json)``."""
-    async with httpx.AsyncClient(timeout=timeout) as client:
+    async with httpx.AsyncClient(timeout=timeout, verify=tls_context()) as client:
         resp = await client.request(
             method, url, headers=headers, json=json, data=data, params=params, files=files
         )

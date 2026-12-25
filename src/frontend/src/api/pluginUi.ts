@@ -1,7 +1,7 @@
 import type { PluginContributions } from '../plugin-ui/types';
 import { apiRequest, getApiUrl, unwrapData } from './core';
 
-// ── Plugin UI contributions (L0 views / L1 data proxy / L2 modules) ─────────
+// Plugin UI contributions (L0 views / L1 data proxy / L2 modules)
 // Generic replacements for what used to be per-plugin endpoints: the browser
 // names a plugin and a declared data-source id, and the backend resolves the
 // upstream URL and its credentials.

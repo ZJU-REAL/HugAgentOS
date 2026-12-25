@@ -78,7 +78,7 @@ def migrate(ident, sessions=None):
                     log.warning("Personal memory migration skipped (%s)", error)
                 changes += _strip_user_markers(ident) + refresh_agents(ident)
                 days = _journal_days(ident)
-                legacy = bool(days or quotes) or _exists(ident, LEGACY)
+                legacy = bool(days or quotes) or files._raw(ident, LEGACY) is not None
             # Journal moves are history, not memory: they are logged, not versioned.
             for path, before, after in changes:
                 if path in (USER_FILE, MEMORY_FILE): versions.record(db, ident, path, before, after, WRITER_SYSTEM)
@@ -166,10 +166,8 @@ def _move(ident):
     changes = []
     try:
         old = files._open_dir(root, [MEMORY_DIR])
-    except (FileNotFoundError, NotADirectoryError):
-        old = None
     except OSError:
-        old = None               # memory/ itself is a link: nothing of ours is in it
+        old = None               # missing, or memory/ itself is a link: nothing of ours is in it
     if old is not None:
         try:
             names = sorted(e.name for e in os.scandir(old) if DAY.match(e.name) and e.is_file(follow_symlinks=False) and _real_day(e.name))
@@ -217,6 +215,7 @@ def _entries(text):
 
 def _split_memory(ident):
     """MEMORY.md as the new shape; its old text moves to journal/legacy-memory.md."""
+    from personal_agent.memory import page
     from personal_agent.workspace import files
     root = files.local_workspace(ident)
     fd = files._open_dir(root, [])
@@ -228,7 +227,7 @@ def _split_memory(ident):
     original, text = text, text.replace("\r\n", "\n")
     quotes = [m.group(2) for m in MANAGED.finditer(text)]
     rest = MANAGED.sub("", text)
-    pinned_lines = [line for line in _section(rest, PINNED_HEADING).splitlines()[1:] if line.strip()]
+    pinned_lines = [line for line in page.section(rest, PINNED_HEADING).splitlines()[1:] if line.strip()]
     rest = _drop_section(rest, PINNED_HEADING)
     pinned = pinned_lines + [_line(q) for q in quotes if _line(q) not in pinned_lines]
     template_text = _template_text()
@@ -276,11 +275,6 @@ def _line(quote):
     return "- " + "\n  ".join(quote.strip("\n").splitlines())
 
 
-def _section(text, heading):
-    from personal_agent.memory import page
-    return page.section(text, heading)
-
-
 def _drop_section(text, heading):
     out, inside = [], False
     for line in text.splitlines():
@@ -299,11 +293,6 @@ def _journal_days(ident):
         return sorted(m.group(1) for e in os.scandir(fd) if (m := DAY.match(e.name)) and _real_day(e.name))
     finally:
         os.close(fd)
-
-
-def _exists(ident, rel):
-    from personal_agent.workspace import files
-    return files._raw(ident, rel) is not None
 
 
 def _since(agent, days):
@@ -326,7 +315,7 @@ def _read(dir_fd, name):
     """A regular file's text, or None when it is missing, a link or anything else."""
     try:
         fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
-    except (FileNotFoundError, OSError):
+    except OSError:
         return None
     with os.fdopen(fd, "rb") as handle:
         info = os.fstat(handle.fileno())

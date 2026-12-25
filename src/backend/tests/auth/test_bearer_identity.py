@@ -103,15 +103,11 @@ def test_redirected_verify_endpoint_is_followed(user_center):
     assert user_center == ["Bearer moved", "Bearer moved"]
 
 
-def test_reply_naming_nobody_is_a_rejection(user_center):
-    assert asyncio.run(bearer.verify_bearer("nobody")) == (None, True)
-    assert asyncio.run(bearer.verify_bearer("nobody")) == (None, True)
-
-
-def test_rejected_token_is_not_remembered(user_center):
-    assert asyncio.run(bearer.verify_bearer("bad")) == (None, True)
-    assert asyncio.run(bearer.verify_bearer("bad")) == (None, True)
-    assert user_center == ["Bearer bad", "Bearer bad"]
+@pytest.mark.parametrize("token", ["bad", "nobody"])
+def test_rejected_token_or_reply_naming_nobody_is_not_remembered(user_center, token):
+    for _ in range(2):
+        assert asyncio.run(bearer.verify_bearer(token)) == (None, True)
+    assert user_center == [f"Bearer {token}"] * 2
 
 
 def test_unreachable_user_center_is_a_502(monkeypatch, user_center):
@@ -156,7 +152,10 @@ def test_concurrent_requests_share_one_verification(user_center):
     assert all(identity["user_center_id"] == "uc-1" for identity, _ in results)
 
 
-def test_cancelled_first_caller_does_not_cancel_the_shared_verification(monkeypatch, user_center):
+@pytest.mark.parametrize("cancelled", [0, 1])
+def test_cancelled_caller_does_not_cancel_the_shared_verification(
+    monkeypatch, user_center, cancelled
+):
     release = asyncio.Event()
     ask = bearer._ask_user_center
 
@@ -167,14 +166,15 @@ def test_cancelled_first_caller_does_not_cancel_the_shared_verification(monkeypa
     monkeypatch.setattr(bearer, "_ask_user_center", slow_ask)
 
     async def scenario():
-        first = asyncio.create_task(bearer.verify_bearer("good"))
+        callers = []
+        for _ in range(2):
+            callers.append(asyncio.create_task(bearer.verify_bearer("good")))
+            await asyncio.sleep(0)
+        callers[cancelled].cancel()
         await asyncio.sleep(0)
-        second = asyncio.create_task(bearer.verify_bearer("good"))
-        await asyncio.sleep(0)
-        first.cancel()
         release.set()
-        return await second
+        return await callers[1 - cancelled]
 
-    identity, checked = asyncio.run(scenario())
-    assert identity["user_center_id"] == "uc-1" and checked is False
+    identity, _ = asyncio.run(scenario())
+    assert identity["user_center_id"] == "uc-1"
     assert user_center == ["Bearer good"]

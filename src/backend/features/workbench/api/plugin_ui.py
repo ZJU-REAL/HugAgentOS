@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 from typing import Any, Dict
 
 from fastapi import APIRouter, Depends, Path, Request, Query
@@ -20,7 +19,6 @@ from features.workbench.ui.contract import find_data_source
 from features.workbench.constants import MODULE_CSP
 
 router = APIRouter(prefix="/v1/plugins", tags=["Plugin UI"])
-logger = logging.getLogger(__name__)
 
 @router.get("/ui-contributions", summary="已安装插件贡献的界面声明")
 def list_ui_contributions(user: UserContext = Depends(get_current_user), db: Session = Depends(get_db)):
@@ -31,7 +29,7 @@ def list_ui_contributions(user: UserContext = Depends(get_current_user), db: Ses
     and auth header stay on the server.
     """
     from features.desktop.capabilities import device_catalog
-    # 同上：云端账号的插件不投影进来，混合模式下这些插件的面板就整片消失。
+    # 云端账号的插件不投影进来，混合模式下这些插件的面板就整片消失。
     items = device_catalog.merge_items(
         plugin_ui.resolve_ui_contributions(db, str(user.user_id)),
         device_catalog.plugin_ui_contributions(),

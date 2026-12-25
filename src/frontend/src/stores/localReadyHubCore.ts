@@ -1,16 +1,11 @@
 /**
  * One invalidation point for "the local execution plane just became usable".
  *
- * Desktop dual mode flips `localReady` / `capabilitiesReady` while the local service starts,
- * restarts or re-bridges the cloud identity. Modules used to subscribe to those flags one by
- * one and refetch on every change (both edges), so a local restart refetched everything twice.
- * The hub instead:
- * - fires only on a false→true rising edge (a falling edge needs no network: requests to
- *   an unready local plane fail before they are sent);
- * - debounces: rising edges inside `delayMs` of each other (capped at `maxWaitMs` from the
- *   first one) produce a single flush, and a handler registered for several kinds runs once;
- * - re-reads the signals at flush time and skips kinds that went down again meanwhile.
- * Handlers refresh only their local half; cloud data did not change because the local plane did.
+ * - Fires only on a false→true edge: a falling edge needs no network.
+ * - Debounces: edges inside `delayMs` of each other (capped at `maxWaitMs`) produce one flush, and a
+ *   handler registered for several kinds runs once.
+ * - Re-reads the signals at flush time and skips kinds that went down again meanwhile.
+ * Handlers refresh only their local half.
  */
 export type ReadyKind = 'local' | 'capabilities';
 export type ReadySignals = Record<ReadyKind, boolean>;

@@ -1,5 +1,3 @@
-"""Plugin ui responsibilities."""
-
 from __future__ import annotations
 
 import logging
@@ -62,8 +60,7 @@ def resolve_ui_contributions(db: Session, owner_user_id: str) -> List[Dict[str, 
     ]
     if not enabled_ids:
         return []
-    # One batched query instead of re-fetching each row list_installed already
-    # loaded (the dict projection drops ui_contributions, so it must be re-read).
+    # list_installed's projection drops ui_contributions, so read them in one query.
     records = db.query(InstalledPlugin).filter(InstalledPlugin.install_id.in_(enabled_ids)).all()
     by_id = {r.install_id: r for r in records}
     out: List[Dict[str, Any]] = []

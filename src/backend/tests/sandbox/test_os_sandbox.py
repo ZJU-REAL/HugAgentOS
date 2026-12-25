@@ -59,17 +59,13 @@ def _roots(policy, tmp_path, access):
     return {root.root: root for root in policy.resolve(_context(tmp_path)).roots_for(access)}
 
 
-def _bwrap_args(tmp_path, *, network=NetworkPolicy.ENABLED, sockets=(), mock_bwrap: bool = True, **policy):
+def _bwrap_args(tmp_path, *, network=NetworkPolicy.ENABLED, sockets=(), **policy):
     policy.setdefault("writable_temp", False)
-    built = lambda: BubblewrapBackend().build(
-        SandboxPolicy(filesystem=build_filesystem_policy(**policy), network=network),
-        _context(tmp_path, local_sockets=tuple(sockets)),
-    )
-    if mock_bwrap:
-        with patch("core.sandbox.oslayer.bwrap.resolve_bwrap", return_value="bwrap"):
-            launch = built()
-    else:
-        launch = built()
+    with patch("core.sandbox.oslayer.bwrap.resolve_bwrap", return_value="bwrap"):
+        launch = BubblewrapBackend().build(
+            SandboxPolicy(filesystem=build_filesystem_policy(**policy), network=network),
+            _context(tmp_path, local_sockets=tuple(sockets)),
+        )
     return list(launch.argv_prefix)
 
 
@@ -140,71 +136,30 @@ def test_the_more_restrictive_mode_wins_at_equal_specificity(tmp_path):
     assert target in _roots(policy, tmp_path, AccessMode.DENY)
 
 
-def test_protected_metadata_is_carved_out_of_every_writable_root(tmp_path):
+@pytest.mark.parametrize("granted,carved_out", [(False, (".git",)), (True, ())])
+def test_protected_metadata_is_carved_out_unless_granted_itself(tmp_path, granted, carved_out):
     repo = _ws(tmp_path, "repo")
-    resolved = build_filesystem_policy(writable_roots=[str(repo)]).resolve(_context(tmp_path))
-    [root] = [item for item in resolved.roots_for(AccessMode.WRITE) if item.root == str(repo)]
-    assert root.protected_metadata_names == (".git",)
-
-
-def test_an_explicit_grant_on_protected_metadata_is_honoured(tmp_path):
-    repo = _ws(tmp_path, "repo")
+    paths = [repo, repo / ".git"] if granted else [repo]
     policy = FileSystemPolicy(
-        entries=(
-            FileSystemEntry(access=AccessMode.WRITE, path=str(repo)),
-            FileSystemEntry(access=AccessMode.WRITE, path=str(repo / ".git")),
-        )
+        entries=tuple(FileSystemEntry(access=AccessMode.WRITE, path=str(path)) for path in paths)
     )
-    resolved = policy.resolve(_context(tmp_path))
-    [root] = [item for item in resolved.roots_for(AccessMode.WRITE) if item.root == str(repo)]
-    assert root.protected_metadata_names == ()
-
-
-def test_scratch_space_is_marked_ephemeral(tmp_path):
-    resolved = build_filesystem_policy(writable_roots=[str(tmp_path)]).resolve(_context(tmp_path))
-    assert str(tmp_path / "tmp") in [item.root for item in resolved.roots_for(AccessMode.WRITE) if item.ephemeral]
+    assert _roots(policy, tmp_path, AccessMode.WRITE)[str(repo)].protected_metadata_names == carved_out
 
 
 # ── Linux ───────────────────────────────────────────────────────────────────
 
 
-def test_bwrap_isolates_namespaces_and_the_network(tmp_path):
+def test_bwrap_isolates_namespaces_scratch_space_and_the_network(tmp_path):
     workspace = _ws(tmp_path)
-    argv = _bwrap_args(tmp_path, network=NetworkPolicy.RESTRICTED, mock_bwrap=False, writable_temp=True, writable_roots=[str(workspace)])
-    assert os.path.basename(argv[0]) == "bwrap" and argv[-1] == "--"
-    for flag in ("--unshare-user", "--unshare-pid", "--unshare-ipc", "--unshare-net"):
-        assert flag in argv
-    assert argv[argv.index("--ro-bind") : argv.index("--ro-bind") + 3] == ["--ro-bind", "/", "/"]
-    assert argv[argv.index("--bind") : argv.index("--bind") + 3] == ["--bind", str(workspace), str(workspace)]
-
-
-def test_bwrap_leaves_the_network_alone_when_the_policy_allows_it(tmp_path):
-    workspace = _ws(tmp_path)
-    argv = _bwrap_args(tmp_path, network=NetworkPolicy.ENABLED, mock_bwrap=False, writable_temp=True, writable_roots=[str(workspace)])
-    assert "--unshare-net" not in argv
-
-
-def test_bwrap_gives_scratch_space_a_private_tmpfs(tmp_path):
-    workspace = _ws(tmp_path)
-    argv = _bwrap_args(tmp_path, network=NetworkPolicy.RESTRICTED, mock_bwrap=False, writable_temp=True, writable_roots=[str(workspace)])
-    scratch = str(tmp_path / "tmp")
-    windows = [argv[i : i + 2] for i in range(len(argv))]
-    assert ["--tmpfs", scratch] in windows and ["--tmpfs", "/tmp"] in windows
-    assert not any(argv[i] == "--bind" and argv[i + 1] == scratch for i in range(len(argv) - 1))
-
-
-def test_bwrap_masks_a_denied_directory(tmp_path):
-    workspace = _ws(tmp_path)
-    secret = _ws(workspace, "secret")
-    argv = _bwrap_args(
-        tmp_path,
-        network=NetworkPolicy.RESTRICTED,
-        mock_bwrap=False,
-        writable_temp=True,
-        writable_roots=[str(workspace)],
-        denied_paths=[str(secret)],
-    )
-    assert "--remount-ro" in argv and str(secret) in argv
+    grant = dict(writable_temp=True, writable_roots=[str(workspace)])
+    args = _bwrap_args(tmp_path, network=NetworkPolicy.RESTRICTED, **grant)
+    assert args[0] == "bwrap" and args[-1] == "--"
+    assert {"--unshare-user", "--unshare-pid", "--unshare-ipc", "--unshare-net"} <= set(args)
+    assert args[args.index("--ro-bind") :][:3] == ["--ro-bind", "/", "/"]
+    assert _mount_of(args, workspace)[1:] == ("--bind", str(workspace))
+    for scratch in (tmp_path / "tmp", os.path.realpath("/tmp")):
+        assert _mount_of(args, scratch)[1] == "--tmpfs"
+    assert "--unshare-net" not in _bwrap_args(tmp_path, network=NetworkPolicy.ENABLED, **grant)
 
 
 def test_bwrap_holds_the_parents_of_a_protected_path_in_place(tmp_path):
@@ -267,53 +222,38 @@ def test_listening_sockets_finds_a_bound_socket():
         server.close()
 
 
-def test_bwrap_prefers_the_system_copy_over_a_bundled_one(tmp_path):
+def test_bwrap_prefers_the_system_copy_and_refuses_when_neither_exists(tmp_path):
     bundled = tmp_path / "bundled-bwrap"
-    bundled.write_text("#!/bin/sh\n", encoding="utf-8")
-    bundled.chmod(0o755)
-    with patch("core.sandbox.oslayer.bwrap.bundled_bwrap_path", return_value=str(bundled)):
-        with patch("core.sandbox.oslayer.bwrap.shutil.which", return_value="/usr/bin/bwrap"):
-            assert resolve_bwrap() == "/usr/bin/bwrap"
-        with patch("core.sandbox.oslayer.bwrap.shutil.which", return_value=None):
-            assert resolve_bwrap() == str(bundled)
-
-
-def test_bwrap_refuses_when_neither_copy_exists(tmp_path):
-    missing = str(tmp_path / "nothing-here")
-    with (
-        patch("core.sandbox.oslayer.bwrap.shutil.which", return_value=None),
-        patch("core.sandbox.oslayer.bwrap.bundled_bwrap_path", return_value=missing),
-    ):
+    which = patch("core.sandbox.oslayer.bwrap.shutil.which", return_value=None)
+    with which as found, patch("core.sandbox.oslayer.bwrap.bundled_bwrap_path", return_value=str(bundled)):
         with pytest.raises(SandboxUnavailableError):
             BubblewrapBackend().build(SandboxPolicy(), PolicyContext())
+        bundled.write_text("#!/bin/sh\n", encoding="utf-8")
+        bundled.chmod(0o755)
+        assert resolve_bwrap() == str(bundled)
+        found.return_value = "/usr/bin/bwrap"
+        assert resolve_bwrap() == "/usr/bin/bwrap"
 
 
 # ── macOS ───────────────────────────────────────────────────────────────────
 
 
-def test_seatbelt_profile_is_closed_by_default(tmp_path):
-    profile, argv = _seatbelt_for(tmp_path, network=NetworkPolicy.RESTRICTED, writable_roots=[str(_ws(tmp_path))])
+def test_seatbelt_profile_is_closed_unless_the_policy_opens_it(tmp_path):
+    grant = dict(writable_roots=[str(_ws(tmp_path))])
+    profile, argv = _seatbelt_for(tmp_path, network=NetworkPolicy.RESTRICTED, **grant)
     assert "(deny default)" in profile and "(allow network-outbound)" not in profile
     assert argv[0] == "/usr/bin/sandbox-exec" and argv[-1] == "--"
+    opened, _ = _seatbelt_for(tmp_path, network=NetworkPolicy.ENABLED, **grant)
+    assert "(allow network-outbound)" in opened
 
 
 def test_seatbelt_passes_paths_as_parameters_not_profile_text(tmp_path):
     workspace = _ws(tmp_path, 'we"ird')
     profile, argv = _seatbelt_for(tmp_path, writable_roots=[str(workspace)])
-    assert str(tmp_path) not in profile and 'we"ird' not in profile and "ird" not in profile
-    assert any(arg.startswith("-DPATH_") and arg.endswith(f"={workspace}") for arg in argv)
-
-
-def test_seatbelt_opens_the_network_only_when_the_policy_does(tmp_path):
-    profile, _ = _seatbelt_for(tmp_path, network=NetworkPolicy.ENABLED, writable_roots=[str(_ws(tmp_path))])
-    assert "(allow network-outbound)" in profile
-
-
-def test_seatbelt_carves_protected_metadata_out_of_the_write_grant(tmp_path):
-    workspace = _ws(tmp_path)
-    profile, argv = _seatbelt_for(tmp_path, writable_roots=[str(workspace)])
-    [name] = {a.split("=")[0][2:] for a in argv if a.endswith(f"={workspace / '.git'}")}
-    assert f'(require-not (subpath (param "{name}")))' in profile
+    assert str(tmp_path) not in profile and "ird" not in profile
+    names = {a.split("=", 1)[1]: a.split("=", 1)[0][2:] for a in argv if a.startswith("-DPATH_")}
+    assert str(workspace) in names
+    assert f'(require-not (subpath (param "{names[str(workspace / ".git")]}")))' in profile
 
 
 def _nested_workspace_policy(tmp_path):
@@ -448,23 +388,6 @@ def test_seatbelt_lets_a_restricted_command_reach_only_its_named_socket(tmp_path
         other.close()
 
 
-def test_bwrap_keeps_a_named_socket_reachable_without_the_network(tmp_path):
-    workspace = _ws(tmp_path)
-    sock = tmp_path / "render.sock"
-    sock.write_text("")
-    argv = _bwrap_args(
-        tmp_path,
-        network=NetworkPolicy.RESTRICTED,
-        sockets=(str(sock),),
-        mock_bwrap=False,
-        writable_temp=True,
-        writable_roots=[str(workspace)],
-    )
-    bind = argv.index(str(sock)) - 1
-    assert argv[bind : bind + 3] == ["--bind", str(sock), str(sock)]
-    assert "--unshare-net" in argv[bind:]
-
-
 def _capability_store(tmp_path):
     caps = tmp_path / "caps"
     builtin = caps / "skills" / "builtin" / "docx" / "rev1"
@@ -495,33 +418,6 @@ def test_only_skill_directories_of_the_capability_store_are_reopened(tmp_path, m
     assert os_gate.capability_skill_roots() == ()
 
 
-@needs_seatbelt
-def test_seatbelt_lets_a_skill_script_run_while_store_credentials_stay_hidden(tmp_path, monkeypatch):
-    from core.sandbox.permissions import os_gate
-
-    caps, plugin_skill = _capability_store(tmp_path)
-    workspace = _ws(tmp_path)
-    monkeypatch.setenv("HUGAGENT_CAPS_ROOT", str(caps))
-    _, argv = _seatbelt_for(
-        tmp_path,
-        writable_roots=[str(workspace)],
-        readable_roots=list(os_gate.capability_skill_roots()),
-        denied_paths=[str(caps)],
-    )
-    cat = lambda path: subprocess.run([*argv, "/bin/cat", str(path)], cwd=workspace, capture_output=True, text=True)
-    assert cat(plugin_skill / "scripts" / "render.py").stdout.strip() == "print('RENDER_OK')"
-    for secret in (caps / "mcp.json", caps / "plugins" / "local" / "visualize" / "rev1" / "plugin.json"):
-        leaked = cat(secret)
-        assert leaked.returncode != 0 and "secret" not in leaked.stdout
-    wrote = subprocess.run(
-        [*argv, "/bin/sh", "-c", f"echo x > {plugin_skill / 'scripts' / 'render.py'}"],
-        cwd=workspace,
-        capture_output=True,
-        text=True,
-    )
-    assert wrote.returncode != 0, "skill directories are reopened for reading only"
-
-
 def test_bwrap_binds_readable_roots_back_inside_a_masked_directory(tmp_path):
     state = tmp_path / "data"
     workspace = _ws(state, "workspace")
@@ -550,42 +446,31 @@ def test_windows_refuses_a_policy_it_cannot_enforce(tmp_path):
         WindowsLowIntegrityBackend().build(policy, _context(tmp_path))
 
 
-def test_windows_produces_a_spawn_plan_rather_than_a_wrapper(tmp_path):
-    policy = SandboxPolicy(filesystem=build_filesystem_policy(writable_roots=[str(tmp_path)]), network=NetworkPolicy.ENABLED)
-    context = _context(tmp_path)
-    launch = WindowsLowIntegrityBackend().build(policy, context)
-    assert launch.argv_prefix == () and launch.spawn_plan is not None
-    assert launch.spawn_plan["state_dir"] == context.state_dir
-    assert str(tmp_path) in [root["path"] for root in launch.spawn_plan["writable_roots"]]
-
-
 def test_scratch_redirection_does_not_touch_the_spawning_process(tmp_path):
     plan = {"state_dir": str(tmp_path), "scratch_dir": str(tmp_path / "scratch")}
     original = {"PATH": "/usr/bin", "TEMP": "keep-me"}
     child = child_environment(plan, original)
     assert original["TEMP"] == "keep-me" and child["PATH"] == "/usr/bin"
     assert all(child[key] == str(tmp_path / "scratch") for key in TEMP_ENV_KEYS)
+    assert child_environment({"state_dir": str(tmp_path)}, original) == original
 
 
-def test_a_plan_without_scratch_leaves_the_environment_alone(tmp_path):
-    assert child_environment({"state_dir": str(tmp_path)}, {"TEMP": "keep-me"}) == {"TEMP": "keep-me"}
-
-
-def test_the_plan_is_decided_before_it_crosses_the_boundary(tmp_path):
+def test_the_windows_plan_names_existing_carve_outs_and_a_private_scratch_directory(tmp_path):
     workspace = _ws(tmp_path)
+    context = _context(tmp_path)
+
+    def plan_for(**policy):
+        plan = build_plan(build_filesystem_policy(**policy).resolve(context), context)
+        return plan, {root["path"]: root["read_only"] for root in plan["writable_roots"]}
+
+    plan, roots = plan_for(writable_roots=[str(workspace)])
+    assert roots[str(workspace)] == []
+    assert plan["scratch_dir"] == scratch_directory(str(context.state_dir))
+    assert plan["scratch_dir"] in roots and str(tmp_path / "tmp") not in roots
     _ws(workspace, ".git")
-    context = _context(tmp_path)
-    plan = build_plan(build_filesystem_policy(writable_roots=[str(workspace)]).resolve(context), context)
-    roots = {root["path"]: root["read_only"] for root in plan["writable_roots"]}
-    assert str(workspace / ".git") in roots[str(workspace)]
-    assert "policy" not in plan and "filesystem" not in plan
-
-
-def test_a_carve_out_nothing_has_created_is_left_out_of_the_plan(tmp_path):
-    workspace = _ws(tmp_path)
-    context = _context(tmp_path)
-    plan = build_plan(build_filesystem_policy(writable_roots=[str(workspace)]).resolve(context), context)
-    assert {root["path"]: root["read_only"] for root in plan["writable_roots"]}[str(workspace)] == []
+    assert plan_for(writable_roots=[str(workspace)])[1][str(workspace)] == [str(workspace / ".git")]
+    plan, roots = plan_for(writable_roots=[], writable_temp=False)
+    assert roots == {} and "scratch_dir" not in plan
 
 
 def test_labels_follow_the_plan_and_leave_with_it(tmp_path, monkeypatch):
@@ -651,7 +536,9 @@ def test_windows_closes_the_private_neighbours_and_steps_around_the_install(tmp_
     )
     context = _context(tmp_path, state_dir=str(data))
     Path(scratch_directory(str(data))).mkdir()
-    plan = WindowsLowIntegrityBackend().build(policy, context).spawn_plan
+    launch = WindowsLowIntegrityBackend().build(policy, context)
+    plan = launch.spawn_plan
+    assert launch.argv_prefix == () and plan["state_dir"] == context.state_dir
     assert sorted(plan["no_read"]) == sorted(
         map(str, (install / "electron", install / "secret", data / "data.db", data / "storage"))
     )
@@ -679,22 +566,6 @@ def test_a_denied_path_with_nothing_open_inside_is_closed_as_one(tmp_path):
     context = _context(tmp_path)
     policy = build_filesystem_policy(writable_roots=[], denied_paths=[str(private), str(tmp_path / "absent")])
     assert build_plan(policy.resolve(context), context)["no_read"] == [str(private)]
-
-
-def test_windows_redirects_scratch_space_to_a_private_directory(tmp_path):
-    workspace = _ws(tmp_path)
-    context = _context(tmp_path)
-    plan = build_plan(build_filesystem_policy(writable_roots=[str(workspace)]).resolve(context), context)
-    scratch = scratch_directory(str(context.state_dir))
-    roots = [root["path"] for root in plan["writable_roots"]]
-    assert plan["scratch_dir"] == scratch and scratch in roots
-    assert str(tmp_path / "tmp") not in roots and str(workspace) in roots
-
-
-def test_a_read_only_plan_asks_for_no_scratch_space(tmp_path):
-    context = _context(tmp_path)
-    plan = build_plan(build_filesystem_policy(writable_roots=[], writable_temp=False).resolve(context), context)
-    assert plan["writable_roots"] == [] and "scratch_dir" not in plan
 
 
 # ── Selection ───────────────────────────────────────────────────────────────

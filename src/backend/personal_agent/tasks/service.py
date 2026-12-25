@@ -162,10 +162,8 @@ class TaskService:
         if row.status not in {"failed", "waiting"}: raise ValueError("Task is not waiting or failed")
         if (row.checkpoint or {}).get("pending_approval"): raise ValueError("Approve or reject the pending action first")
         if row.unconfirmed(): raise ValueError("Check uncertain actions before continuing")
-        state = dict(row.checkpoint or {})
-        state.pop("task_wait_reason", None)
-        state.pop("pending_question", None)
-        row.checkpoint = state
+        row.pop_state("task_wait_reason")
+        row.pop_state("pending_question")
         row.requeue()
         self.db.commit()
         return task_view(row)

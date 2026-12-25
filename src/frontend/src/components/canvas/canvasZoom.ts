@@ -27,7 +27,7 @@ export const useCanvasZoomStore = create<CanvasZoomState>((set) => ({
   fitScaleByTab: {},
   zoomableByTab: {},
   setZoom: (tabId, zoom) => set((s) => ({
-    zoomByTab: { ...s.zoomByTab, [tabId]: zoom === 'fit' ? zoom : clampZoom(zoom) },
+    zoomByTab: { ...s.zoomByTab, [tabId]: zoom === 'fit' ? zoom : Math.min(CANVAS_ZOOM_MAX, Math.max(CANVAS_ZOOM_MIN, zoom)) },
   })),
   setFitScale: (tabId, scale) => set((s) => (s.fitScaleByTab[tabId] === scale ? {} : {
     fitScaleByTab: { ...s.fitScaleByTab, [tabId]: scale },
@@ -40,10 +40,6 @@ export function useCanvasZoom(tabId: string | null | undefined): CanvasZoom {
 
 export function useCanvasZoomable(tabId: string | null | undefined): boolean {
   return useCanvasZoomStore((s) => !!tabId && (s.zoomableByTab[tabId] ?? 0) > 0);
-}
-
-export function clampZoom(scale: number): number {
-  return Math.min(CANVAS_ZOOM_MAX, Math.max(CANVAS_ZOOM_MIN, scale));
 }
 
 /** The numeric scale a zoom value currently renders at ('fit' resolves to the renderer-reported fit scale). */
@@ -66,11 +62,7 @@ export function stepZoom(tabId: string, dir: 1 | -1) {
  */
 export const StandaloneZoomContext = createContext(false);
 
-/**
- * Called by a renderer that honours the zoom contract. Registers the pane's
- * current tab as zoomable while mounted (so the header shows the control) and
- * returns that tab's zoom plus a callback to report what 'fit' resolved to.
- */
+/** Registers the pane's current tab as zoomable while mounted; `reportFitScale` tells what 'fit' resolved to. */
 export function useCanvasZoomTarget(enabled = true) {
   // 经 useCanvasPane 取页签：面板退出动画期间保持关闭前的页签，缩放不会中途跳变
   const standalone = useContext(StandaloneZoomContext);

@@ -1,6 +1,6 @@
 """Contributed hooks reach each assembled agent with isolated request state."""
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import MagicMock
 
 import pytest
 from core.harness.registry import register_hook_factory
@@ -9,12 +9,12 @@ from core.harness.hooks import Decision, HookRejected, HookSpec, HookStage, Invo
 from core.llm.factory.request import AgentRequest
 from core.llm.factory.runtime.middleware_stack import middleware_stack
 from core.sandbox.permissions.authority import ApprovalAuthority
+from tests.db_support import share_session
 
 
 @pytest.mark.asyncio
-async def test_factory_hooks_reach_each_agent(monkeypatch):
-    from unittest.mock import AsyncMock
-    monkeypatch.setattr('core.chat.steer.take_pending_steer', AsyncMock(return_value=None))
+async def test_factory_hooks_reach_each_agent(db_session, monkeypatch):
+    share_session(monkeypatch, db_session)
     monkeypatch.setattr(hook_factories.registration_state(), 'factories', [])
     requests, called = [], []
     def factory(request):
@@ -27,7 +27,7 @@ async def test_factory_hooks_reach_each_agent(monkeypatch):
     register_hook_factory(factory)
     buses = []
     for run_id in ("first", "second"):
-        toolkit = Mock(function_tools=[], permission_specs={})
+        toolkit = MagicMock(function_tools=[], permission_specs={})
         _, adapters, _, _ = await middleware_stack(
             AgentRequest(run_id=run_id), _api_scope=None, _authority=ApprovalAuthority.ACCOUNT, _eval_scope=None,
             _build_toolkit=lambda: toolkit, _interactive=True, _ontology_runtime={},

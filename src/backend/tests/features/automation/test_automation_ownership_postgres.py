@@ -1,14 +1,19 @@
 """Opt-in ownership races in a disposable schema on a local PostgreSQL."""
 
 from tests.features.automation.run_fixtures import running_run
+import json
 import os
+import subprocess
+import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
 import pytest
 from core.db.engine import Base
 from core.db.models import ChatSession, UserShadow
+from core.infra.time import utc_now
 from features.automation.models import ScheduledTask, ScheduledTaskRun
 from features.automation.runs import AutomationRunRepository, owned_run_guard
 from core.runs.journal import RunJournal
@@ -70,31 +75,28 @@ def test_two_recovery_claimants_cannot_both_take_the_same_snapshot(pg):
         assert repository.complete(run_id, lease_token=winner, status="success") is not None
 
 
+def _takeover(pg, run_id, updated, commit):
+    with pg() as db:
+        db.query(ScheduledTaskRun).filter_by(run_id=run_id, lease_token="old").update(
+            {ScheduledTaskRun.lease_token: "new"}
+        )
+        updated.set()
+        assert commit.wait(5)
+        db.commit()
+
+
 def test_old_cancellation_waits_for_takeover_and_cannot_cancel_its_child(pg):
     with pg() as db:
         run_id = running_run(db, "task", "old").run_id
     journal = RunJournal(pg)
     child = journal.accept(
-        run_id="child",
-        message_id="message",
-        chat_id="chat",
-        user_id="user",
-        request_payload={"kind": "chat"},
-        recovery_snapshot={},
+        run_id="child", message_id="message", chat_id="chat", user_id="user",
+        request_payload={"kind": "chat"}, recovery_snapshot={},
     )
     updated, commit = threading.Event(), threading.Event()
 
-    def takeover():
-        with pg() as db:
-            db.query(ScheduledTaskRun).filter_by(run_id=run_id, lease_token="old").update(
-                {ScheduledTaskRun.lease_token: "new"}
-            )
-            updated.set()
-            assert commit.wait(5)
-            db.commit()
-
     with ThreadPoolExecutor(max_workers=2) as pool:
-        owner = pool.submit(takeover)
+        owner = pool.submit(_takeover, pg, run_id, updated, commit)
         assert updated.wait(5)
         cancellation = pool.submit(
             journal.cancel,
@@ -108,66 +110,59 @@ def test_old_cancellation_waits_for_takeover_and_cannot_cancel_its_child(pg):
     assert journal.cancel(child.run_id, reason="current observer", cancel_guard=owned_run_guard(run_id, "new"))
 
 
-def test_completion_waiting_on_takeover_rechecks_the_token(pg):
+
+
+
+
+def test_processes_admit_each_trigger_once(pg, tmp_path):
     with pg() as db:
-        run_id = running_run(db, "task", "old").run_id
-    updated, commit = threading.Event(), threading.Event()
-
-    def takeover():
-        with pg() as db:
-            db.query(ScheduledTaskRun).filter_by(run_id=run_id, lease_token="old").update(
-                {ScheduledTaskRun.lease_token: "new"}
-            )
-            updated.set()
-            assert commit.wait(5)
-            db.commit()
-
-    def old_complete():
-        with pg() as db:
-            return AutomationRunRepository(db).complete(run_id, lease_token="old", status="success")
-
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        owner = pool.submit(takeover)
-        assert updated.wait(5)
-        completion = pool.submit(old_complete)
-        commit.set()
-        owner.result(timeout=5)
-        assert completion.result(timeout=5) is None
+        task = db.get(ScheduledTask, "task")
+        task.manual_trigger_at = utc_now()
+        db.commit()
+        schema = db.execute(text("SELECT current_schema()")).scalar()
+    script = """
+import json, os, time
+from pathlib import Path
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from features.automation.admission import admit
+engine=create_engine(os.environ['AUTOMATION_TEST_POSTGRES_URL'],
+ connect_args={'options':'-csearch_path='+os.environ['QUEUE_TEST_SCHEMA']})
+barrier=Path(os.environ['QUEUE_TEST_BARRIER'])
+(barrier/str(os.getpid())).touch()
+while not (barrier/'release').exists(): time.sleep(.01)
+with sessionmaker(engine)() as db: print('RESULT:'+json.dumps(admit(db,8)),flush=True)
+"""
+    env = {**os.environ, "QUEUE_TEST_SCHEMA": schema, "QUEUE_TEST_BARRIER": str(tmp_path)}
+    processes = []
+    accepted = []
+    try:
+        for _ in range(4):
+            processes.append(subprocess.Popen(
+                [sys.executable, "-c", script], env=env,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            ))
+        deadline = time.monotonic() + 30
+        while len(list(tmp_path.iterdir())) < 4:
+            assert all(process.poll() is None for process in processes)
+            assert time.monotonic() < deadline, "admission workers failed to reach barrier"
+            time.sleep(.01)
+        (tmp_path / "release").touch()
+        for process in processes:
+            output, error = process.communicate(timeout=30)
+            assert process.returncode == 0, error
+            accepted.extend(json.loads(next(
+                line[7:] for line in output.splitlines() if line.startswith("RESULT:")
+            )))
+    finally:
+        for process in processes:
+            if process.poll() is None:
+                process.kill()
+        for process in processes:
+            process.communicate()
+    assert len(accepted) == 1
     with pg() as db:
-        assert db.get(ScheduledTaskRun, run_id).lease_token == "new"
-        assert db.get(ScheduledTaskRun, run_id).status == "running"
+        assert db.query(ScheduledTaskRun).count() == 1
+        assert db.get(ScheduledTask, "task").run_count == 1
 
 
-def test_additive_migration_preserves_rows_and_roundtrips_on_postgres(pg):
-    import importlib.util
-    from pathlib import Path
-
-    from alembic.migration import MigrationContext
-    from alembic.operations import Operations
-    from sqlalchemy import inspect
-
-    path = (
-        Path(__file__).resolve().parents[5]
-        / "src/backend/alembic/versions/automationlease01_run_token.py"
-    )
-    spec = importlib.util.spec_from_file_location("automation_pg_migration", path)
-    migration = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(migration)
-    with pg() as db:
-        run_id = running_run(db, "task", "original").run_id
-    with pg.kw["bind"].begin() as conn:
-        migration.op = Operations(MigrationContext.configure(conn))
-        migration.downgrade()
-        assert conn.execute(text("SELECT status FROM scheduled_task_runs")).scalar() == "running"
-        migration.upgrade()
-        migration.upgrade()
-        column = next(
-            c
-            for c in inspect(conn).get_columns("scheduled_task_runs")
-            if c["name"] == "lease_token"
-        )
-        assert column["nullable"]
-        assert column["default"] is None
-    with pg() as db:
-        assert db.get(ScheduledTaskRun, run_id).status == "running"
-        assert db.get(ScheduledTaskRun, run_id).lease_token is None

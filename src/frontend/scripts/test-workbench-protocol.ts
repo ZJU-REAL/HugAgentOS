@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { installDomGlobals } from './lib/ts-test-helpers';
 import {validatePluginContributions} from '../src/workbench/pluginContributions';
 const good = {schemaVersion: '1.0.0', id: 'reports', title: 'Reports', target: {kind: 'plugin', moduleId: 'main'}};
 const item = {slug: 'reports', version: 3, contributes: {
@@ -10,9 +11,7 @@ assert.equal(validatePluginContributions({...item, version: 99}).item, null);
 const legacy = {slug: 'old', version: 2, contributes: {tool_views: [{tools: ['t'], view: 'list'}]}};
 assert.deepEqual(validatePluginContributions(legacy).item, legacy);
 console.log('browser boundary: invalid app isolated, unknown UI version refused, old UI retained');
-const memory = new Map<string, string>();
-const storage = {getItem: (key: string) => memory.get(key) ?? null, setItem: (key: string, value: string) => memory.set(key, value)};
-Object.assign(globalThis, {document: {documentElement: {}, addEventListener() {}}, localStorage: storage, window: {localStorage: storage, location: {origin: 'https://host.test'}, addEventListener() {}, removeEventListener() {}}});
+installDomGlobals({origin: 'https://host.test'});
 globalThis.fetch = async () => Response.json({code: 10000, data: {items: [
   item, {...item, slug: 'future', version: 999},
   {...item, slug: 'damaged', contributes: {modules: [{id: 'unsafe', surface: 'workspace', entry: 'web/main.html', icon: {secret: 'SECRET'}}, {id: 'bad-tools', surface: 'workspace', entry: 'web/main.html', for_tools: 17}]}},

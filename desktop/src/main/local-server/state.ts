@@ -1,9 +1,9 @@
 // Shared state of the local-server manager: status, subscribers, ready generation, child.
 import { createWriteStream, mkdirSync, type WriteStream } from 'node:fs';
 import path from 'node:path';
-import type { BrowserHostEndpoints, LocalServerStatus, ManagedChild, PayloadTarget, SpawnOptions } from '../contracts/index.ts';
+import type { BrowserHostEndpoints, LocalServerPlatform, LocalServerStatus, PayloadTarget } from '../contracts/index.ts';
 import { type BundleResources, type Layout, type PayloadPaths, resolvedActive } from '../payload/index.ts';
-import { localServerStrings as S } from '../strings/index.ts';
+import { localServerStrings as S } from '../strings/local-server.ts';
 import { probeHealth } from './health.ts';
 import { tailFile } from './logging.ts';
 import type { OwnChild } from '../process/own-child.ts';
@@ -12,7 +12,7 @@ export { ownChild, type OwnChild } from '../process/own-child.ts';
 
 const MAX_LOG_LINES = 80;
 
-export interface ManagerConfig {
+export interface ManagerConfig extends Pick<LocalServerPlatform, 'spawnManaged' | 'findStaleServer' | 'killStaleServer'> {
   root: string;
   dataRoot: string;
   /** HUGAGENT_CAPS_ROOT: skills/ plugins/ agents/ mcp.json. */
@@ -24,14 +24,10 @@ export interface ManagerConfig {
   serverBase: string;
   scriptRunnerPort: number;
   mcpPortOffset: number;
-  spawnManaged: (cmd: string, args: string[], opts: SpawnOptions) => ManagedChild;
-  findStaleServer: (root: string, port: number) => Promise<number[]>;
-  killStaleServer: (pid: number) => Promise<void>;
   /** Overridable for tests. */
   probe?: () => Promise<void>;
   baseEnv?: Record<string, string>;
 }
-
 
 export class ManagerState {
   readonly config: ManagerConfig;

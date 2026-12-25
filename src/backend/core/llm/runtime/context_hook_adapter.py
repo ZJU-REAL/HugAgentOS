@@ -3,7 +3,6 @@ from collections.abc import Mapping
 from core.harness.events import thaw_value
 from core.llm.context.items import ContextItem
 from core.llm.context.rendering import append_state_context_item, next_context_sequence
-from core.llm.runtime.turn_state import reset_artifact_read_state
 from core.llm.constants import CONTEXT_SEQUENCE_STRIDE, POLICY_HEAD_TAIL
 
 
@@ -13,10 +12,6 @@ def attachment_input(agent):
         ("uploaded_files", []), ("historical_files", []), ("user_id", ""),
         ("model_provider_id", ""), ("vision_evidence_text", ""),
     )}
-
-
-def begin_context_turn():
-    reset_artifact_read_state()
 
 
 def context_tool_calls(messages):

@@ -4,7 +4,8 @@ Before, every call ran ``asyncio.run`` on a pool thread, so the loop-keyed model
 cache, the model HTTP clients and Redis were rebuilt for each call and torn down
 after it. These tests pin what replaced that: the parent loop and its clients are
 shared and survive the call, while the child still sees none of the parent run's
-ContextVars, keeps its own workspace and is stopped by the parent's cancellation.
+ContextVars, keeps its own workspace and is stopped by the parent's cancellation,
+before a terminal state is reported.
 """
 
 import asyncio
@@ -13,230 +14,254 @@ import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import core.agent_runtime.direct as direct_runtime
 import pytest
-
-from core.llm.subagents import stream as _subagent_stream, tool as subagent_tool
+from core.agent_runtime import runner, targets
+from core.llm.subagents import stream as _subagent_stream
+from core.llm.subagents import tool as subagent_tool
+from tests.llm.conftest import FakeToolkit
 
 _PARENT_ONLY: contextvars.ContextVar[str] = contextvars.ContextVar("parent_only", default="")
 
 
-class _CapturingToolkit:
-    def append(self, tool):
-        self.call = tool._func
+@pytest.fixture
+def children(monkeypatch):
+    """The sub-agent tool over children whose reply is ``children.reply``."""
 
+    async def done():
+        pass
 
-class _Reply:
-    def get_text_content(self):
-        return "child done"
+    async def factory():
+        pass
 
-
-def _register(monkeypatch, create):
-    from core.llm import factory as agent_factory
-
-    monkeypatch.setattr(agent_factory, "create_agent_executor", create)
-    monkeypatch.setattr(subagent_tool.log_writer, "start_subagent_log", AsyncMock())
-    monkeypatch.setattr(subagent_tool.log_writer, "finish_subagent_log", AsyncMock())
-    monkeypatch.setattr(subagent_tool.subagent_sessions, "save", AsyncMock(return_value=False))
-    monkeypatch.setattr(_subagent_stream, "is_active", lambda chat: False)
-    toolkit = _CapturingToolkit()
-    subagent_tool.register_subagent_tool(
-        toolkit, [{"agent_id": "builtin.worker", "name": "worker"}], "u", chat_id="c"
-    )
-    return toolkit
-
-
-@pytest.mark.asyncio
-async def test_child_shares_parent_loop_and_clients_but_not_its_context(monkeypatch):
-    from core.llm.runtime import workspace as ws
-    from core.llm.runtime.model_cache import model_cache_key, process_state as model_state
-    from core.models.chat_models import process_state as http_state
-
-    loop = asyncio.get_running_loop()
-    seen = {}
+    control = SimpleNamespace(reply=done, factory=factory, built=0, events=[], clients=[])
 
     class Child:
         state = SimpleNamespace(context=[])
 
         async def reply(self, *, inputs):
-            seen["loop"] = asyncio.get_running_loop()
-            seen["thread"] = threading.get_ident()
-            seen["parent_only"] = _PARENT_ONLY.get()
-            seen["child_workspace"] = ws.get_state()
-            ws.pin(file_id="child-file", name="report.md")
-            return _Reply()
+            await control.reply()
+            return SimpleNamespace(get_text_content=lambda: "child done")
+
+        async def reply_stream(self, **kwargs):
+            await control.reply()
+            if False:
+                yield None
 
     async def create(**kwargs):
-        return Child(), []
+        control.built += 1
+        await control.factory()
+        return Child(), control.clients
 
-    toolkit = _register(monkeypatch, create)
+    control.start_log = AsyncMock(return_value="test-log")
+    control.finish_log = AsyncMock()
+    log_writer, sessions = subagent_tool.log_writer, subagent_tool.subagent_sessions
+    monkeypatch.setattr("core.llm.factory.create_agent_executor", create)
+    monkeypatch.setattr(log_writer, "start_subagent_log", lambda record: control.start_log(record))
+    monkeypatch.setattr(log_writer, "finish_subagent_log", control.finish_log)
+    monkeypatch.setattr(sessions, "save", AsyncMock(return_value=False))
+    monkeypatch.setattr(_subagent_stream, "is_active", lambda chat: control.streaming)
+    monkeypatch.setattr(_subagent_stream, "push", lambda chat, event: control.events.append(event))
+    control.streaming = False
+    toolkit = FakeToolkit()
+    worker = {"agent_id": "builtin.worker", "name": "worker"}
+    subagent_tool.register_subagent_tool(toolkit, [worker], "u", chat_id="c")
+    control.call = lambda task="do it": toolkit.fn("builtin.worker", task)
+    return control
 
+
+def _assert_one_cancelled_log(finish):
+    finish.assert_awaited_once()
+    assert finish.call_args.kwargs["status"] == "cancelled"
+
+
+async def test_child_shares_parent_loop_and_clients_but_not_its_context(children):
+    from core.llm.runtime import workspace as ws
+    from core.llm.runtime.model_cache import model_cache_key
+    from core.llm.runtime.model_cache import process_state as model_state
+    from core.models.chat_models import process_state as http_state
+
+    here = (asyncio.get_running_loop(), threading.get_ident())
+    seen = {}
+
+    async def reply():
+        seen["where"] = (asyncio.get_running_loop(), threading.get_ident())
+        seen["parent_only"] = _PARENT_ONLY.get()
+        seen["workspace"] = ws.get_state()
+        ws.pin(file_id="child-file", name="report.md")
+
+    children.reply = reply
     # Loop-bound clients the parent already holds: a child call must neither
     # rebuild nor close them.
-    model_key = model_cache_key("parent-loop-sentinel")
+    model_key, http_key = model_cache_key("parent-loop-sentinel"), (id(here[0]), -1.0)
     model_state().model_cache[model_key] = sentinel_model = object()
-    http_key = (id(loop), -1.0)
     http_client = SimpleNamespace(aclose=AsyncMock())
     http_state().HTTP_CLIENTS[http_key] = http_client
-
     parent_workspace = ws.init_state()
     token = _PARENT_ONLY.set("parent value")
     try:
-        result = await toolkit.call("builtin.worker", "do it")
+        result = await children.call()
     finally:
         _PARENT_ONLY.reset(token)
         http_state().HTTP_CLIENTS.pop(http_key, None)
         survived = model_state().model_cache.pop(model_key, None)
 
     assert "child done" in result.content[0].text
-    assert seen["loop"] is loop and seen["thread"] == threading.get_ident()
+    assert seen["where"] == here
     assert seen["parent_only"] == ""  # empty context, as a fresh thread had
-    assert seen["child_workspace"] is not parent_workspace
-    assert ws.get_state() is parent_workspace
+    assert seen["workspace"] is not parent_workspace and ws.get_state() is parent_workspace
     assert [item["file_id"] for item in ws.get_pinned()] == ["child-file"]
     http_client.aclose.assert_not_awaited()
     assert survived is sentinel_model
 
 
-@pytest.mark.asyncio
-async def test_child_loop_clients_survive_and_are_reused_across_calls(monkeypatch):
-    """Two calls see the same cached model object: nothing is released per call."""
-    from core.llm.runtime.model_cache import model_cache_key, process_state as model_state
-
-    models = []
-
-    class Child:
-        state = SimpleNamespace(context=[])
-
-        async def reply(self, *, inputs):
-            key = model_cache_key("child-model")
-            models.append(model_state().model_cache.setdefault(key, object()))
-            return _Reply()
-
-    async def create(**kwargs):
-        return Child(), []
-
-    toolkit = _register(monkeypatch, create)
-    try:
-        await toolkit.call("builtin.worker", "first")
-        await toolkit.call("builtin.worker", "second")
-    finally:
-        model_state().model_cache.pop(model_cache_key("child-model"), None)
-    assert len(models) == 2 and models[0] is models[1]
-
-
-@pytest.mark.asyncio
-async def test_parent_cancellation_stops_child_task(monkeypatch):
+@pytest.mark.parametrize("stage", ["factory", "reply"])
+async def test_cancel_stops_child_and_finishes_log_once(children, stage):
     started, stopped = asyncio.Event(), asyncio.Event()
+
+    async def wait_for_cancel():
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await asyncio.sleep(0.05)
+            stopped.set()
+
+    setattr(children, stage, wait_for_cancel)
+    children.streaming = True
+    client = SimpleNamespace(close=AsyncMock())
+    children.clients.append(client)
+    task = asyncio.create_task(children.call("wait"))
+    async with asyncio.timeout(3):
+        await started.wait()
+        task.cancel()
+        await asyncio.sleep(0.01)
+        task.cancel()  # repeated cancellation must not interrupt child cleanup
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert stopped.is_set()
+    assert client.close.await_count == (1 if stage == "reply" else 0)
+    _assert_one_cancelled_log(children.finish_log)
+    [terminal] = [event for event in children.events if event["sub_type"] == "end"]
+    assert terminal["ok"] is False
+    running = [t for t in asyncio.all_tasks() if t.get_name().startswith("subagent:")]
+    assert all(t.done() for t in running)
+
+
+@pytest.mark.parametrize("entry", ["tool", "direct"])
+async def test_cancel_during_log_creation_waits_then_finishes(children, monkeypatch, entry):
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def start(record):
+        started.set()
+        await release.wait()
+        return record["id"]
+
+    children.start_log = start
+    call = children.call("never start")
+    if entry == "direct":
+        call.close()
+        agent = SimpleNamespace(name="test")
+        monkeypatch.setattr(targets, "_load_direct_user_agent", lambda *args: agent)
+        stream = direct_runtime._astream_subagent_direct(
+            agent_id="test", session_messages=[], user_message="wait", context={}
+        )
+        call = anext(stream)
+    task = asyncio.ensure_future(call)
+    await asyncio.wait_for(started.wait(), 2)
+    task.cancel()
+    await asyncio.sleep(0)
+    assert not task.done()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    _assert_one_cancelled_log(children.finish_log)
+
+
+async def test_public_workflow_close_waits_for_direct_child(monkeypatch):
+    stopped = asyncio.Event()
+
+    async def direct(**kwargs):
+        try:
+            yield {"type": "content", "delta": "first"}
+        finally:
+            await asyncio.sleep(0.01)
+            stopped.set()
+
+    monkeypatch.setattr(direct_runtime, "_astream_subagent_direct", direct)
+    stream = runner.astream_chat_workflow(
+        session_messages=[], user_message="test", context={"agent_id": "test"}
+    )
+    assert (await anext(stream))["delta"] == "first"
+    await stream.aclose()
+    assert stopped.is_set()
+
+
+async def test_mcp_cleanup_survives_repeat_cancel_in_owning_task():
+    from core.llm.mcp.manager import close_clients
+
+    started, release = asyncio.Event(), asyncio.Event()
     closed = []
-
-    class Child:
-        state = SimpleNamespace(context=[])
-
-        async def reply(self, *, inputs):
-            started.set()
-            try:
-                await asyncio.Event().wait()
-            finally:
-                stopped.set()
 
     class Client:
         async def close(self):
-            closed.append(True)
-
-    async def create(**kwargs):
-        return Child(), [Client()]
-
-    toolkit = _register(monkeypatch, create)
-    before = {t for t in asyncio.all_tasks()}
-    task = asyncio.create_task(toolkit.call("builtin.worker", "wait"))
-    await asyncio.wait_for(started.wait(), 2)
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
-    assert stopped.is_set() and closed == [True]
-    leftover = {t for t in asyncio.all_tasks() if t.get_name().startswith("subagent:")} - before
-    assert not [t for t in leftover if not t.done()]
-
-
-@pytest.mark.asyncio
-async def test_concurrent_children_are_bounded_per_loop(monkeypatch):
-    """The process-wide bound the old 16-thread pool gave is kept as a per-loop gate:
-    dispatches beyond it wait, and each finished child admits the next one."""
-    monkeypatch.setattr(subagent_tool, "SUBAGENT_MAX_CONCURRENT", 2)
-    subagent_tool._concurrency_gates.discard()
-    running, peak, entered = [0], [0], asyncio.Event()
-    release = asyncio.Event()
-
-    class Child:
-        state = SimpleNamespace(context=[])
-
-        async def reply(self, *, inputs):
-            running[0] += 1
-            peak[0] = max(peak[0], running[0])
-            if running[0] == 2:
-                entered.set()
-            try:
-                await release.wait()
-            finally:
-                running[0] -= 1
-            return _Reply()
-
-    async def create(**kwargs):
-        return Child(), []
-
-    toolkit = _register(monkeypatch, create)
-    try:
-        calls = [asyncio.create_task(toolkit.call("builtin.worker", f"t{i}")) for i in range(5)]
-        await asyncio.wait_for(entered.wait(), 2)
-        for _ in range(5):
-            await asyncio.sleep(0)
-        assert running[0] == 2  # the other three wait for a slot
-        release.set()
-        results = await asyncio.wait_for(asyncio.gather(*calls), 2)
-    finally:
-        subagent_tool._concurrency_gates.discard()
-    assert peak[0] == 2
-    assert all("child done" in r.content[0].text for r in results)
-
-
-@pytest.mark.asyncio
-async def test_cancelling_a_waiting_child_never_starts_it(monkeypatch):
-    """A dispatch cancelled while it waits for a slot never builds its agent,
-    and the slot it never took is not lost."""
-    monkeypatch.setattr(subagent_tool, "SUBAGENT_MAX_CONCURRENT", 1)
-    subagent_tool._concurrency_gates.discard()
-    started, release = asyncio.Event(), asyncio.Event()
-    built = []
-
-    class Child:
-        state = SimpleNamespace(context=[])
-
-        async def reply(self, *, inputs):
             started.set()
             await release.wait()
-            return _Reply()
+            closed.append((self, asyncio.current_task()))
 
-    async def create(**kwargs):
-        built.append(True)
-        return Child(), []
+    clients = [Client(), Client()]
+    task = asyncio.create_task(close_clients(clients))
+    await started.wait()
+    task.cancel()
+    await asyncio.sleep(0)
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert closed == [(client, task) for client in clients]
 
-    toolkit = _register(monkeypatch, create)
-    try:
-        first = asyncio.create_task(toolkit.call("builtin.worker", "holds the slot"))
-        await asyncio.wait_for(started.wait(), 2)
-        waiting = asyncio.create_task(toolkit.call("builtin.worker", "queued"))
+
+@pytest.fixture
+async def slots(monkeypatch):
+    """Limit concurrent children per loop, with fresh gates."""
+
+    def limit(count):
+        monkeypatch.setattr(subagent_tool, "SUBAGENT_MAX_CONCURRENT", count)
+
+    subagent_tool._concurrency_gates.discard()
+    yield limit
+    subagent_tool._concurrency_gates.discard()
+
+
+async def test_concurrent_children_are_bounded_per_loop(children, slots):
+    """Dispatches beyond the gate wait, one cancelled there never builds its agent or loses
+    a slot, and each finished child admits the next one."""
+    slots(2)
+    release = asyncio.Event()
+    active, peak = 0, 0
+
+    async def reply():
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        await release.wait()
+        active -= 1
+
+    children.reply = reply
+    calls = [asyncio.create_task(children.call(f"t{i}")) for i in range(5)]
+    async with asyncio.timeout(2):
+        while active < 2:
+            await asyncio.sleep(0)
         for _ in range(5):
             await asyncio.sleep(0)
-        waiting.cancel()
+        assert active == children.built == 2  # the other three wait for a slot
+        cancelled = calls.pop()
+        cancelled.cancel()
         with pytest.raises(asyncio.CancelledError):
-            await waiting
-        assert len(built) == 1
+            await cancelled
         release.set()
-        await asyncio.wait_for(first, 2)
-        third = await asyncio.wait_for(toolkit.call("builtin.worker", "after"), 2)
-    finally:
-        subagent_tool._concurrency_gates.discard()
-    assert "child done" in third.content[0].text and len(built) == 2
+        results = await asyncio.gather(*calls)
+    assert peak == 2 and children.built == 4
+    assert all("child done" in r.content[0].text for r in results)
 
 
 def test_each_loop_gets_its_own_gate():

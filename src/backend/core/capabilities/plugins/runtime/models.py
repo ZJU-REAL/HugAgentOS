@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-import logging
 import os
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Set
-
-logger = logging.getLogger(__name__)
 
 
 def visible_installations(db: Any, user_id: str) -> List[Any]:
@@ -18,10 +15,7 @@ def visible_installations(db: Any, user_id: str) -> List[Any]:
     return (
         db.query(InstalledPlugin)
         .filter(
-            or_(
-                InstalledPlugin.owner_user_id == user_id,
-                InstalledPlugin.owner_user_id.is_(None),
-            )
+            or_(InstalledPlugin.owner_user_id == user_id, InstalledPlugin.owner_user_id.is_(None))
         )
         .all()
     )

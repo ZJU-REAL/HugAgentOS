@@ -1,11 +1,8 @@
 """Process-wide registry for long-lived background tasks / schedulers.
 
-The FastAPI app starts several background workers (idle-session reaper,
-automation scheduler, distillation scheduler, …) and stores their handles as
-module globals. Monitoring code (``features.security_console.console``) needs to
-report whether they are running, but it must not import the API app module
-(that would be a ``core → api`` upward dependency). The app registers handles
-here on startup; monitoring reads them back through this neutral registry.
+Monitoring code (``features.security_console.console``) reports whether the app's
+background workers are running but must not import the API app module (a
+``core → api`` upward dependency), so the app registers their handles here on startup.
 """
 from __future__ import annotations
 

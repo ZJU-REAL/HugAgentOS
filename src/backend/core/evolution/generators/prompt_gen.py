@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from core.evolution.constants import REJECT_CODE_BLOCK, REJECT_EMPTY
@@ -81,12 +81,6 @@ class PromptEvidence:
     def support(self) -> int:
         return len(self.episode_ids)
 
-    def to_dict(self) -> Dict[str, Any]:
-        return {
-            "cause": self.cause, "support": self.support, "task_types": list(self.task_types),
-            "failing_objectives": self.failing_objectives[:10], "episode_ids": self.episode_ids[:20],
-        }
-
 
 @dataclass
 class FragmentDraft:
@@ -97,10 +91,7 @@ class FragmentDraft:
     generator_unavailable: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
-            "ok": self.ok, "fragment": self.fragment, "violations": list(self.violations),
-            "attempts": self.attempts, "generator_unavailable": self.generator_unavailable,
-        }
+        return asdict(self)
 
 
 def collect_prompt_evidence(

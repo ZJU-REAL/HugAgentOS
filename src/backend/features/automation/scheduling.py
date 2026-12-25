@@ -10,14 +10,9 @@ def compute_next_run(
     timezone: str = "Asia/Shanghai",
     base_time: Optional[datetime] = None,
 ) -> datetime:
-    """Compute the next fire time from a cron expression in the given timezone.
-
-    Returns a timezone-aware UTC datetime.
-    """
+    """The next fire time as an aware UTC datetime; the expression is read in ``timezone``."""
     tz = pytz.timezone(timezone)
     base = base_time or datetime.now(tz)
     if base.tzinfo is None:
         base = tz.localize(base)
-    cron = croniter(cron_expression, base)
-    next_local = cron.get_next(datetime)
-    return next_local.astimezone(pytz.utc)
+    return croniter(cron_expression, base).get_next(datetime).astimezone(pytz.utc)

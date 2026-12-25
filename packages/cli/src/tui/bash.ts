@@ -38,7 +38,7 @@ export class BashBlock implements Component {
     const time = formatDuration((this.endedAt ?? Date.now()) - this.startedAt);
     const note = this.excluded ? theme.dim(' · 不带入上下文') : '';
     const lines = ['', truncateToWidth(` ${theme.bashMode('$ ' + this.command)}  ${status} ${theme.dim(time)}${note}`, width)];
-    const body = this.output.replace(/\s+$/, '').split('\n').filter((_, i, all) => all.length > 1 || all[0] !== '');
+    const body = this.output.replace(/\s+$/, '').split('\n').filter((_line, _index, all) => all.length > 1 || all[0] !== '');
     const shownFrom = Math.max(0, body.length - SHOWN_LINES);
     const hidden = shownFrom + this.droppedLines;
     if (hidden) lines.push(truncateToWidth('   ' + theme.dim(`… 前面 ${hidden} 行省略`), width));

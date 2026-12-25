@@ -3,136 +3,77 @@
 from datetime import datetime, timedelta
 
 import pytest
-from tests.db_support import share_factory
+from features.sites.listing import list_sites
+from tests.db_support import file_engine, share_factory
 
 
 @pytest.fixture
 def cloud(tmp_path, monkeypatch):
-    from core.db.engine import Base
     from core.db.models import ChatSession, Project, UserFolder, UserShadow
     from features.sites.models import Site
-    from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
 
-    engine = create_engine(f"sqlite:///{tmp_path / 'cloud.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(bind=engine)
+    factory = sessionmaker(bind=file_engine(tmp_path / "cloud.db"))
     share_factory(monkeypatch, factory)
-
     base = datetime(2026, 9, 1, 12, 0, 0)
+
+    def site(key, slug, project, version, age, **extra):
+        return Site(
+            site_id=f"site-{key}",
+            slug=slug,
+            user_id="owner",
+            project_id=project,
+            title=slug,
+            entry_file="index.html",
+            current_version=version,
+            updated_at=base - timedelta(days=age),
+            **extra,
+        )
+
     with factory() as db:
         db.add(UserShadow(user_id="owner", username="owner"))
-        db.add(UserFolder(folder_id="folder-a", user_id="owner", name="产品介绍站"))
-        db.add(UserFolder(folder_id="folder-b", user_id="owner", name="data-board"))
-        db.add(
-            Project(
-                project_id="proj-a",
-                name="产品介绍站",
-                kind="personal",
-                owner_user_id="owner",
-                linked_folder_id="folder-a",
+        for key, name in (("a", "产品介绍站"), ("b", "data-board")):
+            db.add(UserFolder(folder_id=f"folder-{key}", user_id="owner", name=name))
+            db.add(
+                Project(
+                    project_id=f"proj-{key}",
+                    name=name,
+                    kind="personal",
+                    owner_user_id="owner",
+                    linked_folder_id=f"folder-{key}",
+                )
             )
-        )
-        db.add(
-            Project(
-                project_id="proj-b",
-                name="data-board",
-                kind="personal",
-                owner_user_id="owner",
-                linked_folder_id="folder-b",
-            )
-        )
         db.add(ChatSession(chat_id="chat-in-a", user_id="owner", project_id="proj-a"))
         db.add(ChatSession(chat_id="chat-loose", user_id="owner"))
-        db.add(
-            Site(
-                site_id="site-static",
-                slug="intro",
-                user_id="owner",
-                project_id="proj-a",
-                title="产品介绍",
-                entry_file="index.html",
-                current_version=3,
-                updated_at=base - timedelta(days=2),
-            )
-        )
-        db.add(
-            Site(
-                site_id="site-build",
-                slug="board",
-                user_id="owner",
-                project_id="proj-b",
-                title="数据看板",
-                entry_file="index.html",
-                current_version=1,
-                extra_data={"build": {"kind": "build", "source_dir": "/workspace/board"}},
-                updated_at=base,
-            )
-        )
-        db.add(
-            Site(
-                site_id="site-legacy",
-                slug="old",
-                user_id="owner",
-                title="老站点",
-                entry_file="index.html",
-                current_version=1,
-                updated_at=base - timedelta(days=5),
-            )
-        )
+        build = {"build": {"kind": "build", "source_dir": "/workspace/board"}}
+        db.add(site("static", "intro", "proj-a", 3, 2))
+        db.add(site("build", "board", "proj-b", 1, 0, extra_data=build))
+        db.add(site("legacy", "old", None, 1, 5))
         db.commit()
-    return factory
 
 
-def test_loose_chat_still_finds_every_editable_site(cloud):
-    from features.sites.listing import list_sites
-
+def test_every_site_reports_where_its_source_can_be_edited(cloud):
     entries = {e["site_id"]: e for e in list_sites("owner", "chat-loose")}
     assert set(entries) == {"site-static", "site-build", "site-legacy"}
     assert all(e["in_current_project"] is False for e in entries.values())
-
-
-def test_source_dir_is_the_logical_myspace_path_the_agent_can_type(cloud):
-    from features.sites.listing import list_sites
-
-    entry = next(e for e in list_sites("owner", "chat-loose") if e["site_id"] == "site-static")
-    assert entry["source_dir"] == "/myspace/产品介绍站"
-    assert entry["publish_dir"] == "/myspace/产品介绍站"
-    assert entry["kind"] == "static"
-    assert entry["url"] == "/site/intro/"
-    assert entry["version"] == 3
-    assert entry["editable"] is True
-
-
-def test_build_sites_report_no_publish_dir_so_the_agent_rebuilds(cloud):
-    from features.sites.listing import list_sites
-
-    entry = next(e for e in list_sites("owner", "chat-loose") if e["site_id"] == "site-build")
-    assert entry["kind"] == "build"
-    assert entry["source_dir"] == "/myspace/data-board"
-    assert entry["publish_dir"] == ""
-
-
-def test_site_without_source_project_is_reported_uneditable(cloud):
-    from features.sites.listing import list_sites
-
-    entry = next(e for e in list_sites("owner", "chat-loose") if e["site_id"] == "site-legacy")
-    assert entry["editable"] is False
-    assert entry["source_dir"] == ""
+    static, build, legacy = (entries["site-" + key] for key in ("static", "build", "legacy"))
+    # The logical /myspace path is what the agent can type.
+    assert static["source_dir"] == static["publish_dir"] == "/myspace/产品介绍站"
+    assert (static["kind"], static["url"], static["version"]) == ("static", "/site/intro/", 3)
+    assert static["editable"] is True
+    # A built site has no publish_dir, so the agent rebuilds instead of publishing sources.
+    assert (build["kind"], build["source_dir"]) == ("build", "/myspace/data-board")
+    assert build["publish_dir"] == ""
+    assert legacy["editable"] is False and legacy["source_dir"] == ""
 
 
 def test_current_project_site_sorts_first(cloud):
-    from features.sites.listing import list_sites
-
     entries = list_sites("owner", "chat-in-a")
     assert entries[0]["site_id"] == "site-static"
-    assert entries[0]["in_current_project"] is True
-    assert all(e["in_current_project"] is False for e in entries[1:])
+    assert [e["in_current_project"] for e in entries] == [True, False, False]
 
 
 def test_listing_is_scoped_to_the_asking_account(cloud):
-    from features.sites.listing import list_sites
-
     assert list_sites("someone-else", "chat-loose") == []
     assert list_sites("", "chat-loose") == []
 
@@ -159,7 +100,5 @@ def test_internal_endpoint_serves_the_mcp_tool(cloud, monkeypatch):
 
 
 def test_limit_is_clamped_to_a_context_safe_window(cloud):
-    from features.sites.listing import list_sites
-
     assert len(list_sites("owner", "chat-loose", limit=1)) == 1
     assert len(list_sites("owner", "chat-loose", limit=999)) == 3

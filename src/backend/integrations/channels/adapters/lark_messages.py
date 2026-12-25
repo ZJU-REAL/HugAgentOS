@@ -7,6 +7,7 @@ import logging
 import re
 from typing import Any, Dict, List, Optional
 import httpx
+from integrations.http_client import tls_context
 from integrations.channels.protocol import HistoryItem, InboundMsg
 from core.config.settings import settings
 logger = logging.getLogger(__name__)
@@ -73,7 +74,6 @@ class LarkMessages:
             attachments=attachments,
             mentioned_ids=self._mentioned_ids(message),
             reply_to=message.get("parent_id") or "",
-            raw=payload,
         )
 
     @staticmethod
@@ -97,17 +97,6 @@ class LarkMessages:
     @staticmethod
     def _strip_mentions(text: str) -> str:
         return _MENTION_RE.sub("", text or "").strip()
-
-    @classmethod
-    def _extract_text(cls, content: Any) -> str:
-        if not content:
-            return ""
-        try:
-            obj = json.loads(content) if isinstance(content, str) else content
-            text = obj.get("text", "") if isinstance(obj, dict) else ""
-        except Exception:
-            text = str(content)
-        return cls._strip_mentions(text)
 
     @classmethod
     def _extract_payload(cls, mtype: str, content: Any):
@@ -167,7 +156,7 @@ class LarkMessages:
     def _make_inbound(
         *, conn: Any, chat_id: str, chat_type: str, message_id: str,
         text: str, sender_open_id: str, sender_name: str,
-        raw: Dict[str, Any], attachments=None, mentioned_ids=None, reply_to: str = "",
+        attachments=None, mentioned_ids=None, reply_to: str = "",
     ) -> InboundMsg:
         return InboundMsg(
             channel_id=conn.channel_id,
@@ -210,7 +199,7 @@ class LarkMessages:
         if not chat_id:
             return []
         try:
-            token = await self._tenant_token(conn.app_id, self._app_secret(conn))
+            headers = await self._auth_headers(conn)
             params = {
                 "container_id_type": "chat",
                 "container_id": chat_id,
@@ -221,11 +210,11 @@ class LarkMessages:
             }
             if since_ms > 0:
                 params["start_time"] = str(int(since_ms // 1000))
-            async with httpx.AsyncClient(timeout=15) as client:
+            async with httpx.AsyncClient(timeout=15, verify=tls_context()) as client:
                 resp = await client.get(
                     f"{settings.channels.lark_api_base}/open-apis/im/v1/messages",
                     params=params,
-                    headers={"Authorization": f"Bearer {token}"},
+                    headers=headers,
                 )
             body = resp.json() or {}
             if resp.status_code != 200 or body.get("code") not in (0, None):
@@ -297,7 +286,6 @@ class LarkMessages:
             attachments=attachments,
             mentioned_ids=self._sdk_mentioned_ids(message),
             reply_to=getattr(message, "parent_id", "") or "",
-            raw={},
         )
 
     @staticmethod

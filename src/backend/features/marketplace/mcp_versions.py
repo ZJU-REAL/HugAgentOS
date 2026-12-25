@@ -1,4 +1,3 @@
-"""mcp versions responsibilities."""
 from __future__ import annotations
 
 import re
@@ -17,6 +16,13 @@ from sqlalchemy.orm import Session
 def require_active_item(db: Session, slug: str) -> McpMarketItem:
     item = db.query(McpMarketItem).filter(McpMarketItem.slug == slug, McpMarketItem.deleted_at.is_(None)).first()
     if not item:
+        raise ResourceNotFoundError("mcp_market_item", slug)
+    return item
+
+
+def require_installable_item(db: Session, slug: str) -> McpMarketItem:
+    item = require_active_item(db, slug)
+    if item.status != "active":
         raise ResourceNotFoundError("mcp_market_item", slug)
     return item
 

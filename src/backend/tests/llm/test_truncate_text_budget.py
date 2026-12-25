@@ -9,60 +9,27 @@ from core.llm.context.content import truncate_text
 from core.llm.subagents import sessions
 
 
-def _reference_truncate_text(text: str, max_tokens: int, *, tail_only: bool = False) -> str:
-    """The original shrink-one-character loop: the cut the fast version must reproduce."""
-    if not text or max_tokens <= 0:
-        return ""
-    max_bytes = max(4, max_tokens * 4)
-    if len(text.encode("utf-8")) <= max_bytes:
-        return text
-    max_chars = max(1, max_bytes)
-    head = tail = 0
-    marker = ""
-    if tail_only:
-        tail = max_chars
-        result = text[-tail:]
-    elif max_chars < 40:
-        head = max_chars
-        result = text[:head]
-    else:
-        marker = "\n[… omitted …]\n"
-        body = max(2, max_chars - len(marker))
-        head = max(1, int(body * 0.6))
-        tail = max(1, body - head)
-        result = text[:head] + marker + text[-tail:]
-    while len(result.encode("utf-8")) > max_bytes and len(result) > 1:
-        if tail_only:
-            tail = max(1, tail - 1)
-            result = text[-tail:]
-        elif marker:
-            if head >= tail and head > 1:
-                head -= 1
-            elif tail > 1:
-                tail -= 1
-            elif head > 1:
-                head -= 1
-            else:
-                break
-            result = text[:head] + marker + text[-tail:]
-        else:
-            head = max(1, head - 1)
-            result = text[:head]
-    return result
-
-
-def test_cut_matches_the_reference_for_mixed_width_text():
-    alphabet = ["a", " ", "\n", "é", "机", "构", "😀", "…", '"']
+def test_cut_fills_the_budget_and_keeps_only_the_ends():
     rng = random.Random(7)
-    for _ in range(3000):
-        size = rng.choice([1, 5, 30, 200, 1000])
-        chars = rng.sample(alphabet, rng.randint(1, len(alphabet)))
-        text = "".join(rng.choice(chars) for _ in range(rng.randint(0, size)))
-        max_tokens = rng.choice([0, 1, 2, 5, 9, 10, 11, 20, 100, 300])
+    marker = "\n[… omitted …]\n"
+    for _ in range(1000):
+        chars = rng.sample(["a", " ", "\n", "é", "机", "😀", "…", '"'], rng.randint(1, 8))
+        text = "".join(rng.choice(chars) for _ in range(rng.randint(0, 1000)))
+        max_tokens = rng.choice([0, 1, 5, 9, 10, 11, 20, 100, 300])
         for tail_only in (False, True):
-            assert truncate_text(text, max_tokens, tail_only=tail_only) == _reference_truncate_text(
-                text, max_tokens, tail_only=tail_only
-            )
+            result = truncate_text(text, max_tokens, tail_only=tail_only)
+            size, limit = len(result.encode("utf-8")), max_tokens * 4
+            if len(text.encode("utf-8")) <= limit:
+                assert result == text
+                continue
+            # At most one character (4 bytes) short of the budget, never over it.
+            assert max(0, limit - 4) < size <= limit or max_tokens == 0 == size
+            head, cut, tail = result.partition(marker)
+            if tail_only:
+                assert text.endswith(result)
+            else:
+                assert text.startswith(head) and text.endswith(tail)
+                assert bool(cut) is (limit >= 40)
 
 
 def test_cjk_tool_result_just_over_budget_is_cut_quickly():

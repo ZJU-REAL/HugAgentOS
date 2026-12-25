@@ -46,5 +46,3 @@ export function WindowedText({ text, fragment, className, clamp = 500, before = 
     </span>
   );
 }
-
-export default WindowedText;

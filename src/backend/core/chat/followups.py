@@ -12,6 +12,7 @@ can render them as clickable buttons.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import re
@@ -24,8 +25,6 @@ from core.harness.constants import SOURCE_FOLLOWUP
 from core.models.completions.single_turn import Endpoint, complete
 
 _LOGGER = logging.getLogger(__name__)
-
-# ── config (read once at import, refreshed via singleton) ──────────────
 
 _PROMPT_TEMPLATE = """根据以下用户提问和助手回答，生成1-3个用户可能想继续追问的延伸问题。
 
@@ -174,36 +173,23 @@ class FollowUpGenerator:
 def _parse_questions(raw: str) -> list[str]:
     """Parse the LLM's JSON array output into a clean list of questions."""
     raw = raw.strip()
-
-    # Try direct JSON parse
-    try:
-        arr = json.loads(raw)
-        if isinstance(arr, list):
-            return _clean_list(arr)
-    except json.JSONDecodeError:
-        pass
-
-    # Fallback: extract JSON array from surrounding text
+    # The model may wrap the array in prose: fall back to the bracketed part.
     match = re.search(r"\[.*\]", raw, re.DOTALL)
-    if match:
-        try:
-            arr = json.loads(match.group())
+    for candidate in (raw, match.group() if match else ""):
+        with contextlib.suppress(json.JSONDecodeError):
+            arr = json.loads(candidate)
             if isinstance(arr, list):
                 return _clean_list(arr)
-        except json.JSONDecodeError:
-            pass
-
     return []
 
 
 def _clean_list(items: list) -> list[str]:
-    """Validate and clean a list of question strings."""
+    """At most three questions of a sensible length, stripped of quotes and bold marks."""
     result: list[str] = []
     for item in items:
         if not isinstance(item, str):
             continue
         q = item.strip().strip("\"' \t")
-        # Remove markdown bold
         q = re.sub(r"\*{1,2}(.*?)\*{1,2}", r"\1", q)
         if len(q) < 4 or len(q) > 80:
             continue
@@ -213,11 +199,7 @@ def _clean_list(items: list) -> list[str]:
     return result
 
 
-# ── Singleton ──────────────────────────────────────────────────────────
-
-
 def get_followup_generator() -> FollowUpGenerator:
-    pass
     if process_state().instance is None:
         process_state().instance = FollowUpGenerator()
     return process_state().instance

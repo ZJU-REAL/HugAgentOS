@@ -53,8 +53,7 @@ async def _create(label, argv):
 
 
 def _start_watchdog() -> None:
-    """看门狗：sidecar 进程挂掉后自动重拉（此前无守护，runner 一死整个执行
-    能力就停摆到重启应用为止）。带 10s 退避，关停期间不再拉起。"""
+    """看门狗：sidecar 进程挂掉后自动重拉，带 10s 退避，关停期间不再拉起。"""
     if host._WATCHDOG is None or host._WATCHDOG.done():
         host._WATCHDOG = asyncio.get_event_loop().create_task(_supervise_sidecars())
 
@@ -71,11 +70,9 @@ async def _start_script_runner(py: str) -> None:
     # 交给 sidecar，用户命令那一侧用的是白名单 env，拿不到它。
     os.environ[SANDBOX_RUNNER_TOKEN_ENV] = runner_auth.ensure_token()
     runner_port = host._script_runner_port()
-    # 清理后目标端口仍有监听者 → 是外部程序在占用。不同品牌的桌面壳
-    # 应通过独立端口命名空间避免走到这里。
-    # 若照常 spawn，自拉的 runner 会绑定失败退出，而下面的端口就绪检查
-    # 会把占用者的应答当作启动成功——执行面被静默接到失控进程上。宁可
-    # 启动失败并说清原因。
+    # 清理后目标端口仍有监听者 → 是外部程序在占用。若照常 spawn，自拉的 runner 会绑定
+    # 失败退出，而下面的端口就绪检查会把占用者的应答当作启动成功——执行面被静默接到
+    # 失控进程上。宁可启动失败并说清原因。
     if await host._tcp_port_ready("127.0.0.1", runner_port):
         owner = await host._describe_port_owner(runner_port)
         await stop_local_sidecars()
@@ -101,9 +98,8 @@ async def _start_script_runner(py: str) -> None:
     if runner is None:
         await stop_local_sidecars()
         raise RuntimeError("无法启动本机代码执行服务")
-    # 绑定失败时进程会立刻退出，
-    # 但 _spawn 只看拉起瞬间——这里显式等端口就绪，问题在启动期暴露，
-    # 而不是等到用户第一次执行命令才报「无法连接脚本执行服务」。
+    # 绑定失败时进程会立刻退出，但 _spawn 只看拉起瞬间；显式等端口就绪，让问题在启动期
+    # 暴露，而不是等到用户第一次执行命令。
     runner_deadline = asyncio.get_event_loop().time() + host._ready_timeout_seconds()
     # Wait for an HTTP response before closing the probe. A bare connect-and-close
     # can abort Windows AcceptEx and leave the new runner unable to accept.

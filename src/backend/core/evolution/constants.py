@@ -38,6 +38,9 @@ ROLLED_BACK = "rolled_back"  # rolled back to the recorded target; release, skil
 TERMINAL_STAGES = (RETIRED, REJECTED, ROLLED_BACK)  # stages with no exit; release, personal_review
 IN_FLIGHT_STAGES = (DRAFT, REPLAY_PASSED, SHADOW, CANARY)  # not yet live; activation, activation_policy
 
+# System config key of the learning loop's master switch (default on); cycle/trigger, EE admin route.
+LOOP_ENABLED_KEY = "evolution.enabled"
+
 # Rollback kinds recorded on a release (persisted, DB CHECK constraint).
 ROLLBACK_GUARDRAIL = "guardrail"  # automatic guardrail rollback; skill_release
 ROLLBACK_MANUAL = "manual"  # operator rollback; skill_release, EE admin route
@@ -164,8 +167,7 @@ EVOLUTION_PREFIX = "evo-"  # id prefix of evolved skills; activation, evidence/e
 # ── Limits and thresholds ────────────────────────────────────────────────────
 
 # Episodes a pattern needs before promotion; patterns, promotion, ordering.
-# Read as ``evolution_constants.MIN_SUPPORT`` (module attribute): personal._discover
-# lowers it temporarily for a personal cycle, so a from-import would miss that.
+# A personal cycle passes its own, lower floor as an argument.
 MIN_SUPPORT = 5
 SKILL_MIN_SUCCESS_RATE = 0.7  # success rate a skill pattern needs; patterns, promotion
 # Canary traffic ramp in percent. Small first step on purpose: the cost of a bad

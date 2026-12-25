@@ -18,7 +18,7 @@ function getRandomIconUrl(key: string): string {
 }
 
 /** 智能体图标：配置的头像（图片或表情），没有就用它名字对应的或图标库里的彩色图标。 */
-export function AgentIcon({ agent, size }: { agent: Pick<UserAgentItem, 'agent_id' | 'name' | 'avatar'>; size: number; colorIndex?: number }) {
+export function AgentIcon({ agent, size }: { agent: Pick<UserAgentItem, 'agent_id' | 'name' | 'avatar'>; size: number }) {
   const avatar = agent.avatar?.trim() || NAMED[agent.name] || getRandomIconUrl(agent.agent_id || agent.name);
   return <CapabilityIcon icon={avatar} name={agent.name} size={size} />;
 }

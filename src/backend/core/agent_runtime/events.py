@@ -16,15 +16,10 @@ def _synthesize_missing_tool_call(
 ) -> Optional[Dict[str, Any]]:
     """Build the ``tool_call`` event a tool never got, or ``None`` if it already has one.
 
-    ``_tool_args_ready`` holds back the tool card while streamed args are still
-    incomplete, but it cannot tell "not written yet" from "there is nothing to
-    write": a zero-argument tool (for example, a parameterless status probe) keeps
-    empty args forever, so its card is suppressed for the whole run. Without a
-    card the frontend has nothing to attach the result to and — with tools
-    running in parallel — binds it onto whichever sibling is still running,
-    making the call vanish from the tool list and briefly corrupting the
-    sibling's output. Emitting the missing call right before its result keeps
-    every executed tool visible, in order.
+    ``_tool_args_ready`` holds back a card while streamed args are incomplete, but a
+    zero-argument tool keeps empty args forever. Without a card the frontend binds the
+    result onto whichever parallel sibling is still running, so the missing call is
+    emitted right before its result.
 
     The caller must pass the already-resolved (post skill-load override) tool
     name, and must have skipped tools that intentionally render no card.

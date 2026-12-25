@@ -63,19 +63,6 @@ def wiki_graph(
             undirected.setdefault(target, set()).add(slug)
     if mode == "ego":
         selected = ego_nodes(undirected, center, depth, limit)
-        if not selected:
-            return {
-                "nodes": [],
-                "edges": [],
-                "meta": {
-                    "mode": "ego",
-                    "center": center,
-                    "depth": depth,
-                    "truncated": False,
-                    "total": len(rows),
-                    "returned": 0,
-                },
-            }
     else:
         ranked = sorted(rows, key=lambda r: len(undirected.get(r.slug, ())), reverse=True)
         selected = {r.slug for r in ranked[:limit]}
@@ -87,7 +74,6 @@ def wiki_graph(
             "link_count": len(undirected.get(slug, ())),
         }
         for slug in selected
-        if slug in by_slug
     ]
     edges = []
     seen_edges = set()
@@ -107,7 +93,7 @@ def wiki_graph(
             "mode": mode,
             "center": center,
             "depth": depth if mode == "ego" else None,
-            "truncated": len(rows) > len(selected),
+            "truncated": bool(selected) and len(rows) > len(selected),
             "total": len(rows),
             "returned": len(nodes),
         },
@@ -120,11 +106,7 @@ def ego_nodes(adjacency: Dict[str, set], center: str, depth: int, limit: int) ->
     selected = {center}
     frontier = {center}
     for _ in range(depth):
-        nxt = set()
-        for slug in frontier:
-            for neighbour in adjacency.get(slug, ()):
-                if neighbour not in selected:
-                    nxt.add(neighbour)
+        nxt = {n for slug in frontier for n in adjacency.get(slug, ()) if n not in selected}
         if not nxt:
             break
         for slug in sorted(nxt, key=lambda s: len(adjacency.get(s, ())), reverse=True):

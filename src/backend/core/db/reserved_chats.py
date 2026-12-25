@@ -1,14 +1,13 @@
 """Chat id namespaces owned by a dedicated module surface, not the chat UI.
 
 Such conversations are hidden from ordinary history and search and cannot be
-renamed, deleted, forked, shared, rerun or reopened as an ordinary chat. The
-namespaces are declared here rather than registered by their module: rows
-already in the database must stay out of ordinary history even when the module
-that wrote them is switched off.
+renamed, deleted, forked, shared, rerun or reopened as an ordinary chat. They are
+declared here rather than registered by their module, so stored rows stay hidden
+even when that module is switched off.
 
-Enforcement has two choke points; a new ordinary chat surface must go through one:
-lookups by id resolve via ``ChatService.get_session`` / ``get_session_with_access``
-(which treat reserved ids as nonexistent), and listings apply ``ordinary_chat_filter``.
+A new ordinary chat surface must go through one of two choke points: lookups by id
+via ``ChatService.get_session`` / ``get_session_with_access`` (which treat reserved
+ids as nonexistent), listings via ``ordinary_chat_filter``.
 """
 
 from __future__ import annotations

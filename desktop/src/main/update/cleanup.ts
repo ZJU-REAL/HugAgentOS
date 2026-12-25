@@ -7,9 +7,7 @@ const INSTALLER_TEMP_MARKER = '-updater-';
 /** 多久之前留下的就算上一轮的残骸。装机是分钟级的事，一小时足够宽。 */
 const STALE_INSTALLER_AGE_MS = 60 * 60 * 1000;
 
-/**
- * What this run leaves behind (a failed install) is removed by a later run. Never rejects.
- */
+/** What this run leaves behind (a failed install) is removed by a later run. Never rejects. */
 export async function sweepStaleInstallers(appName: string, dir: string = tmpdir(), now: number = Date.now()): Promise<void> {
   let names: string[];
   try {

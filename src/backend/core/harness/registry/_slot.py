@@ -35,42 +35,17 @@ class SingleSlot:
     def register(self, value: Any) -> None:
         setattr(self, self._attr, value)
 
-    def require(
-        self,
-        message: str | None = None,
-        error_type: Type[BaseException] | None = None,
-    ) -> Any:
+    def require(self) -> Any:
         value = getattr(self, self._attr)
         if value is None:
-            raise (error_type or self._error_type)(message or self._error)
+            raise self._error_type(self._error)
         return value
 
-    def call_fn(
-        self,
-        message: str | None = None,
-        *,
-        error_type: Type[BaseException] | None = None,
-        default: Any = _MISSING,
-        is_async: bool = False,
-    ) -> Callable[..., Any]:
-        if is_async:
-            async def _acall(*args: Any, **kwargs: Any) -> Any:
-                fn = getattr(self, self._attr)
-                if fn is None:
-                    if default is not _MISSING:
-                        return default
-                    raise (error_type or self._error_type)(message or self._error)
-                return await fn(*args, **kwargs)
-
-            return _acall
-
+    def call_fn(self, *, default: Any = _MISSING) -> Callable[..., Any]:
         def _call(*args: Any, **kwargs: Any) -> Any:
-            fn = getattr(self, self._attr)
-            if fn is None:
-                if default is not _MISSING:
-                    return default
-                raise (error_type or self._error_type)(message or self._error)
-            return fn(*args, **kwargs)
+            if default is not _MISSING and getattr(self, self._attr) is None:
+                return default
+            return self.require()(*args, **kwargs)
 
         return _call
 
@@ -80,8 +55,6 @@ class SingleSlot:
         *,
         default: Any = _MISSING,
         default_factory: Callable[[], Any] | None = None,
-        error: str | None = None,
-        error_type: Type[BaseException] | None = None,
         is_async: bool = False,
         bool_result: bool = False,
         passthrough_first: bool = False,
@@ -95,7 +68,7 @@ class SingleSlot:
                 return default
             if bool_result:
                 return False
-            raise (error_type or self._error_type)(error or self._error)
+            raise self._error_type(self._error)
 
         if is_async:
             async def _afwd(*args: Any, **kwargs: Any) -> Any:
@@ -140,15 +113,10 @@ class BundleSlot:
         for name, value in values.items():
             setattr(self, name, value)
 
-    def require(
-        self,
-        field: str,
-        message: str,
-        error_type: Type[BaseException] = RuntimeError,
-    ) -> Any:
+    def require(self, field: str, message: str) -> Any:
         value = getattr(self, field)
         if value is None:
-            raise error_type(message)
+            raise RuntimeError(message)
         return value
 
     def call_field(
@@ -156,7 +124,6 @@ class BundleSlot:
         field: str,
         message: str | None = None,
         *,
-        default: Any = _MISSING,
         default_factory: Callable[[], Any] | None = None,
         is_async: bool = False,
         bool_result: bool = False,
@@ -164,8 +131,6 @@ class BundleSlot:
         def _fallback() -> Any:
             if default_factory is not None:
                 return default_factory()
-            if default is not _MISSING:
-                return default
             if bool_result:
                 return False
             raise RuntimeError(message or f"{field} is not registered")
@@ -189,15 +154,9 @@ class BundleSlot:
 
         return _call
 
-    def forward_method(
-        self,
-        field: str,
-        method: str,
-        message: str,
-        error_type: Type[BaseException] = RuntimeError,
-    ) -> Callable[..., Any]:
+    def forward_method(self, field: str, method: str, message: str) -> Callable[..., Any]:
         def _fwd(*args: Any, **kwargs: Any) -> Any:
-            return getattr(self.require(field, message, error_type), method)(*args, **kwargs)
+            return getattr(self.require(field, message), method)(*args, **kwargs)
 
         return _fwd
 

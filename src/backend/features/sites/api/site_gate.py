@@ -120,6 +120,5 @@ def render_site_gate(base_path: str, site_title: str, accept_language: str) -> s
         hint=texts["hint"],
         placeholder=texts["placeholder"],
         submit=texts["submit"],
-        # 标题类文案已直接渲染进 HTML，脚本只用得上这三条报错。
         texts=json.dumps({k: texts[k] for k in _SCRIPT_KEYS}, ensure_ascii=False),
     )

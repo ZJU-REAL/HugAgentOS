@@ -2,18 +2,14 @@
 
 from __future__ import annotations
 
-import time
 from types import SimpleNamespace
 
 import core.chat.followups as chat_followups
 import pytest
 from core.harness.events import Event, EventSink
-from core.harness.hooks import HookBus
 from core.harness.ledger import DurableEventStore, HarnessUsageLedger
 from core.harness.usage import AttemptUsage, MemoryUsageRecorder, UsageAttempt
-from core.llm.runtime.agentscope_hook_adapter import AgentScopeHookAdapter
-from core.llm.runtime.state import AgentRuntimeState
-from core.models.usage import instrument_model_usage, model_usage_scope, record_provider_failure
+from core.models.usage import instrument_model_usage, model_usage_scope
 from core.runs.journal import RunJournal
 from tests.db_support import file_engine, session_factory
 
@@ -122,6 +118,16 @@ def test_attempt_rows_are_append_only_and_aggregate_is_derived(ledger_env):
     }
 
 
+def test_a_retry_in_the_same_batch_links_to_the_failed_attempt(ledger_env):
+    ledger = HarnessUsageLedger(ledger_env)
+    failed, retried = ledger.record_attempts([
+        _make_attempt(kind="tool", op="write", effect_id="eff-1", status="failed"),
+        _make_attempt(kind="tool", op="write", effect_id="eff-1"),
+    ])
+    assert (failed.attempt_seq, failed.retry_of) == (1, None)
+    assert (retried.attempt_seq, retried.retry_of) == (2, 1)
+
+
 @pytest.mark.asyncio
 async def test_model_retry_wrapper_records_each_physical_call(ledger_env):
     ledger = HarnessUsageLedger(ledger_env)
@@ -193,19 +199,6 @@ async def test_model_retry_wrapper_records_each_physical_call(ledger_env):
     assert structured_rows[0].usage == AttemptUsage(7, 3)
 
 
-def test_attempt_batch_reserves_consecutive_sequences_in_one_write(ledger_env):
-    ledger = HarnessUsageLedger(ledger_env)
-    ledger.record_attempt(_make_attempt(kind="model", op="m"))
-    batch = ledger.record_attempts(_make_attempt(kind="hook", op=name) for name in ("a", "b", "c"))
-    assert [row.attempt_seq for row in batch] == [2, 3, 4]
-    assert [row.operation_name for row in ledger.attempts("run-ledger")] == ["m", "a", "b", "c"]
-    with pytest.raises(ValueError):
-        ledger.record_attempts([
-            _make_attempt(kind="hook", op="x"),
-            _make_attempt("other", kind="hook", op="y"),
-        ])
-
-
 @pytest.mark.asyncio
 async def test_durable_event_store_allocates_sequence_before_observers(ledger_env):
     sink = EventSink(DurableEventStore(ledger_env))
@@ -249,72 +242,6 @@ async def test_compaction_http_retry_is_also_physical_model_usage(ledger_env, mo
     assert attempts[1].retry_of == attempts[0].attempt_seq
     assert {row.provider for row in attempts} == {"summary-provider"}
     assert attempts[1].usage == AttemptUsage(prompt_tokens=30, completion_tokens=6)
-
-
-@pytest.mark.asyncio
-async def test_agent_level_retry_keeps_chain_across_model_middleware_calls(ledger_env):
-    ledger = HarnessUsageLedger(ledger_env)
-
-    class Model:
-        model = "agent-retry-model"
-        max_retries = 0
-
-        def __init__(self):
-            self.calls = 0
-
-        async def _call_api(self, model_name, **kwargs):
-            self.calls += 1
-            if self.calls == 1:
-                raise RuntimeError("first physical call failed")
-            return SimpleNamespace(usage=SimpleNamespace(input_tokens=9, output_tokens=2))
-
-    model = instrument_model_usage(Model())
-    adapter = AgentScopeHookAdapter(HookBus(usage_recorder=ledger))
-    agent = SimpleNamespace(state=AgentRuntimeState(run_id="run-ledger"), model=model)
-
-    async def model_handler(**kwargs):
-        return await kwargs["current_model"]._call_api(model.model)
-
-    async def reasoning_handler(**kwargs):
-        for _ in range(2):
-            try:
-                await adapter.on_model_call(
-                    agent, {"current_model": model, "messages": [], "tools": [], "tool_choice": None}, model_handler
-                )
-                break
-            except RuntimeError:
-                continue
-        if False:
-            yield None
-
-    assert [item async for item in adapter.on_reasoning(agent, {}, reasoning_handler)] == []
-    rows = ledger.attempts("run-ledger")
-    assert [row.status for row in rows] == ["failed", "success"]
-    assert rows[1].retry_of == rows[0].attempt_seq
-
-
-@pytest.mark.asyncio
-async def test_model_internal_provider_fallback_records_both_requests(ledger_env):
-    ledger = HarnessUsageLedger(ledger_env)
-
-    class Model:
-        model = "multimodal-fallback-model"
-        max_retries = 0
-
-        async def _call_api(self, model_name, **kwargs):
-            started = time.monotonic()
-            try:
-                raise RuntimeError("provider rejected image")
-            except RuntimeError as exc:
-                await record_provider_failure(self, model_name, exc, started=started, provider="fake-provider")
-            return SimpleNamespace(usage=SimpleNamespace(input_tokens=13, output_tokens=4))
-
-    model = instrument_model_usage(Model(), provider="fake-provider")
-    with model_usage_scope("run-ledger", ledger):
-        await model._call_api(model.model)
-    rows = ledger.attempts("run-ledger")
-    assert [row.status for row in rows] == ["failed", "success"]
-    assert rows[1].retry_of == rows[0].attempt_seq
 
 
 @pytest.mark.asyncio

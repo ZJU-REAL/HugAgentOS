@@ -1,30 +1,34 @@
 """Flatten episodes and their trace events into the views the engines read."""
 from __future__ import annotations
 from datetime import timedelta
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 from core.db.engine import SessionLocal
 from core.db.models.evolution import EvolutionEpisode, EvolutionTraceEvent
 from core.evolution.constants import PRIVACY_PRIVATE
 from core.infra.time import utc_now
 import logging
+
 logger = logging.getLogger(__name__)
+
+# What a view reads. The asset bundle (tens of KB per episode) stays in the database.
+_VIEW_COLUMNS = (
+    EvolutionEpisode.episode_id, EvolutionEpisode.chat_id, EvolutionEpisode.user_id, EvolutionEpisode.tenant_id,
+    EvolutionEpisode.task_type, EvolutionEpisode.objective_preview, EvolutionEpisode.objective_hash,
+    EvolutionEpisode.backfilled, EvolutionEpisode.outcome, EvolutionEpisode.quality_score, EvolutionEpisode.created_at,
+)
+
 
 def view_for(episode, events) -> Dict[str, Any]:
     """One Episode plus its events, flattened into what the engines read.
 
-    Three fields here did not exist and each blocked an engine outright:
+    ``memory_refs`` carries the **stable content ref** the overlay keys on, not the
+    raw content hash: an op proposed against a hash could never be applied.
 
-    ``memory_refs`` now carries the **stable content ref**, not the raw content
-    hash. The two look alike and are not: the ref is what the overlay keys on,
-    so an op proposed against a hash could never be applied to anything.
+    ``skills_opened`` is what the model chose to read; ``skill_sequence`` is what it
+    was offered. Every decrement decision depends on the difference.
 
-    ``skills_opened`` is what the model chose to read, as opposed to
-    ``skill_sequence``, which is what it was offered. Every decrement decision
-    depends on the difference.
-
-    ``selection_degraded`` marks turns where ranking could not run and
-    everything loaded. Counting those as selections is what made every skill's
-    offer count identical, and therefore useless.
+    ``selection_degraded`` marks turns where ranking could not run and everything
+    loaded; those are not selections.
     """
     from core.evolution.constants import (
         EV_MEMORY_RETRIEVED,
@@ -77,9 +81,8 @@ def view_for(episode, events) -> Dict[str, Any]:
                         content_hash=content_hash,
                     )
                 )
-            # L3 is deliberately tracked separately from L2. A graph relation
-            # is declarative context, not a procedure, and must never enter the
-            # memory→skill compiler as though it were an instruction.
+            # L3 is tracked separately from L2: a graph relation is declarative
+            # context and must never enter the memory→skill compiler as a procedure.
             for relation in payload.get("graph") or []:
                 content_hash = str(relation.get("content_hash") or "")
                 if not content_hash:
@@ -92,10 +95,8 @@ def view_for(episode, events) -> Dict[str, Any]:
                         content_hash=content_hash,
                     )
                 )
-                # The full reference, kept for the evidence resolver: a pack's
-                # L3 entry must carry the store's stable relation_id so an
-                # activated skill's graph evidence can be resolved back to the
-                # exact Neo4j edge — a bare ref id cannot do that.
+                # Kept for the evidence resolver: only relation_id resolves a
+                # skill's graph evidence back to the exact Neo4j edge.
                 graph_relations.append(
                     {
                         "relation_id": str(relation.get("relation_id") or ""),
@@ -124,42 +125,54 @@ def view_for(episode, events) -> Dict[str, Any]:
         "task_type": episode.task_type or "chat",
         "backfilled": bool(episode.backfilled),
         # Repeated tool errors are the observable form of "this run was stuck",
-        # which sub-agent derivation needs and nothing else recorded.
+        # which sub-agent derivation needs.
         "stalled": error_count >= 3,
-        # What the user actually asked. Clustering only ever saw tool sequences
-        # before this, so "the same question keeps coming back" was not a
-        # detectable event. Sanitised at write time, so this is the preview
-        # rather than the raw text.
+        # What the user asked, for intent clustering. Sanitised at write time, so
+        # this is the preview rather than the raw text.
         "objective": episode.objective_preview or "",
         "objective_hash": episode.objective_hash or "",
         "attributed_to": str(outcome.get("attributed_to") or ""),
-        # Needed to place an episode before or after an activation. Without it
-        # negative-transfer detection has no way to split the corpus and returns
-        # nothing on every corpus — wired, running, and structurally incapable
-        # of finding anything.
+        # Places an episode before or after an activation (negative transfer).
         "created_at": episode.created_at,
     }
+
+
+def episode_rows(db):
+    """A query over episodes that reads only what their views need."""
+    return db.query(*_VIEW_COLUMNS)
+
+
+def views_for_episodes(db, episodes: Sequence[Any]) -> List[Dict[str, Any]]:
+    """The view of each episode (rows of :func:`episode_rows`), joined to its trace events in emission order."""
+    if not episodes:
+        return []
+    events = (
+        db.query(EvolutionTraceEvent.episode_id, EvolutionTraceEvent.event_type, EvolutionTraceEvent.payload)
+        .filter(EvolutionTraceEvent.episode_id.in_([e.episode_id for e in episodes]))
+        .order_by(EvolutionTraceEvent.seq.asc())
+        .all()
+    )
+    by_episode: Dict[str, List[Any]] = {}
+    for event in events:
+        by_episode.setdefault(event.episode_id, []).append(event)
+    return [view_for(episode, by_episode.get(episode.episode_id, [])) for episode in episodes]
 
 
 def load_episode_views(*, limit: int = 500, since_days: Optional[int] = None) -> List[Dict[str, Any]]:
     """Flatten Episodes plus their trace events into the shape pattern mining wants.
 
-    Backfilled Episodes are included on purpose: they cannot be replayed, but
-    they are perfectly good for discovering what recurs — which is exactly why
-    the backfill was worth doing.
+    Backfilled Episodes are included on purpose: they cannot be replayed, but they
+    show what recurs.
 
     ``since_days`` keeps only Episodes created within that many days; ``None``
     (the evolution cycle's default) applies no time window.
     """
-    views: List[Dict[str, Any]] = []
     try:
         with SessionLocal() as db:
-            # The single enforcement point for per-user opt-out. Episodes from
-            # users who declined to contribute are still recorded (they power
-            # that user's own card and history) but never feed cross-user
-            # pattern mining. Filtering here rather than at each call site is
-            # what makes the promise checkable.
-            query = db.query(EvolutionEpisode).filter(EvolutionEpisode.privacy_class != PRIVACY_PRIVATE)
+            # The single enforcement point for per-user opt-out: episodes of users
+            # who declined are still recorded for their own card and history, but
+            # never feed cross-user mining.
+            query = episode_rows(db).filter(EvolutionEpisode.privacy_class != PRIVACY_PRIVATE)
             if since_days is not None:
                 query = query.filter(EvolutionEpisode.created_at >= utc_now() - timedelta(days=since_days))
             episodes = (
@@ -167,23 +180,7 @@ def load_episode_views(*, limit: int = 500, since_days: Optional[int] = None) ->
                 .limit(limit)
                 .all()
             )
-            if not episodes:
-                return []
-
-            ids = [e.episode_id for e in episodes]
-            events = (
-                db.query(EvolutionTraceEvent)
-                .filter(EvolutionTraceEvent.episode_id.in_(ids))
-                .order_by(EvolutionTraceEvent.seq.asc())
-                .all()
-            )
-            by_episode: Dict[str, List[EvolutionTraceEvent]] = {}
-            for event in events:
-                by_episode.setdefault(event.episode_id, []).append(event)
-
-            for episode in episodes:
-                views.append(view_for(episode, by_episode.get(episode.episode_id, [])))
+            return views_for_episodes(db, episodes)
     except Exception as exc:
         logger.warning("[evolution-loop] loading episodes failed: %s", exc)
         return []
-    return views

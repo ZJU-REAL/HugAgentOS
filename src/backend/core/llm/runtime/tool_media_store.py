@@ -113,7 +113,7 @@ def _media_blocks(rows: Iterable[Any]) -> List[Mapping[str, Any]]:
     for row in rows:
         if not isinstance(row, Mapping) or not isinstance(row.get("content"), list):
             continue
-        for block in row.get("content") or []:
+        for block in row["content"]:
             if is_stored(block):
                 found.append(block)
             elif isinstance(block, Mapping) and block.get("type") == "tool_result" and isinstance(out := block.get("output"), list):

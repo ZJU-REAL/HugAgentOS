@@ -1,9 +1,9 @@
 // Fake ProxyDeps (ShellHost, LocalServerManager, session) and small HTTP/WebSocket clients.
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import type { TestContext } from 'node:test';
 import type { Duplex } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import type {
@@ -182,7 +182,7 @@ export interface Harness {
   deps: ProxyDeps;
 }
 
-export const INDEX_HTML = '<!doctype html><html><head></head><body><div id="root"></div></body></html>';
+const INDEX_HTML = '<!doctype html><html><head></head><body><div id="root"></div></body></html>';
 
 export interface HarnessOptions extends Partial<ProxyDeps> {
   /** Cloud base. */
@@ -240,26 +240,11 @@ export async function startHarness(options: HarnessOptions = {}, tuning: Partial
   return { proxy, base: proxy.origin, origin: proxy.origin, session, localServer, shell, bridge: session.bridge, webDir, deps };
 }
 
-/** A throwaway HTTP server on 127.0.0.1:0. */
-export async function listen(handler: http.RequestListener): Promise<{ server: http.Server; base: string; close: () => Promise<void> }> {
-  const server = http.createServer(handler);
-  // Upgraded sockets leave the server's bookkeeping; track every socket to close it.
-  const sockets = new Set<Duplex>();
-  server.on('connection', (socket: Duplex) => {
-    sockets.add(socket);
-    socket.once('close', () => sockets.delete(socket));
-  });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address() as AddressInfo;
-  return {
-    server,
-    base: `http://127.0.0.1:${port}`,
-    close: () => new Promise<void>((resolve) => {
-      for (const socket of sockets) socket.destroy();
-      server.closeAllConnections();
-      server.close(() => resolve());
-    }),
-  };
+/** A harness that closes after the test. */
+export async function testHarness(t: TestContext, options: HarnessOptions): Promise<Harness> {
+  const harness = await startHarness(options);
+  t.after(() => harness.proxy.close());
+  return harness;
 }
 
 export interface RawResponse {

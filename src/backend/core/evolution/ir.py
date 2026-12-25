@@ -4,15 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-import logging
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from core.evolution.constants import RISK_HIGH, RISK_LOW, RISK_MEDIUM
-
-logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = "1.0"
 
@@ -99,27 +96,6 @@ class EvolutionIR:
             "created_at": self.created_at,
         }
 
-    @classmethod
-    def from_dict(cls, raw: Dict[str, Any]) -> "EvolutionIR":
-        target, rb = raw.get("target") or {}, raw.get("rollback") or {}
-        return cls(
-            target_kind=str(target.get("kind") or ""),
-            target_asset_id=str(target.get("asset_id") or ""),
-            base_version=str(target.get("base_version") or ""),
-            operation=str(raw.get("operation") or ""),
-            hypothesis=str(raw.get("hypothesis") or ""),
-            changes=raw.get("changes") or [],
-            evidence_refs=raw.get("evidence_refs") or [],
-            constraints=raw.get("constraints") or [],
-            evaluation_plan=raw.get("evaluation_plan") or {},
-            rollback=Rollback(version_id=str(rb.get("version_id") or ""), triggers=rb.get("triggers") or []),
-            risk_tier=str(raw.get("risk_tier") or RISK_MEDIUM),
-            scope=raw.get("scope") or {},
-            requested_tools=raw.get("requested_tools") or [],
-            schema_version=str(raw.get("schema_version") or SCHEMA_VERSION),
-            created_at=str(raw.get("created_at") or ""),
-        )
-
     def change_checksum(self) -> str:
         """Content hash of the change for candidate de-duplication."""
         changes = [
@@ -173,7 +149,7 @@ def validate_ir(
         if scope_value and scope_value not in allowed_scopes:
             raise InvariantViolation("scope_escalation", f"候选作用域 {scope_value} 超出允许范围 {list(allowed_scopes)}")
 
-    if ir.operation not in ("test",) and not ir.rollback.version_id:
+    if ir.operation != "test" and not ir.rollback.version_id:
         raise InvariantViolation("missing_rollback", "候选必须声明回滚目标版本")
 
     if known_concepts is not None and ir.target_kind == "ontology":

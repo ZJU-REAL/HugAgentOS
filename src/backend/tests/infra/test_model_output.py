@@ -19,6 +19,7 @@ from core.infra.model_output import extract_first_json_object, parse_strict_json
         '```\n{"a": 1}\n```',
         '好的，结果如下：{"a": 1} 以上。',
         '结果：\n```json\n{"a": 1}\n```\n希望有帮助',
+        '前 {"a": 1} 中 {"b": 2} 后',
     ],
 )
 def test_fences_and_surrounding_prose_are_tolerated(raw):
@@ -28,10 +29,6 @@ def test_fences_and_surrounding_prose_are_tolerated(raw):
 def test_braces_and_escaped_quotes_inside_strings_do_not_end_the_object():
     raw = '说明：{"text": "含 } 和 { 以及 \\"引号\\" 与 \\\\ 反斜杠", "n": 2} 结束'
     assert parse_strict_json(raw) == {"text": '含 } 和 { 以及 "引号" 与 \\ 反斜杠', "n": 2}
-
-
-def test_the_first_complete_object_is_taken():
-    assert parse_strict_json('前 {"a": 1} 中 {"b": 2} 后') == {"a": 1}
 
 
 @pytest.mark.parametrize("raw", ["", "完全不是 JSON", '{"a": 1', "前缀 {broken} 后缀"])

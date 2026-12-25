@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 
-export function createMemoryStorage() {
+import type { ChatItem } from '../../src/types';
+
+function createMemoryStorage() {
   const map = new Map<string, string>();
   return {
-    map,
     getItem: (k: string) => map.get(k) ?? null,
     setItem: (k: string, v: string) => { map.set(k, String(v)); },
     removeItem: (k: string) => { map.delete(k); },
@@ -44,15 +45,83 @@ export function installDesktopSocket(desktop: unknown, expectedHref = 'ws://127.
   return { listeners, frame: (value: unknown) => listeners.at(-1)!.onmessage!({ data: JSON.stringify(value) }) };
 }
 
-export function createCheckRunner(passMessage: string, failLabel = 'check(s) failed') {
-  let failed = 0;
-  const check = (name: string, cond: boolean, extra?: unknown) => {
-    if (cond) console.log(`  ok   ${name}`);
-    else { failed += 1; console.error(`  FAIL ${name}`, extra ?? ''); }
+/** A promise the test settles by hand, for holding a response in flight. */
+export function deferred<T = void>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+interface RecordedRequest {
+  url: string;
+  method: string;
+  headers: Headers;
+  target: string | null;
+  body?: Record<string, unknown>;
+}
+
+/** Replace fetch: records every request and wraps plain values in the API envelope. */
+export function recordFetch(respond: (request: RecordedRequest, init?: RequestInit) => unknown) {
+  const requests: RecordedRequest[] = [];
+  globalThis.fetch = async (input, init) => {
+    const headers = new Headers(init?.headers);
+    const request = {
+      url: String(input),
+      method: init?.method ?? 'GET',
+      headers,
+      target: headers.get('x-hugagent-target'),
+      ...(typeof init?.body === 'string' ? { body: JSON.parse(init.body) } : {}),
+    };
+    requests.push(request);
+    const result = await respond(request, init);
+    return result instanceof Response ? result : Response.json({ code: 200, data: result ?? null });
   };
-  const finish = () => {
-    if (failed) { console.error(`\n${failed} ${failLabel}`); process.exit(1); }
-    console.log(`\n${passMessage}`);
+  return requests;
+}
+
+export const emptyStream = () => new Response('data: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } });
+
+export function makeChat(id: string, extra: Partial<ChatItem> = {}): ChatItem {
+  return { id, title: id, createdAt: 1, updatedAt: 1, messages: [], favorite: false, pinned: false, ...extra } as ChatItem;
+}
+
+export const storeOf = (...chats: ChatItem[]) => ({
+  chats: Object.fromEntries(chats.map((chat) => [chat.id, chat])),
+  order: chats.map((chat) => chat.id),
+});
+
+export class FakeClock {
+  now = 0;
+  private nextId = 1;
+  private timers = new Map<number, { at: number; every?: number; fn: () => void }>();
+
+  get pending() { return this.timers.size; }
+
+  set = (fn: () => void, ms: number, every?: number) => {
+    const id = this.nextId++;
+    this.timers.set(id, { at: this.now + ms, every, fn });
+    return id;
   };
-  return { check, finish };
+
+  clear = (id: unknown) => { this.timers.delete(id as number); };
+
+  async flush() {
+    for (let i = 0; i < 20; i += 1) await Promise.resolve();
+  }
+
+  async advance(ms: number) {
+    const end = this.now + ms;
+    for (;;) {
+      const due = [...this.timers].filter(([, timer]) => timer.at <= end).sort((a, b) => a[1].at - b[1].at)[0];
+      if (!due) break;
+      const [id, timer] = due;
+      this.now = timer.at;
+      if (timer.every) timer.at += timer.every;
+      else this.timers.delete(id);
+      timer.fn();
+      await this.flush();
+    }
+    this.now = end;
+    await this.flush();
+  }
 }

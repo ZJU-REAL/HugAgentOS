@@ -20,13 +20,12 @@ export interface LibraryRow {
   error?: boolean;
   /** 悬停时出现的按钮，例如「安装」 */
   action?: ReactNode;
-  /** 悬停时出现的 ⋯ 菜单 */
   menu?: MenuProps['items'];
 }
 
 export interface LibraryGroup {
   key: string;
-  title?: string;
+  title?: ReactNode;
   rows: LibraryRow[];
   /** 默认收起，只显示标题和数量，例如「停用 2」 */
   folded?: boolean;

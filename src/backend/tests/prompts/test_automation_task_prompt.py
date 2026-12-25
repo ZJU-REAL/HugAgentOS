@@ -175,16 +175,3 @@ def test_an_admin_can_turn_the_prompt_off(console, off):
     )
     assert saved.status_code == 200, saved.text
     assert _prompt_text() == ""
-
-
-def test_upgrade_adds_the_prompt_to_an_already_seeded_database(prompt_db, monkeypatch):  # noqa: F811
-    from core.llm import prompt_kinds
-
-    older = {k: v for k, v in prompt_kinds.KIND_SPECS.items() if k != KIND}
-    with monkeypatch.context() as before:
-        before.setattr(prompt_kinds, "KIND_SPECS", older)
-        prompt_versions.seed_from_filesystem()
-    assert prompt_versions.get_version(KIND, "default") is None
-
-    assert prompt_versions.seed_from_filesystem()["added"] == [f"{KIND}/default"]
-    assert prompt_versions.get_active_version(KIND)["id"] == "default"

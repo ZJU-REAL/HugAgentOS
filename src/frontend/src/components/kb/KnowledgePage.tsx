@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Button, message, type MenuProps, Modal } from 'antd';
-import { ArrowLeft, LoaderCircle, Plus, Pencil, Power, RefreshCw, Trash2 } from 'lucide-react';
+import { ArrowLeft, LoaderCircle, Plus, Pencil, Power, RefreshCw, Trash2, Library } from 'lucide-react';
 import { rebuildKBWiki, reindexKBDocument, getKBWikiStatus, getWikiCapability, getWikiStats, deleteKBSpace } from '../../api';
 import { useIsMobileViewport } from '../../hooks/useIsMobileViewport';
 import { useResetOnChange } from '../../hooks/useResetOnChange';
@@ -138,8 +138,8 @@ function KbLibraries({ items, loading, isPrivate, selected, onCreate, onSelect, 
     {onCreate && items.length > 0 && <IconButton label={t('新建知识库')} icon={<Plus />} onClick={onCreate} />}
   </>}>
     {loading && !items.length ? <ListSkeleton boxed />
-      : !items.length ? <Blank inline title={isPrivate ? t('暂无知识库') : t('暂无公共知识库')}
-        action={onCreate && <Button size="small" icon={<Plus />} onClick={onCreate}>{t('新建知识库')}</Button>} />
+      : !items.length ? <Blank icon={<Library />} title={isPrivate ? t('暂无知识库') : t('暂无公共知识库')}
+        action={onCreate && <Button type="primary" icon={<Plus />} onClick={onCreate}>{t('新建知识库')}</Button>} />
       : !shown.length ? <Blank inline title={t('未找到“{name}”', { name: query.trim() })} action={<Button size="small" onClick={() => setQuery('')}>{t('清除搜索')}</Button>} /> : null}
     {shown.length > off.length && <List boxed>{shown.filter(item => item.enabled).map(row)}</List>}
     {off.length > 0 && <Section title={t('已停用')}><List boxed>{off.map(row)}</List></Section>}

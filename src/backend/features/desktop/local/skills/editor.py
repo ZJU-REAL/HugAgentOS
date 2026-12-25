@@ -100,7 +100,6 @@ def file_get(user_id, key, filename):
     filename = validate_skill_file_path(filename)
     if filename == SKILL_MD_NAME or filename not in files:
         raise ValueError("extra file not found")
-    from core.capabilities.skills.binary_files import is_binary_value
     value = encode_upload(filename, files[filename])
     binary = is_binary_value(value)
     return {"filename": filename, "content": "" if binary else value, "is_binary": binary}

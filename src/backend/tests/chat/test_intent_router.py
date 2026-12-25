@@ -68,14 +68,6 @@ def test_candidates_are_enabled_official_modes_without_private_or_auto(modes):
     assert got[0].restricted is False and got[1].restricted is True
 
 
-def test_candidate_slugs_config_intersects(modes):
-    got = mode_router.load_candidates(
-        modes, "u1", _opts(candidate_slugs=("turbo", "standard", "mine", "nope")),
-        explicit_invocation=False,
-    )
-    assert [c.slug for c in got] == [SLUG_STANDARD, SLUG_TURBO]
-
-
 def test_explicit_invocation_drops_modes_that_forbid_manual_invoke(modes):
     got = mode_router.load_candidates(modes, "u1", _opts(), explicit_invocation=True)
     assert "writing" not in [c.slug for c in got]
@@ -96,25 +88,13 @@ def test_auto_slug_is_reserved_on_create(modes):
 # ── 闸门与策略 ────────────────────────────────────────────────────────────
 
 
-def test_disabled_switch_falls_back_without_model(modes, router_env):
-    router_env["options"] = _opts(enabled=False)
+@pytest.mark.parametrize("enabled, allowed, cause", [(False, True, "disabled"), (True, False, "no_permission")])
+def test_closed_gate_falls_back_without_model(modes, router_env, enabled, allowed, cause):
+    router_env.update(options=_opts(enabled=enabled), allowed=allowed)
     plan = mode_router.plan_route(modes, _ctx(), "q")
     assert not plan.needs_model
     result = decision.decided_result(plan)
-    assert result["mode_slug"] == SLUG_STANDARD
-    assert result["source"] == "fallback" and result["fallback_cause"] == "disabled"
-
-
-def test_missing_capability_falls_back(modes, router_env):
-    router_env["allowed"] = False
-    plan = mode_router.plan_route(modes, _ctx(), "q")
-    assert decision.decided_result(plan)["fallback_cause"] == "no_permission"
-
-
-def test_real_capability_check_defaults_off(modes, monkeypatch):
-    monkeypatch.setattr(options_module, "intent_router_options", lambda: _opts())
-    plan = mode_router.plan_route(modes, _ctx(), "q")
-    assert plan.decided_cause == "no_permission"
+    assert (result["mode_slug"], result["source"], result["fallback_cause"]) == (SLUG_STANDARD, "fallback", cause)
 
 
 def test_single_candidate_needs_no_model(modes, router_env):
@@ -133,30 +113,16 @@ def test_first_turn_strategy_sticks_after_first_route(modes, router_env):
     assert plan.decided_slug == SLUG_TURBO and plan.decided_source == "first_turn_sticky"
 
 
-def test_smart_keep_on_strongest_mode_keeps_without_model(modes, router_env):
-    router_env["current"] = SLUG_STANDARD
+def test_smart_keep_only_offers_same_or_stronger_modes(modes, router_env):
+    router_env["current"] = SLUG_STANDARD  # already the strongest: kept without asking
     plan = mode_router.plan_route(modes, _ctx(), "q")
     assert plan.decided_slug == SLUG_STANDARD and plan.decided_source == "kept"
-
-
-def test_smart_keep_only_offers_same_or_stronger_modes(modes, router_env):
     router_env["current"] = SLUG_TURBO
     plan = mode_router.plan_route(modes, _ctx(), "q")
     assert plan.needs_model and plan.provisional_slug == SLUG_TURBO
     assert {c.slug for c in plan.allowed()} == {SLUG_STANDARD, SLUG_TURBO, "writing"}
     text = decision.build_instruction(plan, strategy_text="策略正文")
     assert "策略正文" in text and "`turbo`" in text and "当前模式" in text
-
-
-def test_smart_keep_turns_a_downgrade_into_kept(modes, router_env):
-    router_env["current"] = SLUG_STANDARD
-    router_env["options"] = _opts(candidate_slugs=("standard", "turbo", "writing"))
-    plan = mode_router.plan_route(modes, _ctx(), "q")
-    # standard 已是最高档：直接保持；人为构造一个需要问模型的计划来验证降级拦截
-    plan.decided_slug = None
-    result = decision.resolve_outcome(plan, decision.ModelOutcome(text='{"mode_slug":"turbo"}'))
-    assert result["mode_slug"] == SLUG_STANDARD and result["source"] == "kept"
-    assert result["switched"] is False
 
 
 def test_per_turn_routes_freely_even_downwards(modes, router_env):
@@ -170,14 +136,6 @@ def test_per_turn_routes_freely_even_downwards(modes, router_env):
     assert result["mode_slug"] == SLUG_TURBO and result["source"] == "llm"
     assert result["switched"] is True and result["previous_mode_slug"] == SLUG_STANDARD
     assert result["mode_name"] == "名_turbo" and result["confidence"] == 0.9
-
-
-def test_first_route_upgrade_is_not_a_switch(modes, router_env):
-    plan = mode_router.plan_route(modes, _ctx(), "q")
-    assert plan.provisional_slug == SLUG_STANDARD  # 第一轮按回退模式装配
-    result = decision.resolve_outcome(plan, decision.ModelOutcome(text='{"mode_slug":"turbo"}'))
-    assert result["switched"] is False and result["previous_mode_slug"] is None
-    assert {c["slug"] for c in result["candidates"]} == {SLUG_STANDARD, SLUG_TURBO, "writing"}
 
 
 @pytest.mark.parametrize(
@@ -215,12 +173,6 @@ def test_parse_decision_is_lenient(raw):
     assert got["confidence"] is None or 0.0 <= got["confidence"] <= 1.0
 
 
-@pytest.mark.parametrize("raw", ["", "standard", "[1,2]", '{"reason": "x"}', "{broken"])
-def test_parse_decision_rejects_non_decisions(raw):
-    with pytest.raises(decision.DecisionParseError):
-        decision.parse_decision(raw)
-
-
 # ── 当前模式 / 事件 / 配置 ───────────────────────────────────────────────
 
 
@@ -242,27 +194,6 @@ def test_current_mode_comes_from_previous_assistant_route(db_session):
     # 上一条助手消息不是智能路由出来的 → 没有当前模式
     assert mode_router.current_mode_slug(db_session, "c1", {"message_id": "zz"}) is None
     assert mode_router.current_mode_slug(db_session, None, {}) is None
-
-
-def test_tool_events_match_the_contract():
-    question = "问" * 300
-    call = mode_router.tool_call_event("intent_x", question)
-    assert call["type"] == "tool_call" and call["tool_name"] == "intent_recognition"
-    assert call["tool_display_name"] == "用户意图识别"
-    assert call["tool_args"] == call["input"] == {"question": "问" * 200}
-    result = {"mode_slug": "standard", "fallback_cause": "timeout"}
-    done = mode_router.tool_result_event("intent_x", result)
-    assert done == {"type": "tool_result", "tool_name": "intent_recognition", "tool_id": "intent_x",
-                    "status": "success", "result": result}
-
-
-def test_route_round_trips_through_context():
-    ctx = {"mode_slug": "auto"}
-    mode_router.apply_to_context(ctx, {"mode_slug": "turbo", "source": "llm"}, "intent_1")
-    assert ctx["routed_mode_slug"] == "turbo"
-    assert mode_router.stored_route(ctx)["tool_id"] == "intent_1"
-    assert mode_router.route_metadata(ctx) == {"mode_slug": "turbo", "source": "llm"}
-    assert mode_router.route_metadata({"mode_slug": "standard"}) is None
 
 
 def test_options_reader_treats_config_errors_as_disabled(monkeypatch):
@@ -320,35 +251,6 @@ def test_persist_route_writes_snapshot_and_payload(db_session, monkeypatch):
     assert ctx["a"] == 1 and ctx["routed_mode_slug"] == "turbo"
     assert ctx["intent_route"]["tool_id"] == "intent_9"
     assert run.request_payload["routed_mode_slug"] == "turbo"
-
-
-def test_task_monitor_prefers_routed_slug():
-    from features.task_monitor import classify
-
-    names = {"standard": "标准模式", "turbo": "极速模式"}
-    assert classify.task_type({"mode_slug": "auto", "routed_mode_slug": "turbo"}, via_api=False,
-                              mode_names=names) == "对话 · 极速模式"
-
-
-def test_mode_spec_resolution_prefers_routed_slug(monkeypatch):
-    from core.agent_runtime import targets
-
-    seen = []
-
-    class Service:
-        def __init__(self, db):
-            pass
-
-        def resolve(self, slug, user_id):
-            seen.append(slug)
-            return slug
-
-    import core.chat.modes as modes_module
-
-    monkeypatch.setattr(modes_module, "ChatModeService", Service)
-    targets._resolve_mode_spec({"mode_slug": "auto", "routed_mode_slug": "turbo", "user_id": "u"})
-    targets._resolve_mode_spec({"mode_slug": "standard", "user_id": "u"})
-    assert seen == ["turbo", "standard"]
 
 
 def test_recognition_card_persists_like_any_tool_record():

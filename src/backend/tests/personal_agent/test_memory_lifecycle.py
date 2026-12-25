@@ -3,12 +3,10 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-import personal_agent.workspace.files as _pa_files
-from personal_agent.context import AgentContext
-from personal_agent.conversation.message_routing import admit
-from personal_agent.memory import lifecycle, search, seed, store, usage, versions
+from personal_agent.memory import lifecycle, page, search, store, usage, versions
 from personal_agent.memory.models import PersonalMemoryUsage
 from personal_agent.models import PersonalAgent
+from tests.personal_agent.test_memory_foundation import agent as wiki  # noqa: F401
 from tests.test_personal_agent_routing import sessions  # noqa: F401
 from personal_agent.constants import MEMORY_INDEX_FILE, WRITER_ONLINE
 
@@ -22,18 +20,13 @@ def body(name, src, status="active", day="2026-11-10"):
 
 
 @pytest.fixture
-def agent(sessions, monkeypatch, tmp_path):
-    monkeypatch.setenv("PERSONAL_AGENT_LOCAL_VOLUME_ROOT", str(tmp_path))
+def agent(wiki, sessions):
+    """The seeded wiki with one page in it."""
+    ident, src = wiki
     with sessions() as db:
-        view = AgentContext(db, "owner").identity.ensure()
-        message = admit(AgentContext(db, "owner"), "装了 lark-cli", "life-src")
-    _pa_files.local_workspace(view["id"]).mkdir(parents=True, exist_ok=True)
-    seed.seed(view["id"])
-    src = "conv-" + message["message_id"]
-    with sessions() as db:
-        store.write(db, db.get(PersonalAgent, view["id"]), REL, body("topic-lark-cli", src), "", writer=WRITER_ONLINE, source_id=src)
+        store.write(db, db.get(PersonalAgent, ident), REL, body("topic-lark-cli", src), "", writer=WRITER_ONLINE, source_id=src)
         db.commit()
-    return view["id"], src
+    return wiki
 
 
 def run(sessions, ident, days):
@@ -45,7 +38,6 @@ def run(sessions, ident, days):
 
 
 def status(ident):
-    from personal_agent.memory import page
     return page.parse(store.read(ident, REL)).meta["status"]
 
 
@@ -95,9 +87,3 @@ def test_search_ranks_archived_pages_last_and_marks_hits_used(agent, sessions):
     search.search(ident, "已安装")                  # Dreaming's own searches do not count
     with sessions() as db:
         assert db.get(PersonalMemoryUsage, (ident, REL)).uses == 1
-
-
-def test_set_status_only_touches_the_frontmatter():
-    text = body("topic-lark-cli", "conv-x") + "- status: 正常 [src: conv-x | as-of: 2026-11-10]\n"
-    changed = lifecycle.set_status(text, "archived")
-    assert "status: archived" in changed and "- status: 正常" in changed

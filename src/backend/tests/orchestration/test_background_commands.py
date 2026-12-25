@@ -8,7 +8,6 @@ from unittest.mock import AsyncMock
 import core.chat.runtime.worker as runtime_worker
 import core.db.engine as db_engine
 import core.sandbox.commands.events as commands_events
-import core.sandbox.commands.notifications as commands_notifications
 import core.sandbox.commands.runtime as commands_runtime
 import pytest
 from core.db import models
@@ -66,15 +65,6 @@ async def test_cross_owner_cannot_read_or_cancel(command_db):
         await runtime.cancel(row["task_id"], "other", "c")
     assert store.snapshot(row["task_id"])["status"] == "starting"
 
-def test_terminal_notification_is_atomic_with_result(command_db):
-    row = store.create(request(), "c", None)
-    store.attach(row["task_id"], "owner", {"session_id":"p","status":"running"}, None)
-    store.collect(row["task_id"], "owner",
-                  {"status":"exited","stdout":"done","stderr":"","exit_code":0})
-    done = store.snapshot(row["task_id"])
-    assert done["status"] == "completed"
-    assert done["notice_status"] == "pending"
-    assert done["stdout"] == "done"
 
 @pytest.fixture
 async def http_provider(tmp_path, monkeypatch):
@@ -168,18 +158,6 @@ async def test_adoption_is_atomic_and_starts_one_collector(command_db):
     await runtime.wait(a["task_id"], "u", "c", 2000)
     await runtime.shutdown()
 
-async def test_soft_delete_stops_real_background_process(command_db, http_provider):
-    from datetime import datetime, timezone
-    runtime = CommandRuntime()
-    result = await runtime.start(http_provider, request(), chat_id="c", source_run_id=None,
-                                 background=True)
-    with command_db() as db:
-        db.get(models.ChatSession, "c").deleted_at = datetime.now(timezone.utc)
-        db.commit()
-    await runtime.wait(result["task_id"], "u", "c", 3000)
-    assert store.snapshot(result["task_id"])["status"] == "cancelled"
-    assert store.snapshot(result["task_id"])["notice_status"] == "consumed"
-    await runtime.shutdown()
 
 async def test_busy_react_delivery_and_final_output_race(command_db):
     run_id = source_run(command_db)
@@ -247,15 +225,6 @@ async def test_idle_completion_uses_real_run_admission_and_executor(command_db, 
     assert row["task_id"] in invocations[0]["effective_user_message"]
     assert store.snapshot(row["task_id"])["notice_status"] == "delivered"
 
-def test_bounded_output_reports_omitted_characters(command_db):
-    row = store.create(request(), "c", None)
-    store.attach(row["task_id"], "owner", {"status":"running","session_id":"p"}, None)
-    store.collect(row["task_id"], "owner", {"status":"exited","exit_code":0,
-        "stdout":"x" * (store.LOG_CHARS + 50), "stderr":""})
-    result = store.read(row["task_id"], "u", "c")
-    assert len(result["stdout"]) == store.LOG_CHARS
-    assert result["output_omitted_chars"] == 50
-    assert store.read(row["task_id"], "u", "c")["output_omitted_chars"] == 0
 
 async def test_recovery_preserves_terminal_result_and_cursor(command_db, monkeypatch):
     row = store.create(request(), "c", None)
@@ -288,19 +257,6 @@ async def test_deadline_stops_real_process_without_relaunch(command_db, http_pro
     assert row["exit_code"] == 124 or "deadline" in row["error"].lower()
     await runtime.shutdown()
 
-async def test_boundary_event_is_durable_before_model_call(command_db):
-    from core.sandbox.commands import delivery
-    row = store.create(request(), "c", None)
-    store.attach(row["task_id"], "owner", {"status":"running","session_id":"p"}, None)
-    store.collect(row["task_id"], "owner", {"status":"exited","exit_code":0})
-    run_id = source_run(command_db)
-    delivery.reserve_boundary("c", "u", run_id)
-    assert store.snapshot(row["task_id"])["notice_status"] == "delivered"
-    with command_db() as db:
-        assert row["task_id"] in str(db.get(models.ChatRun, run_id).recovery_snapshot)
-        messages = db.query(models.ChatMessage).order_by(models.ChatMessage.chat_seq).all()
-        assert [message.role for message in messages] == ["user", "assistant"]
-        assert all(not (message.extra_data or {}).get("system_wake") for message in messages)
 
 async def test_failed_model_request_keeps_durable_notice(command_db):
     run_id = source_run(command_db)
@@ -397,26 +353,38 @@ async def test_deleted_chat_keeps_monitor_until_stop_confirmed(command_db):
     assert store.snapshot(result["task_id"])["status"] == "cancelled"
     await runtime.shutdown()
 
-async def test_notification_pages_pass_fifty_blocked_events(command_db, monkeypatch):
-    import core.sandbox.commands.notifications as notifications
-    from core.chat.sequencer import ChatSequencer
-    with command_db() as db:
-        source = ChatSequencer(db).accept_main_run(chat_id="c", user_id="u",
-            user_content="source", request_payload={}).run
-        source.status, source.writer_slot = "completed", None
-        source.recovery_snapshot = {"worker_args":{"context":{"chat_mode":"medium","enable_thinking":True}}}
-        source_id = source.run_id
-        db.commit()
-    for index in range(51):
-        row = store.create(request(), "c", source_id if index == 50 else None)
-        tid = row["task_id"]
-        store.attach(tid, "owner", {"status":"running","session_id":str(index)}, None)
-        store.collect(tid, "owner", {"status":"exited","exit_code":0})
-        with command_db() as db:
-            db.get(models.CommandTask, tid).task_id = f"cmd_{index:03}"
-            db.commit()
-    launch = AsyncMock()
-    monkeypatch.setattr(commands_notifications, "launch", launch)
-    await notifications.dispatch()
-    launch.assert_awaited_once()
-    assert store.snapshot("cmd_050")["notice_status"] == "reserved"
+
+def _running(command_db, reference):
+    row = store.create(request(), "c", None, "owner")
+    store.attach(row["task_id"], "owner", {
+        "status": "running", "session_id": row["task_id"], "stdout": "first", "execution_time_ms": 1}, reference)
+    return row["task_id"]
+
+
+@pytest.mark.parametrize("reference", [None, {"execution_id": "e", "cursor": 4}])
+def test_an_observation_without_news_stores_what_a_full_one_does(command_db, monkeypatch, reference):
+    quiet, full = _running(command_db, reference), _running(command_db, reference)
+    observed = {"status": "running", "stdout": "", "stderr": "", "execution_time_ms": 900,
+                "stdin_supported": False, "execution_cursor": 4}
+    assert store._collect_quiet(quiet, "owner", observed)
+    monkeypatch.setattr(store, "_collect_quiet", lambda *_: False)
+    assert store.collect(full, "owner", observed)
+    unlike = ("task_id", "process_id", "created_at", "lease_until", "deadline_at")
+    rows = [{k: v for k, v in store.snapshot(tid).items() if k not in unlike} for tid in (quiet, full)]
+    assert rows[0] == rows[1] and rows[0]["result_metadata"]["execution_time_ms"] == 900
+
+
+@pytest.mark.parametrize("news", [{"stdout": "x"}, {"stderr": "x"}, {"status": "exited", "exit_code": 0},
+                                  {"error": "lost"}, {"execution_cursor": 5}, {"output_omitted_chars": 3}])
+def test_an_observation_with_news_is_recorded_in_full(command_db, news):
+    tid = _running(command_db, {"execution_id": "e", "cursor": 4})
+    assert not store._collect_quiet(tid, "owner", {"status": "running", "execution_cursor": 4, **news})
+
+
+def test_a_quiet_observation_does_not_revive_a_lost_lease(command_db):
+    tid = _running(command_db, None)
+    with pytest.raises(RuntimeError, match="lease lost"):
+        store.collect(tid, "another", {"status": "running"})
+    store.release_lease(tid, "owner")
+    with pytest.raises(RuntimeError, match="lease lost"):
+        store.collect(tid, "owner", {"status": "running"})

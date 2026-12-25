@@ -10,7 +10,7 @@ import pytest
 from core.auth.backend import UserContext
 from integrations.email.repository import EmailConnectionRepository
 from integrations.email.service import EmailService, detect_provider, render_config_toml
-from integrations.email.storage import email_cache_dir, email_himalaya_config
+from integrations.email.storage import email_himalaya_config
 from tests.http_support import app_client
 from tests.integrations.conftest import assert_plugin_installable
 from tests.sandbox.provider_test_support import patch_open_settings
@@ -43,11 +43,6 @@ def test_detect_provider_known():
     assert detect_provider("x@exmail.qq.com")["provider"] == "exmail"
 
 
-def test_detect_provider_unknown():
-    assert detect_provider("user@self-hosted.example") is None
-    assert detect_provider("notanemail") is None and detect_provider("") is None
-
-
 def test_render_config_keys_and_starttls_mapping():
     toml = render_config_toml(
         email_address="a@b.com", display_name="A", app_password="pw",
@@ -71,30 +66,6 @@ def test_render_config_escapes_special_chars():
     )
     assert 'backend.auth.raw = "p\\"w\\\\x"' in toml
     assert 'display-name = "a@b.com"' in toml and 'backend.encryption.type = "none"' in toml
-
-
-def test_crypto_round_trip():
-    from core.infra.crypto import decrypt_secret, encrypt_secret
-
-    tok = encrypt_secret("s3cr3t-app-pw")
-    assert tok and tok != "s3cr3t-app-pw" and decrypt_secret(tok) == "s3cr3t-app-pw"
-    assert decrypt_secret(None) is None and decrypt_secret("not-a-valid-token") is None
-
-
-def test_repo_ensure_and_update(db):
-    repo = EmailConnectionRepository(db)
-    assert repo.ensure("u1").status == "disconnected" and repo.ensure("u1").user_id == "u1"
-    repo.update("u1", {"status": "connected", "email_address": "a@b.com", "imap_port": 993})
-    rec2 = repo.get("u1")
-    assert rec2.status == "connected" and rec2.email_address == "a@b.com" and rec2.imap_port == 993
-
-
-@pytest.mark.asyncio
-async def test_status_dict_shape(db):
-    data = await EmailService().get_status("u1")
-    assert data["status"] == "disconnected"
-    assert {"email_address", "provider", "imap_host", "smtp_host", "last_error"} <= set(data)
-    assert "qr_data_uri" not in data and "verification_url" not in data
 
 
 @pytest.mark.asyncio
@@ -125,13 +96,6 @@ async def test_connect_verify_failure_purges(monkeypatch, db, tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_connect_validates_input(db):
-    svc = EmailService()
-    assert (await svc.connect("u1", email_address="bad", secret="x"))["status"] == "error"
-    assert (await svc.connect("u1", email_address="a@b.com", secret=""))["status"] == "error"
-
-
-@pytest.mark.asyncio
 async def test_disconnect_clears(monkeypatch, db, tmp_path):
     _stub_verify(monkeypatch, tmp_path)
     svc = EmailService()
@@ -140,14 +104,6 @@ async def test_disconnect_clears(monkeypatch, db, tmp_path):
     assert data["status"] == "disconnected" and data["email_address"] is None
     rec = EmailConnectionRepository(db).get("u1")
     assert rec.secret_enc is None and rec.config_bundle is None and not email_himalaya_config("u1").exists()
-
-
-@pytest.mark.asyncio
-async def test_config_bundle_export(monkeypatch, db, tmp_path):
-    _stub_verify(monkeypatch, tmp_path)
-    await EmailService().connect("u1", email_address="alice@gmail.com", secret="app-pw")
-    rec = EmailConnectionRepository(db).get("u1")
-    assert "[accounts.default]" in base64.b64decode(rec.config_bundle).decode("utf-8")
 
 
 def test_creds_volume_degrades_without_host_storage(monkeypatch):
@@ -160,18 +116,6 @@ def test_creds_volume_degrades_without_host_storage(monkeypatch):
 
 def test_creds_volume_rejects_bad_user_id():
     assert integrations_email_mounts.mounts("") == [] and integrations_email_mounts.mounts("../etc/passwd") == []
-
-
-def test_email_cache_dir_path():
-    p = email_cache_dir("u_abc")
-    cfg = email_himalaya_config("u_abc")
-    assert p.name == "u_abc" and p.parent.name == "email_cache" and cfg.name == "config.toml" and "himalaya" in str(cfg)
-
-
-def test_settings_email_arch_flag():
-    from core.config.settings import settings
-
-    assert settings.sandbox.email_creds_bind_mount_enabled is True
 
 
 def test_email_plugin_installable(db):

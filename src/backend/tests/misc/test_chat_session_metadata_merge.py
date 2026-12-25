@@ -5,56 +5,15 @@ from core.chat.service import ChatService
 
 def test_update_session_merges_mode_flags_into_extra_data(db_session):
     """Updating business metadata must preserve mode-identifying flags."""
-    chat_service = ChatService(db_session)
+    service = ChatService(db_session)
+    flags = {"code_exec_chat": True, "plan_chat": True, "agent_id": "agent_demo"}
+    session = service.create_session("u1", "旧标题", extra_data={"model_name": "旧模型", **flags})
 
-    session = chat_service.create_session(
-        "user_code_exec",
-        "代码执行测试",
-        extra_data={
-            "model_name": "旧模型",
-            "code_exec_chat": True,
-            "plan_chat": True,
-            "agent_id": "agent_demo",
-            "agent_name": "示例子智能体",
-        },
-    )
-
-    updated = chat_service.update_session(
+    updated = service.update_session(
         session.chat_id,
-        "user_code_exec",
-        {"extra_data": {"model_name": "新模型"}},
+        "u1",
+        {"title": "新标题", "favorite": True, "extra_data": {"model_name": "新模型"}},
     )
 
-    assert updated is not None
-    assert updated.extra_data["model_name"] == "新模型"
-    assert updated.extra_data["code_exec_chat"] is True
-    assert updated.extra_data["plan_chat"] is True
-    assert updated.extra_data["agent_id"] == "agent_demo"
-    assert updated.extra_data["agent_name"] == "示例子智能体"
-
-
-def test_update_session_still_updates_scalar_fields(db_session):
-    """Metadata merge should not break regular scalar session updates."""
-    chat_service = ChatService(db_session)
-
-    session = chat_service.create_session(
-        "user_merge_scalar",
-        "旧标题",
-        extra_data={"code_exec_chat": True},
-    )
-
-    updated = chat_service.update_session(
-        session.chat_id,
-        "user_merge_scalar",
-        {
-            "title": "新标题",
-            "favorite": True,
-            "extra_data": {"model_name": "调试模型"},
-        },
-    )
-
-    assert updated is not None
-    assert updated.title == "新标题"
-    assert updated.favorite is True
-    assert updated.extra_data["model_name"] == "调试模型"
-    assert updated.extra_data["code_exec_chat"] is True
+    assert updated.title == "新标题" and updated.favorite is True
+    assert updated.extra_data == {"model_name": "新模型", **flags}

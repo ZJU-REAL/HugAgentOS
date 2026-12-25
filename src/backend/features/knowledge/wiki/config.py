@@ -58,11 +58,9 @@ class WikiConfig:
 
     @classmethod
     def from_metadata(cls, metadata: Optional[Dict[str, Any]]) -> "WikiConfig":
-        raw = {}
-        if isinstance(metadata, dict):
-            candidate = metadata.get("wiki_config")
-            if isinstance(candidate, dict):
-                raw = candidate
+        raw = metadata.get("wiki_config") if isinstance(metadata, dict) else None
+        if not isinstance(raw, dict):
+            raw = {}
         def _text(key: str) -> str:
             return str(raw.get(key) or "").strip()[:MAX_CUSTOM_INSTRUCTIONS_LENGTH]
         def _int(key: str, default: int, low: int, high: int) -> int:

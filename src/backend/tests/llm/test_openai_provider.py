@@ -1,99 +1,65 @@
 """Tests for OpenAI-compatible model providers."""
 
-from core.models.chat_models import make_chat_model
-from core.models.providers.registry import get_spec, to_frontend_schema
+import pytest
+from core.models.chat_models import OpenAICompatChatModel, _resolve_or_dummy, make_chat_model
+from core.models.config import ModelConfigService
+from core.models.providers.registry import to_frontend_schema
+from core.models.responses import OpenAICompatResponsesModel
 
 
-def _make_model(
-    provider: str, reasoning_effort: str | None, api_protocol: str = "chat_completions"
-):
-    return make_chat_model(
-        model="test-model",
-        temperature=0.0,
-        max_tokens=32,
-        timeout=10,
-        base_url="http://model.test/api/v1",
-        api_key="test-key",
-        provider=provider,
-        reasoning_effort=reasoning_effort,
-        stream=True,
-        context_size=4096,
-        api_protocol=api_protocol,
-    )
-
-
-def test_openai_provider_is_exposed_to_dynamic_forms():
-    spec = get_spec("openai")
-
-    assert spec.label == "OpenAI / Codex"
-    assert spec.reasoning_effort_top_level is True
-    assert any(row["id"] == "openai" for row in to_frontend_schema())
-
-
-def test_openai_provider_sends_top_level_reasoning_effort():
-    model = _make_model("openai", "high")
-
-    assert model._extra_body["reasoning_effort"] == "high"
-    assert model._extra_body["chat_template_kwargs"] == {
-        "thinking": True,
-        "reasoning_effort": "high",
+def make_model(**kwargs):
+    defaults = {
+        "model": "test-model",
+        "temperature": 0.0,
+        "max_tokens": 32,
+        "timeout": 10,
+        "base_url": "http://model.test/api/v1",
+        "api_key": "test-key",
+        "stream": True,
+        "context_size": 4096,
     }
+    return make_chat_model(**{**defaults, **kwargs})
 
 
-def test_generic_compatible_provider_keeps_existing_reasoning_transport():
-    model = _make_model("openai_compatible", "high")
+@pytest.mark.parametrize("provider,top_level", [("openai", "high"), ("openai_compatible", None)])
+def test_reasoning_effort_is_top_level_only_for_openai(provider, top_level):
+    model = make_model(provider=provider, reasoning_effort="high", api_protocol="chat_completions")
 
-    assert "reasoning_effort" not in model._extra_body
-    assert model._extra_body["chat_template_kwargs"] == {
-        "thinking": True,
-        "reasoning_effort": "high",
-    }
-
-
-def test_unrecorded_protocol_defaults_to_responses():
-    """Responses is the default; chat completions is only for endpoints found to lack it."""
-    from core.models.responses import OpenAICompatResponsesModel
-
-    model = _make_model("openai_compatible", None, api_protocol=None)
-
-    assert isinstance(model, OpenAICompatResponsesModel)
-    assert model.wire_protocol == "openai_responses"
+    assert model._extra_body.get("reasoning_effort") == top_level
+    template = {"thinking": True, "reasoning_effort": "high"}
+    assert model._extra_body["chat_template_kwargs"] == template
 
 
-def test_probed_chat_only_endpoint_stays_on_chat_completions():
-    from core.models.chat_models import OpenAICompatChatModel
-
-    model = _make_model("openai_compatible", None, api_protocol="chat_completions")
-
-    assert isinstance(model, OpenAICompatChatModel)
-    assert model.wire_protocol == "openai_chat"
+_AZURE = {
+    "provider": "azure_openai",
+    "base_url": "https://res.openai.azure.com",
+    "provider_extra": {"api_version": "2024-06-01", "deployment": "gpt-4o"},
+}
 
 
-def test_azure_never_uses_responses():
-    """Azure addresses Responses per deployment, which the shared client cannot build."""
-    from core.models.chat_models import OpenAICompatChatModel
+@pytest.mark.parametrize(
+    "kwargs,expected",
+    [
+        # Responses is the default; chat completions is only for endpoints found to lack it.
+        ({"provider": "openai_compatible", "api_protocol": None}, OpenAICompatResponsesModel),
+        (
+            {"provider": "openai_compatible", "api_protocol": "chat_completions"},
+            OpenAICompatChatModel,
+        ),
+        # Azure addresses Responses per deployment, which the shared client cannot build.
+        ({**_AZURE, "api_protocol": "responses"}, OpenAICompatChatModel),
+    ],
+)
+def test_wire_protocol_selection(kwargs, expected):
+    assert isinstance(make_model(**kwargs), expected)
 
-    model = make_chat_model(
-        model="test-model",
-        temperature=0.0,
-        max_tokens=32,
-        timeout=10,
-        base_url="https://res.openai.azure.com",
-        api_key="test-key",
-        provider="azure_openai",
-        provider_extra={"api_version": "2024-06-01", "deployment": "gpt-4o"},
-        stream=True,
-        context_size=4096,
-        api_protocol="responses",
-    )
 
-    assert isinstance(model, OpenAICompatChatModel)
+def test_openai_is_offered_in_the_provider_form():
+    row = next(row for row in to_frontend_schema() if row["id"] == "openai")
+    assert row["label"] == "OpenAI / Codex" and "chat" in row["supports_types"]
 
 
 def test_config_lookup_failure_does_not_mask_original_failure(monkeypatch):
-    from core.models.chat_models import _resolve_or_dummy
-    from core.models.config import ModelConfigService
-
     def unavailable():
         raise RuntimeError("configuration unavailable")
 

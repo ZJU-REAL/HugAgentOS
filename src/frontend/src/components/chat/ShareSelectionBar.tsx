@@ -1,14 +1,14 @@
 import { useState } from 'react';
-import { Button, Segmented, message } from 'antd';
+import { Button, Segmented } from 'antd';
 import { Link } from 'lucide-react';
 import { useChatStore } from '../../stores';
-import { copyToClipboard } from '../../utils/clipboard';
+import { copyWithFeedback } from '../../utils/clipboard';
 import { formatDate } from '../../utils/date';
 import { t } from '../../i18n';
+import type { ShareExpiryOption } from '../../types';
 import type { ChatAreaProps } from './ChatArea';
 import { Spinner } from './ComposerStrip';
 
-type Expiry = '3d' | '15d' | '3m' | 'permanent';
 type Share = Awaited<ReturnType<ChatAreaProps['createChatShare']>>;
 
 /** 选好要分享的内容后生成链接，占住输入框的位置；链接就在原地复制。 */
@@ -16,7 +16,7 @@ export function ShareSelectionBar({ chatId, createChatShare }: { chatId: string;
   const selected = useChatStore((s) => s.selectedShareMessageUids);
   const clear = useChatStore((s) => s.clearShareSelection);
   const selectAll = useChatStore((s) => s.startShareSelectionWithAll);
-  const [expiry, setExpiry] = useState<Expiry>('15d');
+  const [expiry, setExpiry] = useState<ShareExpiryOption>('15d');
   const [state, setState] = useState<'idle' | 'creating' | 'failed' | Share>('idle');
 
   const create = async () => {
@@ -41,9 +41,7 @@ export function ShareSelectionBar({ chatId, createChatShare }: { chatId: string;
       <div className="jx-shareBar-actions">
         <Button type="text" onClick={clear}>{t('关闭')}</Button>
         <Button type="text" href={url} target="_blank" rel="noopener">{t('打开')}</Button>
-        <Button type="primary" onClick={() => {
-          void copyToClipboard(url).then((ok) => { if (ok) message.success(t('已复制')); else message.error(t('复制失败')); });
-        }}>{t('复制链接')}</Button>
+        <Button type="primary" onClick={() => { void copyWithFeedback(url); }}>{t('复制链接')}</Button>
       </div>
     </div>;
   }
@@ -54,7 +52,7 @@ export function ShareSelectionBar({ chatId, createChatShare }: { chatId: string;
     )}>{t('全选')}</Button>
     <div className="jx-shareBar-actions">
       <small>{t('有效期')}</small>
-      <Segmented<Expiry> value={expiry} onChange={(value) => setExpiry(value)} options={[
+      <Segmented<ShareExpiryOption> value={expiry} onChange={(value) => setExpiry(value)} options={[
         { value: '3d', label: t('3 天') }, { value: '15d', label: t('15 天') },
         { value: '3m', label: t('3 个月') }, { value: 'permanent', label: t('长期') },
       ]} />

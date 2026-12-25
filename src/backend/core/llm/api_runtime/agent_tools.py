@@ -1,6 +1,6 @@
 """Native tools for an API agent: private account data is never mounted."""
 from __future__ import annotations
-from core.llm.factory.tools.definitions import function_tool
+from core.llm.factory.tools.definitions import ToolAssembly, function_tool
 
 import asyncio
 import base64
@@ -78,7 +78,6 @@ def register_agent_api_tools(toolkit, scope: AgentApiExecutionScope, *, read_onl
         """读取当前 API 会话中生成的文件，不能读取账号其他文件。"""
         if not await asyncio.to_thread(artifact_in_scope, file_id, scope):
             return _resp_json({"error": "文件不属于当前 API 会话或已删除"})
-        from core.llm.factory.tools.definitions import ToolAssembly
         from core.llm.tools.read_artifact_tool import register_read_artifact
         collector = ToolAssembly()
         register_read_artifact(collector, user_id=scope.owner_user_id)

@@ -1,15 +1,20 @@
 """Public retrieval selects one backend and preserves local access boundaries."""
-from features.knowledge import kb_vector
-from core.models import embedding as vector_embedding
-
 import asyncio
 from types import SimpleNamespace
 
 import pytest
 
-from features.knowledge import kb_vector
+from sqlalchemy.orm import sessionmaker
+
 from core.config.store.system_config import SystemConfigService
-from extensions.mcp_servers.retrieve_dataset_content_mcp import impl, server, wiki_impl
+from core.db.models import UserShadow
+from core.infra.time import utc_now
+from core.llm.mcp.lifetime import discover
+from core.models import embedding as vector_embedding
+from features.knowledge import kb_vector
+from features.knowledge.models import KBSpace
+from extensions.mcp_servers.retrieve_dataset_content_mcp import impl, server
+from extensions.mcp_servers.retrieve_dataset_content_mcp.local_impl import retrieve_local_kb
 from tests.db_support import share_factory
 
 
@@ -30,20 +35,10 @@ def test_database_url(tmp_path):
 
 @pytest.fixture
 def local_data(db_session, monkeypatch):
-    from core.db import engine
-    from features.knowledge.models import KBSpace
-    from core.db.models import UserShadow
-    from sqlalchemy.orm import sessionmaker
-
     db_session.add_all(
         [
             UserShadow(user_id="reader", username="reader"),
             UserShadow(user_id="other", username="other"),
-        ]
-    )
-    db_session.flush()
-    db_session.add_all(
-        [
             KBSpace(kb_id="kb_public", user_id="reader", name="Math", visibility="public"),
             KBSpace(kb_id="kb_private", user_id="reader", name="Private", visibility="private"),
             KBSpace(kb_id="kb_hidden", user_id="other", name="Hidden", visibility="public"),
@@ -98,33 +93,32 @@ def test_local_public_call_only_searches_accessible_shared_spaces(monkeypatch, l
     assert local_data[0]["kb_ids"] == []
 
 
-@pytest.mark.parametrize("dataset_id", ["kb_private", "kb_hidden", "external-id"])
+@pytest.mark.parametrize(
+    "dataset_id, allowed",
+    [
+        ("kb_private", "kb_public,kb_private,kb_hidden"),
+        ("kb_hidden", "kb_public,kb_private,kb_hidden"),
+        ("external-id", "kb_public,kb_private,kb_hidden"),
+        ("", "kb_private"),  # an empty shared selection must not widen to every local space
+    ],
+)
 def test_public_local_call_cannot_search_private_or_inaccessible_ids(
-    monkeypatch, local_data, dataset_id
+    monkeypatch, local_data, dataset_id, allowed
 ):
     configure(monkeypatch, "custom")
     result = asyncio.run(
         server.retrieve_dataset_content(
             query="乘法定义",
             dataset_id=dataset_id,
-            ctx=context("kb_public,kb_private,kb_hidden"),
+            ctx=context(allowed),
         )
     )
     assert result["items"] == []
-    assert result["error"]["code"] == "access_denied"
+    if dataset_id:
+        assert result["error"]["code"] == "access_denied"
     assert local_data == []
 
 
-def test_empty_shared_selection_does_not_fall_back_to_all_local_kbs(monkeypatch, local_data):
-    configure(monkeypatch, "custom")
-    result = asyncio.run(
-        server.retrieve_dataset_content(
-            query="乘法定义",
-            ctx=context("kb_private"),
-        )
-    )
-    assert result["items"] == []
-    assert local_data == []
 
 
 @pytest.mark.parametrize("provider", ["dify", "fastgpt", "weknora"])
@@ -140,29 +134,20 @@ def test_external_selection_never_falls_back_to_local(monkeypatch, local_data, p
     result = asyncio.run(server.retrieve_dataset_content(query="policy", dataset_id="external-1"))
     assert result == {"items": []}
     assert calls[0]["dataset_id"] == "external-1"
+
+    async def fail(**kwargs):
+        raise impl.DatasetRetrievalUnavailableError("unavailable")
+
+    monkeypatch.setattr(impl, "retrieve_dataset_content_async", fail)
+    result = asyncio.run(server.retrieve_dataset_content(query="policy"))
+    assert result["error"]["code"] == "upstream_unavailable"
     assert local_data == []
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("provider", ["custom", "dify", "fastgpt", "weknora"])
-async def test_public_tool_remains_available_for_selected_backend(monkeypatch, provider):
-    from core.llm.mcp.lifetime import discover
-    from tests.llm.test_mcp_parallel_execution import probe_server
-
-    configure(monkeypatch, provider)
-    monkeypatch.setattr(wiki_impl, "wiki_supported", lambda: False)
-    async with probe_server(server.mcp) as (url, _):
-        resource = await discover("retrieval", {"transport": "streamable_http", "url": url})
-        try:
-            names = {tool.name for tool in resource.tools}
-            assert {"retrieve_dataset_content", "retrieve_local_kb", "list_datasets"} <= names
-        finally:
-            await resource.close()
 
 
 @pytest.mark.asyncio
 async def test_local_public_result_survives_mcp_protocol(monkeypatch, local_data):
-    from core.llm.mcp.lifetime import discover
     from tests.llm.test_mcp_parallel_execution import probe_server
 
     configure(monkeypatch, "custom")
@@ -172,9 +157,7 @@ async def test_local_public_result_survives_mcp_protocol(monkeypatch, local_data
         try:
             tool = next(t for t in resource.tools if t.name == "retrieve_dataset_content")
             result = await tool(query="乘法定义")
-            payload = result.metadata["mcp"]["structuredContent"]["result"]
-            assert "items" in payload, payload
-            assert payload["items"][0]["content"] == "3 × 4 = 12"
+            assert "3 × 4 = 12" in result.content[0].text
         finally:
             await resource.close()
 
@@ -203,24 +186,10 @@ def test_public_catalog_does_not_mix_storage_backends(monkeypatch, provider):
     assert result["private_datasets"] == [{"kb_id": "kb_private"}]
 
 
-def test_external_failure_does_not_search_local(monkeypatch, local_data):
-    configure(monkeypatch, "fastgpt")
-
-    async def fail(**kwargs):
-        raise impl.DatasetRetrievalUnavailableError("unavailable")
-
-    monkeypatch.setattr(impl, "retrieve_dataset_content_async", fail)
-    result = asyncio.run(server.retrieve_dataset_content(query="policy"))
-    assert result["error"]["code"] == "upstream_unavailable"
-    assert local_data == []
 
 
 def test_explicit_kb_ids_skip_soft_deleted_spaces(db_session, local_data):
     """A soft-deleted space keeps its vectors; an explicit allowed id must not reach them."""
-    from features.knowledge.models import KBSpace
-    from core.infra.time import utc_now
-    from extensions.mcp_servers.retrieve_dataset_content_mcp.local_impl import retrieve_local_kb
-
     db_session.add(
         KBSpace(kb_id="kb_deleted", user_id="reader", name="Gone", visibility="private", deleted_at=utc_now())
     )

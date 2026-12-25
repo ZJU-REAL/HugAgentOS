@@ -35,7 +35,7 @@ def _advisory_key(scope_key: str) -> int:
 
 
 def _oldest_nonterminal(db, scope_key: str):
-    oldest = (
+    return (
         db.query(
             MemoryOutbox.id,
             MemoryOutbox.next_attempt_at,
@@ -49,7 +49,6 @@ def _oldest_nonterminal(db, scope_key: str):
         .order_by(MemoryOutbox.created_at.asc(), MemoryOutbox.id.asc())
         .first()
     )
-    return oldest
 
 
 class _Lane:

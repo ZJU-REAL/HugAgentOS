@@ -6,7 +6,6 @@ import core.auth.backend as auth_backend
 from core.auth.backend import UserContext
 from core.infra.responses import success_response
 from fastapi import APIRouter, Depends, HTTPException
-from core.db.threads import run_in_session
 from core.sandbox.constants import KIND_DESIGN_PICK
 
 router = APIRouter()
@@ -29,11 +28,8 @@ async def list_pending_confirms(
     items = []
     pending = await _mc.list_pending_chat_ids_shared()
     for cid in await chat_pending_access.owned_pending_chat_ids(pending, user.user_id):
-        # Cannot just take "the latest one" (get_pending): when the latest is a
-        # design_pick it would mask an earlier write-confirm in the same chat and
-        # the blue dot would never light up. Prefer the latest write-confirm
-        # pending; fall back to design_pick only if there is none (the frontend
-        # renders that as merely lighting the blue dot).
+        # The latest one alone could be a design_pick masking an earlier
+        # write-confirm, whose blue dot would then never light up: prefer the latest write-confirm.
         pendings = await _mc.get_all_pending_shared(cid)
         if not pendings:
             continue
@@ -49,19 +45,12 @@ async def get_pending_confirm(
     user: UserContext = Depends(auth_backend.get_current_user),
 ):
     """前端刷新/切回该会话时恢复确认条（§13）。无待确认项时 pendings=[]。"""
-    if not await run_in_session(chat_pending_access._owns_pending_chat, chat_id, user.user_id
-    ):
-        raise HTTPException(status_code=404, detail="会话不存在或无权访问")
+    await chat_pending_access.require_owned_pending_chat(chat_id, user.user_id)
 
     from core.llm.tools import confirmation as _mc
 
-    # pendings: all outstanding items; the frontend restores the whole confirmation queue from this
-    # (one round of parallel tool calls can concurrently register N distinct pending confirmations).
-    return success_response(
-        data={
-            "pendings": await _mc.get_all_pending_shared(chat_id),
-        }
-    )
+    # Parallel tool calls can register several confirmations; the frontend restores the whole queue.
+    return success_response(data={"pendings": await _mc.get_all_pending_shared(chat_id)})
 
 
 @router.post("/{chat_id}/file-confirm", summary="确认/拒绝对我的空间的写操作")
@@ -75,10 +64,7 @@ async def file_confirm(
     模型**无法**自批——确认只能经此端点。批准后原工具调用恢复执行，
     不重试整个操作；拒绝则模型据工具反馈调整后续行为。
     """
-    # Ownership check: must be the caller's own session
-    if not await run_in_session(chat_pending_access._owns_pending_chat, chat_id, user.user_id
-    ):
-        raise HTTPException(status_code=404, detail="会话不存在或无权访问")
+    await chat_pending_access.require_owned_pending_chat(chat_id, user.user_id)
 
     from core.llm.tools import confirmation as _mc
 
@@ -86,27 +72,9 @@ async def file_confirm(
         chat_id, body.confirm_id, body.decision, option_id=body.option_id
     )
     if not res.get("ok"):
-        # An expired confirmation (timeout reclaim / process restart) is not the user's fault —
-        # return 200 with a stale flag so the frontend silently dismisses the zombie confirmation
-        # bar and shows a friendly hint, instead of popping a 400.
         if res.get("reason") == "stale":
-            # Plan F mid-term fix: distinguish "ordinary timeout" from "interruption caused by a
-            # server restart". The latter needs a clearer message for the user (not "confirmation
-            # timed out" but "session was interrupted, please resend"); the frontend shows a more
-            # prominent notice for it instead of silently dismissing the bar.
-            chat_interrupted = await run_in_session(chat_pending_access._detect_chat_run_interrupted, chat_id
-            )
-            return success_response(
-                data={
-                    "ok": False,
-                    "stale": True,
-                    "chat_interrupted": chat_interrupted,
-                    "message": (
-                        "上次会话因服务端重启未完成，请重新发送您的消息"
-                        if chat_interrupted
-                        else res.get("error", "该确认已失效")
-                    ),
-                }
+            return await chat_pending_access.stale_response(
+                chat_id, {"ok": False}, res.get("error", "该确认已失效")
             )
         raise HTTPException(status_code=400, detail=res.get("error", "确认失败"))
     return success_response(data=res)

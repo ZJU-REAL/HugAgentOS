@@ -6,10 +6,11 @@ import pytest
 from sqlalchemy import select
 
 from core.db.models import ChatMessage
+from integrations.channels.models import ChannelConnection
 from integrations.channels.protocol import InboundMsg, SendResult
 from personal_agent.channels import channel_bridge, im_actions
 from personal_agent.context import AgentContext
-from personal_agent.models import PersonalMessageInbox, PersonalMessageTask, PersonalWorkItem
+from personal_agent.models import PersonalAgent, PersonalAssignment, PersonalMessageInbox, PersonalMessageTask, PersonalWorkItem
 from tests.test_personal_agent_routing import sessions  # noqa: F401
 from tests.test_personal_agent import personal_agent_on  # noqa: F401
 from personal_agent.constants import ACK_PLACEHOLDER
@@ -57,7 +58,6 @@ def im(sessions, monkeypatch):
         agent = svc.identity.agent()
         agent.config = {**agent.config, **listed_owner("bot", "alice")}
         # Hugo answers every bot its owner bound.
-        from integrations.channels.models import ChannelConnection
         db.add(ChannelConnection(channel_id="bot", owner_user_id="owner", channel_type="lark", app_id="bot",
                                  display_name="bot", config={}, transport="long_conn", enabled=True))
         db.commit()
@@ -93,9 +93,17 @@ def im_task(im, message, status="running", **checkpoint):
         return task.id
 
 
+def answer(im, user, text):
+    """The agent's reply to an IM message, queued for delivery; returns its message ID."""
+    with im.sessions() as db:
+        svc = AgentContext(db, "owner")
+        reply = svc.conversation.append(svc.identity.agent(), "assistant", text, None, reply_to=user.message_id)
+        db.commit()
+        return reply.message_id
+
+
 def settle_run(db, task_id, fallback=""):
     """The Worker's run ended: the task is settled from its last report (worker/settle.finished)."""
-    from personal_agent.models import PersonalAssignment
     from personal_agent.worker import settle
     task = db.get(PersonalWorkItem, task_id)
     asg = PersonalAssignment(id=task.run_id, work_item_id=task.id, agent_id=task.agent_id,
@@ -106,16 +114,10 @@ def settle_run(db, task_id, fallback=""):
     db.commit()
 
 
-# ---------------------------------------------------------------- the placeholder
-
 async def test_reply_edits_the_placeholder_and_remembers_its_message_id(im):
     user = await receive(im, "帮我查天气", "m1")
     assert im.adapter.calls == [("text", ACK_PLACEHOLDER)]
-    with im.sessions() as db:
-        svc = AgentContext(db, "owner")
-        reply = svc.conversation.append(svc.identity.agent(), "assistant", "晴天", None, reply_to=user.message_id)
-        db.commit()
-        ident = reply.message_id
+    ident = answer(im, user, "晴天")
     await channel_bridge.deliver_pending()
     assert im.adapter.calls[1:] == [("edit", "om_1", "晴天")]
     with im.sessions() as db:
@@ -123,14 +125,11 @@ async def test_reply_edits_the_placeholder_and_remembers_its_message_id(im):
         assert delivery["status"] == "sent" and delivery["message_id"] == "om_1"
 
 
-async def test_markdown_reply_recalls_the_placeholder_instead_of_flattening_it(im, monkeypatch):
+async def test_markdown_reply_recalls_the_placeholder_instead_of_flattening_it(im):
     im.adapter.caps.supports_markdown = True
     im.adapter.send_markdown = im.adapter._markdown
     user = await receive(im, "写个表格", "m1")
-    with im.sessions() as db:
-        svc = AgentContext(db, "owner")
-        svc.conversation.append(svc.identity.agent(), "assistant", "| a |", None, reply_to=user.message_id)
-        db.commit()
+    answer(im, user, "| a |")
     await channel_bridge.deliver_pending()
     assert im.adapter.calls[1:] == [("recall", "om_1"), ("markdown", "| a |")]
 
@@ -155,11 +154,7 @@ async def test_failed_send_backs_off(im, monkeypatch):
     # A channel that can neither edit nor recall, and is down.
     down = SimpleNamespace(caps=im.adapter.caps, send_text=fail)
     monkeypatch.setattr("integrations.channels.registry.get_adapter", lambda kind: down)
-    with im.sessions() as db:
-        svc = AgentContext(db, "owner")
-        reply = svc.conversation.append(svc.identity.agent(), "assistant", "你好呀", None, reply_to=user.message_id)
-        db.commit()
-        ident = reply.message_id
+    ident = answer(im, user, "你好呀")
     await channel_bridge.deliver_pending()
     await channel_bridge.deliver_pending()
     assert tries == ["你好呀"]  # The second pass is before the retry is due.
@@ -167,8 +162,6 @@ async def test_failed_send_backs_off(im, monkeypatch):
         delivery = db.get(ChatMessage, ident).extra_data["channel_delivery"]
         assert delivery["status"] == "pending" and delivery["due"] > time.time()
 
-
-# ---------------------------------------------------------------- outcomes and questions
 
 async def test_blocked_task_asks_in_im_and_a_quoted_reply_answers_it(im):
     user = await receive(im, "帮我订会议室", "m1")
@@ -191,14 +184,14 @@ async def test_blocked_task_asks_in_im_and_a_quoted_reply_answers_it(im):
     await channel_bridge.deliver_pending()
     with im.sessions() as db:
         sent_as = db.get(ChatMessage, notice_id).extra_data["channel_delivery"]["message_id"]
-    answer = await receive(im, "5 楼", "m2", reply_to=sent_as)
+    answered = await receive(im, "5 楼", "m2", reply_to=sent_as)
     with im.sessions() as db:
         task = db.get(PersonalWorkItem, task_id)
         assert task.status == "queued" and "pending_question" not in task.checkpoint
         reply = db.scalar(select(ChatMessage).where(ChatMessage.role == "assistant").order_by(ChatMessage.chat_seq.desc()).limit(1))
         assert reply.content.startswith("已转给任务「")
         # The turn needs no model: the quoted message named the task.
-        assert db.get(PersonalMessageInbox, answer.message_id).decision["direct"] is True
+        assert db.get(PersonalMessageInbox, answered.message_id).decision["direct"] is True
 
 
 async def test_dropped_task_ends_without_messaging_the_user(im):
@@ -212,8 +205,6 @@ async def test_dropped_task_ends_without_messaging_the_user(im):
         kinds = [(row.payload or {}).get("kind") for row in db.scalars(select(PersonalMessageInbox))]
         assert "task_event" not in kinds
 
-
-# ---------------------------------------------------------------- approvals in IM
 
 def waiting_for_approval(im, user, kind="email.send"):
     action = {"kind": kind, "to": ["boss@example.com"], "subject": "周报"} if kind == "email.send" else {"kind": kind, "target": "cloud", "action": {"type": "click"}}
@@ -252,8 +243,6 @@ async def test_reject_in_im_and_group_messages_never_approve(im):
         assert task.checkpoint["action_receipts"]["a1"]["status"] == "rejected"
 
 
-# ---------------------------------------------------------------- retry, search
-
 async def test_failed_turn_and_delivery_are_listed_and_can_run_again(im):
     from personal_agent.conversation.attention import attention, reprocess, retry_delivery
     user = await receive(im, "总结一下", "m1")
@@ -290,7 +279,6 @@ async def test_search_finds_the_task_an_im_message_started(im):
         assert search(AgentContext(db, "owner"), "订会议室")["tasks"][0]["id"] == task_id
         assert search(AgentContext(db, "other"), "om_abc123") == {"messages": [], "tasks": []}
         # The second IM message of a long reply finds the task the reply reports on.
-        from personal_agent.models import PersonalAgent
         agent = db.scalar(select(PersonalAgent).where(PersonalAgent.user_id == "owner"))
         db.add(ChatMessage(message_id="pa_msg_long", chat_id=agent.chat_id, role="assistant", content="很长的结果",
             extra_data={"channel_delivery": {"status": "sent", "message_id": "om_part1", "message_ids": ["om_part1", "om_part2"]}}))

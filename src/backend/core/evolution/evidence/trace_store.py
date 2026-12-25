@@ -1,18 +1,13 @@
-"""Persistence for trace events (GCE ticket 04).
+"""Persistence for trace events.
 
-Deliberately thin.  The only interesting decision here is what happens when a
-write fails: it is logged and swallowed.  Evidence collection is valuable but it
-sits alongside the user's answer, and an observability plane that can take down
-chat is worse than no observability plane at all.
-
-Duplicate ``(message_id, seq)`` pairs are ignored rather than raising — a retried
-flush must be a no-op, not an error.
+A failed write is logged and swallowed: evidence must never take down chat.
+Duplicate ``(message_id, seq)`` pairs are ignored, so a retried flush is a no-op.
 """
 
 from __future__ import annotations
 
 import logging
-from typing import List, Sequence
+from typing import Sequence
 
 from core.db.engine import SessionLocal
 from core.db.models.evolution import EvolutionTraceEvent
@@ -21,7 +16,7 @@ from core.evolution.evidence.events import TraceEvent
 logger = logging.getLogger(__name__)
 
 
-def persist_events(events: Sequence[TraceEvent], *, episode_id: str = "") -> int:
+def persist_events(events: Sequence[TraceEvent]) -> int:
     """Write buffered events; returns how many rows were actually inserted."""
     if not events:
         return 0
@@ -45,7 +40,6 @@ def persist_events(events: Sequence[TraceEvent], *, episode_id: str = "") -> int
                 db.add(
                     EvolutionTraceEvent(
                         event_id=event.event_id,
-                        episode_id=episode_id or None,
                         message_id=event.message_id,
                         run_id=event.run_id,
                         chat_id=event.chat_id,
@@ -55,7 +49,6 @@ def persist_events(events: Sequence[TraceEvent], *, episode_id: str = "") -> int
                         actor_type=event.actor_type,
                         actor_id=event.actor_id,
                         asset_kind=event.asset_kind,
-                        asset_version_id=event.asset_version_id,
                         payload=event.payload,
                         payload_ref=event.payload_ref,
                         created_at=event.created_at,
@@ -67,23 +60,6 @@ def persist_events(events: Sequence[TraceEvent], *, episode_id: str = "") -> int
         logger.warning("[trace-store] persist failed (%d events): %s", len(events), exc)
         return 0
     return written
-
-
-def load_events(message_id: str) -> List[EvolutionTraceEvent]:
-    """All events for a run, in emission order."""
-    if not message_id:
-        return []
-    try:
-        with SessionLocal() as db:
-            return (
-                db.query(EvolutionTraceEvent)
-                .filter(EvolutionTraceEvent.message_id == message_id)
-                .order_by(EvolutionTraceEvent.seq.asc())
-                .all()
-            )
-    except Exception as exc:
-        logger.warning("[trace-store] load failed for %s: %s", message_id, exc)
-        return []
 
 
 def attach_episode(message_id: str, episode_id: str) -> int:

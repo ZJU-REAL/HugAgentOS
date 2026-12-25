@@ -1,5 +1,6 @@
 """Public site hosting routes — static files and site access authorization."""
 
+import hashlib
 import logging
 from typing import Optional
 
@@ -136,7 +137,7 @@ async def serve_site_file(slug: str, path: str, request: Request):
     site, gate = await _load_authorized_site(slug, request)
     if gate is not None:
         return gate
-    response = await run_in_session(_site_file_response, site.site_id, path)
+    response = await _site_file_response(site, path, request.headers.get("if-none-match", ""))
     if (granted := getattr(request.state, "site_access_grant", None)) is not None:
         response.set_cookie(value=issue_access_token(granted), **access_cookie_params(slug))
     return response
@@ -152,17 +153,40 @@ def _gate_response(site, request: Request) -> Response:
     )
 
 
-def _site_file_response(db: Session, site_id: str, path: str) -> Response:
-    from features.sites.models import Site
-    site = db.get(Site, site_id)
-    resolved = SiteService(db).resolve_site_file(site, path)
-    if resolved is None:
-        raise HTTPException(status_code=404, detail="File not found")
-    content, content_type = resolved
-    if content_type.startswith("text/html"):
-        try:
-            SiteRepository(db).increment_view(site.site_id)
-        except Exception:  # noqa: BLE001
-            db.rollback()
-            logger.debug("site view_count increment failed", exc_info=True)
-    return Response(content=content, media_type=content_type, headers=_common_headers(content_type, sandbox=_sandboxed(site)))
+def _file_etag(site, path: str, *, html: bool) -> str:
+    """Names one file of one version: version directories never change, so no content is hashed."""
+    identity = "\0".join((site.site_id, str(site.current_version), site.entry_file or "", path))
+    return f'"{hashlib.sha256(identity.encode()).hexdigest()[:32]}{"-h" if html else ""}"'
+
+
+def _revalidated_kind(site, path: str, if_none_match: str) -> Optional[bool]:
+    """Whether the copy the browser still holds is a page (True) or an asset; None: not current."""
+    held = {value.strip().removeprefix("W/") for value in if_none_match.split(",")}
+    return next((html for html in (True, False) if _file_etag(site, path, html=html) in held), None)
+
+
+def _count_view(db: Session, site_id: str) -> None:
+    try:
+        SiteRepository(db).increment_view(site_id)
+    except Exception:  # noqa: BLE001
+        db.rollback()
+        logger.debug("site view_count increment failed", exc_info=True)
+
+
+async def _site_file_response(site, path: str, if_none_match: str) -> Response:
+    # The file is read outside any session: object storage can be slow, and a page load
+    # asks for many files at once.
+    html = _revalidated_kind(site, path, if_none_match) if if_none_match else None
+    if html is not None:
+        content, content_type, status_code = b"", "text/html" if html else "", 304
+    else:
+        resolved = await run_in_threadpool(SiteService.resolve_site_file, site, path)
+        if resolved is None:
+            raise HTTPException(status_code=404, detail="File not found")
+        (content, content_type), status_code = resolved, 200
+        html = content_type.startswith("text/html")
+    if html:
+        await run_in_session(_count_view, site.site_id)
+    headers = _common_headers(content_type, sandbox=_sandboxed(site))
+    headers["ETag"] = _file_etag(site, path, html=html)
+    return Response(content=content, status_code=status_code, media_type=content_type or None, headers=headers)

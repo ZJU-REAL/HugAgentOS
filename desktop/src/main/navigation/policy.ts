@@ -12,11 +12,7 @@ export function isShellOrigin(url: URL, port: number): boolean {
 
 /** The session is already over on the way to the login card: nothing left to save, so no unsaved-edits question. */
 export function leavesWithoutAsking(url: string): boolean {
-  return parseUrl(url)?.pathname === '/__desktop/login';
-}
-
-export function parseUrl(raw: string): URL | null {
-  try { return new URL(raw); } catch { return null; }
+  return URL.parse(url)?.pathname === '/__desktop/login';
 }
 
 /** Every navigation sentinel handled by the shell. */
@@ -54,13 +50,13 @@ function isLoginLanding(path: string): boolean {
 /** Decision for a session window navigating from the page at `from` to `raw`. */
 export function decideNavigation(raw: string, port: number, from: string): NavigationDecision {
   if (raw === 'about:blank') return { kind: 'allow' };
-  const url = parseUrl(raw);
+  const url = URL.parse(raw);
   if (!url) return { kind: 'logout' };
   if (isShellOrigin(url, port)) {
     const path = url.pathname;
     const sentinel = (SENTINELS as readonly string[]).includes(path) ? (path as Sentinel) : null;
     if (sentinel && SHELL_PAGE_ONLY.has(sentinel)) {
-      const page = parseUrl(from);
+      const page = URL.parse(from);
       if (!page || !isShellOrigin(page, port) || !page.pathname.startsWith('/__desktop/')) return { kind: 'block' };
     }
     if (sentinel) return { kind: 'sentinel', path: sentinel, query: url.searchParams };
@@ -76,7 +72,7 @@ type CloseConfirmDecision =
   | { kind: 'decide'; exit: boolean; remember: boolean };
 
 export function decideCloseConfirmNavigation(raw: string, port: number): CloseConfirmDecision {
-  const url = parseUrl(raw);
+  const url = URL.parse(raw);
   if (!url || !isShellOrigin(url, port)) return raw === 'about:blank' ? { kind: 'allow' } : { kind: 'block' };
   if (url.pathname !== '/__desktop/close-decide') {
     return url.pathname === '/__desktop/close-confirm' ? { kind: 'allow' } : { kind: 'block' };
@@ -90,7 +86,7 @@ export function decideCloseConfirmNavigation(raw: string, port: number): CloseCo
 
 /** The update progress window only shows its own page. */
 export function isUpdateProgressUrl(raw: string, port: number): boolean {
-  const url = parseUrl(raw);
+  const url = URL.parse(raw);
   return !!url && isShellOrigin(url, port) && url.pathname === '/__desktop/update-progress';
 }
 

@@ -9,9 +9,9 @@ import { TurnClock } from '../common/TurnClock';
 import { RollingText } from '../common/RollingText';
 import { AgentCursor } from './AgentCursor';
 import { InvocationBadges } from './InvocationBadges';
-import { PlanCard } from './PlanCard';
+import { PlanCard, type PlanCardProps } from './PlanCard';
 import { AgentPlanCard } from './AgentPlanCard';
-import type { ChatMessage, MessageSegment } from '../../types';
+import type { ChatMessage } from '../../types';
 import { CollapsibleUserText } from './CollapsibleUserText';
 import { CitationMarkdownBlock } from '../citation';
 import { useChatStore } from '../../stores';
@@ -163,7 +163,7 @@ export function MessageBody({ m, messageIndex, currentChatId }: { m: ChatMessage
   </>;
 }
 
-function MessageInheritedPlan({ plan }: { plan: NonNullable<MessageSegment['planData']> }) {
+function MessageInheritedPlan({ plan }: { plan: PlanCardProps }) {
   const state = plan.cancelled ? t('已中断') : plan.mode === 'preview' ? t('待确认') : plan.mode === 'executing' ? t('执行中') : t('已完成');
   return <details className="jx-foldLine">
     <summary>{t('历史计划（只读）')} · {t('分叉时')}：{state}</summary>

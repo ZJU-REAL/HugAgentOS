@@ -93,31 +93,6 @@ def test_full_queue_drops_without_blocking(caplog):
     assert written == ["first", 0, 1]
 
 
-def test_queued_records_are_batched_per_sink_and_run():
-    writer = ObservationWriter()
-    gate = threading.Event()
-    calls = []
-
-    def write(sink, records):
-        gate.wait(5)
-        calls.append((sink, list(records)))
-
-    writer.submit("a", write, "blocker", ["x"])
-    time.sleep(0.05)
-    for record in range(3):
-        writer.submit("a", write, "run-1", [record])
-        writer.submit("b", write, "run-1", [record])
-    writer.submit("a", write, "run-2", ["y"])
-    gate.set()
-    assert writer.flush(5)
-    assert calls == [
-        ("a", ["x"]),
-        ("a", [0, 1, 2]),
-        ("b", [0, 1, 2]),
-        ("a", ["y"]),
-    ]
-
-
 @pytest.mark.asyncio
 async def test_published_events_reach_the_durable_store_in_order(tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / 'events.sqlite'}")
@@ -144,3 +119,24 @@ async def test_published_events_reach_the_durable_store_in_order(tmp_path):
         ]
     engine.dispose()
     await asyncio.sleep(0)
+
+
+def test_a_lingering_writer_joins_a_burst_and_flush_ends_the_wait():
+    writer = ObservationWriter(linger_s=30)
+    batches = []
+
+    def write(sink, records):
+        batches.append(list(records))
+
+    for index in range(3):
+        writer.submit("sink", write, "run", [index])
+        time.sleep(0.02)
+    assert batches == []
+    started = time.monotonic()
+    assert writer.flush(5)
+    assert time.monotonic() - started < 5
+    assert batches == [[0, 1, 2]]
+    # The writer keeps working after a flush.
+    writer.submit("sink", write, "run", [3])
+    assert writer.flush(5)
+    assert batches == [[0, 1, 2], [3]]

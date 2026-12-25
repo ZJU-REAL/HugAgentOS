@@ -19,8 +19,7 @@ async def stage_inputs(task_id, uid, box, artifact_ids):
             artifact = db.get(Artifact, artifact_id)
             if not artifact or artifact.user_id != uid or not is_personal_artifact(artifact) or artifact.deleted_at:
                 raise PermissionError("Task attachment no longer available")
-            filename, key, size = artifact.filename, artifact.storage_key, artifact.size_bytes
-            return size, key, filename
+            return artifact.size_bytes, artifact.storage_key, artifact.filename
         size, key, filename = await run_in_session(_attachment)
         if size > FILE_MAX_BYTES:
             raise ValueError("Attachment exceeds 20 MiB")

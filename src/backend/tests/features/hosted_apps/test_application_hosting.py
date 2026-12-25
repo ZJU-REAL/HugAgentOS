@@ -6,9 +6,6 @@ from types import SimpleNamespace
 
 import pytest
 from core.auth.backend import get_current_user
-from core.db.engine import get_db
-from core.db.models import UserShadow
-from core.files.storage.local import LocalStorageBackend
 from fastapi import FastAPI, HTTPException
 from features.hosted_apps.api import application_transports
 from features.hosted_apps.industry import fetch_enterprises
@@ -17,8 +14,6 @@ from features.sites.api import sites_serve
 from features.sites.service import SiteService
 from sqlalchemy import inspect, select, text
 from sqlalchemy.exc import ProgrammingError
-from sqlalchemy.orm import sessionmaker
-from tests.db_support import file_engine, share_factory
 from tests.features.hosted_apps.application_hosting_support import hosted  # noqa: F401
 
 
@@ -29,6 +24,10 @@ def data(response):
 
 def create(client):
     return data(client.post("/v1/applications", json={"title": "Form application"}))["id"]
+
+
+def create_mcp(client, title="查询 MCP"):
+    return data(client.post("/v1/applications", json={"title": title, "kind": "mcp"}))
 
 
 def table(client, app_id, public=False):
@@ -42,7 +41,7 @@ def table(client, app_id, public=False):
     }))
 
 
-def _mcp_tool(name="query_entries", table_name="entries", fields=("name",), filters=("name",), description="Query"):
+def mcp_tool(name="query_entries", table_name="entries", fields=("name",), filters=("name",), description="Query"):
     return {"name": name, "description": description, "table": table_name, "fields": list(fields), "filters": list(filters)}
 
 
@@ -77,18 +76,6 @@ def test_batches_atomic_and_sql_identifiers_rejected(hosted):
     assert client.post(f"/v1/applications/{app_id}/tables", json={"name": "entries; DROP TABLE users", "columns": [{"name": "name"}]}).status_code == 422
 
 
-def test_mcp_publish_projection_and_revoke(hosted):
-    client, engine = hosted
-    app_id = create(client)
-    table(client, app_id)
-    published = data(client.post(f"/v1/applications/{app_id}/mcp", json={"tools": [_mcp_tool(filters=("email",), description="Query approved fields")]}))
-    assert published["url"] == f"/applications-mcp/{app_id}"
-    with engine.connect() as db:
-        assert db.execute(select(applications)).mappings().one()["token_hash"] == hashlib.sha256(published["token"].encode()).hexdigest()
-    assert "token" not in str(data(client.get(f"/v1/applications/{app_id}")))
-    assert client.delete(f"/v1/applications/{app_id}/mcp").status_code == 200
-
-
 @pytest.mark.asyncio
 async def test_external_mcp_protocol_field_allowlist_and_revocation(hosted):
     import httpx2
@@ -96,11 +83,15 @@ async def test_external_mcp_protocol_field_allowlist_and_revocation(hosted):
     from mcp import ClientSession
     from mcp.client.streamable_http import streamable_http_client
 
-    client, _ = hosted
+    client, engine = hosted
     app_id = create(client)
     table(client, app_id)
     data(client.post(f"/v1/applications/{app_id}/tables/entries/records", json={"rows": [{"name": "Aaron", "email": "private@example.test"}]}))
-    published = data(client.post(f"/v1/applications/{app_id}/mcp", json={"tools": [_mcp_tool(description="Query names")]}))
+    published = data(client.post(f"/v1/applications/{app_id}/mcp", json={"tools": [mcp_tool(description="Query names")]}))
+    assert published["url"] == f"/applications-mcp/{app_id}"
+    with engine.connect() as db:
+        assert db.scalar(select(applications.c.token_hash)) == hashlib.sha256(published["token"].encode()).hexdigest()
+    assert "token" not in str(data(client.get(f"/v1/applications/{app_id}")))
     gateway = FastAPI()
     gateway.mount("/applications-mcp", ApplicationMCPGateway())
     async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=gateway), base_url="http://testserver") as anonymous:
@@ -120,32 +111,16 @@ async def test_external_mcp_protocol_field_allowlist_and_revocation(hosted):
 
 
 @pytest.fixture
-def hosted_sites(hosted, tmp_path, monkeypatch):
-    platform = file_engine(str(tmp_path / "sites-platform.db"))
-    factory = sessionmaker(bind=platform)
-    monkeypatch.setenv("STORAGE_PATH", str(tmp_path / "storage"))
-    storage = LocalStorageBackend()
-    monkeypatch.setattr("features.sites.service.get_storage", lambda: storage)
-    monkeypatch.setattr("core.files.storage.get_storage", lambda: storage)
-    with factory() as db:
-        db.add(UserShadow(user_id="owner", username="owner"))
-        db.commit()
+def hosted_sites(hosted):
+    client, _ = hosted
+    with client.app.state.sessions() as db:
         service = SiteService(db)
         resume = service.publish(user_id="owner", title="Personal résumé", slug="personal-resume", files=[("index.html", "<h1>Aaron · 个人简历</h1>".encode())])
         form = service.publish(user_id="owner", title="Form system", slug="application-form", files=[("index.html", b"<form>Application form</form>")])
         ids = resume.site_id, form.site_id
-    client, _ = hosted
-
-    def database():
-        with factory() as db:
-            yield db
-
-    client.app.dependency_overrides[get_db] = database
-    share_factory(monkeypatch, factory)
     client.app.include_router(application_transports.public_router)
     client.app.include_router(sites_serve.router)
-    yield client, ids
-    platform.dispose()
+    return client, ids
 
 
 def test_static_resume_does_not_create_database(hosted_sites):
@@ -189,16 +164,12 @@ def test_postgres_roles_cannot_read_other_apps_or_registry(hosted):
                 connection.execute(text(query))
 
 
-def test_long_postgres_names_and_reserved_mcp_parameters(hosted):
+def test_long_postgres_names_and_reserved_columns_store_records(hosted):
     client, _ = hosted
     app_id, name = create(client), "a" * 48
     data(client.post(f"/v1/applications/{app_id}/tables", json={"name": name, "columns": [{"name": "model_config"}, {"name": "normal"}]}))
     data(client.post(f"/v1/applications/{app_id}/tables/{name}/records", json={"rows": [{"model_config": "safe SQL data", "normal": "record"}]}))
     assert data(client.get(f"/v1/applications/{app_id}/tables/{name}/records"))["total"] == 1
-    assert client.post(
-        f"/v1/applications/{app_id}/mcp",
-        json={"tools": [_mcp_tool("query", name, ("normal",), ("model_config",), "Invalid parameter test")]},
-    ).status_code == 422
 
 
 @pytest.mark.parametrize("parameter", ["model_dump_one_level", "model_config", "class", "for"])
@@ -208,7 +179,7 @@ def test_mcp_sdk_reserved_parameters_rejected(hosted, parameter):
     data(client.post(f"/v1/applications/{app_id}/tables", json={"name": "records", "columns": [{"name": parameter}, {"name": "normal"}]}))
     assert client.post(
         f"/v1/applications/{app_id}/mcp",
-        json={"tools": [_mcp_tool("query", "records", ("normal",), (parameter,), "Reserved SDK parameter")]},
+        json={"tools": [mcp_tool("query", "records", ("normal",), (parameter,), "Reserved SDK parameter")]},
     ).status_code == 422
 
 
@@ -228,7 +199,7 @@ def test_mcp_rollback_preserves_records(hosted):
     app_id = create(client)
     table(client, app_id)
     data(client.post(f"/v1/applications/{app_id}/tables/entries/records", json={"rows": [{"name": "Preserved", "email": "preserved@example.test"}]}))
-    first = _mcp_tool(description="Version one")
+    first = mcp_tool(description="Version one")
     published = data(client.post(f"/v1/applications/{app_id}/mcp", json={"tools": [first]}))
     assert published["version"] == 1
     assert data(client.post(f"/v1/applications/{app_id}/mcp", json={"tools": [{**first, "fields": ["name", "email"]}]}))["version"] == 2

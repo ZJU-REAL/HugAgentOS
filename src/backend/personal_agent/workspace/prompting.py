@@ -45,18 +45,15 @@ def _truncate(text, limit):
     tail = limit - head
     return text[:head] + "\n\n[... truncated, read the file for the full content ...]\n\n" + text[-tail:], True
 
-def sections(ident, *, task_id=None, grants=None, seed_missing=True, rules_part="platform_rules", config=None):
+def sections(ident, *, grants=None, seed_missing=True, rules_part="platform_rules", config=None):
     """Structured system prompt: platform rules, then injected workspace files.
 
     rules_part selects the rules: "platform_rules" for a background task, "front_rules" for
     the agent's own turn in the main conversation. A task also lists the workspace skills and
     plugins that grants (the config from runtime_config) still permits. With the agent's
     config, a finished first run is settled first (see settle_bootstrap)."""
-    from personal_agent.workspace.files import WorkspaceUnavailable
-    from personal_agent.workspace.persona import ensure_seeded
-    from personal_agent.workspace.files import local_workspace
-    from personal_agent.workspace.files import read_text
-    from personal_agent.workspace.persona import settle_bootstrap
+    from personal_agent.workspace.files import WorkspaceUnavailable, local_workspace, read_text
+    from personal_agent.workspace.persona import ensure_seeded, settle_bootstrap
     from personal_agent.memory import inject
     # Every task gets the same text so tasks share the cached prefix; the task message names the real ID.
     rules = prompt_part(rules_part).replace("{task_id}", "<task_id>")
@@ -146,4 +143,4 @@ def task_system_prompt(task_id):
         agent = db.get(PersonalAgent, task.agent_id)
         ident, config = agent.id, dict(agent.config or {})
         grants = runtime_config(db, agent.user_id, config)
-    return render(sections(ident, task_id=task_id, grants=grants, config=config))
+    return render(sections(ident, grants=grants, config=config))

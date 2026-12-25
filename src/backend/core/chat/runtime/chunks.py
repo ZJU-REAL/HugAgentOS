@@ -194,8 +194,6 @@ async def consume_chunk(turn, chunk):
         "ontology_revision",
         "ontology_revision_thinking",
     }:
-        ontology_event = dict(chunk)
-        ontology_event["chat_id"] = turn.chat_id
-        await turn.emit(bound_result_for_display(ontology_event)[0])
+        await turn.emit(bound_result_for_display({**chunk, "chat_id": turn.chat_id})[0])
     elif chunk_type == "meta":
         await completion.complete_turn(turn, chunk)

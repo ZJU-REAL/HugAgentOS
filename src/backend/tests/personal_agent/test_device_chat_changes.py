@@ -4,20 +4,21 @@ import asyncio
 import time
 from datetime import datetime, timezone
 
+import httpx
 import pytest
-from sqlalchemy import create_engine, update
+from sqlalchemy import update
 from sqlalchemy.orm import sessionmaker
 
-from core.db.models import Base, ChatMessage, ChatSession
+from core.db.models import ChatMessage, ChatSession
 from core.db.models.chat_runs import ChatRun
 from personal_agent.device_link import chat_changes
+from tests.db_support import memory_engine
 from tests.personal_agent.test_device_link import Cloud, mailbox, make_link, home  # noqa: F401 - home is autouse
 
 
 @pytest.fixture
 def db():
-    engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
+    engine = memory_engine()
     chat_changes.install()
     chat_changes.take()
     with sessionmaker(bind=engine)() as session:
@@ -64,14 +65,6 @@ def test_a_run_counts_when_its_status_changes_not_when_its_lease_is_renewed(db):
     assert chat_changes.take() == (["c3"], False)
 
 
-def test_renaming_a_chat_changes_the_list(db):
-    chat(db, "c4")
-    chat_changes.take()
-    db.execute(update(ChatSession).where(ChatSession.chat_id == "c4").values(title="new"))
-    db.commit()
-    assert chat_changes.take() == (["c4"], True)
-
-
 def test_nothing_is_reported_or_kept_without_session_consent(db):
     chat(db, "c5")
     assert chat_changes.report_fields(False) == ({}, None)
@@ -90,7 +83,6 @@ async def test_the_heartbeat_carries_changes_and_keeps_them_when_it_fails(db):
     assert "changed_chats" not in cloud.bodies[-1][1]
     db.add(ChatMessage(message_id="m8", chat_id="c7", chat_seq=1, role="user", content="hi"))
     db.commit()
-    import httpx
     box.http = httpx.AsyncClient(base_url="https://cloud.example", transport=httpx.MockTransport(lambda request: httpx.Response(500)))
     with pytest.raises(httpx.HTTPError):
         await box.heartbeat()

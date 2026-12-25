@@ -39,15 +39,15 @@ export const installMcpMarketItem = (slug: string, credentials: Record<string, s
 export const startMcpMarketOAuth = (input: { slug: string; auth_method: string; credentials?: Record<string, string>; client_id?: string; client_secret?: string }) =>
   apiPost<OAuthStartResult>('/v1/mcp-market/oauth/start', input);
 export async function getMcpMarketOAuthStatus(flowId: string): Promise<{ status: string; authorization_url?: string; error?: string; result?: { server_id?: string; action?: string } }> {
-  return unwrapData(await apiPost(`/v1/mcp-market/oauth/status/${encodeURIComponent(flowId)}`));
+  return apiGet(`/v1/mcp-market/oauth/status/${encodeURIComponent(flowId)}`);
 }
-export async function cancelMcpMarketOAuth(flowId: string): Promise<void> { await apiRequest<unknown>(`/v1/mcp-market/oauth/cancel/${encodeURIComponent(flowId)}`); }
+export async function cancelMcpMarketOAuth(flowId: string): Promise<void> { await apiPost(`/v1/mcp-market/oauth/cancel/${encodeURIComponent(flowId)}`); }
 export const submitMcpToMarketplace = (input: { source_server_id: string; category: string; version: string; summary?: string; note?: string; tags?: string[] }) =>
   apiPost<McpMarketSubmission>('/v1/mcp-market/submissions', input);
 export async function getMyMcpMarketSubmissions(): Promise<McpMarketSubmission[]> {
-  return unwrapData<{ items: McpMarketSubmission[] }>(await apiDelete('/v1/mcp-market/submissions')).items || [];
+  return (await apiGet<{ items: McpMarketSubmission[] }>('/v1/mcp-market/submissions')).items || [];
 }
-export async function withdrawMcpMarketSubmission(submissionId: string): Promise<void> { await apiRequest(`/v1/mcp-market/submissions/${encodeURIComponent(submissionId)}`); }
+export async function withdrawMcpMarketSubmission(submissionId: string): Promise<void> { await apiDelete(`/v1/mcp-market/submissions/${encodeURIComponent(submissionId)}`); }
 
 export function uploadMySkill(file: File): Promise<{ id: string; skipped?: unknown[] }> {
   const form = new FormData(); form.append('file', file);
@@ -111,6 +111,6 @@ export const skillMarketSource: MarketplaceFetchers = { loadList: getMarketplace
 export const submitSkillToMarketplace = (input: { skill_id: string; note?: string; category?: string; summary?: string }) =>
   apiPost<MarketplaceSubmission>('/v1/marketplace/submissions', { skill_id: input.skill_id, note: input.note || '', category: input.category || '', summary: input.summary || '' });
 export async function getMySkillSubmissions(): Promise<MarketplaceSubmission[]> {
-  return unwrapData<{ items: MarketplaceSubmission[] }>(await apiDelete('/v1/marketplace/submissions')).items || [];
+  return (await apiGet<{ items: MarketplaceSubmission[] }>('/v1/marketplace/submissions')).items || [];
 }
-export async function withdrawSkillSubmission(submissionId: string): Promise<void> { await apiRequest(`/v1/marketplace/submissions/${encodeURIComponent(submissionId)}`); }
+export async function withdrawSkillSubmission(submissionId: string): Promise<void> { await apiDelete(`/v1/marketplace/submissions/${encodeURIComponent(submissionId)}`); }

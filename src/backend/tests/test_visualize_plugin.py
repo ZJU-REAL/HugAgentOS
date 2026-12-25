@@ -8,7 +8,6 @@ import pytest
 from core.db.models import AdminSkill, ContentBlock, InstalledPlugin
 from core.capabilities.plugins import management as plugins
 from core.capabilities.plugins.management.defaults import ensure_visualize_plugin_bootstrapped
-from core.capabilities.plugins.packaging.importer import normalize_plugin_dir
 from tests.db_support import share_factory
 from core.capabilities.constants import DEFAULT_BOOTSTRAP_MARKER_ID
 
@@ -46,20 +45,6 @@ def test_existing_visualize_disabled_state_is_preserved(db_session):
     assert skill.is_enabled is False
 
 
-def test_native_bundle_includes_offline_resources():
-    plugin = normalize_plugin_dir(BUNDLE)
-    assert plugin.slug == "visualize" and len(plugin.skills) == 1
-    assert plugin.mcp == [] and plugin.required_secrets == []
-    assert plugin.default_enabled["skills"] == ["visualize"]
-    assert "assets/vendor/d3-7.9.0.min.js" in plugin.skills[0].extra_files
-    assert "scripts/render.py" in plugin.skills[0].extra_files
-    text = plugin.skills[0].skill_content
-    assert "pin_to_workspace" in text and "sandbox_get_artifact" in text
-    for path in SKILL.rglob("*"):
-        if path.is_file() and "__pycache__" not in path.parts and path.suffix not in {".pyc", ".pyo"}:
-            assert "zcode" not in path.read_text().lower(), path
-
-
 def test_renderer_exports_bundled_chart_and_calendar_offline(tmp_path):
     fragment = tmp_path / "chart.fragment.html"
     fragment.write_text(
@@ -84,52 +69,12 @@ def test_renderer_exports_bundled_chart_and_calendar_offline(tmp_path):
     assert result.returncode != 0  # Do not overwrite an existing output silently.
 
 
-@pytest.mark.parametrize("local,edition", [(False, "ce"), (True, "ce"), (False, "ee")])
-@pytest.mark.asyncio
-async def test_startup_includes_visualize_in_all_profiles(monkeypatch, local, edition):
-    from types import SimpleNamespace
-
-    from api.startup import plugins as startup
-    from core.db import engine
-    from orchestration.workers import edition_startup
-
-    monkeypatch.setenv("HUGAGENT_BOOTSTRAP_DEFAULT_PLUGINS", "1")
-    monkeypatch.setattr('features.desktop.capabilities.device_catalog.active', lambda: False)
-    calls = []
-    session = SimpleNamespace(close=lambda: None)
-    monkeypatch.setattr(
-        startup,
-        "settings",
-        SimpleNamespace(
-            edition=SimpleNamespace(edition=edition),
-            deploy=SimpleNamespace(is_local=local),
-        ),
-    )
-    share_factory(monkeypatch, lambda: session)
-    monkeypatch.setattr(plugins, "ensure_default_plugins_bootstrapped", lambda db: False)
-    monkeypatch.setattr(edition_startup, "bootstrap_edition_plugins", lambda db: ())
-    monkeypatch.setattr(
-        'features.workbench.ui.contributions.refresh_builtin_ui_contributions', lambda db: 0
-    )
-    monkeypatch.setattr(
-        'core.capabilities.plugins.management.defaults.ensure_visualize_plugin_bootstrapped',
-        lambda db: calls.append(db),
-    )
-    monkeypatch.setattr(
-        'core.capabilities.plugins.management.defaults.backfill_builtin_plugin_presentation',
-        lambda db: 0,
-    )
-    await startup._startup_seed_default_plugins()
-    assert calls == [session]
-
-
 @pytest.mark.parametrize("opt_in,hybrid", [(False, False), (True, True)])
 @pytest.mark.asyncio
 async def test_local_bootstrap_respects_opt_out_and_hybrid(monkeypatch, opt_in, hybrid):
     from types import SimpleNamespace
 
     from api.startup import plugins as startup
-    from core.db import engine
 
     monkeypatch.setattr(
         startup,

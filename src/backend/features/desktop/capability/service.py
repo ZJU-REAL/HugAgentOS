@@ -6,7 +6,6 @@ import base64
 import hashlib
 import hmac
 import json
-import logging
 import os
 import re
 import secrets
@@ -21,7 +20,6 @@ from core.db.models import ContentBlock
 from features.desktop.capability.credentials import CapabilityContentRejected
 from features.desktop.capability.entities import build_user_agent_manifest, build_user_plugin_manifest, resolve_agent_bundle, resolve_plugin_bundle
 
-# Public entry points remain stable for route consumers; implementations own their state.
 from features.desktop.capability.mcp import build_user_capability_manifest, invoke_gateway_tool, resolve_gateway_tool
 from features.desktop.capability.models import build_user_model_manifest, resolve_model_gateway_target
 from features.desktop.capability.security import (
@@ -29,8 +27,6 @@ from features.desktop.capability.security import (
     invalidate_model_gateway_cache,
 )
 from features.desktop.capability.skills import build_user_skill_manifest, resolve_skill_bundle
-
-logger = logging.getLogger(__name__)
 
 # Access tokens are memory-only credentials; only the shell renews them from
 # its still-valid session.
@@ -45,8 +41,6 @@ _SECRET_BLOCK_ID = "desktop_capability_secret"
 
 _secret_cache: Optional[str] = None
 _secret_lock = threading.Lock()
-
-# ── 签名密钥（DB 持久化，进程间/重启共享） ──────────────────────────────
 
 def _load_or_create_secret() -> str:
     global _secret_cache
@@ -79,8 +73,6 @@ def _load_or_create_secret() -> str:
 def _sign(data: bytes) -> str:
     key = _load_or_create_secret().encode("utf-8")
     return hmac.new(key, data, hashlib.sha256).hexdigest()
-
-# ── token 签发 / 校验 ───────────────────────────────────────────────────
 
 def is_desktop_shell_control(authorization: str, origin: Optional[str]) -> bool:
     """Only the shell process secret authorizes local capability management."""

@@ -76,10 +76,17 @@ def revision(detail):
     return hashlib.sha256(json.dumps(detail, sort_keys=True, default=str).encode()).hexdigest()
 
 
-def listing(db, kind, slug, detail):
-    if snapshot := active(db, kind, slug):
-        detail.update({k: snapshot["detail"][k] for k in ("version", "skills_count") if k in snapshot["detail"]})
-    return detail
+def apply_active_versions(db, kind, items, *, id_key):
+    """Show the active version on listed items; one query finds which of them have any."""
+    pointers = {POINTER + key(kind, slug): slug for slug in (str(item.get(id_key)) for item in items)}
+    if not pointers:
+        return
+    rows = db.query(ContentBlock.id).filter(ContentBlock.id.in_(list(pointers))).all()
+    versioned = {pointers[row.id] for row in rows}
+    for item in items:
+        slug = str(item.get(id_key))
+        if slug in versioned and (snapshot := active(db, kind, slug)):
+            item.update({k: snapshot["detail"][k] for k in ("version", "skills_count") if k in snapshot["detail"]})
 
 
 def revision_token(db, kind, slug, current):
@@ -145,7 +152,7 @@ def _store_snapshot(db, history, payload) -> str:
     return ident
 
 
-def save(db, kind, slug, snapshot, current, expected, target=None):
+def save(db, kind, slug, snapshot, expected, target=None):
     """Atomically compare source + pointer; immutable snapshots and active content."""
     from features.marketplace.versions.archive import fail
     from features.marketplace.versions.sources import activate, capture, connector_snapshot, lock_source, source_detail

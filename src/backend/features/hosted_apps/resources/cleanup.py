@@ -42,9 +42,10 @@ def _finish(db, resource_id, outcome):
 
 
 async def close(row):
-    """Stop an application worker. Database steps and network waits never overlap."""
+    """Database steps and network waits never overlap."""
     from core.capabilities.plugins.resources.service import request
     from core.sandbox.factory import get_sandbox_provider
+    from core.sandbox.processes.completion import interrupt_process
 
     begun = await run_in_session(_begin, row.resource_id)
     if begun is None:
@@ -58,12 +59,8 @@ async def close(row):
             if target.get("provider") != provider.name:
                 await run_in_session(_finish, row.resource_id, "release_failed")
                 raise HTTPException(503, "resource_cleanup_scope_unavailable")
-            result = await provider.write_stdin(
-                target["process_id"],
-                sandbox_session_id=runtime_session(row),
-                user_id=row.user_id,
-                chars="\x03",
-                yield_time_ms=1000,
+            result = await interrupt_process(
+                provider, target["process_id"], session_id=runtime_session(row), user_id=row.user_id
             )
             if not result or result.get("exit_code") is None:
                 await run_in_session(_finish, row.resource_id, "release_failed")

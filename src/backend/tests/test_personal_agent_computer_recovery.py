@@ -152,29 +152,22 @@ def test_maintenance_marks_degraded_only_on_real_failures(monkeypatch, failure, 
     assert row.computer_status == status
 
 
-def test_computer_with_legacy_space_mounts_is_replaced():
+@pytest.mark.parametrize("legacy", [True, False])
+def test_only_a_computer_with_legacy_space_mounts_is_replaced(legacy):
     from core.files.constants import MOUNT_REVISION_TAG
-    box = SimpleNamespace(id="legacy", kill=AsyncMock(),
-                          get_info=AsyncMock(return_value=SimpleNamespace(metadata={MOUNT_REVISION_TAG: "any"})))
+    metadata = {MOUNT_REVISION_TAG: "any"} if legacy else {"hugagent-owner": "personal-agent"}
+    box = SimpleNamespace(id="box", kill=AsyncMock(), get_info=AsyncMock(return_value=SimpleNamespace(metadata=metadata)))
     provider = object.__new__(PersonalSandboxProvider)
     admission = SimpleNamespace(release=AsyncMock())
     provider._sandbox_admission = Mock(return_value=admission)
-
+    if not legacy:
+        asyncio.run(provider._check_alive(box))
+        box.kill.assert_not_awaited()
+        return
     with pytest.raises(ComputerGone):
         asyncio.run(provider._check_alive(box))
-
     box.kill.assert_awaited_once()
-    admission.release.assert_awaited_once_with("legacy")
-
-
-def test_computer_without_space_mounts_is_kept():
-    box = SimpleNamespace(id="current", kill=AsyncMock(),
-                          get_info=AsyncMock(return_value=SimpleNamespace(metadata={"hugagent-owner": "personal-agent"})))
-    provider = object.__new__(PersonalSandboxProvider)
-
-    asyncio.run(provider._check_alive(box))
-
-    box.kill.assert_not_awaited()
+    admission.release.assert_awaited_once_with("box")
 
 
 def test_new_computer_mounts_no_account_spaces(monkeypatch, tmp_path):

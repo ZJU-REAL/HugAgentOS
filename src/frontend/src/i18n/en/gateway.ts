@@ -1,4 +1,3 @@
-/** 英文字典：外部模型网关管理（admin/GatewayManager）。key 为中文原文，value 为英文译文。 */
 export const GATEWAY_DICT: Record<string, string> = {
   '已封禁': 'Blocked',
   '限速': 'Rate limits',

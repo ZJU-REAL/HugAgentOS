@@ -1,7 +1,7 @@
 // One `/health` round trip on loopback.
 import http from 'node:http';
 import { formatStatus } from '../net/index.ts';
-import { localServerStrings as S } from '../strings/index.ts';
+import { localServerStrings as S } from '../strings/local-server.ts';
 
 /** The `service` the backend's `/health` reports (src/backend/api/health.py): part of the
  *  protocol, the same for every brand. */

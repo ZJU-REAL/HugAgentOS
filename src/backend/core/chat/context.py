@@ -6,7 +6,7 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from pydantic import ValidationError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from core.auth.users import UserService
 from core.capabilities.catalog.resolver import resolve_all_runtime_enabled
@@ -166,7 +166,7 @@ def resolve_enabled_capabilities(
 def _apply_desktop_cloud_bridge(ids, kind: str):
     try:
         apply = bridge_gateway.apply_to_enabled_skill_ids if kind == "skill" else bridge_gateway.apply_to_enabled_mcp_ids
-        return apply(list(ids) if ids is not None else None)
+        return apply(list(ids))
     except Exception:  # noqa: BLE001
         return ids
 
@@ -197,8 +197,6 @@ def build_runtime_context(
         "enabled_kbs": enabled_kbs, "memory_enabled": memory_enabled,
         "memory_write_enabled": memory_write_enabled, "reranker_enabled": reranker_enabled,
     }
-
-
 
 
 def _referenced_file_ids(*file_lists: Any) -> List[str]:
@@ -257,7 +255,11 @@ def collect_historical_attachments(
             return []
         row_by_id = {
             r.artifact_id: r
-            for r in db.query(ArtifactModel).filter(ArtifactModel.artifact_id.in_(file_ids_in_order)).all()
+            # The files' extracted text stays in the database: only their summaries are listed.
+            for r in db.query(ArtifactModel)
+            .options(defer(ArtifactModel.parsed_text))
+            .filter(ArtifactModel.artifact_id.in_(file_ids_in_order))
+            .all()
         }
 
     items: List[Dict[str, Any]] = []

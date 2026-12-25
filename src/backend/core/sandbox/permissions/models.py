@@ -18,12 +18,7 @@ def danger_categories(reasons: Sequence[str]) -> Set[str]:
 
 @dataclass(frozen=True)
 class Grant:
-    """A user-authorized local directory.
-
-    ``mode`` is ``"read"`` or ``"readwrite"``. A read-only grant lets the agent
-    read inside the directory but a write-intent command targeting it is treated
-    as out-of-scope.
-    """
+    """A user-authorized local directory; ``mode`` is ``"read"`` or ``"readwrite"``."""
 
     path: str
     mode: str = "readwrite"
@@ -31,18 +26,12 @@ class Grant:
 
 @dataclass(frozen=True)
 class Policy:
-    """User-configurable local-execution policy.
+    """User-configurable local-execution policy; dispositions are block / confirm / allow.
 
-    ``out_of_scope``: disposition when a command targets a path outside the
-    workspace root and outside every grant. One of ``block`` / ``confirm`` /
-    ``allow``.
-
-    ``workspace_write``: global write disposition (named for backward-compatible
-    preset storage). ``strict`` sets it to ``block`` so neither the workspace nor
-    an otherwise read-write Grant can be modified.
-
-    ``danger``: per-category disposition. Missing categories fall back to the
-    built-in defaults below.
+    ``out_of_scope`` applies to paths outside the workspace root and every grant.
+    ``workspace_write`` is the disposition of **every** write (stored presets fixed the
+    name): ``block`` also covers read-write grants. ``danger`` overrides DEFAULT_DANGER per
+    category.
     """
 
     out_of_scope: str = "confirm"
@@ -55,19 +44,12 @@ class Policy:
 
 @dataclass
 class EvalResult:
-    """Outcome of :func:`evaluate_local_command`.
-
-    ``decision`` is the string the caller acts on. ``reasons`` is a list of
-    human-readable triggers for the audit log (ticket #07 AC: judgements are
-    recorded).
-    """
+    """Outcome of :func:`evaluate_local_command`; ``reasons`` go to the audit log."""
 
     decision: str
     reasons: List[str] = field(default_factory=list)
-    # Canonical host paths that this command is expected to modify.  The bash
-    # wrapper uses these only after the policy decision has allowed/confirmed
-    # the command, to build a one-shot OS-sandbox writable set.  Read operands
-    # (for example the source of ``cp``) must never appear here.
+    # Canonical host paths the command is expected to modify: the one-shot OS-sandbox writable
+    # set once the command is allowed. Read operands (the source of ``cp``) must never appear.
     write_paths: List[str] = field(default_factory=list)
 
     def __bool__(self) -> bool:  # allow `if result:` truthiness on allow

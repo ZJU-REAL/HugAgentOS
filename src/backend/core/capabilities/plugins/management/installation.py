@@ -4,16 +4,14 @@ from __future__ import annotations
 
 import base64
 import logging
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from core.capabilities.constants import DEFAULT_BOOTSTRAP_MARKER_ID, DEFAULT_BOOTSTRAP_PLUGIN_SLUGS
 from core.capabilities.mcp import user_grants
-from core.db.models import AdminMcpServer, AdminSkill, ContentBlock, InstalledPlugin
-from core.infra.exceptions import ResourceNotFoundError
-from core.infra.time import utc_now
 from core.capabilities.plugins.management import components as plugin_components
 from core.capabilities.plugins.management import details as plugin_details
-from core.harness.registry.marketplace_catalog import marketplace_catalog
 from core.capabilities.plugins.management import packages as plugin_packages
 from core.capabilities.plugins.management import projection as plugin_projection
 from core.capabilities.plugins.packaging import sources as plugin_sources
@@ -21,12 +19,141 @@ from core.capabilities.plugins.packaging.archive import extract_plugin_zip
 from core.capabilities.plugins.packaging.importer import normalize_plugin_dir
 from core.capabilities.plugins.packaging.models import NormalizedPlugin
 from core.capabilities.skills.store import write as skill_store
+from core.db.models import AdminMcpServer, AdminSkill, ContentBlock, InstalledPlugin
 from core.harness.registry.build_governance import resolve_plugin_import_ontology_validation
+from core.harness.registry.marketplace_catalog import marketplace_catalog
+from core.infra.exceptions import ResourceNotFoundError
+from core.infra.time import utc_now
 from sqlalchemy.orm import Session, load_only
 from sqlalchemy.orm.attributes import flag_modified
-from core.capabilities.constants import DEFAULT_BOOTSTRAP_MARKER_ID, DEFAULT_BOOTSTRAP_PLUGIN_SLUGS
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class _Components:
+    """What an installation holds, and how each part got there."""
+
+    skill_ids: List[str] = field(default_factory=list)
+    server_ids: List[str] = field(default_factory=list)
+    imported: List[Dict[str, str]] = field(default_factory=list)
+    adapted: List[Dict[str, str]] = field(default_factory=list)
+
+
+def _apply_components(
+    db: Session,
+    np: NormalizedPlugin,
+    *,
+    owner_user_id: Optional[str],
+    secrets: Dict[str, str],
+    validate_ontology_build: bool,
+) -> _Components:
+    """Upsert the package's skills (minus those excluded in the marketplace) and MCP servers."""
+    out = _Components()
+    default_skills = set(np.default_enabled.get("skills") or [])
+    default_mcp = set(np.default_enabled.get("mcp") or [])
+    excluded = plugin_details.get_market_skill_exclusions(db, np.slug)
+    skills = [sk for sk in np.skills if sk.name not in excluded]
+    # Sibling skill name → final skill_id mapping (used to rewrite inter-skill ../<name> relative references)
+    sibling_ids = {
+        sk.name: plugin_sources.make_skill_id(np.slug, sk.name, owner_user_id) for sk in skills
+    }
+    for sk in skills:
+        sid = plugin_components.apply_skill(
+            db,
+            sk,
+            slug=np.slug,
+            owner_user_id=owner_user_id,
+            secrets=secrets,
+            required_secrets=np.required_secrets,
+            enabled=(sk.name in default_skills) or not default_skills,
+            validate_ontology_build=validate_ontology_build,
+            sibling_ids=sibling_ids,
+        )
+        out.skill_ids.append(sid)
+        out.imported.append({"type": "skill", "id": sid, "name": sk.name})
+
+    for mc in np.mcp:
+        sid = plugin_components._apply_mcp(
+            db,
+            mc,
+            slug=np.slug,
+            owner_user_id=owner_user_id,
+            enabled=(mc.name in default_mcp),
+            validate_ontology_build=validate_ontology_build,
+        )
+        out.server_ids.append(sid)
+        entry = {"type": "mcp", "id": sid, "name": mc.name}
+        if mc.needs_runtime:
+            out.adapted.append({**entry, "note": mc.note or "stdio MCP 已装上但禁用，需运行时"})
+        else:
+            out.imported.append(entry)
+    return out
+
+
+def _remove_stale_components(
+    db: Session,
+    slug: str,
+    owner_user_id: Optional[str],
+    previous: Dict[str, Any],
+    current: _Components,
+) -> List[str]:
+    """Delete components of the previous version that the new manifest dropped.
+
+    A plugin update is a replacement of its declared component set; otherwise retired
+    tools/skills remain visible forever. Returns the removed skill ids.
+    """
+    stale_skill_ids = set(plugin_sources.component_keys(previous, "skills")) - set(
+        current.skill_ids
+    )
+    stale_server_ids = set(plugin_sources.component_keys(previous, "mcp")) - set(current.server_ids)
+    removed_skill_ids: List[str] = []
+    if stale_skill_ids:
+        removed_skill_ids = skill_store.delete(
+            db,
+            db.query(AdminSkill)
+            .options(load_only(AdminSkill.skill_id))  # not the attachments
+            .filter(
+                AdminSkill.skill_id.in_(stale_skill_ids),
+                AdminSkill.source_plugin == slug,
+                AdminSkill.owner_user_id == owner_user_id,  # None renders IS NULL
+            )
+            .all(),
+        )
+    if stale_server_ids:
+        user_grants.forget(db, stale_server_ids)
+        (
+            db.query(AdminMcpServer)
+            .filter(
+                AdminMcpServer.server_id.in_(stale_server_ids),
+                AdminMcpServer.source_plugin == slug,
+                AdminMcpServer.owner_user_id == owner_user_id,
+            )
+            .delete(synchronize_session=False)
+        )
+    return removed_skill_ids
+
+
+def _save_installation(
+    db: Session,
+    existing: Optional[InstalledPlugin],
+    install_id: str,
+    fields: Dict[str, Any],
+    created_by: Optional[str],
+) -> str:
+    """Write the installation record; returns ``installed`` or ``updated``."""
+    now = utc_now()
+    fields = {**fields, "updated_at": now}
+    if existing is None:
+        db.add(
+            InstalledPlugin(install_id=install_id, created_at=now, created_by=created_by, **fields)
+        )
+        return "installed"
+    for key, val in fields.items():
+        setattr(existing, key, val)
+    for col in ("component_ids", "import_report", "ui_contributions"):
+        flag_modified(existing, col)
+    return "updated"
 
 
 def apply_normalized(
@@ -56,117 +183,30 @@ def apply_normalized(
         return staged
     previous_component_ids = dict(existing.component_ids or {}) if existing is not None else {}
     ontology_policy = resolve_plugin_import_ontology_validation(db, owner_user_id)
-
-    de_skills = set(np.default_enabled.get("skills") or [])
-    de_mcp = set(np.default_enabled.get("mcp") or [])
-
-    # Skills the admin removed from the marketplace: excluded at install time (applies uniformly to builtin/uploaded packages)
-    excluded = plugin_details.get_market_skill_exclusions(db, np.slug)
-    install_skills = [sk for sk in np.skills if sk.name not in excluded]
-
-    imported: List[Dict[str, str]] = []
-    adapted: List[Dict[str, str]] = []
-    skill_ids: List[str] = []
-    server_ids: List[str] = []
-
-    # Sibling skill name → final skill_id mapping (used to rewrite inter-skill ../<name> relative references)
-    sibling_ids = {
-        sk.name: plugin_sources.make_skill_id(np.slug, sk.name, owner_user_id)
-        for sk in install_skills
+    components = _apply_components(
+        db,
+        np,
+        owner_user_id=owner_user_id,
+        secrets=secrets,
+        validate_ontology_build=ontology_policy.enabled,
+    )
+    import_report = {
+        "imported": components.imported,
+        "adapted": components.adapted,
+        "dropped": np.dropped,
     }
-
-    for sk in install_skills:
-        sid = plugin_components.apply_skill(
-            db,
-            sk,
-            slug=np.slug,
-            owner_user_id=owner_user_id,
-            secrets=secrets,
-            required_secrets=np.required_secrets,
-            enabled=(sk.name in de_skills) or not de_skills,
-            validate_ontology_build=ontology_policy.enabled,
-            sibling_ids=sibling_ids,
-        )
-        skill_ids.append(sid)
-        imported.append({"type": "skill", "id": sid, "name": sk.name})
-
-    for mc in np.mcp:
-        sid = plugin_components._apply_mcp(
-            db,
-            mc,
-            slug=np.slug,
-            owner_user_id=owner_user_id,
-            enabled=(mc.name in de_mcp),
-            validate_ontology_build=ontology_policy.enabled,
-        )
-        server_ids.append(sid)
-        if mc.needs_runtime:
-            adapted.append(
-                {
-                    "type": "mcp",
-                    "id": sid,
-                    "name": mc.name,
-                    "note": mc.note or "stdio MCP 已装上但禁用，需运行时",
-                }
-            )
-        else:
-            imported.append({"type": "mcp", "id": sid, "name": mc.name})
-
-    import_report = {"imported": imported, "adapted": adapted, "dropped": np.dropped}
     if np.package_dir and np.ui:
         from core.capabilities.plugins.packaging.runtime_assets import retain
 
         import_report["package_revision"] = retain(db, Path(np.package_dir))
-    component_ids = {"skills": skill_ids, "mcp": server_ids, "prompts": []}
+    removed_skill_ids = _remove_stale_components(
+        db, np.slug, owner_user_id, previous_component_ids, components
+    )
 
-    # A plugin update is a replacement of its declared component set. Remove
-    # components that belonged to the previous version but no longer appear in
-    # the new manifest; otherwise retired tools/skills remain visible forever.
-    stale_skill_ids = set(plugin_sources.component_keys(previous_component_ids, "skills")) - set(
-        skill_ids
-    )
-    stale_server_ids = set(plugin_sources.component_keys(previous_component_ids, "mcp")) - set(
-        server_ids
-    )
-    owner_skill_filter = (
-        AdminSkill.owner_user_id == owner_user_id
-        if owner_user_id is not None
-        else AdminSkill.owner_user_id.is_(None)
-    )
-    owner_mcp_filter = (
-        AdminMcpServer.owner_user_id == owner_user_id
-        if owner_user_id is not None
-        else AdminMcpServer.owner_user_id.is_(None)
-    )
-    removed_skill_ids: List[str] = []
-    if stale_skill_ids:
-        removed_skill_ids = skill_store.delete(
-            db,
-            db.query(AdminSkill)
-            .options(load_only(AdminSkill.skill_id))  # not the attachments
-            .filter(
-                AdminSkill.skill_id.in_(stale_skill_ids),
-                AdminSkill.source_plugin == np.slug,
-                owner_skill_filter,
-            )
-            .all(),
-        )
-    if stale_server_ids:
-        user_grants.forget(db, stale_server_ids)
-        (
-            db.query(AdminMcpServer)
-            .filter(
-                AdminMcpServer.server_id.in_(stale_server_ids),
-                AdminMcpServer.source_plugin == np.slug,
-                owner_mcp_filter,
-            )
-            .delete(synchronize_session=False)
-        )
-
-    now = utc_now()
     # Display metadata for the installed record: UI-configured market metadata
     # (DB override → builtin seed) wins over whatever the manifest carried.
     market_meta = marketplace_catalog().plugin_metadata(db, np.slug)
+    component_ids = {"skills": components.skill_ids, "mcp": components.server_ids, "prompts": []}
     fields = dict(
         slug=np.slug,
         name=market_meta.get("display_name") or np.name,
@@ -181,20 +221,8 @@ def apply_normalized(
         # Reinstall/upgrade re-reads the manifest, so a plugin that dropped its
         # ``ui`` block correctly ends up with NULL here and loses its interface.
         ui_contributions=np.ui,
-        updated_at=now,
     )
-    if existing is not None:
-        for key, val in fields.items():
-            setattr(existing, key, val)
-        for col in ("component_ids", "import_report", "ui_contributions"):
-            flag_modified(existing, col)
-        action = "updated"
-    else:
-        db.add(
-            InstalledPlugin(install_id=install_id, created_at=now, created_by=created_by, **fields)
-        )
-        action = "installed"
-
+    action = _save_installation(db, existing, install_id, fields, created_by)
     db.commit()
     plugin_projection.refresh_after_change(owner_user_id, removed_skill_ids)
     plugin_projection._project_plugin_to_store(
@@ -225,8 +253,8 @@ def apply_normalized(
         np.slug,
         np.kind,
         owner_user_id or "global",
-        len(skill_ids),
-        len(server_ids),
+        len(components.skill_ids),
+        len(components.server_ids),
         len(np.dropped),
         ontology_policy.enabled,
         ontology_policy.forced,
@@ -252,36 +280,25 @@ def install_plugin(
     """Install a marketplace plugin package (filesystem default / marketplace, or a DB-published marketplace package)."""
     from core.harness.registry.package_sources import package_source
 
-    plugin_details.get_plugin_detail(slug, db)
-    source_archive = package_source("marketplace").archive(db, slug)
-    if source_archive is not None:
-        with extract_plugin_zip(source_archive) as root:
-            return import_plugin(
-                db, root, owner_user_id=owner_user_id, secrets=secrets or {}, created_by=created_by
-            )
     plugin_dir = plugin_sources.resolve_plugin_dir(slug)
-    if plugin_dir is not None:
-        np = normalize_plugin_dir(plugin_dir)
-        return apply_normalized(
-            db,
-            np,
-            owner_user_id=owner_user_id,
-            secrets=secrets or {},
-            source="builtin",
-            created_by=created_by,
-        )
-    # DB-published marketplace package: extract the original zip and go through the same path as import
-    row = plugin_packages.market_row(db, slug)
-    if row is not None:
-        with extract_plugin_zip(base64.b64decode(row.package_b64)) as plugin_root:
-            return import_plugin(
+    row = plugin_packages.market_row(db, slug) if plugin_dir is None else None
+    if plugin_dir is None and row is None:
+        raise ResourceNotFoundError("plugin", slug)
+    raw = package_source("marketplace").archive(db, slug)
+    if raw is None:
+        if plugin_dir is not None:
+            return apply_normalized(
                 db,
-                plugin_root,
+                normalize_plugin_dir(plugin_dir),
                 owner_user_id=owner_user_id,
                 secrets=secrets or {},
+                source="builtin",
                 created_by=created_by,
             )
-    raise ResourceNotFoundError("plugin", slug)
+        raw = base64.b64decode(row.package_b64)
+    return import_plugin_from_zip(
+        db, raw, owner_user_id=owner_user_id, secrets=secrets, created_by=created_by
+    )
 
 
 def ensure_default_plugins_bootstrapped(db: Session) -> bool:
@@ -294,24 +311,12 @@ def ensure_default_plugins_bootstrapped(db: Session) -> bool:
 
     Returns ``True`` only when this call completes the first bootstrap.
     """
-    marker = (
-        db.query(ContentBlock)
-        .filter(ContentBlock.id == DEFAULT_BOOTSTRAP_MARKER_ID)
-        .first()
-    )
-    if marker is not None:
+    if db.get(ContentBlock, DEFAULT_BOOTSTRAP_MARKER_ID) is not None:
         return False
 
-    installed: List[str] = []
     try:
         for slug in DEFAULT_BOOTSTRAP_PLUGIN_SLUGS:
-            install_plugin(
-                db,
-                slug,
-                owner_user_id=None,
-                created_by="system_bootstrap",
-            )
-            installed.append(slug)
+            install_plugin(db, slug, owner_user_id=None, created_by="system_bootstrap")
     except Exception:
         db.rollback()
         raise
@@ -319,7 +324,7 @@ def ensure_default_plugins_bootstrapped(db: Session) -> bool:
     db.add(
         ContentBlock(
             id=DEFAULT_BOOTSTRAP_MARKER_ID,
-            payload={"version": 1, "plugins": installed},
+            payload={"version": 1, "plugins": list(DEFAULT_BOOTSTRAP_PLUGIN_SLUGS)},
             updated_by="system_bootstrap",
         )
     )

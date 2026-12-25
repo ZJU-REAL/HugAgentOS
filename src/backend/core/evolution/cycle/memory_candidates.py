@@ -8,7 +8,7 @@ from typing import Any, Dict, List
 from core.evolution.constants import ASSET_MEMORY, ASSET_SKILL, RISK_HIGH, RISK_MEDIUM
 from core.evolution.cycle import candidate_records
 from core.evolution.evidence.credit import aggregate_finding, confidence_from_evidence
-from core.evolution.ir import EvolutionIR, InvariantViolation, Rollback, validate_ir
+from core.evolution.ir import EvolutionIR, Rollback
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +69,6 @@ def memory_candidates(
         if not decision.may_produce_candidate:
             continue
 
-        refs = [op.memory_ref for op in user_ops][:20]
         ir = EvolutionIR(
             target_kind="memory",
             target_asset_id="mem-" + hashlib.sha256(user_id.encode("utf-8")).hexdigest()[:12],
@@ -77,27 +76,22 @@ def memory_candidates(
             operation="merge" if any(op.operation == "merge" for op in user_ops) else "reweight",
             hypothesis=f"记忆库有 {len(user_ops)} 处需要重组：{reasons}",
             changes=[{"user_id": user_id, "operations": [op.to_dict() for op in user_ops]}],
-            evidence_refs=refs,
+            evidence_refs=[op.memory_ref for op in user_ops][:20],
             risk_tier=RISK_MEDIUM,
             scope={"level": "user", "user_id": user_id},
             rollback=Rollback(version_id="current", triggers=["user_disable"]),
             evaluation_plan={"replay_set": "personal", "primary_metric": "task_success"},
         )
-        try:
-            validate_ir(ir, credit_decision=decision.to_dict(), allowed_scopes=["user", "workspace"])
-        except InvariantViolation as violation:
-            logger.info("[evolution-loop] memory candidate rejected: %s", violation.code)
-            continue
-        if dry_run:
-            created.append({"dry_run": True, "kind": "memory", "user_id": user_id})
-            continue
-        candidate_id = candidate_records.persist_candidate(
-            ir, credit=decision.to_dict(), proposer="memory_engine", evidence_refs=refs
+        created += candidate_records.submit_candidate(
+            ir,
+            decision=decision,
+            proposer="memory_engine",
+            label="memory candidate",
+            entry={"kind": "memory", "user_id": user_id},
+            created_extra={"operations": len(user_ops)},
+            dry_run=dry_run,
+            allowed_scopes=["user", "workspace"],
         )
-        if candidate_id:
-            created.append(
-                {"candidate_id": candidate_id, "kind": "memory", "user_id": user_id, "operations": len(user_ops)}
-            )
     return created
 
 
@@ -116,6 +110,7 @@ def intent_skill_candidates(
 
     by_episode = {str(v.get("episode_id") or ""): v for v in views}
     created: List[Dict[str, Any]] = []
+    stores: Dict[str, List[Any]] = {}  # each user's procedures are read once, however many intents they share
 
     for finding in findings:
         cluster = finding.get("cluster") or {}
@@ -141,7 +136,7 @@ def intent_skill_candidates(
             hypothesis=reason,
             views=episodes,
             intent_cluster=cluster,
-            procedures=procedures_for_cluster(cluster, views),
+            procedures=procedures_for_cluster(cluster, views, stores),
             operation="new",
             base_version="v0",
             risk_tier=RISK_HIGH,
@@ -176,8 +171,10 @@ def intent_skill_candidates(
     return created
 
 
-def procedures_for_cluster(cluster: Dict[str, Any], views: List[Dict[str, Any]]) -> List[Dict[str, str]]:
-    """Return procedural memories retrieved during this intent's episodes."""
+def procedures_for_cluster(
+    cluster: Dict[str, Any], views: List[Dict[str, Any]], stores: Dict[str, List[Any]],
+) -> List[Dict[str, str]]:
+    """Procedural memories retrieved during this intent's episodes; ``stores`` keeps what was read per user."""
     from core.evolution.generators.memory_scan import procedural_records, to_records
     from core.memory.constants import LAYER_FACT
     from core.memory.ref_shadow import build_ref_id
@@ -196,13 +193,15 @@ def procedures_for_cluster(cluster: Dict[str, Any], views: List[Dict[str, Any]])
     procedures: List[Dict[str, str]] = []
     for user_id in users:
         try:
-            from core.memory.service import get_all_memories
+            if user_id not in stores:
+                from core.memory.service import get_all_memories
 
-            raw = candidate_records.run_async(get_all_memories(user_id, top_k=500))
+                raw = candidate_records.run_async(get_all_memories(user_id, top_k=500))
+                stores[user_id] = procedural_records(to_records(raw))
         except Exception as exc:  # noqa: BLE001
             logger.debug("[evolution-loop] procedure lookup failed for %s: %s", user_id, exc)
             continue
-        for record in procedural_records(to_records(raw)):
+        for record in stores[user_id]:
             ref = build_ref_id(
                 layer=LAYER_FACT, user_id=user_id, workspace_id=record.workspace_id, content_hash=record.content_hash
             )

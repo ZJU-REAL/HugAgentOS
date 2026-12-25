@@ -5,9 +5,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from core.infra.responses import success_response
 
 from personal_agent.api.schemas import WorkspaceFile
-from personal_agent.api.dependencies import service
-from personal_agent.api.dependencies import perform
-from personal_agent.constants import WORKSPACE, WRITER_USER
+from personal_agent.api.dependencies import perform, service
+from personal_agent.constants import TREE_LIMIT_MAX, TREE_MAX_ENTRIES, WORKSPACE, WRITER_USER
 
 router = APIRouter()
 
@@ -30,14 +29,14 @@ def workspace_call(fn):
 
 
 @router.get("/workspace/tree")
-def workspace_tree(svc=Depends(service)):
+def workspace_tree(limit: int = Query(TREE_MAX_ENTRIES, ge=1, le=TREE_LIMIT_MAX), svc=Depends(service)):
     from personal_agent.workspace.files import tree
 
     agent = svc.identity.ensure()
 
     def run(seed):
         seed(agent["id"])
-        return success_response(data={"available": True, **tree(agent["id"])})
+        return success_response(data={"available": True, **tree(agent["id"], limit)})
 
     return workspace_call(run)
 

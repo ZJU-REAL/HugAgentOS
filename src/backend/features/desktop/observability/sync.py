@@ -29,8 +29,7 @@ SOURCES = {
     "usage": (HarnessUsageAttempt, "attempt_id"),
 }
 capture_errors = 0
-# Delivery cadence. Busy ticks keep the historical 3 s spacing; an idle worker
-# sleeps longer and is woken by committed captures instead of polling.
+# An idle worker sleeps this long unless a committed capture wakes it.
 IDLE_INTERVAL = 45.0
 # An unchanged empty status is re-sent at most this often, so the cloud device
 # list (last_seen) stays meaningful without an upload every tick.
@@ -69,9 +68,19 @@ def owner_of(db, row):
         return db.scalar(select(ChatRun.user_id).where(ChatRun.run_id == run_id))
     return None
 
+def owned_by(model, user_id):
+    if hasattr(model, "user_id"):
+        return model.user_id == user_id
+    if hasattr(model, "chat_id"):
+        return model.chat_id.in_(select(ChatSession.chat_id).where(ChatSession.user_id == user_id))
+    return model.run_id.in_(select(ChatRun.run_id).where(ChatRun.user_id == user_id))
+
+def outbox_id(identity, *parts):
+    return key(identity["cloud_base"], identity["subject"], identity["device_id"], *parts)
+
 def enqueue(db, identity, local_user_id, kind, oid, *, deleted=False, initial=False):
     values = dict(
-        id=key(identity["cloud_base"], identity["subject"], identity["device_id"], kind, oid),
+        id=outbox_id(identity, kind, oid),
         cloud_base=identity["cloud_base"],
         subject=identity["subject"],
         device_id=identity["device_id"],
@@ -176,19 +185,9 @@ def install_capture(factory, identity_provider):
         try:
             local_id = local_owner(db, identity)
             if local_id:
-                query = select(getattr(model, pk))
+                query = select(getattr(model, pk)).where(owned_by(model, local_id))
                 if state.statement.whereclause is not None:
                     query = query.where(state.statement.whereclause)
-                if hasattr(model, "user_id"):
-                    query = query.where(model.user_id == local_id)
-                elif hasattr(model, "chat_id"):
-                    query = query.where(
-                        model.chat_id.in_(
-                            select(ChatSession.chat_id).where(ChatSession.user_id == local_id)
-                        )
-                    )
-                else:
-                    query = query.where(model.run_id.in_(select(ChatRun.run_id).where(ChatRun.user_id == local_id)))
                 selected_ids = [str(oid) for oid in db.scalars(query.limit(257)).all()]
                 if len(selected_ids) > 256:
                     capture_errors += 1
@@ -294,20 +293,11 @@ def backfill_step(db, identity, cursors):
         if cursors.get(kind) is None and kind in cursors:
             continue
         column = getattr(model, pk)
-        q = select(model).where(column > cursors.get(kind, "")).order_by(column).limit(64)
-        if hasattr(model, "user_id"):
-            q = q.where(model.user_id == local_id)
-        elif hasattr(model, "chat_id"):
-            q = q.where(model.chat_id.in_(select(ChatSession.chat_id).where(ChatSession.user_id == local_id)))
-        else:
-            q = q.where(model.run_id.in_(select(ChatRun.run_id).where(ChatRun.user_id == local_id)))
+        q = select(model).where(column > cursors.get(kind, ""), owned_by(model, local_id)).order_by(column).limit(64)
         rows = db.scalars(q).all()
         for row in rows:
             oid = str(getattr(row, pk))
-            current = db.get(
-                DesktopOutbox,
-                key(identity["cloud_base"], identity["subject"], identity["device_id"], kind, oid),
-            )
+            current = db.get(DesktopOutbox, outbox_id(identity, kind, oid))
             if current is None:
                 enqueue(db, identity, local_id, kind, oid, initial=True)
             elif (
@@ -323,12 +313,9 @@ def backfill_step(db, identity, cursors):
 def backfill_done(cursors):
     return len(cursors) == len(SOURCES) and all(v is None for v in cursors.values())
 
-def marker_id(identity):
-    return key(identity["cloud_base"], identity["subject"], identity["device_id"], *BACKFILL_MARKER)
-
 def backfill_completed_at(db, identity):
     """Wall-clock completion of the last full reconciliation for this account, or None."""
-    row = db.get(DesktopOutbox, marker_id(identity))
+    row = db.get(DesktopOutbox, outbox_id(identity, *BACKFILL_MARKER))
     if row is None:
         return None
     try:
@@ -339,7 +326,7 @@ def backfill_completed_at(db, identity):
 def mark_backfill_complete(db, identity):
     now = utc_now_iso()
     values = dict(
-        id=marker_id(identity),
+        id=outbox_id(identity, *BACKFILL_MARKER),
         cloud_base=identity["cloud_base"],
         subject=identity["subject"],
         device_id=identity["device_id"],
@@ -423,7 +410,7 @@ class DesktopSyncWorker:
         state, identity = bridge_identity.get_state(), bridge_identity.get_identity_state()
         if not state or not identity or not identity.get("device_id"):
             return False
-        account = key(identity["cloud_base"], identity["subject"], identity["device_id"])
+        account = outbox_id(identity)
         if account != self.account:
             await self.switch_account(account, identity)
         if self.reconcile_due():

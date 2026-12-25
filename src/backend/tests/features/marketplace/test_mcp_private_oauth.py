@@ -16,26 +16,26 @@ from core.db.models import AdminMcpServer
 from features.marketplace import mcp_administration, mcp_curated, mcp_listing, mcp_submissions
 from features.marketplace.models import McpMarketSubmission
 from tests.features.marketplace.mcp_marketplace_support import (  # noqa: F401 - fixture
+    MemoryState,
     _approved_market,
     _patch_probe,
     _tools,
     db,
+    oauth_flow,
+    submit_server,
 )
-from tests.features.marketplace.mcp_marketplace_support import MemoryState
 
 
-def _target(**overrides):
-    return {
-        "display_name": "My OAuth MCP",
-        "description": "",
-        "user_intro": None,
-        "transport": "streamable_http",
-        "url": "https://mcp.example.test/mcp",
-        "headers": {"X-Tenant": "acme"},
-        "icon": None,
-        "scopes": ["read"],
-        **overrides,
-    }
+_TARGET = {
+    "display_name": "My OAuth MCP",
+    "description": "",
+    "user_intro": None,
+    "transport": "streamable_http",
+    "url": "https://mcp.example.test/mcp",
+    "headers": {"X-Tenant": "acme"},
+    "icon": None,
+    "scopes": ["read"],
+}
 
 
 @pytest.mark.asyncio
@@ -57,12 +57,8 @@ async def test_private_flow_saves_owner_row_with_bundle(db, monkeypatch, private
         return True, ""
 
     monkeypatch.setattr(oauth, "probe_mcp_connectivity", probe)
-    flow = oauth.OAuthInstallFlow(
-        flow_id="private-flow", slug="", owner_user_id="u1", installed_by="u1",
-        auth_method="oauth2", credentials={},
-        callback_url="https://agent.example.test/api/v1/mcp-market/oauth/callback",
-        client_id=client_id, client_secret="s3cret" if client_id else "",
-        private_target=_target(),
+    flow = oauth_flow(
+        client_id=client_id, client_secret="s3cret" if client_id else "", private_target=dict(_TARGET)
     )
     await oauth.run_flow(flow)
 
@@ -79,13 +75,13 @@ async def test_private_flow_saves_owner_row_with_bundle(db, monkeypatch, private
     assert bundle["allow_private_network"] is private_allowed
 
 
-def _oauth_source(db, *, registration="auto", secret_supplied=False):
+def _oauth_source(db):
     bundle = {
         "tokens": {"access_token": "access-secret", "token_type": "Bearer", "refresh_token": "refresh-secret"},
         "client_info": {"client_id": "client-1", "client_secret": "client-secret-value", "redirect_uris": ["https://x/cb"]},
         "client_metadata": {"redirect_uris": ["https://x/cb"], "scope": "read write"},
-        "client_registration": registration,
-        "client_secret_supplied": secret_supplied,
+        "client_registration": "auto",
+        "client_secret_supplied": False,
     }
     row = AdminMcpServer(
         server_id="umcp_oauth_source",
@@ -103,18 +99,11 @@ def _oauth_source(db, *, registration="auto", secret_supplied=False):
     return row
 
 
-async def _submit(source):
-    return await mcp_submissions.submit_to_marketplace(
-        source.server_id, owner_user_id="u1", submitter_name="Alice",
-        category="信息检索", version="1.0.0",
-    )
-
-
 @pytest.mark.asyncio
 async def test_oauth_submission_lists_oauth_method_without_any_secret(db, monkeypatch):
     source = _oauth_source(db)
     _patch_probe(monkeypatch)
-    result = await _submit(source)
+    result = await submit_server(source)
     submission = db.query(McpMarketSubmission).filter_by(submission_id=result["submission_id"]).one()
     assert submission.auth_schema == []
     method = submission.auth_config["methods"][0]
@@ -135,14 +124,6 @@ async def test_oauth_submission_lists_oauth_method_without_any_secret(db, monkey
     assert listing["requires_user_credentials"] is True
 
 
-@pytest.mark.asyncio
-async def test_submission_from_own_oauth_app_requires_installers_bring_one(db, monkeypatch):
-    source = _oauth_source(db, registration="manual", secret_supplied=True)
-    _patch_probe(monkeypatch)
-    result = await _submit(source)
-    method = db.query(McpMarketSubmission).filter_by(submission_id=result["submission_id"]).one().auth_config["methods"][0]
-    assert method["client_registration"] == "manual"
-    assert method["client_id_required"] is True and method["client_secret_required"] is True
 
 
 def test_admin_switches_community_token_listing_to_oauth_and_back(db):
@@ -185,7 +166,7 @@ async def test_submitting_intranet_mcp_follows_self_service_private_switch(db, m
     )
     monkeypatch.setattr(mcp_submissions, "probe_mcp_connectivity", AsyncMock(return_value=(True, "")))
     if allowed:
-        assert (await _submit(source))["status"] == "pending"
+        assert (await submit_server(source))["status"] == "pending"
     else:
         with pytest.raises(BadRequestError):
-            await _submit(source)
+            await submit_server(source)

@@ -15,14 +15,14 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
+from sqlalchemy.orm import query_expression
 from core.db.models.column_types import JSONType
 
 class McpMarketItem(Base):
     """Installable MCP marketplace entry.
 
-    The marketplace stores a credential-free definition.  Concrete credentials
-    and enablement live on the ``AdminMcpServer`` created for each installation.
-    ``latest_version_id`` points at an immutable ``McpMarketVersion`` snapshot.
+    The definition is credential-free: credentials and enablement live on the
+    ``AdminMcpServer`` created for each installation.
     """
 
     __tablename__ = "mcp_market_items"
@@ -206,11 +206,9 @@ class McpMarketInstallation(Base):
 class McpMarketOAuthClient(Base):
     """Administrator-registered OAuth App used by every installer of one MCP listing.
 
-    Some authorization servers (GitHub, many enterprise IdPs) support neither
-    dynamic registration nor client metadata documents, so an administrator
-    registers one OAuth App and each user only grants consent.  The client
-    secret is encrypted here and never copied into market items or versions;
-    each user's access/refresh tokens still live on their own installation.
+    For authorization servers without dynamic registration or client metadata documents
+    (GitHub, many enterprise IdPs). The client secret is encrypted here and never copied into
+    market items or versions; users' access/refresh tokens live on their own installation.
     """
 
     __tablename__ = "mcp_market_oauth_clients"
@@ -229,42 +227,36 @@ class McpMarketOAuthClient(Base):
     )
 
 class MarketplaceSubmission(Base):
-    """A user's private skill "apply for listing on the skill marketplace" record (pending admin review).
+    """A skill listed on, or submitted to, the skill marketplace (approved rows are listed).
 
-    At submission time a content snapshot of the source ``AdminSkill`` is
-    taken (skill_content / extra_files); review and listing are both based
-    on the snapshot — the user later modifying or deleting the original
-    skill does not affect listed content. Records with
-    ``status='approved'`` appear in the skill marketplace list
-    (source=community) and can be installed by everyone; the admin can
-    reject at any time (including delisting already-listed items).
+    Review and listing use the content snapshot taken at submission, so later edits or
+    deletion of the source ``AdminSkill`` do not affect listed content.
     """
 
     __tablename__ = "marketplace_submissions"
 
     submission_id = Column(String(64), primary_key=True)
-    # Marketplace slug / entry_name after listing (derived at submission time,
-    # globally unique, does not clash with the preset marketplace catalog)
+    # Also the entry_name once listed; never clashes with the preset marketplace catalog.
     slug = Column(String(128), nullable=False, unique=True)
-    skill_id = Column(String(100), nullable=False)  # source AdminSkill.skill_id
-    owner_user_id = Column(String(64), nullable=False)  # applicant
-    submitter_name = Column(
-        String(255), default=""
-    )  # applicant display name (denormalized, for display)
+    skill_id = Column(String(100), nullable=False)
+    owner_user_id = Column(String(64), nullable=False)
+    submitter_name = Column(String(255), default="")
 
     display_name = Column(String(255), nullable=False)
     summary = Column(Text, default="")
-    user_intro = Column(Text)  # explicit user-facing intro snapshot; NULL falls back to SKILL.md
+    user_intro = Column(Text)  # NULL falls back to SKILL.md
     category = Column(String(64), default="社区共享")
     tags = Column(JSONType, default=list)
     version = Column(String(50), default="1.0.0")
-    note = Column(Text, default="")  # application note (for the admin)
+    note = Column(Text, default="")
 
-    skill_content = Column(Text, nullable=False)  # SKILL.md snapshot
-    extra_files = Column(JSONType, default=dict)  # attachment snapshot {path: content}
+    skill_content = Column(Text, nullable=False)
+    extra_files = Column(JSONType, default=dict)  # {path: content}
+    # Set only by list queries that skip extra_files (skill_submission_data.list_options).
+    listed_file_count = query_expression()
 
     status = Column(String(16), nullable=False, default="pending")
-    review_note = Column(Text)  # rejection reason / review note
+    review_note = Column(Text)
     reviewed_at = Column(UTCDateTime(timezone=True))
     created_at = Column(UTCDateTime(timezone=True), default=utc_now)
     updated_at = Column(UTCDateTime(timezone=True), default=utc_now, onupdate=utc_now)
@@ -279,20 +271,9 @@ class MarketplaceSubmission(Base):
     )
 
 class PluginMarketPackage(Base):
-    """Admin-uploaded plugin marketplace package (stored/listed in the DB).
+    """Admin-uploaded plugin package: an installable source, not an install record.
 
-    Counterpart of the skill marketplace's ``MarketplaceSubmission``: a
-    plugin zip uploaded by the admin from the /admin console is no longer
-    installed globally right away, but persisted as a "market package" —
-    storing the original zip's base64 (``package_b64``) + a set of display
-    metadata (extracted by a single normalize pass). Once listed it appears
-    in the plugin marketplace list for admins/users to install explicitly;
-    installation unzips and re-runs the existing ``import_plugin`` chain.
-    It coexists with filesystem preset packages
-    (``extensions/plugins/{default,marketplace}/<slug>/``); when resolving by
-    slug, **filesystem takes precedence, DB market package is the
-    fallback**. Install records still go into ``InstalledPlugin``; this
-    table is only an "installable source".
+    A preset package on disk with the same slug takes precedence over the row here.
     """
 
     __tablename__ = "plugin_market_packages"
@@ -302,14 +283,14 @@ class PluginMarketPackage(Base):
     version = Column(String(50), nullable=False, default="1.0.0")
     description = Column(Text, default="")
     category = Column(String(64), default="")
-    # Library path / URL / inline data-URI (uploaded custom icons, capped at ~200KB by the service layer)
+    # Library path / URL / inline data-URI (capped at ~200KB by the service layer)
     icon = Column(Text)
-    # Package kind: native / claude / codex (determined by normalize), display only
+    # native / claude / codex, display only
     kind = Column(String(16), nullable=False, default="native")
     skills_count = Column(Integer, nullable=False, default=0)
     required_secrets = Column(JSONType, default=list)
     has_admin_config = Column(Boolean, nullable=False, default=False)
-    package_b64 = Column(Text, nullable=False)  # base64 of the originally uploaded zip
+    package_b64 = Column(Text, nullable=False)
     created_at = Column(UTCDateTime(timezone=True), default=utc_now)
     updated_at = Column(UTCDateTime(timezone=True), default=utc_now, onupdate=utc_now)
     created_by = Column(String(64))
@@ -317,16 +298,10 @@ class PluginMarketPackage(Base):
     __table_args__ = (Index("idx_plugin_market_packages_category", "category"),)
 
 class PluginMarketSkillExclusion(Base):
-    """A single skill "deleted" by the admin from a plugin in the plugin marketplace (excluded by plugin slug + skill name).
+    """A skill the admin removed from a marketplace plugin.
 
-    The plugin marketplace originally only supported whole-package deletion;
-    this table lets the admin precisely remove a specific skill within a
-    plugin. The market list's ``skills_count``, market detail ``skills``,
-    and DB persistence at install time are all filtered by it — built-in
-    filesystem packages (whose source files cannot be modified at runtime)
-    and DB-listed packages are uniformly covered by this exclusion list.
-    Installed instances are unaffected (those are install snapshots, managed
-    separately via enable/disable and uninstall).
+    Filters listing, detail and later installs of both preset and uploaded packages (preset
+    files cannot be modified at runtime). Installed instances are unaffected.
     """
 
     __tablename__ = "plugin_market_skill_exclusions"
@@ -337,54 +312,31 @@ class PluginMarketSkillExclusion(Base):
     created_by = Column(String(64))
 
 class MarketplaceListingState(MarketplaceListingEditionFields, Base):
-    """Marketplace listing switch: controls whether a plugin/skill is shown in the (plugin/skill) marketplace.
-
-    ``kind`` = ``plugin`` | ``skill``; ``item_id`` = plugin slug or skill
-    marketplace slug. **A missing row counts as enabled** (everything listed
-    by default); a row with ``enabled=false`` is written only when the admin
-    explicitly disables — so built-in/existing items are not wiped after an
-    upgrade. The user-facing marketplace shows only enabled items; the admin
-    console shows everything with toggles. Physical deletion (only for
-    uploaded DB items) still goes through the respective delete endpoints;
-    this table only governs "listing visibility".
-
-    """
+    """Whether a marketplace item is listed. **A missing row counts as enabled.**"""
 
     __tablename__ = "marketplace_listing_states"
 
-    kind = Column(String(16), primary_key=True)  # plugin | skill
-    item_id = Column(String(160), primary_key=True)  # plugin slug / skill marketplace slug
+    kind = Column(String(16), primary_key=True)
+    item_id = Column(String(160), primary_key=True)  # marketplace slug
     enabled = Column(Boolean, nullable=False, default=True)
     updated_at = Column(UTCDateTime(timezone=True), default=utc_now, onupdate=utc_now)
     updated_by = Column(String(64))
 
 class AgentMarketSubmission(Base):
-    """Record of a user-created sub-agent's "apply for listing on the sub-agent marketplace" (pending admin review).
+    """``MarketplaceSubmission`` for sub-agents: a content snapshot of the source ``UserAgent``.
 
-    Mirrors the skill marketplace's ``MarketplaceSubmission``, but snapshots a
-    "sub-agent" rather than skill files: on submission, the source ``UserAgent`` is
-    content-snapshotted (prompt/welcome message/suggested questions/model config/
-    capability bindings); review and listing are both based on the snapshot — later
-    edits or deletion of the original agent do not affect listed content.
-    ``status='approved'`` records appear in the sub-agent marketplace list
-    (source=community) and can be "install-cloned" by everyone as a private sub-agent;
-    admins can reject at any time (including delisting already-listed items). Direct
-    admin uploads to the marketplace are distinguished by the sentinel owner
-    ``__admin_upload__``.
+    Direct admin uploads carry the sentinel owner ``__admin_upload__``.
     """
 
     __tablename__ = "agent_market_submissions"
 
     submission_id = Column(String(64), primary_key=True)
-    # Marketplace slug once listed (derived from name at submission, globally unique, never colliding with the preset marketplace catalog)
+    # Never clashes with the preset marketplace catalog.
     slug = Column(String(128), nullable=False, unique=True)
-    agent_id = Column(String(64), nullable=False)  # source UserAgent.agent_id
-    owner_user_id = Column(String(64), nullable=False)  # applicant (or __admin_upload__)
-    submitter_name = Column(
-        String(255), default=""
-    )  # applicant display name (denormalized for display)
+    agent_id = Column(String(64), nullable=False)
+    owner_user_id = Column(String(64), nullable=False)
+    submitter_name = Column(String(255), default="")
 
-    # Marketplace display metadata
     name = Column(String(255), nullable=False)
     avatar = Column(Text)
     description = Column(Text, default="")
@@ -392,9 +344,8 @@ class AgentMarketSubmission(Base):
     category = Column(String(64), default="通用助手")
     tags = Column(JSONType, default=list)
     version = Column(String(50), default="1.0.0")
-    note = Column(Text, default="")  # application note (for the admin)
+    note = Column(Text, default="")
 
-    # Sub-agent content snapshot (decoupled from the source UserAgent)
     system_prompt = Column(Text, default="")
     welcome_message = Column(Text, default="")
     suggested_questions = Column(JSONType, default=list)
@@ -404,7 +355,7 @@ class AgentMarketSubmission(Base):
     bindings_snapshot = Column(JSONType, default=dict)
 
     status = Column(String(16), nullable=False, default="pending")
-    review_note = Column(Text)  # rejection reason / review note
+    review_note = Column(Text)
     reviewed_at = Column(UTCDateTime(timezone=True))
     created_at = Column(UTCDateTime(timezone=True), default=utc_now)
     updated_at = Column(UTCDateTime(timezone=True), default=utc_now, onupdate=utc_now)

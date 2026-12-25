@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
-from core.capabilities.catalog.common import _item, _normalize_kind
+from core.capabilities.catalog.common import _bucket_item_kind, _item, _normalize_kind
 from core.capabilities.catalog.loader import (
     _write_catalog,
     ensure_default_catalog,
@@ -18,16 +18,10 @@ __all__ = [
 ]
 
 _KINDS = {"skills", "agents", "mcp", "kb"}
-_ITEM_KIND = {"agents": "subagent", "mcp": "mcp_server", "kb": "knowledge_base"}
 
 
 def get_catalog(*, include_runtime_details: bool = True, fresh: bool = False) -> Dict[str, Any]:
-    """Load catalog.json; if missing or invalid, recreate defaults.
-
-    Results are cached in-memory until the catalog file or the capability
-    revision changes; ``fresh`` reads the latest state (and refreshes the
-    cache) instead.
-    """
+    """The catalog, as ``loader.load_catalog`` returns it."""
     return load_catalog(include_runtime_details=include_runtime_details, fresh=fresh)
 
 
@@ -46,13 +40,6 @@ def get_enabled_ids(kind: str) -> List[str]:
     return [iid for item in node if isinstance(item, dict) and item.get("enabled") and (iid := str(item.get("id", "")).strip())]
 
 
-def _default_item_for_kind(kind: str, item_id: str, enabled: bool) -> Dict[str, Any]:
-    return _item(
-        item_id=item_id, kind=_ITEM_KIND.get(kind, "tool_bundle"),
-        name=item_id, description=f"Catalog item: {item_id}", enabled=enabled,
-    )
-
-
 def set_enabled(kind: str, item_id: str, enabled: bool) -> Dict[str, Any]:
     kind = _normalize_kind(kind)
     if kind not in _KINDS:
@@ -63,7 +50,10 @@ def set_enabled(kind: str, item_id: str, enabled: bool) -> Dict[str, Any]:
         node = cat[kind] = []
     target = next((x for x in node if isinstance(x, dict) and str(x.get("id")) == item_id), None)
     if target is None:
-        target = _default_item_for_kind(kind, item_id, bool(enabled))
+        target = _item(
+            item_id=item_id, kind=_bucket_item_kind(kind),
+            name=item_id, description=f"Catalog item: {item_id}", enabled=enabled,
+        )
         node.append(target)
     else:
         target["enabled"] = bool(enabled)

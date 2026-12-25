@@ -6,31 +6,20 @@ from core.evolution.generators import skill_evidence
 from core.evolution.constants import REJECT_CODE_BLOCK, REJECT_EMPTY
 
 MAX_BODY_CHARS = 4000
-
 MIN_BODY_CHARS = 120
 
 CODE_FENCE = re.compile(r"```(?:\w+)?\s*\n", re.MULTILINE)
-
 URL = re.compile(r"https?://", re.IGNORECASE)
-
 FRONTMATTER_NAME = re.compile(r"^[a-z0-9_-]+$")
-
 TOOL_MENTION = re.compile(r"`([A-Za-z_][A-Za-z0-9_.-]*)`")
 
 REJECT_NO_FRONTMATTER = "missing_frontmatter"
-
 REJECT_BAD_NAME = "invalid_skill_id"
-
 REJECT_UNKNOWN_TOOL = "tool_not_in_evidence"
-
 REJECT_EXTERNAL_URL = "contains_external_url"
-
 REJECT_TOO_LONG = "body_too_long"
-
 REJECT_TOO_SHORT = "body_too_short"
-
 REJECT_NO_SCOPE = "missing_scope_section"
-
 REJECT_NO_CHECKPOINTS = "missing_checkpoints"
 
 DRAFT_PROMPT = """你在为一个 AI 助手撰写一份「技能文档」(SKILL.md)。这份文档会被模型在遇到同类任务时读取并遵照执行。
@@ -185,10 +174,7 @@ def validate_draft(
         violations.append(REJECT_NO_FRONTMATTER)
     if not FRONTMATTER_NAME.match(skill_id or ""):
         # The loader treats ``name`` as the id and rejects anything outside
-        # ``[a-z0-9_-]``. A skill that fails this still appears in the capability
-        # list — that metadata comes from table columns — while loading returns
-        # nothing, so it is present and inert, which is the hardest failure of
-        # all to notice.
+        # ``[a-z0-9_-]``: the skill would still be listed but load as nothing.
         violations.append(REJECT_BAD_NAME)
 
     if CODE_FENCE.search(body):
@@ -203,18 +189,15 @@ def validate_draft(
     if "## 不适用范围" not in body:
         violations.append(REJECT_NO_SCOPE)
     else:
-        # The exclusion has to precede anything the model could copy: measured,
-        # withholding a contradicted rule was not enough, because the step list
-        # generalises on its own.
+        # The exclusion has to precede anything the model could copy.
         scope_at = body.index("## 不适用范围")
-        earlier_section = re.search(r"^## ", body[:scope_at], re.MULTILINE)
-        if earlier_section:
+        if re.search(r"^## ", body[:scope_at], re.MULTILINE):
             violations.append(REJECT_NO_SCOPE)
     if "## 常见失败与处理" not in body and "## 步骤" not in body:
         violations.append(REJECT_NO_CHECKPOINTS)
 
     allowed = {str(t) for t in allowed_tools}
-    mentioned = {m for m in TOOL_MENTION.findall(body)}
+    mentioned = set(TOOL_MENTION.findall(body))
     # Only identifiers that look like tool names are checked: prose in backticks
     # (a field name, a value) must not be mistaken for a tool grant, and a real
     # tool name always appears verbatim in the evidence.
@@ -240,8 +223,7 @@ def render_skill_markdown(
 ) -> str:
     """Wrap a validated body in the frontmatter the loader requires.
 
-    ``name`` is the skill **id**, not the label — writing the human label there
-    made every materialised skill unparseable.
+    ``name`` is the skill **id**; a human label there would be unparseable.
     """
     provenance = (
         f"本技能由能力进化流水线从 {support} 条历史执行证据中沉淀而成，经机器校验后由人工批准。"

@@ -1,4 +1,3 @@
-/** Side chats ("ask in side chat") beside a main conversation. */
 export const SIDE_CHAT_DICT: Record<string, string> = {
   '在侧边提问': 'Ask in side chat',
   '在右侧开一段侧边对话，不打断当前对话': 'Open a side chat on the right without interrupting this conversation',

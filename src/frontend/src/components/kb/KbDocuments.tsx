@@ -1,7 +1,8 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { Button, Dropdown } from 'antd';
-import { ChevronLeft, ChevronRight, Eye, ListFilter, LoaderCircle, RefreshCw, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Eye, FileText, ListFilter, LoaderCircle, RefreshCw, Trash2 } from 'lucide-react';
 import { deleteKBDocument } from '../../api';
+import { useFileDropZone } from '../../hooks/useFileDropZone';
 import { t } from '../../i18n';
 import type { KBDocument, KBItem } from '../../types';
 import { formatListTime } from '../../utils/listTime';
@@ -35,6 +36,7 @@ export function KbDocuments({ item, listing, query, setQuery, onOpen, onReindex,
   const pages = Math.ceil(total / KB_PAGE_SIZE);
   const uploadable = !!item.uploadable;
   const pick = () => input.current?.click();
+  const { dragActive, dropZoneProps } = useFileDropZone(uploadable, dropped => setFiles(current => [...current, ...Array.from(dropped)]));
 
   const processing = documents.filter(doc => isProcessingStatus(doc.indexing_status));
   const failed = documents.filter(doc => isFailedStatus(doc.indexing_status));
@@ -69,8 +71,8 @@ export function KbDocuments({ item, listing, query, setQuery, onOpen, onReindex,
   const shown = { all: documents, indexed: ready, processing, failed }[filter];
   const label = filters.find(({ key }) => key === filter)?.label;
 
-  return <section className="jx-kbPane" aria-label={item.name} onDragOver={event => { if (uploadable) event.preventDefault(); }}
-    onDrop={event => { if (uploadable) { event.preventDefault(); setFiles([...files, ...Array.from(event.dataTransfer.files)]); } }}>
+  return <section className="jx-kbPane" aria-label={item.name} {...dropZoneProps}>
+    {dragActive && <div className="jx-paneDrop" role="status"><span>{t('松开以上传到“{name}”', { name: item.name })}</span></div>}
     <input ref={input} type="file" multiple hidden accept={KB_UPLOAD_TYPES} onChange={event => { setFiles([...files, ...Array.from(event.target.files ?? [])]); event.target.value = ''; }} />
     <Page className="jx-spacePage" width="full" title={item.name} actions={<>
       <SearchAction value={query} onChange={setQuery} placeholder={t('搜索文档')} />
@@ -87,8 +89,8 @@ export function KbDocuments({ item, listing, query, setQuery, onOpen, onReindex,
         : shown.length ? null
         : query.trim() ? <Blank inline title={t('未找到“{name}”', { name: query.trim() })} action={<Button size="small" onClick={() => setQuery('')}>{t('清除搜索')}</Button>} />
         : documents.length ? <Blank inline title={t('当前页没有“{name}”的文档', { name: label ?? '' })} action={<Button size="small" onClick={() => setFilter('all')}>{t('查看全部')}</Button>} />
-        : uploadable ? !files.length && <Blank inline title={t('拖拽文件到此处上传，或')} action={<Button size="small" onClick={pick}>{t('上传')}</Button>} />
-        : <Blank inline title={t('暂无文档')} />}
+        : uploadable ? !files.length && <Blank onPick={pick} title={t('将文件拖到这里，或点击上传')} />
+        : <Blank icon={<FileText />} title={t('暂无文档')} />}
       {section('processing', t('解析中 {n}', { n: processing.length }), processing)}
       {section('failed', t('解析失败'), failed)}
       {section('indexed', processing.length || failed.length ? t('已完成') : null, ready)}

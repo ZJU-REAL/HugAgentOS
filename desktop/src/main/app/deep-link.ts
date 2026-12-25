@@ -1,7 +1,6 @@
 // The brand's URL scheme (JX_PROTOCOL_SCHEME, default hugagent://) only focuses the running app;
 // credentials arrive over the bound HTTPS polling, never through the protocol.
 import { app } from 'electron';
-import { parseUrl } from '../navigation/policy.ts';
 
 /**
  * Registered before 'ready' so a cold-start macOS open-url is not lost; URLs queue until
@@ -11,7 +10,7 @@ export function createDeepLinks(scheme: string) {
   const queued: string[] = [];
   let handler: ((url: string) => void) | null = null;
   const deliver = (url: string) => {
-    if (parseUrl(url)?.protocol !== `${scheme}:`) return;
+    if (URL.parse(url)?.protocol !== `${scheme}:`) return;
     if (handler) handler(url);
     else queued.push(url);
   };

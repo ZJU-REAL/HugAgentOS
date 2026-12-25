@@ -18,9 +18,8 @@ import { formatTurnSeconds } from '../../utils/elapsed';
 import { formatDateKey, formatMessageTime, formatTime } from '../../utils/date';
 
 /**
- * The settled turn time as "41秒" / "1分05秒" — whole seconds, the same
- * shape the live clock used while the reply streamed, so it doesn't change form
- * at the end. The exact value lives in the tooltip.
+ * The settled turn time in whole seconds, the same shape as the live clock, so it doesn't
+ * change form at the end. The exact value lives in the tooltip.
  */
 function formatDuration(ms?: number): { label: string; exact: string } | null {
   if (ms == null || !Number.isFinite(ms) || ms < 0) return null;
@@ -36,7 +35,7 @@ function saveVerdict(chatId: string, messageId: string, verdict: 'adopt' | 'reje
     .catch(() => { void message.error(t('评价没有保存，请稍后再试')); });
 }
 
-interface MessageActionsProps {
+export interface MessageActionsProps {
   m: ChatMessage;
   messageIndex: number;
   currentChatId: string;
@@ -52,11 +51,9 @@ export function MessageActions({ m, messageIndex, currentChatId, exportChatRecor
   // With the 会话评价 permission the answer gets the evaluation card; without it, the quick
   // like / dislike buttons record 满意 / 不满意.
   const evaluationEnabled = useAuthStore((s) => s.authUser?.can_use_evaluation === true);
-  // The evaluation gate let this answer go: no card, but the quick like / dislike stays so the
-  // user can still rate it. The server keeps `not_needed` and `excluded` disjoint.
+  // The evaluation gate let this answer go: no card, only the quick like / dislike.
   // An answer already evaluated in detail (需修改, or with reasons) keeps its card: the quick
-  // buttons could only overwrite that evaluation. A plain note does not count — the quick dislike
-  // keeps and edits it.
+  // buttons could only overwrite that evaluation, while they do keep and edit a plain note.
   const notNeeded = useEvaluationStore((s) => {
     if (!m.messageId || !s.notNeeded[m.messageId]) return false;
     const record = s.records[m.messageId];

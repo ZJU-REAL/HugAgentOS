@@ -1,12 +1,4 @@
-"""Channel bots HTTP end-to-end integration tests (TestClient + dependency overrides).
-
-Covers the real route -> service -> adapter chain of all /v1/channels/* endpoints:
-adapters list, capability-bit gate (403), CRUD, token lock (400), credentials not leaked,
-enable/disable, webhook url_verification challenge, webhook signature verification failure (403).
-
-Credential validation (validate_credentials) and long-connection startup touch the network /
-spawn threads, so they are uniformly monkeypatched away.
-"""
+"""Channel bots over HTTP: route, service and adapter, with credential checks and connections stubbed."""
 
 import base64
 import hashlib

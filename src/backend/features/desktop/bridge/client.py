@@ -20,7 +20,6 @@ def set_state(
     expires_in: int,
     *,
     device_id: Optional[str] = None,
-    authorization_epoch: Optional[int] = None,
 ) -> None:
     """壳侧推送桥配置（幂等）。立即触发一次后台 manifest 刷新。"""
     payload = {
@@ -28,7 +27,6 @@ def set_state(
         "token": token.strip(),
         "expires_at": time.time() + max(1, int(expires_in or 0)),
         "device_id": device_id,
-        "authorization_epoch": authorization_epoch,
     }
     from core.capabilities.manifest_protocol import token_claims
     claims = token_claims(token)
@@ -82,13 +80,11 @@ def restore_cached_manifests(st: Dict[str, Any]) -> None:
     logger.info("[cloud-bridge] manifests restored from cache revision=%s", cached[KIND_TOOLS]["revision"][:12])
 
 def synced_manifest() -> Optional[Dict[str, Any]]:
-    """Read the last accepted connector snapshot without starting a refresh."""
     import copy
     with bridge_client_state.manifest_lock:
         return copy.deepcopy(bridge_client_state.manifest)
 
 def sync_tool_manifest_blocking(st: Dict[str, Any]) -> None:
-    """Refresh connectors for both login and explicit synchronization."""
     with bridge_client_state.tool_sync_lock:
         sync_tool_manifest(st)
 
@@ -175,7 +171,7 @@ def sync_capabilities_blocking(st: Dict[str, Any]) -> None:
         logger.warning("[caps] startup reads deferred: %s", type(exc).__name__)
 
 def refresh_manifest_async(force: bool = False) -> None:
-    """后台同步一次云端清单。没有定时器：``force`` 由登录 / 变更通知触发，非"""
+    """后台同步一次云端清单。没有定时器；非 ``force`` 只补缺失的清单或重试上次失败。"""
     st = bridge_identity.get_state()
     if not st:
         return

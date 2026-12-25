@@ -1,4 +1,4 @@
-"""Shared helpers for the desktop capability routes: gateway HTTP client, capability-token user check, content/secret guards, manifest and bundle responses."""
+"""Shared helpers for the desktop capability routes."""
 from __future__ import annotations
 from typing import Optional
 import httpx

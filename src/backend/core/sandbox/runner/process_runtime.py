@@ -64,11 +64,8 @@ async def spawn_subprocess(
 async def spawn_with_sandbox_plan(plan: Dict[str, Any], cmd: list, *, cwd, env, files):
     """Start a command under the Windows sandbox plan the backend decided on.
 
-    A plan we cannot apply is an error, never a reason to start the command
-    anyway: the layers above have already told the user this command is
-    confined. The import is local because it is only reachable on Windows local
-    mode, where the full backend tree is on the path — the Docker image ships
-    this directory alone and never produces a plan to begin with.
+    A plan we cannot apply is an error, never a reason to run the command unconfined. The
+    import is local because the Docker image ships without ``oslayer`` and never gets a plan.
     """
     from core.sandbox.oslayer.windows_runtime import spawn_confined
 
@@ -85,36 +82,29 @@ async def spawn_with_sandbox_plan(plan: Dict[str, Any], cmd: list, *, cwd, env, 
 
 
 def subprocess_nproc_limit(cmd: list) -> Optional[int]:
-    """Return the child limit that is safe for the selected deployment profile.
+    """The child process limit that is safe for the deployment profile.
 
-    Linux accounts ``RLIMIT_NPROC`` against the process' real UID, not against
-    the child or its process tree.  The no-Docker quick-install profile shares
-    its UID with the backend, MCP sidecars, desktop session, and every other
-    process owned by the user.  Setting a limit of 64/128 there makes a child
-    start successfully but prevents bash from forking as soon as the user's
-    *total* process count reaches the limit.  Docker deployments have their own
-    UID namespace plus a cgroup ``pids_limit``, so retain the defence in depth
-    there and skip only the unsafe host-local limit.
+    Linux accounts ``RLIMIT_NPROC`` against the real UID, not the process tree. The no-Docker
+    profile shares its UID with everything the user runs, so a limit there stops bash from
+    forking once their *total* reaches it. Docker has its own UID namespace plus a cgroup
+    ``pids_limit``, so the defence in depth stays there.
     """
     if resource is None or os.name == "nt":
         return None
     if os.getenv("DEPLOY_PROFILE", "").strip().lower() == "local":
         return None
 
-    # Do not limit RLIMIT_AS (virtual address space): mmap-ing .so shared libraries
-    # needs lots of virtual address space; 256MB makes C extensions like lxml/numpy
-    # fail with "failed to map segment from shared object".
-    # Do not limit RLIMIT_FSIZE: internal file operations during .NET runtime startup trigger SIGXFSZ.
-    # Actual disk usage is controlled at the container level by Docker tmpfs size and mem_limit.
+    # RLIMIT_AS stays unset: mmap-ing the shared objects of lxml/numpy needs lots of address space
+    # ("failed to map segment from shared object"). So does RLIMIT_FSIZE: .NET startup would
+    # trigger SIGXFSZ. Disk usage is bounded by the container's tmpfs size and mem_limit.
     return 128 if cmd and cmd[0] in {"node", "bash"} else 64
 
 
 async def terminate_process_group(proc: Optional[Any]) -> None:
     """Kill and reap one execution process together with all descendants.
 
-    Works against either an asyncio child or the token-backed process a Windows
-    sandbox plan produces: both expose ``pid`` / ``returncode`` / ``kill`` /
-    ``wait``, which is the whole surface used here.
+    ``proc`` is an asyncio child or the token-backed Windows process; only their common
+    ``pid`` / ``returncode`` / ``kill`` / ``wait`` are used.
     """
     if proc is None:
         return
@@ -170,11 +160,9 @@ def _kill(proc: Any) -> None:
 async def wait_for_process_exit(proc: Any) -> int:
     """Wait until asyncio's child watcher has reaped the subprocess.
 
-    ``Process.wait()`` has a race on some local quick-install runtimes when a
-    very short-lived shell exits between waiter registration and the transport
-    callback: ``returncode`` is already populated, yet the waiter is never
-    resolved.  Polling the child-watcher-owned return code avoids that false
-    timeout without doing our own ``waitpid`` or blocking the event loop.
+    ``Process.wait()`` can hang on some local runtimes when a very short-lived shell exits
+    between waiter registration and the transport callback. Polling the return code avoids
+    that without our own ``waitpid``.
     """
     while proc.returncode is None:
         await asyncio.sleep(0.02)

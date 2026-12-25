@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from typing import List
+import asyncio
+import logging
+import time
+import uuid
 
 from core.llm.factory.models import RequiredCapabilities, StickyCapabilities
 from core.llm.factory.request import AgentRequest
@@ -10,15 +13,17 @@ from core.db.threads import run_db
 from core.llm.factory.turn_inputs import TurnInputs
 
 
+def _clean_ids(values) -> list[str]:
+    return list(
+        dict.fromkeys(v.strip() for v in values or [] if isinstance(v, str) and v.strip())
+    )
+
+
 async def entry_policy(request: AgentRequest, inputs: TurnInputs):
     """Normalize execution scopes and initialize per-construction capability state."""
     from core.llm.api_runtime.project import bind_project_api_runtime
 
     _project_api_scope = await bind_project_api_runtime(request)
-    required = RequiredCapabilities()
-    sticky = StickyCapabilities()
-    import asyncio
-
     from core.llm.api_runtime.agent import parse_api_scope
     from core.harness.registry.evaluation import evaluation_user_agent, parse_evaluation_scope
     from core.harness.tool_call_context import CURRENT_RUN_BINDING
@@ -104,11 +109,9 @@ async def entry_policy(request: AgentRequest, inputs: TurnInputs):
 
     _capability_run_key = request.run_id
     if has_run_capabilities():
-        import uuid as _cap_uuid
-
         from core.harness.registry import capability_runtime
 
-        _capability_run_key = request.run_id or "ephemeral:" + _cap_uuid.uuid4().hex
+        _capability_run_key = request.run_id or "ephemeral:" + uuid.uuid4().hex
         if request.user_agent is not None:
             request.user_agent = await asyncio.to_thread(
                 capability_runtime.pin_agent_definition,
@@ -117,9 +120,6 @@ async def entry_policy(request: AgentRequest, inputs: TurnInputs):
                 request.user_agent,
                 scope_id=request.capability_scope,
             )
-
-    import logging
-    import time
 
     from core.sandbox.permissions.approval import normalize_approval_mode
 
@@ -138,43 +138,22 @@ async def entry_policy(request: AgentRequest, inputs: TurnInputs):
         if message not in _capability_notices:
             _capability_notices.append(message)
 
-    required.connector_ids = list(
-        dict.fromkeys(
-            str(item).strip()
-            for item in (request.required_mcp_ids or [])
-            if isinstance(item, str) and item.strip()
-        )
-    )
-    required.skill_id = str(request.required_skill_id or "").strip()
-    required.skill_name = str(request.required_skill_name or required.skill_id or "技能").strip()
-    required.plugin_id = str(request.required_plugin_id or "").strip()
-    required.plugin_name = str(request.required_plugin_name or required.plugin_id or "插件").strip()
-    required.plugin_skill_ids = list(
-        dict.fromkeys(
-            str(item).strip()
-            for item in (request.required_plugin_skill_ids or [])
-            if isinstance(item, str) and item.strip()
-        )
-    )
-    required.plugin_mcp_ids = list(
-        dict.fromkeys(
-            str(item).strip()
-            for item in (request.required_plugin_mcp_ids or [])
-            if isinstance(item, str) and item.strip()
-        )
+    _skill_id = str(request.required_skill_id or "").strip()
+    _plugin_id = str(request.required_plugin_id or "").strip()
+    required = RequiredCapabilities(
+        connector_ids=_clean_ids(request.required_mcp_ids),
+        skill_id=_skill_id,
+        skill_name=str(request.required_skill_name or _skill_id or "技能").strip(),
+        plugin_id=_plugin_id,
+        plugin_name=str(request.required_plugin_name or _plugin_id or "插件").strip(),
+        plugin_skill_ids=_clean_ids(request.required_plugin_skill_ids),
+        plugin_mcp_ids=_clean_ids(request.required_plugin_mcp_ids),
     )
     if required.plugin_id and not (required.plugin_skill_ids or required.plugin_mcp_ids):
         _note_unavailable(f"所选插件「{required.plugin_name}」当前没有可执行能力。")
-    sticky.plugin_ids: List[str] = []
-    sticky.plugin_skill_ids: List[str] = []
-    sticky.plugin_mcp_ids: List[str] = []
-    sticky.direct_skill_ids: List[str] = []
-    sticky.direct_mcp_ids: List[str] = []
 
     def _elapsed():
         return f"{(time.perf_counter_ns() - _t0) / 1_000_000:.3f}ms"
-
-    import asyncio
 
     return (
         _api_scope,
@@ -187,5 +166,5 @@ async def entry_policy(request: AgentRequest, inputs: TurnInputs):
         _note_unavailable,
         required,
         _shared_subagent_cfg,
-        sticky,
+        StickyCapabilities(),
     )

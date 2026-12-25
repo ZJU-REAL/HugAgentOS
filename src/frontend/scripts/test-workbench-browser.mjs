@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
-import { resolve } from 'node:path';
 import { withWorkbenchAppFixture } from './lib/workbench-app-fixture.mjs';
 
 await withWorkbenchAppFixture({
   name: 'workbench-browser',
   origin: 'http://127.0.0.1:5207',
-}, async ({ page, origin, errors, output }) => {
+}, async ({ page, origin, errors }) => {
   await page.locator('.jx-composerEditor').waitFor();
   await page.locator('.jx-moduleSidebar').getByText('Ordinary saved chat',{exact:true}).click();
   await page.waitForURL('**/c/ordinary');
@@ -67,7 +66,6 @@ await withWorkbenchAppFixture({
   await page.evaluate(()=>{window.__workbench.permissions([]);window.__workbench.open('/automation');});
   await page.getByRole('alert').getByText('应用不存在或你没有访问权限',{exact:true}).waitFor();
   assert.equal(await page.locator('.jx-moduleRail').getByRole('button',{name:'定时任务',exact:true}).count(),0);
-  await page.screenshot({path:resolve(output,'registered-workspace.png')});
   assert.deepEqual(errors,[],'registered pages have no browser runtime exceptions');
   console.log('workbench browser: real App/workspace/pages; home, recovery, project, automation, commands, old routes, both layouts (API fixtures) passed');
 });

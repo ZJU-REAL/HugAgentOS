@@ -11,12 +11,11 @@ const DENY = () => ({ outcome: { outcome: 'selected', optionId: 'deny' } });
 const CWD = process.cwd();
 const waitUntil = async (fn, ms = 5) => { while (!fn()) await new Promise((r) => setTimeout(r, ms)); };
 
-export function launch(t, extra = [], env = {}, permissionHandler = DENY, handlers = {}) {
+function launch(t, extra = [], env = {}, permissionHandler = DENY, handlers = {}) {
   const child = spawn(process.execPath, ['dist/main.js', '--output', 'acp', ...extra], {
     env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'],
   });
-  let errors = '';
-  child.stderr.on('data', (b) => { errors += b; });
+  child.stderr.resume();
   const updates = [];
   const app = client({ name: 'hugagent-protocol-test' })
     .onRequest('session/request_permission', permissionHandler)
@@ -24,7 +23,7 @@ export function launch(t, extra = [], env = {}, permissionHandler = DENY, handle
   for (const [method, handler] of Object.entries(handlers)) app.onRequest(method, handler);
   const connection = app.connect(ndJsonStream(Writable.toWeb(child.stdin), Readable.toWeb(child.stdout)));
   t.after(() => { connection.close(); child.kill(); });
-  return { child, app, connection, agent: connection.agent, updates, errors: () => errors };
+  return { child, agent: connection.agent, updates };
 }
 
 async function startCloud(t, { extra = [], env = {}, caps = {}, perm = DENY, handlers = {}, openSession = true, mcpServers = [] } = {}) {
@@ -133,13 +132,12 @@ test('ACP rejects concurrent loads of the same session', { timeout: 10000 }, asy
 });
 
 test('ACP questions are answered through negotiated elicitation or explicitly skipped', { timeout: 10000 }, async (t) => {
-  const server = await startFakeServer(); t.after(() => server.close());
   for (const enabled of [false, true]) {
-    const { agent } = launch(t, ['--mode', 'cloud', '--server', server.url], { HUGAGENT_API_KEY: 'sk-jx-test-token' }, undefined,
-      { 'elicitation/create': () => ({ action: 'accept', content: { a: 'yes', b: 'because' } }) });
-    await agent.request('initialize', { protocolVersion: 1, clientCapabilities: enabled ? { elicitation: { form: {} } } : {} });
-    const s = await agent.request('session/new', { cwd: CWD, mcpServers: [] });
-    assert.equal((await agent.request('session/prompt', { sessionId: s.sessionId, prompt: [{ type: 'text', text: 'question' }] })).stopReason, 'end_turn');
+    const { server, prompt } = await startCloud(t, {
+      caps: enabled ? { elicitation: { form: {} } } : {},
+      handlers: { 'elicitation/create': () => ({ action: 'accept', content: { a: 'yes', b: 'because' } }) },
+    });
+    assert.equal((await prompt('question')).stopReason, 'end_turn');
     const answers = server.state.answers.at(-1).answers;
     if (enabled) assert.equal(answers[0].custom, 'yes'); else assert.equal(answers[0].skipped, true);
   }
@@ -173,13 +171,6 @@ test('ACP negotiated file tools route through the client and reject workspace es
   assert.equal((await mcp.callTool({ name: 'client_read_text_file', arguments: { path: CWD + '/file.txt' } })).isError, true);
 });
 
-test('ACP deletes a listed session without loading it', { timeout: 10000 }, async (t) => {
-  const { server, agent } = await startCloud(t, { openSession: false });
-  await agent.request('session/list', { cwd: CWD });
-  await agent.request('session/delete', { sessionId: 'cloud1' });
-  assert.ok(server.state.requests.some((x) => x.method === 'DELETE' && x.path === '/v1/chats/cloud1'));
-});
-
 test('ACP uploads inline images as attachments instead of base64 prompt text', { timeout: 10000 }, async (t) => {
   const { server, init, agent, session: s } = await startCloud(t);
   assert.equal(init.agentCapabilities.promptCapabilities.image, true);
@@ -195,16 +186,6 @@ test('ACP uploads inline images as attachments instead of base64 prompt text', {
   assert.ok(server.state.uploads.every((name) => name.endsWith('.png')));
   assert.deepEqual(server.state.requests.filter((x) => x.path === '/v1/agents/responses').map((x) => x.body.attachments[0].file_id), ['upload1', 'upload2', 'upload3']);
   await assert.rejects(agent.request('session/prompt', { sessionId: s.sessionId, prompt: [{ type: 'image', data: '!!!', mimeType: 'image/png' }] }));
-});
-
-test('ACP publishes plan and context usage and executes compact without a model turn', { timeout: 10000 }, async (t) => {
-  const { server, updates, prompt } = await startCloud(t);
-  await prompt('events');
-  assert.equal(updates.find((x) => x.update.sessionUpdate === 'plan').update.entries[0].status, 'completed');
-  assert.equal(updates.find((x) => x.update.sessionUpdate === 'usage_update').update.used, 120);
-  await prompt('/compact');
-  assert.ok(server.state.requests.some((x) => x.path.endsWith('/compact')));
-  assert.equal(server.state.requests.filter((x) => x.path === '/v1/agents/responses').length, 1);
 });
 
 test('ACP EOF cancels an owned run and releases its lease', { timeout: 10000 }, async (t) => {

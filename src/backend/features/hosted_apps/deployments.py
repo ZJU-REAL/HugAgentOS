@@ -9,7 +9,7 @@ from features.hosted_apps.relational import table_definition
 from features.hosted_apps.schema import ToolDefinition
 from features.hosted_apps.store import application_engine, applications, mcp_deployments, owned_application, require_store, write_connection
 from fastapi import HTTPException
-from sqlalchemy import insert, select, update
+from sqlalchemy import insert, update
 
 
 class ApplicationDeploymentService:
@@ -23,22 +23,9 @@ class ApplicationDeploymentService:
         if not tools or len(tools) > 30 or len({t.name for t in tools}) != len(tools):
             raise HTTPException(422, "Provide 1–30 distinctly named tools")
         token = secrets.token_urlsafe(32)
+        dumped = [tool.model_dump() for tool in tools]
         with write_connection(self.engine) as connection:
-            row = (
-                connection.execute(
-                    select(applications)
-                    .where(
-                        applications.c.id == app_id,
-                        applications.c.user_id == owner,
-                    )
-                    .with_for_update()
-                )
-                .mappings()
-                .first()
-            )
-            if not row:
-                raise HTTPException(404, "Application not found")
-            app = dict(row)
+            app = owned_application(connection, app_id, owner, for_update=True)
             version = app["mcp_version"] + 1
             for tool in tools:
                 definition = table_definition(app, tool.table)
@@ -51,7 +38,7 @@ class ApplicationDeploymentService:
                 update(applications)
                 .where(applications.c.id == app_id)
                 .values(
-                    tools=[tool.model_dump() for tool in tools],
+                    tools=dumped,
                     mcp_version=version,
                     token_hash=hashlib.sha256(token.encode()).hexdigest(),
                     mcp_enabled=True,
@@ -59,10 +46,7 @@ class ApplicationDeploymentService:
             )
             connection.execute(
                 insert(mcp_deployments).values(
-                    app_id=app_id,
-                    version=version,
-                    tools=[tool.model_dump() for tool in tools],
-                    created_at=utc_now(),
+                    app_id=app_id, version=version, tools=dumped, created_at=utc_now(),
                 )
             )
         return {
@@ -79,9 +63,6 @@ class ApplicationDeploymentService:
             connection.execute(
                 update(applications)
                 .where(applications.c.id == app_id)
-                .values(
-                    token_hash=None,
-                    mcp_enabled=False,
-                )
+                .values(token_hash=None, mcp_enabled=False)
             )
         return {"ok": True}

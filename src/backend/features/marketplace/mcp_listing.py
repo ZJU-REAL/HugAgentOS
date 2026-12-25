@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any, Dict, Optional
 
 from core.capabilities.constants import KIND_MCP
+from core.db.models import AdminMcpServer
 from core.infra.exceptions import ResourceNotFoundError
 from features.marketplace import (
     edition as ml,
@@ -30,14 +31,22 @@ def installed_slug_set(db: Session, owner_user_id: Optional[str]) -> set[str]:
 
 def item_dict(
     db: Session, item: McpMarketItem, version: McpMarketVersion, *, installed: bool = False, system_provided: bool = False,
+    oauth_app_slugs: Optional[set[str]] = None,
 ) -> Dict[str, Any]:
+    """One listing; ``oauth_app_slugs`` is ``admin_client_slugs`` read once for a whole list."""
     auth_schema = list(version.auth_schema or [])
     auth_config = mcp_validation.normalize_auth_config(version.auth_config, auth_schema)
     requires_auth = any(m["type"] != "none" for m in auth_config["methods"])
     managed_by_admin = bool(mcp_credentials.admin_managed_credential_headers(db, item, version, auth_method=str(auth_config["default_method"])))
     if auth_config["credential_mode"] == "auto":
         auth_config["credential_mode"] = "admin" if managed_by_admin else "installer"
-    auth_config = mcp_oauth_clients.present_oauth_methods(db, item.slug, auth_config)
+    auth_config = mcp_oauth_clients.present_oauth_methods(
+        auth_config,
+        configured=(
+            mcp_oauth_clients.has_admin_client(db, item.slug)
+            if oauth_app_slugs is None else item.slug in oauth_app_slugs
+        ),
+    )
     managed_by = managed_items.managed_by(version)
     desc = item.description or ""
     tools = list(version.tools_json or [])
@@ -73,11 +82,16 @@ def list_market_items(
     installed, system_provided = installed_slug_set(db, owner_user_id), mcp_copies.system_server_ids(db)
     vids = [r.latest_version_id for r in rows if r.latest_version_id]
     versions = {v.version_id: v for v in (db.query(McpMarketVersion).filter(McpMarketVersion.version_id.in_(vids)).all() if vids else [])}
+    source_ids = {v.source_server_id for v in versions.values() if v.source_server_id}
+    # Kept referenced: item_dict looks these servers up in the session one by one.
+    sources = db.query(AdminMcpServer).filter(AdminMcpServer.server_id.in_(source_ids)).all() if source_ids else []
+    oauth_app_slugs = mcp_oauth_clients.admin_client_slugs(db)
     items = [
         item_dict(db, r, versions.get(r.latest_version_id) or mcp_versions.version_for_item(db, r),
-                  installed=r.slug in installed, system_provided=r.slug in system_provided)
+                  installed=r.slug in installed, system_provided=r.slug in system_provided, oauth_app_slugs=oauth_app_slugs)
         for r in rows
     ]
+    del sources
     if include_org:
         items.extend(mcp_org.list_org_items(db, viewer_user_id))
     if summary:

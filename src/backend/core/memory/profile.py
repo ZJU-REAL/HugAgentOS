@@ -100,7 +100,7 @@ async def upsert_fields(
         return []
     try:
         loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(None, _upsert_fields_sync, ctx, prepared, loop)
+        return await loop.run_in_executor(None, _upsert_fields_sync, ctx, prepared)
     except Exception as exc:
         logger.warning("[profile_memory] upsert_fields failed user=%s n=%d: %s", ctx.user_id, len(prepared), exc)
         if strict:
@@ -108,7 +108,7 @@ async def upsert_fields(
         return []
 
 
-def _schedule_compact(ctx: MemoryContext, loop: Optional[asyncio.AbstractEventLoop]) -> None:
+def _schedule_compact(ctx: MemoryContext, loop: Optional[asyncio.AbstractEventLoop] = None) -> None:
     """Enqueue durable profile compaction."""
     try:
         from core.memory.outbox import enqueue_profile_compaction
@@ -118,9 +118,7 @@ def _schedule_compact(ctx: MemoryContext, loop: Optional[asyncio.AbstractEventLo
         logger.warning("[profile_memory] durable compact enqueue failed: %s", exc)
 
 
-def _upsert_fields_sync(
-    ctx: MemoryContext, prepared: list[dict], loop: Optional[asyncio.AbstractEventLoop] = None,
-) -> list[dict]:
+def _upsert_fields_sync(ctx: MemoryContext, prepared: list[dict]) -> list[dict]:
     from core.memory.profile_store import mutate_profile
 
     max_chars = settings.memory.profile_max_chars
@@ -149,7 +147,7 @@ def _upsert_fields_sync(
     for item in applied:
         _audit_sync_safe(ctx, item["action"], item["hits"], item["reason"], item["value"])
     if len(mutation.snapshot.content_md) > max_chars:
-        _schedule_compact(ctx, loop)
+        _schedule_compact(ctx)
     return [{"key": i["key"], "value": i["value"], "action": i["action"]} for i in applied]
 
 
@@ -163,18 +161,14 @@ async def patch(ctx: MemoryContext, patch_text: str, reason: Optional[str] = Non
         return False
     try:
         loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(None, _patch_sync, ctx, result.text, reason, result.hits, loop)
+        return await loop.run_in_executor(None, _patch_sync, ctx, result.text, reason, result.hits)
     except Exception as exc:
         logger.warning("[profile_memory] patch failed user=%s: %s", ctx.user_id, exc)
         return False
 
 
 def _patch_sync(
-    ctx: MemoryContext,
-    clean_text: str,
-    reason: Optional[str],
-    sanitizer_hits: list[str],
-    loop: Optional[asyncio.AbstractEventLoop] = None,
+    ctx: MemoryContext, clean_text: str, reason: Optional[str], sanitizer_hits: list[str]
 ) -> bool:
     from core.memory.profile_store import mutate_profile
 
@@ -184,7 +178,7 @@ def _patch_sync(
     mutation = mutate_profile(ctx.user_id, ctx.workspace_id, _append)
     _audit_sync_safe(ctx, "write", sanitizer_hits, reason, clean_text)
     if len(mutation.snapshot.content_md) > settings.memory.profile_max_chars:
-        _schedule_compact(ctx, loop)
+        _schedule_compact(ctx)
     return True
 
 
@@ -284,16 +278,13 @@ def _delete_field_sync(ctx: MemoryContext, key: str) -> bool:
 async def delete(ctx: MemoryContext) -> bool:
     """Delete the profile for the given user+workspace and write one forget audit row."""
     try:
-        deleted = await asyncio.get_running_loop().run_in_executor(None, _delete_sync, ctx.user_id, ctx.workspace_id)
+        from core.memory.profile_store import delete_profile
+
+        loop = asyncio.get_running_loop()
+        deleted = await loop.run_in_executor(None, delete_profile, ctx.user_id, ctx.workspace_id)
     except Exception as exc:
         logger.warning("[profile_memory] delete failed user=%s: %s", ctx.user_id, exc)
         return False
     if deleted:
         await audit_record(ctx, action="forget", layer="L1", reason="user requested forget")
     return deleted
-
-
-def _delete_sync(user_id: str, workspace_id: str) -> bool:
-    from core.memory.profile_store import delete_profile
-
-    return delete_profile(user_id, workspace_id)

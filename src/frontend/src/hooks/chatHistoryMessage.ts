@@ -77,7 +77,6 @@ export function parseHistoryMessage(m: any): ForkedHistoryMessage {
     ? buildHistorySegments(rawContent, toolCalls, storedThinking, storedSegments)
     : { segments: undefined, cleanContent: rawContent };
 
-  // Reconstruct plan segment from saved plan_snapshot metadata
   const planSnapshot = m.metadata?.plan_snapshot;
   if (m.role === 'assistant' && planSnapshot && typeof planSnapshot === 'object') {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -130,7 +129,6 @@ export function parseHistoryMessage(m: any): ForkedHistoryMessage {
   const rawAttachments = m.role === 'user' && Array.isArray(m.metadata?.attachments)
     ? m.metadata.attachments as Array<{ name: string; mime_type?: string; file_id?: string; download_url?: string }>
     : undefined;
-  // Ensure download_url is populated from file_id when missing
   const histAttachments = rawAttachments?.map(att => ({
     ...att,
     download_url: att.download_url || (att.file_id ? `/files/${att.file_id}` : undefined),

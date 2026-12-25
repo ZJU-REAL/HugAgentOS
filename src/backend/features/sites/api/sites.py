@@ -1,4 +1,4 @@
-"""Site management API — a user's own list of sites / detail / edit / delete."""
+"""Site management API."""
 
 from typing import Optional
 

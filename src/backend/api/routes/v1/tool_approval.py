@@ -1,13 +1,10 @@
 """工具执行权限档 API（/v1/tool-approval）。
 
-输入框工具栏上那颗权限胶囊的数据源：逐项确认 / 替我批准 / 完全放开。档位是**每个用户一份**，
-存在 ``users_shadow.metadata.tool_approval_mode``，每次对话装配时读出来交给
-``core.llm.tool_permissions`` 决定要不要为工具调用停下来问用户。
+输入框工具栏权限胶囊的数据源：逐项确认 / 替我批准 / 完全放开。档位**每个用户一份**，每次对话
+装配时交给 ``core.llm.tool_permissions`` 决定工具调用要不要停下来问用户。
 
-网页端与桌面端共用这一档——桌面端不再另存一份「本机操作权限档」，本机执行策略由
-``features.desktop.local.grants.policy_for_gate()`` 按本档位翻译。桌面端仍有的
-「授权目录 / 危险命令分类处置」（``/v1/local/grants``、``/v1/local/policy``）管的是
-"本机哪些目录能动"，与本档位是两件事。
+网页端与桌面端共用这一档，本机执行策略由 ``features.desktop.local.grants.policy_for_gate()``
+按它翻译；``/v1/local/grants``、``/v1/local/policy`` 管的是"本机哪些目录能动"，与本档位是两件事。
 """
 
 from __future__ import annotations

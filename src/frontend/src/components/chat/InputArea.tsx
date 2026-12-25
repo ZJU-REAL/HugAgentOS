@@ -55,7 +55,7 @@ function mentionRow(candidate: MentionCandidate): SuggestionRow {
 
 function MainInputArea({
   inputRef, fileInputRef, send, abort, activateQueuedMessage, discardQueuedMessage, continueLoop, handleFileSelect, removeFile,
-  placeholder = t('输入问题或需求'), mobilePlaceholder, disableMention = false, chatId: chatIdProp, compact: compactProp,
+  placeholder = t('输入问题或需求'), disableMention = false, chatId: chatIdProp, compact: compactProp,
 }: InputAreaProps) {
   const scopeChatId = useConversationChatId();
   const scopeCompact = useIsCompactConversation();
@@ -186,7 +186,7 @@ function MainInputArea({
             }}
             onBlur={() => { setTimeout(() => { setMentionVisible(false); setSlashVisible(false); }, 200); }} />
           {showPlaceholder && <div className="jx-composerPlaceholder" data-placeholder={shownPlaceholder}
-            data-mobile-placeholder={localBlocked || followUpHint ? shownPlaceholder : mobilePlaceholder || placeholder} aria-hidden="true" />}
+            data-mobile-placeholder={shownPlaceholder} aria-hidden="true" />}
         </div>
         <ComposerToolbar state={state} editor={editor} options={options} fileInputRef={fileInputRef}
           showStopButton={sending && !composerHasContent} composerHasContent={composerHasContent} voice={voice} />

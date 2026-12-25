@@ -6,23 +6,27 @@ import { externalErrorMessage } from './externalApi';
 import {createHostPlatform} from './platformHost';
 import {safePlatformUrl} from './platformAdapter';
 
+async function launchUrl(applicationKey: string, embeddedFallback: boolean, signal?: AbortSignal): Promise<string> {
+  const userId = useAuthStore.getState().authUser?.user_id;
+  const result = await apiRequest<{data: {
+    applicationKey: string; target: {kind: string; mode: string; url: string};
+  }}>('/v1/workbench/applications/' + encodeURIComponent(applicationKey) + '/launch', {
+    method:'POST', body:'{}', signal,
+  });
+  if (signal?.aborted || useAuthStore.getState().authUser?.user_id !== userId) throw new Error(t('打开应用已取消或超时，请重试'));
+  const target = result.data?.target;
+  if (result.data?.applicationKey !== applicationKey || target?.kind !== 'external' || (target.mode !== 'browser' && !(embeddedFallback && target.mode === 'embedded'))) {
+    throw new Error(t('应用启动信息无效'));
+  }
+  return target.url;
+}
+
 /** Open synchronously during the gesture; authorization finishes in the waiting window. */
 export async function openExternalApplication(applicationKey: string, signal?: AbortSignal, embeddedFallback = false): Promise<void> {
-  const userId = useAuthStore.getState().authUser?.user_id;
   if(window.top === window.self && window.__HG_PLATFORM__) {
     const adapter=createHostPlatform();
     try {
-      const result=await apiRequest<{data:{
-        applicationKey:string;target:{kind:string;mode:string;url:string};
-      }}>('/v1/workbench/applications/'+encodeURIComponent(applicationKey)+'/launch',{
-        method:'POST',body:'{}',signal,
-      });
-      if(signal?.aborted || useAuthStore.getState().authUser?.user_id !== userId)
-        throw new Error(t('打开应用已取消或超时，请重试'));
-      const target=result.data?.target;
-      if(result.data?.applicationKey !== applicationKey || target?.kind !== 'external' || (target.mode !== 'browser' && !(embeddedFallback && target.mode === 'embedded')))
-        throw new Error(t('应用启动信息无效'));
-      await adapter.openExternal(safePlatformUrl(target.url),signal);
+      await adapter.openExternal(safePlatformUrl(await launchUrl(applicationKey,embeddedFallback,signal)),signal);
       return;
     } catch(error){if(error instanceof ApiResponseError)throw error;throw new Error(externalErrorMessage(error));}
     finally{adapter.dispose();}
@@ -38,19 +42,10 @@ export async function openExternalApplication(applicationKey: string, signal?: A
   const timeout = window.setTimeout(abort, 10000);
   try {
     if (signal?.aborted) controller.abort();
-    const result = await apiRequest<{data: {
-      applicationKey: string; target: {kind: string; mode: string; url: string};
-    }}>('/v1/workbench/applications/' + encodeURIComponent(applicationKey) + '/launch', {
-      method:'POST', body:'{}', signal:controller.signal,
-    });
-    if (controller.signal.aborted || useAuthStore.getState().authUser?.user_id !== userId) throw new Error(t('打开应用已取消或超时，请重试'));
-    const target = result.data?.target;
-    if (result.data?.applicationKey !== applicationKey || target?.kind !== 'external' || (target.mode !== 'browser' && !(embeddedFallback && target.mode === 'embedded'))) {
-      throw new Error(t('应用启动信息无效'));
-    }
-    const url = new URL(target.url);
+    const raw = await launchUrl(applicationKey, embeddedFallback, controller.signal);
+    const url = new URL(raw);
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password ||
-        ([...target.url].some(c => c.charCodeAt(0) <= 32 || c.charCodeAt(0) === 127) || target.url.includes(String.fromCharCode(92)))) throw new Error(t('应用地址无效'));
+        ([...raw].some(c => c.charCodeAt(0) <= 32 || c.charCodeAt(0) === 127) || raw.includes(String.fromCharCode(92)))) throw new Error(t('应用地址无效'));
     if (popup.closed) throw new Error(t('应用窗口已关闭，请重试'));
     // Prevent the destination from learning the waiting page URL or retaining an opener.
     const link = popup.document.createElement('a');

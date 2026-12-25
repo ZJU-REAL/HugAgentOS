@@ -6,30 +6,13 @@ rules, which always take precedence. Platform rules and the files' seed template
 prompt parts, edited in the Config console. The backend reads the host side of the workspace
 volume and never follows a link: the task user owns these files.
 """
-
-
-from personal_agent.workspace.files import WorkspaceUnavailable
-from personal_agent.workspace.files import _open_dir
-from personal_agent.workspace.files import _own
-from personal_agent.workspace.files import _raw
-from personal_agent.workspace.files import etag
-from personal_agent.workspace.files import local_workspace
-from personal_agent.workspace.prompting import prompt_part
-from personal_agent.workspace.files import read_file
-from personal_agent.workspace.files import write_file
-
 import os
+
+from personal_agent.workspace.files import (
+    WorkspaceUnavailable, _open_dir, _own, _raw, create_workspace, etag, local_workspace, read_file, write_file,
+)
+from personal_agent.workspace.prompting import prompt_part
 from personal_agent.constants import BOOTSTRAP_FILE, DEFAULT_NAME, PROFILE_FILES, TEMPLATE_PARTS
-
-# Default agent name, after HugAgentOS. The user can rename it in settings or in conversation.
-
-# Injection order, as in OpenClaw: operating manual, persona, identity, user, first run, memory.
-
-# Prompt bodies live in the prompt version pool (Config console -> prompt management,
-# kind "personal_agent"); prompts/*.system.md seeds it and is the fallback.
-# Seed template for each workspace file, as a part of the prompt kind.
-# Read only in a heartbeat turn (heartbeat.py), not injected into every prompt.
-# The first run is over once one of these differs from what was seeded (as in OpenClaw).
 
 def seed(ident, name=None):
     """Create missing default files once per workspace. Returns True when files were written.
@@ -37,11 +20,7 @@ def seed(ident, name=None):
     BOOTSTRAP.md is only written into a brand-new workspace, like OpenClaw's first-run ritual.
     Existing files are never overwritten.
     """
-    root = local_workspace(ident)
-    root.mkdir(parents=True, exist_ok=True)
-    try: os.chmod(root, 0o700)
-    except OSError: pass
-    fd = _open_dir(root, [])
+    fd = _open_dir(create_workspace(ident), [])
     try:
         def exists(rel):
             try: os.stat(rel, dir_fd=fd, follow_symlinks=False)

@@ -1,6 +1,6 @@
-"""Versioned content-v1 adapter after WB-20 cutover; canonical rows are the only source."""
+"""Versioned content-v1 adapter after the migration cutover; canonical rows are the only source."""
 
-from features.workbench.coordination import configuration
+from features.workbench.coordination import configuration, records
 
 from copy import deepcopy
 
@@ -13,12 +13,16 @@ def active(db):
     row = db.get(ContentBlock, RECEIPT)
     return bool(row and row.payload.get("status") == "applied")
 
+def legacy_app_config(db):
+    """The stored content-v1 block; the source of legacy applications until the cutover."""
+    from core.files.content.content_blocks_constants import DEFAULT_APP_CONFIG
+    from core.files.content.branding import normalize_app_config
+    row = db.get(ContentBlock, "app_config")
+    return normalize_app_config(row.payload if row else DEFAULT_APP_CONFIG)
+
 def app_config(db):
     if not active(db):
-        from core.files.content.content_blocks_constants import DEFAULT_APP_CONFIG
-        from core.files.content.branding import normalize_app_config
-        row = db.get(ContentBlock, "app_config")
-        return normalize_app_config(row.payload if row else DEFAULT_APP_CONFIG)
+        return legacy_app_config(db)
     values = []
     for item in external.items(db):
         if not item.get("legacy"):
@@ -40,7 +44,7 @@ def version(db):
     if not active(db):
         row = db.get(ContentBlock, "app_config")
         return row.updated_at.isoformat() if row and row.updated_at else None
-    rows = (db.query(ContentBlock).filter(ContentBlock.id.startswith(EXTERNAL_PREFIX, autoescape=True)).all())
+    rows = records(db, EXTERNAL_PREFIX)
     return max((row.updated_at.isoformat() for row in rows if row.updated_at), default=None)
 
 def page_config(db, payload):

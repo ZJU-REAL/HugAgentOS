@@ -8,7 +8,26 @@ from typing import Any, Dict
 from core.llm.context.usage import build_compaction_context_usage
 from core.config import settings as config_settings
 from core.llm.context import budget as compaction
+from core.db.models import ChatMessage
 from core.llm.constants import CONTEXT_USAGE_SCHEMA_VERSION
+
+# Latest turns searched for a context usage snapshot.
+_USAGE_SCAN_ROWS = 50
+
+
+def _recent_context_usage(db: Any, chat_id: str):
+    """``(chat_seq, context_usage)`` of the latest turns, newest first.
+
+    Only that key leaves the database: the metadata also holds each turn's whole
+    display text (``segments``), and every history page asks for this.
+    """
+    return (
+        db.query(ChatMessage.chat_seq, ChatMessage.extra_data["context_usage"])
+        .filter(ChatMessage.chat_id == chat_id, ChatMessage.role.in_(("user", "assistant")))
+        .order_by(ChatMessage.chat_seq.desc())
+        .limit(_USAGE_SCAN_ROWS)
+        .all()
+    )
 
 
 def get_chat_context_state(chat_service: Any, chat_id: str) -> Dict[str, Any]:
@@ -18,15 +37,12 @@ def get_chat_context_state(chat_service: Any, chat_id: str) -> Dict[str, Any]:
     calls: both belong to the same assistant row. New snapshots carry their
     capture time. Legacy snapshots retain the sequence fallback.
     """
-    rows = chat_service.message_repo.list_recent_by_chat(chat_id, limit=50, metadata_only=True)
     usage = None
     usage_seq = 0
-    for row in reversed(rows):
-        extra = getattr(row, "extra_data", None)
-        raw = extra.get("context_usage") if isinstance(extra, dict) else None
+    for chat_seq, raw in _recent_context_usage(chat_service.db, chat_id):
         if isinstance(raw, dict) and raw.get("schema_version") == CONTEXT_USAGE_SCHEMA_VERSION:
             usage = dict(raw)
-            usage_seq = int(getattr(row, "chat_seq", 0) or 0)
+            usage_seq = int(chat_seq or 0)
             usage["chat_seq"] = usage_seq
             break
 

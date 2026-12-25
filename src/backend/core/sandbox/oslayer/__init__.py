@@ -1,33 +1,23 @@
 """OS-level sandbox layer: one policy model, three platform backends.
 
-The layer answers a single question — *given this policy, how do I start this
-command confined?* — and answers it the same way on every platform: with a
-:class:`~core.sandbox.oslayer.backend.SandboxLaunch`, an argv prefix plus an
-environment overlay that the process-spawning boundary applies verbatim.
+Given a policy, every backend answers the same way: with a ``SandboxLaunch``, an argv prefix
+plus environment overlay (or a Windows spawn plan) that the spawning boundary applies verbatim.
 
-Three properties are deliberate and worth keeping:
+* **Nothing degrades quietly.** A missing runner raises :class:`SandboxUnavailableError`, a
+  policy the platform cannot fully enforce :class:`SandboxUnenforceableError`; no code path
+  returns an unconfined launch.
+* **The policy is data** without platform vocabulary, resolved against a ``PolicyContext``
+  only at build time. Only the finished ``SandboxLaunch`` crosses to the runner process.
+* **Nothing is imported until it is used.** The runner only reaches ``windows_runtime`` and
+  the ``ctypes`` bindings; the lazy ``__getattr__`` keeps the policy model out of it.
 
-* **Nothing degrades quietly.** A missing runner raises
-  :class:`SandboxUnavailableError`; a policy the platform cannot fully enforce
-  raises :class:`SandboxUnenforceableError`. There is no code path that returns
-  an unconfined launch.
-* **The policy is data.** It carries no platform vocabulary and is resolved
-  against a :class:`PolicyContext` only at build time. Only the finished
-  :class:`SandboxLaunch` crosses to the runner process.
-* **Nothing is imported until it is used.** The runner reaches only
-  ``windows_runtime`` plus the ``ctypes`` bindings, and importing any submodule
-  runs this file first; the lazy ``__getattr__`` below keeps the policy model
-  out of that process.
-
-The model and all three backends are ports of the Codex sandbox
-(https://github.com/openai/codex, Apache-2.0); each module names the upstream
-file it follows.
+The model and backends are ports of the Codex sandbox
+(https://github.com/openai/codex, Apache-2.0).
 """
 
 from __future__ import annotations
 
-# Public name → the submodule that defines it. Kept explicit so the exported
-# surface is readable here without importing anything to find it out.
+# Public name → the submodule that defines it.
 _EXPORTS = {
     "SandboxBackend": "backend",
     "SandboxLaunch": "backend",

@@ -23,10 +23,8 @@ export const COMMANDS: CommandSpec[] = [
   { name: 'quit', description: '退出' },
 ];
 
-interface ParsedCommand { name: string; args: string }
-
 /** `/name args` → parsed; anything else (including `/path/like/this`) → null. */
-export function parseCommand(text: string): ParsedCommand | null {
+export function parseCommand(text: string): { name: string; args: string } | null {
   const match = /^\/([a-z][\w-]*)(?:\s+([\s\S]*))?$/i.exec(text.trim());
   if (!match) return null;
   const name = match[1].toLowerCase();
@@ -117,8 +115,7 @@ export class AppAutocomplete implements AutocompleteProvider {
   }
 
   shouldTriggerFileCompletion(lines: string[], cursorLine: number, cursorCol: number): boolean {
-    if (!this.canAccessCwd()) return false;
-    return this.inner.shouldTriggerFileCompletion(lines, cursorLine, cursorCol);
+    return this.canAccessCwd() && this.inner.shouldTriggerFileCompletion(lines, cursorLine, cursorCol);
   }
 }
 

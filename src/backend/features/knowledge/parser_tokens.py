@@ -1,4 +1,3 @@
-"""parser tokens responsibilities."""
 from __future__ import annotations
 
 def get_tiktoken_enc():

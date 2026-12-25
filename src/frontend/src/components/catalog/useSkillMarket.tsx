@@ -21,7 +21,6 @@ export interface SkillMarketOptions {
 
 const depNote = (skill: MarketplaceSkill) => (skill.dep_status === 'installing' ? t('依赖安装中') : skill.dep_status === 'rejected' ? t('管理员没有通过') : undefined);
 
-/** 技能市场的数据和详情。 */
 export function useSkillMarket({ active, fetchers, onInstalled, scopeLabel, installText, open }: SkillMarketOptions): MarketSource {
   const load = useCallback(async () => {
     // 没装的在前，系统自带的最后；只在加载时排一次，刚装好的不会从眼前跳走

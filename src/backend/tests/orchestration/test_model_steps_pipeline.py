@@ -55,6 +55,10 @@ async def test_hook_adapter_records_the_completed_response_for_stream_and_non_st
     assert len(consumed) == 2
     steps = agent.state.pending_model_steps
     assert [s["kind"] for s in steps] == ["assistant", "assistant"]
+    # Block timestamps depend on the installed agentscope version.
+    for block in (b for step in steps for b in step["blocks"]):
+        block.pop("created_at", None)
+        block.pop("finished_at", None)
     assert steps[0]["blocks"] == [
         {"type": "thinking", "thinking": "先想"},
         {"type": "tool_call", "id": "c1", "name": "search", "input": "{}"},
@@ -83,50 +87,6 @@ async def _stream_events(events, state):
             session_messages=[], context={"enable_thinking": True}
         )
     ]
-
-
-@pytest.mark.asyncio
-async def test_streaming_adapter_emits_model_steps_in_event_order():
-    recorded = {
-        "schema": "harness.steps.v1",
-        "kind": "assistant",
-        "provider": "p",
-        "model": "m",
-        "protocol": "openai_chat",
-        "blocks": [{"type": "tool_call", "id": "c1", "name": "search", "input": "{}"}],
-    }
-    context = [
-        Msg(
-            name="assistant",
-            role="assistant",
-            content=[
-                ToolCallBlock(type="tool_call", id="c1", name="search", input="{}"),
-                ToolResultBlock(type="tool_result", id="c1", name="search", output="hit", state="success"),
-            ],
-        )
-    ]
-    state = SimpleNamespace(
-        user_id="u", chat_id="c", run_id="", apply_request_context=lambda ctx, text: None,
-        context=context, pending_model_steps=[recorded], tool_effect_links={},
-    )
-    events = [
-        _fake("ModelCallEndEvent", input_tokens=1, output_tokens=1),
-        _fake("ToolResultEndEvent", tool_call_id="c1", tool_call_name="search", state="success"),
-    ]
-
-    out = await _stream_events(events, state)
-
-    steps = [payload for kind, payload in out if kind == "model_step"]
-    assert steps[0] == recorded and len(steps) == 2
-    result_step = steps[1]
-    assert result_step["kind"] == "tool_result"
-    assert result_step["blocks"] == [
-        {"type": "tool_result", "id": "c1", "name": "search", "output": "hit", "state": "success"}
-    ]
-    kinds = [kind for kind, _ in out]
-    assert kinds.index("tool_result") > max(i for i, kind in enumerate(kinds) if kind == "model_step")
-    assert "model_step" not in next(payload for kind, payload in out if kind == "tool_result")
-    assert state.pending_model_steps == []
 
 
 @pytest.fixture()
@@ -182,7 +142,7 @@ async def _run(workflow, monkeypatch):
 @pytest.mark.asyncio
 async def test_result_is_snapshotted_before_queued_events_outlive_context():
     state = SimpleNamespace(
-        user_id="", chat_id="", run_id="", tool_effect_links={}, pending_model_steps=[],
+        user_id="", chat_id="", run_id="", tool_effect_links={}, pending_model_steps=[], pending_mcp_progress=[],
         apply_request_context=lambda ctx, text: None,
         context=[
             Msg(

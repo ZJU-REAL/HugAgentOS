@@ -265,6 +265,8 @@ class ContextAssembly:
     included: tuple[ContextItem, ...]
     excluded: tuple[ContextItem, ...]
     document: CanonicalDocument = field(repr=False)
+    # The object ``document`` was sealed from, for in-process readers. Read-only.
+    payload: Mapping[str, Any] = field(repr=False, compare=False)
     used_tokens: int
     total_budget: int
     over_budget: bool = False

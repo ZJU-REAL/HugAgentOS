@@ -1,5 +1,5 @@
 @media (max-width: 960px) {
-  :root{--jx-mobile-canvas:var(--color-bg-container); --jx-mobile-surface:color-mix(in srgb, var(--color-bg-container) 94%, transparent); --jx-mobile-material:color-mix(in srgb, var(--color-bg-container) 76%, transparent); --jx-mobile-line:color-mix(in srgb, var(--color-text) 7.5%, transparent); --jx-mobile-label:var(--color-text); --jx-mobile-secondary:var(--color-text-tertiary); --jx-mobile-radius:22px; --jx-mobile-control-radius:18px;}
+  :root{--jx-mobile-canvas:var(--color-bg-container); --jx-mobile-label:var(--color-text);}
   html, body, #root, .jx-appShell.ant-layout, .jx-appShell > .jx-appMainLayout.ant-layout{background:var(--jx-mobile-canvas) !important;}
   body, button, input, textarea, select{font-family:var(--font-family);}
   body{color:var(--jx-mobile-label); letter-spacing:-.01em; text-rendering:optimizeLegibility; -webkit-font-smoothing:antialiased; -moz-osx-font-smoothing:grayscale;}

@@ -1,8 +1,8 @@
-"""Lark parsing responsibilities."""
+"""lark-cli output parsing."""
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Dict, Optional
 
 from integrations.cli_connection.parsing import extract_nested_fields, loads_json
 from integrations.lark.constants import AUTH_FAIL_MARKERS, PENDING_MARKERS
@@ -14,10 +14,6 @@ _IDENTITY_FIELD_SPECS = {
 }
 
 
-def loads(s: str) -> Any:
-    return loads_json(s)
-
-
 def parse_device_login(stdout: str) -> Dict[str, Optional[str]]:
     """``auth login --no-wait --json`` → {device_code, user_code, verification_url, verification_url_complete}."""
     out: Dict[str, Optional[str]] = {
@@ -26,7 +22,7 @@ def parse_device_login(stdout: str) -> Dict[str, Optional[str]]:
         "verification_url": None,
         "verification_url_complete": None,
     }
-    data = loads(stdout)
+    data = loads_json(stdout)
     if not isinstance(data, dict):
         return out
     for key in ("data", "result", "device", "deviceAuth"):
@@ -50,12 +46,12 @@ def parse_device_login(stdout: str) -> Dict[str, Optional[str]]:
 
 def parse_lark_identity(stdout: str) -> Dict[str, Optional[str]]:
     """``auth status``/``auth list`` output → {lark_open_id, lark_name, tenant_key}."""
-    return extract_nested_fields(loads(stdout), _IDENTITY_FIELD_SPECS, strip_underscores=True)
+    return extract_nested_fields(loads_json(stdout), _IDENTITY_FIELD_SPECS, strip_underscores=True)
 
 
 def parse_user_identity_state(stdout: str) -> Optional[bool]:
     """``auth status`` → whether the user identity is usable right now (None if unrecognized)."""
-    data = loads(stdout)
+    data = loads_json(stdout)
     if not isinstance(data, dict):
         return None
     identities = data.get("identities")
@@ -78,7 +74,7 @@ def is_authenticated(stdout: str) -> bool:
     state = parse_user_identity_state(stdout)
     if state is not None:
         return state
-    data = loads(stdout)
+    data = loads_json(stdout)
     if isinstance(data, dict):
         for k, v in data.items():
             lk = k.lower().replace("_", "")

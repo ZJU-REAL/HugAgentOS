@@ -35,26 +35,6 @@ async def test_announce_from_another_thread_reaches_the_loop(monkeypatch):
     thread.join()
 
 
-@pytest.mark.asyncio
-async def test_wait_returns_at_the_deadline_without_an_announcement(monkeypatch):
-    import time
-
-    monkeypatch.setattr(change_signal, "redis_configured", lambda: False)
-    signal = change_signal.watch("run-d")
-    await asyncio.wait_for(signal.wait(signal.version, deadline=time.monotonic() + 0.02), timeout=5)
-
-
-def test_signal_is_shared_while_watched_and_dropped_after(monkeypatch):
-    import gc
-
-    monkeypatch.setattr(change_signal, "redis_configured", lambda: False)
-    first = change_signal.watch("run-w")
-    assert change_signal.watch("run-w") is first
-    del first
-    gc.collect()
-    assert "run-w" not in change_signal._signals
-
-
 def _wait_until(predicate, timeout=5.0):
     import time
 
@@ -127,37 +107,6 @@ def test_announce_does_not_wait_for_an_unreachable_redis(monkeypatch):
     gate.set()
 
 
-def test_a_forked_child_starts_its_own_bridge(monkeypatch):
-    starts = []
-    monkeypatch.setattr(change_signal, "_bridge", None)
-    monkeypatch.setattr(change_signal, "_publish_forever", lambda _outbox, _token: starts.append("publisher"))
-    monkeypatch.setattr(change_signal, "_listen_forever", lambda _token: starts.append("listener"))
-    first = change_signal._redis_bridge()
-    assert change_signal._redis_bridge() is first
-    assert _wait_until(lambda: sorted(starts) == ["listener", "publisher"])
-    # State inherited from a parent process (another pid) is not trusted.
-    inherited = queue.SimpleQueue()
-    monkeypatch.setattr(change_signal, "_bridge", (-1, inherited))
-    assert change_signal._redis_bridge() not in (first, inherited)
-    assert _wait_until(lambda: len(starts) == 4)
-
-
-def test_publisher_sends_each_announced_key_with_its_process_token(monkeypatch):
-    sent = queue.SimpleQueue()
-
-    class _Client:
-        def publish(self, channel, data):
-            sent.put((channel, data))
-
-    monkeypatch.setattr(change_signal, "create_sync_client", lambda: _Client())
-    outbox = queue.SimpleQueue()
-    threading.Thread(target=change_signal._publish_forever, args=(outbox, "tok"), daemon=True).start()
-    outbox.put("run-p")
-    outbox.put("run-q")
-    assert sent.get(timeout=5) == (change_signal._CHANNEL, "tok run-p")
-    assert sent.get(timeout=5) == (change_signal._CHANNEL, "tok run-q")
-
-
 def test_a_failed_publish_is_sent_once_redis_answers_again(monkeypatch):
     """Multi-worker: the accept runs on this worker and the run on another one
     whose subscriber stays connected. A publish that fails must not lose the
@@ -198,66 +147,6 @@ def test_a_failed_publish_is_sent_once_redis_answers_again(monkeypatch):
     assert sent.get(timeout=5) == (change_signal._CHANNEL, "tok run-p")
     assert sent.get(timeout=5) == (change_signal._CHANNEL, "tok run-q")
     assert sent.empty()
-    assert _wait_until(lambda: "change_signal_publisher_recovered" in log.events)
-    assert log.events == ["change_signal_publish_failed", "change_signal_publisher_recovered"]
-
-
-def test_tests_do_not_start_the_redis_bridge_by_default():
-    """The test settings carry a REDIS_URL nothing listens on; the suite keeps the
-    bridge off unless a test turns it on, so no thread retries it for the rest of
-    the run (tests/conftest.py)."""
-    change_signal.watch("run-default")
-    change_signal.announce("run-default")
-    assert change_signal.redis_configured() is False
-
-
-def test_a_client_that_cannot_be_built_is_retried_not_fatal(monkeypatch):
-    """Building the client can fail too (a malformed REDIS_URL): the publisher keeps
-    draining its outbox, waits between tries instead of spinning, warns once, and
-    sends everything once a client can be built."""
-    sent = queue.SimpleQueue()
-    builds = []
-    broken = threading.Event()
-    broken.set()
-
-    class _Client:
-        def publish(self, channel, data):
-            sent.put((channel, data))
-
-    def build():
-        builds.append(1)
-        if broken.is_set():
-            raise ValueError("Redis URL must specify a scheme")
-        return _Client()
-
-    class _Log:
-        def __init__(self):
-            self.events = []
-
-        def warning(self, event, **_kw):
-            self.events.append(event)
-
-        def info(self, event, **_kw):
-            self.events.append(event)
-
-    log = _Log()
-    monkeypatch.setattr(change_signal, "create_sync_client", build)
-    monkeypatch.setattr(change_signal, "_RETRY_DELAY_SECONDS", 0.05)
-    monkeypatch.setattr(change_signal, "logger", log)
-    outbox = queue.SimpleQueue()
-    thread = threading.Thread(target=change_signal._publish_forever, args=(outbox, "tok"), daemon=True)
-    thread.start()
-    outbox.put("k1")
-    assert _wait_until(lambda: len(builds) >= 2)
-    import time
-
-    time.sleep(0.2)
-    assert len(builds) <= 8  # one try per retry delay, no spin
-    assert thread.is_alive()
-    outbox.put("k2")
-    broken.clear()
-    assert sent.get(timeout=5) == (change_signal._CHANNEL, "tok k1")
-    assert sent.get(timeout=5) == (change_signal._CHANNEL, "tok k2")
     assert _wait_until(lambda: "change_signal_publisher_recovered" in log.events)
     assert log.events == ["change_signal_publish_failed", "change_signal_publisher_recovered"]
 

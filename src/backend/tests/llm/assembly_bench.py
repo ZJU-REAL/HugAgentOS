@@ -171,7 +171,6 @@ class LoopProbe:
         self.loop_sql_seconds = 0.0
         self.all_statements = 0
         self.max_lag = 0.0
-        self.total_lag = 0.0
         self._starts: dict[int, float] = {}
         self.trace = False
         self.active = False
@@ -202,7 +201,6 @@ class LoopProbe:
         self.loop_sql_seconds = 0.0
         self.all_statements = 0
         self.max_lag = 0.0
-        self.total_lag = 0.0
 
     @contextmanager
     def window(self):
@@ -218,7 +216,6 @@ class LoopProbe:
                 lag = time.perf_counter() - started - interval
                 if lag > 0:
                     self.max_lag = max(self.max_lag, lag)
-                    self.total_lag += lag
 
         task = asyncio.get_running_loop().create_task(ticker())
         try:
@@ -226,49 +223,6 @@ class LoopProbe:
         finally:
             stop.set()
             self._ticker = task
-
-
-COUNTED = (
-    "core.llm.factory.selection.capabilities:effective_main_available_skills",
-    "core.llm.factory.selection.capabilities:filter_skill_ids_for_user",
-    "core.capabilities.catalog.api:get_enabled_ids",
-    "core.capabilities.catalog.loader:load_catalog",
-    "core.llm.runtime.project_environment:ProjectEnvironmentPolicy.restrict",
-    "core.projects.environment_resources:environment_resources",
-    "core.projects.environment.service:ProjectEnvironmentService.read",
-    "core.capabilities.mcp.service:McpServerConfigService.get_owned_servers",
-)
-
-
-class CallCounter:
-    """Counts calls of selected functions while a window is open."""
-
-    def __init__(self) -> None:
-        self.counts: dict[str, int] = {}
-        self.active = False
-
-    def install(self, targets=COUNTED) -> None:
-        import functools
-        import importlib
-
-        for target in targets:
-            module_name, _, attr_path = target.partition(":")
-            owner = importlib.import_module(module_name)
-            *parents, attr = attr_path.split(".")
-            for parent in parents:
-                owner = getattr(owner, parent)
-            original = getattr(owner, attr)
-
-            def wrap(original=original, key=attr_path):
-                @functools.wraps(original)
-                def counted(*args, **kwargs):
-                    if self.active:
-                        self.counts[key] = self.counts.get(key, 0) + 1
-                    return original(*args, **kwargs)
-
-                return counted
-
-            setattr(owner, attr, wrap())
 
 
 def _call_site() -> str:
@@ -329,9 +283,7 @@ def snapshot(result: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-async def assemble_once(
-    kwargs: dict[str, Any], probe: LoopProbe, counter: CallCounter | None = None
-) -> tuple[dict[str, Any], dict]:
+async def assemble_once(kwargs: dict[str, Any], probe: LoopProbe) -> tuple[dict[str, Any], dict]:
     from core.llm.factory import create_agent_executor
     from core.llm.mcp import discovery
     from core.llm.mcp.manager import close_clients
@@ -339,9 +291,6 @@ async def assemble_once(
     # Every run is a first assembly: without this, the failure cooldown that the
     # stubbed MCP trips in run 1 turns later runs' notice into "skipped, retry".
     discovery.reset()
-    if counter is not None:
-        counter.counts = {}
-        counter.active = True
     probe.active = True
     with probe.window():
         started = time.perf_counter()
@@ -349,8 +298,6 @@ async def assemble_once(
         wall = time.perf_counter() - started
     await asyncio.sleep(0.002)  # let the ticker observe the end of the window
     probe.active = False
-    if counter is not None:
-        counter.active = False
     await close_clients(clients)
     metrics = {
         "wall_ms": wall * 1000,
@@ -358,7 +305,6 @@ async def assemble_once(
         "loop_sql_ms": probe.loop_sql_seconds * 1000,
         "all_sql": probe.all_statements,
         "max_lag_ms": probe.max_lag * 1000,
-        "calls": dict(sorted((counter.counts if counter is not None else {}).items())),
     }
     return await _surface(agent), metrics
 
@@ -366,8 +312,7 @@ async def assemble_once(
 def _summary(values: list[float]) -> dict[str, float]:
     ordered = sorted(values)
     p95 = ordered[min(len(ordered) - 1, int(round(0.95 * (len(ordered) - 1))))]
-    return {"median": statistics.median(ordered), "p95": p95, "max": ordered[-1],
-            "mean": statistics.fmean(ordered)}
+    return {"median": statistics.median(ordered), "p95": p95, "max": ordered[-1]}
 
 
 async def run_benchmark(
@@ -379,8 +324,6 @@ async def run_benchmark(
     probe = LoopProbe()
     probe.install()
     probe.trace = trace
-    counter = CallCounter()
-    counter.install()
     result: dict[str, Any] = {}
     with patch("core.llm.mcp.lifetime.discover", side_effect=_stub_discover):
         for name, make in scenarios(providers).items():
@@ -389,7 +332,7 @@ async def run_benchmark(
             surfaces, samples = [], []
             probe.sites = {}
             for _ in range(runs):
-                surface, metrics = await assemble_once(make(), probe, counter)
+                surface, metrics = await assemble_once(make(), probe)
                 surfaces.append(surface)
                 samples.append(metrics)
             stable = all(s == surfaces[0] for s in surfaces)
@@ -399,8 +342,7 @@ async def run_benchmark(
                 "surface_stable_across_runs": stable,
                 "cold": samples[0],
                 "warm": {key: _summary([m[key] for m in warm])
-                         for key in samples[0] if key != "calls"},
-                "calls": samples[-1]["calls"],
+                         for key in samples[0]},
             }
             if trace:
                 result[name]["loop_sql_sites"] = dict(
@@ -434,7 +376,6 @@ def main() -> None:
             f"all_sql={warm['all_sql']['median']:.0f} max_lag={warm['max_lag_ms']['median']:.1f}ms "
             f"stable={item['surface_stable_across_runs']}"
         )
-        print(f"{'':15s} calls={item['calls']}")
 
 
 if __name__ == "__main__":

@@ -49,15 +49,13 @@ class _OpenSandboxCreationMixin:
         is_k8s = os.getenv("DEPLOY_PROFILE") == "kubernetes"
         if str(user_id or "").startswith("api_ak_"):
             volumes = []
-        elif is_k8s:
+        else:
             credentials = credential_mounts(user_id)
-            if any(getattr(volume, "host", None) is not None for volume in credentials):
+            if is_k8s and any(getattr(volume, "host", None) is not None for volume in credentials):
                 raise SandboxConnectError(
                     "Kubernetes does not support host credential mounts; configure a native credential provider"
                 )
             volumes = extra_volumes + credentials
-        else:
-            volumes = extra_volumes + credential_mounts(user_id)
 
         common_kwargs = dict(
             timeout=timedelta(seconds=self._session_expiry_s()),

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 from typing import Optional
 
 from core.chat import (
@@ -15,8 +14,6 @@ from core.chat import (
 )
 from core.db.repository import AuditLogRepository, ChatMessageRepository, ChatSessionRepository
 from sqlalchemy.orm import Session
-
-logger = logging.getLogger(__name__)
 
 
 class ChatService:
@@ -63,6 +60,7 @@ class ChatService:
     )
     _checkpoint_covered_seq = staticmethod(compaction_checkpoints.checkpoint_covered_seq)
     commit_compaction_checkpoint = compaction_checkpoints.commit_compaction_checkpoint
+    has_pending_compaction_notice = compaction_checkpoints.has_pending_compaction_notice
     get_latest_compaction_checkpoint = compaction_checkpoints.get_latest_compaction_checkpoint
     _ensure_message_sequences = compaction_snapshots.ensure_message_sequences
     _ensure_compaction_state = compaction_snapshots.ensure_compaction_state

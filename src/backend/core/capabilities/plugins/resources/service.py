@@ -10,10 +10,12 @@ import uuid
 from core.harness.registry.package_views import find_module
 from fastapi import HTTPException
 
-from core.capabilities.plugins.resources import installation, store
-from core.capabilities.plugins.resources.crypto import encrypt_secret
+from core.capabilities.plugins.resources import installation, owners, reservation, store
+from core.capabilities.plugins.resources.crypto import decrypt_secret, encrypt_secret
 from core.capabilities.plugins.resources.transport import RuntimeTransport
 from core.db.threads import run_in_session
+from core.harness.registry.resource_owners import resource_owner
+from core.sandbox.processes.completion import interrupt_process
 
 
 def authorized(db, resource_id, user_id):
@@ -26,13 +28,9 @@ def authorized(db, resource_id, user_id):
 
 def validate_binding(db, row, user_id):
     if row.application_key is not None:
-        from core.harness.registry.resource_owners import resource_owner
-
         resource_owner().authorize(db, row)
-    from core.capabilities.plugins.resources.owners import resolve_installation, validate
-
-    selected = resolve_installation(db, row, user_id)
-    validate(db, row, user_id, selected)
+    selected = owners.resolve_installation(db, row, user_id)
+    owners.validate(db, row, user_id, selected)
     return row
 
 
@@ -62,17 +60,12 @@ def _existing(db, resource_id, user_id, chat_id, slug, module_id):
 def _admission_inputs(db, slug, module_id, user_id, chat_id, install_id, checkpoint_id, prewarm, application):
     """Check the owner, resolve the installation and module, and build the runner config."""
     if application is None:
-        from core.db.models import ChatSession
-
-        chat = db.get(ChatSession, chat_id)
-        if chat is None or chat.user_id != user_id or chat.deleted_at is not None:
+        if not owners.owns_chat(db, chat_id, user_id):
             raise HTTPException(403, "conversation_unavailable")
     else:
         if chat_id is not None or checkpoint_id or prewarm:
             raise HTTPException(403, "resource_owner_invalid")
-        from core.capabilities.plugins.resources.owners import application_binding
-
-        application_binding(
+        owners.application_binding(
             db,
             user_id,
             application["application_key"],
@@ -83,7 +76,6 @@ def _admission_inputs(db, slug, module_id, user_id, chat_id, install_id, checkpo
         )
     resolver = installation.resolve
     if application:
-        from core.harness.registry.resource_owners import resource_owner
         resolver = resource_owner().exact_installation
 
     selected = resolver(db, slug, user_id, install_id)
@@ -111,8 +103,6 @@ def _admission_inputs(db, slug, module_id, user_id, chat_id, install_id, checkpo
             or checkpoint.install_id != selected.install_id
         ):
             raise HTTPException(404, "checkpoint_unavailable")
-        from core.capabilities.plugins.resources.crypto import decrypt_secret
-
         state = decrypt_secret(checkpoint.state_enc)
         if state is None:
             raise HTTPException(410, "checkpoint_expired")
@@ -122,11 +112,9 @@ def _admission_inputs(db, slug, module_id, user_id, chat_id, install_id, checkpo
 
 def _reserve(db, selected, module_id, user_id, chat_id, prewarm, application):
     """Insert a starting row under the owner lock the caller already holds."""
-    from core.capabilities.plugins.resources.reservation import check_quota
-    from core.capabilities.plugins.resources.owners import runtime_session
     from core.config.settings import settings
 
-    check_quota(db, user_id)
+    reservation.check_quota(db, user_id)
     row = store.PluginResource(
         resource_id=application["resource_id"] if application else uuid.uuid4().hex,
         user_id=user_id,
@@ -148,7 +136,7 @@ def _reserve(db, selected, module_id, user_id, chat_id, prewarm, application):
         created_at=time.time(),
         expires_at=time.time() + 90,
     )
-    session_id = runtime_session(row)
+    session_id = owners.runtime_session(row)
     db.add(row)
     db.commit()
     return detached(db, row), session_id
@@ -161,8 +149,6 @@ def _admit(db, selected, module_id, user_id, chat_id, prewarm, checkpoint_id, ap
     a prewarm finds one already live, ``("wait", None)`` while another start is
     in flight, or ``("reserved", (row, session_id))`` for a new starting row.
     """
-    from core.capabilities.plugins.resources.reservation import adopt_once, lock_owner
-
     if attempt:
         # Each wait releases the transaction: installation switches and revocation
         # must be noticed before the worker can be adopted.
@@ -171,9 +157,7 @@ def _admit(db, selected, module_id, user_id, chat_id, prewarm, checkpoint_id, ap
             if current.revision != selected.revision:
                 raise HTTPException(409, "plugin_revision_changed")
         else:
-            from core.capabilities.plugins.resources.owners import application_binding
-
-            application_binding(
+            owners.application_binding(
                 db,
                 user_id,
                 application["application_key"],
@@ -183,15 +167,13 @@ def _admit(db, selected, module_id, user_id, chat_id, prewarm, checkpoint_id, ap
                 module_id,
             )
     if fresh:
-        lock_owner(db, user_id)
+        reservation.lock_owner(db, user_id)
         outcome, row = "reserve", None
     elif application is None:
-        outcome, row = adopt_once(
+        outcome, row = reservation.adopt_once(
             db, selected, module_id, user_id, chat_id, prewarm=prewarm, checkpoint_id=checkpoint_id
         )
     else:
-        from core.harness.registry.resource_owners import resource_owner
-
         outcome, row = resource_owner().reserve(db, selected, module_id, user_id, application)
     if outcome == "reserve":
         return "reserved", _reserve(db, selected, module_id, user_id, chat_id, prewarm, application)
@@ -239,8 +221,6 @@ def _activate(db, resource_id, user_id, descriptor, prewarm, application):
 
 
 def _observe_started(db, resource_id):
-    from core.harness.registry.resource_owners import resource_owner
-
     row = db.get(store.PluginResource, resource_id)
     resource_owner().observe(db, row, "resource", "ok")
     return store.public(row)
@@ -356,12 +336,8 @@ async def create(
             except Exception:
                 pass
         else:
-            await provider.write_stdin(
-                descriptor["process_id"],
-                sandbox_session_id=session_id,
-                user_id=user_id,
-                chars="\x03",
-                yield_time_ms=1000,
+            await interrupt_process(
+                provider, descriptor["process_id"], session_id=session_id, user_id=user_id
             )
             await run_in_session(_mark, row.resource_id, "closed")
         raise
@@ -430,11 +406,7 @@ async def close(row):
     connection across the shutdown.
     """
     if row.application_key is not None:
-        from core.harness.registry.resource_owners import resource_owner
-
         return await resource_owner().close(row)
-    from core.capabilities.plugins.resources.owners import runtime_session
-
     try:
         target = store.descriptor(row)
     except HTTPException:
@@ -448,12 +420,9 @@ async def close(row):
             provider = get_sandbox_provider()
             if target.get("provider") == provider.name and target.get("process_id"):
                 try:
-                    await provider.write_stdin(
-                        target["process_id"],
-                        sandbox_session_id=runtime_session(row),
-                        user_id=row.user_id,
-                        chars="\x03",
-                        yield_time_ms=1000,
+                    await interrupt_process(
+                        provider, target["process_id"],
+                        session_id=owners.runtime_session(row), user_id=row.user_id,
                     )
                 except Exception as fallback_error:
                     from core.infra.failures import record_best_effort_failure

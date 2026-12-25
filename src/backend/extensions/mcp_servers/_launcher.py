@@ -69,7 +69,7 @@ _GRACE_PERIOD = 10.0  # SIGTERM → SIGKILL grace
 
 
 class _Child:
-    __slots__ = ("server_id", "port", "proc", "backoff", "crash_times", "_pump_thread")
+    __slots__ = ("server_id", "port", "proc", "backoff", "crash_times", "started_at", "restart_at", "_pump_thread")
 
     def __init__(self, server_id: str, port: int) -> None:
         self.server_id = server_id
@@ -77,6 +77,8 @@ class _Child:
         self.proc: Optional[subprocess.Popen[bytes]] = None
         self.backoff = _BACKOFF_INITIAL
         self.crash_times: List[float] = []
+        self.started_at = 0.0
+        self.restart_at = 0.0  # not started again before this
         self._pump_thread: Optional[threading.Thread] = None
 
     @property
@@ -102,6 +104,7 @@ class _Child:
             **_no_window(),
         )
         self.proc = proc
+        self.started_at = time.monotonic()
         self._pump_thread = threading.Thread(
             target=self._pump_output,
             args=(proc,),
@@ -138,6 +141,11 @@ class _Child:
 
     def crashed_too_often(self) -> bool:
         return len(self.crash_times) > _CRASH_LIMIT
+
+    def settle(self) -> None:
+        """A child that has run for a whole crash window starts over with a short backoff."""
+        if self.backoff > _BACKOFF_INITIAL and time.monotonic() - self.started_at > _CRASH_WINDOW:
+            self.backoff = _BACKOFF_INITIAL
 
     def bump_backoff(self) -> float:
         delay = self.backoff
@@ -196,8 +204,12 @@ def main() -> int:
                 break
 
             for child in children:
+                if time.monotonic() < child.restart_at:
+                    # Waiting out its backoff; the other children are looked after meanwhile.
+                    continue
+
                 if child.proc is None:
-                    # Initial start failed earlier — try again
+                    # Initial start failed earlier, or its backoff is over
                     try:
                         child.start()
                     except Exception as exc:
@@ -219,6 +231,7 @@ def main() -> int:
                 rc = child.proc.poll()
                 if rc is None:
                     # Still running; old crashes age out of the rolling window.
+                    child.settle()
                     continue
 
                 # Child exited
@@ -242,14 +255,7 @@ def main() -> int:
                     f"{child.label} restarting in {delay:.1f}s",
                     flush=True,
                 )
-                # Don't sleep here while holding the loop — schedule via a
-                # shorter sleep loop so signals stay responsive.
-                slept = 0.0
-                while slept < delay and not shutdown.is_set():
-                    time.sleep(min(0.5, delay - slept))
-                    slept += 0.5
-                if shutdown.is_set():
-                    break
+                child.restart_at = time.monotonic() + delay
                 child.proc = None  # force start() to spawn fresh
 
     finally:

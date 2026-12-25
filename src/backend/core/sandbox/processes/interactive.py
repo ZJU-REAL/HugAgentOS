@@ -10,6 +10,7 @@ import zipfile
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
+from core.sandbox.processes.completion import interrupt_process
 from core.sandbox.protocol import ProcessRequest
 
 BOOTSTRAP = """
@@ -86,12 +87,8 @@ async def endpoint(provider, chat_id, user_id, port):
     raise ValueError("interactive_runtime_not_supported")
 
 
-async def launch(provider, installation, module, user_id, chat_id, config):
-    config = {
-        **config,
-        "_container_isolated": not provider.runs_on_host,
-    }
-    runtime = module["resource"]
+def _package_archive(installation, runtime) -> str:
+    """The worker's Python files as a base64 zip."""
     source = (installation.package / runtime["entry"]).resolve()
     if not source.is_relative_to(installation.package.resolve()) or not source.is_dir():
         raise ValueError("runtime_package_missing")
@@ -104,6 +101,13 @@ async def launch(provider, installation, module, user_id, chat_id, config):
                 archive.write(path, path.relative_to(source).as_posix())
     if data.tell() > 1024 * 1024:
         raise ValueError("runtime_package_too_large")
+    return base64.b64encode(data.getvalue()).decode()
+
+
+async def launch(provider, installation, module, user_id, chat_id, config):
+    config = {**config, "_container_isolated": not provider.runs_on_host}
+    runtime = module["resource"]
+    package = await asyncio.to_thread(_package_archive, installation, runtime)
     archive_name = ".__interactive_" + secrets.token_hex(12) + ".zip"
     body = {**config, "archive": archive_name, "callable": runtime["callable"]}
     from core.capabilities.plugins.resources.confinement import launch_policy
@@ -120,7 +124,7 @@ async def launch(provider, installation, module, user_id, chat_id, config):
                 user_id=user_id,
                 session_id=chat_id,
                 params=body,
-                input_files_b64={archive_name: base64.b64encode(data.getvalue()).decode()},
+                input_files_b64={archive_name: package},
             ),
             yield_time_ms=1000,
         )
@@ -132,12 +136,8 @@ async def launch(provider, installation, module, user_id, chat_id, config):
         # initial response so no child can lose its handle during launch.
         process = await start
         if process.get("session_id"):
-            await provider.write_stdin(
-                process["session_id"],
-                sandbox_session_id=chat_id,
-                user_id=user_id,
-                chars="\x03",
-                yield_time_ms=1000,
+            await interrupt_process(
+                provider, process["session_id"], session_id=chat_id, user_id=user_id
             )
         raise
     handle = process.get("session_id")
@@ -198,11 +198,5 @@ async def launch(provider, installation, module, user_id, chat_id, config):
             (stdout + errors)[-3000:].replace(config["token"], "[redacted]"),
         )
         if handle:
-            await provider.write_stdin(
-                handle,
-                sandbox_session_id=chat_id,
-                user_id=user_id,
-                chars="\x03",
-                yield_time_ms=1000,
-            )
+            await interrupt_process(provider, handle, session_id=chat_id, user_id=user_id)
         raise

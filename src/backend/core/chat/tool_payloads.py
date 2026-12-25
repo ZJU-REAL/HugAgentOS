@@ -7,6 +7,7 @@ They hold no orchestration logic, only formatting.
 
 from __future__ import annotations
 
+import os
 from typing import Any, Dict
 
 from core.capabilities.catalog.details import get_skill_curated_detail
@@ -29,23 +30,19 @@ def _truncate_preview(text: str) -> str:
     return snippet
 
 
+def _file_name(path: Any) -> str:
+    return os.path.basename(str(path).replace("\\", "/")) or "文件"
+
+
 def _build_view_text_file_payload(tool_args: Any, tool_content: Any) -> Dict[str, Any]:
     """Build the view_text_file SSE payload: send only file metadata + a short preview, avoiding pushing the whole file to the frontend."""
-    import os
-
     args = tool_args if isinstance(tool_args, dict) else {}
     file_path = str(args.get("file_path", "") or "")
     name = os.path.basename(file_path.replace("\\", "/")) if file_path else "文件"
 
     text = tool_content if isinstance(tool_content, str) else str(tool_content or "")
     total_chars = len(text)
-    line_count = text.count("\n") + (1 if text and not text.endswith("\n") else 0)
-
-    extra: Dict[str, Any] = {}
     ranges = args.get("ranges")
-    if isinstance(ranges, list) and ranges:
-        extra["ranges"] = ranges
-
     return {
         "kind": "file_preview",
         "name": name,
@@ -54,8 +51,8 @@ def _build_view_text_file_payload(tool_args: Any, tool_content: Any) -> Dict[str
         "total_chars": total_chars,
         "returned_chars": total_chars,
         "has_more": False,
-        "line_count": line_count,
-        "extra": extra,
+        "line_count": text.count("\n") + (1 if text and not text.endswith("\n") else 0),
+        "extra": {"ranges": ranges} if isinstance(ranges, list) and ranges else {},
         "preview": _truncate_preview(text),
     }
 
@@ -70,35 +67,32 @@ def _build_read_tool_payload(tool_args: Any, result: Any) -> Dict[str, Any]:
       - error      → {error: '...'}
     All mapped uniformly to file_preview: content replaced with a ≤8-line preview, the rest of the metadata shown as chips.
     """
-    import os
-
     args = tool_args if isinstance(tool_args, dict) else {}
     if not isinstance(result, dict):
         return {
             "kind": "file_preview",
-            "name": os.path.basename(str(args.get("file_path", "")).replace("\\", "/")) or "文件",
+            "name": _file_name(args.get("file_path", "")),
             "path": args.get("file_path"),
             "preview": "",
             "extra": {},
         }
 
+    path = result.get("file_path") or args.get("file_path") or ""
+    name = _file_name(path)
     if "error" in result:
-        path = result.get("file_path") or args.get("file_path") or ""
         return {
             "kind": "file_preview",
-            "name": os.path.basename(str(path).replace("\\", "/")) or "文件",
+            "name": name,
             "path": path or None,
             "preview": "",
             "extra": {"error": result.get("error")},
         }
 
     rtype = result.get("type", "text")
-    path = result.get("file_path") or args.get("file_path") or ""
-    name = os.path.basename(str(path).replace("\\", "/")) or "文件"
-
+    extra: Dict[str, Any] = {}
     if rtype in ("binary", "too_large"):
+        extra["type"] = rtype
         size = result.get("size")
-        extra: Dict[str, Any] = {"type": rtype}
         if isinstance(size, int):
             extra["size_bytes"] = size
         if result.get("hint"):
@@ -111,9 +105,6 @@ def _build_read_tool_payload(tool_args: Any, result: Any) -> Dict[str, Any]:
             "extra": extra,
         }
 
-    # type == "text"
-    content = result.get("content") if isinstance(result.get("content"), str) else ""
-    extra2: Dict[str, Any] = {}
     for k in (
         "start_line",
         "end_line",
@@ -122,7 +113,7 @@ def _build_read_tool_payload(tool_args: Any, result: Any) -> Dict[str, Any]:
         "physical_path",
     ):
         if k in result and result[k] not in (None, "", False):
-            extra2[k] = result[k]
+            extra[k] = result[k]
     return {
         "kind": "file_preview",
         "name": name,
@@ -132,8 +123,8 @@ def _build_read_tool_payload(tool_args: Any, result: Any) -> Dict[str, Any]:
         "returned_chars": None,
         "has_more": bool(result.get("truncated")),
         "line_count": result.get("total_lines"),
-        "extra": extra2,
-        "preview": _truncate_preview(content),
+        "extra": extra,
+        "preview": _truncate_preview(result.get("content")),
     }
 
 
@@ -149,7 +140,6 @@ def _build_read_artifact_payload(result: Any) -> Dict[str, Any]:
             "extra": {},
         }
     # output structure from the read_artifact tool (see core/llm/tools/read_artifact_tool.py)
-    content = result.get("content")
     extra: Dict[str, Any] = {}
     for k in (
         "file_id",
@@ -173,7 +163,7 @@ def _build_read_artifact_payload(result: Any) -> Dict[str, Any]:
         "has_more": bool(result.get("has_more")),
         "line_count": None,
         "extra": extra,
-        "preview": _truncate_preview(content if isinstance(content, str) else ""),
+        "preview": _truncate_preview(result.get("content")),
     }
 
 
@@ -211,13 +201,11 @@ def _tool_args_ready(tool_name: str, tool_args: Any) -> bool:
     """Check if tool_call args are complete enough to emit to the frontend.
 
     For view_text_file we need file_path to decide if it's a skill load.
-    For tools in _FAST_EMIT_TOOLS we emit immediately (even with empty args)
+    For tools in FAST_EMIT_TOOLS we emit immediately (even with empty args)
     so the UI shows the card right away, then update when args arrive.
     """
     if not tool_args:
-        if tool_name in FAST_EMIT_TOOLS:
-            return True
-        return False
+        return tool_name in FAST_EMIT_TOOLS
     if tool_name == "view_text_file":
         return bool(isinstance(tool_args, dict) and tool_args.get("file_path"))
     return True

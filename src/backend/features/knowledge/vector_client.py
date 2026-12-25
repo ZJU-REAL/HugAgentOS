@@ -53,7 +53,7 @@ def get_client():
     return client
 
 def invalidate_collection_cache() -> None:
-    """Forget what this process knows about the collection (after a failed write,"""
+    """Forget what this process knows about the collection."""
     kb_vector_state.ACTIVE_INDEX = None
     kb_vector_state.COLLECTION_EXISTS = False
     kb_vector_state.VERIFIED_COLLECTION_DIM = None
@@ -64,9 +64,9 @@ def resolve_collection(client, *, timeout: float | None = None) -> str:
         return kb_vector_state.COLLECTION_NAME
     if is_lite():
         name, index = LEGACY_COLLECTION_NAME, "lite"
-    elif client.has_collection(CURRENT_COLLECTION_NAME, timeout=timeout):
-        name, index = CURRENT_COLLECTION_NAME, "hnsw"
-    elif client.has_collection(LEGACY_COLLECTION_NAME, timeout=timeout):
+    elif not client.has_collection(CURRENT_COLLECTION_NAME, timeout=timeout) and client.has_collection(
+        LEGACY_COLLECTION_NAME, timeout=timeout
+    ):
         name, index = LEGACY_COLLECTION_NAME, "ivf"
         logger.warning(
             "KB vectors are still in legacy collection %s (IVF_FLAT, no partition key). "
@@ -82,17 +82,13 @@ def resolve_collection(client, *, timeout: float | None = None) -> str:
     return name
 
 def existing_collection(client, *, timeout: float | None = None) -> bool:
-    """True when the active collection exists. For deletes and lookups: they need"""
+    """True when the active collection exists; unlike ``get_or_create_collection`` it never creates one."""
     resolve_collection(client, timeout=timeout)
     if not kb_vector_state.COLLECTION_EXISTS:
         kb_vector_state.COLLECTION_EXISTS = bool(
             client.has_collection(kb_vector_state.COLLECTION_NAME, timeout=timeout)
         )
     return kb_vector_state.COLLECTION_EXISTS
-
-def uses_bm25(index: str | None = None) -> bool:
-    """True when the collection derives its sparse vectors with Milvus's BM25"""
-    return (index or kb_vector_state.ACTIVE_INDEX) == "hnsw"
 
 def adapt_rows(data: list[dict[str, Any]], *, index: str | None = None) -> list[dict[str, Any]]:
     """Shape rows for a collection (default: the active one)."""
@@ -112,7 +108,7 @@ def adapt_rows(data: list[dict[str, Any]], *, index: str | None = None) -> list[
 
 def sparse_search_request(query: str) -> tuple[list, dict[str, Any]]:
     """(data, search_params) for the sparse half of a hybrid search."""
-    if uses_bm25():
+    if kb_vector_state.ACTIVE_INDEX == "hnsw":  # Milvus derives the sparse vectors itself (BM25)
         return [query], {"metric_type": "BM25"}
     from features.knowledge import kb_vector
     return [kb_vector.text_to_sparse(query)], {"metric_type": "IP"}
@@ -129,7 +125,7 @@ def upsert(client, data: list[dict[str, Any]]) -> None:
     _write("upsert", client, data)
 
 def insert(client, data: list[dict[str, Any]]) -> None:
-    """Insert rows with fresh primary keys. Cheaper than upsert, which Milvus runs as"""
+    """Insert rows with fresh primary keys; cheaper than an upsert."""
     _write("insert", client, data)
 
 def collection_dense_dim(client, *, name: str | None = None, timeout: float | None = None) -> Optional[int]:
@@ -149,10 +145,7 @@ def create_collection(client, name: str, dim: int, *, lite: bool, timeout: float
     schema.add_field("parent_chunk_id", DataType.VARCHAR, max_length=64)
     schema.add_field("row_type", DataType.VARCHAR, max_length=16)  # "chunk" | "question" | "image"
     schema.add_field("user_id", DataType.VARCHAR, max_length=64)
-    if lite:
-        schema.add_field("kb_id", DataType.VARCHAR, max_length=64)
-    else:
-        schema.add_field("kb_id", DataType.VARCHAR, max_length=64, is_partition_key=True)
+    schema.add_field("kb_id", DataType.VARCHAR, max_length=64, is_partition_key=not lite)
     schema.add_field("document_id", DataType.VARCHAR, max_length=64)
     schema.add_field("title", DataType.VARCHAR, max_length=TITLE_FIELD_MAX_BYTES)
     schema.add_field("content", DataType.VARCHAR, max_length=CONTENT_FIELD_MAX_BYTES)

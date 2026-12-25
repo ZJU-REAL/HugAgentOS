@@ -102,21 +102,11 @@ def migrate():
             # Hybrid shared defaults are replaced by the authenticated cloud manifest.
             if row.owner_user_id is None and device_catalog.active():
                 continue
-            children = (
-                db.query(AdminSkill)
-                .filter(
-                    AdminSkill.source_plugin == row.slug,
-                    AdminSkill.owner_user_id == row.owner_user_id,
-                )
+            children, servers = (
+                db.query(model)
+                .filter(model.source_plugin == row.slug, model.owner_user_id == row.owner_user_id)
                 .all()
-            )
-            servers = (
-                db.query(AdminMcpServer)
-                .filter(
-                    AdminMcpServer.source_plugin == row.slug,
-                    AdminMcpServer.owner_user_id == row.owner_user_id,
-                )
-                .all()
+                for model in (AdminSkill, AdminMcpServer)
             )
             _backup(db, row, children, servers)
             with tempfile.TemporaryDirectory(prefix="legacy-plugin-") as tmp:

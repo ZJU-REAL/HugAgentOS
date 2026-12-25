@@ -15,7 +15,6 @@ export const channelKey = (c: Pick<ChannelConversation, 'channel_id' | 'conversa
 export const channelTargetOptions = (channels: ChannelConversation[]) =>
   [{ value: 'inapp', label: t('站内') }, ...channels.map(item => ({ value: channelKey(item), label: channelConversationLabel(item) }))];
 
-/** Queued or executing — the run has no final result yet. */
 export function isRunActive(run: Pick<AutomationRun, 'status'>): boolean {
   return run.status === 'running' || run.status === 'pending';
 }
@@ -32,7 +31,6 @@ export function automationRunsLive(tasks: AutomationTask[], now = Date.now()): b
   });
 }
 
-/** Convert a 5-field cron expression to a human-readable Chinese string. */
 export function cronToHumanReadable(cron: string): string {
   const parts = cron.trim().split(/\s+/);
   if (parts.length !== 5) return cron;
@@ -46,18 +44,9 @@ export function cronToHumanReadable(cron: string): string {
   };
 
   if (hour === '*') return t('每小时第 {m} 分', { m: minute });
-  // Every N hours
-  if (hour.startsWith('*/')) {
-    const n = hour.slice(2);
-    return t('每 {n} 小时', { n });
-  }
-  // Every N minutes
-  if (minute.startsWith('*/')) {
-    const n = minute.slice(2);
-    return t('每 {n} 分钟', { n });
-  }
+  if (hour.startsWith('*/')) return t('每 {n} 小时', { n: hour.slice(2) });
+  if (minute.startsWith('*/')) return t('每 {n} 分钟', { n: minute.slice(2) });
 
-  // Specific day of week
   if (dayOfWeek === '1-5') return t('工作日 {time}', { time: timeStr });
   if (dayOfWeek === '*') return t('每天 {time}', { time: timeStr });
   if (/^\d$/.test(dayOfWeek)) return t('每{day} {time}', { day: DOW_MAP[dayOfWeek] || dayOfWeek, time: timeStr });
@@ -82,10 +71,7 @@ export function formatRunClock(durationMs?: number | null): string {
   return minutes < 60 ? `${minutes}:${pad(total % 60)}` : `${Math.floor(minutes / 60)}:${pad(minutes % 60)}:${pad(total % 60)}`;
 }
 
-/**
- * IANA 时区标识 → 中文可读名。任务详情原样显示 `Asia/Shanghai`，非技术用户读不懂。
- * 只覆盖后端实际会下发的少数几个；未知值退回原串，不至于把信息弄丢。
- */
+/** 只覆盖后端实际会下发的少数几个；未知值退回原串。 */
 const TIMEZONE_LABEL: Record<string, string> = {
   'Asia/Shanghai': t('中国标准时间（UTC+8）'),
   'Asia/Hong_Kong': t('香港时间（UTC+8）'),

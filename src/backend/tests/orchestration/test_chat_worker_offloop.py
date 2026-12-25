@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
-import threading
 import time
 from types import SimpleNamespace
 
@@ -20,7 +19,6 @@ from core.agent_runtime import turn_resources
 from core.db.models import ChatRun
 from core.infra import background
 from core.runs import constants as run_constants
-from core.runs.journal import RunJournal
 from tests.orchestration.conftest import start_test_run
 
 
@@ -31,29 +29,6 @@ async def _run(workflow, monkeypatch):
     with contextlib.suppress(asyncio.CancelledError, asyncio.TimeoutError):
         await asyncio.wait_for(worker, timeout=5)
     return run
-
-
-@pytest.mark.asyncio
-async def test_completion_snapshot_is_written_off_the_event_loop(chat_run_env, monkeypatch):
-    loop_thread = threading.get_ident()
-    snapshot_threads = []
-    original = RunJournal.save_snapshot
-
-    def recording_save_snapshot(self, *args, **kwargs):
-        snapshot_threads.append(threading.get_ident())
-        return original(self, *args, **kwargs)
-
-    monkeypatch.setattr(RunJournal, "save_snapshot", recording_save_snapshot)
-
-    async def answering_workflow(**_kwargs):
-        yield {"type": "ai_message", "delta": "答案"}
-        yield {"type": "meta", "route": "main"}
-
-    run = await _run(answering_workflow, monkeypatch)
-
-    assert snapshot_threads and loop_thread not in snapshot_threads
-    with chat_run_env() as db:
-        assert db.get(ChatRun, run.run_id).status == "completed"
 
 
 @pytest.mark.asyncio
@@ -111,25 +86,28 @@ async def test_user_cancel_is_confirmed_without_waiting_for_slow_teardown(chat_r
             await turn_resources.close_turn(turn)
 
     monkeypatch.setattr(runner, "astream_chat_workflow", workflow)
-    run = await start_test_run(admission)
-    await asyncio.wait_for(streamed.wait(), timeout=2)
-    worker = tasks.process_state().active_runs[run.run_id]
-    started = time.monotonic()
-    assert await runtime.cancel_run(run.run_id, user_id="user-1") is True
-    with contextlib.suppress(asyncio.CancelledError):
-        await asyncio.wait_for(worker, timeout=2)
-    assert time.monotonic() - started < 1.5
+    try:
+        run = await start_test_run(admission)
+        await asyncio.wait_for(streamed.wait(), timeout=2)
+        worker = tasks.process_state().active_runs[run.run_id]
+        started = time.monotonic()
+        assert await runtime.cancel_run(run.run_id, user_id="user-1") is True
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.wait_for(worker, timeout=2)
+        assert time.monotonic() - started < 1.5
 
-    entries = await chat_run_env.redis.xrange(run_event_stream.redis_stream_key(run.run_id), min="-", max="+")
-    events = [json.loads(fields["data"]) for _entry_id, fields in entries]
-    assert any(e.get("type") == "error" and e.get("_cancelled") for e in events)
-    assert any(e.get("type") == run_constants.TERMINAL_TYPE for e in events)
-    assert released == []
+        entries = await chat_run_env.redis.xrange(run_event_stream.redis_stream_key(run.run_id), min="-", max="+")
+        events = [json.loads(fields["data"]) for _entry_id, fields in entries]
+        assert any(e.get("type") == "error" and e.get("_cancelled") for e in events)
+        assert any(e.get("type") == run_constants.TERMINAL_TYPE for e in events)
+        assert released == []
 
-    transport_gate.set()
-    for task in [t for t in background.process_state().tasks if not t.done()]:
-        await asyncio.wait_for(task, timeout=2)
-    assert len(released) == 1
+        transport_gate.set()
+        for task in [t for t in background.process_state().tasks if not t.done()]:
+            await asyncio.wait_for(task, timeout=2)
+        assert len(released) == 1
+    finally:
+        transport_gate.set()  # a failure above must not leave teardown waiting forever
 
 
 @pytest.mark.asyncio

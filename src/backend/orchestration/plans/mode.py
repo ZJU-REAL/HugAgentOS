@@ -1,45 +1,37 @@
-"""Plan mode orchestration — generate and execute structured plans.
+"""Phase 1 of plan mode: an agent turns a task description into a structured plan.
 
-Phase 1 (generate): AI analyzes a task description and produces a structured plan.
-Phase 2 (execute):  Steps are executed sequentially, each with its own agent.
+Phase 2 (running the approved steps) is ``orchestration.plans.execution``.
 """
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import os
 import re
-import time as _time
 import uuid
+from contextlib import aclosing
 from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
 from core.agent_runtime.plugin_visibility import (
     all_plugin_component_ids as _all_plugin_component_ids,
     load_enabled_plugins as _load_enabled_plugins,
 )
-from core.chat.plans import PlanService
 from core.config.constants import DEFAULT_CHAT_MODEL_ALIAS
 from core.db.threads import run_db, run_in_session
-from core.harness import log_context, log_writer
-from core.infra.logging import LogContext
 from core.infra.time import utc_now
 from core.llm import prompt_rendering as prompt_rendering_module
 from core.llm.constants import (
     KIND_ATTACHMENT,
-    KIND_REMINDER,
     KIND_SYSTEM_RULE,
     POLICY_HEAD_TAIL,
     POLICY_NEVER,
     SESSION_CONTEXT_META_KEY,
 )
 from core.llm.context.items import make_text_context_item, session_context_metadata
-from core.llm.context.rendering import append_context_text, next_request_sequence, render_context_item
 from core.llm.factory import create_agent_executor
 from core.llm.mcp.manager import close_clients
 from core.llm.runtime.streaming import StreamingAgent
-from core.runs.runtime import is_run_cancelled
 from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
@@ -47,13 +39,6 @@ logger = logging.getLogger(__name__)
 _PROMPT_PATH = os.path.join(
     os.path.dirname(__file__), "..", "..", "prompts", "prompt_text", "plan_mode", "plan_mode.system.md",
 )
-_HERE_MARKER_RE = re.compile(r"\{HERE:([^}]*)\}")
-_PER_STEP_OUTPUT_CHARS = 3000
-_MAX_PREVIOUS_OUTPUTS = 6
-
-
-class _StepReplyError(RuntimeError):
-    """A plan step's agent.reply failed; surfaces as a failed step."""
 
 
 def _collect_valid_tool_names(enabled_mcp_ids: Optional[List[str]] = None) -> Optional[set]:
@@ -284,7 +269,9 @@ async def astream_generate_plan(
         enabled_agent_ids, enabled_skill_ids, enabled_mcp_ids,
     )
 
-    tools_desc = _build_tools_description(enabled_mcp_ids, enabled_skill_ids, visible_agents, plugins)
+    tools_desc = await run_db(
+        _build_tools_description, enabled_mcp_ids, enabled_skill_ids, visible_agents, plugins
+    )
     system_prompt = await run_db(_load_plan_prompt, tools_desc)
 
     try:
@@ -301,22 +288,23 @@ async def astream_generate_plan(
         streaming_agent = StreamingAgent(agent, mcp_clients)
         full_text = ""
         try:
-            async for event_type, payload in streaming_agent.stream(
+            async with aclosing(streaming_agent.stream(
                 history,
                 {
                     "user_id": user_id, "model_name": model_name, "model_provider_id": model_provider_id or "",
                     "enable_thinking": False, "chat_mode": "fast",
                     "ontology_enabled": ontology_enabled, "ontology_runtime": ontology_runtime,
                 },
-            ):
-                if event_type == "text_delta":
-                    full_text += payload
-                    yield {"type": "plan_generating", "delta": payload}
-                elif event_type == "error":
-                    yield {"type": "plan_error", "error": str(payload)}
-                    return
-                else:
-                    logger.warning("[plan-generate] unexpected stream event '%s' (disable_tools=True)", event_type)
+            )) as stream:
+                async for event_type, payload in stream:
+                    if event_type == "text_delta":
+                        full_text += payload
+                        yield {"type": "plan_generating", "delta": payload}
+                    elif event_type == "error":
+                        yield {"type": "plan_error", "error": str(payload)}
+                        return
+                    else:
+                        logger.warning("[plan-generate] unexpected stream event '%s' (disable_tools=True)", event_type)
         finally:
             await close_clients(mcp_clients)
 
@@ -378,516 +366,3 @@ def _parse_plan_json(text: str) -> Optional[Dict[str, Any]]:
         except json.JSONDecodeError:
             continue
     return None
-
-
-def _plan_snapshot(db: Session, plan_id: str, user_id: str):
-    plan = PlanService(db).get_plan(plan_id, user_id)
-    if plan is None:
-        return None
-    list(plan.steps)
-    db.expunge_all()
-    return plan
-
-
-def _start_execution(
-    db: Session, plan_id: str, user_id: str, chat_id: Optional[str],
-    enabled_skill_ids: Optional[List[str]], enabled_mcp_ids: Optional[List[str]],
-):
-    from core.projects.edition import build_project_ctx_from_chat_id
-
-    project_ctx = build_project_ctx_from_chat_id(db, chat_id)
-    skills, mcps, _plugins = _resolve_plugin_capabilities(db, user_id, enabled_skill_ids, enabled_mcp_ids)
-    PlanService(db).update_plan(plan_id, status="running")
-    return project_ctx, skills, mcps
-
-
-def _plan_status(db: Session, plan_id: str) -> Optional[str]:
-    from core.db.models import Plan
-
-    return db.query(Plan.status).filter(Plan.plan_id == plan_id).scalar()
-
-
-def _update_step(db: Session, step_id: str, **changes: Any) -> None:
-    PlanService(db).update_step(step_id, **changes)
-
-
-def _update_plan(db: Session, plan_id: str, **changes: Any) -> None:
-    PlanService(db).update_plan(plan_id, **changes)
-
-
-def _step_inputs(
-    db: Session, user_id: str, task: str,
-    agent_ids: Optional[List[str]], cached_agents: Optional[List[Dict[str, Any]]],
-):
-    from core.ontology.runtime_policy import build_user_ontology_runtime
-
-    agents = cached_agents if cached_agents is not None else _load_visible_agents(db, user_id, agent_ids)
-    _enabled, runtime = build_user_ontology_runtime(user_id=user_id, task=task, db=db)
-    return agents, runtime
-
-
-def _parse_tool_output(output: Any) -> Any:
-    if isinstance(output, list):
-        text_parts: List[str] = []
-        for item in output:
-            if isinstance(item, dict) and item.get("text") is not None:
-                text_parts.append(str(item["text"]))
-            elif isinstance(item, str):
-                text_parts.append(item)
-            elif getattr(item, "type", None) == "text":
-                text_parts.append(getattr(item, "text", ""))
-            else:
-                return output
-        if text_parts:
-            joined = "\n".join(text_parts)
-            try:
-                return json.loads(joined)
-            except (json.JSONDecodeError, ValueError):
-                return joined
-        return output
-    if isinstance(output, str):
-        try:
-            return json.loads(output)
-        except (json.JSONDecodeError, ValueError):
-            return output
-    return output
-
-
-def _extract_step_tool_events(
-    mem_msgs: List[Any],
-    *,
-    step_id: str,
-    user_id: str,
-    chat_id: Optional[str],
-    step_subagent_log_id: Any,
-    step_tool_calls: List[Dict[str, Any]],
-) -> List[Dict[str, Any]]:
-    """Extract tool_call / tool_result SSE events from agent memory and schedule tool logs."""
-    events: List[Dict[str, Any]] = []
-    pending_log: Dict[str, Dict[str, Any]] = {}
-    try:
-        for mem_msg in mem_msgs or []:
-            has_blocks = getattr(mem_msg, "has_content_blocks", None)
-            if not has_blocks:
-                continue
-            if has_blocks("tool_call"):
-                for block in mem_msg.get_content_blocks("tool_call"):
-                    tool_name = getattr(block, "name", "unknown")
-                    tool_id = getattr(block, "id", "")
-                    raw_input = getattr(block, "input", "") or ""
-                    try:
-                        tool_args = json.loads(raw_input) if isinstance(raw_input, str) else raw_input
-                    except (json.JSONDecodeError, ValueError):
-                        tool_args = {"_raw": raw_input}
-                    step_tool_calls.append({"tool_name": tool_name, "tool_id": tool_id, "tool_args": tool_args})
-                    pending_log[tool_id] = {"tool_name": tool_name, "tool_args": tool_args}
-                    events.append({"type": "tool_call", "step_id": step_id, "tool_name": tool_name, "tool_id": tool_id, "tool_args": tool_args})
-            if has_blocks("tool_result"):
-                for block in mem_msg.get_content_blocks("tool_result"):
-                    tool_name = getattr(block, "name", "unknown")
-                    tool_id = getattr(block, "id", "")
-                    content = _parse_tool_output(getattr(block, "output", []) or [])
-                    try:
-                        call = pending_log.pop(tool_id, {})
-                        log_writer.schedule_tool_call_write({
-                            "user_id": user_id or None, "chat_id": chat_id or None,
-                            "tool_name": call.get("tool_name") or tool_name,
-                            "tool_call_id": tool_id, "tool_args": call.get("tool_args"),
-                            "tool_result": content, "status": "success",
-                            "source": "subagent", "subagent_log_id": step_subagent_log_id,
-                        })
-                    except Exception:
-                        logger.debug("plan tool log failed", exc_info=True)
-                    for entry in step_tool_calls:
-                        if entry.get("tool_id") == tool_id and "result" not in entry:
-                            entry["result"] = content
-                            entry["status"] = "success"
-                            break
-                    events.append({"type": "tool_result", "step_id": step_id, "tool_name": tool_name, "tool_id": tool_id, "result": content})
-    except Exception as exc:
-        logger.warning("[plan-exec] Failed to extract tool calls from memory: %s", exc)
-    for tid, rec in list(pending_log.items()):
-        log_writer.schedule_tool_call_write({
-            "user_id": user_id or None, "chat_id": chat_id or None,
-            "tool_name": rec.get("tool_name", "unknown"), "tool_call_id": tid,
-            "tool_args": rec.get("tool_args"), "status": "failed",
-            "error_message": "no tool_result received",
-            "source": "subagent", "subagent_log_id": step_subagent_log_id,
-        })
-    return events
-
-
-def _extract_reply_text(reply: Any) -> str:
-    if not hasattr(reply, "content"):
-        return str(reply).strip()
-    if isinstance(reply.content, str):
-        return reply.content.strip()
-    if isinstance(reply.content, list):
-        parts = [
-            block.text if hasattr(block, "text") else (block["text"] if isinstance(block, dict) and "text" in block else block)
-            for block in reply.content
-            if hasattr(block, "text") or (isinstance(block, dict) and "text" in block) or isinstance(block, str)
-        ]
-        return "\n".join(parts).strip()
-    return str(reply.content).strip()
-
-
-async def astream_execute_plan(
-    plan_id: str,
-    user_id: str,
-    model_name: str = DEFAULT_CHAT_MODEL_ALIAS,
-    enabled_mcp_ids: Optional[List[str]] = None,
-    enabled_skill_ids: Optional[List[str]] = None,
-    enabled_kb_ids: Optional[List[str]] = None,
-    enabled_agent_ids: Optional[List[str]] = None,
-    session_messages: Optional[List[Dict[str, Any]]] = None,
-    uploaded_files: Optional[List[Dict[str, Any]]] = None,
-    chat_id: Optional[str] = None,
-    run_id: Optional[str] = None,
-    automation_run: bool = False,
-) -> AsyncIterator[Dict[str, Any]]:
-    """Phase 2: Execute a plan step by step."""
-    logger.warning("[plan-exec] astream_execute_plan called for plan_id=%s", plan_id)
-    plan = await run_in_session(_plan_snapshot, plan_id, user_id)
-    if not plan:
-        yield {"type": "plan_error", "plan_id": plan_id, "error": "计划不存在"}
-        return
-    logger.warning("[plan-exec] plan status=%s, steps=%d", plan.status, len(plan.steps))
-    if plan.status not in ("approved", "running"):
-        yield {"type": "plan_error", "plan_id": plan_id, "error": f"计划状态 '{plan.status}' 不可执行"}
-        return
-
-    plan_meta: Dict[str, Any] = plan.extra_data if isinstance(plan.extra_data, dict) else {}
-    uploaded_files = uploaded_files or plan_meta.get("uploaded_files")
-    chat_id = chat_id or plan_meta.get("chat_id") or None
-
-    _project_ctx, enabled_skill_ids, enabled_mcp_ids = await run_in_session(
-        _start_execution, plan_id, user_id, chat_id, enabled_skill_ids, enabled_mcp_ids
-    )
-    completed_count, cancelled, _plan_tool_count = 0, False, 0
-
-    _log_ctx = LogContext(user_id=user_id or None, chat_id=plan_meta.get("chat_id"))
-    _log_ctx.__enter__()
-    _plan_run_start = _time.monotonic()
-    _plan_subagent_log_id = await log_writer.start_subagent_log({
-        "subagent_name": "plan_mode", "subagent_type": "plan_mode", "subagent_id": plan_id,
-        "plan_id": plan_id, "model": model_name, "step_title": plan.title,
-        "input_messages": {
-            "task_input": plan.task_input, "total_steps": plan.total_steps,
-            "enabled_mcp_ids": enabled_mcp_ids, "enabled_skill_ids": enabled_skill_ids,
-            "enabled_agent_ids": enabled_agent_ids,
-        },
-    })
-
-    prepared_history = await _prepare_history(session_messages or [], model_name)
-    logger.warning("[plan-exec] prepared %d history msgs from %d session msgs", len(prepared_history), len(session_messages or []))
-    step_summaries: List[str] = []
-    step_outputs_for_context: List[str] = []
-    last_step_text = ""
-    goal_lines, roadmap_lines = _build_plan_header_lines(plan)
-    _all_mcp_clients: List = []
-    _agent_cache: Dict[Optional[tuple], List[Dict[str, Any]]] = {}
-
-    def _merge_enabled(global_list: Optional[List[str]], step_list: Optional[List[str]]) -> Optional[List[str]]:
-        if global_list is None:
-            return list(step_list) if step_list else None
-        return list(global_list)
-
-    async def _cancellation_requested() -> bool:
-        if not run_id:
-            return False
-        try:
-            return await run_db(is_run_cancelled, run_id)
-        except Exception:
-            return False
-
-    try:
-        for step_idx, step in enumerate(plan.steps):
-            logger.warning("[plan-exec] === Step %d/%d: %s ===", step_idx + 1, len(plan.steps), step.title)
-            if cancelled or await run_in_session(_plan_status, plan_id) == "cancelled" or await _cancellation_requested():
-                cancelled = True
-                await run_in_session(_update_step, step.step_id, status="skipped")
-                continue
-
-            yield {"type": "plan_step_start", "step_id": step.step_id, "step_order": step.step_order, "title": step.title}
-            yield {"type": "heartbeat"}
-            await run_in_session(_update_step, step.step_id, status="running", started_at=utc_now())
-
-            step_instruction = _build_step_instruction(
-                step, step_summaries, goal_lines=goal_lines, roadmap_lines=roadmap_lines,
-                previous_step_outputs=step_outputs_for_context,
-            )
-            step_text, step_tool_calls = "", []
-            _step_start = _time.monotonic()
-            _step_log_id = await log_writer.start_subagent_log({
-                "subagent_name": f"plan_mode:step_{step.step_order}", "subagent_type": "plan_step",
-                "subagent_id": step.step_id, "plan_id": plan_id, "step_id": step.step_id,
-                "step_index": step.step_order, "step_title": step.title, "model": model_name,
-                "parent_subagent_log_id": _plan_subagent_log_id,
-                "input_messages": {
-                    "instruction": step_instruction,
-                    "expected_tools": step.expected_tools, "expected_skills": step.expected_skills,
-                },
-            })
-
-            try:
-                step_mcp_ids = _merge_enabled(enabled_mcp_ids, step.expected_tools or [])
-                step_skill_ids = _merge_enabled(enabled_skill_ids, step.expected_skills or [])
-                step_agent_ids = _merge_enabled(enabled_agent_ids, step.expected_agents or [])
-                agent_key = tuple(step_agent_ids) if step_agent_ids is not None else None
-                step_visible_agents, step_ontology_runtime = await run_in_session(
-                    _step_inputs, user_id, f"{plan.task_input}\n{step_instruction}",
-                    step_agent_ids, _agent_cache.get(agent_key),
-                )
-                _agent_cache[agent_key] = step_visible_agents
-                logger.warning(
-                    "[plan-exec] step %d effective: mcp=%s skills=%s agents=%s", step.step_order,
-                    step_mcp_ids if step_mcp_ids is not None else "<all>",
-                    step_skill_ids if step_skill_ids is not None else "<all>",
-                    [a.get("agent_id") for a in step_visible_agents] if step_visible_agents else [],
-                )
-
-                from core.harness.registry.capability_runtime import child_scope
-                from core.llm.runtime.message_compat import session_to_msgs
-
-                agent, mcp_clients = await create_agent_executor(
-                    run_id=run_id,
-                    capability_scope=child_scope("", "plan", plan_id, step.step_id),
-                    enabled_mcp_ids=step_mcp_ids, enabled_skill_ids=step_skill_ids,
-                    enabled_kb_ids=enabled_kb_ids,
-                    visible_subagents=step_visible_agents or None,
-                    current_user_id=user_id, model_name=model_name, chat_id=chat_id,
-                    max_iters=int(os.environ.get("PLAN_STEP_MAX_ITERS", "5")),
-                    project_ctx=_project_ctx, automation_run=automation_run,
-                    ontology_runtime=step_ontology_runtime,
-                )
-                agent.state.context.extend(await run_db(session_to_msgs, prepared_history))
-                if file_context := _build_file_context(uploaded_files or []):
-                    append_context_text(
-                        agent, file_context, kind=KIND_ATTACHMENT, origin="user:plan_step_files",
-                        trust="user", priority=650, token_budget=8_000,
-                    )
-
-                step_seq = next_request_sequence(agent.state.context)
-                user_msg = render_context_item(make_text_context_item(
-                    step_instruction, item_id=f"plan:step_instruction:{step_seq}",
-                    kind=KIND_REMINDER, origin="harness:plan_step", trust="system",
-                    created_seq=step_seq, priority=950, token_budget=8_000, truncation_policy=POLICY_NEVER,
-                ))
-                yield {"type": "plan_step_progress", "step_id": step.step_id, "delta": "正在执行...\n"}
-
-                try:
-                    with log_context.subagent_scope(_step_log_id, source="subagent"):
-                        reply_task = asyncio.create_task(agent.reply(inputs=user_msg))
-                    while not reply_task.done():
-                        try:
-                            await asyncio.wait_for(asyncio.shield(reply_task), timeout=15)
-                        except asyncio.TimeoutError:
-                            if await _cancellation_requested():
-                                logger.warning("[plan-exec] step %d cancel requested; cancelling reply_task", step.step_order)
-                                reply_task.cancel()
-                                try:
-                                    await reply_task
-                                except (asyncio.CancelledError, Exception):
-                                    pass
-                                cancelled = True
-                                break
-                            yield {"type": "heartbeat"}
-                        except asyncio.CancelledError:
-                            raise
-
-                    if cancelled:
-                        step_text = "步骤执行被取消"
-                        await run_in_session(_update_step, step.step_id, status="skipped", completed_at=utc_now())
-                        await log_writer.finish_subagent_log(
-                            _step_log_id, status="cancelled", output_content=step_text,
-                            duration_ms=int((_time.monotonic() - _step_start) * 1000),
-                        )
-                        _all_mcp_clients.extend(mcp_clients)
-                        yield {"type": "plan_step_complete", "step_id": step.step_id, "status": "cancelled", "summary": "已取消"}
-                        continue
-
-                    reply = reply_task.result()
-                    for ev in _extract_step_tool_events(
-                        list(agent.state.context), step_id=step.step_id, user_id=user_id,
-                        chat_id=chat_id, step_subagent_log_id=_step_log_id, step_tool_calls=step_tool_calls,
-                    ):
-                        yield ev
-
-                    step_text = _extract_reply_text(reply)
-
-                    from core.ontology.output_review_state import requires_output_review
-
-                    if step_text and requires_output_review(step_ontology_runtime):
-                        from core.ontology.reviewer import review_ontology_output
-
-                        review_level = step_ontology_runtime.get("review_level", "checkpoint")
-                        yield {"type": "ontology_review", "status": "started", "level": review_level, "step_id": step.step_id}
-                        trace = [
-                            {"type": "tool_result", "tool_name": i.get("tool_name"), "tool_id": i.get("tool_id"), "result": i.get("result")}
-                            for i in step_tool_calls if "result" in i
-                        ]
-                        ontology_review = await review_ontology_output(
-                            task=f"{plan.task_input}\n{step_instruction}", answer=step_text,
-                            runtime=step_ontology_runtime, trace=trace, citations=[],
-                            user_id=user_id, chat_id=chat_id, model_name=model_name,
-                        )
-                        step_text = ontology_review["answer"]
-                        yield {
-                            "type": "ontology_review", "status": "completed", "level": review_level,
-                            "verdict": ontology_review["verdict"], "step_id": step.step_id,
-                        }
-
-                    yield {"type": "plan_step_progress", "step_id": step.step_id, "delta": step_text}
-                except asyncio.TimeoutError:
-                    step_text = "步骤执行被取消"
-                    logger.warning("[plan-exec] Step %d cancelled", step.step_order)
-                except Exception as reply_exc:
-                    err_repr = f"{type(reply_exc).__name__}: {reply_exc}".strip(": ")
-                    step_text = f"执行出错: {err_repr or type(reply_exc).__name__}"
-                    logger.warning("[plan-exec] Step %d reply error (%s)", step.step_order, err_repr, exc_info=True)
-                    _all_mcp_clients.extend(mcp_clients)
-                    raise _StepReplyError(step_text) from reply_exc
-
-                _all_mcp_clients.extend(mcp_clients)
-                logger.warning("[plan-exec] Step %d done, text len=%d", step.step_order, len(step_text))
-                if step_text:
-                    last_step_text = step_text
-                    trunc = step_text[:_PER_STEP_OUTPUT_CHARS] + "\n…（输出过长已截断）" if len(step_text) > _PER_STEP_OUTPUT_CHARS else step_text
-                    step_outputs_for_context = (step_outputs_for_context + [f"### 步骤{step.step_order}：{step.title}\n{trunc}"])[-_MAX_PREVIOUS_OUTPUTS:]
-
-                summary = _extract_summary(step_text, max_len=200)
-                step_summaries.append(f"步骤{step.step_order}({step.title}): {summary}")
-                await run_in_session(
-                    _update_step, step.step_id, status="success", result_summary=summary,
-                    ai_output=step_text[:5000], tool_calls_log=step_tool_calls, completed_at=utc_now(),
-                )
-                completed_count += 1
-                await log_writer.finish_subagent_log(
-                    _step_log_id, status="success", output_content=step_text,
-                    intermediate_steps=step_tool_calls[:100] if step_tool_calls else None,
-                    tool_calls_count=len(step_tool_calls),
-                    duration_ms=int((_time.monotonic() - _step_start) * 1000), error_message=None,
-                )
-                _plan_tool_count += len(step_tool_calls)
-                yield {"type": "plan_step_complete", "step_id": step.step_id, "status": "success", "summary": summary}
-
-            except Exception as step_exc:
-                logger.exception("Step %s failed", step.step_id)
-                error_msg = str(step_exc)
-                await run_in_session(_update_step, step.step_id, status="failed", error_message=error_msg, completed_at=utc_now())
-                await log_writer.finish_subagent_log(
-                    _step_log_id, status="failed", error_message=error_msg, output_content=step_text,
-                    tool_calls_count=len(step_tool_calls), duration_ms=int((_time.monotonic() - _step_start) * 1000),
-                )
-                yield {"type": "plan_step_complete", "step_id": step.step_id, "status": "failed", "summary": f"执行失败: {error_msg}"}
-                yield {"type": "plan_error", "plan_id": plan_id, "step_id": step.step_id, "error": error_msg}
-                step_summaries.append(f"步骤{step.step_order}({step.title}): 失败 - {error_msg}")
-
-        logger.warning("[plan-exec] === All steps done. completed=%d/%d ===", completed_count, plan.total_steps)
-        final_status = "cancelled" if cancelled else ("completed" if completed_count == plan.total_steps else "failed")
-        overall_summary = f"共 {plan.total_steps} 个步骤，完成 {completed_count} 个"
-        result_text = last_step_text
-        await run_in_session(
-            _update_plan, plan_id, status=final_status, completed_steps=completed_count,
-            result_summary=result_text[:2000] if result_text else overall_summary,
-        )
-        exec_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "llm_call_count": 0}
-        yield {
-            "type": "plan_complete", "plan_id": plan_id, "status": final_status,
-            "summary": overall_summary, "result_text": result_text,
-            "completed_steps": completed_count, "total_steps": plan.total_steps, "usage": exec_usage,
-        }
-        await log_writer.finish_subagent_log(
-            _plan_subagent_log_id, status="success" if final_status == "completed" else final_status,
-            output_content=result_text or overall_summary, intermediate_steps=step_summaries,
-            token_usage=exec_usage, tool_calls_count=_plan_tool_count,
-            duration_ms=int((_time.monotonic() - _plan_run_start) * 1000),
-        )
-    except Exception as exc:
-        logger.exception("Plan execution failed")
-        await run_in_session(_update_plan, plan_id, status="failed", result_summary=str(exc))
-        await log_writer.finish_subagent_log(
-            _plan_subagent_log_id, status="failed", error_message=str(exc),
-            duration_ms=int((_time.monotonic() - _plan_run_start) * 1000),
-        )
-        yield {"type": "plan_error", "plan_id": plan_id, "error": str(exc)}
-    finally:
-        try:
-            await close_clients(_all_mcp_clients)
-        except Exception as exc:  # noqa: BLE001
-            logger.debug("plan_mode: MCP client close failed (%s)", exc)
-        _all_mcp_clients.clear()
-        try:
-            _log_ctx.__exit__(None, None, None)
-        except Exception:
-            pass
-
-
-def _inject_here_marker(line: str, current_step_id: str) -> str:
-    return _HERE_MARKER_RE.sub(lambda m: " ← 你正在执行此步" if m.group(1) == current_step_id else "", line)
-
-
-def _build_plan_header_lines(plan: Optional[Any]) -> Tuple[List[str], List[str]]:
-    """Pre-build goal and roadmap lines that stay constant across steps."""
-    goal_lines: List[str] = []
-    roadmap_lines: List[str] = []
-    if plan is None:
-        return goal_lines, roadmap_lines
-    plan_title, plan_desc = getattr(plan, "title", "") or "", getattr(plan, "description", "") or ""
-    if plan_title or plan_desc:
-        goal_lines.append("## 整体计划目标")
-        if plan_title:
-            goal_lines.append(f"**{plan_title}**")
-        if plan_desc:
-            goal_lines.append(plan_desc)
-        goal_lines.append("")
-    if steps_list := list(getattr(plan, "steps", []) or []):
-        roadmap_lines.extend(["## 完整步骤路线图", "（仅作上下文，不要替别的步骤干活）"])
-        for s in steps_list:
-            desc = getattr(s, "description", "") or ""
-            if len(desc) > 200:
-                desc = desc[:200] + "…"
-            line = f"- 步骤{getattr(s, 'step_order', '?')}：**{getattr(s, 'title', '') or ''}**{{HERE:{getattr(s, 'step_id', '')}}}"
-            roadmap_lines.append(f"{line}\n  {desc}" if desc else line)
-        roadmap_lines.append("")
-    return goal_lines, roadmap_lines
-
-
-def _build_step_instruction(
-    step, previous_summaries: List[str],
-    goal_lines: Optional[List[str]] = None, roadmap_lines: Optional[List[str]] = None,
-    previous_step_outputs: Optional[List[str]] = None,
-) -> str:
-    parts: List[str] = list(goal_lines or [])
-    if roadmap_lines:
-        current_id = getattr(step, "step_id", "")
-        parts.extend(_inject_here_marker(raw, current_id) for raw in roadmap_lines)
-    if previous_step_outputs:
-        parts.append("## 前序步骤的实际产出")
-        for out in previous_step_outputs:
-            parts.extend([out, ""])
-    elif previous_summaries:
-        parts.append("## 前序步骤结果摘要")
-        parts.extend(f"- {s}" for s in previous_summaries)
-        parts.append("")
-    parts.extend([
-        "## 你现在要做的",
-        f"**{step.title}**",
-        step.description or "请完成上述任务。",
-        "\n## 执行要求\n"
-        "- 严格聚焦「你正在执行此步」标注的步骤，**不要做后续步骤的工作**——后续步骤会有自己的 agent 接手。\n"
-        "- 如果前序步骤已经产出了你需要的东西（例如文件、数据），**直接引用 / 复用**，不要重做。\n"
-        "- 每个工具最多调用一次，避免重复调用同一工具。\n"
-        "- 如果工具返回的信息已经足够，立即总结结果，不要继续搜索。\n"
-        "- 完成后请用1-2句话总结执行结果。",
-    ])
-    return "\n".join(parts)
-
-
-def _extract_summary(text: str, max_len: int = 200) -> str:
-    lines = [l.strip() for l in (text or "").strip().split("\n") if l.strip()]
-    if not lines:
-        return "已完成"
-    summary = lines[-1]
-    return summary[:max_len] + "..." if len(summary) > max_len else summary

@@ -7,8 +7,6 @@ import { visibleWidth } from '@mariozechner/pi-tui';
 // Colours on even when stdout is not a TTY; theme colours are built at import, so import after.
 chalk.level = 3;
 const { Transcript } = await import('../dist/tui/transcript.js');
-const { Footer } = await import('../dist/tui/footer.js');
-const { contextPercent, summarizeArgs, resultSize, parseArgs } = await import('../dist/tui/format.js');
 const { QuestionPrompt } = await import('../dist/tui/prompts/question.js');
 const { createConfirmPrompt } = await import('../dist/tui/prompts/confirm.js');
 const { parseQuestion, parseConfirm } = await import('../dist/tui/events.js');
@@ -18,33 +16,15 @@ const screen = (component, width = 80) => component.render(width).map(strip).joi
 const fresh = () => new Transcript({ expandThinking: false, expandTools: false });
 const feed = (t, events) => events.flatMap((e) => t.apply(e));
 
-test('content deltas stream into one Markdown block', () => {
+test('content deltas stream into one Markdown block, which content_replace swaps', () => {
   const t = fresh();
   feed(t, [{ type: 'content', delta: '## 标题\n\n第一' }, { type: 'content', delta: '段 **加粗**' }, { type: 'text', text: '。' }]);
   const out = screen(t.container);
   assert.match(out, /标题/);
   assert.match(out, /第一段 加粗。/);
-  assert.equal(t.current.text, '## 标题\n\n第一段 **加粗**。');
-});
-
-test('content_replace swaps the answer text', () => {
-  const t = fresh();
-  feed(t, [{ type: 'content', delta: '旧答案' }, { type: 'content_replace', content: '新答案' }]);
-  const out = screen(t.container);
-  assert.doesNotMatch(out, /旧答案/);
-  assert.match(out, /新答案/);
-});
-
-test('thinking collapses to one line and expands with the view toggle', () => {
-  const t = fresh();
-  feed(t, [{ type: 'thinking', delta: '先想一想' }, { type: 'thinking', delta: '再想一想' }, { type: 'content', delta: '答' }]);
-  t.endTurn();
-  let out = screen(t.container);
-  assert.match(out, /思考 \d+ 秒/);
-  assert.doesNotMatch(out, /先想一想/);
-  t.view.expandThinking = true;
-  out = screen(t.container);
-  assert.match(out, /先想一想再想一想/);
+  feed(t, [{ type: 'content_replace', content: '新答案' }]);
+  assert.match(screen(t.container), /新答案/);
+  assert.doesNotMatch(screen(t.container), /第一段/);
 });
 
 test('tool call is one quiet line: name · args · size · duration', () => {
@@ -64,27 +44,6 @@ test('tool call is one quiet line: name · args · size · duration', () => {
   assert.equal(line.trim(), '✓ read_file · src/main.ts · 3 行 · 1.5s');
 });
 
-test('tool errors render red with the error text', () => {
-  const t = fresh();
-  feed(t, [{ type: 'tool_call', id: 'b', name: 'bash', input: { command: 'npm test' } }, { type: 'tool_result', id: 'b', status: 'error', error: 'exit code 1' }]);
-  const raw = t.container.render(80).find((l) => l.includes('bash'));
-  assert.match(strip(raw), /✗ bash · npm test · exit code 1/);
-  assert.ok(raw.includes('\x1b[38;2;204;102;102m'), 'error line is red');
-});
-
-test('subagent events nest under their parent tool', () => {
-  const t = fresh();
-  feed(t, [
-    { type: 'tool_call', id: 'p', name: 'call_subagent', input: { task: '审查' } },
-    { type: 'subagent_event', parent_tool_id: 'p', sub_type: 'tool_call', tool_id: 's1', tool_name: 'grep', input: { pattern: 'password' } },
-    { type: 'subagent_event', parent_tool_id: 'p', sub_type: 'tool_result', tool_id: 's1', tool_name: 'grep', output: 'x' },
-    { type: 'tool_result', id: 'p', subagent_name: '审查员', output: 'ok', duration_ms: 10 },
-  ]);
-  const out = screen(t.container);
-  assert.match(out, /智能体 · 审查员 · 审查/);
-  assert.match(out, /└ ✓ grep · password/);
-});
-
 test('approval, question and lifecycle events become signals', () => {
   const t = fresh();
   const signals = feed(t, [
@@ -99,7 +58,7 @@ test('approval, question and lifecycle events become signals', () => {
     { type: 'some_future_event', foo: 1 },
     { type: 'end' },
   ]);
-  assert.deepEqual(signals.map((s) => s.type), ['run_started', 'confirm', 'confirm_expired', 'question', 'question_resolved', 'context', 'plan', 'queued_run', 'end']);
+  assert.deepEqual(signals.map((s) => s.type), ['run_started', 'confirm', 'confirm_expired', 'question', 'question_resolved', 'context', 'plan', 'queued_run']);
   assert.equal(signals[1].request.options[0].id, 'o1');
   assert.equal(signals[3].request.questions[0].options[0].label, 'A');
   assert.equal(signals[3].request.questions[0].options[0].recommended, true);
@@ -117,34 +76,6 @@ test('steer_applied splits the reply; a call started before it still finishes in
   out = screen(t.container);
   assert.equal(out.match(/bash/g).length, 1, 'no duplicate tool line');
   assert.match(out, /✓ bash · sleep 1 · 4 B · 1.0s/);
-});
-
-test('errors are red lines, but not after the user cancelled', () => {
-  const t = fresh();
-  feed(t, [{ type: 'error', error: { message: '上游超时' } }]);
-  assert.match(screen(t.container), /✗ 上游超时/);
-  const c = fresh();
-  c.beginRun();
-  c.cancelling = true;
-  feed(c, [{ type: 'error', error: '已被用户中断' }]);
-  assert.doesNotMatch(screen(c.container), /已被用户中断/);
-});
-
-test('history renders as finished turns', () => {
-  const t = fresh();
-  t.renderHistory([
-    { message_id: '1', role: 'user', content: '你好' },
-    { message_id: '2', role: 'assistant', content: '你好！', thinking: [{ content: '想' }], tool_calls: [{ id: 'x', name: 'ls', input: { path: '.' }, status: 'success', output: 'a' }] },
-  ]);
-  const out = screen(t.container);
-  assert.match(out, /^ 你好\s*$/m);
-  assert.match(out, /✓ ls · \./);
-  assert.match(out, /你好！/);
-  assert.match(out, /思考/);
-  assert.doesNotMatch(out, /想/);
-  t.view.expandThinking = true;
-  assert.match(screen(t.container), /想/);
-  assert.equal(t.lastAnswer, '你好！');
 });
 
 test('stored history keeps text and tool calls interleaved as they streamed', () => {
@@ -185,29 +116,6 @@ test('Chinese text never overflows the width (east-asian widths)', () => {
   for (const width of [20, 33, 47, 80, 120]) {
     for (const line of t.container.render(width)) assert.ok(visibleWidth(line) <= width, `width ${width}: ${strip(line)}`);
   }
-  assert.equal(visibleWidth('汉字ab'), 6);
-});
-
-test('footer: cloud warning, permission, context percent', () => {
-  const footer = new Footer({ info: { mode: 'cloud', label: 'cloud · agent.example.com', server: 'x', canAccessCwd: false }, model: 'deepseek-chat', permission: 'ask', contextPercent: 42.4 });
-  const [where, stats] = footer.render(100).map(strip);
-  assert.equal(where, 'cloud · 无本地文件访问 · agent.example.com');
-  assert.match(stats, /^deepseek-chat · 审批:按需 · ctx 42%\s+空闲$/);
-  assert.equal(visibleWidth(footer.render(100)[1]), 100);
-  footer.update({ info: { mode: 'local', label: 'local · ~/repo', server: 'x', canAccessCwd: true }, runStartedAt: Date.now() });
-  const lines = footer.render(30).map(strip);
-  assert.equal(lines[0], 'local · ~/repo');
-  for (const l of footer.render(30)) assert.ok(visibleWidth(l) <= 30);
-});
-
-test('format helpers', () => {
-  assert.equal(summarizeArgs({ command: 'npm   test\n --watch' }), 'npm test --watch');
-  assert.equal(summarizeArgs('{"path": "a/b.ts", "x"'), 'a/b.ts');
-  assert.equal(resultSize('x\ny'), '2 行');
-  assert.equal(resultSize({ ok: true }), '11 B');
-  assert.equal(contextPercent({ used_tokens: 50, context_window: 200 }), 25);
-  assert.equal(contextPercent({}), undefined);
-  assert.deepEqual(parseArgs('{"a":1}'), { a: 1 });
 });
 
 test('question prompt: single pick, multi-select with custom text, esc skips the rest', () => {

@@ -16,18 +16,11 @@ interface SelectionActionInput {
   surface: SelectionSurface;
   /** Required on the side surface: the chat "带回主对话" quotes into. */
   parentChatId?: string;
-  /**
-   * Main surface: whether the parent can open a side chat right now. A local draft that is not
-   * on the server yet has nothing for the backend to inject.
-   */
+  /** Main surface: false for a local draft not on the server yet — the backend has nothing to inject. */
   canAskInSide?: boolean;
 }
 
-/**
- * Every action the selection toolbar offers on a message, in one place.
- * Main chat: [追问, 另开一边问]. Side chat: [追问 (into the side composer), 带回主对话].
- * Copy is built into the toolbar itself.
- */
+/** The selection toolbar's actions on a message; copy is built into the toolbar itself. */
 export function buildSelectionActions({ chatId, message, surface, parentChatId, canAskInSide = true }: SelectionActionInput): SelectionAction[] {
   const fromMessage = (text: string): QuotedFollowUp => ({ text, source: { kind: 'message', ts: message.ts } });
   const followUp: SelectionAction = {

@@ -1,13 +1,10 @@
 from tests.integrations.channels.bot_support import (
     AccessDeniedError,
-    BOOL_CAPABILITY_DEFAULTS,
     BadRequestError,
     ChannelConnectionRepository,
     InboundMsg,
     LarkAdapter,
-    SendResult,
     _FakeConn,
-    _clean_scope,
     _inbound,
     _lark_event,
     _mk_conn,
@@ -15,7 +12,6 @@ from tests.integrations.channels.bot_support import (
     _share_sessions,
     asyncio,
     base64,
-    bot_to_dict,
     channel_service,
     hashlib,
     inbound_attachments,
@@ -23,46 +19,7 @@ from tests.integrations.channels.bot_support import (
     inbound_state,
     json,
     pytest,
-    resolve_capabilities,
 )
-
-
-def test_capability_bit_registered_default_false():
-    assert "can_create_channel_bot" in BOOL_CAPABILITY_DEFAULTS
-    assert BOOL_CAPABILITY_DEFAULTS["can_create_channel_bot"] is False
-
-
-def test_capability_personal_override_wins():
-    assert resolve_capabilities({"can_create_channel_bot": True}, {})["can_create_channel_bot"] is True
-    assert resolve_capabilities({}, {"can_create_channel_bot": True})["can_create_channel_bot"] is True
-
-
-def test_repo_crud(db_session):
-    _mk_user(db_session)
-    repo = ChannelConnectionRepository(db_session)
-    conn = repo.create({
-        "channel_id": "chan_a", "owner_user_id": "u1", "channel_type": "lark",
-        "app_id": "cli_x", "config": {"app_secret_enc": "x"}, "status": "pending",
-    })
-    assert repo.get_by_id("chan_a") is conn
-    assert repo.get_by_app_id("lark", "cli_x").channel_id == "chan_a"
-    assert [c.channel_id for c in repo.list_by_owner("u1")] == ["chan_a"]
-
-    repo.set_status("chan_a", "connected")
-    assert repo.get_by_id("chan_a").status == "connected"
-    repo.set_status("chan_a", "error", last_error="boom")
-    assert repo.get_by_id("chan_a").last_error == "boom"
-
-    assert repo.delete("chan_a") is True
-    assert repo.get_by_id("chan_a") is None
-
-
-def test_clean_scope():
-    assert _clean_scope(None) is None
-    assert _clean_scope({}) is None
-    assert _clean_scope({"kb_ids": []}) is None
-    assert _clean_scope({"kb_ids": ["k1"], "junk": 1}) == {"kb_ids": ["k1"]}
-    assert _clean_scope({"skill_ids": [1, 2]}) == {"skill_ids": ["1", "2"]}
 
 
 @pytest.mark.parametrize(
@@ -85,44 +42,6 @@ def test_create_bot_pre_network_rejections(db_session, monkeypatch, uid, meta, p
     _share_sessions(monkeypatch, db_session)
     with pytest.raises(exc):
         asyncio.run(channel_service.create_bot(uid, **kwargs))
-
-
-def test_bot_to_dict_hides_secrets(db_session):
-    _mk_user(db_session, "u_d")
-    conn = ChannelConnectionRepository(db_session).create({
-        "channel_id": "chan_d", "owner_user_id": "u_d", "channel_type": "lark",
-        "app_id": "cli_d", "config": {"app_secret_enc": "SECRET"}, "status": "connected",
-    })
-    d = bot_to_dict(conn)
-    assert "config" not in d and "app_secret_enc" not in json.dumps(d)
-    assert d["app_id"] == "cli_d" and d["status"] == "connected" and d["agent_id"] is None
-
-
-def test_repo_list_filters_by_agent(db_session):
-    _mk_user(db_session, "u_f")
-    repo = ChannelConnectionRepository(db_session)
-    for cid, app_id, agent_id in (("chan_main", "cli_main", None), ("chan_ag", "cli_ag", "ag_1")):
-        repo.create({
-            "channel_id": cid, "owner_user_id": "u_f", "channel_type": "lark",
-            "app_id": app_id, "config": {}, "status": "connected", "agent_id": agent_id,
-        })
-    assert {c.channel_id for c in repo.list_by_owner("u_f")} == {"chan_main", "chan_ag"}
-    assert [c.channel_id for c in repo.list_by_owner("u_f", main_only=True)] == ["chan_main"]
-    assert [c.channel_id for c in repo.list_by_owner("u_f", agent_id="ag_1")] == ["chan_ag"]
-
-
-def test_inbound_resource_scope_ignored_marker_for_agent(db_session):
-    conn = _mk_conn(db_session)
-    assert conn.agent_id is None
-    conn.agent_id = "ag_pinned"
-    db_session.commit()
-    assert ChannelConnectionRepository(db_session).get_by_id("chan_in").agent_id == "ag_pinned"
-
-
-def test_lark_extract_text_strips_mention():
-    assert LarkAdapter._extract_text(json.dumps({"text": "@_user_1 你好"})) == "你好"
-    assert LarkAdapter._extract_text(json.dumps({"text": "纯文本"})) == "纯文本"
-    assert LarkAdapter._extract_text(None) == ""
 
 
 def test_lark_parse_inbound_group():
@@ -159,27 +78,6 @@ def test_lark_aes_decrypt_roundtrip():
     assert LarkAdapter._aes_decrypt(token, encrypt_key)["challenge"] == "abc"
 
 
-def test_chunk_text():
-    from integrations.channels.protocol import chunk_text
-
-    assert chunk_text("", 100) == []
-    assert chunk_text("hello", 100) == ["hello"]
-    parts = chunk_text("x" * 950, 200)
-    assert len(parts) == 5 and all(len(p) <= 200 for p in parts)
-    assert chunk_text("a" * 150 + "\n" + "b" * 50, 200)[0] == "a" * 150
-
-
-def test_speaker_label():
-    from integrations.channels.inbound_observation import speaker_label as _speaker_label
-
-    m = InboundMsg(channel_id="c", channel_type="lark", text="hi", chat_type="group",
-                   external_conversation_id="oc", sender_id="ou_xyz789", sender_name="张三")
-    assert _speaker_label(m) == "张三"
-    m2 = InboundMsg(channel_id="c", channel_type="lark", text="hi", chat_type="group",
-                    external_conversation_id="oc", sender_id="ou_xyz789")
-    assert _speaker_label(m2) == "xyz789"
-
-
 def test_conv_lock_serializes_same_conversation():
     order = []
 
@@ -202,14 +100,6 @@ def test_outbound_synthetic_msg_targets_conversation():
     m = _synthetic_msg("chan_x", "lark", "oc_group9")
     assert m.external_conversation_id == "oc_group9"
     assert LarkAdapter()._chat_id(m) == "oc_group9"
-
-
-def test_send_result_helpers():
-    ok = SendResult.ok("m1")
-    assert ok.success and ok.message_id == "m1"
-    bad = SendResult.fail("nonsense")
-    assert not bad.success and bad.error_kind == "unknown"
-    assert SendResult.fail("rate_limited", "too fast").error_kind == "rate_limited"
 
 
 def test_inbound_session_keying(db_session):

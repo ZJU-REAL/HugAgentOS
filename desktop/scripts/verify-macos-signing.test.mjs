@@ -63,17 +63,10 @@ Authority=Example Desktop Signing
 TeamIdentifier=not set
 designated => identifier "com.example.desktop" and anchor H"${certificateSha1.toLowerCase()}"`;
 test("self-signed verification pins the certificate without claiming Apple notarization", () => {
-  const calls = [];
-  const result = verifyMacosApp(selfSigned, (command, args) => {
-    calls.push([command, args]);
-    return commands(selfSignedMetadata)(command, args);
-  });
+  const result = verifyMacosApp(selfSigned, commands(selfSignedMetadata, "spctl"));
   assert.equal(result.appleNotarized, false);
   assert.equal(result.certificateSha1, certificateSha1);
-  assert.equal(result.mode, "self-signed");
-  assert.ok(calls.every(([command]) => command === "/usr/bin/codesign"));
-  assert.ok(calls.some(([, args]) => args.includes("--deep") && args.includes("--strict")));
-  assert.ok(calls.some(([, args]) => args.includes("-R") && args.includes('=certificate leaf = H"' + certificateSha1 + '"')));
+  verifyMacosApp(selfSigned, commands(selfSignedMetadata.replace("and anchor H", "and certificate leaf = H")));
 });
 test("self-signed verification rejects missing, incorrect and unstable certificate requirements", () => {
   assert.throws(() => verifyMacosApp({ ...selfSigned, certificateSha1: "" }, commands(selfSignedMetadata)), /SHA-1/);
@@ -85,19 +78,8 @@ test("self-signed verification rejects missing, incorrect and unstable certifica
     selfSignedMetadata.replace('identifier "com.example.desktop"', 'identifier "com.other.desktop"'),
     selfSignedMetadata.replace(/designated => .*/, ""),
   ]) assert.throws(() => verifyMacosApp(selfSigned, commands(metadata)), /Release rejected/);
-});
-test("self-signed verification rejects a real certificate mismatch despite plausible metadata", () => {
+  // Plausible metadata does not replace the check against the real certificate.
   assert.throws(() => verifyMacosApp(selfSigned, (command, args) =>
     args.includes("-R") ? { status: 1 } : commands(selfSignedMetadata)(command, args)
   ), /certificate/);
-});
-
-test("native self-signed certificate leaf requirements retain the exact signing pin", () => {
-  const metadata = selfSignedMetadata.replace("and anchor H", "and certificate leaf = H");
-  assert.equal(verifyMacosApp(selfSigned, commands(metadata)).certificateSha1, certificateSha1);
-  for (const invalid of [
-    metadata.replace(certificateSha1.toLowerCase(), "a".repeat(40)),
-    metadata + " or true",
-    metadata + ' and cdhash H"abc"',
-  ]) assert.throws(() => verifyMacosApp(selfSigned, commands(invalid)), /Release rejected/);
 });

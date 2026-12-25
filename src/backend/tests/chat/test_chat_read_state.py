@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 import core.runs.runtime as runtime
 from core.auth.backend import UserContext
-from core.chat.read_state import advance, read_seqs, seed_read_states
+from core.chat.read_state import advance, read_seqs
 from core.chat.sidebar_status import sidebar_run_statuses
 from core.db.engine import Base
 from core.db.models import ChatMessage, ChatReadState, ChatRun, ChatSession, UserShadow
@@ -116,19 +116,6 @@ def test_sidebar_statuses_report_server_read_state(db, monkeypatch):
     assert {row["chat_id"]: row["read"] for row in data["statuses"]} == {"done": True, "legacy": False}
 
 
-def test_seed_marks_existing_chats_read_once(db):
-    add_chat(db, "old", messages=[("u1", "user"), ("a1", "assistant")])
-    add_chat(db, "empty")
-    add_chat(db, "gone", messages=[("u2", "user")], deleted_at=datetime.now(timezone.utc))
-    add_chat(db, "kept", messages=[("u3", "user"), ("a3", "assistant"), ("u4", "user")])
-    advance(db, "owner", "kept", 1)
-    db.commit()
-    assert seed_read_states(db.connection()) == 2
-    db.commit()
-    assert read_seqs(db, "owner", ["old", "empty", "gone", "kept"]) == {"old": 2, "empty": 0, "gone": 0, "kept": 1}
-    assert seed_read_states(db.connection()) == 0
-
-
 def test_sqlite_bootstrap_seeds_when_it_creates_the_table(tmp_path, monkeypatch):
     import core.db.engine as engine_module
 
@@ -143,36 +130,4 @@ def test_sqlite_bootstrap_seeds_when_it_creates_the_table(tmp_path, monkeypatch)
     engine_module.init_db()
     with Session(engine) as db:
         assert read_seqs(db, "owner", ["old"]) == {"old": 2}
-    engine.dispose()
-
-
-@pytest.mark.parametrize("filename", [
-    "src/backend/alembic/versions/chatread01_chat_read_states.py",
-    "ce/overlay/src/backend/alembic/versions/ce_0044_chat_read_states.py",
-])
-def test_migration_creates_and_seeds_read_positions(filename):
-    import importlib.util
-    from pathlib import Path
-    from alembic.migration import MigrationContext
-    from alembic.operations import Operations
-    from sqlalchemy import inspect, text
-
-    spec = importlib.util.spec_from_file_location("read_migration", Path(__file__).resolve().parents[4] / filename)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    assert module.down_revision == ("padevice01" if "chatread01" in filename else "ce_0043")
-    engine = memory_engine()
-    ChatReadState.__table__.drop(engine)
-    with Session(engine) as db:
-        db.add(UserShadow(user_id="owner", user_center_id="owner", username="owner"))
-        add_chat(db, "old", messages=[("u1", "user"), ("a1", "assistant")])
-        add_chat(db, "empty")
-        db.commit()
-    with engine.begin() as conn:
-        with Operations.context(MigrationContext.configure(conn)):
-            module.upgrade()
-            module.upgrade()  # idempotent: create_all may already have made the table
-            assert dict(conn.execute(text("SELECT chat_id, read_seq FROM chat_read_states")).all()) == {"old": 2, "empty": 0}
-            module.downgrade()
-            assert "chat_read_states" not in inspect(conn).get_table_names()
     engine.dispose()

@@ -1,15 +1,10 @@
 """Run database work off the event loop.
 
-Every query is blocking I/O, so async code never touches a ``Session`` itself:
-it hands a sync function to :func:`run_db` (when it already holds a session,
-such as FastAPI's request session) or to :func:`run_in_session` (which opens and
-closes a session inside the worker thread). Network waits happen between those
-calls, never inside them, so no pooled connection is ever held across an
-``await``.
-
-Both run on anyio's default thread limiter, which :func:`apply_thread_budget`
-sizes from :func:`core.db.engine.thread_budget` — the same number the
-connection pool is derived from.
+Every query is blocking I/O, so async code never touches a ``Session`` itself: it
+hands a sync function to :func:`run_db` (when it already holds a session, such as
+FastAPI's request session) or to :func:`run_in_session` (which opens and closes one
+in the worker thread). Network waits happen between those calls, never inside them,
+so no pooled connection is held across an ``await``.
 """
 
 from __future__ import annotations
@@ -34,9 +29,8 @@ async def run_db(fn: Callable[..., T], /, *args: Any, **kwargs: Any) -> T:
 def off_loop(fn: Callable[..., T]) -> Callable[..., Awaitable[T]]:
     """Expose a blocking function as a coroutine function that runs it in a worker thread.
 
-    For interfaces that must be async (agent tools, startup steps, registry
-    hooks) but whose body is plain database work: the wrapper keeps the
-    signature and docstring, so tool schemas built from it are unchanged.
+    For interfaces that must be async (agent tools, startup steps, registry hooks). The
+    signature and docstring are kept, so tool schemas built from it are unchanged.
     """
 
     @functools.wraps(fn)
@@ -86,10 +80,8 @@ class AsyncRepository:
 
 
 def apply_thread_budget() -> None:
-    """Size this process's thread pools to the budget the connection pool assumes.
-
-    Called once per worker on its own event loop, before it serves anything.
-    """
+    """Size this process's thread pools to :func:`core.db.engine.thread_budget`, from which the
+    connection pool is derived. Called once per worker on its own loop, before it serves."""
     budget = engine.thread_budget()
     anyio.to_thread.current_default_thread_limiter().total_tokens = budget.request_threads
     asyncio.get_running_loop().set_default_executor(

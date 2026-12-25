@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import type { IndexingConfig } from '../../api';
-import type { IndexingConfigValues } from './IndexingConfigFields';
 
 /** 分块设置的表单值，以及提交给后端的写法。 */
 export function useIndexingConfig() {
@@ -20,7 +19,7 @@ export function useIndexingConfig() {
     auto_keywords_count: autoKeywordsCount, auto_questions_count: autoQuestionsCount,
     ...(parents.length ? { separators: parents } : {}), ...(children.length ? { child_separators: children } : {}),
   };
-  const fields: IndexingConfigValues = {
+  const fields = {
     chunkMethod, setChunkMethod, parentChildIndexing, setParentChildIndexing, parentChunkSize, setParentChunkSize, childChunkSize, setChildChunkSize,
     overlapTokens, setOverlapTokens, autoKeywordsCount, setAutoKeywordsCount, autoQuestionsCount, setAutoQuestionsCount,
     separators, setSeparators, childSeparators, setChildSeparators,
@@ -29,8 +28,5 @@ export function useIndexingConfig() {
 }
 
 function parseSeparators(raw: string): string[] {
-  return raw
-    .split('\n')
-    .map((s) => s.trim())
-    .filter((s) => s.length > 0);
+  return raw.split('\n').map((s) => s.trim()).filter(Boolean);
 }

@@ -5,7 +5,7 @@ import stat
 import struct
 import tarfile
 import zipfile
-from datetime import datetime, timezone
+from datetime import datetime
 
 import pytest
 
@@ -22,19 +22,16 @@ def make_zip(members):
 
 
 @pytest.mark.parametrize("suffix", ["", "/member", "/member/preview"])
-def test_another_users_archive_cannot_be_accessed(archive_client, suffix):
+@pytest.mark.parametrize(
+    "stored,status",
+    [({"owner": "another"}, 403), ({"deleted_at": datetime(2026, 1, 1)}, 404)],
+)
+def test_foreign_and_deleted_archives_cannot_be_accessed(archive_client, suffix, stored, status):
     client, upload = archive_client
-    url = upload(make_zip([("secret.txt", b"private")]), owner="another")
+    url = upload(make_zip([("secret.txt", b"private")]), **stored)
     response = client.get(url + suffix, params={"path": "secret.txt"})
-    assert response.status_code == 403
+    assert response.status_code == status
     assert b"private" not in response.content
-
-
-@pytest.mark.parametrize("suffix", ["", "/member", "/member/preview"])
-def test_deleted_archive_cannot_be_accessed(archive_client, suffix):
-    client, upload = archive_client
-    url = upload(make_zip([("secret.txt", b"private")]), deleted_at=datetime.now(timezone.utc))
-    assert client.get(url + suffix, params={"path": "secret.txt"}).status_code == 404
 
 
 def test_unsafe_paths_are_hidden_and_cannot_be_requested(archive_client):
@@ -116,12 +113,6 @@ def test_expanded_tar_scan_has_a_hard_budget(archive_client, monkeypatch):
         info.size = 64 * 1024
         archive.addfile(info, io.BytesIO(b"0" * info.size))
     url = upload(data.getvalue(), "data.tar.gz")
-    assert client.get(url).status_code == 413
-
-
-def test_too_many_members_are_rejected(archive_client):
-    client, upload = archive_client
-    url = upload(make_zip([(f"{index}.txt", b"") for index in range(5001)]))
     assert client.get(url).status_code == 413
 
 

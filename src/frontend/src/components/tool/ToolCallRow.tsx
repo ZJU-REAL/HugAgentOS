@@ -1,4 +1,4 @@
-import { useMemo, useState, type ComponentType, type ReactNode } from 'react';
+import { useMemo, useState, type ComponentType } from 'react';
 import { Button, message } from 'antd';
 import { LoadingOutlined, PauseCircleOutlined } from '@ant-design/icons';
 import { useToolCapability } from '../../hooks/useToolCapability';
@@ -51,8 +51,7 @@ function getRowLabel(tool: ToolCall, parsed: unknown, displayName: string): { pr
     if (editionLabel) return editionLabel;
     const contributed = resolvePluginToolStepText(tool.name, tool.input) || resolvePluginToolLabel(tool.name);
     if (contributed) {
-      const count = Array.isArray(out?.items) ? out.items.length : undefined;
-      return { prefix: contributed, value: '', ...(count !== undefined ? { count } : {}) };
+      return { prefix: contributed, value: '', count: Array.isArray(out?.items) ? out.items.length : undefined };
     }
     const dbSuffix = databaseToolSuffix(tool.name);
     if (dbSuffix) {
@@ -185,7 +184,7 @@ export function ToolCallRow(props: ToolCallRowProps) {
 }
 
 function StandardToolCallRow({ tool, isStreaming }: ToolCallRowProps) {
-  const [expandedOverride, setExpandedOverride] = useState<boolean | null>(null);
+  const [expanded, setExpanded] = useState(false);
   const [everExpanded, setEverExpanded] = useState(false);
   const [loadingFullOutput, setLoadingFullOutput] = useState(false);
   const capability = useToolCapability(tool);
@@ -213,7 +212,6 @@ function StandardToolCallRow({ tool, isStreaming }: ToolCallRowProps) {
   const intentNote = !isIntent ? '' : running ? t('识别中') : intentRoute?.latency_ms != null ? t('{s} 秒', { s: (intentRoute.latency_ms / 1000).toFixed(1) }) : '';
   const liveInputView = isLiveCode && !!liveCode?.code;
   const hasSubSteps = Array.isArray(tool.subSteps) && tool.subSteps.length > 0;
-  const expanded = expandedOverride ?? false;
   const canExpand = (hasOutput && !running) || liveInputView || !!liveArgumentText || hasSubSteps;
   const needsFullOutput = !!tool.outputTruncated && !tool.outputLoaded && !!tool.id && !!messageIdentity?.messageId;
 
@@ -230,13 +228,13 @@ function StandardToolCallRow({ tool, isStreaming }: ToolCallRowProps) {
     if (!canExpand) return;
     setEverExpanded(true);
     const next = !expanded;
-    setExpandedOverride(next);
+    setExpanded(next);
     if (next && needsFullOutput) void fetchFullOutput();
   };
 
-  const expandedBody = liveInputView && liveCode ? <CodeView code={liveCode.code} language={liveCode.language} className="jx-tcr-liveCode" />
-    : streamedCode?.code ? <CodeView code={streamedCode.code} language={streamedCode.language} className="jx-tcr-liveCode" />
-    : liveArgumentText ? <CodeView code={liveArgumentText} language="json" className="jx-tcr-liveCode" />
+  const expandedBody = liveInputView && liveCode ? <CodeView {...liveCode} />
+    : streamedCode?.code ? <CodeView {...streamedCode} />
+    : liveArgumentText ? <CodeView code={liveArgumentText} language="json" />
     : !hasOutput ? null
     : tool.name === 'internet_search' ? renderInternetSearchInline(parsed)
     : isIntent ? <IntentRecognitionBody route={intentRoute} input={tool.input} />
@@ -281,20 +279,19 @@ function StandardToolCallRow({ tool, isStreaming }: ToolCallRowProps) {
   );
 }
 
-function CodeView({ code, language, actions, className }: { code: string; language: string; actions?: ReactNode; className?: string }) {
+function CodeView({ code, language }: { code: string; language: string }) {
   const highlightRevision = useSyntaxHighlighting();
   const highlighted = useMemo(() => ({ html: highlightCode(code, language), revision: highlightRevision }), [code, language, highlightRevision]).html;
   const lineCount = useMemo(() => code.split('\n').length, [code]);
   if (!code) return null;
   return (
-    <div className={`jx-ce-codeSection${className ? ` ${className}` : ''}`}>
+    <div className="jx-ce-codeSection jx-tcr-liveCode">
       <div className="jx-ce-codeBar">
         <div className="jx-ce-codeBarLeft">
           <span className="jx-ce-langDot" data-lang={language} />
           <span className="jx-ce-langLabel">{LANG_LABELS[language] || language}</span>
           <span className="jx-ce-lineCount">{t('{n} 行', { n: lineCount })}</span>
         </div>
-        {actions && <div className="jx-ce-codeBarActions">{actions}</div>}
       </div>
       <div className="jx-ce-codeWrap">
         <div className="jx-ce-lineNums" aria-hidden="true">{Array.from({ length: lineCount }, (_, i) => <span key={i}>{i + 1}</span>)}</div>

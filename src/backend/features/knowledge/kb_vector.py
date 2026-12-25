@@ -1,10 +1,8 @@
-"""kb vector responsibilities."""
 from __future__ import annotations
 import json
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
-from features.knowledge import kb_vector_state
-from features.knowledge import vector_client
+from features.knowledge import kb_vector_state, vector_client
 from features.knowledge.vector_fields import milvus_literal
 
 SPARSE_DIM_SPACE = 100_000
@@ -14,7 +12,7 @@ RRF_K = 60
 _SUB_SEARCH_POOL = ThreadPoolExecutor(max_workers=16, thread_name_prefix="kb-sparse-search")
 
 def hit_to_dict(ent, score: float) -> dict:
-    """Build the shared KB search-result row. ``ent`` is any entity accessor with"""
+    """Build the shared KB search-result row. ``ent`` is anything with a ``get`` method."""
     return {
         "chunk_id": ent.get("chunk_id"),
         "parent_chunk_id": ent.get("parent_chunk_id") or ent.get("chunk_id"),
@@ -114,7 +112,6 @@ def text_to_sparse(text: str) -> dict[int, float]:
     import hashlib
     import re
     from collections import Counter
-    # Simple tokenisation: split on non-alphanumeric (works for CJK + Latin)
     tokens = re.findall(r"[\w\u4e00-\u9fff]+", text.lower())
     if not tokens:
         return {0: 1.0}
@@ -125,4 +122,4 @@ def text_to_sparse(text: str) -> dict[int, float]:
         dim = int(hashlib.md5(token.encode()).hexdigest()[:8], 16) % SPARSE_DIM_SPACE
         tf = cnt / total
         sparse[dim] = sparse.get(dim, 0.0) + tf
-    return sparse if sparse else {0: 1.0}
+    return sparse

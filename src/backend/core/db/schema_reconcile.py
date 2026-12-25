@@ -1,8 +1,7 @@
-"""Small, dialect-aware schema reconciliation helpers.
+"""Small, dialect-aware, edition-neutral schema reconciliation helpers.
 
-This module is intentionally edition-neutral.  CE uses it to recover databases
-that were stamped with an early baseline revision whose physical schema varies
-with the version that originally created it.
+CE uses them to recover databases stamped with an early baseline revision whose
+physical schema varies with the version that originally created it.
 """
 
 from __future__ import annotations

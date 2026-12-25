@@ -9,10 +9,6 @@ from integrations.cli_connection.cube_credentials import BaseCubeCredentials
 
 
 class CubeCredentials(BaseCubeCredentials):
-    def __init__(self, request_timeout):
-        super().__init__(request_timeout)
-        self._email_bootstrapped = self._bootstrapped
-
     async def ensure(self, sbx: Any, user_id: str) -> None:
         async def _inject(sandbox: Any, uid: str) -> bool:
             from integrations.email.service import get_email_config_bundle

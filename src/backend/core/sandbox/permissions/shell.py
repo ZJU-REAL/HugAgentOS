@@ -45,16 +45,10 @@ _WRITE_ALL_OPERANDS = {
 _WRITE_DESTINATION_ONLY = {"cp", "copy", "install", "ln", "copy-item"}
 _WRITE_SOURCE_AND_DESTINATION = {"mv", "move", "move-item", "ren", "rename"}
 
-# ── Danger-command tables (per platform) ─────────────────────────────────────
-# Each entry: (category, compiled regex over the *raw* command string). Regexes
-# are deliberately broad — false positives degrade to a confirm prompt, which is
-# the safe direction. Platform-specific tables (ticket #10 keeps the Windows
-# table in sync with the POSIX one).
-#
-# Bare command names must only match in *command position*. A plain ``\brm\b``
-# also fires on ``docker run --rm``, ``npm rm`` and any argument that happens to
-# contain the word — turning routine commands into confirmation prompts and
-# training users to click through them.
+# Danger tables, per platform: (category, regex over the *raw* command string). Regexes are
+# deliberately broad; a false positive only asks for confirmation. Bare command names must
+# match in *command position* only: a plain ``\brm\b`` also fires on ``docker run --rm`` or
+# ``npm rm``, and needless prompts train users to click through them.
 
 # Start of a command: line start, a shell separator, a subshell opener, or one
 # of the dispatchers that take a command as their argument.
@@ -67,9 +61,7 @@ _CMD_WRAPPERS = r"(?:(?:sudo|doas|env|command|nohup|time|xargs)\s+(?:-\S+\s+)*)*
 def _command_re(names: str) -> "re.Pattern[str]":
     """Compile a danger pattern that only matches ``names`` in command position.
 
-    The trailing guard is stricter than ``\\b``: ``ssh-keygen`` and ``rd-tool``
-    are different programs from ``ssh`` and ``rd``, and a word boundary alone
-    would classify them as the dangerous one.
+    The trailing guard is stricter than ``\\b``, which would take ``ssh-keygen`` for ``ssh``.
     """
     return re.compile(_CMD_START + _CMD_WRAPPERS + r"(?:\S*/)?(?:" + names + r")(?![\w.-])", re.I)
 
@@ -150,10 +142,8 @@ _REDIRECT_ATTACHED_RE = re.compile(r"^(?:\d*|&)>>?(?P<target>[^>].*)$")
 def _extract_write_target_paths(command: str, cwd: str, platform: str) -> List[str]:
     """Best-effort extraction of explicit filesystem mutation targets.
 
-    This is deliberately narrower than :func:`_has_write_intent`: unknown or
-    indirect write-shaped commands remain confined by the OS sandbox, while
-    only targets clearly visible in the command can receive a one-shot writable
-    bind after approval.
+    Deliberately narrower than :func:`_has_write_intent`: only targets clearly visible in the
+    command can get a one-shot writable bind after approval; the OS sandbox confines the rest.
     """
     out: List[str] = []
 
@@ -170,10 +160,8 @@ def _extract_write_target_paths(command: str, cwd: str, platform: str) -> List[s
                 out.append(resolved)
 
     for segment in _command_segments(command, platform):
-        # Shell output redirections are always write targets. Only an *exact*
-        # redirection operator counts: a token that merely contains ``>``
-        # (``"a->b"``, a quoted ``x>y`` comparison) is an ordinary argument, and
-        # promoting its neighbour would both mis-classify a read operand as a
+        # Shell output redirections are always write targets. Only an *exact* operator counts:
+        # an argument that merely contains ``>`` (``"a->b"``) would turn its neighbour into a
         # write and hand that path a real writable bind after approval.
         for index, token in enumerate(segment):
             if _REDIRECT_OP_RE.match(token):
@@ -209,33 +197,24 @@ def _extract_write_target_paths(command: str, cwd: str, platform: str) -> List[s
         args = segment[command_index + 1 :]
         path_args = [token for token in args if _looks_like_path(token, platform)]
 
+        def option_values(*flags: str) -> List[str]:
+            return [args[args.index(flag) + 1] for flag in flags if flag in args[:-1]]
+
+        targets: List[str] = []
         if executable in _WRITE_DESTINATION_ONLY and path_args:
             # GNU cp/install support ``-t DIR``; otherwise the final path is the
             # destination and preceding paths are read-only sources.
-            if "-t" in args and args.index("-t") + 1 < len(args):
-                add(args[args.index("-t") + 1])
-            elif "--target-directory" in args and args.index("--target-directory") + 1 < len(args):
-                add(args[args.index("--target-directory") + 1])
-            else:
-                add(path_args[-1])
+            targets = option_values("-t", "--target-directory")[:1] or path_args[-1:]
         elif executable in _WRITE_SOURCE_AND_DESTINATION:
             # Moving/renaming also removes or changes the source entry.
-            for token in path_args:
-                add(token)
+            targets = path_args
         elif executable in _WRITE_ALL_OPERANDS:
-            for token in path_args:
-                add(token)
             # PowerShell write cmdlets commonly spell the target after -Path.
-            for flag in ("-Path", "-LiteralPath", "-OutFile"):
-                if flag in args and args.index(flag) + 1 < len(args):
-                    add(args[args.index(flag) + 1])
+            targets = path_args + option_values("-Path", "-LiteralPath", "-OutFile")
         elif executable == "sed" and any(re.match(r"^-[A-Za-z]*i", arg) for arg in args):
-            for token in path_args:
-                add(token)
+            targets = path_args
         elif executable == "patch":
-            for flag in ("-d", "--directory"):
-                if flag in args and args.index(flag) + 1 < len(args):
-                    add(args[args.index(flag) + 1])
+            targets = option_values("-d", "--directory")
         elif executable == "git":
             write_subcommands = {
                 "add",
@@ -254,9 +233,9 @@ def _extract_write_target_paths(command: str, cwd: str, platform: str) -> List[s
                 "pull",
             }
             if any(arg.casefold() in write_subcommands for arg in args):
-                for flag in ("-C", "--git-dir", "--work-tree"):
-                    if flag in args and args.index(flag) + 1 < len(args):
-                        add(args[args.index(flag) + 1])
+                targets = option_values("-C", "--git-dir", "--work-tree")
+        for target in targets:
+            add(target)
 
     return out
 

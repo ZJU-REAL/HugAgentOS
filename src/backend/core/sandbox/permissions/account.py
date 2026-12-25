@@ -31,16 +31,13 @@ def resolve_work_approval_mode(user_id: str | None, chat_id: str | None = None) 
 class AccountPolicy:
     """The stored facts behind an account-owned chat's preset.
 
-    ``mode`` is None when the account may not answer for the chat (the user or
-    chat is gone, the chat belongs to someone else, a reserved surface or an
-    API credential). These facts only change through writes that move the
-    access revision; a client-session lease is process state with its own
-    expiry and is applied live by :meth:`current_mode`.
+    ``mode`` is None when the account may not answer for the chat (user or chat gone, someone
+    else's chat, a reserved surface, an API credential). These facts only change through
+    writes that move the access revision; a client-session lease is process state with its
+    own expiry and is applied live by :meth:`current_mode`.
 
-    ``settled`` is False when the user or chat row was not there. Creating a
-    user or chat does not move the access revision, so such an answer holds
-    for this dispatch only: a chat whose row commits after the run's first
-    tool call is seen on the next one.
+    ``settled`` is False when the user or chat row was missing. Creating one does not move the
+    access revision, so that answer holds for this dispatch only and the next one looks again.
     """
 
     user_id: str

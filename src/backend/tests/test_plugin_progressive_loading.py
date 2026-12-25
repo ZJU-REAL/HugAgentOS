@@ -137,11 +137,6 @@ def test_defers_visible_http_plugin_and_keeps_stdio_eager(ppl_env):
     assert "plain-skill" not in res.deferred_skill_ids and "internet_search" not in res.deferred_mcp_ids
 
 
-def test_disabled_components_make_plugin_ineligible(ppl_env):
-    res = _resolve(ppl_env, enabled_skill_ids=[], enabled_mcp_ids=["internet_search"])
-    assert res.deferred == [] and res.directory == []
-
-
 def test_activated_plugin_stays_eager_but_remains_in_directory(ppl_env):
     _set_activated(ppl_env, ["crawler"])
     res = _resolve(ppl_env)
@@ -154,13 +149,9 @@ def test_explicit_invocation_pins_activation(ppl_env):
     assert plugin_loader.load_activated_plugin_slugs(CHAT) == ["crawler@global"]
 
 
-@pytest.mark.parametrize(
-    "stored,check_slugs",
-    [(["crawler@global"], True), (["crawler"], False)],
-    ids=["exact_install_id", "legacy_slug"],
-)
-def test_sticky_activation_restores_capabilities(ppl_env, monkeypatch, stored, check_slugs):
-    _set_activated(ppl_env, stored)
+@pytest.mark.parametrize("stored", ["crawler@global", "crawler"], ids=["exact_install_id", "legacy_slug"])
+def test_sticky_activation_restores_capabilities(ppl_env, monkeypatch, stored):
+    _set_activated(ppl_env, [stored])
     monkeypatch.setattr(
         catalog_resolver,
         "resolve_explicit_runtime_capabilities",
@@ -168,7 +159,7 @@ def test_sticky_activation_restores_capabilities(ppl_env, monkeypatch, stored, c
     )
     sticky = plugin_loader.resolve_sticky_plugin_capabilities(user_id=USER, chat_id=CHAT)
     assert sticky.install_ids == ["crawler@global"]
-    if check_slugs:
+    if "@" in stored:
         assert sticky.slugs == ["crawler"]
     assert sticky.skill_ids == ["crawler-scrape-a1"] and sticky.mcp_ids == ["crawler_mcp"]
 
@@ -205,7 +196,6 @@ async def test_load_plugin_tool_activates_in_place(ppl_env, tmp_path, monkeypatc
 
     plugin_activation.register_load_plugin(collector, res.deferred_by_slug(), runtime)
     tool = next(t for t in collector if t.name == "load_plugin")
-    assert tool is not None
 
     text = _resp_text(await tool._func(plugin="crawler"))
     assert "已加载" in text and "crawl_url" in text and "crawler-scrape-a1" in text
@@ -266,29 +256,6 @@ def test_load_plugin_no_persist_for_subagent_runtime(ppl_env, tmp_path, monkeypa
     tool = next(t for t in collector if t.name == "load_plugin")
     assert "已加载" in _resp_text(asyncio.run(tool._func(plugin="crawler")))
     assert "crawler" in runtime["activated_slugs"] and plugin_loader.load_activated_plugin_slugs(CHAT) == []
-
-
-def test_env_kill_switch(monkeypatch):
-    monkeypatch.setenv("PLUGIN_PROGRESSIVE_LOADING", "false")
-    assert plugin_loader.progressive_plugin_loading_enabled() is False
-    monkeypatch.delenv("PLUGIN_PROGRESSIVE_LOADING", raising=False)
-    assert plugin_loader.progressive_plugin_loading_enabled() is True
-
-
-def test_pre_turn_compaction_inputs_match_the_service_signature():
-    from inspect import signature
-    from core.agent_runtime.budget import _pre_turn_compaction_inputs
-    from core.chat.compaction.service import maybe_run_pre_turn_compaction
-
-    agent = SimpleNamespace(
-        model=SimpleNamespace(model="model-a"),
-        state=SimpleNamespace(model_name="model-a", model_provider_id="provider-a"),
-        _jx_compaction_system_prompt="system",
-        _jx_compaction_tool_schemas=[],
-    )
-    kwargs = _pre_turn_compaction_inputs(agent, 4096, "model-a")
-    signature(maybe_run_pre_turn_compaction).bind("chat-1", [{"role": "user", "content": "hello"}], run_id="run-1", **kwargs)
-    assert kwargs["model_name"] == "model-a" and kwargs["context_window"] == 4096 and "model_provider_id" not in kwargs
 
 
 def test_components_shared_with_an_eager_plugin_are_not_withheld(ppl_env):

@@ -99,22 +99,6 @@ def test_rebuild_views(client):
     assert r.status_code == 200 and "user" in r.json()["data"]
 
 
-def test_manual_management_endpoints_are_gone(client):
-    """手动准备 / 移除 / 同名选择 / 本机副本这些入口已经整体下线。"""
-    assert client.post(
-        "/v1/desktop/capabilities/preparations", json={"install_ids": [_iid("market-x")]}
-    ).status_code == 404
-    assert client.post(
-        "/v1/desktop/capabilities/removals",
-        json={"install_id": _iid("ppt-design"), "target": "device"},
-    ).status_code == 404
-    assert client.put(
-        "/v1/desktop/capabilities/name-preferences",
-        json={"runtime_name": "ppt-design", "install_id": "skill:builtin:ppt-design"},
-    ).status_code == 404
-    assert client.post(
-        f"/v1/desktop/capabilities/installations/{_iid('ppt-design')}/local-copy", json={}
-    ).status_code == 404
 
 
 def test_endpoints_refuse_outside_desktop_store(client, monkeypatch):
@@ -122,17 +106,10 @@ def test_endpoints_refuse_outside_desktop_store(client, monkeypatch):
     assert client.get("/v1/desktop/capabilities/installations").status_code == 403
 
 
-def test_sync_check_compares_the_current_account_without_installing(client):
-    assert client.get(CHECK).json()["data"]["changed"] is None
-    assert client.post(SYNC).status_code == 200
-    before = client.get("/v1/desktop/capabilities/installations").json()["data"]
-    response = client.get(CHECK)
-    assert response.status_code == 200
-    assert response.json()["data"]["changed"] is False
-    assert client.get("/v1/desktop/capabilities/installations").json()["data"] == before
 
 
 def test_content_edit_with_unchanged_count_is_detected_then_cleared(client, cloud):
+    assert client.get(CHECK).json()["data"]["changed"] is None
     assert client.post(SYNC).status_code == 200
     baseline = client.get("/v1/desktop/capabilities/installations").json()
     newer = FakeCloud({"ppt-design": {"SKILL.md": _md("ppt-design", "edited")}, "market-x": {"a.py": "1"}})
@@ -182,13 +159,6 @@ def test_each_account_manifest_change_is_detected(client, cloud, kind):
         assert any(s["server_id"] == "new" for s in bridge_managed_connectors.managed_connectors())
 
 
-def test_toggles_and_order_alone_are_not_updates(client, cloud):
-    assert client.post(SYNC).status_code == 200
-    entries = copy.deepcopy(cloud.manifest["skills"])
-    for entry in entries:
-        entry["enabled"] = not entry["enabled"]
-    cloud.manifest = build_skill_manifest(list(reversed(entries)))
-    assert client.get(CHECK).json()["data"]["changed"] is False
 
 
 def test_network_or_invalid_manifest_is_unknown(client, cloud, monkeypatch):
@@ -238,7 +208,7 @@ def _check_requests(cloud):
     return [(url, headers) for url, headers in zip(cloud.requests, cloud.headers) if url.endswith("manifest")]
 
 
-def test_unchanged_account_is_confirmed_by_304s_without_copies_or_hashes(client, cloud, monkeypatch):
+def test_unchanged_account_is_confirmed_by_parallel_304s_without_lock_or_hashes(client, cloud, monkeypatch):
     assert client.post(SYNC).status_code == 200
     cloud.honor_etag = True
     cloud.requests.clear()
@@ -249,27 +219,31 @@ def test_unchanged_account_is_confirmed_by_304s_without_copies_or_hashes(client,
 
     monkeypatch.setattr(sync_check, "_content", must_not_run)
     monkeypatch.setattr(sync_check, "_snapshot", must_not_run)
+    original = cloud.get
+    gate = threading.Barrier(4, timeout=5)
+    locked = []
+
+    def concurrent(*args, **kwargs):
+        locked.append(sync_check._lock.locked())
+        gate.wait()  # only passes when all four requests are in flight together
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr("features.desktop.bridge.cloud_http.get", concurrent)
     assert client.get(CHECK).json()["data"]["changed"] is False
     sent = _check_requests(cloud)
-    assert len(sent) == 4
+    assert len(sent) == 4 and locked == [False] * 4
     assert all("Cache-Control" not in headers and headers["If-None-Match"] for _url, headers in sent)
 
 
-def test_real_change_is_still_detected_with_revalidation(client, cloud):
-    assert client.post(SYNC).status_code == 200
-    cloud.honor_etag = True
-    newer = FakeCloud({"ppt-design": {"SKILL.md": _md("ppt-design", "edited")}, "market-x": {"a.py": "1"}})
-    cloud.manifest = newer.manifest
-    assert client.get(CHECK).json()["data"]["changed"] is True
 
 
-def test_toggle_only_difference_is_hashed_once_then_revalidated(client, cloud, monkeypatch):
+def test_toggle_and_order_difference_is_hashed_once_then_revalidated(client, cloud, monkeypatch):
     assert client.post(SYNC).status_code == 200
     cloud.honor_etag = True
     entries = copy.deepcopy(cloud.manifest["skills"])
     for entry in entries:
         entry["enabled"] = not entry["enabled"]
-    cloud.manifest = build_skill_manifest(entries)
+    cloud.manifest = build_skill_manifest(list(reversed(entries)))
     assert client.get(CHECK).json()["data"]["changed"] is False
     # The next check revalidates against the equivalent cloud revision: 304, no hashing.
     content = sync_check._content
@@ -282,18 +256,3 @@ def test_toggle_only_difference_is_hashed_once_then_revalidated(client, cloud, m
     assert client.get(CHECK).json()["data"]["changed"] is True
 
 
-def test_manifests_are_fetched_in_parallel_without_the_check_lock(client, cloud, monkeypatch):
-    assert client.post(SYNC).status_code == 200
-    cloud.honor_etag = True
-    original = cloud.get
-    gate = threading.Barrier(4, timeout=5)
-    seen = []
-
-    def concurrent(url, headers=None, timeout=None):
-        seen.append(sync_check._lock.locked())
-        gate.wait()  # only passes when all four requests are in flight together
-        return original(url, headers=headers, timeout=timeout)
-
-    monkeypatch.setattr("features.desktop.bridge.cloud_http.get", concurrent)
-    assert client.get(CHECK).json()["data"]["changed"] is False
-    assert seen == [False] * 4

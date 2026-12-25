@@ -6,6 +6,7 @@ from sqlalchemy import func, select
 
 from core.db.engine import SessionLocal
 from core.db.models import ChatMessage
+from core.infra.time import as_utc
 from personal_agent.conversation.router import kinds
 from personal_agent.models import PersonalAgent, PersonalFrontTurn, PersonalMessageInbox, PersonalWorkItem
 from personal_agent.constants import (
@@ -115,8 +116,7 @@ def turn_context(batch):
         from personal_agent.sessions.session_watch import state_block
         sessions = state_block(db, agent.user_id) if chat_id == agent.chat_id else ""
         events = list(dict.fromkeys(block for trigger in triggers if (block := trigger.type.context(db, agent, trigger))))
-        config, agent_id = dict(agent.config or {}), agent.id
-        uid = agent.user_id
+        config, agent_id, uid = dict(agent.config or {}), agent.id, agent.user_id
     capabilities = capabilities_line(uid, config)
     # While the first run is pending, the user's turns and the hatch follow BOOTSTRAP.md (as in OpenClaw).
     try: bootstrapping = read_text(agent_id, BOOTSTRAP_FILE) is not None
@@ -140,10 +140,7 @@ def with_context(messages, context):
 
 def label(trigger, zone):
     """The number of one input of a batch, so tools can name it (from_messages)."""
-    when = trigger.message.created_at
-    if when is not None and when.tzinfo is None:
-        from datetime import timezone
-        when = when.replace(tzinfo=timezone.utc)
+    when = as_utc(trigger.message.created_at)
     return "[#" + str(trigger.n) + (" " + when.astimezone(zone).strftime("%H:%M") if when else "") + " " + trigger.type.source(trigger) + "]"
 
 

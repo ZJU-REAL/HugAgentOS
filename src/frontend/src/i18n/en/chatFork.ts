@@ -1,4 +1,3 @@
-/** Chat branching and historical, read-only records. */
 export const CHAT_FORK_DICT: Record<string, string> = {
   '打开原聊天': 'Open original chat',
   '原聊天': 'Original chat',

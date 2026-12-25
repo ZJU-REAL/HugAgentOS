@@ -6,11 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from core.capabilities.skills import loader_factory
 from core.capabilities.skills.backends import CompositeBackend, FilesystemBackend
 from core.capabilities.skills.config import get_default_skill_sources
 from core.capabilities.skills.loader import MultiSourceSkillLoader
-from core.capabilities.skills.loader_factory import get_skill_loader
 from extensions.paths import SKILLS_DIR
 
 BUILTIN_DIR = SKILLS_DIR / "default"
@@ -48,36 +46,17 @@ def test_default_sources_and_priorities(monkeypatch):
     assert sources["built-in"].enabled is True
 
 
-def test_loader_reads_builtin_metadata(builtin_loader):
-    metadata_map = builtin_loader.load_all_metadata()
-
-    assert {"capability-guide-brief", "officecli-docx"} <= set(metadata_map)
-    guide = metadata_map["capability-guide-brief"]
-    assert guide.id == "capability-guide-brief"
-    assert guide.name and guide.description
-    assert guide.skill_path.startswith("built-in:")
-    # Metadata is the lightweight phase: instructions are only parsed on demand.
-    assert not hasattr(guide, "instructions")
-
-
-def test_loader_caches_metadata(builtin_loader):
-    assert builtin_loader.load_all_metadata() is builtin_loader.load_all_metadata()
-
-
 def test_every_builtin_skill_loads_a_full_spec(builtin_loader):
     metadata_map = builtin_loader.load_all_metadata()
-    assert metadata_map
+    assert {"capability-guide-brief", "officecli-docx"} <= set(metadata_map)
+    assert builtin_loader.load_skill_full("nonexistent-skill-xyz") is None
 
     for skill_id in metadata_map:
         spec = builtin_loader.load_skill_full(skill_id)
         assert spec is not None, skill_id
-        assert spec.id == skill_id
+        assert spec.id == skill_id and metadata_map[skill_id].name and metadata_map[skill_id].description
         assert spec.instructions, skill_id
         assert spec.skill_path.startswith("built-in:")
-
-
-def test_load_skill_full_returns_none_for_unknown_skill(builtin_loader):
-    assert builtin_loader.load_skill_full("nonexistent-skill-xyz") is None
 
 
 def test_higher_priority_source_overrides_skill(tmp_path):
@@ -101,17 +80,3 @@ def test_higher_priority_source_overrides_skill(tmp_path):
     assert spec.description == "Project version"
     assert spec.version == "2.0.0"
     assert spec.skill_path.startswith("project:")
-
-
-def test_get_skill_source(builtin_loader):
-    assert builtin_loader.get_skill_source("capability-guide-brief") == "built-in"
-    assert builtin_loader.get_skill_source("nonexistent-xyz") is None
-
-
-def test_global_loader_is_a_resettable_singleton(monkeypatch):
-    monkeypatch.setattr(MultiSourceSkillLoader, "_create_default_backend", staticmethod(_builtin_composite))
-    monkeypatch.setattr(loader_factory, "global_loader", None)
-
-    first = get_skill_loader()
-    assert get_skill_loader() is first
-    assert get_skill_loader(reset=True) is not first

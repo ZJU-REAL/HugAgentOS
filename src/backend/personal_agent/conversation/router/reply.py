@@ -40,12 +40,14 @@ class Segment(StreamRecord):
         return self.text.strip() or (texts[-1].strip() if texts else "")
 
 
-class SegmentedRecord:
-    """A stream record kept as one or more rows. boundary(inputs) arms a new segment; it opens at
-    the next model call, which the stream orders after the input was injected, so output of the
-    previous call still in flight stays in its row. Subclasses open, store and drop the rows."""
+class ReplyStream:
+    """The Router's reply: a stream record kept as one or more rows. The first segment's row is opened when
+    the turn starts. boundary(inputs) arms a new segment; it opens at the next model call, which the stream
+    orders after the input was injected, so output of the previous call still in flight stays in its row.
+    Canonical steps serve model history, display columns serve the page."""
 
-    def __init__(self):
+    def __init__(self, turn):
+        self.turn, self.activity = turn, None
         self.parts = [Segment(0)]
         # Tool call ID -> the segment that holds the call.
         self.calls = {}
@@ -60,6 +62,9 @@ class SegmentedRecord:
 
     def take(self, event, payload):
         """Add one stream event. True when the record should be written now."""
+        # The tool name of the step in progress; the page shows its own label for it.
+        if event == "tool_call": self.activity = str(payload.get("name") or "")
+        elif event == "tool_result": self.activity = None
         if event == "model_call_start" and self.armed is not None:
             self.current.closed = self.current.dirty = True
             self.parts.append(Segment(len(self.parts), self.armed))
@@ -84,29 +89,11 @@ class SegmentedRecord:
             if not part.dirty: continue
             part.dirty = False
             if part.closed and part.empty:
-                if part.id: self.drop_row(db, part)
+                if part.id: self._delete(db, db.get(ChatMessage, part.id))
                 part.id = None
                 continue
             if part.id is None: self.open_row(db, part)
             self.store_row(db.get(ChatMessage, part.id), part)
-
-    def open_row(self, db, part):
-        raise NotImplementedError
-
-    def store_row(self, row, part):
-        part.store(row, part.content[:100000])
-
-    def drop_row(self, db, part):
-        raise NotImplementedError
-
-
-class ReplyStream(SegmentedRecord):
-    """The Router's reply: the first segment's row is opened when the turn starts; canonical steps
-    serve model history, display columns serve the page."""
-
-    def __init__(self, turn):
-        super().__init__()
-        self.turn, self.activity = turn, None
 
     @property
     def base(self):
@@ -178,27 +165,18 @@ class ReplyStream(SegmentedRecord):
         part.id = ident
 
     def store_row(self, row, part):
-        super().store_row(row, part)
+        part.store(row, part.content[:100000])
         if part.closed:
             # An earlier segment: done streaming; the final one is closed by turn.finish.
             row.extra_data = {**row.extra_data, "streaming": False, "activity": None, "front_intermediate": True}
         else:
             row.extra_data = {**row.extra_data, "activity": self.activity}
 
-    def drop_row(self, db, part):
-        self._delete(db, db.get(ChatMessage, part.id))
-
     def _delete(self, db, row):
         if row is None: return
         db.delete(row)
         session = db.get(ChatSession, row.chat_id)
         session.message_count = max(0, session.message_count - 1)
-
-    def take(self, event, payload):
-        # The tool name of the step in progress; the page shows its own label for it.
-        if event == "tool_call": self.activity = str(payload.get("name") or "")
-        elif event == "tool_result": self.activity = None
-        return super().take(event, payload)
 
     def flush(self):
         from personal_agent.conversation.router.turn import owned

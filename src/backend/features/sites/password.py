@@ -22,18 +22,15 @@ from features.sites.constants import ACCESS_COOKIE_NAME, MAX_PASSWORD_LENGTH
 # 访问凭据有效期：过期后访客需重新输入密码。
 ACCESS_TTL_SECONDS = 12 * 3600
 
-
 # 站点密码是对外分享用的口令，不套用登录账号的强度要求（settings.auth.password_min_length）。
 MIN_PASSWORD_LENGTH = 4
 
 
 def site_base_path(slug: str) -> str:
-    """站点的托管根路径；cookie 作用域与站内接口地址都从这里推。"""
     return f"/site/{slug}/"
 
 
 def access_cookie_params(slug: str) -> dict:
-    """凭据 cookie 的完整属性。Path 限定到本站点，HttpOnly 挡住站内脚本。"""
     return {
         "key": ACCESS_COOKIE_NAME,
         "max_age": ACCESS_TTL_SECONDS,
@@ -71,7 +68,6 @@ def _sign(password_hash: str, site_id: str, expires_at: int) -> str:
 
 
 def issue_access_token(site) -> str:
-    """签发访问凭据；密钥是站点当前的密码哈希，改密码即令旧凭据失效。"""
     expires_at = int(time.time()) + ACCESS_TTL_SECONDS
     return f"{expires_at}.{_sign(site.access_password_hash, site.site_id, expires_at)}"
 

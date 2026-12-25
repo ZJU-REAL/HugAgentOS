@@ -62,7 +62,6 @@ export const ChatSidebarItem = memo(function ChatSidebarItem({ item, groupItems,
   const status = useRowStatus(statusIds, !!statusChatIds);
   const [removal, setRemoval] = useState<'none' | 'confirm' | 'busy' | 'failed'>('none');
 
-  const isActive = active;
   const open = () => {
     if (removal !== 'none') return;
     if (useUIStore.getState().editingChatId && !isEditing) { setEditingChatId(null); setEditingTitle(''); }
@@ -129,7 +128,7 @@ export const ChatSidebarItem = memo(function ChatSidebarItem({ item, groupItems,
     { type: 'divider' as const },
     { key: 'delete', label: t('删除'), icon: <Trash2 />, onClick: () => setRemoval('confirm') },
   ] };
-  const classes = ['jx-historyItem', isActive && 'active', isEditing && 'editing', removal !== 'none' && 'removing',
+  const classes = ['jx-historyItem', active && 'active', isEditing && 'editing', removal !== 'none' && 'removing',
     isDragged && 'jx-historyItem--dragging', dropHint === 'before' && 'jx-historyItem--dropBefore',
     dropHint === 'after' && 'jx-historyItem--dropAfter'].filter(Boolean).join(' ');
 

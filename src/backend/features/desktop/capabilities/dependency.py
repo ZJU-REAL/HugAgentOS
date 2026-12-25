@@ -243,7 +243,6 @@ class Inspector:
         return iid, inst, comp
 
     def effective_version(self, kind, key, label, inst):
-        """The version a requirement is checked against."""
         pinned = self.context.frozen_nodes.get(label) or {}
         if "version" in pinned:
             return pinned["version"]
@@ -371,31 +370,6 @@ class Inspector:
             "warnings": self.warnings,
             "nodes": list(self.nodes.values()),
         }
-
-def check_installation(
-    inst,
-    *,
-    user_id=None,
-    available_mcp=None,
-    available_kb=None,
-    available_models=None,
-    platform_name=None,
-    bindings=None,
-    runtime_versions=None,
-):
-    context = Context(
-        user_id=user_id,
-        bindings=bindings,
-        available_mcp=set(available_mcp) if available_mcp is not None else None,
-        available_kb=set(available_kb) if available_kb is not None else None,
-        available_models=set(available_models) if available_models is not None else None,
-        runtime_versions=runtime_versions,
-    )
-    if platform_name:
-        context.platform_name = platform_name
-    inspector = Inspector(context)
-    inspector.visit({"kind": inst.kind, "id": inst.key}, inst.profile_id)
-    return inspector.report()
 
 def require_report(report):
     if not report["ready"]:

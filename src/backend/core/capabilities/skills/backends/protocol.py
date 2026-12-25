@@ -9,12 +9,10 @@ from typing import Any, Dict, List, Optional, Protocol
 
 @dataclass(frozen=True)
 class SkillFileInfo:
-    """Information about a skill file from a backend source."""
-
-    skill_id: str  # The skill identifier (folder name or derived from frontmatter)
+    skill_id: str  # Folder name or derived from frontmatter
     file_path: Path  # Absolute path to SKILL.md (sentinel path for DB backend)
-    source_name: str  # Backend source name (e.g., "built-in", "user", "project")
-    priority: int  # Priority for conflict resolution (higher = higher priority)
+    source_name: str  # e.g. "built-in", "admin", "cloud"
+    priority: int  # The higher one wins a conflict
     content: Optional[str] = None  # Non-None when content comes from DB (skips file I/O)
     metadata: Optional[Dict[str, Any]] = None  # Lightweight metadata without instructions
     is_database: bool = False  # Full content must be fetched from the owning DB backend
@@ -22,51 +20,16 @@ class SkillFileInfo:
 
 
 class SkillBackendProtocol(Protocol):
-    """Protocol for skill storage backends.
-
-    Backends abstract the storage layer for skills, enabling loading from
-    filesystems, databases, or remote APIs.
-    """
-
     @property
-    def source_name(self) -> str:
-        """Human-readable name for this backend source."""
-        ...
+    def source_name(self) -> str: ...
 
     @property
     def priority(self) -> int:
-        """Priority for conflict resolution (higher wins)."""
+        """Conflict resolution: the higher priority wins."""
         ...
 
-    def list_skill_files(self) -> List[SkillFileInfo]:
-        """List all available skill files from this backend.
-
-        Returns:
-            List of SkillFileInfo with metadata about each skill file.
-        """
-        ...
+    def list_skill_files(self) -> List[SkillFileInfo]: ...
 
     def read_skill_file(self, skill_id: str) -> str:
-        """Read the raw content of a skill file.
-
-        Args:
-            skill_id: The skill identifier.
-
-        Returns:
-            Raw SKILL.md content as string.
-
-        Raises:
-            FileNotFoundError: If skill_id does not exist.
-        """
-        ...
-
-    def exists(self, skill_id: str) -> bool:
-        """Check if a skill exists in this backend.
-
-        Args:
-            skill_id: The skill identifier.
-
-        Returns:
-            True if skill exists, False otherwise.
-        """
+        """The raw SKILL.md; raises FileNotFoundError when the skill does not exist."""
         ...

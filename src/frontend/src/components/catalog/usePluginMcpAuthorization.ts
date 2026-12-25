@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { message } from 'antd';
-import { cancelMcpMarketOAuth } from '../../api';
 import {
   getPluginMcpAuthorization, revokePluginMcpOAuth, startPluginMcpOAuth, type PluginMcpAuthorization,
 } from '../../api/plugins';
 import { t } from '../../i18n';
-import { runMcpOAuthPopup, type McpOAuthAttempt } from './mcpOAuthPopup';
+import { abortMcpOAuth, runMcpOAuthPopup, type McpOAuthAttempt } from './mcpOAuthPopup';
 import { OAUTH_CANCELLED } from '../../constants/catalog';
 
 export interface OAuthAppValues {
@@ -21,32 +20,23 @@ export interface OAuthAppValues {
  */
 export function usePluginMcpAuthorization(installId: string | null, onChanged: () => Promise<void>) {
   const [items, setItems] = useState<PluginMcpAuthorization[]>([]);
-  const [checking, setChecking] = useState(false);
   /** The sign-in under way; `url` is empty until the authorization server answers. */
   const [flow, setFlow] = useState<{ serverId: string; url: string } | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const attemptRef = useRef<McpOAuthAttempt | null>(null);
 
   const cancel = useCallback(() => {
-    const attempt = attemptRef.current;
-    attemptRef.current = null;
     setFlow(null);
-    if (!attempt) return;
-    attempt.cancelled = true;
-    attempt.popup?.close();
-    if (attempt.flowId) void cancelMcpMarketOAuth(attempt.flowId).catch(() => undefined);
+    abortMcpOAuth(attemptRef);
   }, []);
 
   const load = useCallback(async (signal?: AbortSignal) => {
     if (!installId) return;
-    setChecking(true);
     try {
       const next = await getPluginMcpAuthorization(installId, signal);
       if (!signal?.aborted) setItems(next);
     } catch {
       // Unknown status (e.g. a plugin synced from another device) simply shows no panel.
-    } finally {
-      if (!signal?.aborted) setChecking(false);
     }
   }, [installId]);
 
@@ -54,7 +44,6 @@ export function usePluginMcpAuthorization(installId: string | null, onChanged: (
     const controller = new AbortController();
     setItems([]);
     setErrors({});
-    setChecking(false);
     void load(controller.signal);
     return () => { controller.abort(); cancel(); };
   }, [cancel, load]);
@@ -110,5 +99,5 @@ export function usePluginMcpAuthorization(installId: string | null, onChanged: (
     }
   };
 
-  return { items, checking, flow, errors, connect, disconnect, cancel, refresh: () => void load() };
+  return { items, flow, errors, connect, disconnect, cancel, refresh: () => void load() };
 }

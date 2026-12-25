@@ -23,7 +23,7 @@ def _count_in_window(buckets: dict[str, tuple[float, int]], key: str, window: fl
         start, count = now, 0
     count += 1
     buckets[key] = (start, count)
-    if len(buckets) > 10000:  # guard against memory bloat
+    if len(buckets) > 10000:
         stale = [k for k, (begun, _) in buckets.items() if now - begun >= window]
         for k in stale:
             del buckets[k]

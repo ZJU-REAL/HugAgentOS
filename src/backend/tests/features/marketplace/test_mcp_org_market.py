@@ -4,7 +4,6 @@ from __future__ import annotations
 import pytest
 
 from core.capabilities.catalog.overrides import CatalogService
-from core.capabilities.constants import OVERRIDE_MARKET_INSTALLED
 from core.capabilities.catalog.resolver import _merge_kind
 from core.db.models import AdminMcpServer
 from core.infra.exceptions import ResourceNotFoundError
@@ -51,6 +50,11 @@ def test_disabled_org_connector_is_installable_from_market(db):
     assert _listed(db, "u2")["server:internet_search"]["system_provided"] is False
     assert "internet_search" not in _runtime_enabled(db, "u2")
 
+    # Turning it off uninstalls.
+    CatalogService(db).update_override(user_id="u1", kind="mcp", item_id="internet_search", enabled=False)
+    assert "internet_search" not in _runtime_enabled(db)
+    assert _listed(db)["server:internet_search"]["system_provided"] is False
+
 
 def test_plain_toggle_does_not_bring_back_an_admin_disabled_connector(db):
     _org(db, "internet_search", enabled=False)
@@ -60,23 +64,8 @@ def test_plain_toggle_does_not_bring_back_an_admin_disabled_connector(db):
     assert _listed(db)["server:internet_search"]["system_provided"] is False
 
 
-def test_market_install_mark_only_unlocks_connectors(db):
-    _org(db, "internet_search", enabled=False)
-    mcp_org.install_org_item(db, "server:internet_search", "u1")
-    base = [{"id": "internet_search", "enabled": False}]
-    overrides = CatalogService(db).get_user_overrides("u1", "mcp")["mcps"]
-
-    assert _merge_kind(base, overrides) == []
 
 
-def test_turning_it_off_uninstalls(db):
-    _org(db, "internet_search", enabled=False)
-    mcp_org.install_org_item(db, "server:internet_search", "u1")
-    CatalogService(db).update_override(user_id="u1", kind="mcp", item_id="internet_search", enabled=False)
-
-    assert CatalogService(db).get_user_overrides("u1", "mcp")["mcps"][0]["config"][OVERRIDE_MARKET_INSTALLED]
-    assert "internet_search" not in _runtime_enabled(db)
-    assert _listed(db)["server:internet_search"]["system_provided"] is False
 
 
 def test_only_plain_org_connectors_are_listed(db):

@@ -48,7 +48,6 @@ function SkillBody({ log }: { log: MySkillLogItem }) {
   </>;
 }
 
-/** 智能体内部的一次调用：点开看输入输出 */
 function InnerCall({ title, duration, value }: { title: string; duration?: number | null; value?: unknown }) {
   const [open, setOpen] = useState(false);
   return <>
@@ -81,7 +80,6 @@ function SubagentBody({ log }: { log: MySubagentLogDetail }) {
   </>;
 }
 
-/** 一条日志的详情，显示在列表右侧。 */
 export function LogDetail({ detail, onClose }: { detail: LogDetailData | null; onClose: () => void }) {
   if (!detail) return <aside className="jx-logDetail"><Spin /></aside>;
   const title = detail.kind === 'tools' ? detail.data.tool_display_name || detail.data.tool_name

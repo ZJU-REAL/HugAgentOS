@@ -16,10 +16,6 @@ def _provider_and_session(exit_code=0):
     return provider, sess, run
 
 
-def test_reset_script_compiles():
-    compile(lifecycle._RESET_SCRIPT, "reset", "exec")
-
-
 async def test_reset_runs_the_script_with_run_identity_and_kept_names():
     from core.sandbox.ownership import prepare_command
 

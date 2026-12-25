@@ -16,7 +16,7 @@ def get_artifact_read_state() -> Dict[str, int]:
 
 
 def reset_artifact_read_state() -> None:
-    """Clear the per-turn read tracker. Called at every turn boundary (``begin_context_turn``)."""
+    """Clear the per-turn read tracker. Called at every turn boundary."""
     artifact_read_chars_per_turn.set({})
 
 

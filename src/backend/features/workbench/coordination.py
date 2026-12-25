@@ -1,10 +1,13 @@
-"""Transaction locks separate shared configuration from per-user runtime writes."""
+"""ContentBlock coordination: transaction locks, revision compare-and-swap, key-prefix reads.
+
+Locks separate shared configuration from per-user runtime writes.
+"""
 
 from hashlib import sha256
 
 from core.db.models import ContentBlock
 from core.infra.time import utc_now
-from sqlalchemy import text
+from sqlalchemy import text, update
 from sqlalchemy.dialects.sqlite import insert
 
 _NAMESPACE = "workbench:configuration"
@@ -36,3 +39,15 @@ def runtime(db, user_id):
         db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _key("workbench:user:" + user_id)})
     else:
         _sqlite(db, "workbench:user:" + user_id)
+
+def replace_revision(db, row_id, revision, value, actor, now):
+    """Compare-and-swap on the stored payload revision; False when another writer won."""
+    return db.execute(
+        update(ContentBlock)
+        .where(ContentBlock.id == row_id, ContentBlock.payload["revision"].as_integer() == revision)
+        .values(payload=value, updated_by=actor, updated_at=now)
+        .execution_options(synchronize_session=False)
+    ).rowcount == 1
+
+def records(db, prefix, *conditions):
+    return db.query(ContentBlock).filter(ContentBlock.id.startswith(prefix, autoescape=True), *conditions).all()

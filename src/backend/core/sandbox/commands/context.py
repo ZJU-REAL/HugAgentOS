@@ -4,19 +4,24 @@ from core.db.models.command import CommandTask
 from core.sandbox.commands.delivery import notice_text
 
 
-def completion_context(row):
-    """One stable sideband record per completed command, never a chat row."""
+def completion_metadata(prompt, item_id):
+    """Session-context metadata of a completion notice, keyed for a message row."""
     from core.llm.constants import KIND_REMINDER, POLICY_NEVER, SESSION_CONTEXT_META_KEY
     from core.llm.context.items import make_text_context_item, session_context_metadata
-    event_id = "command_event_" + row["task_id"]
-    prompt = notice_text([row])
     item = make_text_context_item(
-        prompt, item_id=event_id, kind=KIND_REMINDER,
+        prompt, item_id=item_id, kind=KIND_REMINDER,
         origin="harness:command_completion", trust="system", created_seq=0,
         priority=950, token_budget=4000, truncation_policy=POLICY_NEVER,
     )
+    return {SESSION_CONTEXT_META_KEY: session_context_metadata(item)}
+
+
+def completion_context(row):
+    """One stable sideband record per completed command, never a chat row."""
+    event_id = "command_event_" + row["task_id"]
+    prompt = notice_text([row])
     return {"message_id": event_id, "role": "user", "content": prompt,
-            SESSION_CONTEXT_META_KEY: session_context_metadata(item),
+            **completion_metadata(prompt, event_id),
             "extra_data": {"hidden_in_chat": True, "system_wake": "command_finish"}}
 
 

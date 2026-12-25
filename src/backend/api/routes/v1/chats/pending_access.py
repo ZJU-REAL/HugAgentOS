@@ -1,27 +1,23 @@
 """Ownership and interrupted-run checks shared by pending interactions."""
 
+from datetime import timedelta
 
 import core.chat.service as chat_services_ChatService_module
+from core.db.models import ChatRun
 from core.db.threads import run_in_session
+from core.infra.responses import success_response
+from core.infra.time import utc_now
+from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 
 def _detect_chat_run_interrupted(db: Session, chat_id: str) -> bool:
-    """Detect whether the chat's most recent run failed due to a server restart (within 30 minutes).
+    """Whether the chat's most recent run failed because of a server restart (within 30 minutes).
 
-    Used to distinguish whether a ``/file-confirm`` stale result is an ordinary timeout reclaim,
-    or a server restart that killed the whole agent task — in the latter case the user must resend
-    the message, and a timeout-style hint would be very confusing.
-
-    Returns False on any exception (stays compatible with the legacy stale path).
+    Tells an ordinary timeout from a restart that killed the whole agent task, where the user must
+    resend the message. Any failure here reads as False: it must not affect the main flow.
     """
     try:
-        from datetime import timedelta
-
-        from core.infra.time import utc_now
-
-        from core.db.models import ChatRun
-
         cutoff = utc_now() - timedelta(minutes=30)
         recent = (
             db.query(ChatRun.error_message)
@@ -35,9 +31,7 @@ def _detect_chat_run_interrupted(db: Session, chat_id: str) -> bool:
             return False
         err = (recent.error_message or "").lower()
         return "server restarted" in err or "server_restart" in err
-    except (
-        Exception
-    ):  # noqa: BLE001 — on detection failure fall back to the old path; must not affect the main confirm flow
+    except Exception:  # noqa: BLE001
         return False
 
 
@@ -60,3 +54,27 @@ async def owned_pending_chat_ids(chat_ids, user_id):
         return []
     owned = await run_in_session(_owned_pending_chats, chat_ids, user_id)
     return [chat_id for chat_id in chat_ids if chat_id in owned]
+
+
+async def require_owned_pending_chat(chat_id, user_id):
+    if not await run_in_session(_owns_pending_chat, chat_id, user_id):
+        raise HTTPException(status_code=404, detail="会话不存在或无权访问")
+
+
+async def stale_response(chat_id, fields, expired_message):
+    """200 + ``stale`` for an interaction that is no longer pending.
+
+    Expiry is not the user's fault, so the frontend dismisses the card with a hint instead of
+    popping an error; an interruption by a server restart gets the clearer "please resend" one.
+    """
+    interrupted = await run_in_session(_detect_chat_run_interrupted, chat_id)
+    return success_response(
+        data={
+            **fields,
+            "stale": True,
+            "chat_interrupted": interrupted,
+            "message": (
+                "上次会话因服务端重启未完成，请重新发送您的消息" if interrupted else expired_message
+            ),
+        }
+    )

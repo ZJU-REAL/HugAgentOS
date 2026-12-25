@@ -8,7 +8,9 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Callable, Dict, Optional, Tuple
 
+from core.config.store.system_config import SystemConfigService
 from core.db.engine import SessionLocal
+from core.evolution.constants import LOOP_ENABLED_KEY
 from core.infra.time import utc_now as _now
 
 logger = logging.getLogger(__name__)
@@ -29,6 +31,13 @@ def _env_bool(name: str, default: bool) -> bool:
 AUTO_TRIGGER_ENABLED = _env_bool("EVOLUTION_AUTO_TRIGGER", True)
 MIN_NEW_EPISODES = _env_int("EVOLUTION_TRIGGER_MIN_EPISODES", 5)
 DEBOUNCE_SECONDS = _env_int("EVOLUTION_TRIGGER_DEBOUNCE_S", 600)
+_CLAIM_PREFIX = "evolution:trigger:"
+_CLAIM_SLACK_S = 5
+
+
+def loop_enabled() -> bool:
+    """The administrator's master switch of the learning loop (on unless switched off)."""
+    return SystemConfigService.get_instance().is_on(LOOP_ENABLED_KEY)
 
 
 def _episode_count() -> int:
@@ -37,6 +46,25 @@ def _episode_count() -> int:
 
     with SessionLocal() as db:
         return db.query(EvolutionEpisode).filter(EvolutionEpisode.privacy_class != PRIVACY_PRIVATE).count()
+
+
+def _claim_window(name: str) -> bool:
+    """Whether this process is the first of all workers to run cycle ``name`` in this debounce window.
+
+    Without a shared store there is one process, and a store that fails must not stop evolution: in
+    both cases the per-process debounce alone decides.
+    """
+    from core.infra.redis import create_sync_client, redis_configured
+
+    if not redis_configured():
+        return True
+    try:
+        with create_sync_client() as client:
+            # Slightly shorter than the debounce, so the winner's own next cycle is not refused.
+            return bool(client.set(f"{_CLAIM_PREFIX}{name}", "1", nx=True, ex=max(1, DEBOUNCE_SECONDS - _CLAIM_SLACK_S)))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[evo-trigger] claim of %s failed, running anyway: %s", name, exc)
+        return True
 
 
 def _dispatch_bg(fn: Callable[[], Any]) -> None:
@@ -52,6 +80,8 @@ def should_trigger(*, now: Optional[datetime] = None) -> Tuple[bool, str]:
     """Return ``(decision, reason)`` for whether an evolution cycle should run now."""
     if not AUTO_TRIGGER_ENABLED:
         return False, "auto_trigger_disabled"
+    if not loop_enabled():
+        return False, "loop_disabled"
 
     state = process_state()
     with state.state_lock:
@@ -105,6 +135,9 @@ def run_cycle_if_due(*, limit: int = 400) -> Optional[Dict[str, Any]]:
 
     _mark_started(total)
     try:
+        if not _claim_window("fleet"):
+            logger.debug("[evo-trigger] another worker is running this cycle")
+            return None
         from core.evolution.cycle.loop import run_evolution_cycle
 
         report = run_evolution_cycle(limit=limit)
@@ -134,7 +167,11 @@ def schedule_personal(user_id: str) -> bool:
         state.personal_last_run[user_id] = moment
 
     def _run() -> None:
+        if not loop_enabled():
+            return
         try:
+            if not _claim_window(f"user:{user_id}"):
+                return
             from core.evolution.profiles.personal import run_personal_cycle
 
             report = run_personal_cycle(user_id)
@@ -149,6 +186,10 @@ def schedule_personal(user_id: str) -> bool:
 
 def schedule_if_due(*, limit: int = 400) -> bool:
     """Fire-and-forget post-response hook; returns whether a cycle was scheduled."""
+    from core.evolution.cycle.candidate_records import cross_user_mining_available
+
+    if not cross_user_mining_available():
+        return False  # the cycle would refuse to run: do not count episodes after every turn
     due, reason = should_trigger()
     if not due:
         logger.debug("[evo-trigger] not scheduling: %s", reason)

@@ -50,7 +50,6 @@ export function useConsoleAuth({ storageKey, expiredEvent, probe, onExpired }: U
       localStorage.removeItem(storageKey);
       setToken(null);
     } else {
-      // Session-mode logout → return to the main app
       window.location.href = '/';
     }
     setSessionAuthed(false);

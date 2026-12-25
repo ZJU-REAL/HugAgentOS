@@ -53,11 +53,6 @@ def test_relation_parser_accepts_only_the_bounded_graph_vocabulary():
     )
 
 
-def test_relation_parser_deduplicates_one_turn():
-    raw = {"source": "项目北斗", "source_type": "project", "predicate": "uses", "target": "数据中台", "target_type": "system"}
-    assert len(graph_contract_module.parse_relations([raw, dict(raw)])) == 1
-
-
 def test_graph_read_uses_a_non_reserved_cypher_parameter(monkeypatch):
     def _run(statement, **parameters):
         assert "$search_text" in statement
@@ -132,6 +127,21 @@ async def test_graph_writer_reports_an_addressable_l3_relation(monkeypatch, patc
 
 
 @pytest.mark.asyncio
+async def test_graph_relations_survive_a_vector_store_outage(monkeypatch, patch_memory_settings):
+    patch_memory_settings(memory_backend, graph_enabled=True)
+    monkeypatch.setattr(memory_backend, "_get_memory", lambda: None)
+
+    async def fake_graph(**_kwargs):
+        return (RetrievedRelation(source="项目北斗", relationship="依赖", target="统一身份认证平台", rank=1),)
+
+    monkeypatch.setattr(S, "_retrieve_graph_relations", fake_graph)
+    result = await S.retrieve_memories_structured("u1", "项目北斗依赖什么？")
+    assert result.degraded is True
+    assert result.degrade_reason == "store_unavailable"
+    assert result.relations[0].target == "统一身份认证平台"
+
+
+@pytest.mark.asyncio
 async def test_retrieved_relations_carry_identity_from_the_graph_store(monkeypatch, patch_memory_settings):
     patch_memory_settings(memory_backend, graph_enabled=True)
 
@@ -153,18 +163,3 @@ async def test_retrieved_relations_carry_identity_from_the_graph_store(monkeypat
     assert relation.relation_id == "grel_x1"
     assert relation.predicate == "depends_on"
     assert relation.confidence == pytest.approx(0.87)
-
-
-@pytest.mark.asyncio
-async def test_graph_relations_survive_a_vector_store_outage(monkeypatch, patch_memory_settings):
-    patch_memory_settings(memory_backend, graph_enabled=True)
-    monkeypatch.setattr(memory_backend, "_get_memory", lambda: None)
-
-    async def fake_graph(**_kwargs):
-        return (RetrievedRelation(source="项目北斗", relationship="依赖", target="统一身份认证平台", rank=1),)
-
-    monkeypatch.setattr(S, "_retrieve_graph_relations", fake_graph)
-    result = await S.retrieve_memories_structured("u1", "项目北斗依赖什么？")
-    assert result.degraded is True
-    assert result.degrade_reason == "store_unavailable"
-    assert result.relations[0].target == "统一身份认证平台"

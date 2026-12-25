@@ -148,29 +148,22 @@ class EventSink:
     async def _notify(self, recorded: Event) -> None:
         for handler in tuple(self._handlers):
             try:
-
-                async def notify(
-                    callback: EventHandler = handler,
-                    observed: Event = recorded,
-                ) -> None:
-                    result: Any
-                    if inspect.iscoroutinefunction(callback):
-                        result = callback(observed)
-                    else:
-
-                        def call_handler() -> Any:
-                            return callback(observed)
-
-                        result = await asyncio.to_thread(call_handler)
-                    if inspect.isawaitable(result):
-                        await result
-
                 await asyncio.wait_for(
-                    notify(),
+                    self._call_handler(handler, recorded),
                     timeout=self._subscriber_timeout_ms / 1_000,
                 )
             except Exception:  # noqa: BLE001, S112
                 continue
+
+    @staticmethod
+    async def _call_handler(handler: EventHandler, event: Event) -> None:
+        result: Any
+        if inspect.iscoroutinefunction(handler):
+            result = handler(event)
+        else:
+            result = await asyncio.to_thread(handler, event)
+        if inspect.isawaitable(result):
+            await result
 
     def events(self) -> tuple[Event, ...]:
         return tuple(self._memory)

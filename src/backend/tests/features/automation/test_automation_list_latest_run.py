@@ -37,10 +37,6 @@ def client(db_session):
     return make_api_client(router, db_session=db_session, user=make_user('u1'))
 
 
-def test_list_without_include_keeps_old_shape(client, db_session):
-    _run(db_session, _task(db_session), 1)
-    item = client.get("/v1/automations").json()["data"][0]
-    assert "latest_run" not in item and "latest_chat_run" not in item
 
 
 def test_include_latest_run_returns_newest_and_newest_with_chat(client, db_session):

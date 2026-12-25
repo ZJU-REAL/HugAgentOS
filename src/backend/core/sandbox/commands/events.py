@@ -31,6 +31,24 @@ class MemoryCommandEvents:
                 self.logs.pop(stale)
         return self.logs.get(key, (0, deque(maxlen=COMMAND_EVENTS_MAX)))[1]
 
+    def _since(self, key, cursor):
+        """(new cursor, run ids, resync); any trimming is repaired from the DB snapshot."""
+        log = self._log(key)
+        batch = [item for item in log if item[0] > cursor]
+        return (
+            batch[-1][0] if batch else cursor,
+            [run for _, run in batch],
+            len(log) == COMMAND_EVENTS_MAX,
+        )
+
+    def _drop_waiter(self, key, entry):
+        with self.lock:
+            subscribers = self.waiters.get(key)
+            if subscribers is not None:
+                subscribers.discard(entry)
+                if not subscribers:
+                    self.waiters.pop(key)
+
     async def tail(self, user_id, chat_id):
         with self.lock:
             log = self._log(topic(user_id, chat_id))
@@ -51,12 +69,7 @@ class MemoryCommandEvents:
                 if not loop.is_closed():
                     raise
                 # An abruptly closed subscriber cannot receive future events.
-                with self.lock:
-                    subscribers = self.waiters.get(key)
-                    if subscribers is not None:
-                        subscribers.discard((loop, future))
-                        if not subscribers:
-                            self.waiters.pop(key)
+                self._drop_waiter(key, (loop, future))
 
     async def wait(self, user_id, chat_id, cursor, timeout=15):
         key = topic(user_id, chat_id)
@@ -64,31 +77,18 @@ class MemoryCommandEvents:
         future = loop.create_future()
         entry = (loop, future)
         with self.lock:
-            log = self._log(key)
-            batch = [item for item in log if item[0] > cursor]
-            if batch:
-                # Any trimming is repaired from the authoritative DB snapshot.
-                return batch[-1][0], [run for _, run in batch], len(log) == COMMAND_EVENTS_MAX
+            news = self._since(key, cursor)
+            if news[1]:
+                return news
             self.waiters.setdefault(key, set()).add(entry)
         try:
             await asyncio.wait_for(future, timeout)
         except asyncio.TimeoutError:
             return cursor, [], False
         finally:
-            with self.lock:
-                subscribers = self.waiters.get(key)
-                if subscribers is not None:
-                    subscribers.discard(entry)
-                    if not subscribers:
-                        self.waiters.pop(key)
+            self._drop_waiter(key, entry)
         with self.lock:
-            log = self._log(key)
-            batch = [item for item in log if item[0] > cursor]
-            return (
-                batch[-1][0] if batch else cursor,
-                [run for _, run in batch],
-                len(log) == COMMAND_EVENTS_MAX,
-            )
+            return self._since(key, cursor)
 
 
 def _wake(future):

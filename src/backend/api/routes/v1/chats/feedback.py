@@ -50,7 +50,7 @@ def submit_feedback(
     if not evaluation.message_evaluable(db, message_id):
         raise HTTPException(status_code=400, detail="定时任务和循环任务的回答不参与评价")
 
-    existing = (
+    record = (
         db.query(MessageFeedback)
         .filter(
             MessageFeedback.message_id == message_id,
@@ -58,27 +58,16 @@ def submit_feedback(
         )
         .first()
     )
-    if existing:
-        existing.rating = evaluation.legacy_rating(verdict)
-        existing.verdict = verdict
-        existing.reasons = reasons
-        existing.comment = comment
-        existing.updated_at = utc_now()
-        db.commit()
-        db.refresh(existing)
-        record = existing
-    else:
-        record = MessageFeedback(
-            message_id=message_id,
-            chat_id=message.chat_id,
-            user_id=db_user_id,
-            rating=evaluation.legacy_rating(verdict),
-            verdict=verdict,
-            reasons=reasons,
-            comment=comment,
-        )
+    if record is None:
+        record = MessageFeedback(message_id=message_id, chat_id=message.chat_id, user_id=db_user_id)
         db.add(record)
-        db.commit()
-        db.refresh(record)
+    else:
+        record.updated_at = utc_now()
+    record.rating = evaluation.legacy_rating(verdict)
+    record.verdict = verdict
+    record.reasons = reasons
+    record.comment = comment
+    db.commit()
+    db.refresh(record)
 
     return {"ok": True, "rating": record.rating, **evaluation.feedback_to_dict(record)}

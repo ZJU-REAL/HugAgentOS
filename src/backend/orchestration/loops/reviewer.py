@@ -1,32 +1,17 @@
-"""Loop reviewer subagent — the autonomous loop's "output reviewer" (replaces script verification + self-reported text judgment).
+"""Loop reviewer subagent — the autonomous loop's independent, read-only output reviewer.
 
-Design motivation (see the lesson from trace 435be138): without a verify command, the old
-evaluator degraded into an LLM reading the **worker's self-reported text summary** to
-judge completion — if the worker said "I'm done" the evaluator believed it, scoring 5/5
-even when the site hadn't actually changed. This module hands "judgment" to an
-**independent, tool-equipped, read-only** subagent: it binds to the **same project
-sandbox session** as the worker and personally opens the real produced files with
-read/grep/glob/bash to verify, instead of trusting any self-reported text.
+Judging from the worker's own summary scored unchanged sites 5/5, so the reviewer opens
+the real files itself:
 
-Key constraints:
-  1. **Independent**: the reviewer and the evaluated worker are two agents with two
-     contexts; the reviewer does not reuse the worker's conversation, receiving only
-     "objective + current requirement + acceptance criteria", and gathers evidence from
-     the environment itself.
-  2. **Read-only**: the reviewer is a judge, not a player — the system prompt explicitly
-     forbids modifying any file, allowing only reading/searching/running read-only
-     commands. Whether it could write doesn't matter (the driver wouldn't accept its
-     writes anyway); semantically it only verifies.
-  3. **Look at real output**: the verdict must cite file contents / command output it
-     **personally read** (the evidence field); a done with empty evidence, or one guessed
-     purely from the requirement description, is always downgraded to continue.
-
-Returns ``{verdict, criteria_hit, evidence, feedback}``, with verdict semantics aligned
-to the old evaluate_iteration (done/continue/off_track/need_human), so the driver can
-route on it directly.
+  1. **Independent**: it has its own context and receives only the objective, the current
+     requirement and the acceptance criteria.
+  2. **Read-only by prompt**: it may only read, search and run read-only commands.
+  3. **Look at real output**: the verdict must cite content it personally read; a done
+     without evidence is downgraded to continue.
 """
 
 from __future__ import annotations
+from core.db.threads import run_db
 from core.harness import log_context
 
 import time
@@ -42,6 +27,15 @@ logger = get_logger(__name__)
 EmitFn = Callable[[Dict[str, Any]], Awaitable[None]]
 
 _VALID_VERDICTS = (DONE, CONTINUE, OFF_TRACK, NEED_HUMAN)
+
+
+async def emit_quietly(emit: Optional[EmitFn], event: Dict[str, Any]) -> None:
+    """Progress events are best effort: a failing sink never stops the loop."""
+    if emit:
+        try:
+            await emit(event)
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def loop_tool_result_limit() -> int:
@@ -157,36 +151,29 @@ async def review_requirement(
     emit: Optional[EmitFn] = None,
     capability_scope: str = "",
 ) -> Dict[str, Any]:
-    """Spawn a review sub-agent that personally verifies whether the current requirement is truly delivered.
+    """Spawn a review sub-agent that verifies whether the current requirement is truly delivered.
 
-    This is a **first-class platform sub-agent** (on par with call_subagent / plan_mode):
-      - Deterministically triggered by the driver (not the worker) — keeping maker≠checker (the Codex/Claude Code goal-mode consensus);
-      - Gets the same tool surface as other built-in sub-agents; its prompt keeps it from modifying files;
-      - Bound to the **same** ``session_id`` + ``project_ctx`` as the worker — so it reads exactly the project files the
-        worker actually changed (where the site source lives);
-      - Writes ``subagent_call_logs`` (type=loop_reviewer) + ``subagent_scope`` so its internal tool calls are attributed to this
-        review record, auditable under "Config console → Sub-agent call logs";
-      - ``emit`` optionally sends ``loop_review_started`` / ``loop_review_result`` events to the loop SSE stream (observability).
+    Triggered by the driver, never the worker, and bound to the worker's ``session_id`` and
+    ``project_ctx`` so it reads the files the worker changed. Its tool calls are attributed to
+    a ``subagent_call_logs`` record (type=loop_reviewer).
 
-    Returns ``{verdict, criteria_hit, evidence, feedback}``; on any exception/parse failure conservatively continue (never misjudge as done).
+    Returns ``{verdict, criteria_hit, evidence, progress, feedback}``; any exception or parse
+    failure conservatively continues (never misjudged as done).
     """
     from core.llm.factory import create_agent_executor
     from core.llm.mcp.manager import close_clients
     from core.llm.runtime.streaming import StreamingAgent
-    from core.harness import log_writer as log_writer
+    from core.harness import log_writer
 
     phase = "复核" if second_pass else "核验"
-    if emit:
-        try:
-            await emit(
-                {
-                    "type": "loop_review_started",
-                    "requirement_id": requirement_id,
-                    "second_pass": second_pass,
-                }
-            )
-        except Exception:  # noqa: BLE001
-            pass
+    await emit_quietly(
+        emit,
+        {
+            "type": "loop_review_started",
+            "requirement_id": requirement_id,
+            "second_pass": second_pass,
+        },
+    )
 
     # First-class sub-agent call log (best-effort, never blocks the review).
     _t0 = time.monotonic()
@@ -240,7 +227,7 @@ async def review_requirement(
 
         _spec = get_builtin_subagent("builtin.reviewer")
         agent, clients = await create_agent_executor(
-            user_agent=build_builtin_runtime_profile(_spec, None),
+            user_agent=await run_db(build_builtin_runtime_profile, _spec, None),
             current_user_id=user_id,
             model_name=model_name,
             # 评审模型可在「模型管理 → 角色分配 → 自主循环评审与规划」独立配置；
@@ -301,24 +288,21 @@ async def review_requirement(
         _keepalive_task.cancel()
         await close_clients(clients)
 
-    async def _return(result: Dict[str, Any], *, log_status: str = "success") -> Dict[str, Any]:
+    async def _return(result: Dict[str, Any]) -> Dict[str, Any]:
         await _finish(
-            log_status,
+            "success",
             output=(result.get("verdict", "") + " | " + result.get("feedback", ""))[:2000],
         )
-        if emit:
-            try:
-                await emit(
-                    {
-                        "type": "loop_review_result",
-                        "requirement_id": requirement_id,
-                        "second_pass": second_pass,
-                        "verdict": result.get("verdict"),
-                        "evidence": (result.get("evidence") or "")[:600],
-                    }
-                )
-            except Exception:  # noqa: BLE001
-                pass
+        await emit_quietly(
+            emit,
+            {
+                "type": "loop_review_result",
+                "requirement_id": requirement_id,
+                "second_pass": second_pass,
+                "verdict": result.get("verdict"),
+                "evidence": (result.get("evidence") or "")[:600],
+            },
+        )
         return result
 
     obj = _parse_json_lenient(text)

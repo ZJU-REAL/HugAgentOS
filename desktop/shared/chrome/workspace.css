@@ -19,13 +19,7 @@
   background:transparent;
 }
 @media(max-width:960px){
-  :root[data-desktop-platform] .jx-appShell > .jx-moduleShell.ant-layout-sider{
-    top:var(--hugagent-desktop-titlebar-height);
-    height:calc(100dvh - var(--hugagent-desktop-titlebar-height))!important;
-  }
-}
-
-@media(max-width:960px){
+  :root[data-desktop-platform] .jx-appShell > .jx-moduleShell.ant-layout-sider,
   :root[data-desktop-platform] .jx-appShell > .jx-classicShell.ant-layout-sider{
     top:var(--hugagent-desktop-titlebar-height);
     height:calc(100dvh - var(--hugagent-desktop-titlebar-height))!important;

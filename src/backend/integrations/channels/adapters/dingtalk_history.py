@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 import httpx
 from datetime import datetime, timezone
+from integrations.http_client import tls_context
+from core.db.threads import run_db
 from integrations.channels.protocol import ChannelResourceError, HistoryItem, InboundMsg
 from integrations.channels.constants import DINGTALK_API_BASE
 logger = logging.getLogger(__name__)
@@ -29,7 +31,11 @@ class DingTalkHistory:
         owner = getattr(conn, "owner_user_id", "") or ""
         if not conv or not owner:
             return []
-        from integrations.dingtalk.service import _run_dws
+        from integrations.dingtalk.service import _run_dws, may_run_dws
+
+        if not await run_db(may_run_dws, owner):
+            # Every @ in a group comes through here: do not start a CLI that can only answer "not logged in".
+            return []
 
         # dws takes a local-time string, not epoch ms. `--forward` picks the direction:
         # true = messages after --time (incremental from the cursor); false = messages
@@ -338,7 +344,7 @@ class DingTalkHistory:
             return None
         try:
             token = await self._access_token(conn.app_id, self._app_secret(conn))
-            async with httpx.AsyncClient(timeout=30) as client:
+            async with httpx.AsyncClient(timeout=30, verify=tls_context()) as client:
                 resp = await client.post(
                     f"{DINGTALK_API_BASE}/v1.0/robot/messageFiles/download",
                     headers={"x-acs-dingtalk-access-token": token},

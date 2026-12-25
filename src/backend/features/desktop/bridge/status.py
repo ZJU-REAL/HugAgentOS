@@ -53,7 +53,7 @@ def initial_sync_status() -> Dict[str, Any]:
 
 def bridge_status() -> Dict[str, Any]:
     """诊断视图（/v1/desktop/capability/cloud-bridge/status）。"""
-    from features.desktop.bridge import skills as desktop_cloud_skills
+    from features.desktop.bridge import bundles as desktop_cloud_bundles, skills as desktop_cloud_skills
     st = bridge_identity.get_state()
     with bridge_client_state.manifest_lock:
         servers = (bridge_client_state.manifest or {}).get("servers") or []
@@ -80,13 +80,9 @@ def bridge_status() -> Dict[str, Any]:
         ],
         "last_error": err,
         "skills": desktop_cloud_skills.status(),
-        "bundles": bundles_status(),
+        "bundles": desktop_cloud_bundles.status(),
         "mcp_json": mcp_json_status(),
     }
-
-def bundles_status() -> Dict[str, Any]:
-    from features.desktop.bridge import bundles as desktop_cloud_bundles
-    return desktop_cloud_bundles.status()
 
 def mcp_json_status() -> Dict[str, Any]:
     from features.desktop.capabilities import connectors, mcp_json

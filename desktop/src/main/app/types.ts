@@ -45,7 +45,6 @@ export interface WindowRegistry {
 }
 
 export interface ZoomController {
-  current(): number;
   adjust(delta: number): void;
   attach(win: BrowserWindow): void;
 }
@@ -64,7 +63,7 @@ export interface Shell {
   url(path: string): string;
   homeUrl(): string;
   /** Message box with brand title and a single OK. */
-  info(message: string, title?: string): Promise<void>;
+  info(message: string): Promise<void>;
   /** Native folder picker. */
   pickFolder(parent: BrowserWindow | null): Promise<string | null>;
   log(scope: string, message: string, error?: unknown): void;

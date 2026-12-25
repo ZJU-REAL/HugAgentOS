@@ -72,6 +72,11 @@ def _view_digest(user_id: str | None, files: list[tuple[str, bytes, int]]) -> st
     return digest.hexdigest()
 
 
+def _current_view(user_id: str | None) -> tuple[list[tuple[str, bytes, int]], str]:
+    files = _view_files(user_id)
+    return files, _view_digest(user_id, files)
+
+
 def _view_archive(files: list[tuple[str, bytes, int]]) -> bytes:
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
@@ -157,8 +162,7 @@ async def stage_skill_view(sandbox, request):
 
     from core.sandbox.providers.opensandbox.runtime import sandbox_lock
     async with sandbox_lock(sandbox, _LOCK_ATTR):
-        files = await asyncio.to_thread(_view_files, request.user_id)
-        digest = _view_digest(request.user_id, files)
+        files, digest = await asyncio.to_thread(_current_view, request.user_id)
         if await _installed_digest(sandbox) == digest:
             return
         state = get_ephemeral_state()

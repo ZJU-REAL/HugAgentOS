@@ -1,10 +1,9 @@
 """模型思考在线路上放在哪里：项目代码只在这里认思考字段。
 
 Chat Completions 把思考放在 message / delta 的一个字段上，厂商叫法不一。认得的字段名只
-维护在 `_REASONING_FIELDS` 一处，读取（主对话之外的网关翻译、记忆抽取、配置期探测）
-都按它认。回传历史时字段名必须是端点自己用的那个——这是端点的事实，由
-:func:`probe_chat_reasoning_field` 在配置期探测一次，写进 ``extra_config.reasoning_field``，
-模型加载时带上；请求路径上不再判断。
+维护在 `_REASONING_FIELDS` 一处。回传历史时字段名必须是端点自己用的那个，由
+:func:`probe_chat_reasoning_field` 在配置期探测一次，写进 ``extra_config.reasoning_field``；
+请求路径上不再判断。
 
 主对话模型的流式 / 非流式解析沿用 AgentScope ``OpenAIChatModel`` 自带的解析器，
 锁定版本同样两个字段都读（``tests/llm/test_reasoning_fields.py`` 钉住）。
@@ -158,12 +157,10 @@ def is_responses_reasoning_item(item: Any) -> bool:
 
 def responses_reasoning_text(items: Iterable[Mapping[str, Any]]) -> str:
     """思考条目里模型自己的正文（不含加密串：那是交还上游的，不是给人看的）。"""
-    parts: list[str] = []
-    for item in items:
-        for part in item.get("content") or []:
-            if isinstance(part, dict) and part.get("text"):
-                parts.append(str(part["text"]))
-        for part in item.get("summary") or []:
-            if isinstance(part, dict) and part.get("text"):
-                parts.append(str(part["text"]))
-    return "\n".join(parts)
+    return "\n".join(
+        str(part["text"])
+        for item in items
+        for key in ("content", "summary")
+        for part in item.get(key) or []
+        if isinstance(part, dict) and part.get("text")
+    )

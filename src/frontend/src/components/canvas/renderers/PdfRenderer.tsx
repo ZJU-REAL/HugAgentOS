@@ -29,21 +29,17 @@ function RemotePdf({ url, maxBytes, converting = false, failureText }: {
   const showError = useCallback((error: string) => setLoaded({ url, error }), [url]);
 
   useEffect(() => {
-    let cancelled = false;
     const controller = new AbortController();
     (async () => {
       const resp = await authFetch(url, { signal: controller.signal });
       if (!resp.ok) throw await responseError(resp);
       const blob = await readLimitedBlob(resp, maxBytes);
       const bytes = new Uint8Array(await blob.arrayBuffer());
-      if (!cancelled) setLoaded({ url, data: bytes });
+      if (!controller.signal.aborted) setLoaded({ url, data: bytes });
     })().catch((err: unknown) => {
-      if (!cancelled) setLoaded({ url, error: previewErrorMessage(err, failureText) });
+      if (!controller.signal.aborted) setLoaded({ url, error: previewErrorMessage(err, failureText) });
     });
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
+    return () => controller.abort();
   }, [failureText, maxBytes, url]);
 
   if (current?.error) return <ViewerMessage text={current.error} reload />;

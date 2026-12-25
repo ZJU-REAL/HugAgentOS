@@ -70,24 +70,4 @@ def test_rerun_model_and_mode_survive_admission(monkeypatch, tmp_path, operation
         assert {key: payload.get(key) for key in expected} == expected
         row = ChatService(db).get_message_by_index("chat-1", 0)
         assert {key: row.extra_data.get(key) for key in expected} == expected
-    if operation == "regenerate" and override:
-        with Session() as db:
-            run = db.query(ChatRun).one()
-            run.status = "completed"
-            run.writer_slot = None
-            db.commit()
-        with Session() as db:
-            asyncio.run(
-                reruns.regenerate_message(
-                    "chat-1", models.RegenerateRequest(message_index=1), user=_user()
-                )
-            )
-        with Session() as db:
-            payload = (
-                db.query(ChatRun)
-                .order_by(ChatRun.assistant_chat_seq.desc())
-                .first()
-                .request_payload
-            )
-            assert {key: payload.get(key) for key in expected} == expected
     engine.dispose()

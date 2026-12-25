@@ -34,6 +34,10 @@ window.drafts = {
     const chat = useChatStore.getState();
     chat.addBackendSessionId(chat.homeDraftId);
   },
+  switchAccount: () => {
+    useComposerStore.getState().resetForUser('other-owner');
+    useComposerStore.getState().activate('chat:a');
+  },
   createTask: startAutomationCreationInChat,
   openTask: () => useChatStore.getState().adoptChatFromUrl('task-new'),
   transfer: () => {
@@ -158,7 +162,17 @@ createRoot(document.getElementById('root')).render(<Fixture />);`,
  await click('对话 B'); await click('新对话');
  assert.equal((await editor.innerText()).trim(), '', 'sent home conversations must not be reopened as drafts');
  assert.notEqual(await page.evaluate(() => window.drafts.homeId()), homeBeforeSend);
+ // Removing a file while it uploads, or switching accounts, must not bring its card back.
+ for (const leave of [() => page.getByRole('button',{name:/^移除文件/}).click(), () => page.evaluate(() => window.drafts.switchAccount())]) {
+   await click('对话 A');
+   await page.locator('input[type=file]').first().setInputFiles({name:'late.txt',mimeType:'text/plain',buffer:Buffer.from('late')});
+   await page.waitForFunction(() => window.drafts.read().uploadingFiles.size===1);
+   await leave();
+   await pendingUploads.shift().fulfill({json:{file_id:'late',download_url:'/files/late'}});
+   await page.waitForTimeout(300);
+   assert.equal(await page.locator('.jx-attachChip').count(),0);
+   assert.equal(await page.evaluate(() => window.drafts.read().uploadedArtifacts.size),0);
+ }
  assert.deepEqual(errors,[]);
  console.log('PASS: conversation/home/project/task drafts, rich structure, IME and in-flight project uploads');
-
 });

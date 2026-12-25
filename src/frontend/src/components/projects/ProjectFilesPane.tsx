@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { Button, Dropdown, Tooltip, message } from 'antd';
-import { FileUp, FolderUp, LoaderCircle, Plus } from 'lucide-react';
+import { FileUp, FolderOpen, FolderUp, LoaderCircle, Plus } from 'lucide-react';
 import { useFileDropZone } from '../../hooks/useFileDropZone';
 import { useResetOnChange } from '../../hooks/useResetOnChange';
 import { useProjectStore } from '../../stores/projectStore';
@@ -99,8 +99,8 @@ export default function ProjectFilesPane({ project }: { project: ProjectDetail }
       ? <ProjectFileList key={`${project.project_id}:${rootVersion}:${query}`} projectId={project.project_id} root={fileRoot} query={query}
         canEdit={canUpload} expandedKeys={query ? searchOpen : browseOpen} onExpandedKeysChange={query ? setSearchOpen : setBrowseOpen}
         onPreview={setPreview} onDelete={deleteFile} onDeleteFolder={path => void deleteFolder(path)} />
-      : empty && (canUpload ? <div className="jx-projectFiles-empty"><span>{t('拖拽文件到此处上传')}</span>
-        <Button onClick={() => fileInput.current?.click()}>{t('上传')}</Button></div> : <Blank title={t('暂无文件')} />)}
+      : empty && (canUpload ? <Blank onPick={() => fileInput.current?.click()} title={t('将文件拖到这里，或点击上传')} />
+        : <Blank icon={<FolderOpen />} title={t('暂无文件')} />)}
     {dragActive && canUpload && <div className="jx-projectFiles-drop">{t('松开以上传到“{name}”', { name: project.name })}</div>}
     <input ref={fileInput} type="file" multiple hidden onChange={onPicked} />
     <input ref={folderInput} type="file" multiple hidden onChange={onPicked}

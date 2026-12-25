@@ -114,9 +114,8 @@ def apply_edit(raw: str, old_string: str, new_string: str, replace_all: bool = F
     base, fuzzy = content, False
     starts = _occurrences(base, old)
     if not starts:
-        base, old_fuzzy = normalize_for_fuzzy_match(content), normalize_for_fuzzy_match(old)
-        starts, fuzzy = _occurrences(base, old_fuzzy), True
-        old = old_fuzzy
+        base, old = normalize_for_fuzzy_match(content), normalize_for_fuzzy_match(old)
+        starts, fuzzy = _occurrences(base, old), True
     if not starts:
         raise EditMatchError(
             "old_string 在文件中找不到（已尝试忽略行尾空白与中英文引号/破折号差异）。"
@@ -127,15 +126,11 @@ def apply_edit(raw: str, old_string: str, new_string: str, replace_all: bool = F
             f"old_string 在文件中出现 {len(starts)} 次，无法唯一定位。"
             "请扩大 old_string 的上下文使其唯一，或传 replace_all=true 替换所有匹配。"
         )
-    if not replace_all:
-        starts = starts[:1]
 
     if fuzzy:
         result = _overlay_on_original(content, base, starts, len(old), new)
     else:
-        result = content
-        for start in reversed(starts):
-            result = result[:start] + new + result[start + len(old) :]
+        result = content.replace(old, new)
     if result == content:
         raise EditMatchError("替换后内容没有变化。")
     new_raw = bom + (result.replace("\n", "\r\n") if ending == "\r\n" else result)

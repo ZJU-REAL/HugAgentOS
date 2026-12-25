@@ -41,23 +41,16 @@ def _format_items(items: Sequence[CandidateItem]) -> str:
     return "\n".join(lines)
 
 def _parse_assignments(payload: Optional[Dict[str, Any]]) -> Dict[str, List[str]]:
-    if not payload:
-        return {}
-    raw = payload.get("assignments")
+    raw = (payload or {}).get("assignments")
     if not isinstance(raw, list):
         return {}
     result: Dict[str, List[str]] = {}
     for entry in raw:
         if not isinstance(entry, dict):
             continue
-        slug = normalize_slug(entry.get("slug"))
-        if not slug:
-            continue
-        path = entry.get("path")
-        if not isinstance(path, list):
-            continue
-        cleaned = clean_category_path(path)
-        result[slug] = cleaned
+        slug, path = normalize_slug(entry.get("slug")), entry.get("path")
+        if slug and isinstance(path, list):
+            result[slug] = clean_category_path(path)
     return result
 
 def plan_taxonomy(

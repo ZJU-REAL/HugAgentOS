@@ -59,12 +59,21 @@ def set_ignored_deps(db: Session, ignored: Dict[str, List[str]]) -> Dict[str, Li
     return clean
 
 
-def _collect(db: Session, kind: str, *, ignored: Optional[Dict[str, List[str]]] = None) -> Dict[str, Optional[str]]:
-    ignored = get_ignored_deps(db) if ignored is None else ignored
+def _declared(db: Session) -> List[Dict[str, Any]]:
+    """The dependencies of every enabled skill, without its text and attachments."""
+    return [
+        dependencies or {}
+        for (dependencies,) in db.query(AdminSkill.dependencies).filter(AdminSkill.is_enabled.is_(True)).all()
+    ]
+
+
+def _collect(
+    declared: List[Dict[str, Any]], kind: str, *, ignored: Dict[str, List[str]]
+) -> Dict[str, Optional[str]]:
     ignored_set = {n.lower() for n in ignored.get(kind, [])}
     out: Dict[str, Tuple[Optional[str], str]] = {}
-    for r in db.query(AdminSkill).filter(AdminSkill.is_enabled.is_(True)).all():
-        for entry in (r.dependencies or {}).get(kind) or []:
+    for dependencies in declared:
+        for entry in dependencies.get(kind) or []:
             name = (entry.get("name") or "").strip()
             if not name or name.lower() in ignored_set:
                 continue
@@ -99,7 +108,8 @@ def _render_apt(merged: Dict[str, Optional[str]]) -> str:
 
 def aggregate_all(db: Session) -> Dict[str, Any]:
     ignored = get_ignored_deps(db)
-    merged = {kind: _collect(db, kind, ignored=ignored) for kind in DEP_KINDS}
+    declared = _declared(db)
+    merged = {kind: _collect(declared, kind, ignored=ignored) for kind in DEP_KINDS}
     pip, npm, apt = _render_pip(merged["pip"]), _render_npm(merged["npm"]), _render_apt(merged["apt"])
     digest = hashlib.sha256(b"\x00".join(s.encode("utf-8") for s in (pip, npm, apt))).hexdigest()
     return {

@@ -1,42 +1,40 @@
-"""Local project delivery uses the original file through the public tools/API."""
+"""A local project whose files are delivered through the public tools and API."""
 
+import base64
+import json
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
-
-
-from sqlalchemy.orm import sessionmaker
-
-from core.db.models import Project, UserShadow, ChatSession
-
-from core.llm.runtime import workspace
-
+from core.db.models import ChatSession, Project, UserShadow
 from core.llm.factory.tools.definitions import ToolAssembly
-
+from core.llm.runtime import workspace
 from core.llm.tools.pin_tool import register_pin_to_workspace
-
 from core.projects.edition import ProjectScope
+from sqlalchemy.orm import sessionmaker
 from tests.db_support import share_factory
+from tests.http_support import make_api_client
+from tests.llm.conftest import authorized_call, bound_ticket, make_permission_service, path_ticket
+
+PIN_USER = SimpleNamespace(user_id="pin-user")
 
 
 @pytest.fixture
 def local_project(tmp_path, db_session, monkeypatch):
-    monkeypatch.setenv("HUGAGENT_LOCAL_MODE", "1")
-    from core.config import local_mode
-
-    monkeypatch.setattr(local_mode, "local_mode_enabled", lambda: True)
     from api.routes import files
-
-    monkeypatch.setattr(files, "local_mode_enabled", lambda: True)
+    from core.config import local_mode
     from core.files.artifacts import store
+    from core.infra.logging import chat_id_var, user_id_var
+    from features.desktop.local.grants import add_grant
 
+    monkeypatch.setenv("HUGAGENT_LOCAL_MODE", "1")
+    monkeypatch.setattr(local_mode, "local_mode_enabled", lambda: True)
+    monkeypatch.setattr(files, "local_mode_enabled", lambda: True)
     monkeypatch.setattr(store, "_STORE_DIR", tmp_path / "artifacts")
     share_factory(monkeypatch, sessionmaker(bind=db_session.get_bind()))
     root = tmp_path / "project"
     root.mkdir()
     monkeypatch.setenv("HUGAGENT_HOME", str(tmp_path / "home"))
-    from features.desktop.local.grants import add_grant
-
     add_grant(str(root))
     source = root / "report.txt"
     source.write_text("original report")
@@ -52,8 +50,6 @@ def local_project(tmp_path, db_session, monkeypatch):
     )
     db_session.add(ChatSession(chat_id="pin-chat", user_id="pin-user", project_id="pin-project"))
     db_session.commit()
-    from core.infra.logging import user_id_var, chat_id_var
-
     token = user_id_var.set("pin-user")
     chat_token = chat_id_var.set("")
     scope = ProjectScope(
@@ -65,52 +61,54 @@ def local_project(tmp_path, db_session, monkeypatch):
         local_slug="reports",
         local_path=str(root),
     )
-    from core.sandbox.permissions.dispatch_models import CURRENT_PERMISSION_TICKET, PermissionTicket, PermissionIntent
-
-    ticket_token = CURRENT_PERMISSION_TICKET.set(
-        PermissionTicket(
-            "sandbox_get_artifact",
-            "export",
-            "",
-            "test-export",
-            (PermissionIntent("local_path", "read", str(source), "export original"),),
-        )
-    )
-    workspace.init_state()
-    yield source, scope
-    CURRENT_PERMISSION_TICKET.reset(ticket_token)
+    with bound_ticket(path_ticket("sandbox_get_artifact", source, "read")):
+        workspace.init_state()
+        yield source, scope
     user_id_var.reset(token)
     chat_id_var.reset(chat_token)
 
 
+def project_service(tools, **runtime):
+    """The unattended permission service of the project's chat, over ``tools``."""
+    runtime = {"chat_id": "pin-chat", "user_id": "pin-user", "interactive": False, **runtime}
+    return make_permission_service(*tools.permission_specs.items(), **runtime)
+
+
 def pin_tool(scope, session_id=None):
-    collector = ToolAssembly()
-    register_pin_to_workspace(collector, scope=scope, sandbox_session_id=session_id)
+    tools = ToolAssembly()
+    register_pin_to_workspace(tools, scope=scope, sandbox_session_id=session_id)
+    service = project_service(tools)
 
     async def invoke(**args):
-        from core.sandbox.permissions.tool_specs import ToolPermissionRegistry
-        from core.llm.tool_permissions import ToolPermissionService
-        from core.sandbox.permissions.dispatch_models import PermissionRuntime, CURRENT_PERMISSION_TICKET
-
-        registry = ToolPermissionRegistry()
-        registry.register(
-            "pin_to_workspace", collector.permission_specs["pin_to_workspace"], source="test"
-        )
-        service = ToolPermissionService(
-            registry,
-            PermissionRuntime(
-                chat_id="pin-chat", user_id="pin-user", interactive=False, approval_available=False
-            ),
-        )
-        outcome = await service.authorize(
-            SimpleNamespace(name="pin_to_workspace", id="pin-call", input=args)
-        )
-        if not outcome.proceed:
-            raise PermissionError(str(outcome.payload))
-        token = CURRENT_PERMISSION_TICKET.set(outcome.ticket)
-        try:
-            return await next(t for t in collector if t.name == "pin_to_workspace")._func(**args)
-        finally:
-            CURRENT_PERMISSION_TICKET.reset(token)
+        return await authorized_call(service, tools, "pin_to_workspace", **args)
 
     return invoke
+
+
+def payload(result):
+    block = result.content[0]
+    return json.loads(block["text"] if isinstance(block, dict) else block.text)
+
+
+def bridge_headers(user_center_id: str) -> dict[str, str]:
+    user = json.dumps({"user_center_id": user_center_id, "username": "Preview"}).encode()
+    return {
+        "x-desktop-bridge": "fixture-only-bridge",
+        "x-desktop-bridge-user": base64.b64encode(user).decode(),
+    }
+
+
+def bridge_client(db_session, monkeypatch):
+    """The files API behind session auth, and the desktop bridge headers of the project's owner."""
+    from api.routes import files
+    from core.config.settings import settings
+
+    session_auth = replace(settings, auth=replace(settings.auth, mode="session"))
+    monkeypatch.setattr("core.auth.backend.settings", session_auth)
+    monkeypatch.setenv("HUGAGENT_DESKTOP_BRIDGE_SECRET", "fixture-only-bridge")
+    monkeypatch.delenv("HUGAGENT_CAPS_ROOT", raising=False)
+    owner = db_session.query(UserShadow).filter_by(user_id="pin-user").one()
+    owner.user_center_id = "preview-cloud-user"
+    db_session.commit()
+    client = make_api_client(files.router, db_session=db_session, monkeypatch=monkeypatch)
+    return client, bridge_headers("preview-cloud-user")

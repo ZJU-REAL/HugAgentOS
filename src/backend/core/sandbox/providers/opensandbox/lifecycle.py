@@ -14,7 +14,7 @@ from core.sandbox.errors import SandboxNotFoundError
 from core.sandbox.providers.opensandbox.binding import _OpenSandboxBindingMixin
 from core.sandbox.providers.opensandbox.models import SandboxSessionRecord as _Session
 from core.sandbox.providers.opensandbox.reclamation import _OpenSandboxReclamationMixin
-from core.sandbox.providers.opensandbox.runtime import logger, raise_sandbox_http_error
+from core.sandbox.providers.opensandbox.runtime import logger, raise_sandbox_http_error, run_as_root
 from core.sandbox.providers.opensandbox.tracking import _OpenSandboxTrackingMixin
 
 # Clean all writable paths outside active mountpoints before reusing a container. The
@@ -167,12 +167,7 @@ class _OpenSandboxLifecycleMixin(_OpenSandboxBindingMixin, _OpenSandboxTrackingM
             + prepare_command(self._workspace_layout(sess.user_id))
         )
         try:
-            from opensandbox.models.execd import RunCommandOpts
-
-            result = await asyncio.wait_for(
-                sess.sandbox.commands.run(cmd, opts=RunCommandOpts(timeout=timedelta(seconds=15))),
-                timeout=20,
-            )
+            result = await run_as_root(sess.sandbox, cmd, 15)
             exit_code = int(getattr(result, "exit_code", 0) or 0)
         except Exception as exc:  # noqa: BLE001
             logger.warning("[opensandbox] 重置沙箱失败 sandbox_id=%s: %r；放弃复用", getattr(sess.sandbox, "id", "?"), exc)

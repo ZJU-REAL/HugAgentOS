@@ -8,7 +8,6 @@
 # 由 docker-compose 在 SANDBOX_PROVIDER=script_runner（COMPOSE_PROFILES=script_runner）
 # 时自动构建启动。
 
-# ─── Script Runner Sidecar ──────────────────────────────────────────
 FROM python:3.11-slim AS script-runner
 RUN sed -i 's/deb.debian.org/mirrors.huaweicloud.com/g' /etc/apt/sources.list.d/debian.sources
 RUN useradd -m -u 1001 -s /bin/bash runner
@@ -20,12 +19,10 @@ ENV PIP_DEFAULT_TIMEOUT=180 \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
     NODE_PATH=/usr/lib/node_modules
 
-# System deps: fonts, curl, Node.js 20, doc tools
 RUN apt-get update && apt-get install -y --no-install-recommends \
     fonts-wqy-zenhei fontconfig curl gnupg ca-certificates \
     pandoc zip unzip libreoffice-writer jq ffmpeg \
     && fc-cache -f \
-    # 1. Node.js 20
     && curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors --connect-timeout 20 \
       https://deb.nodesource.com/setup_20.x | bash - \
     && apt-get install -y --no-install-recommends nodejs \
@@ -53,8 +50,7 @@ RUN npm install -g firecrawl-cli
 # 应用配置（app_id/app_secret）与用户登录凭据都不烤进镜像——前者由后端 config init 写入每用户
 # lark HOME，后者由 auth login 设备流落盘后 bind-mount 进沙盒，均跨会话持久化。
 # ⚠️ 版本与后端镜像 docker/Dockerfile 共用 docker/tool-versions.env 的 LARK_CLI_VERSION：两侧共用同一份
-# 凭据文件（后端写 config/token，沙箱读），且后端解析 `auth status` 的输出。此前这里不锁
-# 版本、浮动到 latest，与后端固定的旧版拉开了几十个小版本，是一类静默故障源。
+# 凭据文件（后端写 config/token，沙箱读），且后端解析 `auth status` 的输出，版本不一致会静默出错。
 # Canonical value: docker/tool-versions.env (scripts/check_tool_versions.py).
 ARG LARK_CLI_VERSION=1.0.78
 RUN npm install -g @larksuite/cli@${LARK_CLI_VERSION} @larksuite/whiteboard-cli@^0.2.11
@@ -80,7 +76,6 @@ RUN HIMALAYA_ARCH="$([ "${TARGETARCH:-amd64}" = "arm64" ] && echo aarch64 || ech
       echo "[script-runner] optional himalaya download failed; email skill will be unavailable" >&2; \
     fi && rm -f /tmp/himalaya.tgz
 
-# Python deps
 COPY docker/sandbox/requirements-script-runner.txt /tmp/
 RUN pip install --no-cache-dir -r /tmp/requirements-script-runner.txt \
     && rm /tmp/requirements-script-runner.txt

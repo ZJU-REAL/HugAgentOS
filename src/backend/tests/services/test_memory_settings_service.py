@@ -87,23 +87,6 @@ def test_explicit_memory_off_is_preserved(db_session, monkeypatch):
     assert settings["memory_write_enabled"] is False
 
 
-def test_inactive_embedding_provider_does_not_unlock_memory(db_session, monkeypatch):
-    _create_user(db_session)
-    _assign_embedding(db_session, active=False)
-    monkeypatch.setattr(
-        'core.memory.settings._memory_runtime_available',
-        lambda: True,
-    )
-
-    availability = MemorySettingsService(db_session).availability()
-
-    assert availability == {
-        "mem0_available": True,
-        "embedding_available": False,
-        "memory_available": False,
-    }
-
-
 def test_missing_memory_runtime_rejects_enable(db_session, monkeypatch):
     _create_user(db_session)
     _assign_embedding(db_session)

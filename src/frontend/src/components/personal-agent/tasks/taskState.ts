@@ -3,7 +3,6 @@ import { DAY } from '../../../constants/units';
 
 const TERMINAL = new Set(['failed', 'cancelled', 'completed']);
 
-/** True when the task will not run again on its own. */
 export function isTerminal(task: PersonalTask) {
   return TERMINAL.has(task.status);
 }

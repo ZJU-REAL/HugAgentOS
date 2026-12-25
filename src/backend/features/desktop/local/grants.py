@@ -1,4 +1,4 @@
-"""Local-mode folder grants + danger-command policy store (ticket #06)."""
+"""Local-mode folder grants + danger-command policy store."""
 
 from __future__ import annotations
 
@@ -8,8 +8,6 @@ import threading
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
-# 分类词表只有一处真源（分类器自己），这里跟着它走：新增一类危险操作不必再同步改一遍
-# 校验、设置面板和「完全放开」那三处。
 from core.sandbox.constants import DANGER_CATEGORIES
 
 _LOCK = threading.Lock()
@@ -111,10 +109,7 @@ def set_policy(policy: Dict[str, str]) -> Dict[str, str]:
 
 
 def grants_for_gate(state: Dict[str, Any] | None = None) -> List[Any]:
-    """Convert stored grants into ``local_policy.Grant`` objects for the gate.
-
-    ``state`` is an already loaded store (see :func:`security_for_gate`).
-    """
+    """``state`` is an already loaded store (see :func:`security_for_gate`)."""
     from core.sandbox.permissions.models import Grant
 
     stored = (state if state is not None else _load()).get("grants", [])
@@ -132,15 +127,10 @@ def security_for_gate(approval_mode: str) -> Tuple[List[Any], Any]:
 
 
 def policy_for_gate(approval_mode: str, state: Dict[str, Any] | None = None) -> Any:
-    """Build the effective ``local_policy.Policy`` for one run's permission preset.
+    """把输入框里选的权限档（ask / auto / full）翻译成本机策略。
 
-    桌面端不再另存一份「本机操作权限档」——粗档就是用户在输入框那颗胶囊里选的
-    那一档（``core.llm.tool_permissions`` 的 ask / auto / full），本文件只负责把
-    它翻译成本机策略：
-
-      - ``full``      ：全部放行（仅记审计），完全不管。
-      - ``ask``/``auto``：走用户配置的分类处置 / 内置默认（中间地带）；两档在
-        本机策略上一致，区别是"要不要停下来问"，那由权限网关按危险类别决定。
+    ``full`` 全部放行（仅记审计）。``ask`` 与 ``auto`` 在这里一致：都走用户配置的分类处置 /
+    内置默认，区别是"要不要停下来问"，那由权限网关按危险类别决定。
     """
     from core.sandbox.permissions.models import Policy
     if approval_mode == "full":

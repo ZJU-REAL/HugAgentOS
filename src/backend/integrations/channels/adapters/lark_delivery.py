@@ -10,6 +10,7 @@ import httpx
 from core.config.settings import settings
 from integrations.channels.adapters._common import http_json, push_chunked
 from integrations.channels.protocol import InboundMsg, SendResult
+from integrations.http_client import tls_context
 
 logger = logging.getLogger(__name__)
 _KNOWN_FILE_TYPES = {"opus", "mp4", "pdf", "doc", "xls", "ppt"}
@@ -29,29 +30,41 @@ class LarkDelivery:
         ok_id: Optional[str] = None,
     ) -> SendResult:
         try:
-            token = await self._tenant_token(conn.app_id, self._app_secret(conn))
+            headers = await self._auth_headers(conn)
             _, data = await http_json(
                 method,
                 f"{settings.channels.lark_api_base}{path}",
-                headers={"Authorization": f"Bearer {token}"},
+                headers=headers,
                 json=payload,
             )
         except Exception as exc:  # noqa: BLE001
             return SendResult.fail("transient", str(exc))
         if data.get("code") == 0:
-            return SendResult.ok(ok_id if ok_id is not None else (data.get("data") or {}).get("message_id"))
+            return SendResult.ok(
+                ok_id if ok_id is not None else (data.get("data") or {}).get("message_id")
+            )
         code = data.get("code")
-        kind = "rate_limited" if code in (99991400, 99991401) else "forbidden" if code in (230002, 230013) else "unknown"
+        kind = (
+            "rate_limited"
+            if code in (99991400, 99991401)
+            else "forbidden" if code in (230002, 230013) else "unknown"
+        )
         return SendResult.fail(kind, f"code={code} msg={data.get('msg')}")
 
-    async def _post_message(self, conn: Any, chat_id: str, msg_type: str, content: Dict[str, Any]) -> SendResult:
+    async def _post_message(
+        self, conn: Any, chat_id: str, msg_type: str, content: Dict[str, Any]
+    ) -> SendResult:
         if not chat_id:
             return SendResult.fail("bad_format", "缺少 chat_id")
         return await self._im_call(
             conn,
             "POST",
             "/open-apis/im/v1/messages?receive_id_type=chat_id",
-            payload={"receive_id": chat_id, "msg_type": msg_type, "content": json.dumps(content, ensure_ascii=False)},
+            payload={
+                "receive_id": chat_id,
+                "msg_type": msg_type,
+                "content": json.dumps(content, ensure_ascii=False),
+            },
         )
 
     async def send_text(self, conn: Any, inbound: InboundMsg, text: str) -> SendResult:
@@ -59,7 +72,10 @@ class LarkDelivery:
 
     async def push(self, conn: Any, inbound: InboundMsg, content: str) -> SendResult:
         return await push_chunked(
-            lambda c: self.send_text(conn, inbound, c), content, self.caps.max_message_len, collect_continuations=True
+            lambda c: self.send_text(conn, inbound, c),
+            content,
+            self.caps.max_message_len,
+            collect_continuations=True,
         )
 
     async def edit_message(self, conn: Any, message_id: str, text: str) -> SendResult:
@@ -76,22 +92,30 @@ class LarkDelivery:
     async def recall_message(self, conn: Any, inbound: InboundMsg, message_id: str) -> SendResult:
         if not message_id:
             return SendResult.fail("bad_format", "缺少 message_id")
-        return await self._im_call(conn, "DELETE", f"/open-apis/im/v1/messages/{message_id}", ok_id=message_id)
+        return await self._im_call(
+            conn, "DELETE", f"/open-apis/im/v1/messages/{message_id}", ok_id=message_id
+        )
 
-    async def download_resource(self, conn: Any, inbound: InboundMsg, attachment: Dict[str, Any]) -> Optional[bytes]:
+    async def download_resource(
+        self, conn: Any, inbound: InboundMsg, attachment: Dict[str, Any]
+    ) -> Optional[bytes]:
         msg_id = (inbound.raw or {}).get("lark_message_id") or inbound.message_id
         key = attachment.get("key")
         res_type = "image" if attachment.get("kind") == "image" else "file"
         if not msg_id or not key:
             return None
         try:
-            token = await self._tenant_token(conn.app_id, self._app_secret(conn))
+            headers = await self._auth_headers(conn)
             url = f"{settings.channels.lark_api_base}/open-apis/im/v1/messages/{msg_id}/resources/{key}?type={res_type}"
-            async with httpx.AsyncClient(timeout=30) as client:
-                resp = await client.get(url, headers={"Authorization": f"Bearer {token}"})
-            if resp.status_code == 200 and not resp.headers.get("content-type", "").startswith("application/json"):
+            async with httpx.AsyncClient(timeout=30, verify=tls_context()) as client:
+                resp = await client.get(url, headers=headers)
+            if resp.status_code == 200 and not resp.headers.get("content-type", "").startswith(
+                "application/json"
+            ):
                 return resp.content
-            logger.warning("[lark] 资源下载失败 msg=%s key=%s body=%s", msg_id, key, resp.text[:200])
+            logger.warning(
+                "[lark] 资源下载失败 msg=%s key=%s body=%s", msg_id, key, resp.text[:200]
+            )
         except Exception:  # noqa: BLE001
             logger.exception("[lark] 资源下载异常 msg=%s key=%s", msg_id, key)
         return None
@@ -103,43 +127,37 @@ class LarkDelivery:
         if not chat_id:
             return SendResult.fail("bad_format", "缺少 chat_id")
         try:
-            token = await self._tenant_token(conn.app_id, self._app_secret(conn))
+            headers = await self._auth_headers(conn)
         except Exception as exc:  # noqa: BLE001
             return SendResult.fail("transient", str(exc))
 
-        is_image = (mime_type or "").startswith("image/")
         try:
-            if is_image:
-                key = await self._upload_image(token, content)
-                msg_type, msg_content = "image", {"image_key": key}
+            if (mime_type or "").startswith("image/"):
+                kind = "image"
+                key = await self._upload(
+                    headers, kind, {"image_type": "message"}, ("img.png", content), timeout=30
+                )
             else:
-                key = await self._upload_file(token, content, filename)
-                msg_type, msg_content = "file", {"file_key": key}
+                kind = "file"
+                ext = (filename.rsplit(".", 1)[-1] if "." in filename else "").lower()
+                file_type = ext if ext in _KNOWN_FILE_TYPES else "stream"
+                data = {"file_type": file_type, "file_name": filename}
+                key = await self._upload(headers, kind, data, (filename, content), timeout=60)
         except Exception as exc:  # noqa: BLE001
             return SendResult.fail("transient", f"上传失败: {exc}")
         if not key:
             return SendResult.fail("unknown", "未拿到资源 key")
-        return await self._post_message(conn, chat_id, msg_type, msg_content)
+        return await self._post_message(conn, chat_id, kind, {f"{kind}_key": key})
 
-    async def _upload_image(self, token: str, content: bytes) -> Optional[str]:
-        _, data = await http_json(
+    async def _upload(
+        self, headers: Dict[str, str], kind: str, data: Dict[str, str], file: tuple, *, timeout: int
+    ) -> Optional[str]:
+        _, body = await http_json(
             "POST",
-            f"{settings.channels.lark_api_base}/open-apis/im/v1/images",
-            timeout=30,
-            headers={"Authorization": f"Bearer {token}"},
-            data={"image_type": "message"},
-            files={"image": ("img.png", content)},
+            f"{settings.channels.lark_api_base}/open-apis/im/v1/{kind}s",
+            timeout=timeout,
+            headers=headers,
+            data=data,
+            files={kind: file},
         )
-        return (data.get("data") or {}).get("image_key") if data.get("code") == 0 else None
-
-    async def _upload_file(self, token: str, content: bytes, filename: str) -> Optional[str]:
-        ext = (filename.rsplit(".", 1)[-1] if "." in filename else "").lower()
-        _, data = await http_json(
-            "POST",
-            f"{settings.channels.lark_api_base}/open-apis/im/v1/files",
-            timeout=60,
-            headers={"Authorization": f"Bearer {token}"},
-            data={"file_type": ext if ext in _KNOWN_FILE_TYPES else "stream", "file_name": filename},
-            files={"file": (filename, content)},
-        )
-        return (data.get("data") or {}).get("file_key") if data.get("code") == 0 else None
+        return (body.get("data") or {}).get(f"{kind}_key") if body.get("code") == 0 else None

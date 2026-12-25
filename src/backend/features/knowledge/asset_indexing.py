@@ -1,4 +1,3 @@
-"""asset indexing responsibilities."""
 from __future__ import annotations
 from typing import Sequence
 import logging
@@ -14,8 +13,7 @@ def index_assets(assets: Sequence, *, user_id: str, kb_id: str, document_id: str
     """Write one ``row_type="image"`` row per asset into the existing collection."""
     if not assets:
         return 0
-    from features.knowledge.constants import TAGS_FIELD_MAX_BYTES
-    from features.knowledge.constants import TITLE_FIELD_MAX_BYTES
+    from features.knowledge.constants import TAGS_FIELD_MAX_BYTES, TITLE_FIELD_MAX_BYTES
     from core.models.embedding import embed_batch
     from features.knowledge.vector_fields import truncate_utf8
     from features.knowledge.vector_indexing import upsert_rows
@@ -28,27 +26,24 @@ def index_assets(assets: Sequence, *, user_id: str, kb_id: str, document_id: str
     except Exception as exc:
         logger.error("资产向量化失败，文档 %s 的图片不可检索: %s", document_id, exc)
         return 0
-    rows = []
-    for (asset, text), vector in zip(indexable, vectors):
-        rows.append(
-            {
-                "chunk_id": f"{ASSET_ROW_PREFIX}{asset.asset_id}",
-                "parent_chunk_id": asset.chunk_id or f"{ASSET_ROW_PREFIX}{asset.asset_id}",
-                "row_type": ROW_TYPE_IMAGE,
-                "user_id": user_id,
-                "kb_id": kb_id,
-                "document_id": document_id,
-                "title": truncate_utf8(title, TITLE_FIELD_MAX_BYTES),
-                "content": truncate_utf8(text),
-                "tags_text": truncate_utf8(asset.text_content or "", TAGS_FIELD_MAX_BYTES),
-                "chunk_index": asset.asset_index or 0,
-                "dense_embedding": vector,
-                "sparse_text": text,
-            }
-        )
-    BATCH = 100
-    for i in range(0, len(rows), BATCH):
-        upsert_rows(rows[i : i + BATCH])
+    rows = [
+        {
+            "chunk_id": f"{ASSET_ROW_PREFIX}{asset.asset_id}",
+            "parent_chunk_id": asset.chunk_id or f"{ASSET_ROW_PREFIX}{asset.asset_id}",
+            "row_type": ROW_TYPE_IMAGE,
+            "user_id": user_id,
+            "kb_id": kb_id,
+            "document_id": document_id,
+            "title": truncate_utf8(title, TITLE_FIELD_MAX_BYTES),
+            "content": truncate_utf8(text),
+            "tags_text": truncate_utf8(asset.text_content or "", TAGS_FIELD_MAX_BYTES),
+            "chunk_index": asset.asset_index or 0,
+            "dense_embedding": vector,
+            "sparse_text": text,
+        }
+        for (asset, text), vector in zip(indexable, vectors)
+    ]
+    upsert_rows(rows)
     logger.info("文档 %s 写入 %d 条资产检索行", document_id, len(rows))
     return len(rows)
 
@@ -57,6 +52,6 @@ def mark_vector_state(db, assets: Sequence, space: str, state: str) -> None:
     for row in assets:
         current = dict(row.vector_state or {})
         current[space] = state
-        # 同上：赋新字典而不是原地改键，属性事件自然捕获得到。
+        # 必须赋新字典：原地改键不触发属性事件，不会落库。
         row.vector_state = current
     db.commit()

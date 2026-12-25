@@ -7,10 +7,10 @@ import { installAppMenu } from '../menu/install-app-menu.ts';
 import { downloadsDir, firstExisting, nativeCredentialStore } from './common.ts';
 import { loadNative } from './native-loader.ts';
 import { findStaleServerPs, killStalePosix, spawnPosixGroup } from '../process/index.ts';
-import { electronTrafficLights, windowSpecs } from '../windows/specs.ts';
 import type { PlatformAttach, ShellPlatform, Size } from './types.ts';
 
-const MAC_TRAFFIC_LIGHTS = electronTrafficLights(windowSpecs.main.trafficLightPosition.macos);
+/** Top-left of the traffic lights: 14pt buttons centred in the 40pt title row (verified by screenshot). */
+const MAC_TRAFFIC_LIGHTS = { x: 18, y: 13 };
 
 /** Last directory chosen in the Save panel during this run. */
 let lastDir: string | null = null;
@@ -45,7 +45,7 @@ export function createDarwinAdapter(arch: string): ShellPlatform {
         height: size.height,
         frame: true,
         titleBarStyle: 'hidden',
-        trafficLightPosition: { ...MAC_TRAFFIC_LIGHTS },
+        trafficLightPosition: MAC_TRAFFIC_LIGHTS,
       };
     },
     // NSWindow -center, same as tao when no position is given.

@@ -1,4 +1,5 @@
 /** Shared Engine implementation for every mode that talks the full HTTP + SSE API (local, cloud). */
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { ChatEvent, ChatHistoryMessage, ChatRequest, ChatSession, FileDecision, QuestionAnswer } from '@hugagent/chat-sdk';
 import type { ActiveRun, CompactSummary, DeliveryMode, Engine, EngineInfo, ModelOption, PermissionMode, SendOptions,
   SessionSummary } from './engine.js';
@@ -24,7 +25,9 @@ export function pageSizeFor(limit: number): number {
 
 /** Newest-first summaries of a page of chats, at most `limit`. */
 export function latestSummaries(sessions: ChatSession[], limit: number): SessionSummary[] {
-  return newestFirst(sessions.map(toSummary)).slice(0, limit);
+  return sessions.map(toSummary)
+    .sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''))
+    .slice(0, limit);
 }
 
 /** `open` runs once and is shared by concurrent callers; a failed attempt is forgotten so the next call retries. */
@@ -36,17 +39,9 @@ export function openOnce(open: () => Promise<void>): () => Promise<void> {
   }));
 }
 
-function newestFirst(sessions: SessionSummary[]): SessionSummary[] {
-  return [...sessions].sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''));
-}
-
+/** Sleep that rejects with the signal's own reason when it aborts. */
 export function delay(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) return reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
-    const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, ms);
-    const onAbort = () => { clearTimeout(timer); reject(signal?.reason ?? new DOMException('Aborted', 'AbortError')); };
-    signal?.addEventListener('abort', onAbort, { once: true });
-  });
+  return sleep(ms, undefined, { signal }).catch(() => signal?.throwIfAborted());
 }
 
 /** A dropped stream (not a refusal) that a resume from the last offset can repair. */
@@ -59,16 +54,12 @@ function isDisconnect(error: unknown): boolean {
 export abstract class HttpEngine implements Engine {
   abstract readonly info: EngineInfo;
   protected client?: HugAgentOSHttp;
-  private readonly opening = openOnce(() => this.open());
+  readonly connect = openOnce(() => this.open());
 
   /** Start or attach to the backend and set `this.client`. */
   protected abstract open(): Promise<void>;
   abstract newSession(title?: string): Promise<SessionSummary>;
   abstract listSessions(limit?: number): Promise<SessionSummary[]>;
-
-  connect(): Promise<void> {
-    return this.opening();
-  }
 
   async close(): Promise<void> {
     // Nothing to release: HTTP is stateless and the backend outlives this client.

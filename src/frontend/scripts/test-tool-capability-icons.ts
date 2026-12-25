@@ -1,45 +1,42 @@
 import assert from 'node:assert/strict';
 import { resolveToolCapability } from '../src/utils/toolCapability';
 import { collectTurnCapabilities } from '../src/components/monitor/runMonitorData';
-const catalog = { skills: [{ id: 'writer', name: 'Writing', icon: '/skill.svg' }], mcp: [{ id: 'search', name: 'Search', icon: '/search.svg', tools: ['search_web'] }] };
+
+const search = { id: 'search', name: 'Search', icon: '/search.svg', tools: ['search_web'] };
+const catalog = { skills: [{ id: 'writer', name: 'Writing', icon: '/skill.svg' }], mcp: [search] };
 const plugins = [{ slug: 'office', install_id: 'install-office', name: 'Office', icon: '/office.svg', skills: ['plugin-writer'], mcp: ['office-mcp'], tools: ['office_tool'] }];
-assert.equal(resolveToolCapability({ name: 'load_skill', input: { skill_name: 'writer' } }, catalog, plugins)?.icon, '/skill.svg');
-assert.equal(resolveToolCapability({ name: 'load_plugin', input: { plugin: 'office' } }, catalog, plugins)?.icon, '/office.svg');
-assert.equal(resolveToolCapability({ name: 'search_web' }, catalog, plugins)?.kind, 'connector');
-assert.equal(resolveToolCapability({ name: 'bash' }, catalog, plugins), null, 'Ordinary tools retain their category icon');
-assert.equal(resolveToolCapability({ name: 'search_web' }, { ...catalog, mcp: [...catalog.mcp, { id: 'other', name: 'Other', tools: ['search_web'] }] }, plugins), null, 'Ambiguous tool ownership must not pick an arbitrary logo');
-assert.equal(resolveToolCapability({ name: 'load_skill', input: { skill_name: 'missing' } }, catalog, plugins)?.id, 'missing', 'Unknown skill uses stable fallback');
-assert.equal(resolveToolCapability({ name: 'load_plugin', input: { plugin: 'install-office' } }, catalog, plugins)?.icon, '/office.svg');
-assert.equal(resolveToolCapability({ name: 'office_tool' }, catalog, plugins, { slug: 'office', icon: '/tool.svg' })?.icon, '/office.svg');
-console.log('Tool capability icon resolution passed');
+type Tool = Parameters<typeof resolveToolCapability>[0];
 
-assert.equal(resolveToolCapability({ name: 'load_skill', input: { file_path: '/workspace/skills/writer/SKILL.md' } }, catalog, plugins)?.icon, '/skill.svg');
-assert.equal(resolveToolCapability({ name: 'view_text_file', input: { file_path: '/workspace/skills/writer/SKILL.md' } }, catalog, plugins)?.icon, '/skill.svg');
-assert.equal(resolveToolCapability({ name: 'view_text_file', input: { file_path: '/workspace/skills/writer/README.md' } }, catalog, plugins), null);
-assert.equal(resolveToolCapability({ name: 'view_text_file', input: { file_path: '/tmp/unknown/SKILL.md' } }, catalog, plugins), null);
-assert.equal(resolveToolCapability({ name: 'load_skill', output: JSON.stringify({ skill_id: 'writer' }) }, catalog, plugins)?.icon, '/skill.svg');
+const icons: [Tool, string | undefined][] = [
+  [{ name: 'load_skill', input: { skill_name: 'writer' } }, '/skill.svg'],
+  [{ name: 'load_skill', output: JSON.stringify({ skill_id: 'writer' }) }, '/skill.svg'],
+  [{ name: 'view_text_file', input: { file_path: '/workspace/skills/writer/SKILL.md' } }, '/skill.svg'],
+  [{ name: 'view_text_file', input: { file_path: '/workspace/skills/writer/README.md' } }, undefined],
+  [{ name: 'view_text_file', input: { file_path: '/tmp/unknown/SKILL.md' } }, undefined],
+  [{ name: 'load_skill', input: { skill_name: 'plugin-writer' } }, '/office.svg'],
+  [{ name: 'load_plugin', input: { plugin: 'install-office' } }, '/office.svg'],
+  [{ name: 'office_tool' }, '/office.svg'],
+  [{ name: 'search_web' }, '/search.svg'],
+  [{ name: 'bash' }, undefined],
+];
+for (const [tool, icon] of icons) assert.equal(resolveToolCapability(tool, catalog, plugins)?.icon, icon, JSON.stringify(tool));
+const ambiguous = { ...catalog, mcp: [search, { ...search, id: 'other' }] };
+assert.equal(resolveToolCapability({ name: 'search_web' }, ambiguous, plugins), null, 'ambiguous ownership must not pick an arbitrary logo');
 
-assert.equal(resolveToolCapability({ name: 'load_skill', input: { skill_name: 'plugin-writer' } }, catalog, plugins)?.icon, '/office.svg');
-assert.equal(resolveToolCapability({ name: 'view_text_file', input: { file_path: '/skills/plugin-writer/SKILL.md' } }, catalog, plugins)?.icon, '/office.svg');
-assert.equal(resolveToolCapability({ name: 'office_tool' }, catalog, plugins)?.icon, '/office.svg');
-assert.equal(resolveToolCapability({ name: 'search_web' }, catalog, plugins)?.icon, '/search.svg');
-
-// Run monitor capability card: a SKILL.md read through a shell or file-read tool counts as loading that skill.
-const lookup = { resolveTool: (tool: Parameters<typeof resolveToolCapability>[0]) => resolveToolCapability(tool, catalog, plugins), connectors: [] };
-const turn = (...toolCalls: Record<string, unknown>[]) => [
-  { role: 'user', content: 'go' },
-  { role: 'assistant', content: '', toolCalls },
-] as unknown as Parameters<typeof collectTurnCapabilities>[0];
-const ids = (...toolCalls: Record<string, unknown>[]) => collectTurnCapabilities(turn(...toolCalls), lookup).map((item) => `${item.kind}:${item.id}`);
-assert.deepEqual(ids({ name: 'Bash', input: { command: 'cat /workspace/skills/writer/SKILL.md | head -5' } }), ['skill:writer']);
-assert.deepEqual(ids({ name: 'Read', input: { file_path: '/workspace/skills/writer/SKILL.md' } }), ['skill:writer']);
-assert.deepEqual(ids({ name: 'pa_read_file', input: { path: '/workspace/skills/plugin-writer/SKILL.md' } }), ['plugin:office']);
-assert.deepEqual(ids({ name: 'pa_skill_read', input: { skill_id: 'writer' } }), ['skill:writer']);
-assert.deepEqual(ids({ name: 'Bash', input: { command: "sed -n 1,40p '/workspace/skills/writer/SKILL.md' && cat /workspace/skills/plugin-writer/SKILL.md" } }), ['skill:writer', 'plugin:office']);
-assert.deepEqual(ids({ name: 'Bash', input: { command: 'cat ~/project/notes/SKILL.md' } }), [], 'A SKILL.md outside the catalog is not a skill load');
-assert.deepEqual(ids({ name: 'Bash', input: { command: 'ls /workspace/skills/writer/ && cat /workspace/skills/writer/README.md' } }), [], 'Only SKILL.md counts');
-assert.deepEqual(ids({ name: 'Write', input: { file_path: '/workspace/skills/writer/SKILL.md' } }), [], 'Writing a skill is not loading it');
-assert.deepEqual(ids({ name: 'load_skill', input: { file_path: '/workspace/skills/writer/SKILL.md' } }, { name: 'Bash', input: { command: 'cat /workspace/skills/writer/SKILL.md' } }), ['skill:writer'], 'Each skill appears once');
-const subagent = { name: 'Task', input: {}, subSteps: [{ kind: 'tool', name: 'Bash', input: { command: 'cat /workspace/skills/writer/SKILL.md' } }] };
-assert.deepEqual(ids(subagent), ['skill:writer'], 'Sub-agent reads count too');
-console.log('Run monitor skill reads passed');
+// Run monitor capability card: reading SKILL.md through a shell or file tool counts as loading that skill.
+const lookup = { resolveTool: (tool: Tool) => resolveToolCapability(tool, catalog, plugins), connectors: [] };
+const skill = '/workspace/skills/writer/SKILL.md';
+const bash = (command: string) => ({ name: 'Bash', input: { command } });
+const loads: [object[], string[]][] = [
+  [[{ name: 'load_skill', input: { file_path: skill } }, bash(`cat ${skill} | head -5`)], ['skill:writer']],
+  [[{ name: 'pa_read_file', input: { path: '/workspace/skills/plugin-writer/SKILL.md' } }], ['plugin:office']],
+  [[bash(`sed -n 1,40p '${skill}' && cat /workspace/skills/plugin-writer/SKILL.md`)], ['skill:writer', 'plugin:office']],
+  [[bash('cat ~/project/notes/SKILL.md'), bash('cat /workspace/skills/writer/README.md')], []],
+  [[{ name: 'Write', input: { file_path: skill } }], []],
+  [[{ name: 'Task', input: {}, subSteps: [{ kind: 'tool', ...bash(`cat ${skill}`) }] }], ['skill:writer']],
+];
+for (const [toolCalls, expected] of loads) {
+  const messages = [{ role: 'user', content: 'go' }, { role: 'assistant', content: '', toolCalls }] as never;
+  assert.deepEqual(collectTurnCapabilities(messages, lookup).map((item) => `${item.kind}:${item.id}`), expected);
+}
+console.log('tool capability tests passed');

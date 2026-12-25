@@ -19,7 +19,6 @@ import 'highlight.js/styles/github.css';
 import { lazy, Suspense, useEffect, useRef, useState, type AnimationEvent, type CSSProperties } from 'react';
 import { t } from '../i18n';
 
-/* styles loaded via styles/index.ts in main.tsx */
 import { useRunMonitorStore } from '../stores/runMonitorStore';
 import { builtinPages } from '../applicationComposition';
 import { WorkbenchPage } from '../workbench/WorkbenchPage';
@@ -106,7 +105,6 @@ export function AppWorkspace({ state }: { state: ReturnType<typeof useAppControl
         />
       )}
 
-      {/* Global search modal: triggered by the search button / ⌘K / Ctrl+K */}
       <SearchModal
         onNewChat={handleNewChat}
         onSelectChat={handleSelectChat}
@@ -121,15 +119,12 @@ export function AppWorkspace({ state }: { state: ReturnType<typeof useAppControl
 
           <div className={`jx-mainRow${showProjectOverview ? ' jx-mainRow--project' : ''}`}>
             {/* The run monitor floats over this column's right edge, so side panels
-              * opening beside it (run timeline, tool result, prompt hub) narrow the
-              * column instead of sliding under the rail. */}
+              * opening beside it narrow the column instead of sliding under the rail. */}
             <div className={`jx-conversationColumn${showRunMonitor ? ' jx-conversationColumn--runMonitor' : ''}`}>
               <Content ref={moduleScrollRef} className={`jx-content${moduleSurface ? ' jx-content--moduleSurface' : ''}${chatSurface ? ' jx-content--chatSurface' : ''}${chatSurface && chatHasMessages ? ' jx-content--messageSurface' : ''}${panelEntering ? ' jx-content--panelEntering' : ''}`}>
-                {/* Unified panel-switch entrance (fade+rise, enter-only to stay responsive); key=panel:
-                * switching chats within the chat panel does not replay it. One-way entrance
-                * needs no motion — CSS primitives suffice. */}
                 <ActivityPanel onOpen={key=>navigateTo('/apps/'+encodeURIComponent(key))}/>
                 <WorkspaceRuntime />
+                {/* Enter-only fade+rise; keyed by panel, so switching chats does not replay it. */}
                 <div
                   key={panel}
                   className={`jx-panel jx-anim-fadeInUp${moduleSurface ? ' jx-panel--moduleSurface' : ''}`}
@@ -174,7 +169,6 @@ export function AppWorkspace({ state }: { state: ReturnType<typeof useAppControl
         </SlidePanel>
       </Layout>
 
-      {/* Global modals */}
       <Modal
         title={detailModal?.title}
         open={!!detailModal}

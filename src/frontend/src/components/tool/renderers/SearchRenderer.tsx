@@ -50,7 +50,6 @@ export function renderInternetSearchInline(out: unknown): React.ReactNode {
       )}
       <div className="jx-tr-searchCardsWrap">
         {results.map((r, idx) => {
-          // Stagger entrance: 30ms per card, capped at 6 steps (see tool.css).
           const cardStyle: React.CSSProperties = {
             ...(!r.url ? { cursor: 'default', pointerEvents: 'none' as const } : {}),
             ...staggerStyle(idx, 6),

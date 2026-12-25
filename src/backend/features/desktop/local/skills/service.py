@@ -91,6 +91,15 @@ def install(user_id, source_path):
     _invalidate()
     return get(user_id, iid)
 
+def _advance(db, install_id, expected_revision, **values):
+    """Compare-and-swap on the revision the caller saw."""
+    row = DeviceCapabilityInstallation
+    changed = db.execute(sql_update(row).where(
+        row.install_id == install_id, row.resolved_revision == expected_revision, row.state != "removed",
+    ).values(generation=row.generation + 1, **values))
+    if changed.rowcount != 1:
+        raise ValueError("revision_conflict")
+
 @serialized
 def update(user_id, install_id, source_path, expected_revision):
     inst = _owned(user_id, install_id)
@@ -100,16 +109,9 @@ def update(user_id, install_id, source_path, expected_revision):
         key, meta, digest, comp, original = _prepare(user_id, root, inst.key)
     with registry._session() as db:
         current = _owned(user_id, install_id, db)
-        changed = db.execute(sql_update(DeviceCapabilityInstallation).where(
-            DeviceCapabilityInstallation.install_id == install_id,
-            DeviceCapabilityInstallation.resolved_revision == expected_revision,
-            DeviceCapabilityInstallation.state != "removed",
-        ).values(resolved_revision=comp.revision, content_hash=digest,
+        _advance(db, install_id, expected_revision, resolved_revision=comp.revision, content_hash=digest,
                  description=meta.description, version=meta.version,
-                 generation=DeviceCapabilityInstallation.generation + 1,
-                 payload={**current.payload, "resolved_content_hash": digest}))
-        if changed.rowcount != 1:
-            raise ValueError("revision_conflict")
+                 payload={**current.payload, "resolved_content_hash": digest})
     _invalidate()
     return get(user_id, install_id)
 
@@ -119,13 +121,7 @@ def uninstall(user_id, install_id, expected_revision):
         inst = _owned(user_id, install_id, db)
         if not expected_revision or inst.resolved_revision != expected_revision:
             raise ValueError("revision_conflict")
-        changed = db.execute(sql_update(DeviceCapabilityInstallation).where(
-            DeviceCapabilityInstallation.install_id == install_id,
-            DeviceCapabilityInstallation.resolved_revision == expected_revision,
-            DeviceCapabilityInstallation.state != "removed",
-        ).values(state="removed", enabled=False, generation=DeviceCapabilityInstallation.generation + 1))
-        if changed.rowcount != 1:
-            raise ValueError("revision_conflict")
+        _advance(db, install_id, expected_revision, state="removed", enabled=False)
     _invalidate()
     return {"ok": True, "install_id": install_id, "source": "local", "action": "uninstalled"}
 

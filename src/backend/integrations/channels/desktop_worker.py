@@ -1,21 +1,24 @@
 """Desktop worker: authorized cloud channel I/O with the existing local chat runtime."""
 
 from __future__ import annotations
-from features.desktop.bridge import identity as bridge_identity
 
 import asyncio
 import hashlib
 import logging
 import platform
+import time
 
 import httpx
-from integrations.channels.protocol import ChannelCaps, HistoryItem, InboundMsg, SendResult
-from integrations.channels.models import ChannelConnection
 from core.db.models import ContentBlock, UserShadow
 from core.db.threads import run_db, run_in_session
 from core.infra.exceptions import AccessDeniedError, BadRequestError
 from features.desktop.auth import bridge as bridge_auth
+from features.desktop.bridge import identity as bridge_identity
+from integrations.channels.constants import DELIVERY_LEASE_S
+from integrations.channels.models import ChannelConnection
+from integrations.channels.protocol import ChannelCaps, HistoryItem, InboundMsg, SendResult
 from integrations.channels.relay_rpc import pack_bytes, unpack_bytes
+from integrations.http_client import tls_context
 from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
@@ -29,7 +32,7 @@ async def cloud_post(captured, path, payload):
     if not current:
         raise AccessDeniedError("桌面云端会话已失效")
     try:
-        async with httpx.AsyncClient(timeout=25) as client:
+        async with httpx.AsyncClient(timeout=25, verify=tls_context()) as client:
             response = await client.post(
                 current["cloud_base"] + "/api/v1/channels/desktop/" + path,
                 headers=bridge_identity.cloud_headers(current),
@@ -136,7 +139,7 @@ class DesktopChannelAdapter:
 
     async def call(self, method, args):
         self.sequence += 1
-        result = await cloud_post(
+        return await cloud_post(
             self.captured,
             self.item["delivery_id"] + "/operation",
             {
@@ -146,6 +149,12 @@ class DesktopChannelAdapter:
                 "args": args,
             },
         )
+
+    async def _send(self, conn, method, args, failure=None):
+        self.check_connection(conn)
+        result = SendResult(**await self.call(method, args))
+        if failure and not result.success:
+            self.error = failure
         return result
 
     async def resolve_addressed(self, conn, msg):
@@ -163,43 +172,23 @@ class DesktopChannelAdapter:
 
     async def push_file(self, conn, msg, content, filename, mime_type):
         self.check_connection(conn)
-        result = SendResult(
-            **await self.call(
-                "push_file",
-                {"content": pack_bytes(content), "filename": filename, "mime_type": mime_type},
-            )
-        )
-        if not result.success:
-            self.error = "渠道文件回传失败"
-        return result
+        args = {"content": pack_bytes(content), "filename": filename, "mime_type": mime_type}
+        return await self._send(conn, "push_file", args, "渠道文件回传失败")
 
     async def send_text(self, conn, msg, text):
-        self.check_connection(conn)
-        result = SendResult(**await self.call("send_text", {"text": text}))
-        if not result.success:
-            self.error = "渠道回复发送失败"
-        return result
+        return await self._send(conn, "send_text", {"text": text}, "渠道回复发送失败")
 
     async def send_placeholder(self, conn, msg, text):
-        self.check_connection(conn)
-        return SendResult(**await self.call("send_placeholder", {"text": text}))
+        return await self._send(conn, "send_placeholder", {"text": text})
 
     async def send_markdown(self, conn, msg, text):
-        self.check_connection(conn)
-        result = SendResult(**await self.call("send_markdown", {"text": text}))
-        if not result.success:
-            self.error = "渠道回复发送失败"
-        return result
+        return await self._send(conn, "send_markdown", {"text": text}, "渠道回复发送失败")
 
     async def edit_message(self, conn, message_id, text):
-        self.check_connection(conn)
-        return SendResult(
-            **await self.call("edit_message", {"message_id": message_id, "text": text})
-        )
+        return await self._send(conn, "edit_message", {"message_id": message_id, "text": text})
 
     async def recall_message(self, conn, msg, message_id):
-        self.check_connection(conn)
-        return SendResult(**await self.call("recall_message", {"message_id": message_id}))
+        return await self._send(conn, "recall_message", {"message_id": message_id})
 
 
 def _accept_delivery(factory, identity, owner, item, receipt_id):
@@ -267,11 +256,21 @@ async def run_delivery(factory, captured, identity, owner, item):
     adapter = DesktopChannelAdapter(captured, item, local_id)
     with scoped_adapter(adapter):
         task = asyncio.create_task(handle_inbound(msg))
+        renewed = time.monotonic()
         try:
             while not task.done():
                 done, _ = await asyncio.wait({task}, timeout=8)
                 bridge_identity.require_current_account(captured)
-                await cloud_post(captured, item["delivery_id"] + "/renew", {"lease": item["lease"]})
+                try:
+                    await cloud_post(
+                        captured, item["delivery_id"] + "/renew", {"lease": item["lease"]}
+                    )
+                    renewed = time.monotonic()
+                except BadRequestError:
+                    # A lost request, not a lost lease (that is AccessDeniedError): the run goes on
+                    # for as long as the cloud still holds the lease renewed last.
+                    if not done and time.monotonic() - renewed > DELIVERY_LEASE_S - 10:
+                        raise
                 if done:
                     break
             await task
@@ -282,6 +281,12 @@ async def run_delivery(factory, captured, identity, owner, item):
             await adapter.cancel()
     await run_db(_finish_receipt, factory, receipt_id, item["binding_id"], adapter.error)
     return adapter.error
+
+
+async def _complete(captured, item, error):
+    await cloud_post(
+        captured, item["delivery_id"] + "/complete", {"lease": item["lease"], "error": error}
+    )
 
 
 def _claim_inputs(factory):
@@ -327,27 +332,14 @@ class ChannelDesktopWorker:
                     item = reply["delivery"]
                     if item:
                         error = await run_delivery(self.factory, captured, identity, owner, item)
-                        await cloud_post(
-                            captured,
-                            item["delivery_id"] + "/complete",
-                            {"lease": item["lease"], "error": error},
-                        )
+                        await _complete(captured, item, error)
                         break
-            except asyncio.CancelledError:
-                raise
             except Exception:
                 # Never log tokens, channel messages or file contents. No replay after a
                 # claim: cloud expiry makes ambiguous execution visible as a failure.
                 if item and captured:
                     try:
-                        await cloud_post(
-                            captured,
-                            item["delivery_id"] + "/complete",
-                            {
-                                "lease": item["lease"],
-                                "error": "本机执行中断，请检查桌面端后重发消息",
-                            },
-                        )
+                        await _complete(captured, item, "本机执行中断，请检查桌面端后重发消息")
                     except Exception:
                         pass
                 logger.debug("desktop channel worker unavailable", exc_info=False)

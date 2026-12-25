@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { resolve } from 'node:path';
 import { withFixturePage } from './lib/browser-harness.mjs';
 
 const requests = [];
@@ -31,7 +30,7 @@ window.fixture = { show({ installId, mode = 'dual', ready = true, admin = false 
     if (url.pathname.endsWith('/decision')) status = 'current';
     return route.fulfill({ json: { code: 200, data: { installId, currentRevision: 'old-revision', candidateRevision: status === 'pending' ? 'b'.repeat(64) : null, status, addedPermissions: status === 'pending' ? ['module:page:file.save'] : [], stateSchemaChanges: [] } } });
   },
-}, async ({ page, output, errors }) => {
+}, async ({ page, errors }) => {
   const upgradeRequests = () => requests.filter(r => r.path.includes('/plugin-upgrades/'));
   const show = async options => { requests.length = 0; await page.evaluate(o => window.fixture.show(o), options); };
   const loaded = () => page.getByLabel('正在读取升级状态').waitFor({ state: 'hidden' });
@@ -79,7 +78,6 @@ window.fixture = { show({ installId, mode = 'dual', ready = true, admin = false 
   assert.equal(await page.getByText('升级状态加载失败', { exact: true }).count(), 0);
   const response = page.waitForResponse(r => r.url().includes('/plugin-upgrades/'));
   await show({ installId: 'plugin:local:visualize' }); await response; await loaded();
-  await page.screenshot({ path: resolve(output, 'plugin-detail-current.png'), fullPage: true });
   assert.deepEqual(errors, []);
   console.log('PluginDetailView: local/cloud desktop status, admin, approval, silent failure and readiness passed (Chromium; simulated API transport, not a native installer).');
 });

@@ -248,24 +248,6 @@ class PromptSectionManifest:
             payload.pop("reference")
         return payload
 
-    @classmethod
-    def from_dict(cls, raw: Mapping[str, Any]) -> "PromptSectionManifest":
-        return cls(
-            id=str(raw.get("id") or ""),
-            origin=str(raw.get("origin") or "unknown"),
-            trust=str(raw.get("trust") or "runtime"),
-            priority=int(raw.get("priority") or 0),
-            cache_class=str(raw.get("cache_class") or "dynamic"),
-            budget=int(raw.get("budget") or 0),
-            token_estimate=int(raw.get("token_estimate") or 0),
-            content_hash=str(raw.get("content_hash") or ""),
-            version=str(raw.get("version") or "1"),
-            reference=(
-                str(raw["reference"]) if raw.get("reference") is not None else None
-            ),
-            sensitive=bool(raw.get("sensitive")),
-        )
-
 
 @dataclass(frozen=True)
 class ToolDefinitionManifest:
@@ -331,30 +313,20 @@ class ExecutionManifest:
         rather than recomputed from a re-serialized copy.
         """
         manifest_hash = document.digest
-        base_context_hash = str(self.base_context_hash or self.context_hash)
         context_hash = stable_hash(
             {
-                "base_context_hash": base_context_hash,
+                "base_context_hash": self.base_context_hash,
                 "context_manifest_hash": manifest_hash,
             }
         )
-        aggregate_hash = stable_hash(
-            {
-                "schema_version": self.schema_version,
-                "surface_generation": self.surface_generation,
-                "prompt_hash": self.prompt_hash,
-                "prompt_manifest_hash": self.prompt_manifest_hash,
-                "tool_manifest_hash": self.tool_manifest_hash,
-                "context_hash": context_hash,
-                "context_manifest_hash": manifest_hash,
-            }
-        )
+        header = self._header()
+        del header["aggregate_hash"]
+        header.update(context_hash=context_hash, context_manifest_hash=manifest_hash)
         request = replace(
             self,
-            base_context_hash=base_context_hash,
             context_hash=context_hash,
             context_document=document,
-            aggregate_hash=aggregate_hash,
+            aggregate_hash=stable_hash(header),
         )
         # Only context fields changed: the frozen surface evidence is shared.
         request.__dict__["_surface_evidence"] = self._surface_evidence
@@ -456,7 +428,6 @@ class PromptManifestBuilder:
         self._prompt_sections.append(section)
         self._prompt_contents.append(text)
         return section
-
 
     def prompt_section_sources(self) -> Tuple[Tuple[PromptSectionManifest, str], ...]:
         """Expose live sources to request assembly without persisting plaintext."""
@@ -582,7 +553,6 @@ def tool_manifest_from_schemas(
             trust="platform" if name in builtin else "configured_service",
             priority=100,
             cache_class="stable",
-            version="1",
             permission_policy={"decision": "allow", "source": "jx_trusted"},
             recovery_policy={"strategy": "runtime_default"},
         )

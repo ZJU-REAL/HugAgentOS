@@ -1,8 +1,4 @@
-"""stream_main 只转发工具体解析好的全量清单（结果 ``metadata["plan"]``），自己不再解析参数。
-
-前端和 ``plan_update`` 事件的形状不变：每次推的都是整份清单。增量调用（advance / done /
-start）的解析在工具体里完成；工具失败或结果里没有清单时，什么都不推、不落库。
-"""
+"""stream_main 只转发工具解析好的全量清单；失败或缺清单时不推送、不落库。"""
 
 from __future__ import annotations
 

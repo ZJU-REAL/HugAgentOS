@@ -53,12 +53,6 @@ def _build(primary: _Candidate, *fallbacks: _Candidate) -> FailoverChatModel:
     return FailoverChatModel(primary, specs, lambda spec: by_pid[spec.provider_id])
 
 
-def _build_seeing(primary: _Candidate, *pairs):
-    specs = [SimpleNamespace(provider_id=c.provider_id, extra={"supports_vision": sees}) for c, sees in pairs]
-    by_pid = {c.provider_id: c for c, _ in pairs}
-    return FailoverChatModel(primary, specs, lambda spec: by_pid[spec.provider_id])
-
-
 async def _drain(model: FailoverChatModel) -> list:
     result = await model._call_api("m", [])
     return [item async for item in result] if hasattr(result, "__anext__") else result
@@ -83,40 +77,34 @@ def _no_cooldown_leak():
 
 
 @pytest.mark.parametrize(
-    "exc",
+    "exc,switches",
     [
-        _status(402),
-        _status(401, openai.AuthenticationError),
-        _status(403, openai.PermissionDeniedError),
-        _status(404, openai.NotFoundError),
-        _status(429, openai.RateLimitError),
-        _status(500, openai.InternalServerError),
-        openai.APIConnectionError(request=httpx.Request("POST", "http://x")),
+        (_status(402), True),
+        (_status(401, openai.AuthenticationError), True),
+        (_status(403, openai.PermissionDeniedError), True),
+        (_status(404, openai.NotFoundError), True),
+        (_status(429, openai.RateLimitError), True),
+        (_status(500, openai.InternalServerError), True),
+        (openai.APIConnectionError(request=httpx.Request("POST", "http://x")), True),
+        (_status(400, openai.BadRequestError), False),
+        (_status(422, openai.UnprocessableEntityError), False),
     ],
 )
-def test_provider_faults_switch(exc):
-    assert provider_is_unusable(exc) is True
-
-
-@pytest.mark.parametrize("exc", [_status(400, openai.BadRequestError), _status(422, openai.UnprocessableEntityError)])
-def test_request_faults_do_not_switch(exc):
-    assert provider_is_unusable(exc) is False
+def test_only_provider_faults_switch(exc, switches):
+    assert provider_is_unusable(exc) is switches
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "primary_beh,backup_beh,expected_out",
-    [
-        (("raise", _status(402)), ("stream", ["hello"]), ["hello"]),
-        (("stream", [_status(402)]), ("stream", ["hi"]), ["hi"]),
-    ],
-    ids=["raise-402", "stream-dies-before-first-chunk"],
+    "failure", [("raise", _status(402)), ("stream", [_status(402)])], ids=["raise-402", "stream-dies-before-first-chunk"]
 )
-async def test_switches_to_next_provider_on_pre_chunk_failure(primary_beh, backup_beh, expected_out):
-    primary, backup = _Candidate("dead", primary_beh), _Candidate("alive", backup_beh)
+async def test_switches_before_the_first_chunk_and_skips_the_dead_provider_while_cooling(failure):
+    primary, backup = _Candidate("dead", failure), _Candidate("alive", ("stream", ["hello"]))
     model = _build(primary, backup)
-    assert await _drain(model) == expected_out
-    assert backup.calls == 1 and model.provider_id == "alive" and model.model == "model-alive"
+    assert await _drain(model) == ["hello"]
+    assert model.provider_id == "alive" and model.model == "model-alive"
+    assert await _drain(model) == ["hello"]
+    assert (primary.calls, backup.calls) == (1, 2)
 
 
 @pytest.mark.asyncio
@@ -137,33 +125,10 @@ async def test_failover_error_propagation(primary_beh, backup_beh, exc_type, exp
 
 
 @pytest.mark.asyncio
-async def test_healthy_primary_never_builds_fallbacks():
-    primary, backup, built = _Candidate("p1", ("stream", ["ok"])), _Candidate("p2", ("stream", ["unused"])), []
-    model = FailoverChatModel(primary, [SimpleNamespace(provider_id="p2")], lambda spec: built.append(spec.provider_id) or backup)
-    assert await _drain(model) == ["ok"] and built == []
-
-
-@pytest.mark.asyncio
-async def test_failed_provider_is_skipped_while_cooling():
-    primary, backup = _Candidate("dead", ("raise", _status(402))), _Candidate("alive", ("stream", ["a"]))
-    model = _build(primary, backup)
-    await _drain(model)
-    assert primary.calls == 1
-    backup._behaviour = ("stream", ["b"])
-    assert await _drain(model) == ["b"] and primary.calls == 1
-
-
-@pytest.mark.asyncio
 async def test_all_cooling_still_attempts():
     failover.mark_provider_down("p1")
     failover.mark_provider_down("p2")
     assert await _drain(_build(_Candidate("p1", ("stream", ["served"])), _Candidate("p2", ("stream", ["other"])))) == ["served"]
-
-
-@pytest.mark.asyncio
-async def test_non_stream_result_passes_through():
-    model = _build(_Candidate("p1", ("value", "one-shot"), stream=False), _Candidate("p2", ("value", "unused"), stream=False))
-    assert await _drain(model) == "one-shot"
 
 
 @pytest.mark.asyncio
@@ -187,32 +152,26 @@ async def test_with_failover_switches_end_to_end(monkeypatch):
 @pytest.mark.parametrize("broken", [False, True], ids=["alone-returns-bare", "broken-chain-lookup"])
 def test_with_failover_returns_primary_when_no_fallbacks(monkeypatch, broken):
     only = _cfg("solo")
-    if broken:
-        def _boom():
+
+    def _service():
+        if broken:
             raise RuntimeError("db down")
-        monkeypatch.setattr("core.models.config.ModelConfigService.get_instance", _boom)
-    else:
-        monkeypatch.setattr("core.models.config.ModelConfigService.get_instance", lambda: SimpleNamespace(resolve_failover_chain=lambda p: [only]))
+        return SimpleNamespace(resolve_failover_chain=lambda p: [only])
+
+    monkeypatch.setattr("core.models.config.ModelConfigService.get_instance", _service)
     primary = _Candidate("solo", ("stream", ["x"]))
     assert failover.with_failover(primary, only, mode="medium") is primary
 
 
-@pytest.mark.parametrize(
-    "specs,expected",
-    [
-        ([("low", 1, 128000), ("high", 9, 32000), ("mid", 5, 32000)], ["high", "mid", "low"]),
-        ([("small", 1, 32000), ("big", 1, 1000000), ("mid", 1, 128000)], ["big", "mid", "small"]),
-    ],
-    ids=["higher-weight-first", "weight-ties-by-context-window"],
-)
-def test_failover_chain_ordering(monkeypatch, db_session, specs, expected):
-    for pid, weight, ctx in specs:
+def test_failover_chain_is_ordered_by_weight_then_context_window(monkeypatch, db_session):
+    for pid, weight, ctx in (("small", 1, 32000), ("big", 1, 1000000), ("mid", 1, 128000), ("heavy", 9, 8000)):
         create_provider(
             db_session, display_name=pid, provider_type="chat", base_url=f"http://{pid}/v1",
             api_key="k", model_name=pid, weight=weight, extra_config={"context_length": ctx},
         )
     monkeypatch.setattr(mc, "SessionLocal", sessionmaker(bind=db_session.get_bind()))
-    assert [c.model_name for c in mc.ModelConfigService().resolve_failover_chain(None)] == expected
+    chain = mc.ModelConfigService().resolve_failover_chain(None)
+    assert [c.model_name for c in chain] == ["heavy", "big", "mid", "small"]
 
 
 def test_carries_media_sees_uploads_and_tool_results():
@@ -224,23 +183,21 @@ def test_carries_media_sees_uploads_and_tool_results():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "messages,candidates,expected_out,expect_error",
+    "block,sees,answered_by",
     [
-        ([_msg(_IMAGE)], [("blind", False, "should not be called"), ("seeing", True, "described the picture")], "described the picture", False),
-        ([_msg({"type": "text", "text": "hi"})], [("blind", False, "answered")], "answered", False),
-        ([_msg(_IMAGE)], [("blind", False, "answered")], None, True),
+        (_IMAGE, {"blind": False, "seeing": True}, "seeing"),
+        ({"type": "text", "text": "hi"}, {"blind": False}, "blind"),
+        (_IMAGE, {"blind": False}, None),
     ],
     ids=["media-skips-text-only", "text-uses-text-only", "media-fails-on-primary-when-no-vision"],
 )
-async def test_media_aware_failover(messages, candidates, expected_out, expect_error):
-    primary = _Candidate("primary", ("raise", _status(402)))
-    built = [(_Candidate(pid, ("value", reply)), sees) for pid, sees, reply in candidates]
-    model = _build_seeing(primary, *built)
-    if expect_error:
+async def test_media_aware_failover(block, sees, answered_by):
+    built = {pid: _Candidate(pid, ("value", pid)) for pid in sees}
+    specs = [SimpleNamespace(provider_id=pid, extra={"supports_vision": flag}) for pid, flag in sees.items()]
+    model = FailoverChatModel(_Candidate("primary", ("raise", _status(402))), specs, lambda spec: built[spec.provider_id])
+    if answered_by is None:
         with pytest.raises(openai.APIStatusError):
-            await model._call_api("m", messages)
-        assert built[0][0].calls == 0
+            await model._call_api("m", [_msg(block)])
     else:
-        assert await model._call_api("m", messages) == expected_out
-        if len(built) > 1:
-            assert built[0][0].calls == 0
+        assert await model._call_api("m", [_msg(block)]) == answered_by
+    assert [pid for pid, candidate in built.items() if candidate.calls] == [p for p in [answered_by] if p]

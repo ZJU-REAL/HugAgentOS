@@ -18,7 +18,6 @@ const initialOf = (agent?: UserAgentItem) => (agent ? {
   max_iters: agent.max_iters ?? DEFAULT_AGENT_MAX_ITERS, temperature: agent.temperature ?? undefined, shared_context: !!agent.extra_config?.shared_context,
 } : { scope: '', max_iters: DEFAULT_AGENT_MAX_ITERS, shared_context: false, ontology_tags: [], mcp_server_ids: [], skill_ids: [], plugin_ids: [] });
 
-/** 新建、编辑智能体，直接在详情里改。 */
 export function AgentEditor({ agent, onSaved, onClose }: AgentEditorProps) {
   const { createAgent, updateAgent, fetchAgents, fetchAvailableResources } = useAgentStore();
   const policy = useEditionAgentPolicy();

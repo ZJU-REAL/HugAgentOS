@@ -101,46 +101,26 @@ def test_users_own_servers_are_classified_from_their_transport_columns(ppl_env, 
 
     monkeypatch.setattr(svc, "get_owned_servers", forbidden, raising=False)
     with ppl_env.Session() as db:
-        db.add(
+        db.add_all([
             AdminMcpServer(
-                server_id="mine_http",
-                display_name="mine",
-                transport="streamable_http",
-                url="http://mine:1/mcp",
-                headers={"Authorization": "ciphertext"},
-                owner_user_id=USER,
-                is_enabled=False,
-            )
-        )
-        db.add(
+                server_id="mine_http", display_name="mine", transport="streamable_http", url="http://mine:1/mcp",
+                headers={"Authorization": "ciphertext"}, owner_user_id=USER, is_enabled=False,
+            ),
             AdminMcpServer(
-                server_id="mine_stdio",
-                display_name="mine stdio",
-                transport="stdio",
-                command="python",
+                server_id="mine_stdio", display_name="mine stdio", transport="stdio", command="python",
                 url="http://left-over:1/mcp",  # a stale column must not make it remote
                 owner_user_id=USER,
-            )
-        )
-        db.add(
+            ),
             AdminMcpServer(
-                server_id="theirs_http",
-                display_name="theirs",
-                transport="streamable_http",
-                url="http://theirs:1/mcp",
-                owner_user_id="someone_else",
-            )
-        )
+                server_id="theirs_http", display_name="theirs", transport="streamable_http",
+                url="http://theirs:1/mcp", owner_user_id="someone_else",
+            ),
+        ])
         for slug, mcp in (("mine", "mine_http"), ("minestdio", "mine_stdio"), ("theirs", "theirs_http")):
-            db.add(
-                InstalledPlugin(
-                    install_id=f"{slug}@global",
-                    slug=slug,
-                    name=slug,
-                    description=slug,
-                    component_ids={"skills": [], "mcp": [mcp]},
-                )
-            )
+            db.add(InstalledPlugin(
+                install_id=f"{slug}@global", slug=slug, name=slug, description=slug,
+                component_ids={"skills": [], "mcp": [mcp]},
+            ))
         db.commit()
 
     res = plugin_loader.resolve_progressive_plugins(
@@ -151,6 +131,21 @@ def test_users_own_servers_are_classified_from_their_transport_columns(ppl_env, 
     )
     # Remote: deferred. stdio, or another user's server (no transport known): eager.
     assert [p.slug for p in res.deferred] == ["mine"]
+
+
+def test_unreadable_user_servers_still_classify_local_plugin_servers(ppl_env, monkeypatch):  # noqa: F811
+    """A failed database overlay leaves the local plugin overlay in place, as before."""
+    from core.capabilities.plugins.runtime import resolution
+
+    def broken(user_id):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(resolution, "_user_server_transports", broken)
+    monkeypatch.setattr(
+        "core.harness.registry.execution_catalog.local_plugin_configs",
+        lambda user_id, enabled_only=True: {"local_http": {"transport": "streamable_http"}},
+    )
+    assert resolution._server_configs(USER)["local_http"] == {"transport": "streamable_http"}
 
 
 @pytest.mark.asyncio
@@ -224,18 +219,3 @@ def plugin_models_sticky():
     from core.capabilities.plugins.runtime.models import StickyPluginCapabilities
 
     return StickyPluginCapabilities()
-
-
-def test_unreadable_user_servers_still_classify_local_plugin_servers(ppl_env, monkeypatch):  # noqa: F811
-    """A failed database overlay leaves the local plugin overlay in place, as before."""
-    from core.capabilities.plugins.runtime import resolution
-
-    def broken(user_id):
-        raise RuntimeError("db down")
-
-    monkeypatch.setattr(resolution, "_user_server_transports", broken)
-    monkeypatch.setattr(
-        "core.harness.registry.execution_catalog.local_plugin_configs",
-        lambda user_id, enabled_only=True: {"local_http": {"transport": "streamable_http"}},
-    )
-    assert resolution._server_configs(USER)["local_http"] == {"transport": "streamable_http"}

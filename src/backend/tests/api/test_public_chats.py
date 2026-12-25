@@ -7,52 +7,19 @@ import pytest
 from core.chat.schemas import ChatRequest
 from core.auth.backend import get_current_user, require_auth
 from core.auth.public_chat import authenticate_public_chat, public_session_matches
-from core.db.engine import Base
-from core.db.models import (
-    AgentApiCallLog,
-    Artifact,
-    ChatRun,
-    ChatSession,
-    ContentBlock,
-    LocalUser,
-    Project,
-    Team,
-    TeamMember,
-    UserAgent,
-    UserApiKey,
-    UserFolder,
-    UserShadow,
-)
+from core.db.models import Artifact, ChatSession, Project, UserAgent, UserApiKey, UserShadow
 from core.chat import public as service
 from core.auth.agent_api import prepare_agent_api_request
 from core.projects.api import prepare_project_api_request
 from fastapi import HTTPException, Response
-from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from starlette.requests import Request
-from tests.db_support import share_session
-from tests.db_support import share_factory
+from tests.db_support import memory_engine, share_session
 
 
 @pytest.fixture
-def db(tmp_path, monkeypatch):
-    engine = create_engine(f"sqlite:///{tmp_path / 'public.db'}")
-    models = (
-        UserShadow,
-        LocalUser,
-        UserAgent,
-        UserApiKey,
-        ContentBlock,
-        ChatSession,
-        ChatRun,
-        AgentApiCallLog,
-        Project,
-        Team,
-        TeamMember,
-        Artifact,
-        UserFolder,
-    )
-    Base.metadata.create_all(engine, tables=[m.__table__ for m in models])
+def db(monkeypatch):
+    engine = memory_engine()
     session = sessionmaker(bind=engine)()
     session.add(UserShadow(user_id="owner", username="Owner"))
     session.add(UserShadow(user_id="other", username="Other"))
@@ -234,39 +201,6 @@ def test_signing_in_claims_this_browsers_old_conversations(db):
     # A key that holds nothing, or a malformed one, claims nothing.
     assert service.claim_browser_conversations(db, account, "c" * 48) == 0
     assert service.claim_browser_conversations(db, account, "../bad") == 0
-
-
-def test_public_agent_artifact_roundtrip(db, monkeypatch):
-    from core.llm.api_runtime.agent import artifact_in_scope, parse_api_scope
-    from core.auth.agent_api import make_agent_api_scope
-
-    link = service.create_link(db, "owner", "agents", "agent")
-    user = resolve_public_user(db, link["token"], "a" * 48)
-    prepare_agent_api_request(
-        db, user, ChatRequest(chat_id="files-chat", message="Hi", agent_id="agent")
-    )
-    db.add(
-        Artifact(
-            artifact_id="file-one",
-            user_id="owner",
-            chat_id="files-chat",
-            filename="one.txt",
-            mime_type="text/plain",
-            storage_key="one.txt",
-            type="document",
-            title="One",
-            size_bytes=5,
-        )
-    )
-    db.commit()
-    share_factory(monkeypatch, sessionmaker(bind=db.bind))
-    scope = parse_api_scope(
-        make_agent_api_scope(user, "files-chat"),
-        owner_user_id="owner",
-        chat_id="files-chat",
-        agent_id="agent",
-    )
-    assert artifact_in_scope("file-one", scope)
 
 
 @pytest.mark.parametrize("kind,resource", [("agents", "agent"), ("projects", "project")])

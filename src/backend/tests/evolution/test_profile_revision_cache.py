@@ -1,66 +1,47 @@
 """Active profiles are loaded once per capability revision; profile writes move it."""
 
-from __future__ import annotations
-
 import pytest
 
-from core.db import capability_revision
-from core.db.models import ContentBlock
 from core.db.models.evolution import EvolutionAgentProfile
 from core.evolution.profiles import agent_profile, profile_selection
-from tests.db_support import file_engine, session_factory, share_factory
 
 
 @pytest.fixture
-def db(tmp_path, monkeypatch):
-    engine = file_engine(
-        tmp_path / "profiles.db",
-        tables=[ContentBlock.__table__, EvolutionAgentProfile.__table__],
-    )
-    factory = session_factory(engine)
-    share_factory(monkeypatch, factory)
-    monkeypatch.setattr(profile_selection, "_ACTIVE", capability_revision.RevisionMemo())
-    capability_revision._expire_observed()
-    loads = []
+def calls(monkeypatch):
+    """Records each parse of the profile store and each tenant lookup."""
+    loads, tenants = [], []
     real = profile_selection._load_active_profiles
-
-    def counting():
-        loads.append(1)
-        return real()
-
-    monkeypatch.setattr(profile_selection, "_load_active_profiles", counting)
-    tenants = []
+    monkeypatch.setattr(
+        profile_selection, "_load_active_profiles", lambda: loads.append(1) or real()
+    )
     monkeypatch.setattr(
         "core.auth.tenancy.tenant_of", lambda user_id: tenants.append(user_id) or "acme"
     )
-    session = factory()
-    yield session, loads, tenants
-    session.close()
-    capability_revision._expire_observed()
-    engine.dispose()
+    return loads, tenants
 
 
-def _row(profile_id, *, task_types, scope=None, turns=12):
+def _publish(db, *, scope=None, turns=12):
     profile = agent_profile.builtin_profile()
-    profile.profile_id = profile_id
-    profile.task_types = list(task_types)
-    profile.scope = dict(scope or {})
+    profile.profile_id = "finance"
+    profile.task_types = ["finance"]
+    profile.scope = scope or {}
     profile.max_react_turns = turns
-    return EvolutionAgentProfile(
-        profile_id=profile_id,
+    row = EvolutionAgentProfile(
+        profile_id="finance",
         version="v1",
-        task_types=list(task_types),
-        scope=dict(scope or {}),
+        task_types=["finance"],
+        scope=profile.scope,
         payload=profile.to_dict(),
         is_active=True,
     )
+    db.add(row)
+    db.commit()
+    return row
 
 
-def test_turns_reuse_parsed_profiles_until_a_profile_write(db):
-    session, loads, tenants = db
-    row = _row("auto-finance", task_types=["finance"])
-    session.add(row)
-    session.commit()
+def test_turns_reuse_parsed_profiles_until_a_profile_write(db, calls):
+    loads, tenants = calls
+    row = _publish(db)
 
     for _ in range(5):  # five turns
         assert profile_selection.load_active_profile(task_type="finance", user_id="u").max_react_turns == 12
@@ -69,15 +50,14 @@ def test_turns_reuse_parsed_profiles_until_a_profile_write(db):
     assert tenants == []
 
     row.is_active = False
-    session.commit()  # the write hook moves the revision; this worker sees it at once
+    db.commit()  # the write hook moves the revision; this worker sees it at once
     assert profile_selection.load_active_profile(task_type="finance", user_id="u").profile_id == "builtin"
     assert len(loads) == 2
 
 
-def test_tenant_is_resolved_only_when_a_tenant_scoped_profile_could_apply(db):
-    session, _, tenants = db
-    session.add(_row("acme-finance", task_types=["finance"], scope={"tenant_id": "acme"}, turns=7))
-    session.commit()
+def test_tenant_is_resolved_only_when_a_tenant_scoped_profile_could_apply(db, calls):
+    _, tenants = calls
+    _publish(db, scope={"tenant_id": "acme"}, turns=7)
 
     assert profile_selection.load_active_profile(task_type="chat", user_id="u").profile_id == "builtin"
     assert tenants == []
@@ -92,9 +72,7 @@ def test_tenant_is_resolved_only_when_a_tenant_scoped_profile_could_apply(db):
 
 
 def test_callers_own_the_returned_profile(db):
-    session, _, _ = db
-    session.add(_row("auto-finance", task_types=["finance"]))
-    session.commit()
+    _publish(db)
     first = profile_selection.load_active_profile(task_type="finance")
     first.max_react_turns = 99
     assert profile_selection.load_active_profile(task_type="finance").max_react_turns == 12

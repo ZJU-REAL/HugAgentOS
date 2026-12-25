@@ -165,15 +165,11 @@ def parse_json(raw: str, *, require_key: Optional[str] = None) -> Optional[dict]
     return None
 
 
-# A reasoning model spends its budget narrating before it answers. The
-# extraction prompts need a few hundred tokens for the answer itself, so a
-# budget sized for the answer alone gets consumed by the narration and the reply
-# is cut off mid-thought — the JSON never arrives. That failure is invisible:
-# every extractor returns None, nothing is written, and the product simply
-# reports that no turn ever had anything worth remembering. This floor is what
-# makes the memory pipeline work for a thinking model. It applies only when the
-# probed facts say the memory model thinks, or when nothing has been probed yet
-# (the floor is the safe side of not knowing).
+# A reasoning model spends its budget narrating before it answers, so a budget
+# sized for the answer alone is cut off before the JSON arrives, and that failure
+# is invisible: every extractor returns None and nothing is written. The floor
+# applies unless the probed facts say the memory model does not think (it is the
+# safe side of not knowing).
 def _token_budget(max_tokens: int, thinking: _Thinking) -> int:
     if thinking.thinks is False:
         return max_tokens

@@ -162,16 +162,14 @@ class ProjectInstructionsService:
 
     def _write_locked(self, project: Project, user_id: str, text: str, *, expected_revision: str | None):
         from core.auth.edition import resolve_project_permission
+        from core.projects.source import reserve_sqlite_writer
 
         if resolve_project_permission(self.db, user_id, project) not in ("admin", "edit"):
             raise HTTPException(403, "需要项目编辑权限才能更新 AGENTS.md")
         data = text.encode("utf-8")
         _decode(data)
         # SQLite has no row locks; acquire its write transaction before refreshing.
-        if self.db.get_bind().dialect.name == "sqlite":
-            connection = self.db.connection()
-            if not connection.connection.in_transaction:
-                connection.exec_driver_sql("BEGIN IMMEDIATE")
+        reserve_sqlite_writer(self.db)
         # Preserve validated changes from a combined project PATCH. Production
         # sessions disable autoflush; refreshing must not discard their pending fields.
         self.db.flush([project])

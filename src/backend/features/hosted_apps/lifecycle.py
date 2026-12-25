@@ -1,6 +1,7 @@
 """Owner deletion with publication serialization and complete quota reclamation."""
 from fastapi import HTTPException
-from sqlalchemy import delete, select, text, update
+from sqlalchemy import delete, text, update
+from features.hosted_apps.deployments import ApplicationDeploymentService
 from features.hosted_apps.store import applications, operations, application_sources, mcp_deployments, owned_application, write_connection
 from features.hosted_apps.history import collection_history
 from features.hosted_apps.relational import table_definition
@@ -9,8 +10,7 @@ from features.hosted_apps.publication import publication_lock
 
 def delete_record(service, app_id, owner, name, record_id, version):
     with write_connection(service.engine) as connection:
-        connection.execute(select(applications.c.id).where(applications.c.id == app_id).with_for_update())
-        app = owned_application(connection, app_id, owner)
+        app = owned_application(connection, app_id, owner, for_update=True)
         table = service._table(app_id, table_definition(app, name))
         with application_role(connection, app_id):
             result = connection.execute(delete(table).where(table.c.id == record_id, table.c.version == version))
@@ -24,8 +24,7 @@ def delete_record(service, app_id, owner, name, record_id, version):
 
 def delete_table(service, app_id, owner, name):
     with publication_lock(service.engine, app_id), write_connection(service.engine) as connection:
-        connection.execute(select(applications.c.id).where(applications.c.id == app_id).with_for_update())
-        app = owned_application(connection, app_id, owner)
+        app = owned_application(connection, app_id, owner, for_update=True)
         definition = table_definition(app, name)
         if any(tool["table"] == name for tool in app["tools"]):
             raise HTTPException(409, "Remove this table from the MCP definition before deletion")
@@ -41,12 +40,8 @@ def delete_application(service, db, app_id, owner):
     from core.db.models import AdminMcpServer
     from core.capabilities.mcp.management import refresh_mcp_caches
     with publication_lock(service.engine, app_id):
-        with write_connection(service.engine) as connection:
-            connection.execute(select(applications.c.id).where(applications.c.id == app_id).with_for_update())
-            app = owned_application(connection, app_id, owner)
-            # Revoke durably before touching the independently committed platform projection.
-            connection.execute(update(applications).where(applications.c.id == app_id).values(
-                token_hash=None, mcp_enabled=False))
+        # Revoke durably before touching the independently committed platform projection.
+        ApplicationDeploymentService(service.engine).revoke(app_id, owner)
         row = db.get(AdminMcpServer, "amcp_" + app_id)
         if row:
             if row.owner_user_id != owner or (row.extra_config or {}).get("hosted_app_id") != app_id:

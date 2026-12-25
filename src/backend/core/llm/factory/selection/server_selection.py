@@ -54,7 +54,6 @@ async def server_selection(
     cfg,
     skill_bound_mcp_ids,
 ):
-    asset_bundle = None
     # A sub-agent's binding is explicit and may opt into one of the owner's
     # personally disabled MCPs without enabling it for the main agent. The
     # explicit enabled_mcp_ids list below remains the final allowlist, so
@@ -107,8 +106,7 @@ async def server_selection(
 
     return (
         _capability_mcp_resolution,
-        asset_bundle,
         bridge_mcp_servers,
-        enabled_mcp_keys,
         owned_mcp_servers,
+        enabled_mcp_keys,
     )

@@ -1,24 +1,12 @@
 """Join the two background tasks a turn produces into one settlement.
 
-A turn's card cannot be settled at any single point in the response path,
-because the two things it reports finish at different times and neither is on
-the critical path:
+* **evidence assembly** runs right after the stream closes and is fast;
+* **the memory write pipeline** calls the LLM and finishes seconds later, and is the
+  only component that knows how many memories were actually written (the retrieval
+  count is what the turn *read*, never a substitute).
 
-* **evidence assembly** (episode, skills opened, active profile) runs right
-  after the stream closes and is fast;
-* **the memory write pipeline** runs extractors against the LLM and finishes
-  seconds later — and it is the only component that knows how many memories were
-  actually written.
-
-The previous version settled at the first of those and filled the memory number
-in from the *retrieval* count, because that was the only number available at
-that moment. That is a different quantity entirely: it counted what this turn
-read, and presented it as what this turn learned. Every turn with a memory hit
-therefore rendered "新增 N 条记忆" without a single write having happened.
-
-So settlement waits for both parties. Whoever arrives last triggers it; a
-watchdog settles anyway if the memory pipeline never reports, so a turn can
-never be left pending forever.
+Whoever arrives last triggers settlement; a watchdog settles anyway if the memory
+pipeline never reports, so a turn is never left pending forever.
 """
 
 from __future__ import annotations
@@ -51,10 +39,9 @@ class _PendingTurn:
     timer: Optional[threading.Timer] = None
 
 
-# Turns already settled. A late duplicate — the watchdog fired and the pipeline
-# reported afterwards — must not settle a second time: the second pass would
-# start from an empty entry and overwrite a good summary with an empty one.
-# Bounded, because this is process-lifetime state on a hot path.
+# Turns already settled. A report arriving after the watchdog fired must not settle
+# again: it would overwrite a good summary with an empty one. Bounded, because this
+# is process-lifetime state on a hot path.
 _settled: "OrderedDict[str, None]" = OrderedDict()
 _SETTLED_MEMORY = 512
 
@@ -71,6 +58,16 @@ def _entry(message_id: str) -> _PendingTurn:
         entry = _PendingTurn(message_id=message_id)
         process_state().pending[message_id] = entry
     return entry
+
+
+def _start_watchdog(entry: _PendingTurn) -> None:
+    """Settle without the missing party after ``MEMORY_WAIT_SECONDS``. Caller holds the lock."""
+    if entry.timer is None:
+        entry.timer = threading.Timer(
+            MEMORY_WAIT_SECONDS, lambda: _settle(entry.message_id, timed_out=True)
+        )
+        entry.timer.daemon = True
+        entry.timer.start()
 
 
 def register_turn(
@@ -91,12 +88,8 @@ def register_turn(
         entry.expects_memory = expects_memory
         entry.registered = True
         ready = entry.memory_reported or not expects_memory
-        if not ready and entry.timer is None:
-            entry.timer = threading.Timer(
-                MEMORY_WAIT_SECONDS, lambda: _settle(message_id, timed_out=True)
-            )
-            entry.timer.daemon = True
-            entry.timer.start()
+        if not ready:
+            _start_watchdog(entry)
 
     if ready:
         _settle(message_id)
@@ -124,15 +117,10 @@ def report_memory_writes(
         entry.memory_entries = list(items or [])
         entry.memory_failed = bool(failed)
         ready = entry.registered
-        if not ready and entry.timer is None:
-            # Evidence assembly should have registered by now; if it failed it
-            # never will. Settle on the memory facts alone rather than parking
-            # this entry forever — an unregistered turn would otherwise leak.
-            entry.timer = threading.Timer(
-                MEMORY_WAIT_SECONDS, lambda: _settle(message_id, timed_out=True)
-            )
-            entry.timer.daemon = True
-            entry.timer.start()
+        if not ready:
+            # If evidence assembly failed it never registers: settle on the memory
+            # facts alone rather than leak this entry.
+            _start_watchdog(entry)
 
     if ready:
         _settle(message_id)
@@ -141,12 +129,9 @@ def report_memory_writes(
 def acknowledge_durable_settlement(message_id: str) -> None:
     """Retire the in-process watchdog before the Outbox settles durably.
 
-    The Outbox writes the authoritative card and its succeeded receipt in one
-    database transaction. Once that path owns settlement, the legacy timer
-    must not race in afterwards and replace the durable card with its
-    provisional timeout result. A process crash after this acknowledgement is
-    safe: the durable Outbox row remains retryable and does not depend on this
-    process-local state.
+    The Outbox writes the authoritative card, so the timer must not race in
+    afterwards and replace it with a provisional timeout result. A crash after this
+    is safe: the Outbox row stays retryable without this process-local state.
     """
     if not message_id:
         return
@@ -168,9 +153,7 @@ def _settle(message_id: str, *, timed_out: bool = False) -> None:
         _remember_settled(message_id)
 
     if timed_out and entry.expects_memory:
-        # Not an error state: the pipeline may legitimately still be running.
-        # The turn settles on what is known, and a card for a turn that wrote
-        # nothing simply does not render.
+        # Not an error: the pipeline may still be running.
         logger.debug(
             "[evolution] settling %s without a memory report (waited %.0fs)",
             message_id,
@@ -204,8 +187,8 @@ def reset_for_tests() -> None:
 
 @dataclass
 class SettlementRunnerState:
-    lock: object = field(default_factory=lambda: threading.Lock())
-    pending: Dict[str, _PendingTurn] = field(default_factory=lambda: {})
+    lock: object = field(default_factory=threading.Lock)
+    pending: Dict[str, _PendingTurn] = field(default_factory=dict)
 
 
 _STATE = SettlementRunnerState()

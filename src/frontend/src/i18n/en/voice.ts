@@ -1,5 +1,4 @@
 export const VOICE_DICT: Record<string, string> = {
-  '语音模型': 'Speech model',
   '未开通语音输入权限，请联系管理员': 'Voice input is not enabled for your account. Contact an administrator.',
 
   '语音转文字': 'Speech to text',

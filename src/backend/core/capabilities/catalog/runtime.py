@@ -36,14 +36,7 @@ DEFAULT_MCP_ICONS: Dict[str, str] = {
 _RUNTIME_DB_CACHE_TTL = 30.0
 
 
-def _capability_revision() -> Optional[str]:
-    from core.db.capability_revision import current_revision
-
-    return current_revision()
-
-
 def invalidate_runtime_catalog_cache() -> None:
-    """Clear cached public DB capability overlays."""
     with process_state().runtime_db_cache_lock:
         process_state().runtime_db_cache.clear()
 
@@ -107,11 +100,9 @@ def _public_db_skill_items(db: Session, *, include_runtime_details: bool) -> Lis
         )
         item["created_at"] = row.created_at.isoformat() if row.created_at else None
         if include_runtime_details:
-            detail = resolve_skill_detail(row.user_intro, row.skill_content or "")
-            if detail:
+            if detail := resolve_skill_detail(row.user_intro, row.skill_content or ""):
                 item["detail"] = detail
-            icon = icons.get(row.skill_id, "")
-            if icon:
+            if icon := icons.get(row.skill_id, ""):
                 item["icon"] = icon
         items.append(item)
     return items
@@ -120,7 +111,7 @@ def _public_db_skill_items(db: Session, *, include_runtime_details: bool) -> Lis
 def _public_db_mcp_items(db: Session, *, include_runtime_details: bool) -> List[Dict[str, Any]]:
     from core.config.user_intros import MCP_SERVER_USER_INTROS
     from core.db.models import AdminMcpServer
-    from core.capabilities.mcp.service import is_removed_builtin_mcp_server
+    from core.capabilities.mcp.service import is_removed_builtin_mcp_server, mcp_owner
 
     rows = (
         db.query(AdminMcpServer)
@@ -130,10 +121,7 @@ def _public_db_mcp_items(db: Session, *, include_runtime_details: bool) -> List[
     )
     items: List[Dict[str, Any]] = []
     for row in rows:
-        if is_removed_builtin_mcp_server(
-            row.server_id,
-            source_plugin=row.source_plugin,
-        ):
+        if is_removed_builtin_mcp_server(row.server_id, source_plugin=row.source_plugin):
             continue
         item = _item(
             item_id=row.server_id,
@@ -141,16 +129,12 @@ def _public_db_mcp_items(db: Session, *, include_runtime_details: bool) -> List[
             name=row.display_name or row.server_id,
             description=row.description or "",
             enabled=bool(row.is_enabled),
-            version="1",
             config={"server": row.server_id},
             icon=row.icon or DEFAULT_MCP_ICONS.get(row.server_id, ""),
         )
         item["created_at"] = row.created_at.isoformat() if row.created_at else None
         # Feature that owns the row (e.g. "datasources"); clients key tool UI off it.
-        from core.capabilities.mcp.service import mcp_owner
-
-        owner = mcp_owner(row.extra_config)
-        if owner:
+        if owner := mcp_owner(row.extra_config):
             item["managed_by"] = owner
         item["tools"] = [
             t["name"]
@@ -158,8 +142,7 @@ def _public_db_mcp_items(db: Session, *, include_runtime_details: bool) -> List[
             if isinstance(t, dict) and isinstance(t.get("name"), str)
         ]
         if include_runtime_details:
-            detail = row.user_intro or MCP_SERVER_USER_INTROS.get(row.server_id, "")
-            if detail:
+            if detail := row.user_intro or MCP_SERVER_USER_INTROS.get(row.server_id, ""):
                 item["detail"] = detail
         items.append(item)
     return items
@@ -173,8 +156,10 @@ def _public_db_overlay(
     This overlay is deployment-global, so it can be reused across users. User
     overrides and private capabilities remain resolved in catalog_resolver.
     """
+    from core.db.capability_revision import current_revision
+
     now = monotonic()
-    revision = _capability_revision()
+    revision = current_revision()
     with process_state().runtime_db_cache_lock:
         cached = process_state().runtime_db_cache.get(include_runtime_details)
         if cached is not None:
@@ -243,18 +228,9 @@ def get_runtime_catalog(
         return {**catalog, "skills": [], "mcp": []}
 
     try:
-        db_skills, db_mcps = _public_db_overlay(
-            db,
-            include_runtime_details=include_runtime_details,
-        )
-        catalog["skills"] = merge_items_by_id(
-            catalog.get("skills") or [],
-            db_skills,
-        )
-        catalog["mcp"] = merge_items_by_id(
-            catalog.get("mcp") or [],
-            db_mcps,
-        )
+        db_skills, db_mcps = _public_db_overlay(db, include_runtime_details=include_runtime_details)
+        catalog["skills"] = merge_items_by_id(catalog["skills"], db_skills)
+        catalog["mcp"] = merge_items_by_id(catalog["mcp"], db_mcps)
     except Exception as exc:  # noqa: BLE001
         logger.warning("runtime catalog DB overlay merge failed: %s", exc)
 
@@ -263,8 +239,8 @@ def get_runtime_catalog(
 
 @dataclass
 class RuntimeState:
-    runtime_db_cache: Dict[bool, tuple[float, List[Dict[str, Any]], List[Dict[str, Any]]]] = field(default_factory=lambda: {})
-    runtime_db_cache_lock: object = field(default_factory=lambda: Lock())
+    runtime_db_cache: Dict[bool, tuple[float, List[Dict[str, Any]], List[Dict[str, Any]]]] = field(default_factory=dict)
+    runtime_db_cache_lock: object = field(default_factory=Lock)
 
 
 _STATE = RuntimeState()

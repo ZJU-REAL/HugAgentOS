@@ -5,10 +5,10 @@
  * the HTTP status and the server's own message.
  */
 import { randomUUID } from 'node:crypto';
-import { ChatApiError, ChatClient, type ChatEvent, type ChatHistoryMessage, type ChatRequest, type ChatSession,
-  type FileDecision, type QuestionAnswer } from '@hugagent/chat-sdk';
+import { ChatApiError, ChatClient, type ChatEvent, type ChatHistoryMessage, type ChatPage, type ChatRequest,
+  type ChatSession, type FileDecision, type QuestionAnswer } from '@hugagent/chat-sdk';
 import type { DeliveryMode, PermissionMode } from './engine.js';
-import { HugAgentOSHttpError } from './errors.js';
+import { HugAgentOSHttpError, errorMessage } from './errors.js';
 
 const JSON_TIMEOUT_MS = 30_000;
 
@@ -16,7 +16,6 @@ interface HttpOptions {
   /** API root, e.g. http://127.0.0.1:8123 or https://agent.example.com/api. */
   baseUrl: string;
   token: string;
-  fetch?: typeof fetch;
 }
 
 interface LocalProject { project_id: string; name: string; local_path: string; created: boolean }
@@ -30,12 +29,11 @@ interface SelectableModel {
   provider?: string;
   is_default?: boolean;
 }
-export interface ModelCapabilities {
+interface ModelCapabilities {
   main_agent?: Record<string, unknown>;
   user_model_switch?: { enabled?: boolean; models?: SelectableModel[] };
   [key: string]: unknown;
 }
-export interface Page<T> { items: T[]; [key: string]: unknown }
 /** A session-manager operation receipt (personal_agent/sessions/session_queue.py `public`). */
 interface OperationJob {
   id: string;
@@ -79,11 +77,6 @@ export function describeErrorBody(status: number, body: unknown): { message: str
   return fallback;
 }
 
-function httpError(status: number, body: unknown): HugAgentOSHttpError {
-  const { message, code, detail } = describeErrorBody(status, body);
-  return new HugAgentOSHttpError(message + ' (HTTP ' + status + ')', status, code, detail);
-}
-
 /** ChatClient only reads `message`; rebuild the full description from what it kept. */
 function translate(error: unknown): unknown {
   if (!(error instanceof ChatApiError)) return error;
@@ -120,9 +113,8 @@ export class HugAgentOSHttp {
 
   constructor(private readonly options: HttpOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, '');
-    const base = options.fetch ?? globalThis.fetch.bind(globalThis);
     // Credentials never follow a redirect to another host.
-    this.fetcher = ((input: RequestInfo | URL, init?: RequestInit) => base(input, { ...init, redirect: 'error' })) as typeof fetch;
+    this.fetcher = ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, { ...init, redirect: 'error' })) as typeof fetch;
     this.chat = new ChatClient({
       baseUrl: this.baseUrl,
       headers: () => this.headers(),
@@ -163,7 +155,10 @@ export class HugAgentOSHttp {
         throw new HugAgentOSHttpError(`Invalid JSON from ${method} ${path} (HTTP ${response.status})`, response.status);
       }
     }
-    if (!response.ok) throw httpError(response.status, parsed);
+    if (!response.ok) {
+      const { message, code, detail } = describeErrorBody(response.status, parsed);
+      throw new HugAgentOSHttpError(`${message} (HTTP ${response.status})`, response.status, code, detail);
+    }
     if (parsed === undefined) return undefined as T;
     if (parsed && typeof parsed === 'object' && 'code' in parsed && 'data' in parsed) {
       const envelope = parsed as { code: unknown; data: T; message?: string };
@@ -177,9 +172,9 @@ export class HugAgentOSHttp {
   }
 
   /** GET /health on the server root, never throws. */
-  async health(timeoutMs = 3000): Promise<boolean> {
+  async health(): Promise<boolean> {
     try {
-      const response = await this.fetcher(this.baseUrl + '/health', { signal: AbortSignal.timeout(timeoutMs) });
+      const response = await this.fetcher(this.baseUrl + '/health', { signal: AbortSignal.timeout(3000) });
       await response.body?.cancel().catch(() => {});
       return response.status === 200;
     } catch {
@@ -187,26 +182,24 @@ export class HugAgentOSHttp {
     }
   }
 
-  // ── Sessions ────────────────────────────────────────────────────────────
-
-  createChat(data: { title?: string; projectId?: string }, signal?: AbortSignal) {
+  createChat(data: { title?: string; projectId?: string }) {
     const body: Record<string, unknown> = {};
     if (data.title) body.title = data.title;
     if (data.projectId) body.project_id = data.projectId;
-    return this.json<ChatSession>('POST', '/v1/chats', body, signal);
+    return this.json<ChatSession>('POST', '/v1/chats', body);
   }
 
-  listChats(page = 1, pageSize = 20, signal?: AbortSignal) {
-    return this.json<Page<ChatSession>>('GET', '/v1/chats?' + query({ page, page_size: pageSize, exclude_automation: true }), undefined, signal);
+  listChats(page: number, pageSize: number) {
+    return this.json<ChatPage<ChatSession>>('GET', '/v1/chats?' + query({ page, page_size: pageSize, exclude_automation: true }));
   }
 
-  listProjectChats(projectId: string, page = 1, pageSize = 20, signal?: AbortSignal) {
-    return this.json<Page<ChatSession>>('GET', `/v1/projects/${seg(projectId)}/chats?` + query({ page, page_size: pageSize, scope: 'mine' }), undefined, signal);
+  listProjectChats(projectId: string, page: number, pageSize: number) {
+    return this.json<ChatPage<ChatSession>>('GET', `/v1/projects/${seg(projectId)}/chats?` + query({ page, page_size: pageSize, scope: 'mine' }));
   }
 
   /** `order=desc` makes page 1 the latest messages. */
-  messages(chatId: string, page = 1, pageSize = 50, order: 'asc' | 'desc' = 'desc', signal?: AbortSignal) {
-    return this.json<Page<ChatHistoryMessage>>('GET', `/v1/chats/${seg(chatId)}/messages?` + query({ page, page_size: pageSize, order }), undefined, signal);
+  messages(chatId: string, page = 1, pageSize = 50, order: 'asc' | 'desc' = 'desc') {
+    return this.json<ChatPage<ChatHistoryMessage>>('GET', `/v1/chats/${seg(chatId)}/messages?` + query({ page, page_size: pageSize, order }));
   }
 
   fork(chatId: string, throughMessageId?: string) {
@@ -224,8 +217,6 @@ export class HugAgentOSHttp {
     return this.json<LocalProject>('POST', '/v1/projects/local/resolve', { path, create: true, grant: true });
   }
 
-  // ── Runs ────────────────────────────────────────────────────────────────
-
   send(request: ChatRequest, signal?: AbortSignal): AsyncGenerator<ChatEvent> {
     return translated(this.chat.send(request, signal));
   }
@@ -234,8 +225,8 @@ export class HugAgentOSHttp {
     return translated(this.chat.resume(runId, from, signal));
   }
 
-  activeRun(chatId: string, signal?: AbortSignal): Promise<ActiveRunInfo | null> {
-    return viaSdk(this.chat.activeRun(chatId, signal)) as Promise<ActiveRunInfo | null>;
+  activeRun(chatId: string): Promise<ActiveRunInfo | null> {
+    return viaSdk(this.chat.activeRun(chatId)) as Promise<ActiveRunInfo | null>;
   }
 
   async cancel(runId: string): Promise<void> {
@@ -257,8 +248,6 @@ export class HugAgentOSHttp {
     return viaSdk(this.chat.answerQuestion(chatId, requestId, answers));
   }
 
-  // ── Settings ────────────────────────────────────────────────────────────
-
   /** The web model picker's source (frontend api.ts getMainModelCapabilities). */
   modelCapabilities() {
     return this.json<ModelCapabilities>('GET', '/v1/models/capabilities');
@@ -272,8 +261,7 @@ export class HugAgentOSHttp {
     return (await this.json<{ mode: PermissionMode }>('PUT', '/v1/tool-approval', { mode })).mode;
   }
 
-  // ── Session-manager queue (device:<id>) ─────────────────────────────────
-
+  /** Session-manager queue (device:<id>). */
   submitOperation(target: string, operation: string, args: Record<string, unknown>) {
     return this.json<OperationJob>('POST', '/v1/personal-agent/session-manager/operations', {
       target, operation, args, request_key: randomUUID().replace(/-/g, ''),
@@ -294,10 +282,5 @@ function query(values: Record<string, string | number | boolean>): string {
 }
 
 function causeOf(error: unknown): string {
-  if (error instanceof Error) {
-    const cause = (error as { cause?: unknown }).cause;
-    if (cause instanceof Error) return cause.message;
-    return error.message;
-  }
-  return String(error);
+  return errorMessage(error instanceof Error && error.cause instanceof Error ? error.cause : error);
 }

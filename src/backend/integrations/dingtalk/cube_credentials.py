@@ -17,7 +17,6 @@ class CubeCredentials(BaseCubeCredentials):
 
     def __init__(self, request_timeout):
         super().__init__(request_timeout)
-        self._dingtalk_bootstrapped = self._bootstrapped
         self._dingtalk_bundle_cache: dict[str, tuple[str, float]] = {}
 
     async def _export_live_dingtalk_bundle(self, user_id: str) -> Optional[str]:

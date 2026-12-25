@@ -170,17 +170,21 @@ class SteerQueue:
         self._sessions = session_factory
         self._clock = clock
 
-    def _find_existing(self, db: Session, chat_id: str, steer_id: str) -> Optional[ChatSteerQueueItem]:
-        return (
+    @staticmethod
+    def _repeated_accept(db: Session, chat_id: str, steer_id: str, **expected) -> Optional[SteerRecord]:
+        """The record an earlier accept of this steer left, or None.
+
+        A repeated (idempotent) accept commits nothing but announces again: it
+        is the retry of a request whose first announcement may have been lost.
+        """
+        existing = (
             db.query(ChatSteerQueueItem)
             .filter(ChatSteerQueueItem.chat_id == chat_id, ChatSteerQueueItem.steer_id == str(steer_id))
             .one_or_none()
         )
-
-    @staticmethod
-    def _announced_again(record: SteerRecord) -> SteerRecord:
-        # A repeated (idempotent) accept commits nothing but announces again: it
-        # is the retry of a request whose first announcement may have been lost.
+        if existing is None:
+            return None
+        record = _idempotent_record_or_conflict(existing, **expected)
         if record.delivery_mode == "steer" and record.status == "accepted" and record.target_run_id:
             change_signal.announce(change_signal.steer_key(record.target_run_id))
         return record
@@ -206,34 +210,29 @@ class SteerQueue:
             raise SteerQueueConflict(f"{mode} requires an active target run")
 
         Q = ChatSteerQueueItem
+        expected = {
+            "target_run_id": target_run_id, "user_id": user_id, "delivery_mode": mode, "message": text,
+        }
         for attempt in range(8):
             now = self._clock()
             queue_id = f"steerq_{uuid.uuid4().hex}"
             try:
                 with self._sessions() as db:
-                    existing = self._find_existing(db, chat_id, steer_id)
-                    if existing is not None:
-                        return self._announced_again(_idempotent_record_or_conflict(
-                            existing,
-                            target_run_id=target_run_id,
-                            user_id=user_id,
-                            delivery_mode=mode,
-                            message=text,
-                        ))
+                    repeated = self._repeated_accept(db, chat_id, steer_id, **expected)
+                    if repeated is not None:
+                        return repeated
 
-                    target_operation_seq: Optional[int] = None
-                    if target_run_id:
-                        run = (
-                            db.query(ChatRun)
-                            .filter(ChatRun.run_id == target_run_id)
-                            .with_for_update()
-                            .one_or_none()
-                        )
-                        if run is None or run.chat_id != chat_id or run.user_id != user_id:
-                            raise SteerQueueConflict("target run does not belong to this chat/user")
-                        if run.status not in LIVE_STATUSES:
-                            raise SteerQueueConflict("target run is no longer active")
-                        target_operation_seq = int(run.operation_seq or 0) + 1
+                    run = (
+                        db.query(ChatRun)
+                        .filter(ChatRun.run_id == target_run_id)
+                        .with_for_update()
+                        .one_or_none()
+                    )
+                    if run is None or run.chat_id != chat_id or run.user_id != user_id:
+                        raise SteerQueueConflict("target run does not belong to this chat/user")
+                    if run.status not in LIVE_STATUSES:
+                        raise SteerQueueConflict("target run is no longer active")
+                    target_operation_seq = int(run.operation_seq or 0) + 1
 
                     next_seq = int(
                         db.query(func.max(ChatSteerQueueItem.steer_seq))
@@ -260,15 +259,9 @@ class SteerQueue:
                     return _record(row)
             except IntegrityError:
                 with self._sessions() as db:
-                    existing = self._find_existing(db, chat_id, steer_id)
-                    if existing is not None:
-                        return self._announced_again(_idempotent_record_or_conflict(
-                            existing,
-                            target_run_id=target_run_id,
-                            user_id=user_id,
-                            delivery_mode=mode,
-                            message=text,
-                        ))
+                    repeated = self._repeated_accept(db, chat_id, steer_id, **expected)
+                    if repeated is not None:
+                        return repeated
             except OperationalError as exc:
                 if "locked" not in str(exc).lower() or attempt == 7:
                     raise
@@ -435,17 +428,6 @@ class SteerQueue:
         db.flush()
         db.expire_all()
         return _record(db.get(Q, candidate.queue_id))
-
-    def has_claimable(self, target_run_id: str) -> bool:
-        """Whether a steer is waiting for this run's next boundary (read-only)."""
-        Q = ChatSteerQueueItem
-        with self._sessions() as db:
-            return (
-                db.query(Q.queue_id)
-                .filter(Q.target_run_id == target_run_id, Q.delivery_mode == "steer", _claimable_filter(self._clock()))
-                .first()
-                is not None
-            )
 
     def claimable_in(self, target_run_id: str) -> Optional[float]:
         """Seconds until a steer for this run can be claimed (read-only).

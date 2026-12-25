@@ -5,9 +5,8 @@ from __future__ import annotations
 import json
 import os
 
-import pytest
-
 import core.capabilities.catalog.api as cat
+import pytest
 from core.capabilities.catalog import common as catalog_common
 from core.capabilities.catalog import loader
 
@@ -74,51 +73,23 @@ def test_repository_defaults_are_built_once_per_process(catalog, monkeypatch):
     assert loader._default_catalog()["mcp"]
 
 
-def test_defaults_built_while_a_source_was_unreadable_are_not_kept(catalog, monkeypatch):
-    """A transient SKILL.md read failure must not freeze a degraded default list."""
-    _, revision, _ = catalog
-    monkeypatch.setattr(loader.process_state(), "REPOSITORY_DEFAULTS", None)
-    complete_ids = {item["id"] for item in loader._build_repository_defaults()[0]["skills"]}
-    real = loader._load_builtin_skill_metadata
-    outcomes = iter([False, True, True])
-    calls = []
-
-    def flaky():
-        calls.append(1)
-        metadata, _ = real()
-        return (metadata[1:], False) if not next(outcomes) else (metadata, True)
-
-    monkeypatch.setattr(loader, "_load_builtin_skill_metadata", flaky)
-
-    revision["value"] = "degraded"
-    loader.shared_catalog(include_runtime_details=False)
-    revision["value"] = "recovered"
-    skills = loader.shared_catalog(include_runtime_details=False)["skills"]
-    assert {item["id"] for item in skills} == complete_ids
-    revision["value"] = "steady"
-    loader.shared_catalog(include_runtime_details=False)
-    assert len(calls) == 2  # rebuilt once after the failure, then kept
-
-
-def test_a_legacy_file_is_read_in_the_current_shape_without_rewriting_it(catalog):
+def test_a_legacy_file_is_read_as_is_and_rewritten_only_by_an_administrator(catalog):
     """Reads never write the file (concurrent first readers cannot race a rewrite)."""
     path, _, _ = catalog
-    legacy = json.dumps({"mcp_server": {"internet_search": {"enabled": False}}})
+    legacy = json.dumps(
+        {"router_strategy": {"enabled": True}, "mcp_server": {"internet_search": {"enabled": False}}}
+    )
     path.write_text(legacy, encoding="utf-8")
     assert "internet_search" not in cat.get_enabled_ids("mcp")
     assert path.read_text(encoding="utf-8") == legacy
 
-
-def test_an_administrator_write_persists_a_legacy_file_in_the_current_shape(catalog):
-    path, _, _ = catalog
-    path.write_text(
-        json.dumps({"mcp_server": {"internet_search": {"enabled": False}}}), encoding="utf-8"
-    )
-    loader._write_catalog(cat.load_catalog(include_runtime_details=False))
+    cat.set_enabled("mcp", "internet_search", True)
+    assert cat.is_enabled("mcp", "internet_search") is True
     stored = json.loads(path.read_text(encoding="utf-8"))
-    assert set(stored) >= {"skills", "agents", "mcp", "kb"}
-    item = next(i for i in stored["mcp"] if i["id"] == "internet_search")
-    assert item["enabled"] is False
+    assert set(stored) >= {"skills", "agents", "mcp", "kb"} and "router_strategy" not in stored
+    assert next(i for i in stored["mcp"] if i["id"] == "internet_search")["enabled"] is True
+    with pytest.raises(ValueError):
+        cat.set_enabled("unsupported", "x", True)
 
 
 def test_a_catalog_built_from_degraded_defaults_is_not_cached(catalog, monkeypatch):

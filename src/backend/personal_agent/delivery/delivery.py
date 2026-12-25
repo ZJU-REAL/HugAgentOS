@@ -18,6 +18,8 @@ from sqlalchemy.exc import IntegrityError
 from core.db.engine import SessionLocal
 from core.db.models import Artifact, ChatMessage
 from personal_agent import access
+from personal_agent.computer.sandbox import get_personal_sandbox_provider
+from personal_agent.context import AgentContext
 from personal_agent.models import PersonalAgent, PersonalWorkItem
 from personal_agent.constants import FILE_MAX_BYTES, IMAGE_EXTENSIONS
 
@@ -85,7 +87,6 @@ def _previous(ident, uid, state, message_id, request_hash):
 
 def _publish(ident, uid, state, message_id, artifact_id, request_hash, content, filename, mime, caption):
     from core.files.artifacts.service import store_bytes_as_artifact, artifact_upload_key
-    from personal_agent.context import AgentContext
     from personal_agent.channels.channel_bridge import mark_for_delivery
     from personal_agent.scheduling.schedules import is_unattended_run
 
@@ -148,7 +149,6 @@ def build(ident, uid):
         caption is optional user-facing text.
         delivered=true means persisted in the main conversation, NOT accepted by an IM channel.
         Expired resource_ref: read the screen again and deliver the NEW reference with a NEW request_key."""
-        from personal_agent.tools import tools
         state = _pa_guards.owned_task(ident, uid)
         if not isinstance(request_key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", request_key):
             raise ValueError("request_key must contain 1 to 100 letters, digits, underscores or hyphens")
@@ -181,7 +181,7 @@ def build(ident, uid):
             elif not filename.lower().endswith(IMAGE_EXTENSIONS[mime]):
                 raise ValueError("This screenshot is " + mime + "; name it with " + " or ".join(IMAGE_EXTENSIONS[mime]))
         else:
-            content = await tools.get_personal_sandbox_provider().get_file(state["box"], path, user_id=uid)
+            content = await get_personal_sandbox_provider().get_file(state["box"], path, user_id=uid)
             mime = mimetypes.guess_type(filename)[0] or "application/octet-stream"
         if len(content) > FILE_MAX_BYTES: raise ValueError("Delivery exceeds 20 MiB")
         receipt = await asyncio.to_thread(_publish, ident, uid, state, message_id, artifact_id,

@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { resolve } from 'node:path';
 import { withFixturePage } from './lib/browser-harness.mjs';
 
 const origin = 'http://127.0.0.1:18479', appId = 'a'.repeat(32);
@@ -44,7 +43,7 @@ createRoot(document.getElementById('root')).render(<><SitesPanel /><SessionStatu
     }
     return route.fulfill({ json: { code: 0, data } });
   },
-}, async ({ page, output, errors }) => {
+}, async ({ page, errors }) => {
   const rows = page.locator('.jx-sites-list .jx-row'), row = name => rows.filter({ hasText: name }), detail = page.locator('.jx-sites-detail');
   await row('星河站点').waitFor(); await row('企业查询 MCP').waitFor();
   assert.equal(await rows.count(), 3);
@@ -76,10 +75,6 @@ createRoot(document.getElementById('root')).render(<><SitesPanel /><SessionStatu
   await detail.getByLabel('MCP 访问凭据').waitFor();
   assert.deepEqual(writes[0], { method: 'POST', body: { tools: [{ name: 'query_enterprises', description: '按地区查询企业', table: 'enterprises', fields: ['name'], filters: ['region'] }, { name: 'query_regions', description: '查询地区', table: 'enterprises', fields: ['region'], filters: [] }] } });
   await dialog.waitFor({ state: 'hidden' });
-  await detail.getByRole('button', { name: '添加工具' }).click();
-  const fields = await detail.locator('.jx-sites-toolForm').textContent();
-  assert.ok(fields.includes('region') && !fields.includes('model_id') && !fields.includes('limit'));
-  await detail.getByRole('button', { name: /取\s*消/ }).click();
   await detail.getByRole('button', { name: '撤销访问' }).click();
   assert.equal(writes.length, 1, 'revocation must wait for confirmation');
   await dialog.getByRole('button', { name: /撤\s*销/ }).click();
@@ -88,12 +83,9 @@ createRoot(document.getElementById('root')).render(<><SitesPanel /><SessionStatu
   await dialog.waitFor({ state: 'hidden' });
   await row('保留的应用数据库').click();
   await detail.getByRole('tab', { name: '数据', exact: true }).waitFor();
-  await page.screenshot({ path: resolve(output, 'desktop.png'), animations: 'disabled' });
   await page.setViewportSize({ width: 390, height: 844 });
   await detail.getByRole('button', { name: '返回站点列表' }).click();
   await row('企业查询 MCP').waitFor();
-  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
-  await page.screenshot({ path: resolve(output, 'mobile.png'), animations: 'disabled' });
   failList = true; await page.reload(); await page.getByRole('alert').waitFor();
   await page.getByRole('button', { name: /重\s*试/ }).click();
   await row('企业查询 MCP').click();

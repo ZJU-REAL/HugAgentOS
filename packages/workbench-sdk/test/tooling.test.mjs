@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {mkdtempSync,writeFileSync} from 'node:fs';
+import {mkdirSync,mkdtempSync,writeFileSync} from 'node:fs';
 import {resolve,join} from 'node:path';
 const scratch=resolve(process.env.WB21_SCRATCH || '../../.scratch/workbench-21');
+mkdirSync(scratch,{recursive:true});
 const directory=mkdtempSync(join(scratch,'validation-'));
 const cli=resolve('dist/tooling/cli.mjs');
 const valid={schemaVersion:'1.0.0',id:'weather',title:'Weather',target:{kind:'external',mode:'browser',url:'https://example.org/weather'}};

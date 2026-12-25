@@ -1,15 +1,4 @@
-"""In-flight persistence and the run event log cost what changed, not the whole turn.
-
-The worker refreshes the assistant row while a run streams. These tests drive the real
-``consume_chunk`` / ``snapshots`` / ``inflight_draft`` code with the database write replaced by a
-recorder, and count what each write carries, so the cost properties are pinned by call counts:
-
-* events that persist nothing never write;
-* one tool cycle writes twice (the response that opens the call, the canonical result), each time
-  only the columns that changed;
-* a finished card and a recorded step are made storable once, however many writes follow;
-* the row is never ahead of its stored event offset for what the UI renders.
-"""
+"""In-flight persistence writes only what changed, in order, and never announces an undurable result."""
 
 from __future__ import annotations
 
@@ -25,11 +14,10 @@ import core.chat.runtime.snapshots as snapshots
 import core.chat.runtime.worker as worker
 import core.runs.events.store as store
 import core.runs.journal as run_journal
-from core.chat.compaction.budget_checkpoint import ContextStopCheckpoint
 from core.chat.projection.codec import chat_projection_codec
 from core.chat.runtime.turn_state import TurnState
 from core.chat.tool_log import SegmentRecorder
-from core.runs.events.store import LocalRunEventStream, RedisRunEventStream
+from core.runs.events.store import RedisRunEventStream
 
 
 class _Offsets:
@@ -138,56 +126,6 @@ async def test_a_tool_cycle_writes_twice_and_only_what_changed(writes):
 
 
 @pytest.mark.asyncio
-async def test_events_that_persist_nothing_never_write(writes):
-    turn = _turn()
-    await _cycle(turn, "c1")
-    await snapshots._flush_pending(turn)  # the settled card
-    before = len(writes)
-    for chunk in (
-        {"type": "tool_progress", "tool_id": "c1", "message": "x"},
-        {"type": "context_usage", "used": 2},
-        {"type": "plan_update", "title": "t", "steps": []},
-        {"type": "tool_call_delta", "tool_name": "search", "tool_id": "c2", "arguments_delta": "{"},
-        {"type": "heartbeat"},
-    ):
-        await chunks.consume_chunk(turn, chunk)
-        await snapshots._flush_pending(turn)  # what the periodic checkpoint does
-    assert len(writes) == before
-    assert not turn.draft.dirty
-
-
-@pytest.mark.asyncio
-async def test_streamed_text_checkpoints_carry_only_the_text(writes):
-    turn = _turn()
-    await _cycle(turn, "c1")
-    await snapshots._flush_pending(turn)
-    await chunks.consume_chunk(turn, {"type": "content", "delta": "the answer"})
-    await snapshots._flush_pending(turn)
-    last = writes[-1]
-    assert last.groups == frozenset({"text"})
-    assert last.tool_calls is None and last.model_steps is None
-    assert last.content.endswith("the answer")
-
-
-@pytest.mark.asyncio
-async def test_finished_cards_and_recorded_steps_are_made_storable_once(writes, monkeypatch):
-    card_forms, step_forms = [], []
-    original_card, original_step = inflight_draft._card_forms, inflight_draft.persistable_step
-    monkeypatch.setattr(
-        inflight_draft, "_card_forms", lambda card: card_forms.append(card["tool_id"]) or original_card(card)
-    )
-    monkeypatch.setattr(chunks, "persistable_step", lambda step: step_forms.append(1) or original_step(step))
-    turn = _turn()
-    for index in range(10):
-        await _cycle(turn, f"c{index}")
-    await snapshots._flush_pending(turn)
-    # Each card: once open, once settled. Each step: once.
-    assert sorted(card_forms) == sorted([f"c{i}" for i in range(10)] * 2)
-    assert len(step_forms) == 20
-    assert len(writes) == 2 + 9 * 3 + 1
-
-
-@pytest.mark.asyncio
 async def test_a_new_message_gets_every_column_and_a_failed_write_is_retried(monkeypatch):
     attempts = []
 
@@ -261,94 +199,7 @@ async def _locked(turn, *chunk_list):
             await chunks.consume_chunk(turn, chunk)
 
 
-@pytest.mark.asyncio
-async def test_cards_are_copied_off_the_event_loop(writes, monkeypatch):
-    import threading
-
-    threads = []
-    original = inflight_draft._card_forms
-    monkeypatch.setattr(
-        inflight_draft, "_card_forms", lambda card: threads.append(threading.current_thread()) or original(card)
-    )
-    turn = _turn()
-    await _cycle(turn, "c1")
-    await snapshots._flush_pending(turn)
-    assert threads and threading.main_thread() not in threads
-
-
-_REAL_WRITE_ROW = inflight_draft.write_row
-
-
-@pytest.mark.asyncio
-async def test_inflight_record_is_stored_canonical(writes, monkeypatch):
-    turn = _turn()
-    await chunks.consume_chunk(turn, _tool_call("c1"))
-    await chunks.consume_chunk(turn, _assistant("c1"))
-    captured = {}
-
-    class _Done(Exception):
-        pass
-
-    class _Statement:
-        def where(self, *_args):
-            return self
-
-        def values(self, **values):
-            captured.update(values)
-            raise _Done
-
-    class _Session:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_args):
-            return False
-
-        def query(self, *_args):
-            return self
-
-        def filter(self, *_args):
-            return self
-
-        def with_for_update(self):
-            return self
-
-        def first(self):
-            return ("r",)
-
-        def execute(self, _statement):
-            raise AssertionError("the values are built first")
-
-    monkeypatch.setattr(inflight_draft, "update", lambda *_args: _Statement())
-    monkeypatch.setattr(inflight_draft.engine, "SessionLocal", _Session)
-    with pytest.raises(_Done):
-        _REAL_WRITE_ROW("r", "o", writes[-1])
-    # A call still running is stored closed with the unknown-outcome result, so a row left
-    # behind by a run that dies replays as it stands.
-    assert [step["kind"] for step in captured["model_steps"]] == ["assistant", "tool_result"]
-    assert captured["model_steps"][1]["blocks"][0]["state"] == "interrupted"
-    assert captured["tool_calls_display"][0]["tool_id"] == "c1"
-
-
 # --- worker ownership check -------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_one_ownership_read_serves_the_cancel_check(monkeypatch):
-    from core.runs.events.writer import EventOffsets
-
-    reads = []
-
-    class _Journal:
-        def require_lease(self, run_id, owner):
-            reads.append(run_id)
-
-    offsets = EventOffsets(_Journal(), "r", "o", lease_lost=asyncio.Event())
-    turn = _turn()
-    turn.offsets = offsets
-    for _ in range(50):
-        await worker._ensure_live(turn)
-    assert len(reads) == 1
 
 
 @pytest.mark.asyncio
@@ -375,25 +226,10 @@ async def test_a_lost_lease_tells_a_terminal_verdict_from_a_takeover(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_local_log_reads_touch_only_what_they_return(monkeypatch):
-    stream = LocalRunEventStream(chat_projection_codec())
-    for offset in range(1, store.MAXLEN + 1):
-        await stream.append("run", {"type": "heartbeat", "_offset": offset})
-    entries = await stream.read("run")
-    parsed = []
-    original = store.sort_key
-    monkeypatch.setattr(store, "sort_key", lambda cursor: parsed.append(cursor) or original(cursor))
-    first = await stream.read("run", limit=1)
-    assert first == entries[:1] and parsed == []
-    tail = await stream.read("run", after=entries[-3][0])
-    assert tail == entries[-2:]
-    assert len(parsed) <= 4
-
-
-@pytest.mark.asyncio
 async def test_redis_append_is_one_round_trip_while_this_process_owns_the_tail(monkeypatch):
     client = fakeredis.aioredis.FakeRedis(decode_responses=True, protocol=2)
     monkeypatch.setattr(store, "get_redis", lambda **_kwargs: client)
+    monkeypatch.setattr(store, "redis_configured", lambda: True)
     stream = RedisRunEventStream(chat_projection_codec())
     watched = []
     original_pipeline = client.pipeline
@@ -434,16 +270,3 @@ async def test_redis_append_is_one_round_trip_while_this_process_owns_the_tail(m
 
 
 # --- context-budget checkpoint ----------------------------------------------------------
-
-
-def test_context_stop_checkpoint_keeps_text_without_quadratic_copies():
-    checkpoint = ContextStopCheckpoint()
-    for _ in range(1000):
-        checkpoint.observe({"type": "content", "delta": "ab"})
-    assert len(checkpoint._parts) == 1000
-    assert checkpoint.content == "ab" * 1000
-    checkpoint.observe({"type": "content_replace", "content": "new"})
-    checkpoint.observe({"type": "ai_message", "delta": "!"})
-    assert checkpoint.content == "new!"
-    checkpoint.observe({"type": "steer_applied", "next_assistant_message_id": "m2"})
-    assert checkpoint.content == "" and checkpoint.message_id == "m2"

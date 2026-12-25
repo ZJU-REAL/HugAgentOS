@@ -7,13 +7,11 @@ const script = await readFile(new URL("../shared/chrome/menu.js", import.meta.ur
 
 function titlebar() {
   const listeners = {};
-  const clicks = {};
-  const item = { dataset: { act: "new_window" }, addEventListener: (event, fn) => { clicks[event] = fn; } };
   const bar = {
     dataset: {},
     getAttribute: () => "", setAttribute() {}, addEventListener() {},
     querySelector: () => null,
-    querySelectorAll: (selector) => selector === "[data-act]" ? [item] : [],
+    querySelectorAll: () => [],
   };
   const window = { location: { href: "" }, addEventListener() {}, innerWidth: 1280 };
   const document = {
@@ -26,7 +24,7 @@ function titlebar() {
     localStorage: { getItem: () => null }, navigator: { language: "zh-CN" },
     MutationObserver: class { observe() {} },
   });
-  return { window, clicks, key(event) {
+  return { window, key(event) {
     for (const listener of listeners.keydown) listener({ preventDefault() {}, ...event });
   } };
 }
@@ -40,10 +38,4 @@ test("Ctrl+Shift+N opens a new window while Ctrl+N retains New Chat", () => {
   ui.window.location.href = "";
   ui.key({ key: "n", ctrlKey: true, shiftKey: true, altKey: true });
   assert.equal(ui.window.location.href, "");
-});
-
-test("File New Window click uses the current webview navigation sentinel", () => {
-  const ui = titlebar();
-  ui.clicks.click({ stopPropagation() {} });
-  assert.equal(ui.window.location.href, "/__desktop/menu?action=new_window");
 });

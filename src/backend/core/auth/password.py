@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from argon2 import PasswordHasher
-from argon2.exceptions import InvalidHash, VerifyMismatchError
 
 # Default parameters are strong enough to resist GPU cracking, ~50ms per call (fast enough not to slow interaction)
 _hasher = PasswordHasher(
@@ -26,9 +25,5 @@ def verify_password(password: str, password_hash: str) -> bool:
         return False
     try:
         return _hasher.verify(password_hash, password)
-    except (VerifyMismatchError, InvalidHash):
-        return False
     except Exception:
         return False
-
-

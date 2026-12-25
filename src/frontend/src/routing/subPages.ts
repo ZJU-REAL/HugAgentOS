@@ -1,5 +1,5 @@
 import type { AbilityTabKey, KbTabKey, MySpaceTab } from '../types';
-import { pathForPanel, subsFromPath } from './navigation';
+import { subsFromPath } from './navigation';
 import { useRouteSubs } from './usePanel';
 
 /**
@@ -41,9 +41,6 @@ export function mySpaceTabFromSubs(subs: string[]): MySpaceTab {
 export function kbTabFrom(pathname?: string): KbTabKey {
   const raw = subsFromPath(pathname)[1] as KbTabKey | undefined;
   return raw && KB_TABS.includes(raw) ? raw : 'public';
-}
-export function pathForKbTab(tab: KbTabKey): string {
-  return pathForPanel('my_space', 'kb', tab);
 }
 
 export function useAbilityTab(): AbilityTabKey {

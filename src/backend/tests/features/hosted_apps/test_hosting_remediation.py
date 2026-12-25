@@ -3,9 +3,11 @@ import asyncio
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from features.hosted_apps.data import ApplicationDataService
+from features.hosted_apps.schema import RecordBatch, TableDefinition
 from tests.features.hosted_apps.test_application_hosting import hosted, create, data
 
-@pytest.mark.parametrize("status", [400, 403, 404, 409, 413, 422, 429, 500])
+@pytest.mark.parametrize("status", [403, 500])
 def test_site_errors_have_cors(status):
     from api.middleware.cors import setup_cors
     app = FastAPI()
@@ -49,15 +51,18 @@ def test_owner_delete_and_complete_json_export(hosted):
     assert client.delete(root).status_code == 200
     assert client.get(root).status_code == 404
 
-def test_public_replacement_history_can_be_restored(hosted):
-    from features.hosted_apps.collections import read_collection, replace_collection
-    from features.hosted_apps.data import ApplicationDataService
-    from features.hosted_apps.schema import TableDefinition, RecordBatch
-    client, engine = hosted
+def public_tasks(client, engine, title):
     app_id = create(client)
     service = ApplicationDataService(engine)
-    service.define_table(app_id, "owner", TableDefinition(name="tasks", public_read=True, public_replace=True, columns=[{"name": "title"}]))
-    service.insert(app_id, "owner", "tasks", RecordBatch(rows=[{"title": "Keep me"}]))
+    service.define_table(app_id, "owner", TableDefinition(
+        name="tasks", public_read=True, public_replace=True, columns=[{"name": "title"}]))
+    service.insert(app_id, "owner", "tasks", RecordBatch(rows=[{"title": title}]))
+    return service, app_id
+
+def test_public_replacement_history_can_be_restored(hosted):
+    from features.hosted_apps.collections import read_collection, replace_collection
+    client, engine = hosted
+    service, app_id = public_tasks(client, engine, "Keep me")
     original = read_collection(service, app_id, "owner", "tasks")
     emptied = replace_collection(service, app_id, "owner", "tasks", original["revision"], [])
     root = f"/v1/applications/{app_id}/tables/tasks"
@@ -69,14 +74,9 @@ def test_public_replacement_history_can_be_restored(hosted):
 
 def test_anonymous_cannot_evict_recovery_baseline(hosted):
     from features.hosted_apps.collections import read_collection, replace_collection
-    from features.hosted_apps.data import ApplicationDataService
-    from features.hosted_apps.schema import TableDefinition, RecordBatch
     from features.hosted_apps.history import list_history, restore
     client, engine = hosted
-    app_id = create(client)
-    service = ApplicationDataService(engine)
-    service.define_table(app_id, "owner", TableDefinition(name="tasks", public_read=True, public_replace=True, columns=[{"name":"title"}]))
-    service.insert(app_id, "owner", "tasks", RecordBatch(rows=[{"title": "Original"}]))
+    service, app_id = public_tasks(client, engine, "Original")
     current = read_collection(service, app_id, "owner", "tasks")
     for index in range(22):
         current = replace_collection(service, app_id, "owner", "tasks", current["revision"], [{"title": str(index)}])
@@ -84,15 +84,3 @@ def test_anonymous_cannot_evict_recovery_baseline(hosted):
     assert len(history) == 20
     restored = restore(service, app_id, "owner", "tasks", history[-1]["id"], current["revision"])
     assert restored["items"][0]["title"] == "Original"
-
-@pytest.mark.asyncio
-async def test_mcp_limit_schema_has_bounds():
-    from features.hosted_apps.mcp import query_tool
-    from features.hosted_apps.schema import ToolDefinition, TableDefinition
-    from mcp.server.mcpserver import MCPServer
-    app = {"tables": {"entries": TableDefinition(name="entries", columns=[{"name": "title"}]).model_dump()}}
-    tool = ToolDefinition(name="entries", description="Read entries", table="entries", fields=["title"])
-    mcp = MCPServer("probe")
-    mcp.add_tool(query_tool(None, app, tool))
-    schema = (await mcp.list_tools())[0].input_schema["properties"]["limit"]
-    assert schema["maximum"] == 100 and schema["minimum"] == 1

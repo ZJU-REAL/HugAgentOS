@@ -3,11 +3,6 @@
 这是「模型凭据不进沙箱」的关键：脚本自己没有任何 key，需要一次模型判断时就带 job token
 POST 到这里，由后端代持凭据派出子智能体。token 能做的事只有三件——派子作业、读写本 job
 的台账、报进度；换不到模型端点、碰不到别的 job、碰不到任何用户数据接口。
-
-端点：
-    POST /v1/internal/jobs/{job_id}/agent    派一个无历史子智能体，同步返回结构化结果
-    POST /v1/internal/jobs/{job_id}/ledger   seed / pending / update / stats / budget
-    POST /v1/internal/jobs/{job_id}/log      进度上报与生命周期（running/completed/failed）
 """
 
 from __future__ import annotations
@@ -15,18 +10,20 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import re
 import time
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Dict, Optional
 
 from core.db.engine import SessionLocal
 from core.db.threads import run_db, run_in_session
+from core.infra.json_output import json_candidates
 from core.infra.responses import success_response
+from core.jobs.agent import run_derived_agent, run_with_job_fence
 from core.jobs.store import JobService
 from fastapi import APIRouter, Header, HTTPException
 
 from .job_callback_session import callback_session
+from .job_schemas import AgentBody, LedgerBody, LogBody
 
 logger = logging.getLogger(__name__)
 
@@ -60,16 +57,9 @@ async def _gate(job_id: str, concurrency: int) -> AsyncIterator[None]:
             _job_gate_users[job_id] = remaining
 
 
-# ── 请求体 ────────────────────────────────────────────────────────────
-
-
-from .job_schemas import AgentBody, LedgerBody, LogBody
-
-# ── 鉴权 ──────────────────────────────────────────────────────────────
-
 
 def _auth(job_id: str, token: Optional[str]):
-    """token 校验 → 返回 (user_id, chat_id, budget, allowed_tools, model_params)。
+    """校验 job token，返回作业归属、预算与发起时的运行参数。
 
     终态 job 一律拒绝：沙箱会被后续会话复用，旧脚本不得借尸还魂。
     """
@@ -92,22 +82,14 @@ def _auth(job_id: str, token: Optional[str]):
         }
 
 
-# ── 结构化输出 ─────────────────────────────────────────────────────────
-
-
-from core.infra.json_output import json_candidates as _shared_json_candidates
-
-
-def _json_candidates(text: str):
-    return _shared_json_candidates(text, include_array=True)
 
 
 def _parse_schema(text: str, schema: Dict[str, Any]) -> Optional[Any]:
     """宽进严出：先尽力从自由文本里抠出 JSON，再按 schema 校验。"""
-    for cand in _json_candidates(text):
+    for cand in json_candidates(text, include_array=True):
         try:
             obj = json.loads(cand)
-        except (json.JSONDecodeError, ValueError):
+        except ValueError:
             continue
         try:
             import jsonschema
@@ -131,11 +113,6 @@ def _schema_hint(schema: Dict[str, Any]) -> str:
     )
 
 
-from core.jobs.agent import run_derived_agent, run_with_job_fence
-
-# ── 端点 ──────────────────────────────────────────────────────────────
-
-
 @router.post("/{job_id}/agent")
 async def job_agent(
     job_id: str,
@@ -154,10 +131,7 @@ async def job_agent(
         if remaining["seconds_left"] <= 0 or remaining["calls_left"] <= 0:
             raise HTTPException(429, "作业执行预算已用尽")
 
-    def _budget_left(db):
-        return JobService(db).budget_left(job_id)
-
-    left = await run_in_session(_budget_left)
+    left = await run_in_session(lambda db: JobService(db).budget_left(job_id))
     if left["calls_left"] <= 0:
         raise HTTPException(status_code=429, detail="作业子调用预算已用尽")
     if left["seconds_left"] <= 0:
@@ -174,16 +148,15 @@ async def job_agent(
     prompt = body.prompt or ""
     schema = body.schema_ if isinstance(body.schema_, dict) else None
     if schema:
-        prompt = prompt + _schema_hint(schema)
+        prompt += _schema_hint(schema)
 
     started = time.monotonic()
     last_text = ""
     result: Any = None
 
-    # 调用即落账（服务端安全网）：脚本自己的 ledger.update 才是权威，但脚本可能压根没写回
-    # ——历史事故正是如此：568 项全程 pending、调用真在跑、成果全丢，外面看不出任何异常。
-    # 所以只要带了 item_key，服务端先把该项标成 running 并累加 attempts；脚本随后的回写会
-    # 覆盖它（顺序天然如此），进度条与中途唤醒因此永远有真实分母。
+    # 调用即落账（服务端安全网）：脚本的 ledger.update 才是权威，但它可能压根没写回（事故：568 项
+    # 全程 pending、成果全丢）。带 item_key 就先标 running 并累加 attempts，脚本随后的回写会覆盖它，
+    # 进度条与中途唤醒因此永远有真实分母。
     def _pre_mark():
         with callback_session(job_id, x_job_token) as svc:
             svc.update_item(job_id, body.item_key, status="running", bump_attempts=True)
@@ -284,16 +257,13 @@ async def job_agent(
             )
             # 结账：脚本的回写在这之后发生、会覆盖这里的判断——这只是脚本没回写时的兜底真相
             if body.item_key:
+                if ok:
+                    data = result if isinstance(result, dict) else {"text": result}
+                    outcome = {"status": "done", "result": data}
+                else:
+                    outcome = {"status": "failed", "error": reason}
                 try:
-                    if ok:
-                        svc.update_item(
-                            job_id,
-                            body.item_key,
-                            status="done",
-                            result=result if isinstance(result, dict) else {"text": result},
-                        )
-                    else:
-                        svc.update_item(job_id, body.item_key, status="failed", error=reason)
+                    svc.update_item(job_id, body.item_key, **outcome)
                 except Exception:  # noqa: BLE001
                     logger.warning("[job-agent] job=%s post-mark failed key=%s", job_id, body.item_key)
 
@@ -323,7 +293,6 @@ def job_ledger(
     op = (body.op or "").strip()
 
     with callback_session(job_id, x_job_token) as svc:
-        db = svc.db
         if op == "seed":
             return success_response(data=svc.seed(job_id, body.items or []))
         if op == "pending":
@@ -348,16 +317,15 @@ def job_ledger(
         if op == "stats":
             stats = svc.stats(job_id)
             # progressed：本次统计相对上次是否有推进，脚本据此判停滞（不必自己记账）
-            prev = int((svc.get(job_id).extra_data or {}).get("last_settled", -1))
-            stats["progressed"] = stats["settled"] != prev
             job = svc.get(job_id)
             meta = dict(job.extra_data or {})
+            stats["progressed"] = stats["settled"] != int(meta.get("last_settled", -1))
             meta["last_settled"] = stats["settled"]
             job.extra_data = meta
             from sqlalchemy.orm.attributes import flag_modified
 
             flag_modified(job, "extra_data")
-            db.commit()
+            svc.db.commit()
             return success_response(data=stats)
         if op == "budget":
             return success_response(data=svc.budget_left(job_id))
@@ -385,9 +353,9 @@ def job_log(
     if msg:
         logger.info("[job %s] %s", job_id, msg[:500])
         try:
-            from core.jobs.notifications import emit_progress as _emit_progress
+            from core.jobs.notifications import emit_progress
 
-            _emit_progress(ctx["chat_id"], msg[:200])
+            emit_progress(ctx["chat_id"], msg[:200])
         except Exception:  # noqa: BLE001
             pass
     return success_response(data={"ok": True})

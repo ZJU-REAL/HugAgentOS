@@ -47,6 +47,23 @@ def _model_steps_payload(turn) -> Optional[List[Dict[str, Any]]]:
     return model_steps.canonical_steps(turn.model_steps) or None
 
 
+def _upsert_assistant(chat_service, turn, *, model_steps, **more: Any) -> None:
+    """Write the turn's current assistant segment in the caller's transaction."""
+    chat_service.upsert_message(
+        chat_id=turn.chat_id,
+        role="assistant",
+        content=turn.full_response,
+        model=turn.model_name,
+        thinking=_thinking_payload(turn),
+        tool_calls=turn.tool_calls_log or None,
+        model_steps=model_steps,
+        message_id=turn.current_message_id,
+        chat_seq=turn.current_chat_seq,
+        commit=False,
+        **more,
+    )
+
+
 def _turn_extra(turn, **more: Any) -> Dict[str, Any]:
     return {
         "timestamp": now_iso(),
@@ -152,19 +169,11 @@ def _commit_cancelled_partial(turn) -> None:
     from core.projects.edition import project_scope_from_context
 
     with engine.SessionLocal() as db:
-        chat_service = services_ChatService_module.ChatService(db)
-        chat_service.upsert_message(
-            chat_id=turn.chat_id,
-            role="assistant",
-            content=turn.full_response,
-            model=turn.model_name,
-            thinking=_thinking_payload(turn),
-            tool_calls=turn.tool_calls_log if turn.tool_calls_log else None,
+        _upsert_assistant(
+            services_ChatService_module.ChatService(db),
+            turn,
             model_steps=_model_steps_payload(turn),
-            message_id=turn.current_message_id,
-            chat_seq=turn.current_chat_seq,
             extra_data=_extra,
-            commit=False,
         )
         _persist_artifacts(
             db,

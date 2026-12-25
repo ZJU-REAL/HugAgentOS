@@ -1,10 +1,11 @@
 """Bind durable admission and cancellation to the credential lifecycle."""
 
 from contextvars import ContextVar
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, Mapping
 
 from core.db.models import AgentApiCallLog, ChatRun, UserApiKey
+from core.infra.time import as_utc
 from fastapi import HTTPException
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
@@ -39,9 +40,7 @@ def require_admission_key(
         .with_for_update()
         .one_or_none()
     )
-    expiry = key.expires_at if key else None
-    if expiry is not None and expiry.tzinfo is None:
-        expiry = expiry.replace(tzinfo=timezone.utc)
+    expiry = as_utc(key.expires_at) if key else None
     if (
         key is None
         or key.user_id != user_id

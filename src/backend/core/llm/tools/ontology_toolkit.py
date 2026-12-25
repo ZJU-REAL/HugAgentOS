@@ -125,8 +125,7 @@ class OntologyFilteredToolkit(Toolkit):
 
     async def get_tool_schemas(self, groups=None):  # noqa: ANN001
         """Return the frozen generation's shared, read-only model schemas."""
-        snapshot = await self.freeze_execution_surface(groups)
-        return snapshot.model_tool_schemas
+        return (await self.freeze_execution_surface(groups)).model_tool_schemas
 
     async def get_skill_instructions(self, activated_groups=None) -> Optional[str]:
         return (await self.freeze_execution_surface(activated_groups)).skill_instructions

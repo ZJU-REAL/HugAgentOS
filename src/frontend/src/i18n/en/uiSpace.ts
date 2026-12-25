@@ -64,7 +64,7 @@ export const UI_SPACE_DICT: Record<string, string> = {
   '最近上传': 'Recently uploaded',
   '清理文件': 'Clean up files',
   '存储空间不足，还需 {size}': 'Not enough storage. {size} more needed',
-  '拖拽文件到此处上传，或': 'Drag files here to upload, or',
+  '将文件拖到这里，或点击上传': 'Drop files here, or click to upload',
   '显示全部文件': 'Show all files',
   '查看大文件': 'View large files',
   '暂无图片': 'No images',

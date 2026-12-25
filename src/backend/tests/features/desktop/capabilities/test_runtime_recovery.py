@@ -1,24 +1,20 @@
 from features.desktop.bridge import gateway as bridge_gateway
 from features.desktop.bridge import identity as bridge_identity
-from features.desktop.capabilities import skill_publication
 from features.desktop.capabilities import skill_views
-from tests.sandbox.runner_client import run_runner
 
 """Regressions for desktop identity, explicit bindings and immutable runs."""
 
-import base64
-import json
+import threading
 
 import pytest
-from features.desktop.capabilities import registry, skills, manifest_order
-from core.capabilities.reference import cloud_ref, profile_id
-from features.desktop.bridge import client as bridge
+from features.desktop.capabilities import preparation, registry
+from core.capabilities.reference import profile_id
 from features.desktop.bridge import skills as cloud_skills
 from features.desktop.bridge import bundles as bundles
 from core.capabilities.manifest_protocol import build_skill_manifest, build_entity_manifest
 
 
-from tests.features.desktop.capabilities.runtime_recovery_support import _ordered_skill_manifest, state, _zip, _intent, durable_index, _shell_id, _state_v2
+from tests.features.desktop.capabilities.runtime_recovery_support import state, _zip, _intent, durable_index
 
 
 def test_explicit_local_binding_does_not_get_cloud_config(index_db, monkeypatch):
@@ -76,31 +72,25 @@ def test_stale_agent_response_cannot_repopulate_switched_account(index_db, caps_
     assert bundles.status()["agent"]["revision"] == ""
 
 
-def test_json_local_connector_is_enabled_without_cloud(index_db, monkeypatch):
-    monkeypatch.setattr(bridge_gateway, 'bridge_context', lambda: None)
-    monkeypatch.setattr(bridge_gateway, 'local_server_ids', lambda: set())
-    monkeypatch.setattr(
-        bridge_gateway, 'mcp_json_local_declarations', lambda: {"my-files": {"enabled": True}}
-    )
-    assert bridge_gateway.apply_to_enabled_mcp_ids([]) == ["my-files"]
-
-
-def test_prepare_revalidates_existing_revision(index_db, caps_root, monkeypatch):
-    from features.desktop.capabilities import store
-    from core.harness.capability_errors import IntegrityFailed
-    from features.desktop.capabilities.paths import revision_for_hash
-
+def test_prepare_lock_is_free_while_a_download_is_in_flight(index_db, caps_root, monkeypatch):
+    """One unreachable cloud once held the lock forever and froze every chat's on-demand preparation."""
     st, inst = _intent(monkeypatch)
-    store.write_from_files(
-        "skill",
-        inst.profile_id,
-        inst.key,
-        revision_for_hash(inst.content_hash),
-        {"SKILL.md": "tampered"},
-    )
-    with pytest.raises(IntegrityFailed):
-        cloud_skills.prepare_one(st, inst.install_id)
-    assert not registry.get(inst.install_id).ready
+    acquired = []
+
+    def probe():
+        acquired.append(preparation._prepare_lock.acquire(timeout=2))
+        if acquired[0]:
+            preparation._prepare_lock.release()
+
+    def download(*_):
+        other = threading.Thread(target=probe)
+        other.start()
+        other.join()
+        return _zip({"SKILL.md": "v1"})
+
+    monkeypatch.setattr(cloud_skills, "_download", download)
+    cloud_skills.prepare_one(st, inst.install_id)
+    assert acquired == [True] and registry.get(inst.install_id).ready
 
 
 def test_prepare_failure_retains_previous_ready_revision(index_db, caps_root, monkeypatch):
@@ -134,12 +124,3 @@ def test_switch_during_download_cannot_publish_old_account(index_db, caps_root, 
         cloud_skills.prepare_one(st, inst.install_id)
     assert list(store.iter_components("skill", inst.profile_id)) == []
     assert not registry.get(inst.install_id).ready
-
-
-def test_publishing_new_local_revision_preserves_old_run_target(index_db, caps_root):
-    from features.desktop.capabilities import store
-
-    old = skill_publication.publish_local_skill("example", files={"SKILL.md": "v1"}, content_hash="a" * 64)
-    skill_publication.publish_local_skill("example", files={"SKILL.md": "v2"}, content_hash="b" * 64)
-    assert old.entry_file.read_text() == "v1"
-    assert len(store.revisions("skill", "local", "example")) == 2

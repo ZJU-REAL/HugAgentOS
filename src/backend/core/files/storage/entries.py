@@ -31,3 +31,15 @@ def page_limit(limit: int) -> int:
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
         raise ValueError("Directory page size must be between 1 and 1000")
     return limit
+
+
+def require_empty(storage, prefix: str) -> None:
+    """Raise OSError when the directory holds anything; a page may be empty and not the last."""
+    cursor = None
+    while True:
+        page = storage.list_directory(prefix, cursor=cursor, limit=2)
+        if page.entries:
+            raise OSError("Directory is not empty")
+        if not page.next_cursor:
+            return
+        cursor = page.next_cursor

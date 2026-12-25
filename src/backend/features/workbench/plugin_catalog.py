@@ -9,16 +9,15 @@ from features.workbench import origin
 from core.db.models import InstalledPlugin
 from core.capabilities.plugins.runtime.models import visible_installations
 from core.infra.time import as_utc
-from features.workbench.installation_binding import exact as resolve, device_records
+from features.workbench.installation_binding import device_records, exact as resolve, listed
 from fastapi import HTTPException
 from features.workbench.constants import WORKSPACE_CAPABILITIES
 
 
 # install_id -> (owner scope, private copy of the stored contributions, their validation).
-# Validation is a pure function of the stored contributions, so it runs again only when they
-# change (upgrade, builtin refresh). Entries live as long as their installation: a full listing
-# drops the entries of its owner scopes (the user's own and the global installations) that it
-# no longer lists, so uninstalled and reinstalled install_ids do not accumulate.
+# Validation is a pure function of the contributions, so it reruns only when they change. A full
+# listing drops the entries of its owner scopes that it no longer lists, so uninstalled
+# install_ids do not accumulate.
 _checked = {}
 
 
@@ -82,14 +81,24 @@ def items(db, user_id, include_disabled=False, key=None):
     records = [row for row in records if row.install_id not in represented] + devices
     if key is None:
         _forget_unlisted({None, user_id}, {record.install_id for record in records})
+    records = [
+        record
+        for record in records
+        if record.ui_contributions
+        and record.ui_contributions.get("version") == 3
+        and (key is None or _declares(record, key, source))
+    ]
+    # One key names one installation; a listing resolves its records together.
+    resolved = listed(db, user_id, records) if key is None else None
     result = []
     for record in records:
-        if not record.ui_contributions or record.ui_contributions.get("version") != 3:
-            continue
-        if key is not None and not _declares(record, key, source):
-            continue
         try:
-            selected = resolve(db, record.slug, user_id, record.install_id)
+            if resolved is None:
+                selected = resolve(db, record.slug, user_id, record.install_id)
+            else:
+                selected = resolved[record.install_id]
+                if isinstance(selected, HTTPException):
+                    raise selected
         except HTTPException as error:
             if include_disabled and error.detail == "plugin_not_enabled":
                 disabled = checked(

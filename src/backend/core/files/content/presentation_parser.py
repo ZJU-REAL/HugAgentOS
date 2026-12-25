@@ -16,9 +16,7 @@ def open_pptx(file_bytes: bytes):
 
 
 def extract_slide_text(slide) -> str:
-    # Iterate in author/Z order so the rendered output mirrors what a
-    # reader sees (title → body → footers), since python-pptx exposes
-    # shapes in that order on the slide.shapes collection.
+    # slide.shapes is in author/Z order, so the output mirrors what a reader sees.
     parts: list[str] = []
     for shape in slide.shapes:
         if not getattr(shape, "has_text_frame", False):

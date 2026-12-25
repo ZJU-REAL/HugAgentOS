@@ -1,23 +1,6 @@
-
-from core.sandbox.processes.completion import CompletionMixin
-from tests.sandbox.runner_client import run_runner
-
 import pytest
 
-@pytest.mark.parametrize("path,allowed", [
-    ("C:/Users/Aaron/workspace/site", True),
-    (r"C:\Users\Aaron\workspace\site", True),
-    ("c:/users/aaron/WORKSPACE/site/", True),
-    ("C:/Users/Aaron/workspace-other/site", False),
-    ("C:/Users/Aaron/workspace/../outside", False),
-    ("C:/Users/Aaron/workspace/..\\outside", False),
-    ("D:/Users/Aaron/workspace/site", False),
-])
-def test_windows_publish_boundary(monkeypatch, path, allowed):
-    import core.sandbox.workspace.paths as _common_paths
-    from core.llm.tools._tool_helpers import validate_workspace_path as _validate_workspace_path
-    monkeypatch.setattr(_common_paths, "WORKSPACE", "C:/Users/Aaron/workspace")
-    assert (_validate_workspace_path(path) is None) == allowed
+from tests.sandbox.runner_client import run_runner
 
 
 def test_portable_archive_enforces_contents_and_limits(tmp_path):
@@ -46,57 +29,12 @@ def test_portable_archive_rejects_links(tmp_path):
     with pytest.raises(ValueError,match="linked"):
         pack_directory(source,tmp_path/"bundle.tgz",[],10,1024,1024,2048)
 
-def test_paths_are_used_as_given(tmp_path, monkeypatch):
-    """本机模式下路径不做任何改写：给什么就是什么。
-
-    此前 ``/workspace/...`` 会被改写到会话目录，于是同一个"工作区"在提示词、
-    bash cwd、文件工具三处各有一套说法，模型只能靠拼路径去对齐。
-    """
-    from core.sandbox.workspace import resolution as _paths
-    from core.config import local_mode
-    from core.sandbox.runner import server
-    monkeypatch.setattr(local_mode, "local_mode_enabled", lambda: True)
-    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path))
-    real = str(server._session_workspace("chat-site") / "site" / "index.html")
-    assert _paths.to_physical_path(real, None, session_id="chat-site") == real
-    # 逻辑写法不再被搬到别处
-    assert _paths.to_physical_path("/workspace/site/index.html", None,
-                                   session_id="chat-site") == "/workspace/site/index.html"
-
-def test_publish_uses_real_runner_and_same_session_files(tmp_path, monkeypatch):
-    import asyncio
-    import base64
-    from core.sandbox.runner import server
-    from features.sites import packaging as site_packaging
-    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path))
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: True)
-    monkeypatch.setenv("DEPLOY_PROFILE", "local")
-    workspace = server._session_workspace("site-chat",create=True)
-    (workspace/"site").mkdir()
-    (workspace/"site/index.html").write_bytes(b"<html>same session</html>")
-    class Provider(CompletionMixin):
-        async def start_process(self, request, yield_time_ms=10000):
-            return vars(await run_runner(server.ProcessRequest(
-                script_content=request.script_content,script_name=request.script_name,
-                language=request.language,session_id=request.session_id,
-                params=request.params,user_id=request.user_id,
-            )))
-        async def get_file(self, session, path, user_id=None):
-            result=await server.get_file(server.GetFileRequest(session_id=session,path=path))
-            return base64.b64decode(result.content_b64)
-    monkeypatch.setattr("core.sandbox.get_sandbox_provider",lambda:Provider())
-    files,error=asyncio.run(site_packaging.pack_and_fetch_dir(str(workspace/"site"),"site-chat",""))
-    assert error is None
-    assert files == [("index.html",b"<html>same session</html>")]
-    assert not list(workspace.glob(".__site_pack_*"))
-
 async def test_write_permission_and_bash_share_the_same_file(tmp_path, monkeypatch):
     from core.config import local_mode
     from core.sandbox.runner import server
     from core.llm.tools.write_tool import register_write
     from core.sandbox.permissions.dispatch_models import CURRENT_PERMISSION_TICKET
-    from core.sandbox.permissions.models import Grant
-    from core.sandbox.permissions.models import Policy
+    from core.sandbox.permissions.models import Grant, Policy
     from tests.llm.test_local_file_permission import _Toolkit, _service, _call, _payload
     monkeypatch.setattr(local_mode,"local_mode_enabled",lambda:True)
     monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path))

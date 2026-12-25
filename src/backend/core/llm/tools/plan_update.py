@@ -83,9 +83,7 @@ def _prepare(prev: Any, tool_args: Any):
     args = _maybe_json(tool_args) if tool_args not in (None, "") else {}
     if not isinstance(args, dict):
         raise ValueError("参数必须是 JSON 对象。")
-    if prev_plan := _parse_plan(prev):
-        prev_plan["steps"] = [dict(s) for s in prev_plan["steps"]]
-    return args, prev_plan
+    return args, _parse_plan(prev)
 
 
 def apply_plan_update(prev: Optional[Dict[str, Any]], tool_args: Any) -> Dict[str, Any]:
@@ -122,9 +120,8 @@ def apply_plan_update(prev: Optional[Dict[str, Any]], tool_args: Any) -> Dict[st
         if current is not None:
             steps[current]["status"] = "completed"
             after = current + 1
-        nxt = next((i for i in range(after, total) if steps[i]["status"] == "pending"), None)
-        if nxt is None:
-            nxt = next((i for i in range(total) if steps[i]["status"] == "pending"), None)
+        order = [*range(after, total), *range(after)]
+        nxt = next((i for i in order if steps[i]["status"] == "pending"), None)
         if nxt is not None:
             steps[nxt]["status"] = "in_progress"
     _single_in_progress(steps)

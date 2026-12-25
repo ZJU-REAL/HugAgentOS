@@ -5,7 +5,6 @@
 """
 
 import pytest
-
 from core.llm.tools.plan_update import (
     apply_plan_update,
     apply_wrap_up,
@@ -13,155 +12,100 @@ from core.llm.tools.plan_update import (
     replay_plan_calls,
 )
 
-
-def _plan(*statuses, title="做 PPT"):
-    return {
-        "title": title,
-        "steps": [{"title": f"第 {i} 步", "status": s} for i, s in enumerate(statuses, start=1)],
-    }
+_STATUS = {"x": "completed", ">": "in_progress", ".": "pending"}
 
 
-def _statuses(plan):
-    return [s["status"] for s in plan["steps"]]
+def _plan(marks, title="做 PPT"):
+    """``x>.`` 依次是已完成、进行中、待办的步骤。"""
+    steps = [{"title": f"第 {i} 步", "status": _STATUS[m]} for i, m in enumerate(marks, start=1)]
+    return {"title": title, "steps": steps}
 
 
-def test_advance_moves_to_the_next_pending_step():
-    got = apply_plan_update(_plan("completed", "in_progress", "pending"), {"advance": True})
-    assert _statuses(got) == ["completed", "completed", "in_progress"]
-    assert got["title"] == "做 PPT"
+def _marks(plan):
+    marks = {status: mark for mark, status in _STATUS.items()}
+    return "".join(marks[step["status"]] for step in plan["steps"])
 
 
-def test_advance_on_the_last_step_completes_the_plan():
-    got = apply_plan_update(_plan("completed", "completed", "in_progress"), {"advance": True})
-    assert _statuses(got) == ["completed", "completed", "completed"]
+@pytest.mark.parametrize(
+    "before,args,after",
+    [
+        ("x>.", {"advance": True}, "xx>"),
+        ("xx>", {"advance": True}, "xxx"),
+        ("x..", {"advance": True}, "x>."),
+        (".x>", {"advance": True}, ">xx"),  # 前面还有落下的待办 → 回头开始那一步
+        (">...", {"done": [1, 2], "start": 4}, "xx.>"),
+        ("x>.", {"start": 3}, "x.>"),  # 原来进行中的退回待办
+        (">..", {"advance": True, "start": 3}, "..>"),  # start 优先于 advance
+        (">..", {"done": "[1]", "start": "2"}, "x>."),  # 模型可能把序号传成字符串
+        (">.", {"done": 1}, "x."),
+        (">.", '{"advance": true}', "x>"),  # 供应商可能把参数整段当字符串回传
+    ],
+)
+def test_increments_resolve_to_a_full_plan(before, args, after):
+    stored = {**_plan(before), "settled": False, "updated_at": "x"}  # 库里的清单带额外字段
+    assert apply_plan_update(stored, args) == _plan(after)
 
 
-def test_advance_without_a_running_step_starts_the_first_pending():
-    got = apply_plan_update(_plan("completed", "pending", "pending"), {"advance": True})
-    assert _statuses(got) == ["completed", "in_progress", "pending"]
-
-
-def test_advance_wraps_to_an_earlier_pending_step():
-    """进行中的是最后一步、前面还有落下的待办 → 回头开始那一步。"""
-    got = apply_plan_update(_plan("pending", "completed", "in_progress"), {"advance": True})
-    assert _statuses(got) == ["in_progress", "completed", "completed"]
-
-
-def test_done_and_start_together():
-    got = apply_plan_update(
-        _plan("in_progress", "pending", "pending", "pending"), {"done": [1, 2], "start": 4}
-    )
-    assert _statuses(got) == ["completed", "completed", "pending", "in_progress"]
-
-
-def test_start_sends_the_previous_running_step_back_to_pending():
-    got = apply_plan_update(_plan("completed", "in_progress", "pending"), {"start": 3})
-    assert _statuses(got) == ["completed", "pending", "in_progress"]
-
-
-def test_start_wins_over_advance():
-    got = apply_plan_update(_plan("in_progress", "pending", "pending"), {"advance": True, "start": 3})
-    assert _statuses(got) == ["pending", "pending", "in_progress"]
-
-
-def test_lenient_index_shapes():
-    """模型可能把序号传成字符串；能读懂就接住。"""
-    got = apply_plan_update(_plan("in_progress", "pending", "pending"), {"done": "[1]", "start": "2"})
-    assert _statuses(got) == ["completed", "in_progress", "pending"]
-    got = apply_plan_update(_plan("in_progress", "pending"), {"done": 1})
-    assert _statuses(got) == ["completed", "pending"]
-
-
-@pytest.mark.parametrize("args", [{"done": [0]}, {"done": [4]}, {"start": 9}, {"start": -1}, {"done": ["x"]}])
-def test_out_of_range_or_malformed_indexes_are_rejected(args):
+@pytest.mark.parametrize(
+    "previous,args",
+    [
+        *((_plan(">.."), {"done": done}) for done in ([0], [4], ["x"])),
+        *((_plan(">.."), {"start": start}) for start in (9, -1)),
+        *((empty, {"advance": True}) for empty in (None, {}, {"title": "空", "steps": []})),
+        (None, {"steps": [{"title": ""}]}),
+        (None, "not json"),
+    ],
+)
+def test_calls_that_cannot_apply_are_rejected(previous, args):
     with pytest.raises(ValueError):
-        apply_plan_update(_plan("in_progress", "pending", "pending"), args)
-
-
-@pytest.mark.parametrize("prev", [None, {}, {"title": "空", "steps": []}])
-def test_increment_without_a_plan_asks_for_steps(prev):
-    with pytest.raises(ValueError, match="steps"):
-        apply_plan_update(prev, {"advance": True})
-
-
-def test_several_running_steps_are_normalised_to_one():
-    got = apply_plan_update(None, _plan("in_progress", "in_progress", "pending"))
-    assert _statuses(got) == ["in_progress", "pending", "pending"]
+        apply_plan_update(previous, args)
 
 
 def test_steps_replace_the_plan_and_keep_the_title():
-    prev = _plan("completed", "in_progress", title="原标题")
-    got = apply_plan_update(
-        prev,
-        {"steps": [{"title": "新一步", "status": "in_progress"}], "advance": True, "done": [2]},
-    )
-    assert got == {"title": "原标题", "steps": [{"title": "新一步", "status": "in_progress"}]}
-    renamed = apply_plan_update(prev, {"title": "新标题"})
-    assert renamed["title"] == "新标题" and renamed["steps"] == prev["steps"]
-
-
-def test_json_string_arguments_and_stored_plan_shape():
-    """供应商可能把参数整段当字符串回传；库里的清单带 settled 等额外字段。"""
-    stored = {**_plan("in_progress", "pending"), "settled": False, "updated_at": "x"}
-    got = apply_plan_update(stored, '{"advance": true}')
-    assert got == {"title": "做 PPT", "steps": [
-        {"title": "第 1 步", "status": "completed"},
-        {"title": "第 2 步", "status": "in_progress"},
-    ]}
-
-
-def test_invalid_steps_are_rejected():
-    with pytest.raises(ValueError):
-        apply_plan_update(None, {"steps": [{"title": ""}]})
-    with pytest.raises(ValueError):
-        apply_plan_update(None, "not json")
+    previous = _plan("x>", title="原标题")
+    steps = [{"title": "新一步", "status": "in_progress"}]
+    # 理由混进清单就会污染用户可见的计划栏。
+    args = {"steps": steps, "advance": True, "done": [2], "explanation": "拆得太粗"}
+    assert apply_plan_update(previous, args) == {"title": "原标题", "steps": steps}
+    assert apply_plan_update(previous, {"title": "新标题"}) == _plan("x>", title="新标题")
+    assert _marks(apply_plan_update(None, _plan(">>."))) == ">.."  # 只留一个进行中
 
 
 def test_wrap_up_completes_everything_but_not_done():
-    got = apply_wrap_up(_plan("in_progress", "pending", "pending"), {"not_done": [2]})
-    assert _statuses(got) == ["completed", "pending", "completed"]
-    got = apply_wrap_up(_plan("completed", "in_progress"), {"not_done": [2]})
-    assert _statuses(got) == ["completed", "pending"]
-    assert _statuses(apply_wrap_up(_plan("in_progress", "pending"), {})) == ["completed", "completed"]
-
-
-def test_wrap_up_needs_a_plan_and_valid_indexes():
-    with pytest.raises(ValueError):
-        apply_wrap_up(None, {})
-    with pytest.raises(ValueError):
-        apply_wrap_up(_plan("in_progress"), {"not_done": [3]})
+    for before, not_done, after in ((">..", [2], "x.x"), ("x>", [2], "x."), (">.", None, "xx")):
+        args = {"not_done": not_done} if not_done else {}
+        assert _marks(apply_wrap_up(_plan(before), args)) == after
+    for plan, args in ((None, {}), (_plan(">"), {"not_done": [3]})):
+        with pytest.raises(ValueError):
+            apply_wrap_up(plan, args)
 
 
 def test_replay_applies_each_tool_in_order_and_skips_bad_calls():
     calls = [
         ("update_plan", {"advance": True}),  # no plan yet → skipped
-        ("update_plan", {"steps": [{"title": "a", "status": "in_progress"}, {"title": "b"}, {"title": "c"}]}),
+        ("update_plan", _plan(">..")),
         ("update_plan", {"start": 9}),  # out of range → skipped
         ("update_plan", '{"advance": true}'),
         ("wrap_up", {"not_done": [3]}),
     ]
-    assert _statuses(replay_plan_calls(calls)) == ["completed", "completed", "pending"]
+    assert _marks(replay_plan_calls(calls)) == "xx."
     assert replay_plan_calls([]) is None
 
 
-def test_turn_end_closes_steps_the_answer_itself_finished():
-    """模型没调 wrap_up 就写完了回答：后面"输出结论"这类推进不了的待办步骤也一起收尾。"""
-    got = close_plan_at_turn_end(
-        _plan("completed", "in_progress", "pending", "pending"), wrapped_up=False, job_live=False
-    )
-    assert _statuses(got) == ["completed"] * 4
-
-
-def test_turn_end_keeps_what_wrap_up_left_and_finished_plans():
-    left = apply_wrap_up(_plan("completed", "in_progress", "pending"), {"not_done": [3]})
-    assert close_plan_at_turn_end(left, wrapped_up=True, job_live=False) is None
-    assert close_plan_at_turn_end(_plan("completed", "completed"), wrapped_up=False, job_live=False) is None
-    assert close_plan_at_turn_end(None, wrapped_up=False, job_live=False) is None
-
-
-def test_turn_end_with_a_live_job_only_closes_the_last_running_step():
-    assert close_plan_at_turn_end(
-        _plan("completed", "in_progress", "pending"), wrapped_up=False, job_live=True
-    ) is None
-    got = close_plan_at_turn_end(_plan("completed", "in_progress"), wrapped_up=False, job_live=True)
-    assert _statuses(got) == ["completed", "completed"]
+@pytest.mark.parametrize(
+    "marks,wrapped_up,job_live,closed",
+    [
+        # 模型没调 wrap_up 就写完了回答：后面推进不了的待办步骤也一起收尾。
+        ("x>..", False, False, "xxxx"),
+        ("xx.", True, False, None),
+        ("xx", False, False, None),
+        ("", False, False, None),
+        # 作业还在跑：只收尾最后一个进行中的步骤。
+        ("x>.", False, True, None),
+        ("x>", False, True, "xx"),
+    ],
+)
+def test_turn_end_closes_only_what_the_answer_finished(marks, wrapped_up, job_live, closed):
+    plan = _plan(marks) if marks else None
+    result = close_plan_at_turn_end(plan, wrapped_up=wrapped_up, job_live=job_live)
+    assert (result and _marks(result)) == closed

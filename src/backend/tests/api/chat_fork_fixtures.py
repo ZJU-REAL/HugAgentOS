@@ -2,14 +2,13 @@
 
 import pytest
 from core.auth.backend import UserContext, get_current_user
-from core.db.engine import Base, get_db
+from core.db.engine import get_db
 from core.db.models import ChatCompactionState, ChatMessage, ChatRun, ChatSession, ContentBlock, Project, TaskNumberCounter
 from core.db.models.command import CommandTask
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from tests.db_support import share_factory
+from tests.db_support import file_engine, share_factory
 
 
 @pytest.fixture
@@ -17,24 +16,20 @@ def fork_env(tmp_path, monkeypatch):
     from api.routes.v1.chat_forks import router
     from api.routes.v1.chats import router as chats_router
 
-    engine = create_engine(
-        f"sqlite:///{tmp_path / 'fork.db'}",
-        connect_args={"check_same_thread": False, "timeout": 15},
-    )
-    Base.metadata.create_all(
-        engine,
-        tables=[
-            ChatSession.__table__,
-            ChatMessage.__table__,
-            ChatRun.__table__,
-            TaskNumberCounter.__table__,
-            ChatCompactionState.__table__,
-            Project.__table__,
-            CommandTask.__table__,
-            # Chat deletions bump the access revision row (core.db.access_revision).
-            ContentBlock.__table__,
-        ],
-    )
+    tables = [
+        model.__table__
+        for model in (
+            ChatSession,
+            ChatMessage,
+            ChatRun,
+            TaskNumberCounter,
+            ChatCompactionState,
+            Project,
+            CommandTask,
+            ContentBlock,  # chat deletions bump the access revision row
+        )
+    ]
+    engine = file_engine(tmp_path / "fork.db", tables=tables, timeout=15)
     sessions = sessionmaker(bind=engine)
     with sessions() as db:
         db.add(
@@ -79,11 +74,7 @@ def fork_env(tmp_path, monkeypatch):
                     },
                 ),
                 ChatMessage(
-                    message_id="u2",
-                    chat_id="source",
-                    chat_seq=3,
-                    role="user",
-                    content="Future secret",
+                    message_id="u2", chat_id="source", chat_seq=3, role="user", content="Future secret"
                 ),
                 ChatMessage(
                     message_id="a2",

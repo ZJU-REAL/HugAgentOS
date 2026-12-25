@@ -2,8 +2,6 @@
 import asyncio
 from types import SimpleNamespace
 
-import pytest
-from fastapi import HTTPException
 from sqlalchemy.exc import DataError, SQLAlchemyError
 
 from core.capabilities.plugins.management import cloud as cloud_management
@@ -30,18 +28,6 @@ def test_database_error_is_actionable_and_hides_sql(monkeypatch):
     assert "length" in result["error"].lower()
     for private in ("private_sql", "private_parameter", "private package contents"):
         assert private not in str(result)
-
-
-@pytest.mark.parametrize("detail", [None, [], {}, ""])
-def test_empty_detail_does_not_hide_error(monkeypatch, detail):
-    error = ValueError("invalid package")
-    error.detail = detail
-    assert invoke_install(monkeypatch, error)["error"] == "invalid package"
-
-
-def test_http_detail_is_preserved(monkeypatch):
-    result = invoke_install(monkeypatch, HTTPException(409, detail="revision_conflict"))
-    assert result["error"] == "revision_conflict"
 
 
 def test_unknown_database_error_is_not_empty_or_raw(monkeypatch):

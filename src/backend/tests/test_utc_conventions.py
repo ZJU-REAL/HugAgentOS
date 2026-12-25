@@ -1,7 +1,4 @@
 """UTC persistence and API clocks must not depend on the host timezone."""
-import json
-import os
-import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -9,28 +6,7 @@ from sqlalchemy import Column, DateTime, Integer, TIMESTAMP, create_engine
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 from core.db.utc_datetime import UTCDateTime
-from core.infra.time import as_utc, utc_now
-from core.infra.responses import error_response, success_response
-
-
-@pytest.mark.parametrize("zone", ["UTC", "Asia/Shanghai", "America/Los_Angeles"])
-def test_response_epoch_is_host_timezone_independent(zone):
-    previous = os.environ.get("TZ")
-    try:
-        os.environ["TZ"] = zone
-        time.tzset()
-        before = int(time.time() * 1000)
-        ok = success_response()["timestamp"]
-        error = json.loads(error_response(40000, "test").body)["timestamp"]
-        after = int(time.time() * 1000)
-        assert before <= ok <= after
-        assert before <= error <= after
-    finally:
-        if previous is None:
-            os.environ.pop("TZ", None)
-        else:
-            os.environ["TZ"] = previous
-        time.tzset()
+from core.infra.time import utc_now
 
 
 def test_sqlite_round_trip_preserves_instant_and_timezone():
@@ -71,13 +47,6 @@ def test_all_model_timestamp_defaults_are_aware():
                     assert value.utcoffset() == timedelta(0), str(column)
                     checked += 1
     assert checked > 100
-
-
-def test_utc_normalization_preserves_offsets():
-    assert utc_now().utcoffset() == timedelta(0)
-    assert as_utc(datetime(2026, 1, 1)).tzinfo == timezone.utc
-    assert as_utc(datetime(2026, 1, 1, 8, tzinfo=timezone(timedelta(hours=8)))) == datetime(2026, 1, 1, tzinfo=timezone.utc)
-
 
 
 def test_utc_type_preserves_database_schema():

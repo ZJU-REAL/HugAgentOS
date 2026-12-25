@@ -131,6 +131,22 @@ def heuristic_list_field(data: Dict[str, Any]) -> Optional[Tuple[Tuple[str, ...]
     return None
 
 
+def _inject_items(
+    out: List[types.AnchorCitation],
+    items: List[Any],
+    tool_name: str,
+    tool_id: Optional[str],
+    spec: types.CitationSpec,
+    allocator: AnchorAllocator,
+) -> None:
+    for item in items:
+        if not isinstance(item, dict) or item.get("error"):
+            continue
+        aid = allocator.next_id()
+        item["cite_id"] = aid
+        out.append(item_citation(aid, tool_name, tool_id, spec, item, len(out)))
+
+
 def extract_and_inject(
     tool_name: str,
     tool_id: Optional[str],
@@ -170,29 +186,17 @@ def extract_and_inject(
         out = []
         for path in spec.items_paths:
             items = dig(data, path)
-            if not isinstance(items, list):
-                continue
-            for item in items:
-                if not isinstance(item, dict) or item.get("error"):
-                    continue
-                aid = allocator.next_id()
-                item["cite_id"] = aid
-                out.append(item_citation(aid, tool_name, tool_id, spec, item, len(out)))
+            if isinstance(items, list):
+                _inject_items(out, items, tool_name, tool_id, spec, allocator)
         return out
 
     # L3：无 spec → 启发式找唯一字典数组
     if spec is None:
         found = heuristic_list_field(data)
         if found is not None:
-            _path, items = found
             generic = types.CitationSpec(mode="list", source_type="unknown")
             out = []
-            for item in items:
-                if item.get("error"):
-                    continue
-                aid = allocator.next_id()
-                item["cite_id"] = aid
-                out.append(item_citation(aid, tool_name, tool_id, generic, item, len(out)))
+            _inject_items(out, found[1], tool_name, tool_id, generic, allocator)
             if out:
                 return out
 

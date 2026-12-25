@@ -115,36 +115,6 @@ async def test_crash_before_ack_reuses_external_effect_receipt(outbox_env, monke
 
 
 @pytest.mark.asyncio
-async def test_interactive_long_term_edits_are_admitted_before_store_effect(outbox_env, monkeypatch):
-    factory = outbox_env(backend=True)
-    ctx = MemoryContext(user_id="u1", message_id="m-edit", write_enabled=True)
-    observed = []
-
-    async def profile_effect(_ctx, fields, *, strict=False):
-        with factory() as db:
-            row = db.query(MemoryOutbox).filter_by(message_id="m-edit", job_kind="profile_edit").one()
-            observed.append(("profile", row.status, strict))
-        return [{"key": fields[0][0], "value": fields[0][1], "action": "write"}]
-
-    async def memory_effect(memory_id, text, *, strict=False):
-        with factory() as db:
-            row = db.query(MemoryOutbox).filter_by(message_id="m-edit", job_kind="memory_edit").one()
-            observed.append(("memory", row.status, strict))
-        return True
-
-    monkeypatch.setattr("core.memory.profile.upsert_fields", profile_effect)
-    monkeypatch.setattr("core.memory.service.update_memory", memory_effect)
-    stub_memory_get(monkeypatch)
-    profile_job = O.enqueue_profile_edit_job(ctx, "identity.name", "小明")
-    memory_job = O.enqueue_memory_edit_job(ctx, "mem-1", "先核验主体")
-
-    assert O.get_outbox_job(profile_job)["status"] == "pending"
-    assert (await O.consume_outbox_job(profile_job))["status"] == "succeeded"
-    assert (await O.consume_outbox_job(memory_job))["status"] == "succeeded"
-    assert observed == [("profile", "processing", True), ("memory", "processing", True)]
-
-
-@pytest.mark.asyncio
 async def test_shutdown_waits_for_real_executor_add_then_replay_uses_receipt(outbox_env, monkeypatch):
     factory = outbox_env(backend=True, closed_breaker=True, outbox_poll_interval_s=30)
     started, release = threading.Event(), threading.Event()
@@ -262,3 +232,33 @@ async def test_editing_back_to_an_old_value_creates_a_new_operation(outbox_env, 
 
     assert effects == ["B", "C", "B"]
     assert stored["text"] == "B"
+
+
+@pytest.mark.asyncio
+async def test_interactive_long_term_edits_are_admitted_before_store_effect(outbox_env, monkeypatch):
+    factory = outbox_env(backend=True)
+    ctx = MemoryContext(user_id="u1", message_id="m-edit", write_enabled=True)
+    observed = []
+
+    async def profile_effect(_ctx, fields, *, strict=False):
+        with factory() as db:
+            row = db.query(MemoryOutbox).filter_by(message_id="m-edit", job_kind="profile_edit").one()
+            observed.append(("profile", row.status, strict))
+        return [{"key": fields[0][0], "value": fields[0][1], "action": "write"}]
+
+    async def memory_effect(memory_id, text, *, strict=False):
+        with factory() as db:
+            row = db.query(MemoryOutbox).filter_by(message_id="m-edit", job_kind="memory_edit").one()
+            observed.append(("memory", row.status, strict))
+        return True
+
+    monkeypatch.setattr("core.memory.profile.upsert_fields", profile_effect)
+    monkeypatch.setattr("core.memory.service.update_memory", memory_effect)
+    stub_memory_get(monkeypatch)
+    profile_job = O.enqueue_profile_edit_job(ctx, "identity.name", "小明")
+    memory_job = O.enqueue_memory_edit_job(ctx, "mem-1", "先核验主体")
+
+    assert O.get_outbox_job(profile_job)["status"] == "pending"
+    assert (await O.consume_outbox_job(profile_job))["status"] == "succeeded"
+    assert (await O.consume_outbox_job(memory_job))["status"] == "succeeded"
+    assert observed == [("profile", "processing", True), ("memory", "processing", True)]

@@ -5,14 +5,11 @@ server calls ``/v1/auth/oa/login`` to obtain a ticket, then redirects the user's
 browser to ``/v1/auth/oa/callback?ticket=...`` to exchange it for a session cookie.
 
 Ticket properties (security-critical):
-  - **Irreversible**: random token, carries no plaintext user information;
-  - **Single use**: atomic GET+DEL on consume, discarded once used, prevents replay;
-  - **Second-level expiry**: TTL controlled by ``OA_SSO_TICKET_TTL_SECONDS`` (default 60s).
+  - random token, carries no plaintext user information; only its sha256 is stored;
+  - single use: atomic GET+DEL on consume, prevents replay;
+  - short-lived: ``OA_SSO_TICKET_TTL_SECONDS`` (default 60s).
 
-Key format: ``jx:oa_ticket:{sha256(token)}`` — consistent with session, stores the
-hash in the store rather than the raw value.
-Degrades to in-process storage when the backend has no Redis (same approach as
-session.py, dev/single-instance only).
+Degrades to in-process storage without Redis (dev/single-instance only).
 """
 from __future__ import annotations
 
@@ -58,8 +55,7 @@ async def issue_ticket(payload: Dict[str, Any]) -> str:
     token = secrets.token_urlsafe(32)
     key = _hash(token)
     ttl = _ttl_seconds()
-    body = dict(payload)
-    body["issued_at"] = datetime.now(timezone.utc).isoformat()
+    body = {**payload, "issued_at": datetime.now(timezone.utc).isoformat()}
 
     if _use_memory_store():
         _prune_expired_memory()
@@ -71,8 +67,7 @@ async def issue_ticket(payload: Dict[str, Any]) -> str:
         return token
 
     from core.infra.redis import get_redis
-    r = get_redis()
-    await r.set(f"{TICKET_KEY_PREFIX}{key}", json.dumps(body, ensure_ascii=False), ex=ttl)
+    await get_redis().set(f"{TICKET_KEY_PREFIX}{key}", json.dumps(body, ensure_ascii=False), ex=ttl)
     logger.info("oa_ticket_issued", user_id=body.get("user_id"), ttl=ttl)
     return token
 
@@ -86,20 +81,12 @@ async def consume_ticket(token: str) -> Optional[Dict[str, Any]]:
     if _use_memory_store():
         _prune_expired_memory()
         entry = process_state().MEMORY_TICKETS.pop(key, None)
-        if entry is None:
-            return None
-        return dict(entry["payload"])
+        return dict(entry["payload"]) if entry else None
 
     from core.infra.redis import get_redis
-    r = get_redis()
-    full = f"{TICKET_KEY_PREFIX}{key}"
+
     # GETDEL atomically fetches and deletes (redis ≥ 6.2); prevents concurrent replay
-    try:
-        raw = await r.getdel(full)
-    except AttributeError:  # old client lacks getdel: degrade to get + delete
-        raw = await r.get(full)
-        if raw is not None:
-            await r.delete(full)
+    raw = await get_redis().getdel(f"{TICKET_KEY_PREFIX}{key}")
     if raw is None:
         return None
     try:

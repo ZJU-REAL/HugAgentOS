@@ -1,4 +1,4 @@
-"""Behavioral regression coverage."""
+"""Provider selection and the script-runner HTTP contract."""
 
 from __future__ import annotations
 
@@ -7,39 +7,32 @@ import pytest
 
 import core.sandbox.providers.edition as edition
 from core.sandbox import ProcessRequest, SandboxConnectError, SandboxError, get_sandbox_provider
+from core.sandbox.oslayer import SandboxLaunch
 from tests.sandbox.provider_test_support import _reload_settings_and_factory
 
 pytestmark = pytest.mark.usefixtures("provider_database")
 
 
-def _patch_runner_client(monkeypatch, post_fn):
-    class FakeClient:
-        def __init__(self, *args, **kwargs):
-            pass
+class _RunnerApi:
+    """The sidecar as the provider sees it: records each call, then answers or raises."""
 
-        async def __aenter__(self):
-            return self
+    def __init__(self, monkeypatch, answer):
+        self.calls, self.answer = [], answer
+        monkeypatch.setattr(
+            "core.sandbox.providers.script_runner.provider.httpx.AsyncClient", lambda **_: self
+        )
 
-        async def __aexit__(self, *args):
-            pass
+    async def __aenter__(self):
+        return self
 
-        async def post(self, url, json=None):
-            return post_fn(url, json)
+    async def __aexit__(self, *args):
+        pass
 
-    monkeypatch.setattr("core.sandbox.providers.script_runner.provider.httpx.AsyncClient", FakeClient)
-
-
-def _fake_response(payload: dict):
-    class FakeResponse:
-        status_code = 200
-
-        def raise_for_status(self):
-            pass
-
-        def json(self):
-            return payload
-
-    return FakeResponse()
+    async def post(self, url, json=None):
+        self.calls.append((url, json))
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return httpx.Response(200, json=self.answer, request=httpx.Request("POST", url))
 
 
 def _runner_provider(monkeypatch, **env):
@@ -54,8 +47,6 @@ def test_factory_default_is_script_runner(monkeypatch):
     f.reset_provider_cache()
     p = f.get_sandbox_provider()
     assert p.name == "script_runner"
-    assert type(p).__name__ == "SessionSandboxRouter"
-    assert type(p._ordinary).__name__ == "ScriptRunnerProvider"
     assert p._for("ordinary-chat") is p._ordinary
 
 
@@ -68,79 +59,55 @@ def test_factory_unknown_raises(monkeypatch):
 
 async def test_script_runner_provider_execute_sends_correct_body(monkeypatch):
     p = _runner_provider(monkeypatch, SANDBOX_RUNNER_URL="http://test-runner:8900")
-    captured = {}
-
-    def post(url, json=None):
-        captured.update(url=url, body=json)
-        return _fake_response(
-            {"stdout": "hello", "stderr": "", "exit_code": 0, "execution_time_ms": 12, "status": "exited", "session_id": None}
-        )
-
-    _patch_runner_client(monkeypatch, post)
-    result = await p.run_to_completion(
-        ProcessRequest(
-            script_content="print(1)",
-            script_name="exec.py",
-            language="python",
-            params={"foo": "bar"},
-            timeout=30,
-            session_id="chat-1",
-            user_id="user-1",
-        )
+    answer = {"stdout": "hello", "stderr": "", "exit_code": 0, "execution_time_ms": 12}
+    api = _RunnerApi(monkeypatch, {**answer, "status": "exited", "session_id": None})
+    launch = SandboxLaunch(backend="bwrap", argv_prefix=("bwrap", "--"), env={"A": "B"})
+    fields = dict(
+        script_content="print(1)",
+        script_name="exec.py",
+        language="python",
+        params={"foo": "bar"},
+        timeout=30,
+        session_id="chat-1",
+        user_id="user-1",
     )
+    result = await p.run_to_completion(ProcessRequest(**fields, sandbox_launch=launch))
 
-    assert captured["url"] == "http://test-runner:8900/processes/start"
-    for key, val in (
-        ("script_content", "print(1)"),
-        ("script_name", "exec.py"),
-        ("language", "python"),
-        ("params", {"foo": "bar"}),
-        ("timeout", 30),
-        ("session_id", "chat-1"),
-        ("user_id", "user-1"),
-    ):
-        assert captured["body"][key] == val
+    url, body = api.calls[0]
+    assert url == "http://test-runner:8900/processes/start"
+    assert {key: body[key] for key in fields} == fields
+    # Losing the launch here would run the command unconfined.
+    assert body["sandbox_launch"] == launch.to_json()
     assert (result.stdout, result.exit_code, result.execution_time_ms) == ("hello", 0, 12)
 
 
 @pytest.mark.parametrize(
-    ("exc", "expected_cls", "match", "expect_single_call"),
+    "exc,expected,match",
     [
-        pytest.param(httpx.ReadTimeout("simulated"), SandboxError, "uncertain", True, id="never_retries_ambiguous_start"),
-        pytest.param(httpx.ConnectError("dial tcp: refused"), SandboxConnectError, "无法连接", False, id="maps_connect_error"),
+        (httpx.ReadTimeout("simulated"), SandboxError, "uncertain"),
+        (httpx.ConnectError("dial tcp: refused"), SandboxConnectError, "无法连接"),
     ],
 )
-async def test_script_runner_provider_transport_errors(monkeypatch, exc, expected_cls, match, expect_single_call):
+async def test_script_runner_provider_transport_errors(monkeypatch, exc, expected, match):
     p = _runner_provider(monkeypatch)
-    calls = 0
-
-    def post(url, json=None):
-        nonlocal calls
-        calls += 1
-        raise exc
-
-    _patch_runner_client(monkeypatch, post)
-    with pytest.raises(expected_cls, match=match):
-        await p.run_to_completion(ProcessRequest(script_content="x", script_name="x.py", language="python", timeout=10))
-    if expect_single_call:
-        assert calls == 1
+    api = _RunnerApi(monkeypatch, exc)
+    with pytest.raises(expected, match=match):
+        await p.run_to_completion(
+            ProcessRequest(script_content="x", script_name="x.py", language="python", timeout=10)
+        )
+    if isinstance(exc, httpx.ReadTimeout):
+        assert len(api.calls) == 1  # an ambiguous start is never retried
 
 
 async def test_script_runner_provider_file_and_lifecycle_calls_are_session_scoped(monkeypatch):
     provider = _runner_provider(monkeypatch, SANDBOX_RUNNER_URL="http://test-runner:8900")
-    calls = []
-
-    def post(url, json=None):
-        calls.append((url, json))
-        return _fake_response({"content_b64": "aGVsbG8=", "touched": True})
-
-    _patch_runner_client(monkeypatch, post)
+    api = _RunnerApi(monkeypatch, {"content_b64": "aGVsbG8=", "touched": True})
     await provider.put_file("chat-1", "/workspace/report.txt", b"hello", user_id="user-1")
     assert await provider.get_file("chat-1", "/workspace/report.txt", user_id="user-1") == b"hello"
     assert await provider.touch_session("chat-1") is True
     await provider.close_session("chat-1")
 
-    assert calls == [
+    assert api.calls == [
         (
             "http://test-runner:8900/put_file",
             {"session_id": "chat-1", "user_id": "user-1", "path": "/workspace/report.txt", "content_b64": "aGVsbG8="},

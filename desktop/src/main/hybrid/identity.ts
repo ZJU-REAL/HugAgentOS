@@ -1,22 +1,17 @@
 // Bridge secret, device id, cloud identity and capability token issue.
 import crypto from 'node:crypto';
-import fs from 'node:fs';
 import path from 'node:path';
 import { cloudJson, cloudSend, phrasedErrors, type HttpClient } from '../net/index.ts';
 import { sessionCookie } from '../session/index.ts';
 import { sessionStrings } from '../strings/session.ts';
 import { errorText } from '../util/errors.ts';
-import { atomicWrite } from '../util/fs.ts';
+import { atomicWrite, readOptional } from '../util/fs.ts';
 
 /** `<config_dir>/bridge.secret`: reuse when ≥ 32 chars after trim, else 64 fresh hex chars (0600). */
 export function loadOrCreateBridgeSecret(paths: { configDir: string }): string {
   const file = path.join(paths.configDir, 'bridge.secret');
-  try {
-    const trimmed = fs.readFileSync(file, 'utf8').trim();
-    if (trimmed.length >= 32) return trimmed;
-  } catch {
-    // missing or unreadable → generate
-  }
+  const existing = readOptional(file)?.toString('utf8').trim() ?? '';
+  if (existing.length >= 32) return existing;
   const secret = crypto.randomBytes(32).toString('hex');
   try {
     atomicWrite(file, secret, { mode: 0o600 });
@@ -29,14 +24,9 @@ export function loadOrCreateBridgeSecret(paths: { configDir: string }): string {
 /** Stable non-secret installation identity (`<config_dir>/device-id`, 64 hex). Throws on a corrupt file. */
 export function loadOrCreateDeviceId(paths: { configDir: string }): string {
   const file = path.join(paths.configDir, 'device-id');
-  let existing: string | null = null;
-  try {
-    existing = fs.readFileSync(file, 'utf8');
-  } catch {
-    existing = null;
-  }
-  if (existing !== null) {
-    const value = existing.trim();
+  const existing = readOptional(file);
+  if (existing) {
+    const value = existing.toString('utf8').trim();
     if (value.length === 64 && /^[0-9a-fA-F]+$/.test(value)) return value;
     throw new Error(sessionStrings.hybridDeviceIdInvalid);
   }
@@ -63,17 +53,20 @@ export async function clearCloudBridge(http: HttpClient, localBase: string, brid
 const userFailed = (detail: string) => `${sessionStrings.hybridUserFetchFailed}: ${detail}`;
 const userErrors = phrasedErrors(userFailed, (status) => userFailed(`HTTP ${status}`), userFailed);
 
+export function parseCloudBase(cloudBase: string): URL {
+  try {
+    return new URL(cloudBase);
+  } catch (error) {
+    throw new Error(sessionStrings.hybridCloudBaseInvalid(errorText(error)));
+  }
+}
+
 /**
  * `host:port` of the cloud, part of stored user ids. The local backend derives the same key from
  * the capability token (features/desktop/bridge/identity.py shell_user_center_id).
  */
 function cloudHostKey(cloudBase: string): string {
-  let url: URL;
-  try {
-    url = new URL(cloudBase);
-  } catch (error) {
-    throw new Error(sessionStrings.hybridCloudBaseInvalid(errorText(error)));
-  }
+  const url = parseCloudBase(cloudBase);
   return `${url.hostname}:${url.port || (url.protocol === 'https:' ? 443 : 80)}`;
 }
 

@@ -61,9 +61,8 @@ def prepare_component(state, inst, *, download, content_hash, after_publish=None
                     tx = registry.begin_transaction(inst.install_id, inst.generation + 1)
         # Fetched outside _prepare_lock on purpose. A name lookup can block long
         # past the HTTP timeout, and holding the lock across it stalls every other
-        # preparation — including the on-demand one the chat assembly waits on, so
-        # one unreachable cloud used to freeze the whole conversation. Releasing
-        # the lock is safe because the commit below re-validates the installation.
+        # preparation, including the on-demand one the chat assembly waits on.
+        # Releasing it is safe: the commit below re-validates the installation.
         download_started_ns = time.perf_counter_ns()
         data = download() if comp is None else None
         download_ms = (time.perf_counter_ns() - download_started_ns) / 1_000_000
@@ -131,7 +130,6 @@ def prepare_component(state, inst, *, download, content_hash, after_publish=None
 
 def ensure_cloud_ready(user_id, *, skill_keys=(), plugin_keys=(), install_ids=()):
     """按需准备当前账号的云端能力：未就绪的技能 / 插件 / 智能体先下载发布，调用方再重新解析。"""
-    from features.desktop.capabilities import registry
     if not skill_account.account_authorized_for(user_id):
         return []
     state = bridge_identity.get_state()

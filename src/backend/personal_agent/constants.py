@@ -11,8 +11,6 @@ change a name freely, never a value without a migration.
 import re
 from pathlib import Path
 
-# ---------------------------------------------------------------- vocabularies: states, kinds, events, keys
-
 # Module name and the Worker's agent profile (access, extension, ChatRun.profile in the database).
 MODULE_NAME = "personal_agent"
 # Agent profile of the agent's own turn, the Router (conversation.router.turn, extension).
@@ -57,6 +55,8 @@ COMPUTER_TOPIC = "computer"
 # Request key prefixes of PersonalWorkItem rows; history is matched with like(prefix + "%").
 # Heartbeat checks (scheduling.heartbeat, proactive_probe, proactive_tasks, tools.front_tools).
 HEARTBEAT_KEY_PREFIX = "heartbeat:"
+HEARTBEAT_EVENT = "heartbeat"  # inbox kind and extra_data key of a proactive check; scheduling.heartbeat, scheduling.proactive_text
+PROACTIVE_WEB_ONLY = "none"  # config["heartbeat"]["channel_id"] that keeps proactive messages on the web; scheduling.heartbeat, scheduling.proactive_state
 # Tasks created by a schedule: "schedule:<schedule id>:<occurrence epoch>" (scheduling.schedules, conversation.service).
 SCHEDULE_KEY_PREFIX = "schedule:"
 # Calls of the session tool; the run watcher follows the sends made this way (session_tool, session_watch).
@@ -155,8 +155,6 @@ DEFAULT_NAME = "Hugo"
 # End of the per-turn context block the Router prepends to a message (router.context, router.turn).
 CONTEXT_CLOSE = "\n</turn_context>"
 
-# ---------------------------------------------------------------- limits and timeouts
-
 # One file the agent receives, sends or moves in or out of its computer: the documented
 # "20 MiB per file" (channel_bridge, delivery, tasks.attachments, tasks.service, computer.sandbox).
 FILE_MAX_BYTES = 20 * 1024 * 1024
@@ -221,11 +219,9 @@ CONTEXT_TOTAL_MAX_CHARS = 60000
 # Workspace files the editor may change, and may read (workspace.files, scheduling.proactive_guard).
 EDIT_MAX_BYTES = 256 * 1024
 READ_MAX_BYTES = 1024 * 1024
-# Workspace tree listing (workspace.files).
+# Workspace tree listing: default page and the most one request may ask for (workspace.files, api.workspace).
 TREE_MAX_ENTRIES = 2000
-TREE_MAX_DEPTH = 8
-
-# ---------------------------------------------------------------- paths and file names
+TREE_LIMIT_MAX = 20000
 
 # Root of the permanent workspace inside the computer (workspace, api, tools, identity.capabilities).
 WORKSPACE = "/workspace"
@@ -301,8 +297,6 @@ DREAMS_FILE = "DREAMS.md"
 # Platform-written daily records, journal/YYYY-MM-DD.md.
 JOURNAL_DIR = "journal"
 
-# ---------------------------------------------------------------- patterns
-
 # A source a memory fact came from: conv-, chan- or task-<id> (memory.sources, memory.lint, memory.store).
 SOURCE_ID = re.compile(r"^(conv|chan|task)-([A-Za-z0-9_.:-]{1,120})$")
 # A dated source tag in a page, "[src: <id> | as-of: YYYY-MM-DD]" (memory.page, memory.lint, memory.lifecycle).
@@ -315,7 +309,7 @@ TAG_ID = r"[!-'*-~]{1,300}"
 TAG_KINDS = r"(?:task|approval|run|chat|email|news|pa|msg)"
 # A line that is only a tag, whatever it names. Models make tags up ("(ref: drafts)", "(ref: device:dev_1)",
 # "(security:mail)"): every line that is "(ref ...)" or "(word:id)" with an ASCII id is taken out of what
-# the user reads, and only a heartbeat.KNOWN_TAG is a matter that was told. "(run_once)", "（task:清理）" and an
+# the user reads, and only a proactive_told._KNOWN_TAG is a matter that was told. "(run_once)", "（task:清理）" and an
 # address in brackets stay: they are text (scheduling.heartbeat, router.turn).
 TAG_LINE = re.compile(r"^[ \t]*[(（][ \t]*(?:ref\b[^()（）\n]{0,300}|(?!https?[:：])[a-z][a-z_]{1,19}[:：]" + TAG_ID
                       + "|" + TAG_KINDS + r"_(?=[!-'*-~]*\d)" + TAG_ID + r")[ \t]*[)）][ \t]*$", re.MULTILINE)

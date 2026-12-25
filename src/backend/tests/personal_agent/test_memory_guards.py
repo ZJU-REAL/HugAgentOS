@@ -1,6 +1,5 @@
 """What keeps memory honest: citations, who may write the injected files, files written
 outside the store, the index after a revert, the lock and the write log's retention."""
-import threading
 from datetime import timedelta
 
 import pytest
@@ -10,13 +9,11 @@ from core.infra.time import utc_now
 from personal_agent.memory import inject, lint, store, versions
 from personal_agent.memory.models import PersonalMemoryVersion
 from personal_agent.models import PersonalAgent
-from tests.personal_agent.test_memory_foundation import agent, good_page  # noqa: F401
+from tests.personal_agent.test_memory_foundation import ZHANG, agent, good_page, locked_elsewhere  # noqa: F401
 from tests.test_personal_agent_routing import sessions  # noqa: F401
 from personal_agent.constants import (
     MEMORY_FILE, MEMORY_INDEX_FILE, MEMORY_SCHEMA_FILE, USER_FILE, WRITER_ONLINE, WRITER_USER,
 )
-
-ZHANG = "memory/person-zhang-san.md"
 
 
 def test_an_online_write_cites_its_own_turn(agent, sessions):
@@ -26,7 +23,7 @@ def test_an_online_write_cites_its_own_turn(agent, sessions):
         store.write(db, row, ZHANG, good_page(src=src), "", writer=WRITER_ONLINE, source_id=src)
         db.commit()
         # A later turn adds a line claiming the earlier turn said it: refused.
-        later = "conv-" + "later"
+        later = "conv-later"
         added = good_page(src=src, extra="- 爱喝茶 [src: " + src + " | as-of: 2026-10-03]\n")
         with pytest.raises(store.MemoryLintError):
             store.write(db, row, ZHANG, added, None, writer=WRITER_ONLINE, source_id=later)
@@ -88,21 +85,9 @@ def test_lint_levels():
 def test_a_held_lock_is_a_conflict_not_a_crash(agent, monkeypatch):
     ident, _src = agent
     monkeypatch.setattr(_pa_files, "LOCK_WAIT_SECONDS", 0.2)
-    holding, done = threading.Event(), threading.Event()
-
-    def hold():
-        with _pa_files.workspace_lock(ident):
-            holding.set()
-            done.wait(5)
-    thread = threading.Thread(target=hold)
-    thread.start()
-    holding.wait(5)
-    try:
+    with locked_elsewhere(ident):
         with pytest.raises(store.MemoryConflict):
             with store._locked(ident): pass
-    finally:
-        done.set()
-        thread.join()
     with _pa_files.workspace_lock(ident):
         with _pa_files.workspace_lock(ident):   # re-entrant in one thread
             pass

@@ -1,38 +1,18 @@
 """The plugin installation boundary must validate applications without breaking old UI."""
 
-from features.workbench.ui.contract import normalize_ui, public_contributions
-
-
-def test_workspace_application_survives_installation_and_public_projection():
-    raw = {
-        "version": 3,
-        "contributes": {
-            "modules": [{"id": "main", "entry": "web/main.html", "surface": "workspace"}],
-            "applications": [
-                {
-                    "schemaVersion": "1.0.0",
-                    "id": "reports",
-                    "title": "Reports",
-                    "target": {"kind": "plugin", "moduleId": "main"},
-                }
-            ],
-        },
-    }
-    normalized, dropped = normalize_ui(raw)
-    assert dropped == []
-    assert normalized["contributes"]["applications"][0]["id"] == "reports"
-    assert (
-        public_contributions(normalized, slug="reports")["contributes"]["modules"][0]["surface"]
-        == "workspace"
-    )
-
-
 import json
 import subprocess
 from pathlib import Path
 
 import pytest
 from features.workbench.protocol import validate_application, validate_contributions
+from features.workbench.ui.contract import normalize_ui
+
+REPORTS = {
+    "schemaVersion": "1.0.0", "id": "reports", "title": "Reports",
+    "target": {"kind": "plugin", "moduleId": "main"},
+}
+
 
 _ROOT = Path(__file__).resolve().parents[5]
 _PACKAGE = _ROOT / "packages/workbench-protocol"
@@ -80,76 +60,44 @@ def test_backend_schema_artifacts_equal_the_independent_package():
         ).read_bytes()
 
 
-def test_rejected_module_cannot_leave_a_clickable_application():
-    raw = {
-        "version": 3,
-        "contributes": {
-            "modules": [
-                {
-                    "id": "main",
-                    "entry": "web/main.html",
-                    "surface": "workspace",
-                    "resource": {"entry": "../SECRET", "callable": "not-callable"},
-                }
-            ],
-            "applications": [
-                {
-                    "schemaVersion": "1.0.0",
-                    "id": "reports",
-                    "title": "Reports",
-                    "target": {"kind": "plugin", "moduleId": "main"},
-                }
-            ],
-            "tool_views": [{"tool": "healthy_tool", "view": "list"}],
-        },
-    }
-    normalized, dropped = normalize_ui(raw)
-    assert not normalized["contributes"].get("applications")
-    assert normalized["contributes"]["tool_views"][0]["tools"] == ["healthy_tool"]
+MAIN = {"id": "main", "entry": "web/main.html", "surface": "workspace"}
+
+
+def normalized(module, tool_views):
+    contributes = {"modules": [module], "applications": [REPORTS], "tool_views": tool_views}
+    ui, dropped = normalize_ui({"version": 3, "contributes": contributes})
     assert "SECRET" not in json.dumps(dropped)
+    # Whatever was rejected, the healthy contribution survives alone.
+    assert [view["tools"] for view in ui["contributes"]["tool_views"]] == [["healthy"]]
+    return ui["contributes"], dropped
+
+
+def test_rejected_module_cannot_leave_a_clickable_application():
+    module = {**MAIN, "resource": {"entry": "../SECRET", "callable": "not-callable"}}
+    contributes, _ = normalized(module, [{"tool": "healthy", "view": "list"}])
+    assert not contributes.get("applications")
 
 
 def test_malformed_v3_legacy_view_does_not_break_healthy_application():
-    raw = {
-        "version": 3,
-        "contributes": {
-            "modules": [{"id": "main", "entry": "web/main.html", "surface": "workspace"}],
-            "applications": [
-                {
-                    "schemaVersion": "1.0.0",
-                    "id": "reports",
-                    "title": "Reports",
-                    "target": {"kind": "plugin", "moduleId": "main"},
-                }
-            ],
-            "tool_views": [
-                {
-                    "tool": "bad",
-                    "view": "list",
-                    "actions": [{"id": "a", "data_source": "ds", "params": ["SECRET"]}],
-                },
-                {"tool": "healthy", "view": "list"},
-            ],
-        },
-    }
-    normalized, dropped = normalize_ui(raw)
-    assert normalized["contributes"]["applications"][0]["id"] == "reports"
-    assert normalized["contributes"]["tool_views"][0]["tools"] == ["healthy"]
+    action = {"id": "a", "data_source": "ds", "params": ["SECRET"]}
+    bad = {"tool": "bad", "view": "list", "actions": [action]}
+    contributes, dropped = normalized(MAIN, [bad, {"tool": "healthy", "view": "list"}])
+    assert contributes["applications"][0]["id"] == "reports"
     assert any(d["name"] == "/contributes/tool_views" for d in dropped)
-    assert "SECRET" not in json.dumps(dropped)
 
 
 def test_every_official_capability_is_valid_without_weakening_availability():
     host = json.loads((_PACKAGE / "schemas/host.json").read_text())["capabilities"]
     schema = json.loads((_PACKAGE / "schemas/application.schema.json").read_text())
     assert schema["definitions"]["capabilities"]["items"]["enum"] == host
-    application = {
-        "schemaVersion": "1.0.0", "id": "reports", "title": "Reports",
-        "target": {"kind": "builtin", "componentId": "reports-page"},
-    }
-    for capability in host:
-        value = {**application, "compatibility": {"requiredCapabilities": [capability]}}
-        assert not validate_application(value, {"componentIds": ["reports-page"]})
-    unavailable = {**application, "compatibility": {"requiredCapabilities": ["lifecycle.setDirty"]}}
-    assert any(issue["code"] == "unsupported_capability" for issue in
-               validate_application(unavailable, {"componentIds": ["reports-page"], "capabilities": []}))
+    context = {"componentIds": ["reports-page"]}
+
+    def errors(capability, **limits):
+        target = {"kind": "builtin", "componentId": "reports-page"}
+        compatibility = {"requiredCapabilities": [capability]}
+        application = {**REPORTS, "target": target, "compatibility": compatibility}
+        return validate_application(application, {**context, **limits})
+
+    assert not any(errors(capability) for capability in host)
+    unavailable = errors("lifecycle.setDirty", capabilities=[])
+    assert any(issue["code"] == "unsupported_capability" for issue in unavailable)

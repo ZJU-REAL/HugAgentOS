@@ -1,8 +1,5 @@
-import { UserManagementPanel } from '../src/edition-ee/config/UserManagementPanel';
 import { useAuthStore } from '../src/stores/authStore';
 import { ConfigProvider } from 'antd';
-import { SystemModelPanel } from '../src/components/settings/SystemModelPanel';
-import { ModelsEditor } from '../src/components/admin/ModelsEditor';
 import { useEffect, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { InputArea } from '../src/components/chat/InputArea';
@@ -35,4 +32,4 @@ export function Fixture() {
     <InputArea inputRef={inputRef} fileInputRef={fileRef} send={() => { (test.voiceTest.sent as string[]).push(readComposer().input); readComposer().setInput(''); }} handleFileSelect={() => {}} removeFile={() => {}} />
   </main>;
 }
-createRoot(document.getElementById('root')!).render(<ConfigProvider theme={{ token: { motion: false } }}>{location.pathname === '/user-permissions' ? <UserManagementPanel token="fixture-only" /> : location.pathname === '/model-settings' ? <SystemModelPanel /> : location.pathname === '/model-admin' ? <ModelsEditor token="fixture-only" /> : <Fixture />}</ConfigProvider>);
+createRoot(document.getElementById('root')!).render(<ConfigProvider theme={{ token: { motion: false } }}><Fixture /></ConfigProvider>);

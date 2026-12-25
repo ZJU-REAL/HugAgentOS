@@ -84,11 +84,10 @@ class SandboxPool:
         sbx: Any,
         *,
         reuse: bool,
-        destroy: bool = True,
         can_destroy: Callable[[], bool] | None = None,
     ) -> None:
         bucket = self._buckets[kind]
-        allowed = lambda: destroy and (can_destroy is None or can_destroy())
+        allowed = can_destroy or (lambda: True)
         async with self._dispatch_lock:
             bucket.in_flight -= 1
             if reuse and allowed() and len(bucket.idle) < bucket.max_idle:
@@ -185,26 +184,23 @@ class SandboxPool:
                 with background():
                     sbx = await bucket.factory()
             except asyncio.CancelledError:
-                async with self._dispatch_lock:
-                    bucket.in_flight -= 1
+                await self._unreserve(bucket)
                 raise
             except SandboxCapacityExhausted:
-                async with self._dispatch_lock:
-                    bucket.in_flight -= 1
+                await self._unreserve(bucket)
                 return
             except Exception as e:  # noqa: BLE001
                 logger.warning("[sandbox-pool] refill kind=%s factory failed: %s", kind, e)
-                async with self._dispatch_lock:
-                    bucket.in_flight -= 1
+                await self._unreserve(bucket)
                 await asyncio.sleep(2)
                 continue
             async with self._dispatch_lock:
                 bucket.in_flight -= 1
-                pass_to_destroy = sbx if (self._closed or len(bucket.idle) >= bucket.max_idle) else None
-                if pass_to_destroy is None:
+                surplus = self._closed or len(bucket.idle) >= bucket.max_idle
+                if not surplus:
                     bucket.idle.append(sbx)
-            if pass_to_destroy is not None:
-                await self._safe_destroy(pass_to_destroy)
+            if surplus:
+                await self._safe_destroy(sbx)
                 return
 
     async def _safe_destroy(self, sbx: Any) -> None:

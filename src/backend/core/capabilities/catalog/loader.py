@@ -13,8 +13,6 @@ from core.capabilities.catalog.common import _item, _read_raw_catalog
 
 _LOGGER = logging.getLogger(__name__)
 
-# ── In-memory catalog cache (keyed by its sources) ─────────────────────────
-
 
 def invalidate_catalog_cache() -> None:
     process_state().CATALOG_CACHE.clear()
@@ -34,9 +32,6 @@ def _write_catalog_file(data: Dict[str, Any]) -> None:
     catalog_common.CATALOG_PATH.write_text(
         json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
-
-
-# ── Default catalog construction ───────────────────────────────────────────
 
 
 def _load_builtin_skill_metadata() -> Tuple[List[Any], bool]:
@@ -103,16 +98,13 @@ def _repository_defaults() -> Dict[str, Any]:
 def _build_repository_defaults() -> Tuple[Dict[str, Any], bool]:
     """``(defaults, complete)``: complete is False when a source could not be read."""
     complete = True
-    # Import lazily to avoid any startup surprises.
     try:
-        from core.config.mcp_config import MCP_SERVERS
-        mcp_servers = MCP_SERVERS
+        from core.config.mcp_config import MCP_SERVERS as mcp_servers
     except Exception as e:
         _LOGGER.warning(f"Failed to load MCP servers: {e}")
         mcp_servers = {}
         complete = False
 
-    # Build MCP items from mcp_config.py with auto-extracted detail field
     try:
         from core.config.display_names import MCP_SERVER_DESCRIPTIONS as _MCP_ZH_DESC
         from core.config.display_names import MCP_SERVER_DISPLAY_NAMES as _MCP_ZH_NAMES
@@ -130,21 +122,20 @@ def _build_repository_defaults() -> Tuple[Dict[str, Any], bool]:
         for k in mcp_servers
     ]
 
-    skill_items: List[Dict[str, Any]] = []
     builtin_skills, skills_complete = _load_builtin_skill_metadata()
     complete = complete and skills_complete
-    for metadata in builtin_skills:
-        skill_items.append(
-            _item(
-                item_id=metadata.id,
-                kind="tool_bundle",
-                name=metadata.name,
-                description=metadata.description,
-                enabled=True,
-                version=metadata.version,
-                config={"tags": metadata.tags},
-            )
+    skill_items = [
+        _item(
+            item_id=metadata.id,
+            kind="tool_bundle",
+            name=metadata.name,
+            description=metadata.description,
+            enabled=True,
+            version=metadata.version,
+            config={"tags": metadata.tags},
         )
+        for metadata in builtin_skills
+    ]
     if not skill_items:
         skill_items = [
             _item(
@@ -157,30 +148,19 @@ def _build_repository_defaults() -> Tuple[Dict[str, Any], bool]:
             )
         ]
 
-    agent_items: List[Dict[str, Any]] = []
-
     return {
         "skills": skill_items,
-        "agents": agent_items,
+        "agents": [],
         "mcp": mcp_items,
         "kb": [],
     }, complete
 
 
-# ── Dynamic spec loading ──────────────────────────────────────────────────
-
-
-# ── Sync & attach ─────────────────────────────────────────────────────────
-
-
-def _strip_static_detail_fields(data: Dict[str, Any]) -> bool:
-    changed = False
+def _strip_static_detail_fields(data: Dict[str, Any]) -> None:
     for key in ("skills", "mcp"):
         for item in (data.get(key) if isinstance(data.get(key), list) else ()):
-            if isinstance(item, dict) and "detail" in item:
+            if isinstance(item, dict):
                 item.pop("detail", None)
-                changed = True
-    return changed
 
 
 def _filter_to_static_defaults(data: Dict[str, Any], defaults: Dict[str, Any]) -> None:
@@ -218,10 +198,9 @@ def ensure_default_catalog() -> Dict[str, Any]:
 def load_catalog(*, include_runtime_details: bool = True, fresh: bool = False) -> Dict[str, Any]:
     """Load catalog.json; if missing or invalid, recreate defaults.
 
-    Results are cached in-memory until a source changes (see the module
-    docstring). ``fresh`` skips the cached copy (and refreshes it) for callers
-    that must observe the latest administrator choices. The caller owns the
-    returned copy.
+    Results are cached in-memory until a source changes (``_source_key``).
+    ``fresh`` skips the cached copy (and refreshes it) for callers that must
+    observe the latest administrator choices. The caller owns the returned copy.
     """
     return copy.deepcopy(shared_catalog(include_runtime_details=include_runtime_details, fresh=fresh))
 
@@ -291,7 +270,7 @@ def shared_catalog(*, include_runtime_details: bool = True, fresh: bool = False)
 @dataclass
 class LoaderState:
     # include_runtime_details -> (source key, catalog)
-    CATALOG_CACHE: Dict[bool, Tuple[Any, Dict[str, Any]]] = field(default_factory=lambda: {})
+    CATALOG_CACHE: Dict[bool, Tuple[Any, Dict[str, Any]]] = field(default_factory=dict)
     # Built from code only; set once a build read every source.
     REPOSITORY_DEFAULTS: Optional[Dict[str, Any]] = None
 

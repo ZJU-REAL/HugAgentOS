@@ -7,7 +7,7 @@ parameter lists from sprawling across the project.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal, Optional
 
 Confidentiality = Literal["public", "internal", "sensitive"]
@@ -67,15 +67,4 @@ class MemoryContext:
 
     def with_confidentiality(self, level: Confidentiality) -> "MemoryContext":
         """Return a copy that differs only in the confidentiality field."""
-        return MemoryContext(
-            user_id=self.user_id,
-            workspace_id=self.workspace_id,
-            chat_id=self.chat_id,
-            allowed_levels=self.allowed_levels,
-            confidentiality=level,
-            actor=self.actor,
-            write_enabled=self.write_enabled,
-            scope_user_id=self.scope_user_id,
-            message_id=self.message_id,
-            effect_id=self.effect_id,
-        )
+        return replace(self, confidentiality=level)

@@ -13,6 +13,7 @@ import os
 import shutil
 import tempfile
 import threading
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -21,8 +22,10 @@ from core.capabilities.skills.registry import (
     AgentSkillSpec,
     _load_skill_from_str,
     load_skill_metadata_from_str,
+    parse_scripts_json,
 )
 from core.capabilities.constants import SKILL_MD_NAME
+from core.capabilities.skills.loader import MultiSourceSkillLoader
 
 logger = logging.getLogger(__name__)
 
@@ -38,11 +41,6 @@ class OverrideSkillLoader:
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._base, name)
-
-    # ── Draft resolution ────────────────────────────────────────────────
-
-    def is_draft(self, skill_id: str) -> bool:
-        return skill_id in self._drafts
 
     def draft_files(self, skill_id: str) -> Dict[str, Any]:
         draft = self._drafts[skill_id]
@@ -75,8 +73,6 @@ class OverrideSkillLoader:
         if root is not None:
             shutil.rmtree(root, ignore_errors=True)
 
-    # ── Loader surface ──────────────────────────────────────────────────
-
     def load_all_metadata(self) -> Dict[str, AgentSkillMetadata]:
         merged = dict(self._base.load_all_metadata() or {})
         for skill_id in self._drafts:
@@ -86,14 +82,10 @@ class OverrideSkillLoader:
                 logger.warning("draft skill %s has invalid frontmatter: %s", skill_id, exc)
                 continue
             previous = merged.get(skill_id)
-            merged[skill_id] = AgentSkillMetadata(
+            merged[skill_id] = replace(
+                meta,
                 id=skill_id,
-                name=meta.name,
-                description=meta.description,
                 version=DRAFT_VERSION,
-                tags=meta.tags,
-                allowed_tools=meta.allowed_tools,
-                mcp_server_ids=meta.mcp_server_ids,
                 skill_path=(previous.skill_path if previous else f"draft:{skill_id}"),
             )
         return merged
@@ -108,30 +100,21 @@ class OverrideSkillLoader:
             return None
         files = self.draft_files(skill_id)
         from core.capabilities.skills import script_discovery
-        from core.capabilities.skills.registry import parse_scripts_json
 
         scripts: List[Dict] = []
         if files.get("_scripts.json"):
             try:
                 scripts = parse_scripts_json(files["_scripts.json"])
             except Exception:  # noqa: BLE001
-                scripts = []
+                pass
         if not scripts:
-            scripts = script_discovery.auto_detect_scripts(files, _DraftInfo()) or []
-        return AgentSkillSpec(
+            scripts = script_discovery.auto_detect_scripts(files, _DraftInfo())
+        return replace(
+            spec,
             id=skill_id,
-            name=spec.name,
-            description=spec.description,
             version=DRAFT_VERSION,
-            instructions=spec.instructions,
-            inputs=spec.inputs,
-            outputs=spec.outputs,
-            tags=spec.tags,
-            allowed_tools=spec.allowed_tools,
-            mcp_server_ids=spec.mcp_server_ids,
             extra_files=sorted(files),
             base_dir=self.draft_dir(skill_id),
-            examples=spec.examples,
             executable_scripts=scripts,
             skill_path=f"draft:{skill_id}",
         )
@@ -146,32 +129,11 @@ class OverrideSkillLoader:
             return self.draft_dir(skill_id)
         return self._base.get_skill_dir(skill_id)
 
-
     def get_skill_source(self, skill_id: str) -> Optional[str]:
         return self._base.get_skill_source(skill_id) or ("admin" if skill_id in self._drafts else None)
 
-    def get_skill_owner(self, skill_id: str) -> Optional[str]:
-        return self._base.get_skill_owner(skill_id)
-
-    def register_skills_to_toolkit(self, toolkit, skill_ids: Optional[List[str]] = None) -> int:
-        from core.capabilities.skills.runtime_loader import RuntimeNamedSkillLoader
-
-        metadata = self.load_all_metadata()
-        count = 0
-        for sid in skill_ids if skill_ids is not None else list(metadata):
-            if sid not in metadata:
-                continue
-            try:
-                skill_dir = self.get_skill_dir(sid)
-                if skill_dir is None:
-                    continue
-                toolkit.skill_loaders.append(
-                    RuntimeNamedSkillLoader(skill_dir, sid, getattr(self._base, "capability_run", None))
-                )
-                count += 1
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("Failed to register skill '%s': %s", sid, exc)
-        return count
+    # Same registration; it resolves metadata and directories through this class's overrides.
+    register_skills_to_toolkit = MultiSourceSkillLoader.register_skills_to_toolkit
 
 
 class _DraftInfo:

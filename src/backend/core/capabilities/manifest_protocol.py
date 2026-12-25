@@ -13,17 +13,10 @@ import copy
 import hashlib
 import json
 from typing import Any, Dict, List, Optional
-from core.capabilities.constants import SKILL_MD_NAME
+from core.capabilities.constants import EXECUTOR_META_KEY, SKILL_MD_NAME
 
 CAPABILITY_MANIFEST_VERSION = 2
 
-_PUBLIC_TOOL_KEYS = (
-    "name",
-    "title",
-    "description",
-    "inputSchema",
-    "outputSchema",
-)
 _PUBLIC_ANNOTATION_KEYS = (
     "title",
     "readOnlyHint",
@@ -44,7 +37,6 @@ class CapabilityManifestStaleError(CapabilityManifestError):
 def canonical_hash(value: Any) -> str:
     payload = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
-
 
 
 def token_claims(token: str) -> Dict[str, Any]:
@@ -82,22 +74,19 @@ def public_tool_schema(raw: Any) -> Optional[Dict[str, Any]]:
         "inputSchema": schema,
     }
     # Only the versioned execution declaration crosses the boundary; arbitrary metadata does not.
-    from core.capabilities.constants import EXECUTOR_META_KEY
     meta = raw.get("_meta") or raw.get("meta") or {}
     if isinstance(meta, dict) and EXECUTOR_META_KEY in meta:
         public["_meta"] = {EXECUTOR_META_KEY: copy.deepcopy(meta[EXECUTOR_META_KEY])}
-    for key in _PUBLIC_TOOL_KEYS:
-        if key in {"name", "description", "inputSchema"}:
-            continue
+    for key in ("title", "outputSchema"):
         value = raw.get(key)
-        if value is not None and isinstance(value, (str, dict, list, bool, int, float)):
+        if isinstance(value, (str, dict, list, bool, int, float)):
             public[key] = value
     annotations = raw.get("annotations")
     if isinstance(annotations, dict):
         safe_annotations = {
             key: annotations[key]
             for key in _PUBLIC_ANNOTATION_KEYS
-            if key in annotations and isinstance(annotations[key], (str, bool))
+            if isinstance(annotations.get(key), (str, bool))
         }
         if safe_annotations:
             public["annotations"] = safe_annotations
@@ -143,8 +132,7 @@ def validate_manifest(raw: Any) -> Dict[str, Any]:
         for tool in tools:
             if public_tool_schema(tool) != tool:
                 raise CapabilityManifestError("manifest tool schema is incomplete")
-        expected_schema_hash = canonical_hash(tools)
-        if str(server.get("schema_hash") or "") != expected_schema_hash:
+        if str(server.get("schema_hash") or "") != canonical_hash(tools):
             raise CapabilityManifestError("manifest server schema hash mismatch")
         server["server_id"] = server_id
         normalized.append(server)

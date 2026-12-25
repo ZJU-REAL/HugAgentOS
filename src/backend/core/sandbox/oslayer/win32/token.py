@@ -1,13 +1,10 @@
 """Low-integrity token construction.
 
-The sandbox token is the current process token with every privilege removed
-(``CreateRestrictedToken`` with ``DISABLE_MAX_PRIVILEGE``; ``SeChangeNotify`` is
-put back because path traversal fails without it) and its integrity level set to
-Low. Mandatory integrity control does the confining from there: a Low process
-may not write any object labeled higher, and Windows treats an unlabeled object
-as Medium, so the token can write exactly the paths the launcher labeled Low —
-not the user's profile, not the registry, not another process. Why this replaced
-the restricted-token port is recorded in
+The sandbox token is the current process token without privileges (``DISABLE_MAX_PRIVILEGE``;
+``SeChangeNotify`` is put back because path traversal fails without it) at Low integrity. A
+Low process may not write any object labeled higher, and Windows treats an unlabeled object
+as Medium, so it can write exactly the paths the launcher labeled Low: not the user's
+profile, the registry or another process. The design is recorded in
 ``internal design docs``.
 """
 

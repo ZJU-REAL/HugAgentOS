@@ -12,11 +12,11 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 
-from core.auth.agent_api_scope import enforce_agent_api_route
-from core.auth.backend import UserContext
+from core.auth.backend import require_api_key_context
 from core.db.engine import SessionLocal
+from core.db.threads import run_in_session
 from core.infra.responses import error_response
-from core.auth.api_keys import api_key_token_from_header, resolve_api_key_identity
+from core.auth.api_keys import api_key_token_from_header
 from core.auth.agent_api import begin_agent_api_call, call_log_tracking, fail_agent_api_call, make_agent_api_scope
 
 
@@ -33,33 +33,13 @@ class AgentApiScopeMiddleware:
         if raw is None and not public:
             return await self.app(scope, receive, send)
 
-        def authorize():
-            with SessionLocal() as db:
-                identity = resolve_api_key_identity(db, raw)
-                if identity is None:
-                    raise HTTPException(status_code=401, detail="Invalid or expired API key")
-                owner, key = identity
-                context = UserContext(
-                    user_id=owner.user_id,
-                    user_center_id=owner.user_center_id or "",
-                    username=owner.username,
-                    api_key_id=key.id,
-                    api_key_agent_id=key.agent_id,
-                    api_key_project_id=key.project_id,
-                )
-                enforce_agent_api_route(request, db, context)
-                from core.auth.project_api_scope import enforce_project_api_route
-
-                enforce_project_api_route(request, db, context)
-                return context
-
         try:
             if public:
                 from core.auth.public_chat import authenticate_public_request
 
                 context = await authenticate_public_request(request)
             else:
-                context = await run_in_threadpool(authorize)
+                context = await run_in_session(require_api_key_context, raw, request)
         except HTTPException as exc:
             detail = exc.detail
             if isinstance(detail, dict) and isinstance(detail.get("data"), dict):

@@ -11,40 +11,21 @@ import os
 import pytest
 import core.sandbox.workspace.mounts as lm
 
-def test_ensure_link_creates_symlink_to_real_folder(tmp_path):
-    real = tmp_path / "proj"
-    real.mkdir()
-    ws = tmp_path / "ws"
-    link = lm.ensure_local_project_link("myproj", str(real), workspace_root=str(ws))
-    assert os.path.islink(link) or lm._is_junction(link)
-    assert os.path.realpath(link) == os.path.realpath(str(real))
-    assert link == str(ws / "local" / "myproj")
+def _link(slug, folder, ws):
+    return lm.ensure_local_project_link(slug, str(folder), workspace_root=str(ws))
 
 
-def test_ensure_link_is_idempotent(tmp_path):
-    real = tmp_path / "proj"
-    real.mkdir()
-    ws = tmp_path / "ws"
-    a = lm.ensure_local_project_link("s", str(real), workspace_root=str(ws))
-    b = lm.ensure_local_project_link("s", str(real), workspace_root=str(ws))
-    assert a == b and (os.path.islink(b) or lm._is_junction(b))
-
-
-def test_ensure_link_repoints_when_target_changes(tmp_path):
-    r1 = tmp_path / "p1"
-    r1.mkdir()
-    r2 = tmp_path / "p2"
-    r2.mkdir()
-    ws = tmp_path / "ws"
-    lm.ensure_local_project_link("s", str(r1), workspace_root=str(ws))
-    link = lm.ensure_local_project_link("s", str(r2), workspace_root=str(ws))
-    assert os.path.realpath(link) == os.path.realpath(str(r2))
-
-
-def test_ensure_link_missing_folder_raises(tmp_path):
-    ws = tmp_path / "ws"
+def test_ensure_link_creates_reuses_and_repoints_the_symlink(tmp_path):
+    ws, first, second = (tmp_path / name for name in ("ws", "p1", "p2"))
+    first.mkdir()
+    second.mkdir()
+    for real in (first, first, second):
+        link = _link("myproj", real, ws)
+        assert link == str(ws / "local" / "myproj")
+        assert os.path.islink(link) or lm._is_junction(link)
+        assert os.path.realpath(link) == os.path.realpath(real)
     with pytest.raises(ValueError):
-        lm.ensure_local_project_link("s", str(tmp_path / "nope"), workspace_root=str(ws))
+        _link("myproj", tmp_path / "nope", ws)
 
 
 def test_list_local_files_skips_noise_and_lists_relative(tmp_path):
@@ -64,27 +45,21 @@ def test_list_local_files_skips_noise_and_lists_relative(tmp_path):
     assert all(i["mtime"] for i in items)
 
 
-def test_list_local_files_respects_limit(tmp_path):
-    root = tmp_path / "proj"
-    root.mkdir()
+def test_list_local_files_respects_limit_and_a_missing_directory(tmp_path):
     for i in range(10):
-        (root / f"f{i}.txt").write_text("x")
-    assert len(lm.list_local_files(str(root), limit=3)) == 3
-
-
-def test_list_local_files_missing_dir_is_empty():
-    assert lm.list_local_files("/no/such/dir/xyz") == []
+        (tmp_path / f"f{i}.txt").write_text("x")
+    assert len(lm.list_local_files(str(tmp_path), limit=3)) == 3
+    assert lm.list_local_files(str(tmp_path / "missing")) == []
 
 
 def test_ordinary_directory_is_never_replaced(tmp_path):
-    ws = tmp_path / "ws"
-    occupied = ws / "local" / "occupied"
+    occupied = tmp_path / "ws" / "local" / "occupied"
     occupied.mkdir(parents=True)
     target = tmp_path / "target"
     target.mkdir()
     with pytest.raises(ValueError):
-        lm.ensure_local_project_link("occupied", str(target), workspace_root=str(ws))
-    assert occupied.is_dir()
+        _link("occupied", target, tmp_path / "ws")
+    assert occupied.is_dir() and not occupied.is_symlink()
 
 
 @pytest.mark.skipif(os.name != "nt", reason="requires a real Windows junction")

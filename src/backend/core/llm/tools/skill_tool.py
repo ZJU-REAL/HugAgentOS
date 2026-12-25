@@ -14,7 +14,6 @@ from agentscope.tool import Toolkit
 from agentscope.tool._response import ToolChunk
 
 from core.capabilities.constants import SKILL_MD_NAME, SKILL_VIEW_ROOT
-from core.capabilities.skills.loader_factory import get_skill_loader
 from core.capabilities.skills.store.index import lists_from_metadata
 from core.harness import log_writer, run_overrides
 from core.llm.factory.tools.definitions import function_tool
@@ -33,9 +32,7 @@ def _extract_skill_id_from_skill_file(file_path: str) -> str | None:
     return (path.parent.name.strip() or None) if path.name == SKILL_MD_NAME else None
 
 
-def _build_skill_bash_hint(loader: Any, skill_id: str, skill_dir: str, spec: Any = None) -> str | None:
-    if spec is None:
-        spec = loader.load_skill_full(skill_id)
+def _build_skill_bash_hint(skill_id: str, skill_dir: str, spec: Any) -> str | None:
     if not spec:
         return None
     from core.capabilities.skills.config import model_facing_skill_dir
@@ -114,9 +111,7 @@ def _read_lines(path: str) -> list[str]:
 
 
 def _draft_skill_file(file_path: str, loader: Any) -> tuple[str, str, str] | None:
-    from core.harness.run_overrides import current
-
-    overrides = current()
+    overrides = run_overrides.current()
     if overrides is None or not overrides.skills or not hasattr(loader, "draft_dir"):
         return None
     norm = file_path.replace("\\", "/")
@@ -292,15 +287,14 @@ def register_sandboxed_view_text_file(
             if loaded_skill_ids is not None and skill_id:
                 loaded_skill_ids.add(skill_id)
             for i, block in enumerate(resp.content):
-                text = block.get("text", "") if isinstance(block, dict) else getattr(block, "text", "")
-                if "{baseDir}" in text:
+                if "{baseDir}" in block.text:
                     from core.capabilities.skills.config import model_facing_skill_dir
 
                     directory = model_facing_skill_dir(skill_id or "", skill_dir).replace(chr(92), "/")
-                    resp.content[i] = TextBlock(type="text", text=text.replace("{baseDir}", directory))
+                    resp.content[i] = TextBlock(type="text", text=block.text.replace("{baseDir}", directory))
             if skill_id:
                 spec = await asyncio.to_thread(loader.load_skill_full, skill_id)
-                if runtime_hint := _build_skill_bash_hint(loader, skill_id, skill_dir, spec=spec):
+                if runtime_hint := _build_skill_bash_hint(skill_id, skill_dir, spec):
                     resp.content.append(TextBlock(type="text", text=runtime_hint))
                 from core.harness.registry.skill_appendix import has_skill_appendix_providers, skill_appendix
 

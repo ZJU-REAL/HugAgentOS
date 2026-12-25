@@ -28,11 +28,7 @@ from integrations.lark.repository import LarkConnectionRepository
 
 logger = logging.getLogger(__name__)
 
-_IDENTITY_FIELDS = {
-    "lark_open_id": "lark_open_id",
-    "lark_name": "lark_name",
-    "tenant_key": "tenant_key",
-}
+_IDENTITY_FIELDS = ("lark_open_id", "lark_name", "tenant_key")
 
 
 class LarkService(CliConnectionService):
@@ -57,18 +53,18 @@ class LarkService(CliConnectionService):
 
         cfg_err = await lark_configuration.ensure_app_config(user_id)
         if cfg_err:
-            await self.repo.update(user_id, {"status": "error", **CLEAR_LOGIN, "last_error": cfg_err})
-            return self.status_dict(await self.repo.get(user_id))
+            return await self._update_status(
+                user_id, {"status": "error", **CLEAR_LOGIN, "last_error": cfg_err}
+            )
 
         out, err, rc = await lark_process.run_lark(user_id, DEFAULT_LOGIN_ARGS, timeout=40)
         dev = lark_parsing.parse_device_login(out)
         if rc != 0 or not (dev.get("verification_url") or dev.get("verification_url_complete")):
             tail = ((err or out or "").strip())[-200:]
-            await self.repo.update(user_id, {
+            return await self._update_status(user_id, {
                 "status": "error", **CLEAR_LOGIN,
                 "last_error": f"发起扫码登录失败，请重试。{('详情: ' + tail) if tail else ''}",
             })
-            return self.status_dict(await self.repo.get(user_id))
 
         await self.repo.update(user_id, {
             "status": "pending",
@@ -103,16 +99,12 @@ class LarkService(CliConnectionService):
         cancel_login_task(lark_state.LOGIN_TASKS, user_id)
         await lark_process.run_lark(user_id, ["auth", "logout"], timeout=30)
         purge_user_cache(lark_storage.lark_cache_dir, user_id, log_tag="lark")
-        await self.repo.update(user_id, {
+        return await self._update_status(user_id, {
             "status": "disconnected",
-            "lark_open_id": None, "lark_name": None, "tenant_key": None,
+            **dict.fromkeys(_IDENTITY_FIELDS),
             "granted_scopes": [], **CLEAR_LOGIN,
             "auth_bundle": None, "last_error": None,
         })
-        return self.status_dict(await self.repo.get(user_id))
-
-    def get_app_status(self) -> Dict[str, Any]:
-        return lark_configuration.app_status_dict()
 
     async def start_app_init(self) -> Dict[str, Any]:
         if lark_configuration.app_configured():

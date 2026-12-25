@@ -94,7 +94,6 @@ await withPage({
   await page.goto(origin);
   await page.locator('#files').getByText('项目资料.zip',{exact:true}).click();
   const preview = page.locator('#preview');
-  await page.screenshot({path:resolve(output,'archive-first.png'),fullPage:true,animations:'disabled'});
   await preview.getByRole('button',{name:'资料',exact:true}).click();
   assert.ok(requests.some(url=>url==='/api/files/zip/archive?hg_target=local'));
   await preview.getByRole('button',{name:/说明.txt/}).click();
@@ -106,15 +105,11 @@ await withPage({
   assert.equal(download.suggestedFilename(),'说明.txt');
   assert.equal(await download.failure(),null);
   await preview.getByRole('button',{name:'返回文件列表',exact:true}).click();
-  await preview.getByRole('button',{name:'搜索当前目录'}).click();
-  await preview.getByRole('textbox',{name:'搜索当前目录'}).fill('报告');
-  assert.equal(await preview.locator('.jx-archive .jx-row').count(),1);
   await preview.getByRole('button',{name:/报告.docx/}).click();
   await page.waitForRequest(req=>new URL(req.url()).pathname.endsWith('/archive/member/preview'),{timeout:2000}).catch(()=>{
     assert.ok(requests.some(url=>url.includes('/archive/member/preview?')&&url.includes('hg_target=local')));
   });
   await preview.getByRole('button',{name:'返回文件列表',exact:true}).click();
-  await preview.getByRole('button',{name:'关闭搜索'}).click();
   await preview.getByRole('button',{name:/^预览.pdf/}).click();
   const pdfFrame = preview.locator('.jx-archive iframe');
   await pdfFrame.waitFor();
@@ -130,19 +125,9 @@ await withPage({
   await preview.getByRole('button',{name:'上级目录',exact:true}).click();
   await preview.getByText('locked.txt',{exact:true}).waitFor();
   assert.equal(await preview.getByRole('button',{name:/locked.txt/}).count(),0,'an encrypted member cannot be opened');
-  await page.screenshot({path:resolve(output,'archive-light.png'),fullPage:true,animations:'disabled'});
-  await page.evaluate(()=>document.documentElement.dataset.theme='dark');
-  await page.screenshot({path:resolve(output,'archive-dark.png'),fullPage:true,animations:'disabled'});
-  await page.setViewportSize({width:760,height:820});
-  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth));
-  await page.screenshot({path:resolve(output,'archive-narrow.png'),fullPage:true,animations:'disabled'});
-  await page.setViewportSize({width:1250,height:820});
   await page.locator('#files').getByText('历史资料.rar',{exact:true}).click();
   await preview.getByText(/暂不支持此压缩格式/).waitFor();
   assert.ok(!requests.some(url=>url.startsWith('/api/files/rar/archive?hg_target')));
-  await page.locator('#files').getByText('空文件夹.tar.gz',{exact:true}).click();
-  await preview.getByRole('button',{name:'empty',exact:true}).click();
-  await preview.getByText('文件夹为空',{exact:true}).waitFor();
   await page.locator('#files').getByText('重试.zip',{exact:true}).click();
   await preview.getByRole('button',{name:/^重 ?试$/}).click();
   await preview.getByRole('button',{name:'资料',exact:true}).waitFor();

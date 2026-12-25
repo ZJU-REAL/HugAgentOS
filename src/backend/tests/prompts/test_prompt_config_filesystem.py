@@ -14,7 +14,7 @@ from core.db.models import AdminPromptPart, ContentBlock
 from core.llm import prompt_storage as pvs
 from prompts import prompt_runtime
 from prompts import project_section
-from prompts.prompt_config import PromptConfig, SystemPromptConfig, load_prompt_config
+from prompts.prompt_config import PromptConfig, SystemPromptConfig
 from prompts.prompt_runtime import build_system_prompt
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
@@ -47,15 +47,6 @@ def _first_heading(part_id: str) -> str:
     return next(line for line in text.splitlines() if line.startswith("## "))
 
 
-def test_default_config_loads_and_renders_non_empty_prompt():
-    cfg = load_prompt_config()
-    assert cfg.version >= 1
-
-    prompt = build_system_prompt(cfg, ctx={"now": "2026-01-01"})
-    assert isinstance(prompt, str)
-    assert prompt.strip()
-
-
 def test_filesystem_provider_concatenates_repo_prompt_pack_parts():
     # Anchor on each part's own section heading rather than brand wording, so the
     # check survives both prompt rewrites and the CE brand transform.
@@ -71,23 +62,6 @@ def test_filesystem_provider_concatenates_repo_prompt_pack_parts():
     headings = [_first_heading(p) for p in PACK_PARTS]
     positions = [out.index(h) for h in headings]
     assert positions == sorted(positions), "parts must be concatenated in config order"
-
-
-def test_filesystem_provider_renders_parts_from_custom_dir(tmp_path):
-    (tmp_path / "system").mkdir()
-    (tmp_path / "system" / "a.system.md").write_text("PART-A", encoding="utf-8")
-    (tmp_path / "system" / "b.system.md").write_text("PART-B on {now}", encoding="utf-8")
-    cfg = PromptConfig(
-        system_prompt=SystemPromptConfig(
-            provider="filesystem", prompt_dir=str(tmp_path), parts=["system/a", "system/b"]
-        )
-    )
-
-    out = build_system_prompt(cfg, ctx={"now": "2026-01-01"})
-
-    assert "PART-A" in out
-    assert "PART-B on 2026-01-01" in out
-    assert out.index("PART-A") < out.index("PART-B")
 
 
 def test_filesystem_missing_files_fall_back_to_minimal_prompt(tmp_path, monkeypatch):

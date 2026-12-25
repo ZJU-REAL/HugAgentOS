@@ -1,11 +1,10 @@
 """SDK binding for the user-scoped batch job action service."""
 from core.llm.factory.tools.definitions import function_tool
-import json
 from typing import Any, Dict, List, Optional
-from agentscope.message import TextBlock
 from agentscope.tool import Toolkit
 from agentscope.tool._response import ToolChunk
 from core.harness.registry.job_operations import job_operations
+from core.llm.tools._tool_helpers import resp_json
 
 def register_run_job(
     toolkit: Toolkit,
@@ -47,7 +46,7 @@ def register_run_job(
         on_conflict: str = "block",
     ) -> ToolChunk:
         payload = await execute(action=action, script_path=script_path, name=name, job_id=job_id, wait=wait, interpreter=interpreter, max_calls=max_calls, max_seconds=max_seconds, concurrency=concurrency, dest_path=dest_path, status=status, progress_wake_sec=progress_wake_sec, on_conflict=on_conflict)
-        return ToolChunk(content=[TextBlock(type="text", text=json.dumps(payload, ensure_ascii=False))])
+        return resp_json(payload)
 
     from .job_description import RUN_JOB_DESCRIPTION
     run_job.__doc__ = RUN_JOB_DESCRIPTION

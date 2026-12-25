@@ -1,7 +1,6 @@
 """Credential-free platform-curated MCP marketplace templates.
 
-Discovery templates installed per-user with personal credentials or hosted endpoints;
-the backend probes the live tool list on install before persisting the private server.
+The live tool list is probed on install, before the private server is persisted.
 """
 
 from __future__ import annotations

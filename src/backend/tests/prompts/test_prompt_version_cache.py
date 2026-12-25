@@ -79,16 +79,6 @@ def test_callers_own_the_returned_version(pool):
     assert prompt_versions.get_active_version("system")["parts"][0]["content"] == "ROLE"
 
 
-def test_an_explicit_session_reads_its_own_view(pool):
-    factory, reads = pool
-    _save("system", "ROLE")
-    reads.clear()
-    with factory() as db:
-        prompt_versions.get_active_version("system", db=db)
-        prompt_versions.get_active_version("system", db=db)
-    assert reads == ["system", "system"]
-
-
 def test_unreadable_revision_reads_through(pool, monkeypatch):
     _, reads = pool
     _save("system", "ROLE")

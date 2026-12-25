@@ -4,7 +4,7 @@
  */
 import {
   Container, Loader, ProcessTerminal, Spacer, Text, TruncatedText, TUI,
-  type Component, type Terminal,
+  type Terminal,
 } from '@mariozechner/pi-tui';
 import type {
   ActiveRun, ChatEvent, DeliveryMode, Engine, Mode, PermissionMode, QuestionAnswer, RunOptions,
@@ -16,7 +16,7 @@ import { AppEditor } from './app-editor.js';
 import { BashBlock, runBash } from './bash.js';
 import { copyToClipboard } from './clipboard.js';
 import { AppAutocomplete, HELP_TEXT, HOTKEYS_TEXT, parseCommand } from './commands.js';
-import type { ConfirmRequest, Plan, QuestionRequest } from './events.js';
+import type { ConfirmRequest, Plan, QuestionRequest, QueuedRunHandoff } from './events.js';
 import { Footer, PERMISSION_LABELS } from './footer.js';
 import { formatTokens, oneLine } from './format.js';
 import { PlanView } from './plan.js';
@@ -31,10 +31,9 @@ interface QueuedInput { text: string; mode: DeliveryMode; sent: boolean }
 interface RunState {
   runId?: string;
   abort: AbortController;
-  startedAt: number;
   cancelRequested: boolean;
   queued: QueuedInput[];
-  handoff?: { runId: string; message: string };
+  handoff?: QueuedRunHandoff;
   plan?: Plan;
 }
 
@@ -44,8 +43,6 @@ type PendingPrompt =
 
 const DOUBLE_PRESS_MS = 1000;
 const CANCEL_GRACE_MS = 3000;
-/** Backend cap on steer messages; normal sends allow 100000. */
-
 
 interface AppOptions extends RunOptions {
   /** Injected in tests; defaults to the real terminal. */
@@ -70,9 +67,9 @@ export class InteractiveApp {
   private modelLabel?: string;
   run?: RunState;
   private prompts: PendingPrompt[] = [];
-  private activePrompt?: { entry: PendingPrompt; component: Component };
+  private activePrompt?: PendingPrompt;
   private loader?: Loader;
-  private bash?: { block: BashBlock; kill: () => void };
+  private bash?: { kill: () => void };
   private bashContext: string[] = [];
   private nextMessages: string[] = [];
   private lastCtrlC = 0;
@@ -95,8 +92,6 @@ export class InteractiveApp {
     this.wireEditor();
   }
 
-  // ── Lifecycle ────────────────────────────────────────────────────────────
-
   start(): Promise<number> {
     this.buildHeader();
     this.renderStatus();
@@ -118,8 +113,7 @@ export class InteractiveApp {
   }
 
   private buildHeader(): void {
-    const v = CLI_VERSION;
-    const logo = theme.bold(theme.accent('hugagent')) + (v ? theme.dim(` v${v}`) : '');
+    const logo = theme.bold(theme.accent('hugagent')) + theme.dim(` v${CLI_VERSION}`);
     const hints = ['esc 中断', 'ctrl+c 清空/退出', '/ 命令', '! 本机命令', 'alt+enter 排队', 'ctrl+t 思考', 'ctrl+o 工具']
       .map((h) => theme.dim(h)).join(theme.muted(' · '));
     this.header.addChild(new Spacer(1));
@@ -167,8 +161,6 @@ export class InteractiveApp {
       this.tui.stop();
     } catch { /* already stopped */ }
   }
-
-  // ── Editor wiring ────────────────────────────────────────────────────────
 
   private wireEditor(): void {
     this.editor.onSubmit = (text) => { void this.submit(text); };
@@ -237,8 +229,6 @@ export class InteractiveApp {
     this.status.addChild(this.loader ?? new Spacer(1));
     if (hint) this.status.addChild(new TruncatedText(theme.dim(hint), 1, 0));
   }
-
-  // ── Input ────────────────────────────────────────────────────────────────
 
   private async submit(raw: string): Promise<void> {
     const text = raw.trim();
@@ -321,7 +311,6 @@ export class InteractiveApp {
     this.transcript.add(block);
     const { child, done } = runBash(block, this.engine.info.workspace ?? this.options.cwd, () => this.tui.requestRender());
     this.bash = {
-      block,
       kill: () => {
         block.killed = true;
         child.kill('SIGTERM');
@@ -333,8 +322,6 @@ export class InteractiveApp {
     if (!excluded) this.bashContext.push(block.contextText());
     this.tui.requestRender();
   }
-
-  // ── Runs ─────────────────────────────────────────────────────────────────
 
   private async ensureSession(text: string): Promise<string | undefined> {
     if (this.chatId) return this.chatId;
@@ -365,34 +352,25 @@ export class InteractiveApp {
     if (!chatId) return;
     const message = this.bashContext.length ? [...this.bashContext, text].join('\n\n') : text;
     this.bashContext = [];
-    const abort = new AbortController();
-    const run = this.beginRun(abort);
-    let stream: AsyncIterable<ChatEvent>;
-    try {
-      stream = this.engine.send(chatId, message, { model: this.model, signal: abort.signal });
-    } catch (error) {
-      this.transcript.error(errorMessage(error));
-      this.endRun(run);
-      return;
-    }
-    await this.follow(run, stream);
+    const run = this.beginRun();
+    await this.follow(run, () => this.engine.send(chatId, message, { model: this.model, signal: run.abort.signal }));
   }
 
-  private beginRun(abort: AbortController, runId?: string): RunState {
-    const run: RunState = { abort, startedAt: Date.now(), cancelRequested: false, queued: [], runId };
+  private beginRun(runId?: string): RunState {
+    const run: RunState = { abort: new AbortController(), cancelRequested: false, queued: [], runId };
     this.run = run;
     this.transcript.beginRun();
     this.loader = new Loader(this.tui, theme.accent, theme.muted, '工作中… (esc 中断)');
     this.renderStatus();
-    this.footer.update({ runStartedAt: run.startedAt, runState: undefined });
+    this.footer.update({ runStartedAt: Date.now(), runState: undefined });
     this.tui.requestRender();
     return run;
   }
 
-  private async follow(run: RunState, stream: AsyncIterable<ChatEvent>): Promise<void> {
+  private async follow(run: RunState, open: () => AsyncIterable<ChatEvent>): Promise<void> {
     let failed = false;
     try {
-      for await (const event of stream) {
+      for await (const event of open()) {
         if (this.run !== run) break;
         for (const signal of this.transcript.apply(event)) await this.onSignal(run, signal);
         this.tui.requestRender();
@@ -434,14 +412,12 @@ export class InteractiveApp {
         this.planBox.addChild(new PlanView(signal.plan));
         break;
       case 'queued_run':
-        run.handoff = { runId: signal.handoff.runId, message: signal.handoff.message };
+        run.handoff = signal.handoff;
         this.dropQueued(run, signal.handoff.message);
         break;
       case 'steer_applied':
         this.dropQueued(run, signal.message);
         this.transcript.beginTurn();
-        break;
-      case 'error': case 'end':
         break;
     }
   }
@@ -453,8 +429,7 @@ export class InteractiveApp {
     this.renderPending();
   }
 
-  private endRun(run: RunState): void {
-    if (this.run !== run) return;
+  private endRun(): void {
     this.run = undefined;
     this.loader?.stop();
     this.loader = undefined;
@@ -474,7 +449,7 @@ export class InteractiveApp {
       this.planBox.clear();
     }
     const leftover = run.queued;
-    this.endRun(run);
+    this.endRun();
     if (failed || interrupted || this.shuttingDown) {
       this.renderPending();
       return;
@@ -500,17 +475,8 @@ export class InteractiveApp {
 
   /** Follow a run that is already going (resume, handoff). */
   private async attach(active: ActiveRun): Promise<void> {
-    const abort = new AbortController();
-    const run = this.beginRun(abort, active.runId);
-    let stream: AsyncIterable<ChatEvent>;
-    try {
-      stream = this.engine.resume(active.runId, active.offset, abort.signal);
-    } catch (error) {
-      this.transcript.error(errorMessage(error));
-      this.endRun(run);
-      return;
-    }
-    await this.follow(run, stream);
+    const run = this.beginRun(active.runId);
+    await this.follow(run, () => this.engine.resume(active.runId, active.offset, run.abort.signal));
   }
 
   async cancelRun(): Promise<void> {
@@ -540,8 +506,6 @@ export class InteractiveApp {
     setTimeout(() => { if (this.run === run) run.abort.abort(); }, run.runId ? CANCEL_GRACE_MS : 0).unref?.();
   }
 
-  // ── Inline prompts ───────────────────────────────────────────────────────
-
   private enqueuePrompt(entry: PendingPrompt): void {
     if (this.prompts.some((p) => p.id === entry.id)) return;
     this.prompts.push(entry);
@@ -551,7 +515,7 @@ export class InteractiveApp {
   private removePrompt(id: string): boolean {
     const before = this.prompts.length;
     this.prompts = this.prompts.filter((p) => p.id !== id);
-    if (this.activePrompt?.entry.id === id) {
+    if (this.activePrompt?.id === id) {
       this.activePrompt = undefined;
       this.showNextPrompt();
     }
@@ -575,7 +539,7 @@ export class InteractiveApp {
     const component = entry.kind === 'confirm'
       ? createConfirmPrompt(entry.request, (d) => void this.answerConfirm(entry, d))
       : new QuestionPrompt(entry.request, (answers) => void this.answerQuestion(entry, answers));
-    this.activePrompt = { entry, component };
+    this.activePrompt = entry;
     this.editorContainer.clear();
     this.editorContainer.addChild(component);
     this.tui.setFocus(component);
@@ -637,8 +601,7 @@ export class InteractiveApp {
     return new Promise((resolve) => {
       const finish = (value?: string) => {
         this.activePrompt = undefined;
-        if (this.prompts.length) this.showNextPrompt();
-        else this.restoreEditor();
+        this.showNextPrompt();
         resolve(value);
       };
       const component = new TitledSelect({ title, body, items, initialValue, onSelect: (item) => finish(item.value), onCancel: () => finish() });
@@ -648,8 +611,6 @@ export class InteractiveApp {
       this.tui.requestRender();
     });
   }
-
-  // ── Slash commands ───────────────────────────────────────────────────────
 
   private async runCommand(name: string, args: string): Promise<void> {
     try {
@@ -677,7 +638,6 @@ export class InteractiveApp {
 
   private info(title: string, body: string): void {
     this.transcript.notice(theme.bold(title) + '\n' + body, theme.muted);
-    this.tui.requestRender();
   }
 
   private busy(): boolean {
@@ -728,7 +688,6 @@ export class InteractiveApp {
       this.transcript.error(`切换到 ${target} 失败：${errorMessage(error)}`);
     } finally {
       this.switching = false;
-      this.tui.requestRender();
     }
   }
 
@@ -841,7 +800,6 @@ export class InteractiveApp {
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms).unref?.());
 }
-
 
 function relativeTime(iso: string): string {
   const t = Date.parse(iso);

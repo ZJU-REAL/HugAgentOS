@@ -14,15 +14,13 @@ import type {StateExtension} from './stateExtension';
 import type {WorkspaceExtension,WorkspaceRoute} from './workspaceBridge';
 import {identityKey,createSessionRegistration} from './invalidation';
 import {createResourceExtension,type ResourceBinding,type ResourceRequest} from './resourceExtension';
-import { type ReactNode } from 'react';
 import { ActivityControls } from './ActivityControls';
-import { createActivityExtension, type ActivityContext, activityPermissions } from './activityApi';
+import { createActivityExtension, activityPermissions } from './activityApi';
 import { useActivityGrants } from './useActivityGrants';
 import {applicationText} from './externalApi';
 import {sourceLabel} from './sourceIdentity';
 import {combineExtensions} from './combineExtensions';
 import { HostButton } from './ui';
-import type { ApplicationDeclaration } from '@hugagent/workbench-protocol';
 import {X} from 'lucide-react';
 import {FrameTop,IconButton} from '../components/ui';
 import './workspace.css';
@@ -56,7 +54,7 @@ export function WorkspaceRuntime(){
  },[catalog.items]);
  return <><WorkspaceInstances active={active} ownerScope={ownerScope} load={load}
   validate={entry=>catalog.loading||!!catalog.items.find(value=>value.applicationKey===entry.identity.applicationKey&&value.availability.available&&value.binding?.installId===entry.identity.installId&&value.binding.origin.id===entry.identity.origin)}
-  register={register} onDispose={()=>{}} onBlocked={current=>{
+  register={register} onBlocked={current=>{
    if(current)openWorkspaceApplication(current.applicationKey,routes.current.get(current.applicationKey)?.path??'/');
   }} render={(entry,state,actions)=><RuntimeFrame entry={entry} state={state} actions={actions} ownerScope={ownerScope}
    active={entry.identity.applicationKey===route?.applicationKey&&entry.status!=='suspended'}
@@ -69,60 +67,50 @@ function RuntimeFrame({entry,state,actions,route,ownerScope,active,hostNavigatio
  useEffect(()=>()=>{queueMicrotask(()=>void resources.dispose());},[resources]);
  useEffect(()=>{void resources.setActive(entry.status!=='suspended');},[resources,entry.status]);
  const activity=useMemo(()=>({applicationKey:launch.applicationKey,instanceId:entry.instanceId,moduleId:launch.module.id,binding:{...launch.binding,revision:launch.revision}}),[launch,entry]);
- const seen=useRef(new Set<string>());
+ const activityExtension=useMemo(()=>createActivityExtension(activity),[activity]);
+ const permissions=activityPermissions(item.declaration.permissions??[]);
+ const grants=useActivityGrants(activity,permissions.length>0);
+ const [seen]=useState(()=>new Set<string>());
  const navigation=useMemo<WorkspaceExtension>(()=>({capabilities:['workspace.navigate'],handlers:{'workspace.navigate':(params,signal)=>{
   if(signal.aborted||entry.signal.aborted)throw new Error('cancelled');
   if(entry.status==='suspended')throw new Error('instance_inactive');
   if(!params||typeof params!=='object'||Array.isArray(params))throw new Error('invalid_navigation');
   const value=params as {path?:unknown;requestId?:unknown;replace?:unknown};const path=ownApplicationPath(value.path);
   if(typeof value.requestId!=='string'||!/^[a-zA-Z0-9:_-]{1,64}$/.test(value.requestId)||(value.replace!==undefined&&typeof value.replace!=='boolean'))throw new Error('invalid_navigation');
-  if(seen.current.has(value.requestId)||value.requestId===route.requestId)return route;
-  seen.current.add(value.requestId);if(seen.current.size>128)seen.current.delete(seen.current.values().next().value!);
+  if(seen.has(value.requestId)||value.requestId===route.requestId)return route;
+  seen.add(value.requestId);if(seen.size>128)seen.delete(seen.values().next().value!);
   openWorkspaceApplication(item.applicationKey,path,value.replace===true,value.requestId);return {path,requestId:value.requestId};
- }}}),[entry,item.applicationKey,route]);
+ }}}),[entry,item.applicationKey,route,seen]);
  const title=applicationText(item.declaration.title)+' · '+t(sourceLabel(launch.binding.origin));
  return <section aria-label={title} className="jx-workspaceFrame">
-  <ActivityWorkspace context={activity} declared={[...(item.declaration.permissions??[])]} resourceId={resourceId} render={(activityExtension,controls)=><>
-   {/* Only the visible instance owns the strip above the card; retained ones keep running without a header. */}
-   {active&&<FrameTop>
-    <WorkspaceRouteHeader active hostNavigation={hostNavigation} title={title} path={route.path}
-     views={(item.declaration.views??[]).map(view=>({...view,title:applicationText(view.title)}))}
-     label={t('应用二级导航')} onNavigate={path=>openWorkspaceApplication(item.applicationKey,path)}/>
-    {controls}
-    <IconButton label={t('关闭')} icon={<X/>} onClick={()=>void actions.close().then(ok=>{if(ok)navigateTo(pathForPanel('app_center'));})}/>
-   </FrameTop>}
-   <PluginWorkspaceFrame
-  launch={launch} instanceId={entry.instanceId} signal={entry.signal} ownerScope={ownerScope} route={route} onReady={actions.ready} onLoading={actions.loading} onFailed={actions.failed} onRetry={actions.retry}
+  {/* Only the visible instance owns the strip above the card; retained ones keep running without a header. */}
+  {active&&<FrameTop>
+   <WorkspaceRouteHeader hostNavigation={hostNavigation} title={title} path={route.path}
+    views={(item.declaration.views??[]).map(view=>({...view,title:applicationText(view.title)}))}
+    onNavigate={path=>openWorkspaceApplication(item.applicationKey,path)}/>
+   {permissions.length>0&&<ActivityControls permissions={permissions} grants={grants} resourceId={resourceId}/>}
+   <IconButton label={t('关闭')} icon={<X/>} onClick={()=>void actions.close().then(ok=>{if(ok)navigateTo(pathForPanel('app_center'));})}/>
+  </FrameTop>}
+  <PluginWorkspaceFrame
+   launch={launch} instanceId={entry.instanceId} signal={entry.signal} ownerScope={ownerScope} route={route} onReady={actions.ready} onLoading={actions.loading} onFailed={actions.failed} onRetry={actions.retry}
    theme={themeMode==='dark'||(themeMode==='system'&&systemPrefersDark())?'dark':'light'} locale={getLang()}
-   extension={combineExtensions(state,navigation,...(launch.module.resource?[resources.extension]:[]),activityExtension)} /></>} />
+   extension={combineExtensions(state,navigation,...(launch.module.resource?[resources.extension]:[]),activityExtension)} />
  </section>;
-}
-
-function ActivityWorkspace({context, declared, resourceId, render}: {
-  context: ActivityContext; declared: string[]; resourceId?: string;
-  render: (extension: ReturnType<typeof createActivityExtension>, controls: ReactNode) => ReactNode;
-}) {
-  const extension = useMemo(() => createActivityExtension(context), [context]);
-  const permissions = activityPermissions(declared);
-  const grants = useActivityGrants(context, permissions.length > 0);
-  return <>{render(extension, permissions.length > 0 && <ActivityControls permissions={permissions} grants={grants} resourceId={resourceId} />)}</>;
 }
 
 interface HeaderView {id:string;path:string;title:string}
 interface Props {
- active:boolean;hostNavigation:boolean;title:string;path:string;views:readonly HeaderView[];
- label:string;onNavigate:(path:string)=>void;
+ hostNavigation:boolean;title:string;path:string;views:readonly HeaderView[];onNavigate:(path:string)=>void;
 }
 let titleOwner:{token:symbol;previous:string;assigned:string}|undefined;
 /** Host-owned route chrome. Plugin navigation updates labels without stealing frame focus. */
-function WorkspaceRouteHeader({active,hostNavigation,title,path,views,label,onNavigate}:Props){
+function WorkspaceRouteHeader({hostNavigation,title,path,views,onNavigate}:Props){
  const heading=useRef<HTMLHeadingElement>(null);
  const lastLocation=useRef<string|undefined>(undefined);
  const view=selectedWorkspaceView(views,path);
  const caption=view?view.title+' · '+title:title;
  const pathname=path.split(/[?#]/)[0];
  useEffect(()=>{
-  if(!active)return;
   const token=Symbol('workspace-title');
   const previous=titleOwner?.previous??document.title;
   titleOwner={token,previous,assigned:caption};document.title=caption;
@@ -131,9 +119,8 @@ function WorkspaceRouteHeader({active,hostNavigation,title,path,views,label,onNa
    if(document.title===titleOwner.assigned)document.title=titleOwner.previous;
    titleOwner=undefined;
   };
- },[active,caption]);
+ },[caption]);
  useEffect(()=>{
-  if(!active){lastLocation.current=undefined;return;}
   const changed=lastLocation.current!==pathname;
   lastLocation.current=pathname;
   if(!changed || !hostNavigation)return;
@@ -143,18 +130,17 @@ function WorkspaceRouteHeader({active,hostNavigation,title,path,views,label,onNa
   if(!target || (current && current!==document.body && current!==target
    && !current.closest('button,a,[role="button"]')))return;
   target.focus({preventScroll:true});
- },[active,pathname,hostNavigation]);
+ },[pathname,hostNavigation]);
  return <div className="jx-workspaceHeader">
   <h1 ref={heading} tabIndex={-1} className="jx-workspaceHeader-title">{caption}</h1>
-  {!!views.length&&<nav aria-label={label} className="jx-workspaceHeader-views">{views.map(value=><HostButton key={value.id}
+  {!!views.length&&<nav aria-label={t('应用二级导航')} className="jx-workspaceHeader-views">{views.map(value=><HostButton key={value.id}
    tone="text" size="small" className="jx-workspaceHeader-view" aria-current={view?.id===value.id?'page':undefined}
    onClick={()=>onNavigate('/'+value.path.replace(/^\/+/,'') )}>{value.title}</HostButton>)}</nav>}
  </div>;
 }
 
-type WorkspaceView = NonNullable<ApplicationDeclaration['views']>[number];
 /** One URL match drives both module selection and the host's secondary navigation. */
-function selectedWorkspaceView<T extends Pick<WorkspaceView,'path'>>(views:readonly T[],path:string):T|undefined {
+function selectedWorkspaceView<T extends {path:string}>(views:readonly T[],path:string):T|undefined {
  const pathname=path.split(/[?#]/)[0];
  return [...views].sort((a,b)=>b.path.length-a.path.length).find(view=>{
   const prefix='/'+view.path.replace(/^\/+|\/+$/g,'');

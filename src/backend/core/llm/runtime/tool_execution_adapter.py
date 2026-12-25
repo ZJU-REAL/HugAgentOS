@@ -100,7 +100,7 @@ class DurableToolDispatch:
             from core.harness.usage import (
                 UsageAttempt,
                 attempt_status_for_exception,
-                record_usage_safely,
+                record_tool_usage,
             )
             from core.harness.tool_effect_context import CURRENT_TOOL_EFFECT
 
@@ -156,7 +156,7 @@ class DurableToolDispatch:
                 CURRENT_RUN_BINDING.reset(binding_token)
                 if effect is not None:
                     try:
-                        await record_usage_safely(
+                        await record_tool_usage(
                             self._usage_ledger,
                             UsageAttempt(
                                 run_id=run_id,

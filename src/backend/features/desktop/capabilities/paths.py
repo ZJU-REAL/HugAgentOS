@@ -64,7 +64,6 @@ def _kind_path(kind: str, *segments: str) -> Path:
     parts = [safe_segment(segment) for segment in segments]
     root = require_root()
     # Validate the whole chain once, including every intermediate directory.
-    # Nested public helpers used to revalidate the same parents three times.
     path = _assert_managed_path(root / _KIND_DIRS[kind] / Path(*parts), root)
     directory = root / _KIND_DIRS[kind]
     if not directory.is_dir():

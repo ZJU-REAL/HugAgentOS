@@ -32,7 +32,6 @@ def path_errors(root: Path, manifest: dict, tracked: list[str]) -> list[str]:
             inputs.append(rule["path"])
         inputs.extend(rule.get("paths", []))
         inputs.extend(rule.get("dockerfiles", []))
-        inputs.extend(rule.get("text_paths", []))
         inputs.extend(item["path"] for item in rule.get("files", []))
         for path in inputs:
             if not (root / path).exists():

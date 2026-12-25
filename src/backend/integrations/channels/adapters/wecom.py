@@ -18,6 +18,7 @@ from integrations.channels.adapters._common import (
     push_chunked,
 )
 from integrations.channels.protocol import ChannelCaps, InboundMsg, SendResult
+from integrations.http_client import tls_context
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +31,6 @@ class WeComAdapter:
         channel_type="wecom",
         max_message_len=2000,
         supports_markdown=False,
-        splits_long_messages=False,
         supports_long_conn=False,
         bind_mode="credentials",
         credential_fields=("app_id", "app_secret", "agent_id", "token", "aes_key"),
@@ -39,38 +39,28 @@ class WeComAdapter:
     _token_cache: Dict[str, tuple] = {}
 
     @staticmethod
-    def _cfg(conn: Any, key: str) -> str:
-        return decrypt_config_field(conn, key)
-
-    def _secret(self, conn: Any) -> str:
-        return self._cfg(conn, "app_secret")
-
-    def _agent_id(self, conn: Any) -> str:
-        return self._cfg(conn, "agent_id")
-
-    def _token(self, conn: Any) -> str:
-        return self._cfg(conn, "token")
-
-    def _aes_key(self, conn: Any) -> bytes:
-        raw = self._cfg(conn, "aes_key")
+    def _aes_key(conn: Any) -> bytes:
+        raw = decrypt_config_field(conn, "aes_key")
         return base64.b64decode(raw + "=") if raw else b""
 
     async def _access_token(self, conn: Any) -> str:
-        corpid, secret = conn.app_id, self._secret(conn)
+        corpid, secret = conn.app_id, decrypt_config_field(conn, "app_secret")
 
         async def _fetch() -> tuple[str, int]:
             _, data = await http_json(
-                "GET", f"{WECOM_API_BASE}/cgi-bin/gettoken?corpid={corpid}&corpsecret={secret}", timeout=10
+                "GET",
+                f"{WECOM_API_BASE}/cgi-bin/gettoken?corpid={corpid}&corpsecret={secret}",
+                timeout=10,
             )
             token = data.get("access_token")
             if not token:
                 raise RuntimeError(f"企业微信 access_token 获取失败: {data}")
             return token, int(data.get("expires_in", 7000))
 
-        return await cached_token(self._token_cache, corpid, _fetch)
+        return await cached_token(self._token_cache, corpid, secret, _fetch)
 
     async def validate_credentials(self, conn: Any) -> Dict[str, Any]:
-        if not conn.app_id or not self._secret(conn):
+        if not conn.app_id or not decrypt_config_field(conn, "app_secret"):
             raise RuntimeError("缺少 CorpID / Secret")
         await self._access_token(conn)
         return {"app_id": conn.app_id}
@@ -85,7 +75,9 @@ class WeComAdapter:
 
     @staticmethod
     def _signature(token: str, timestamp: str, nonce: str, encrypt: str) -> str:
-        return hashlib.sha1("".join(sorted([token, timestamp, nonce, encrypt])).encode("utf-8")).hexdigest()
+        return hashlib.sha1(
+            "".join(sorted([token, timestamp, nonce, encrypt])).encode("utf-8")
+        ).hexdigest()
 
     def verify_webhook(self, conn: Any, headers: Dict[str, str], body: bytes) -> bool:
         sig = headers.get("msg_signature") or ""
@@ -93,7 +85,7 @@ class WeComAdapter:
             return False
         return (
             self._signature(
-                self._token(conn),
+                decrypt_config_field(conn, "token"),
                 headers.get("timestamp") or "",
                 headers.get("nonce") or "",
                 headers.get("_encrypt") or "",
@@ -101,7 +93,9 @@ class WeComAdapter:
             == sig
         )
 
-    def decrypt_webhook(self, conn: Any, body: bytes, headers: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    def decrypt_webhook(
+        self, conn: Any, body: bytes, headers: Optional[Dict[str, str]] = None
+    ) -> Dict[str, Any]:
         try:
             encrypt = (ET.fromstring(body.decode("utf-8")).findtext("Encrypt") or "").strip()
         except Exception:  # noqa: BLE001
@@ -119,7 +113,10 @@ class WeComAdapter:
     def verify_url(self, conn: Any, params: Dict[str, str]) -> str:
         echostr = params.get("echostr") or ""
         if not echostr or self._signature(
-            self._token(conn), params.get("timestamp") or "", params.get("nonce") or "", echostr
+            decrypt_config_field(conn, "token"),
+            params.get("timestamp") or "",
+            params.get("nonce") or "",
+            echostr,
         ) != (params.get("msg_signature") or ""):
             raise ValueError("企业微信 URL 校验签名不匹配")
         return self._aes_decrypt(conn, echostr)
@@ -162,7 +159,9 @@ class WeComAdapter:
             raw={"wecom_from_user": from_user, "wecom_chat_id": chat_id},
         )
 
-    async def _send_app_message(self, conn: Any, inbound: InboundMsg, msgtype: str, body: Dict[str, Any]) -> SendResult:
+    async def _send_app_message(
+        self, conn: Any, inbound: InboundMsg, msgtype: str, body: Dict[str, Any]
+    ) -> SendResult:
         try:
             token = await self._access_token(conn)
             from_user = (inbound.raw or {}).get("wecom_from_user") or inbound.sender_id
@@ -172,7 +171,8 @@ class WeComAdapter:
                 payload = {"chatid": chat_id, "msgtype": msgtype, **body}
             else:
                 url = f"{WECOM_API_BASE}/cgi-bin/message/send?access_token={token}"
-                payload = {"touser": from_user, "agentid": self._agent_id(conn), "msgtype": msgtype, **body}
+                agent_id = decrypt_config_field(conn, "agent_id")
+                payload = {"touser": from_user, "agentid": agent_id, "msgtype": msgtype, **body}
             _, data = await http_json("POST", url, json=payload)
         except Exception as exc:  # noqa: BLE001
             return SendResult.fail("transient", str(exc))
@@ -185,26 +185,36 @@ class WeComAdapter:
         return await self._send_app_message(conn, inbound, "text", {"text": {"content": text}})
 
     async def push(self, conn: Any, inbound: InboundMsg, content: str) -> SendResult:
-        return await push_chunked(lambda c: self.send_text(conn, inbound, c), content, self.caps.max_message_len)
+        return await push_chunked(
+            lambda c: self.send_text(conn, inbound, c), content, self.caps.max_message_len
+        )
 
     async def edit_message(self, conn: Any, message_id: str, text: str) -> SendResult:
         return SendResult.fail("bad_format", "企业微信不支持编辑消息")
 
-    async def download_resource(self, conn: Any, inbound: InboundMsg, attachment: Dict[str, Any]) -> Optional[bytes]:
+    async def download_resource(
+        self, conn: Any, inbound: InboundMsg, attachment: Dict[str, Any]
+    ) -> Optional[bytes]:
         media_id = attachment.get("key")
         if not media_id:
             return None
         try:
             token = await self._access_token(conn)
-            async with httpx.AsyncClient(timeout=30) as client:
-                resp = await client.get(f"{WECOM_API_BASE}/cgi-bin/media/get?access_token={token}&media_id={media_id}")
-            if resp.status_code == 200 and not resp.headers.get("content-type", "").startswith("application/json"):
+            async with httpx.AsyncClient(timeout=30, verify=tls_context()) as client:
+                resp = await client.get(
+                    f"{WECOM_API_BASE}/cgi-bin/media/get?access_token={token}&media_id={media_id}"
+                )
+            if resp.status_code == 200 and not resp.headers.get("content-type", "").startswith(
+                "application/json"
+            ):
                 return resp.content
         except Exception:  # noqa: BLE001
             logger.exception("[wecom] 媒体下载失败 media_id=%s", media_id)
         return None
 
-    async def push_file(self, conn: Any, inbound: InboundMsg, content: bytes, filename: str, mime_type: str) -> SendResult:
+    async def push_file(
+        self, conn: Any, inbound: InboundMsg, content: bytes, filename: str, mime_type: str
+    ) -> SendResult:
         mtype = "image" if (mime_type or "").startswith("image/") else "file"
         try:
             token = await self._access_token(conn)

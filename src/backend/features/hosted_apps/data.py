@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from itertools import groupby
 from uuid import uuid4
 
 from core.infra.time import utc_now
@@ -76,11 +77,7 @@ class ApplicationDataService:
 
     def define_table(self, app_id: str, owner: str, definition: TableDefinition) -> dict:
         with write_connection(self.engine) as conn:
-            app = conn.execute(
-                select(applications).where(applications.c.id == app_id, applications.c.user_id == owner).with_for_update()
-            ).mappings().first()
-            if not app:
-                raise HTTPException(404, "Application not found")
+            app = owned_application(conn, app_id, owner, for_update=True)
             tables, dumped = dict(app["tables"]), definition.model_dump()
             if definition.name in tables:
                 if tables[definition.name] != dumped:
@@ -96,8 +93,7 @@ class ApplicationDataService:
     def insert(self, app_id: str, owner: str, name: str, batch: RecordBatch, *, public=False) -> dict:
         try:
             with write_connection(self.engine) as conn:
-                conn.execute(select(applications.c.id).where(applications.c.id == app_id).with_for_update()).first()
-                app = owned_application(conn, app_id, owner)
+                app = owned_application(conn, app_id, owner, for_update=True)
                 definition = table_definition(app, name)
                 if public and not definition.public_insert:
                     raise HTTPException(403, "Visitor submissions are disabled")
@@ -117,8 +113,10 @@ class ApplicationDataService:
                     raise HTTPException(409, "Application record quota exceeded")
                 rows = [dict(validated_row(definition, r), id=uuid4().hex, version=1, created_at=utc_now()) for r in batch.rows]
                 with application_role(conn, app_id):
-                    for row in rows:
-                        conn.execute(insert(table).values(**row))
+                    # Rows naming the same columns go in one statement; an omitted JSON column
+                    # stays SQL NULL, which an explicit None would not.
+                    for _, alike in groupby(rows, key=lambda row: tuple(row)):
+                        conn.execute(insert(table), list(alike))
                 result = {"items": [json_record(r) for r in rows]}
                 if batch.request_key:
                     conn.execute(insert(operations).values(app_id=app_id, request_key=batch.request_key, body_hash=digest, result=result))

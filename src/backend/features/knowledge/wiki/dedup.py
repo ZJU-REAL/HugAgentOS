@@ -6,8 +6,7 @@ import logging
 from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 from features.knowledge.models import KBWikiPage
-from core.evolution.assessment.similarity import ngrams as _ngrams, lexical_similarity
-from features.knowledge.wiki.config import WikiConfig
+from core.evolution.assessment.similarity import ngrams as _ngrams
 from features.knowledge.wiki.extract import CandidateItem
 from features.knowledge.wiki.llm import LLMBudget, call_llm_json
 from features.knowledge.wiki.prompts import DEDUPLICATION_PROMPT
@@ -23,13 +22,6 @@ _SIMILARITY_FLOOR = 0.34
 _SURFACE_NGRAM = 2
 # 单次调用最多处理几个条目
 _MAX_ITEMS_PER_CALL = 25
-
-def _similarity(left: str, right: str) -> float:
-    if not left or not right:
-        return 0.0
-    if left.strip().lower() == right.strip().lower():
-        return 1.0
-    return lexical_similarity(left, right, _SURFACE_NGRAM)
 
 def _best_pair_score_cached(
     item_surfaces: Sequence[str], page_grams: Sequence[Set[str]], page_surfaces: Sequence[str]
@@ -47,9 +39,7 @@ def _best_pair_score_cached(
                 return 1.0
             if not left_grams or not grams:
                 continue
-            union = len(left_grams | grams)
-            if union:
-                best = max(best, len(left_grams & grams) / union)
+            best = max(best, len(left_grams & grams) / len(left_grams | grams))
     return best
 
 def _page_surfaces(page: KBWikiPage) -> List[str]:
@@ -61,19 +51,16 @@ def select_candidates(
     gram_cache: Optional[Dict[str, List[Set[str]]]] = None,
 ) -> List[Tuple[KBWikiPage, float]]:
     """为一个新条目预筛候选既有页。"""
+    gram_cache = {} if gram_cache is None else gram_cache
     item_surfaces = [item.name, *item.aliases]
     scored: List[Tuple[KBWikiPage, float]] = []
     for page in pages:
         if page.slug == item.slug or page.page_type != item.page_type:
             continue
         surfaces = _page_surfaces(page)
-        if gram_cache is None:
-            grams = [_ngrams(s, _SURFACE_NGRAM) for s in surfaces]
-        else:
-            grams = gram_cache.get(page.slug)
-            if grams is None:
-                grams = [_ngrams(s, _SURFACE_NGRAM) for s in surfaces]
-                gram_cache[page.slug] = grams
+        grams = gram_cache.get(page.slug)
+        if grams is None:
+            grams = gram_cache[page.slug] = [_ngrams(s, _SURFACE_NGRAM) for s in surfaces]
         score = _best_pair_score_cached(item_surfaces, grams, surfaces)
         if score >= _SIMILARITY_FLOOR:
             scored.append((page, score))
@@ -104,9 +91,7 @@ def _render_items(groups: Sequence[Tuple[CandidateItem, List[Tuple[KBWikiPage, f
     return "\n".join(lines)
 
 def _parse_merges(payload: Optional[Dict[str, object]]) -> Dict[str, str]:
-    if not payload:
-        return {}
-    raw = payload.get("merges")
+    raw = (payload or {}).get("merges")
     if not isinstance(raw, dict):
         return {}
     merges: Dict[str, str] = {}
@@ -121,7 +106,6 @@ def resolve_duplicates(
     items: Sequence[CandidateItem],
     existing_pages: Sequence[KBWikiPage],
     *,
-    config: WikiConfig,
     budget: LLMBudget,
 ) -> Dict[str, str]:
     """返回 ``{新条目 slug: 应并入的既有页 slug}``。"""

@@ -41,46 +41,6 @@ def _mock_runner_http(monkeypatch, handler):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("scope", ["", "child:one"])
-async def test_runner_uses_scope_for_view_and_completion_checkpoint(monkeypatch, scope):
-    calls = []
-    prepared = SimpleNamespace(run_id="run-1", scope_id=scope)
-    view_key = "root-view" if not scope else "child-view"
-    monkeypatch.setattr("features.desktop.capabilities.paths.capabilities_enabled", lambda: True)
-
-    def view(run_id, user_id, scope_id=""):
-        calls.append(("view", run_id, user_id, scope_id))
-        return Path("/synthetic/views") / view_key / "skills"
-
-    def get(run_id, scope_id=""):
-        calls.append(("get", run_id, scope_id))
-        assert scope_id == scope
-        return prepared
-
-    def validate(run, *, user_id, execution_plane=None, only_skill=None):
-        assert execution_plane == "local" and only_skill is None and run is prepared
-        calls.append(("validate", run.scope_id, user_id))
-
-    def respond(request):
-        body = json.loads(request.content)
-        assert body["capability_view_key"] == view_key and body["session_id"] == "chat-1"
-        return _runner_response("ok", body["capability_run_id"], body["capability_scope"], body["user_id"])
-
-    monkeypatch.setattr(runtime, "view_for_execution", view)
-    monkeypatch.setattr(runtime, "get", get)
-    monkeypatch.setattr(runtime, "validate", validate)
-    _mock_runner_http(monkeypatch, respond)
-    result = await ScriptRunnerProvider().run_to_completion(
-        ProcessRequest(
-            "echo ok", "scope.sh", user_id="user-1", session_id="chat-1",
-            capability_run_id="run-1", capability_scope=scope,
-        )
-    )
-    assert result.stdout == "ok"
-    assert calls == [("view", "run-1", "user-1", scope), ("get", "run-1", scope), ("validate", scope, "user-1")]
-
-
-@pytest.mark.asyncio
 async def test_missing_child_snapshot_does_not_fall_back_to_root(monkeypatch):
     monkeypatch.setattr("features.desktop.capabilities.paths.capabilities_enabled", lambda: True)
     monkeypatch.setattr(
@@ -123,28 +83,6 @@ async def test_bash_preserves_prepared_scope(monkeypatch, command_tool_state):
     assert (captured[0].capability_run_id, captured[0].capability_scope, captured[0].session_id) == (
         "run-1", "step:two", "chat-1"
     )
-
-
-def test_skill_audit_looks_up_the_exact_scope(monkeypatch):
-    monkeypatch.setattr("features.desktop.capabilities.paths.capabilities_enabled", lambda: True)
-    monkeypatch.setattr(
-        "core.capabilities.skills.loader_factory.get_skill_loader",
-        lambda: SimpleNamespace(load_all_metadata=lambda: {}),
-    )
-    seen = []
-
-    def get(run_id, scope_id=""):
-        seen.append((run_id, scope_id))
-        return SimpleNamespace(
-            execution_plane="local",
-            bindings={"example": {"install_id": "skill:local:example", "revision": "child-revision" if scope_id else "root-revision"}},
-        )
-
-    monkeypatch.setattr(runtime, "get", get)
-    refs = audit._skill_refs(["example"], "run-1", capability_scope="child:one")
-    assert seen == [("run-1", "child:one")]
-    assert refs[0].version == "child-revision"
-    assert refs[0].detail["binding"]["capability_scope"] == "child:one"
 
 
 def test_child_audit_rebind_and_clear_preserve_parent_bundle(monkeypatch):

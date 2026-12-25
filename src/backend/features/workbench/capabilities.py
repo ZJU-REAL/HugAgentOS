@@ -1,6 +1,6 @@
 """Server-owned approvals for exact installations, users and environments."""
 
-from features.workbench.coordination import runtime
+from features.workbench.coordination import records, runtime
 
 from copy import deepcopy
 from datetime import datetime, timedelta
@@ -107,15 +107,7 @@ def authorized(db, user_id, key, revision, token, capability=None, instance_id=N
 
 def revoke_matching(db, user_id, keys=None, revision=None, instance_id=None):
     """Stage revocation in the caller's transaction, including unbound old grants."""
-    rows = (
-        db.query(ContentBlock)
-        .filter(
-            ContentBlock.id.startswith("workbench_approval:", autoescape=True),
-            ContentBlock.payload["userId"].as_string() == user_id,
-        )
-        .all()
-    )
-    for row in rows:
+    for row in records(db, "workbench_approval:", ContentBlock.payload["userId"].as_string() == user_id):
         value = deepcopy(row.payload)
         if (
             keys is not None
@@ -214,10 +206,3 @@ def readable_file(db, user_id, file_id):
     if access == "none":
         external.fail(404, "file_not_found")
     return artifact
-
-def configured_hosts(db, selected, key=None):
-    """No global manifest-key trust. Legacy callers without exact identity get none."""
-    if key is None:
-        return set()
-    from features.workbench.application_config import trusted_origins
-    return {host for _, host, _ in trusted_origins(db, key, selected)}

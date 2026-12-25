@@ -38,13 +38,6 @@ class OrchestrationProposal:
         seed = f"{self.kind}|{self.task_type}|{sorted(self.payload.items())!r}"
         return "auto-orc-" + hashlib.sha256(seed.encode("utf-8")).hexdigest()[:12]
 
-    def to_dict(self) -> Dict[str, Any]:
-        return {
-            "kind": self.kind, "task_type": self.task_type, "asset_id": self.asset_id,
-            "rationale": self.rationale, "payload": dict(self.payload),
-            "support": self.support, "evidence_refs": self.evidence_refs[:20],
-        }
-
 
 @dataclass
 class SubagentProposal:
@@ -148,7 +141,6 @@ def _tool_overlap(a: Sequence[str], b: Sequence[str]) -> float:
 
 
 def derive_subagents(
-    views: Sequence[Dict[str, Any]],
     *,
     skill_segments: Sequence[Dict[str, Any]],
     parent_tools: Sequence[str],
@@ -167,7 +159,7 @@ def derive_subagents(
             logger.info("[orchestration-gen] segment %s skipped: tools outside parent grant %s", segment.get("skill_id"), outside)
             continue
         overlap = _tool_overlap(tools, parent)
-        stall_rate = stalled / occurrences if occurrences else 0.0
+        stall_rate = stalled / occurrences
         if overlap > SUBAGENT_MAX_TOOL_OVERLAP or stall_rate < SUBAGENT_MIN_STALL_RATE:
             continue
         task_types = [str(t) for t in (segment.get("task_types") or [])]
@@ -251,5 +243,5 @@ def generate_orchestration_proposals(
 ) -> Tuple[List[OrchestrationProposal], List[SubagentProposal]]:
     """Produce all supported orchestration and sub-agent proposals for ``views``."""
     proposals = converge_tools(views, offered_tools=offered_tools) + converge_skills(views)
-    subagents = derive_subagents(views, skill_segments=segments_from_views(views), parent_tools=parent_tools)
+    subagents = derive_subagents(skill_segments=segments_from_views(views), parent_tools=parent_tools)
     return proposals, subagents

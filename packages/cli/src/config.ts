@@ -62,11 +62,7 @@ export function parseMode(value: string): Mode | null {
   return null;
 }
 
-const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
-
-function isLoopbackHost(hostname: string): boolean {
-  return LOOPBACK.has(hostname) || hostname.endsWith('.localhost');
-}
+const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
 
 /** Normalized server URL; https is required except for loopback or HUGAGENT_ALLOW_HTTP=1. */
 export function validateServerUrl(value: string, env: NodeJS.ProcessEnv = process.env): string {
@@ -79,13 +75,14 @@ export function validateServerUrl(value: string, env: NodeJS.ProcessEnv = proces
   if ((url.protocol !== 'http:' && url.protocol !== 'https:') || !url.hostname || url.username || url.password || url.search || url.hash) {
     throw new CliError(`Invalid server URL: ${value} (expected https://host[/path])`, EXIT.usage);
   }
-  if (url.protocol === 'http:' && !isLoopbackHost(url.hostname) && env.HUGAGENT_ALLOW_HTTP !== '1') {
+  const loopback = LOOPBACK.has(url.hostname) || url.hostname.endsWith('.localhost');
+  if (url.protocol === 'http:' && !loopback && env.HUGAGENT_ALLOW_HTTP !== '1') {
     throw new CliError(`Refusing plain HTTP to ${url.host}: use https, or set HUGAGENT_ALLOW_HTTP=1 for a trusted network`, EXIT.usage);
   }
   return url.toString().replace(/\/+$/, '');
 }
 
-interface CloudCredentials { server: string; apiKey: string }
+export interface CloudCredentials { server: string; apiKey: string }
 
 /**
  * Server: --server > HUGAGENT_SERVER > cli.json. API key: HUGAGENT_API_KEY > cli.json, and the saved

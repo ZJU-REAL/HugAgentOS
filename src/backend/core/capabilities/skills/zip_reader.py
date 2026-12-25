@@ -1,12 +1,10 @@
 """Validate skill upload archives without marketplace persistence."""
 from __future__ import annotations
 import io
-import os
 import zipfile
 from typing import Any, Dict, List
-from core.capabilities.skills.binary_files import encode_binary, is_binary_value
+from core.capabilities.skills.binary_files import encode_upload, is_binary_value
 from core.capabilities.constants import (
-    BINARY_EXTENSIONS,
     JUNK_BASENAMES,
     SKILL_EXTRA_FILES_MAX_TOTAL_BYTES,
     SKILL_EXTRA_FILE_MAX_BYTES,
@@ -17,11 +15,7 @@ from core.capabilities.skills.registry import SkillSpecError, load_skill_metadat
 from fastapi import HTTPException
 
 def parse_skill_zip(data: bytes) -> Dict[str, Any]:
-    """Parse a skill zip → returns {skill_id, skill_content (original text), meta, extra_files, dependencies, skipped}.
-
-    Parsing/validation only; nothing is persisted. The same unpacking logic is
-    shared by admin market-listing uploads and users' private uploads.
-    """
+    """Parse and validate a skill zip; nothing is persisted."""
     try:
         zf = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile:
@@ -54,13 +48,7 @@ def parse_skill_zip(data: bytes) -> Dict[str, Any]:
         raise HTTPException(status_code=400, detail="No SKILL.md found in zip")
 
     skill_md_path = skill_md_paths[0]
-    parts = skill_md_path.split("/")
-    if len(parts) == 1:
-        prefix = ""
-    elif len(parts) == 2:
-        prefix = parts[0] + "/"
-    else:
-        prefix = "/".join(parts[:-1]) + "/"
+    prefix = skill_md_path[: -len(SKILL_MD_NAME)]
 
     try:
         raw = zf.read(entries[skill_md_path]).decode("utf-8")
@@ -85,13 +73,9 @@ def parse_skill_zip(data: bytes) -> Dict[str, Any]:
     skipped: List[Dict[str, str]] = []
     total_size = 0
     for entry, info in entries.items():
-        if entry == skill_md_path:
+        if entry == skill_md_path or not entry.startswith(prefix):
             continue
-        if prefix and not entry.startswith(prefix):
-            continue
-        rel_name = entry[len(prefix):] if prefix else entry
-        if not rel_name:
-            continue
+        rel_name = entry[len(prefix):]
         base = rel_name.rsplit("/", 1)[-1]
         if base in JUNK_BASENAMES or any(m in f"/{entry}" for m in JUNK_PATH_MARKERS):
             continue
@@ -103,14 +87,7 @@ def parse_skill_zip(data: bytes) -> Dict[str, Any]:
         except (KeyError, zipfile.BadZipFile):
             skipped.append({"file": rel_name, "reason": "unreadable zip entry"})
             continue
-        _, ext = os.path.splitext(rel_name)
-        if ext.lower() in BINARY_EXTENSIONS:
-            stored = encode_binary(file_bytes)
-        else:
-            try:
-                stored = file_bytes.decode("utf-8")
-            except UnicodeDecodeError:
-                stored = encode_binary(file_bytes)
+        stored = encode_upload(rel_name, file_bytes)
         stored_size = len(stored.encode("utf-8"))
         if total_size + stored_size > SKILL_EXTRA_FILES_MAX_TOTAL_BYTES:
             skipped.append({"file": rel_name, "reason": f"would exceed {SKILL_EXTRA_FILES_MAX_TOTAL_BYTES // (1024 * 1024)}MB total ceiling"})

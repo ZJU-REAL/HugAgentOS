@@ -197,9 +197,9 @@ def has_pending(chat_id: Optional[str]) -> bool:
 
 def _claim_locked(
     state: _ChatQuestions, pending: _PendingQuestion, *, outcome: str, answers: Optional[List[Dict[str, Any]]] = None,
-) -> bool:
+) -> None:
     if state.pending.pop(pending.request_id, None) is None:
-        return False
+        return
     pending.outcome = outcome
     pending.answers = answers or []
     state.last_ts = time.monotonic()
@@ -214,7 +214,6 @@ def _claim_locked(
     except RuntimeError:
         same_loop = False
     notify() if same_loop else pending.loop.call_soon_threadsafe(notify)
-    return True
 
 
 def answer(chat_id: str, request_id: str, answers: Iterable[Any]) -> Dict[str, Any]:
@@ -272,13 +271,7 @@ async def ask(
                 _claim_locked(state, pending, outcome=decision["outcome"], answers=decision.get("answers"))
     except asyncio.TimeoutError:
         with process_state().LOCK:
-            if (st := process_state().CHATS.get(chat_id)) is not None:
-                _claim_locked(st, pending, outcome="timeout")
-    except asyncio.CancelledError:
-        with process_state().LOCK:
-            if (st := process_state().CHATS.get(chat_id)) is not None:
-                _claim_locked(st, pending, outcome="cancelled")
-        raise
+            _claim_locked(state, pending, outcome="timeout")
     finally:
         with process_state().LOCK:
             _claim_locked(state, pending, outcome="cancelled")

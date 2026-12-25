@@ -63,8 +63,21 @@ def _stream_error():
     return openai.APIError("upstream content blocked", httpx.Request("POST", "http://x"), body=None)
 
 
-def test_retries_once_when_stream_fails_before_first_event(_quiet_usage):
-    model = _FakeModel([("raise", _stream_error()), ("items", ["a", "b"])])
+_REQUEST = httpx.Request("POST", "http://x")
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        _stream_error(),
+        openai.APIConnectionError(request=_REQUEST),
+        openai.APITimeoutError(request=_REQUEST),
+        _status(503, openai.InternalServerError),
+        _status(429, openai.RateLimitError),
+    ],
+)
+def test_retries_once_when_stream_fails_before_first_event(exc, _quiet_usage):
+    model = _FakeModel([("raise", exc), ("items", ["a", "b"])])
     client, create = _client()
     assert asyncio.run(_collect(model, client)) == ["a", "b"]
     create.assert_awaited_once()
@@ -83,7 +96,12 @@ def test_second_failure_propagates_without_a_third_attempt(_quiet_usage):
 
 @pytest.mark.parametrize(
     "exc",
-    [_status(401, openai.AuthenticationError, message="no", url="http://x"), _status(400, openai.BadRequestError, message="bad", url="http://x"), RuntimeError("not an API error")],
+    [
+        _status(401, openai.AuthenticationError),
+        _status(400, openai.BadRequestError),
+        _status(404, openai.NotFoundError),
+        RuntimeError("not an API error"),
+    ],
 )
 def test_request_errors_are_not_retried(exc, _quiet_usage):
     client, create = _client()
@@ -102,13 +120,6 @@ def test_failure_after_first_chunk_is_not_retried(_quiet_usage):
     with pytest.raises(openai.APIError):
         asyncio.run(_collect(SimpleNamespace(provider_id="p", _parse_stream_response=gen_then_fail), client))
     create.assert_not_awaited()
-
-
-def test_transient_classification():
-    req = httpx.Request("POST", "http://x")
-    for err in (openai.APIConnectionError(request=req), openai.APITimeoutError(request=req), _status(503, openai.InternalServerError, message="x", url="http://x"), _status(429, openai.RateLimitError, message="x", url="http://x")):
-        assert chat_models._is_retryable_stream_start_error(err)
-    assert not chat_models._is_retryable_stream_start_error(_status(404, openai.NotFoundError, message="x", url="http://x"))
 
 
 @pytest.mark.asyncio

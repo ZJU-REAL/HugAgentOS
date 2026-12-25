@@ -1,27 +1,16 @@
-"""Multi-signal outcome judgement (GCE ticket 09).
+"""Multi-signal outcome judgement across quality, cost, risk and latency.
 
-Today the only usable signal for "did this turn go well?" is a thumbs up.
-Driving evolution from that alone rewards flattery; driving it from task success
-alone rewards over-reaching tool calls.  So the outcome is assembled from
-several independent signals across four dimensions — quality, cost, risk,
-latency — and one rule is enforced above all:
-
-**No single judge can decide evolution on its own.**
-
-Concretely: a thumbs-up cannot make an outcome successful if the gate denied the
-output, and a high LLM score cannot outvote a deterministic check that the
-delivered file will not open.  Signals that are cheap to forge (ratings) are
-capped in influence; signals that are expensive to forge (a triaged bug report,
-a deterministic verification) carry more.
+**No single judge can decide evolution on its own.** A thumbs-up cannot make an
+outcome successful if the gate denied the output, and a high LLM score cannot
+outvote a deterministic check that the delivered file will not open. Signals that
+are cheap to forge (ratings) are capped in influence; expensive ones (a triaged bug
+report, a deterministic verification) carry more.
 """
 
 from __future__ import annotations
 
-import logging
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
-
-logger = logging.getLogger(__name__)
 
 # Signal identifiers
 SIG_FEEDBACK = "explicit_feedback"
@@ -32,9 +21,8 @@ SIG_TOOL_ERRORS = "tool_errors"
 SIG_ONTOLOGY = "ontology_risk"
 SIG_USER_REPORT = "user_report"
 
-# How much each signal may move the quality score. Forgeable signals are
-# deliberately capped below the deterministic ones: a batch of fake thumbs-ups
-# must never be able to carry a turn on its own.
+# How much each signal may move the quality score. Forgeable signals are capped below
+# the deterministic ones.
 _WEIGHTS = {
     SIG_FEEDBACK: 0.20,
     SIG_PLAN_ACCEPT: 0.25,
@@ -44,8 +32,7 @@ _WEIGHTS = {
     SIG_USER_REPORT: 0.40,
 }
 
-# Signals nothing may override. A denied gate means the turn failed, regardless
-# of how happy anyone was with the text.
+# Signals nothing may override: a denied gate means the turn failed.
 _HARD_FAIL_SIGNALS = {SIG_ONTOLOGY}
 
 
@@ -132,8 +119,7 @@ def build_outcome(
             Signal(
                 name=SIG_FEEDBACK,
                 value=feedback_values[feedback_rating],
-                # Capped confidence: a rating is cheap to produce and easy to
-                # game, so it informs but never decides.
+                # Capped: a rating is easy to game, so it informs but never decides.
                 confidence=0.5,
                 detail={"rating": feedback_rating},
             )
@@ -151,14 +137,12 @@ def build_outcome(
         )
 
     if artifacts_openable is not None:
-        # Deterministic: the file either opens or it does not. No model opinion
-        # can outvote this.
         signals.append(
             Signal(name=SIG_ARTIFACT, value=1.0 if artifacts_openable else -1.0)
         )
 
     if tool_call_count > 0:
-        error_rate = tool_error_count / max(1, tool_call_count)
+        error_rate = tool_error_count / tool_call_count
         signals.append(
             Signal(
                 name=SIG_TOOL_ERRORS,
@@ -187,7 +171,7 @@ def build_outcome(
     if scored:
         total_weight = sum(_WEIGHTS[s.name] * s.confidence for s in scored)
         weighted = sum(_WEIGHTS[s.name] * s.confidence * s.value for s in scored)
-        raw = weighted / total_weight if total_weight else 0.0
+        raw = weighted / total_weight
         # Map [-1, 1] onto [0, 1] so downstream consumers see a conventional score.
         quality = _clamp((raw + 1.0) / 2.0, 0.0, 1.0)
     else:
@@ -200,7 +184,6 @@ def build_outcome(
 
     if hard_failed:
         verdict = "failed"
-        # A denied gate is a failure no matter what anyone rated it.
         quality = 0.0
     elif quality is None:
         verdict = "unknown"

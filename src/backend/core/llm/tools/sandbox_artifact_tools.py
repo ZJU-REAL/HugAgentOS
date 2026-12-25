@@ -43,7 +43,7 @@ def register_sandbox_put_artifact(
     _sess = resolve_sandbox_session(sandbox_session_id, chat_id)
 
     async def sandbox_put_artifact(artifact_id: str, dest_path: str) -> ToolChunk:
-        from core.sandbox import SandboxConnectError, SandboxError, get_sandbox_provider
+        from core.sandbox import SandboxError, get_sandbox_provider
         from core.sandbox.workspace.resolution import to_physical_path, workspace_directory
 
         if not artifact_id or not isinstance(artifact_id, str):
@@ -63,7 +63,7 @@ def register_sandbox_put_artifact(
             return _resp_json({"error": f"artifact 字节解码失败: {exc}"})
         try:
             await get_sandbox_provider().put_file(_sess, dest_path, content, user_id=user_id)
-        except (SandboxError, SandboxConnectError) as exc:
+        except SandboxError as exc:
             return _resp_json({"error": str(exc)})
         return _resp_json({"ok": True, "artifact_id": artifact_id, "dest_path": dest_path, "size": len(content)})
 
@@ -98,9 +98,7 @@ def register_sandbox_get_artifact(
 
     async def sandbox_get_artifact(src_path: str, name: str = "") -> ToolChunk:
         from core.config.local_mode import local_mode_enabled
-        from core.sandbox import (
-            SandboxConnectError, SandboxError, SandboxFileTooLargeError, get_sandbox_provider,
-        )
+        from core.sandbox import SandboxError, SandboxFileTooLargeError, get_sandbox_provider
         from core.sandbox.workspace.resolution import to_physical_path, workspace_directory
 
         if local_mode_enabled():
@@ -137,7 +135,7 @@ def register_sandbox_get_artifact(
                     "max_size": exc.max_size,
                     "suggestion": "PDF 请按页拆分为多个文件后逐个交付；其他格式请拆包或降低内容体积。",
                 })
-            except (SandboxError, SandboxConnectError) as exc:
+            except SandboxError as exc:
                 return _resp_json({"error": str(exc)})
             if size <= 0:
                 return _resp_json({"error": f"文件 {src_path} 为空"})
@@ -147,7 +145,7 @@ def register_sandbox_get_artifact(
             ref = await asyncio.to_thread(
                 _store_generated_file_path, tmp_path, name=out_name, mime_type=mime,
                 user_id=user_id, source="sandbox_get_artifact",
-                extra_metadata={"src_path": src_path} if src_path else None,
+                extra_metadata={"src_path": src_path},
             )
             if not ref:
                 return _resp_json({"error": "artifact 登记失败（存储后端不可用？）"})

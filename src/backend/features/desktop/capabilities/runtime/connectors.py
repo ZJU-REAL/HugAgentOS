@@ -36,7 +36,6 @@ def _config_digest(config):
     return hashlib.sha256(json.dumps(safe, sort_keys=True, default=str).encode()).hexdigest()
 
 def bind_mcp(run: runtime.PreparedRun, configs, choices):
-    """Freeze MCP source identities/contracts; refresh credentials independently."""
     from features.desktop.capabilities.connectors import server_id_of
     selected = {server_id_of(c): c.install_id for c in choices.chosen.values()} if choices else {}
     current = {

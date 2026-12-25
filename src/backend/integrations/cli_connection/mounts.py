@@ -11,8 +11,6 @@ from core.sandbox.workspace.identity import safe_user_id
 
 logger = logging.getLogger(__name__)
 
-_SANDBOX_HOME = "/home/ubuntu"
-
 
 def build_creds_mounts(
     *,

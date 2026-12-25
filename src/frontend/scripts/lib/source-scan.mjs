@@ -7,7 +7,7 @@ export const frontendRoot = join(scriptDir, '..');
 export const srcRoot = join(frontendRoot, 'src');
 export const repoRoot = join(frontendRoot, '..', '..');
 export const ceOverlaySrc = join(repoRoot, 'ce', 'overlay', 'src', 'frontend', 'src');
-export const DEFAULT_SKIP_DIRS = new Set(['node_modules', 'dist', 'assets', 'i18n']);
+const DEFAULT_SKIP_DIRS = new Set(['node_modules', 'dist', 'assets', 'i18n']);
 
 export const toPosix = (p) => p.split(sep).join('/');
 

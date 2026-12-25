@@ -2,7 +2,6 @@
 .jx-conversationColumn{container:conversation-column / inline-size; position:relative; display:flex; flex:1; min-width:0; min-height:0;}
 .jx-content{flex:1; min-width:0; height:100%; display:flex; justify-content:center; overflow-y:auto; overflow-x:hidden; scrollbar-gutter: stable both-edges; background:var(--color-bg-container);}
 .jx-panel{width:100%; max-width:1400px; min-height:100%; height:auto; padding:16px 24px 18px;}
-.jx-scroll{min-height:0; overflow:auto;}
 .jx-content--moduleSurface{display:block; overflow-y:auto; overflow-x:hidden;}
 .jx-content.jx-content--panelEntering{overflow-y:hidden;}
 .jx-panel.jx-panel--moduleSurface{width:100%; max-width:none; height:auto; min-height:100%; padding:0;}

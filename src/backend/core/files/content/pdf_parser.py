@@ -12,11 +12,10 @@ from core.files.content import parser_config
 class RichParseResult:
     """Layout-aware parse output: markdown plus the media the layout engine cut out.
 
-    ``markdown`` is byte-for-byte what :func:`parse_pdf` returns, so the text path is
-    unaffected. ``images`` maps the path used inside the markdown (``images/<sha>.jpg``
-    in a ``![](...)`` link) to the decoded bytes, and ``blocks`` is the parsed
-    ``content_list`` — one entry per layout block, images carrying ``image_caption`` /
-    ``bbox`` / ``page_idx``.
+    ``markdown`` is exactly what :func:`parse_pdf` returns. ``images`` maps the path used
+    inside it (``images/<sha>.jpg`` in a ``![](...)`` link) to the decoded bytes, and
+    ``blocks`` is the parsed ``content_list``: one entry per layout block, images carrying
+    ``image_caption`` / ``bbox`` / ``page_idx``.
     """
 
     markdown: str
@@ -60,11 +59,9 @@ def post_parse(file_bytes: bytes, filename: str, mime: str, *, rich: bool) -> di
 
 
 def decode_data_uri(value: str) -> Optional[bytes]:
-    """Decode one ``images`` entry. The service returns ``data:image/jpeg;base64,...``.
+    """Decode one ``images`` entry (``data:image/jpeg;base64,...`` or bare base64).
 
-    A bare base64 payload (no data-URI prefix) is accepted too, so a service variant
-    that omits the prefix still works. Undecodable entries are dropped rather than
-    failing the whole document.
+    Undecodable entries give None rather than failing the whole document.
     """
     if not isinstance(value, str) or not value:
         return None
@@ -77,16 +74,12 @@ def decode_data_uri(value: str) -> Optional[bytes]:
 
 def parse_content_list(raw) -> list[dict]:
     """Normalise ``content_list`` — the service returns it as a JSON **string**."""
-    if isinstance(raw, list):
-        return [b for b in raw if isinstance(b, dict)]
     if isinstance(raw, str) and raw.strip():
         try:
-            data = json.loads(raw)
+            raw = json.loads(raw)
         except ValueError:
             return []
-        if isinstance(data, list):
-            return [b for b in data if isinstance(b, dict)]
-    return []
+    return [b for b in raw if isinstance(b, dict)] if isinstance(raw, list) else []
 
 
 def parse_pdf(file_bytes: bytes, filename: str = "file.pdf") -> str:
@@ -100,9 +93,8 @@ def parse_pdf(file_bytes: bytes, filename: str = "file.pdf") -> str:
 def parse_pdf_rich(file_bytes: bytes, filename: str = "file.pdf") -> RichParseResult:
     """Parse PDF keeping the figures the layout engine cut out.
 
-    Same call as :func:`parse_pdf` plus ``return_images`` / ``return_content_list``.
-    Used by knowledge-base indexing to build image assets; the chat-attachment path
-    stays on the text-only call.
+    :func:`parse_pdf` plus ``return_images`` / ``return_content_list``, for knowledge-base
+    indexing, which builds image assets.
     """
     result = post_parse(file_bytes, filename, "application/pdf", rich=True)
     markdown = result.get("md_content", "")

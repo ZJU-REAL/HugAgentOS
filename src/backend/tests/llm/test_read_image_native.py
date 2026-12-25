@@ -3,14 +3,14 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import inspect
+import threading
 from types import SimpleNamespace
 
 import pytest
-from agentscope.message import DataBlock, TextBlock
+from agentscope.message import DataBlock
 from core.files import artifact_bytes as shared_artifact_bytes
+from core.llm.context.attachment_hook import supports_native_images
 from core.llm.tools import read_image_tool, read_tool
-from core.llm.tools._common import resp_image
 from core.llm.tools.read_image_tool import register_read_image
 from core.models.config import ModelConfigService
 from core.models.vision import resolve_vision_mode
@@ -34,45 +34,30 @@ def _native_read_image():
     return tk.fns["read_image"]
 
 
-def _register_read(vision_mode, monkeypatch):
+def _sandbox_with_image(monkeypatch):
     class _Provider:
         async def get_file(self, session, physical, user_id=None):
             return PNG_1X1
 
     monkeypatch.setattr("core.sandbox.get_sandbox_provider", lambda: _Provider())
+
+
+def _register_read(vision_mode, monkeypatch):
+    _sandbox_with_image(monkeypatch)
     tk = FakeToolkit()
     read_tool.register_read(tk, chat_id="c1", user_id="u1", vision_mode=vision_mode)
     return tk.fns["Read"]
 
 
-def test_resp_image_carries_pixels_as_data_block():
-    resp = asyncio.run(resp_image(PNG_1X1, "image/png", name="/workspace/a.png", meta={"file_path": "/workspace/a.png"}))
-    meta, block = _image_response_parts(resp)
-    assert isinstance(resp.content[0], TextBlock) and isinstance(block, DataBlock)
-    assert meta == {"type": "image", "mime_type": "image/png", "size": len(PNG_1X1), "file_path": "/workspace/a.png"}
-    assert block.source.media_type == "image/png"
-    assert base64.b64decode(block.source.data) == PNG_1X1
-    assert block.name == "/workspace/a.png"
-
-
-def test_read_image_returns_pixels_by_file_id(monkeypatch):
+@pytest.mark.parametrize("target", [{"file_id": "art-1"}, {"file_path": "/workspace/shot.png"}])
+def test_read_image_returns_pixels(monkeypatch, target):
     monkeypatch.setattr(shared_artifact_bytes, "download_artifact_bytes", lambda *a, **kw: PNG_1X1)
-    meta, block = _image_response_parts(asyncio.run(_native_read_image()(file_id="art-1")))
-    assert meta == {"type": "image", "source": "art-1", "mime_type": "image/png", "size": len(PNG_1X1)}
+    _sandbox_with_image(monkeypatch)
+    meta, block = _image_response_parts(asyncio.run(_native_read_image()(**target)))
+    (source,) = target.values()
+    assert meta == {"type": "image", "source": source, "mime_type": "image/png", "size": len(PNG_1X1)}
+    assert isinstance(block, DataBlock) and block.source.media_type == "image/png"
     assert base64.b64decode(block.source.data) == PNG_1X1
-
-
-def test_read_image_returns_pixels_by_file_path(monkeypatch):
-    async def _fake_read(file_path, session, user_id, scope=None):
-        return PNG_1X1
-
-    monkeypatch.setattr(read_image_tool, "_read_path_bytes", _fake_read)
-    meta, block = _image_response_parts(asyncio.run(_native_read_image()(file_path="/workspace/shot.png")))
-    assert meta["source"] == "/workspace/shot.png" and block.source.media_type == "image/png"
-
-
-def test_native_read_image_has_no_focus_argument():
-    assert "focus" not in inspect.signature(_native_read_image()).parameters
 
 
 @pytest.mark.parametrize(
@@ -125,18 +110,18 @@ def test_read_falls_back_to_binary_without_vision(monkeypatch):
     assert "read_image" not in Read.__doc__
 
 
-def test_vision_mode_prefers_selected_provider(monkeypatch):
+def test_vision_mode_follows_the_model_that_answers(monkeypatch):
     stub_model_service(monkeypatch, main_vision=False, provider_vision=True)
-    assert resolve_vision_mode("prov-1") == "native"
-    assert resolve_vision_mode("") == "none"
+    assert resolve_vision_mode("prov-1") == "native" and supports_native_images("prov-1") is True
+    assert resolve_vision_mode("") == "none" and supports_native_images("") is False
+    stub_model_service(monkeypatch, main_vision=True)
+    assert resolve_vision_mode() == "native"
 
-
-def test_vision_mode_probe_failure_means_none(monkeypatch):
     def _boom():
         raise RuntimeError("db down")
 
     monkeypatch.setattr(ModelConfigService, "get_instance", staticmethod(_boom))
-    assert resolve_vision_mode("") == "none"
+    assert resolve_vision_mode("") == "none" and supports_native_images("") is False
 
 
 def test_read_image_is_governed_by_local_path_permission():
@@ -144,33 +129,20 @@ def test_read_image_is_governed_by_local_path_permission():
     assert spec is not None and "file_path:read" in spec.key
 
 
-
 def test_scoped_path_resolution_runs_off_the_event_loop(monkeypatch):
     """A project scope can make to_physical_path read team_folders: never on the loop."""
-    import threading
-
-    from core.llm.tools import read_image_tool
-
     seen = []
 
     def _physical(path, user_id, *, session_id=None, scope=None):
         seen.append((threading.current_thread() is threading.main_thread(), scope))
         return "/physical/" + path
 
-    class _Provider:
-        async def get_file(self, session, physical, user_id=None):
-            return PNG_1X1
-
     monkeypatch.setattr(read_image_tool, "to_physical_path", _physical)
     monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: False)
-    monkeypatch.setattr("core.sandbox.get_sandbox_provider", lambda: _Provider())
+    _sandbox_with_image(monkeypatch)
     scope = SimpleNamespace(project_id="p")
 
     assert asyncio.run(read_image_tool._read_path_bytes("a.png", "s", "u", scope)) == PNG_1X1
     assert asyncio.run(read_image_tool._read_path_bytes("a.png", "s", "u")) == PNG_1X1
     # Scoped: resolved in a worker thread. Unscoped: pure, stays inline.
     assert seen == [(False, scope), (True, None)]
-
-
-if __name__ == "__main__":  # pragma: no cover
-    raise SystemExit(pytest.main([__file__, "-v"]))

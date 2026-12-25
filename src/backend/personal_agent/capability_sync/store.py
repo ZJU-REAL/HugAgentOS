@@ -30,21 +30,12 @@ def valid_name(name):
     return isinstance(name, str) and bool(_NAME.fullmatch(name)) and ".." not in name
 
 
-def _workspace(agent_id):
-    """The workspace root, created the way persona.seed creates it when it is not there yet."""
-    root = files.local_workspace(agent_id)
-    root.mkdir(parents=True, exist_ok=True)
-    try: os.chmod(root, 0o700)
-    except OSError: pass
-    return root
-
-
 @contextmanager
 def agent_lock(agent_id):
     """One sync at a time per agent, across backend processes. The lock file sits next to the
     workspace, outside what the agent can reach, and is separate from the memory lock so a long copy
     never makes a memory write wait."""
-    root = _workspace(agent_id)
+    root = files.create_workspace(agent_id)
     fd = os.open(root.parent / ".capability-sync.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
@@ -56,7 +47,7 @@ def agent_lock(agent_id):
 @contextmanager
 def opened(agent_id, kind):
     """An fd on /workspace/<kind>, created when missing."""
-    fd = files._open_dir(_workspace(agent_id), [kind], create=True)
+    fd = files._open_dir(files.create_workspace(agent_id), [kind], create=True)
     try: yield fd
     finally: os.close(fd)
 
@@ -100,7 +91,7 @@ def write_manifest(fd, kind, entries):
         os.replace(temporary, SYNC_MANIFEST, src_dir_fd=fd, dst_dir_fd=fd)
         os.fsync(fd)
     except BaseException:
-        _discard(fd, temporary)
+        remove(fd, temporary)
         raise
 
 
@@ -128,20 +119,16 @@ def replace(fd, name, tree):
         os.rename(staged, name, src_dir_fd=fd, dst_dir_fd=fd)
         os.fsync(fd)
     except BaseException:
-        _discard(fd, staged)
+        remove(fd, staged)
         raise
-    if previous: _discard(fd, previous)
-
-
-def remove(fd, name):
-    _discard(fd, name)
+    if previous: remove(fd, previous)
 
 
 def sweep_staged(fd):
     """Staged copies a crashed sync left behind."""
     with os.scandir(fd) as entries:
         leftovers = [entry.name for entry in entries if entry.name.startswith(".") and entry.name.endswith(".tmp")]
-    for name in leftovers: _discard(fd, name)
+    for name in leftovers: remove(fd, name)
 
 
 def _subdir(root, parts):
@@ -172,7 +159,7 @@ def _write_file(fd, name, data, mode):
     files._own(name, fd)
 
 
-def _discard(fd, name):
+def remove(fd, name):
     """Remove an entry without following links: a directory tree fd by fd, anything else unlinked."""
     kind = kind_of(fd, name)
     if kind is None: return

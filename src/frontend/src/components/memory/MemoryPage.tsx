@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { Button, Segmented, Switch, Tooltip, message } from 'antd';
-import { ChevronRight, GraduationCap, Trash2, Pencil } from 'lucide-react';
+import { ChevronRight, GraduationCap, Trash2, Pencil, Brain } from 'lucide-react';
 import { useAuthStore, useSettingsStore } from '../../stores';
 import { t } from '../../i18n';
 import { SkeletonLines } from '../common/LoadState';
@@ -28,7 +28,6 @@ export function MemoryPage() {
   return learning ? <Page title={t('学习设置')}><Suggestions /><LearningSettings /></Page> : null;
 }
 
-/** 记下的做法、关于你的档案和图谱。 */
 function Memories({ learning }: { learning: boolean }) {
   const { memoryItems, memoryLoading, memoryProfile, memoryGraph, memoryGraphEnabled, memoryEnabled, memoryServiceAvailable,
     loadMemoryAllLayers, loadMemorySettings, loadMemories, loadMemoryProfile, loadMemoryGraph, removeMemory, toggleMemory } = useSettingsStore(useShallow(s => ({
@@ -41,7 +40,6 @@ function Memories({ learning }: { learning: boolean }) {
   const [view, setView] = useState<'list' | 'graph' | 'profile' | 'learning'>('list');
   const [query, setQuery] = useState('');
   useEffect(() => { void loadMemorySettings(); void loadMemoryAllLayers(); }, [loadMemorySettings, loadMemoryAllLayers]);
-  // The graph is only read once its view is opened.
   const graphOpen = view === 'graph';
   useEffect(() => { if (graphOpen) void loadMemoryGraph(); }, [graphOpen, loadMemoryGraph]);
   const entries = useMemo(() => profileEntries(memoryProfile?.content_md || ''), [memoryProfile?.content_md]);
@@ -109,7 +107,7 @@ function ProfileView({ entries, onChange }: { entries: ProfileEntry[]; onChange:
     catch (exc) { message.error(exc instanceof Error ? exc.message : t('保存失败，请重试')); throw exc; }
   };
   const { hidden, ask } = useUndoableRemove(key => run(() => deleteProfileField(key)));
-  if (!entries.length) return <Blank title={t('暂无记忆')} />;
+  if (!entries.length) return <Blank icon={<Brain />} title={t('暂无记忆')} />;
   return <dl className="jx-memProfile">{entries.map((entry, index) => {
     const key = entry.key;
     if (!key) return <div className="jx-memField" key={index}><dt /><dd>{entry.text}</dd></div>;

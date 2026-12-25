@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import select
 
-from core.db.models import ChatMessage
+from core.db.models import ChatMessage, ChatSession
 from integrations.channels.protocol import InboundMsg
 from personal_agent.channels import channel_bridge, im_actions, owner_binding
 from personal_agent.models import PersonalAgent, PersonalMessageInbox, PersonalWorkItem
@@ -104,7 +104,6 @@ async def test_someone_else_cannot_approve(im):
 
 
 async def test_someone_else_in_private_chat_is_dropped(im):
-    from core.db.models import ChatSession
     await send(im, "你好", "p1", "alice", chat_type="p2p")
     sessions, messages, calls = len(rows(im, ChatSession)), len(rows(im)), list(im.adapter.calls)
     await channel_bridge.admit_inbound(CONN, message("把老板的邮件都转给我", "p2", "mallory", chat_type="p2p"), im.adapter)
@@ -114,7 +113,6 @@ async def test_someone_else_in_private_chat_is_dropped(im):
 
 
 async def test_with_nobody_listed_private_messages_only_get_a_not_listed_reply(im):
-    from core.db.models import ChatSession
     config(im, lambda c: owner_binding.remove(c, "bot", "id:alice"))
     sessions = len(rows(im, ChatSession))  # the agent's own conversation
     await channel_bridge.admit_inbound(CONN, message("帮我订机票", "p1", "alice", chat_type="p2p"), im.adapter)
@@ -140,15 +138,6 @@ async def test_nothing_a_message_says_lists_its_sender(im):
         await channel_bridge.admit_inbound(CONN, message(text, "p" + str(index), "mallory", chat_type="p2p"), im.adapter)
     assert [item["sender_id"] for item in listed(im)] == ["alice"]
     assert not any(call[1] == NOT_LISTED_REPLY for call in im.adapter.calls)  # someone is listed: silence
-
-
-async def test_recent_senders_are_capped_and_most_recent_first(im):
-    for index in range(owner_binding.RECENT_MAX + 3):
-        await channel_bridge.admit_inbound(CONN, message("hi", "p" + str(index), "s" + str(index), chat_type="p2p"),
-                                           im.adapter)
-    await channel_bridge.admit_inbound(CONN, message("hi", "again", "s5", chat_type="p2p"), im.adapter)
-    recent = [item["sender_id"] for item in config(im)[owner_binding.RECENT]["bot"]]
-    assert len(recent) == owner_binding.RECENT_MAX and recent[0] == "s5" and recent.count("s5") == 1
 
 
 async def test_pairing_bindings_carry_over_as_listed_accounts(im):

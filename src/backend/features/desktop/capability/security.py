@@ -59,7 +59,7 @@ def _known_cloud_secrets(user_id: str, *, fresh: bool = True) -> set[str]:
         raise CapabilityContentRejected() from None
 
 def gateway_stream_secrets(user_id: str, target: Dict[str, Any]) -> set[str]:
-    """网关转发上游模型/MCP 输出时要屏蔽的凭据：已授权连接的凭据 + 本次目标自身的凭据，"""
+    """转发上游输出时要屏蔽的凭据：已授权连接的凭据 + 本次目标自身的凭据。"""
     try:
         _, public_identifiers = _model_credentials_and_public_identifiers(fresh=False)
         return _without_public_identifiers(
@@ -141,7 +141,6 @@ async def guard_capability_stream(chunks, secrets: set[str]):
     if tail:
         yield tail
 
-# ── 用户有效能力解析（manifest 与网关共用，30s per-user 缓存） ──────────
 def invalidate_model_gateway_cache() -> None:
     """Forget the process-level credential snapshot (a different database was bound)."""
     global _model_secret_cache

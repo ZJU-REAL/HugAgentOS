@@ -1,21 +1,12 @@
-"""Per-user evolution preferences.
+"""Per-user evolution preferences, stored on the user record next to the memory switches.
 
-Fine-grained because deployments differ more than a single on/off can express.
-The ontology setting is the clearest case: some organisations run several domain
-packs, some run exactly one, and plenty run none at all.  A design that assumes a
-pack exists fails the third group entirely — every candidate would be rejected
-for referencing concepts no pack defines, and evolution would appear broken
-rather than simply unconfigured.
-
-So ontology binding has three modes, and "none" is a first-class choice rather
-than a degraded state:
+Ontology binding has three modes, and "none" is a first-class choice: a deployment
+without any domain pack would otherwise have every candidate rejected for
+referencing undefined concepts.
 
 * ``none``     — do not check candidates against any domain pack
 * ``any``      — check against every active pack
 * ``specific`` — check against one named pack
-
-Stored on the user record next to the memory switches, so one place governs
-what the loop does on this person's behalf.
 """
 
 from __future__ import annotations
@@ -40,16 +31,9 @@ logger = logging.getLogger(__name__)
 ALL_MECHANISMS = (ASSET_MEMORY, ASSET_SKILL, ASSET_WORKFLOW)
 
 DEFAULTS: Dict[str, Any] = {
-    # Off until somebody says otherwise. Evolution reads a person's whole
-    # episode history and writes back skills, prompt fragments and memory, so
-    # defaulting it on would run all of that before the user was ever asked.
-    # The first-run wizard is where consent is collected; a deployment that
-    # skips the wizard therefore evolves nobody, which is the safe direction to
-    # be wrong in.
+    # Off until the user consents in the first-run wizard: evolution reads their
+    # whole episode history and writes back skills, prompt fragments and memory.
     "enabled": False,
-    # Defaults to "none" deliberately: assuming a domain pack exists is what
-    # breaks deployments that have none, and the safe default is the one that
-    # works everywhere.
     "ontology_mode": ONTOLOGY_NONE,
     "ontology_pack_id": "",
     "mechanisms": list(ALL_MECHANISMS),
@@ -63,9 +47,8 @@ DEFAULTS: Dict[str, Any] = {
 def normalise(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """Fill in defaults and reject impossible combinations.
 
-    A stored value that no longer makes sense — ``specific`` with no pack id,
-    say, after the pack was deleted — degrades to ``none`` rather than causing
-    every candidate to be rejected for an unresolvable reference.
+    ``specific`` without a pack id (the pack was deleted) degrades to ``none`` rather
+    than having every candidate rejected for an unresolvable reference.
     """
     prefs = {**DEFAULTS, **(raw or {})}
 
@@ -81,9 +64,7 @@ def normalise(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     mechanisms = [m for m in (prefs.get("mechanisms") or []) if m in ALL_MECHANISMS]
     prefs["mechanisms"] = mechanisms or list(ALL_MECHANISMS)
 
-    # Explicit None check rather than `or`: a stored 0 is a value the user set,
-    # not an absent one, and `or` would silently rewrite it to the default
-    # instead of clamping it to the floor.
+    # Not `or`: a stored 0 is a value the user set and clamps to the floor.
     raw_support = prefs.get("min_support")
     try:
         prefs["min_support"] = max(2, min(20, int(3 if raw_support is None else raw_support)))
@@ -140,9 +121,8 @@ def update_prefs(user_id: str, patch: Dict[str, Any]) -> Dict[str, Any]:
 def available_ontology_packs() -> List[Dict[str, str]]:
     """Domain packs a user can bind to.
 
-    Returns an empty list when none are configured — which the UI must present
-    as "no packs available" rather than hiding the setting, so the absence is
-    visible instead of looking like a missing feature.
+    Empty when none are configured; the UI must then say "no packs available" rather
+    than hide the setting.
     """
     try:
         from core.db.models import OntologyPack
@@ -159,5 +139,3 @@ def available_ontology_packs() -> List[Dict[str, str]]:
     except Exception as exc:
         logger.debug("[evo-prefs] pack listing failed: %s", exc)
         return []
-
-

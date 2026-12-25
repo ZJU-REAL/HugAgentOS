@@ -14,7 +14,7 @@ OpenClaw ``defineChannelMessageAdapter``.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Protocol, runtime_checkable
+from typing import Any, Dict, List, Optional, Protocol, runtime_checkable
 
 
 @dataclass(frozen=True)
@@ -132,10 +132,6 @@ class SendResult:
     def fail(cls, error_kind: str, detail: Optional[str] = None) -> "SendResult":
         kind = error_kind if error_kind in SEND_ERROR_KINDS else "unknown"
         return cls(success=False, error_kind=kind, error_detail=detail)
-
-
-# Long-connection event callback: adapter receives a raw event → normalizes → calls this to hand the InboundMsg to the upper layer.
-InboundCallback = Callable[[InboundMsg], Awaitable[None]]
 
 
 def chunk_text(text: str, max_len: int) -> List[str]:

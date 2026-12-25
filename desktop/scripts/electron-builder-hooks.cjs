@@ -7,10 +7,10 @@
 
 const path = require("node:path");
 
-async function signMac(app) {
+/** electron-builder calls this with @electron/osx-sign options; only `app` is used. */
+exports.sign = async function sign({ app }) {
   const { macosSigningPolicy } = await import("./macos-signing.mjs");
   const policy = macosSigningPolicy(process.env, "darwin");
-  if (!policy) return;
   const build = path.join(__dirname, "..", "build", "macos");
   const { appId } = require("../electron-builder.config.cjs");
   const selfSigned = policy.mode === "self-signed";
@@ -50,9 +50,4 @@ async function signMac(app) {
     : { appleId: env.APPLE_ID, appleIdPassword: env.APPLE_PASSWORD, teamId: env.APPLE_TEAM_ID };
   console.log("[desktop] Notarizing with Apple (credentials are not printed)");
   await notarize({ appPath: app, ...credentials });
-}
-
-/** electron-builder calls this with @electron/osx-sign options; only `app` is used. */
-exports.sign = async function sign(options) {
-  await signMac(options.app);
 };

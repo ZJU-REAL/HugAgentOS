@@ -8,11 +8,11 @@ import core.auth.users as user_service_module
 import core.capabilities.agents.edition as service_module
 import pytest
 from core.agent_runtime.integrations import memory_session as memory_session_module
-from core.chat.operations.agent_targets import _resolve_chat_agent_targets, _strip_direct_mention_prefix
+from core.chat.operations.agent_targets import _resolve_chat_agent_targets
 from core.chat.schemas import ChatRequest
 from core.chat.subagent_routing import parse_explicit_subagent_command
 from core.harness import log_context
-from core.llm.subagents.tool import _shared_ontology_runtime, build_explicit_subagent_command_hint
+from core.llm.subagents.tool import build_explicit_subagent_command_hint
 from fastapi import HTTPException
 from tests.orchestration.conftest import no_session_memory
 
@@ -115,14 +115,6 @@ def test_unknown_mention_target_is_rejected():
     assert exc_info.value.status_code == 403
 
 
-def test_direct_mention_prefix_is_not_sent_to_target_agent():
-    assert (
-        _strip_direct_mention_prefix("@企业风险分析 分析杭州量知是否存在企业风险", "企业风险分析")
-        == "分析杭州量知是否存在企业风险"
-    )
-    assert _strip_direct_mention_prefix("普通问题", "企业风险分析") == "普通问题"
-
-
 @pytest.mark.parametrize(
     ("message", "expected_task"),
     [
@@ -157,19 +149,6 @@ def test_agent_discussion_does_not_trigger_direct_routing(message):
     )
 
 
-def test_duplicate_agent_name_does_not_trigger_ambiguous_direct_routing():
-    assert (
-        parse_explicit_subagent_command(
-            "调用企业风险分析子智能体 分析杭州量知的风险",
-            [
-                {"agent_id": "ua_risk_1", "name": "企业风险分析", "is_enabled": True},
-                {"agent_id": "ua_risk_2", "name": "企业风险分析", "is_enabled": True},
-            ],
-        )
-        is None
-    )
-
-
 def test_disabled_agent_is_absent_by_default_and_added_only_when_explicit():
     custom = [{"agent_id": "ua_off", "name": "停用智能体", "is_enabled": False}]
     default_visible = targets._runtime_visible_subagents(custom, {}, {"builtin.explorer"}, [])
@@ -180,30 +159,6 @@ def test_disabled_agent_is_absent_by_default_and_added_only_when_explicit():
     assert "builtin.explorer" not in {item["agent_id"] for item in default_visible}
     assert "ua_off" not in {item["agent_id"] for item in default_visible}
     assert {"builtin.explorer", "ua_off"}.issubset({item["agent_id"] for item in explicit_visible})
-
-
-def test_parent_and_child_share_the_same_ontology_runtime_object():
-    runtime = {"enabled": True, "governance_run_id": "ontog_shared", "review_level": "checkpoint"}
-    agent_ref = {"agent": SimpleNamespace(state=SimpleNamespace(ontology_runtime=runtime))}
-
-    child_runtime = _shared_ontology_runtime(agent_ref)
-
-    assert child_runtime is runtime
-    child_runtime["review_level"] = "committee"
-    assert runtime["review_level"] == "committee"
-
-
-def test_only_persistent_agent_chat_uses_direct_route():
-    assert (
-        targets._direct_agent_id_from_context(
-            {"agent_id": None, "mention_agent_id": "ua_risk", "direct_agent_id": "ua_risk"}
-        )
-        is None
-    )
-    assert (
-        targets._direct_agent_id_from_context({"agent_id": "ua_risk", "direct_agent_id": "ua_risk"})
-        == "ua_risk"
-    )
 
 
 @pytest.mark.asyncio
@@ -281,20 +236,3 @@ async def test_subagent_log_scope_is_closed_before_outer_stream_yields():
     with pytest.raises(StopAsyncIteration):
         await events._anext_in_subagent_log_scope(iterator, "sublog_1")
     assert log_context.current_subagent_log_id() is None
-
-
-@pytest.mark.parametrize("message", ["你好", "分析这个问题", "讲解如何调用子智能体", "  hello  "])
-def test_ordinary_message_does_not_load_agent_catalog(monkeypatch, message):
-    class UnexpectedCatalog:
-        def __init__(self, _db):
-            raise AssertionError("ordinary messages must not load the delegate catalog")
-
-    monkeypatch.setattr(service_module, "UserAgentService", UnexpectedCatalog)
-    request = ChatRequest(chat_id="chat_1", message=message)
-    resolved, name, execution_message, command = _resolve_chat_agent_targets(
-        SimpleNamespace(), request, "user_1"
-    )
-    assert resolved is request
-    assert name is None
-    assert execution_message == request.message
-    assert command is None

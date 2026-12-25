@@ -38,7 +38,6 @@ const UNAVAILABLE: Record<HeartbeatUnavailable, string> = {
   email: '邮箱未绑定，不会检查邮件',
   channel: '无可用私聊，仅在此处显示',
 };
-const UNAVAILABLE_ORDER: HeartbeatUnavailable[] = ['email', 'channel'];
 
 /** Every half hour except the other run's time: the morning and evening runs cannot be the same. */
 function timesExcept(taken: string) {
@@ -63,7 +62,7 @@ export function PersonalHeartbeat({ heartbeat, name, save, onChange, onEmail, on
   const beat = (patch: Record<string, unknown>) => save({ heartbeat: patch });
   const hours = heartbeat.active_hours;
   // "Web only" is the owner's choice, not something missing: the backend's answer can lag the choice by half a minute.
-  const unavailable = UNAVAILABLE_ORDER.filter(key => heartbeat.unavailable?.includes(key) && !(key === 'channel' && heartbeat.channel_id === WEB_ONLY));
+  const unavailable = (Object.keys(UNAVAILABLE) as HeartbeatUnavailable[]).filter(key => heartbeat.unavailable?.includes(key) && !(key === 'channel' && heartbeat.channel_id === WEB_ONLY));
   const last = heartbeat.last;
   const result = last && t(last.outcome === 'skipped' && last.reason ? SKIPS[last.reason] || OUTCOMES.skipped : OUTCOMES[last.outcome] || OUTCOMES.skipped);
 

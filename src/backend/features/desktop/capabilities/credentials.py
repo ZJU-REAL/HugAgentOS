@@ -23,8 +23,6 @@ def parse_ref(ref: str) -> str:
         raise ValueError(f"unsupported credentialRef {ref!r}")
     return ref[len(REF_PREFIX) :]
 
-# ── Windows ─────────────────────────────────────────────────────────────
-
 def _win_target(name: str) -> str:
     return f"{SERVICE}/{name}"
 
@@ -92,11 +90,7 @@ def _win_delete(name: str) -> bool:
         raise OSError("Windows only")
     import ctypes
     advapi = ctypes.windll.advapi32
-    if advapi.CredDeleteW(_win_target(name), 1, 0):
-        return True
-    return ctypes.GetLastError() != 1168 and False
-
-# ── macOS / Linux ───────────────────────────────────────────────────────
+    return bool(advapi.CredDeleteW(_win_target(name), 1, 0))
 
 def _run(cmd: list, *, input_text: Optional[str] = None) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, input=input_text, capture_output=True, text=True, check=False)
@@ -150,8 +144,6 @@ def _linux_read(name: str) -> Optional[str]:
 def _linux_delete(name: str) -> bool:
     proc = _run([_linux_tool(), "clear", "service", SERVICE, "account", name])
     return proc.returncode == 0
-
-# ── public API ──────────────────────────────────────────────────────────
 
 def _backend():
     override = os.getenv("HUGAGENT_CREDENTIAL_BACKEND", "").strip()

@@ -10,6 +10,7 @@ from core.evolution.cycle import candidate_records
 
 logger = logging.getLogger(__name__)
 
+
 def prompt_candidates(views: List[Dict[str, Any]], *, dry_run: bool) -> List[Dict[str, Any]]:
     """Prompt fragments, for the failures attribution already blames on the prompt."""
     from core.evolution.generators.prompt_gen import generate_prompt_candidate
@@ -22,11 +23,9 @@ def prompt_candidates(views: List[Dict[str, Any]], *, dry_run: bool) -> List[Dic
         )
     )
     if payload is None or evidence is None:
-        return (
-            []
-            if draft.violations == ["insufficient_evidence"]
-            else [{"kind": "prompt", "written": False, "why_not": draft.to_dict()}]
-        )
+        if draft.violations == ["insufficient_evidence"]:
+            return []
+        return [{"kind": "prompt", "written": False, "why_not": draft.to_dict()}]
 
     decision = assign_credit(
         CreditFeatures(
@@ -76,9 +75,7 @@ def prompt_candidates(views: List[Dict[str, Any]], *, dry_run: bool) -> List[Dic
 def active_prompt_fragments() -> List[str]:
     """Fragments already appended by earlier prompt candidates.
 
-    Passed to the generator so it can decline rather than restate: a prompt that
-    accumulates three phrasings of the same instruction is measurably worse than
-    one that states it once.
+    Passed to the generator so it can decline rather than restate an instruction.
     """
     try:
         from core.db.engine import SessionLocal as _Session

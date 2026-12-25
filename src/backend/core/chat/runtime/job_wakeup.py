@@ -53,11 +53,8 @@ def _wake_prompt(job: Job, stats: Dict[str, Any], plan: Optional[Dict[str, Any]]
     if job.error_message:
         lines.append(f"作业错误信息：{job.error_message}")
     lines.append("")
-    # 计划清单收尾 —— 排在交付**之前**，而不是末尾一句"顺手也可以做"。
-    #
-    # 线上实测（2026-08-18）：软性提醒放在结尾时，交付轮一次都没调 update_plan，计划栏
-    # 就停在 2/5。所以这里把清单**原样念给它**（状态逐条列出），让要做的动作退化成
-    # "按清单序号报 done=[…]"。
+    # 计划清单收尾排在交付**之前**：放在结尾的软性提醒，模型不会照做。清单原样念给它
+    # （状态逐条列出），要做的动作就只剩"按清单序号报 done=[…]"。
     if plan_is_unfinished(plan):
         lines.append(
             "⚠️ 本轮**第一件事**：调用 `update_plan` 把任务计划清单收尾。"
@@ -139,9 +136,7 @@ def _progress_prompt(
 def _progress_wake_target(db, job_id: str, stats, budget_left, stalled):
     """``(chat_id, user_id, model_name, prompt)`` when a running job should report, else None."""
     job = db.query(Job).filter(Job.job_id == job_id).first()
-    if job is None or not job.chat_id:
-        return None
-    if job.status != "running":
+    if job is None or not job.chat_id or job.status != "running":
         return None
     meta = dict(job.extra_data or {})
     start_params = dict(meta.get("start_params") or {})
@@ -245,19 +240,14 @@ def _accept_wake_run(db, chat_id: str, user_id: str, message: str, wake_kind: st
 
     chat_service = ChatService(db)
     enabled = resolve_all_runtime_enabled(db, user_id)
-    # 会话模式要跟着唤醒轮一起走。作业只可能诞生在工作流模式里，而 workflow_mode
-    # 决定了 run_job 注不注册、批量提示词注不注入——唤醒轮丢掉它，模型就会看到
-    # 一条"用 run_job(action='resume') 续跑"的系统消息，却在工具面里找不到
-    # run_job，只能弃用作业、把 N 个工作项拖回主循环逐项重做（成本二次方增长，
-    # 前端也再没有后台作业卡片）。会话元数据里的 workflow_chat 是这件事的真源，
-    # 用户消息路径读的也是它（见 core/chat/operations/request_context.py 的 ctx 组装）。
+    # 会话模式要跟着唤醒轮一起走：workflow_mode 决定 run_job 注不注册。丢掉它，模型会被
+    # 要求"用 run_job(action='resume') 续跑"却找不到这个工具，只能把工作项拖回主循环
+    # 逐项重做。会话元数据里的 workflow_chat 是真源。
     _sess = chat_service.get_session(chat_id, user_id)
     workflow_chat = bool(dict(getattr(_sess, "extra_data", None) or {}).get("workflow_chat"))
     # 唤醒消息按 user 角色落库：它要能进历史、能被模型看见，走和普通消息完全一样的链路。
     # 但它是**写给模型的系统指令**，不是用户说的话——`hidden_in_chat` 让消息列表接口
     # 把它从聊天记录里滤掉（模型侧的历史另走 load_session_history，不受影响）。
-    # 没有这个标记，用户一刷新页面就会看到「[系统] 进度播报：……请只用一两句话转述」
-    # 这种内部提示词以自己的口吻贴在对话里。
     wake_item = make_text_context_item(
         message,
         item_id=f"harness:job_wakeup:{wake_kind}",
@@ -269,7 +259,6 @@ def _accept_wake_run(db, chat_id: str, user_id: str, message: str, wake_kind: st
         token_budget=4_000,
         truncation_policy=POLICY_NEVER,
     )
-    wake_metadata = session_context_metadata(wake_item)
     accepted = ChatSequencer(db).accept_main_run(
         chat_id=chat_id,
         user_id=user_id,
@@ -277,7 +266,7 @@ def _accept_wake_run(db, chat_id: str, user_id: str, message: str, wake_kind: st
         user_extra_data={
             "system_wake": wake_kind,
             "hidden_in_chat": True,
-            SESSION_CONTEXT_META_KEY: wake_metadata,
+            SESSION_CONTEXT_META_KEY: session_context_metadata(wake_item),
         },
         request_payload={"chat_id": chat_id, "message": message, "kind": "job_wakeup"},
     )

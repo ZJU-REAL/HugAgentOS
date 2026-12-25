@@ -6,6 +6,7 @@ from core.db.models import ChatRun, ToolEffectLease, ToolEffectLedger
 from core.runs.constants import LIVE_STATUSES
 from sqlalchemy import and_, case
 from core.runs.tool_effects import types
+from core.runs.tool_effects.intent_transactions import intent_query, locked_lease
 from core.infra.time import as_utc
 
 ATTENTION_RETENTION_FACTOR = 4
@@ -17,28 +18,23 @@ def prune_settled(self, *, retention_days: int = 7) -> int:
     per-run journals (harness usage attempts, harness events, run
     operations); without this they grow without bound.
 
-    The run's own recovery columns go the same way. ``recovery_snapshot``
+    The run's own recovery columns go the same way: ``recovery_snapshot``
     carries the whole conversation as of that turn, so a long chat stores
-    roughly its own history once per turn — the single largest thing in a
-    desktop database. Only crash recovery reads it, and only for runs that
-    are still live and still replayable, which is exactly what the cutoff
-    and the settled filter below exclude.
+    roughly its own history once per turn. Only crash recovery reads it, and
+    only for live runs, which the filters below exclude.
 
-    ``needs_attention`` is kept ``_ATTENTION_RETENTION_FACTOR`` times longer
-    rather than exempted, and that applies to every tier above. Exempting it
-    means never: nothing in the backend transitions a run out of that status,
-    so an exemption pins its journals — and its snapshot — for good. In
-    production every record that had outlived the retention window belonged
-    to such a run.
+    ``needs_attention`` is kept ``ATTENTION_RETENTION_FACTOR`` times longer
+    rather than exempted, in every tier above: nothing in the backend moves a
+    run out of that status, so an exemption would pin its records for good.
     """
     from core.db.models import ChatRunOperation, HarnessEventLog, HarnessUsageAttempt
 
     now = as_utc(self._clock())
     cutoff = now - timedelta(days=retention_days)
     attention_cutoff = now - timedelta(days=retention_days * ATTENTION_RETENTION_FACTOR)
+    earliest_cutoff = max(cutoff, attention_cutoff)
+    tier = case((ChatRun.status == "needs_attention", attention_cutoff), else_=cutoff)
     with self._sessions() as db:
-
-        earliest_cutoff = max(cutoff, attention_cutoff)
 
         def _prunable(run_col, stamp):
             """Row whose run is terminal and past that run's retention tier.
@@ -48,10 +44,6 @@ def prune_settled(self, *, retention_days: int = 7) -> int:
             predicate on these tables an index can serve, and without it the
             planner has nothing to range-scan on.
             """
-            tier = case(
-                (ChatRun.status == "needs_attention", attention_cutoff),
-                else_=cutoff,
-            )
             return and_(
                 stamp < earliest_cutoff,
                 db.query(ChatRun.run_id)
@@ -82,11 +74,7 @@ def prune_settled(self, *, retention_days: int = 7) -> int:
             .filter(
                 ChatRun.status.notin_(LIVE_STATUSES),
                 ChatRun.completed_at < earliest_cutoff,
-                ChatRun.completed_at
-                < case(
-                    (ChatRun.status == "needs_attention", attention_cutoff),
-                    else_=cutoff,
-                ),
+                ChatRun.completed_at < tier,
                 ChatRun.recovery_snapshot.isnot(None),
             )
             .update(
@@ -106,15 +94,7 @@ def settle_terminal_run_intent(self, effect_id: str) -> Optional[types.ToolInten
     ``unknown_outcome`` fact so the intent cannot remain pending forever.
     """
     with self._sessions() as db:
-        intent = (
-            db.query(ToolEffectLedger)
-            .filter(
-                ToolEffectLedger.effect_id == effect_id,
-                ToolEffectLedger.event_type == "intent",
-            )
-            .with_for_update()
-            .one_or_none()
-        )
+        intent = intent_query(db, effect_id).with_for_update().one_or_none()
         if intent is None or self._terminal_row(db, effect_id) is not None:
             return None
         run = (
@@ -125,12 +105,7 @@ def settle_terminal_run_intent(self, effect_id: str) -> Optional[types.ToolInten
         )
         if run is None or run.status in (*LIVE_STATUSES, "needs_attention"):
             return None
-        lease = (
-            db.query(ToolEffectLease)
-            .filter(ToolEffectLease.effect_id == effect_id)
-            .with_for_update()
-            .one()
-        )
+        lease = locked_lease(db, effect_id)
         terminal_status = str(run.status)
         self._append_event(
             db,

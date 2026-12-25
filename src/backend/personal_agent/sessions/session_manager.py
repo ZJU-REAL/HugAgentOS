@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import time
+from core.db.threads import run_db, run_in_session
 from fastapi import HTTPException
 from sqlalchemy import select
 from hugagent_cli.contract import READS, STATUS_OUTCOME_UNKNOWN, failure, validate
@@ -64,8 +65,6 @@ def settled(job):
 async def _wait(uid, job, task_id):
     """Until the device answers or the row's own deadline (plus the receipt grace) passes, when
     public() reports it expired or outcome_unknown. Polled without holding a session."""
-    from core.db.threads import run_in_session
-
     end = job["deadline"] + SESSION_RECEIPT_GRACE_S + 2
     while job.get("status") in {"queued", "sent"} and time.time() < end:
         await asyncio.sleep(POLL_SEC)
@@ -74,8 +73,6 @@ async def _wait(uid, job, task_id):
 
 
 async def _finish(uid, job, task_id, digest, wait):
-    from core.db.threads import run_db
-
     if wait and job.get("id"):
         job = await _wait(uid, job, task_id)
     job = settled(job)
@@ -89,7 +86,6 @@ async def _finish(uid, job, task_id, digest, wait):
 async def _run_cloud(user, job, operation, args, task_id):
     """Run a queued web operation here and write its receipt. Every failure becomes a receipt that says
     what it was (contract.failure): nothing escapes as an unexplained error."""
-    from core.db.threads import run_in_session
     from personal_agent.sessions.session_cloud import execute
 
     if not await run_in_session(_claim_cloud, job["id"]):
@@ -113,15 +109,13 @@ async def dispatch(user, target, operation, args, request_key, grant=None, wait=
     read and written on sessions of their own, so the operation itself (which may start a chat run)
     holds no connection. With a task grant, the approved action's receipt follows the row.
     """
-    from core.db.threads import run_db, run_in_session
-
     target = normalize_target(target)
     validate(operation, args)
     task_id = grant["task"] if grant else None
     run_id = grant["run"] if grant else None
     digest = None
     if grant and operation not in READS:
-        from personal_agent.tasks.approvals import authorize
+        from personal_agent.tasks.approvals import authorize, receipt
 
         action = {
             "kind": "hugagent.session",
@@ -142,8 +136,6 @@ async def dispatch(user, target, operation, args, request_key, grant=None, wait=
         session_queue.submit, user.user_id, target, operation, args, request_key, task_id, run_id, grant
     )
     if digest:
-        from personal_agent.tasks.approvals import receipt
-
         # Before anything runs, the receipt names the row, so a crash leaves something to look up.
         await run_db(receipt, task_id, user.user_id, digest, settled(job))
     if target == "cloud" and job["status"] == "queued":
@@ -166,7 +158,6 @@ def _approved_owner(db, task_id, uid):
 async def dispatch_approved(task_id, uid, action):
     """Run an action the user approved, before the model runs again, and wait for its answer:
     the receipt the next run reads says what really happened."""
-    from core.db.threads import run_db, run_in_session
     from personal_agent.tasks.guards import owned_task
 
     state = await run_db(owned_task, task_id, uid)

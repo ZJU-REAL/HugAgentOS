@@ -13,8 +13,7 @@ def market_install_gate(
 ) -> Callable[[str, str], bool]:
     """Return ``allowed(kind, slug)``: the owner's market bit for ``kind`` and the item's visibility.
 
-    ``kind`` is ``skill`` / ``mcp`` / ``plugin`` / ``agent``. Capabilities are resolved once and
-    each kind's hidden set is read once, so checking many items costs a few queries in all.
+    Capabilities and each kind's hidden set are read once, so checking many items costs a few queries.
     Installs with no owner (administrator / global) are always allowed.
     """
     if not owner_user_id:

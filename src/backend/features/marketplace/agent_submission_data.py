@@ -1,4 +1,3 @@
-"""agent submission data responsibilities."""
 from __future__ import annotations
 
 import re
@@ -15,13 +14,9 @@ from features.marketplace.models import AgentMarketSubmission
 from sqlalchemy.orm import Session
 
 
-def existing_slugs(db: Session) -> set:
-    return wf.existing_slugs(db, constants.AGENT_MARKET_DIR, AgentMarketSubmission)
-
-
 def derive_slug(db: Session, name: str) -> str:
     base = re.sub(r"[^a-z0-9_-]+", "-", (name or "").lower()).strip("-") or f"agent-{uuid.uuid4().hex[:8]}"
-    return wf.unique_slug(base, existing_slugs(db))
+    return wf.unique_slug(base, wf.existing_slugs(db, constants.AGENT_MARKET_DIR, AgentMarketSubmission))
 
 
 def model_config_snapshot(agent: UserAgent) -> Dict[str, Any]:

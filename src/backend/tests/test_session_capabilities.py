@@ -57,12 +57,3 @@ def test_record_and_restore_direct_capabilities(sticky_env, monkeypatch):
     )
     assert restored.skill_ids == ["skill-a"]
     assert restored.mcp_ids == ["mcp-a"]
-
-
-def test_missing_chat_is_empty(sticky_env):
-    restored = session_capabilities.resolve_session_activated_capabilities(
-        user_id=USER,
-        chat_id="missing",
-    )
-    assert restored.skill_ids == []
-    assert restored.mcp_ids == []

@@ -6,7 +6,7 @@ import tempfile
 from core.files.content.office import convert_with_libreoffice, find_pandoc_binary
 from core.infra.proc import no_window_kwargs
 
-def docx_bytes_to_markdown(docx_bytes: bytes) -> str:
+def parse_docx(docx_bytes: bytes) -> str:
     """Convert DOCX bytes to markdown string via pandoc."""
     with tempfile.TemporaryDirectory() as tmpdir:
         input_path = os.path.join(tmpdir, "input.docx")
@@ -32,17 +32,6 @@ def docx_bytes_to_markdown(docx_bytes: bytes) -> str:
         return result.stdout
 
 
-def parse_docx(file_bytes: bytes) -> str:
-    """Parse DOCX bytes → markdown via pandoc."""
-    return docx_bytes_to_markdown(file_bytes)
-
-
-def convert_to_docx_bytes(file_bytes: bytes, suffix: str) -> bytes:
-    """Use LibreOffice headless to convert DOC/WPS bytes → DOCX bytes."""
-    return convert_with_libreoffice(file_bytes, suffix, "docx", label="DOC/WPS")
-
-
 def parse_doc_wps(file_bytes: bytes, suffix: str) -> str:
     """Parse DOC/WPS via LibreOffice → DOCX → pandoc markdown."""
-    docx_bytes = convert_to_docx_bytes(file_bytes, suffix)
-    return docx_bytes_to_markdown(docx_bytes)
+    return parse_docx(convert_with_libreoffice(file_bytes, suffix, "docx", label="DOC/WPS"))

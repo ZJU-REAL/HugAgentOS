@@ -28,10 +28,8 @@ DEFAULT_TURBO_MCP_SERVER_IDS = frozenset(DEFAULT_TURBO_MCP_SERVER_IDS_SEED.split
 # Knowledge-base fields scoped per provider (``knowledge_base.<provider>.<field>``); used by core/db/system_configuration.
 PROVIDER_SCOPED_KNOWLEDGE_FIELDS = ("url", "api_key", "allowed_dataset_ids")
 
-# Legacy frontend model alias, stamped on runs/requests when no explicit model
-# name is resolved. Runtime model selection is DB-driven (model providers /
-# role assignments); this is only the last-resort label. Single source of
-# truth — do not inline "qwen" elsewhere. Read by core/config/settings.py.
+# Last-resort model label stamped on runs/requests when no explicit model name is resolved (runtime
+# selection is DB-driven). Do not inline "qwen" elsewhere. Read by core/config/settings.py.
 DEFAULT_CHAT_MODEL_ALIAS = "qwen"
 
 # Console label of each system-config group (the 5th SEED_CONFIGS field); api/routes/v1/service_configs
@@ -53,7 +51,7 @@ CONFIG_GROUP_LABELS = {
 # Env var naming the desktop capabilities root; read by runtime_env, os_gate and features/desktop paths.
 CAPS_ROOT_ENV = "HUGAGENT_CAPS_ROOT"
 
-# Values that switch a default-on env flag off (core/config/runtime_settings scheduler switches).
+# Values that switch a default-on flag off (core/config/runtime_settings scheduler switches, SystemConfigService.is_on).
 SWITCH_OFF_VALUES = ("0", "false", "no", "off")
 
 # Timezone of the nightly schedulers' cron expressions and day locks (runtime_settings, orchestration/workers).
@@ -149,8 +147,7 @@ SEED_CONFIGS: list[tuple[str, str | None, str, str, str, bool]] = [
         "internet_search",
         False,
     ),
-    # sandbox / code execution. The admin toggle is the **sole authority** (no env fallback):
-    # explicitly defaults to "true"; admins can turn it off in "System config", which writes "false" and persists.
+    # sandbox / code execution. The admin toggle is the **sole authority** (no env fallback), hence the explicit "true".
     (
         "sandbox.code_capability_enable",
         "true",
@@ -161,13 +158,9 @@ SEED_CONFIGS: list[tuple[str, str | None, str, str, str, bool]] = [
         False,
     ),
     # context —— the single compaction trigger ratio. Read per turn by
-    # compaction_service.resolve_trigger_ratio and applied by every phase (mid-turn at the ReAct step
-    # boundary, pre-turn before a turn samples, post-turn background pre-warm) — it is no longer an
-    # "in-turn only" knob competing with CHAT_COMPACT_TRIGGER_RATIO. Admin config takes precedence over
-    # env; takes effect on new conversations after saving, no restart needed.
+    # compaction_service.resolve_trigger_ratio and applied by every phase; wins over env, needs no restart.
     # ⚠️ Grouped under context, not chat: the chat group is in service_configs._HIDDEN_GROUPS
-    # (chat.user_model_switch_enabled is exclusively managed by the model management panel to prevent a double entry point),
-    # so attaching to the chat group would hide the whole group in the system config UI.
+    # (its keys belong to the model management panel), which would hide this row in the system config UI.
     (
         "chat.compress_in_turn_ratio",
         "0.90",
@@ -179,10 +172,9 @@ SEED_CONFIGS: list[tuple[str, str | None, str, str, str, bool]] = [
         "context",
         False,
     ),
-    # dingtalk —— DingTalk workbench Custom App (enterprise self-built app) credentials. Once AppKey/AppSecret are filled,
-    # DingTalk login and the dws command inside the sandbox execute as that self-built app, bypassing DingTalk's co-creation-era
-    # "CLI data access" org toggle and self-controlling scope; leave empty to use the dws default shared app (org admin must
-    # enable CLI data access first). Sole authority = admin config (no env fallback), takes effect ≤30s after saving, no restart.
+    # dingtalk —— credentials of an enterprise self-built DingTalk app. When filled, DingTalk login and the dws command
+    # in the sandbox run as that app; empty = the dws default shared app, which needs the org admin to enable CLI data
+    # access first. Sole authority = admin config (no env fallback), effective ≤30s after saving.
     (
         "dingtalk.client_id",
         None,
@@ -207,13 +199,9 @@ SEED_CONFIGS: list[tuple[str, str | None, str, str, str, bool]] = [
         "dingtalk",
         False,
     ),
-    # firecrawl —— deployment-level credentials for the firecrawl web scraping/retrieval CLI. The firecrawl CLI is preinstalled
-    # in the sandbox; at runtime these two items are injected as FIRECRAWL_API_KEY / FIRECRAWL_API_URL env vars into
-    # every user's sandbox commands (one shared config for all users, mirroring the DingTalk dws Custom App approach).
-    # - Cloud version: fill only api_key (starts with fc-).
-    # - Self-hosted: fill api_url pointing to the self-built instance (the CLI skips cloud auth once it sees api_url); if the
-    #   self-built instance also needs a key, fill both.
-    # Sole authority = admin config (no env fallback), takes effect ≤30s after saving, no restart.
+    # firecrawl —— deployment-level credentials injected as FIRECRAWL_API_KEY / FIRECRAWL_API_URL into every user's
+    # sandbox commands. Cloud: api_key only (starts with fc-). Self-hosted: api_url (the CLI then skips cloud auth),
+    # plus the key if that instance needs one. Sole authority = admin config, effective ≤30s after saving.
     (
         "firecrawl.api_key",
         None,
@@ -230,11 +218,10 @@ SEED_CONFIGS: list[tuple[str, str | None, str, str, str, bool]] = [
         "firecrawl",
         False,
     ),
-    # lark —— Feishu workbench app (enterprise self-built app) credentials. Once AppID/AppSecret are filled, the lark-cli inside
-    # the sandbox uses that self-built app as its OAuth app: admin configures once, and each user completes the device-flow
-    # auth login to operate Feishu as themselves. The app config is seeded by the backend into each user's lark HOME
-    # (config init), not injected as a global env var — this avoids lark-cli defaulting to the tenant/bot token flow when
-    # LARK_APP_* is in the environment, which would break --as user. Sole authority = admin config, ≤30s after saving, no restart.
+    # lark —— credentials of an enterprise self-built Feishu app, used by lark-cli in the sandbox as its OAuth app; each
+    # user then logs in through the device flow. Seeded into each user's lark HOME (config init), never injected as env:
+    # with LARK_APP_* set, lark-cli defaults to the tenant/bot token flow, which breaks --as user. Sole authority =
+    # admin config, effective ≤30s after saving.
     (
         "lark.app_id",
         None,
@@ -251,9 +238,8 @@ SEED_CONFIGS: list[tuple[str, str | None, str, str, str, bool]] = [
         "lark",
         True,
     ),
-    # auth —— login and session. Number of days a session is kept after the user checks "remember login state" (checked by
-    # default) on the login page. Sole authority = admin config (no env fallback), takes effect ≤30s after saving, no restart;
-    # if unchecked, the default session duration (SESSION_TTL_HOURS) is used.
+    # auth —— days a session is kept with "remember login state" checked (the login page default); unchecked uses
+    # SESSION_TTL_HOURS. Sole authority = admin config, effective ≤30s after saving.
     (
         "auth.remember_me_days",
         "30",
@@ -397,8 +383,7 @@ CONFIG_KEY_TO_ENV: dict[str, str] = {
     "internet_search.langsearch_api_key": "LANGSEARCH_API_KEY",
     "internet_search.deepseek_api_key": "DEEPSEEK_SEARCH_API_KEY",
     "internet_search.priority_sites": "INTERNET_SEARCH_PRIORITY_SITES",
-    # Note: sandbox.code_capability_enable deliberately does **not** map to an env var —— the admin toggle is the sole
-    # authority (plan B), explicitly seeded to "true", and env CODE_CAPABILITY_ENABLED is retired.
+    # sandbox.code_capability_enable is deliberately not mapped: the admin toggle is its sole authority.
     **EDITION_CONFIG_KEY_TO_ENV,
 }
 

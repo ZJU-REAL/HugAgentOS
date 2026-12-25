@@ -1,34 +1,17 @@
 """Promotion proposals, negative-transfer records and ordering constraints."""
 from __future__ import annotations
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Optional, Sequence, Tuple
+
 
 @dataclass
 class PromotionProposal:
     """A promotion the chain wants to make, before it becomes an IR candidate."""
 
-    from_layer: str
-    to_layer: str
     signature: str
     support: int
     rationale: str
-    source_refs: List[str] = field(default_factory=list)
     payload: Dict[str, Any] = field(default_factory=dict)
-    # Set when an equivalent asset already exists: promotion becomes a patch
-    # rather than a new asset, so the library does not fill with near-duplicates.
-    patch_target: Optional[str] = None
-
-    def to_dict(self) -> Dict[str, Any]:
-        return {
-            "from_layer": self.from_layer,
-            "to_layer": self.to_layer,
-            "signature": self.signature,
-            "support": self.support,
-            "rationale": self.rationale,
-            "source_refs": list(self.source_refs),
-            "payload": self.payload,
-            "patch_target": self.patch_target,
-        }
 
 
 @dataclass

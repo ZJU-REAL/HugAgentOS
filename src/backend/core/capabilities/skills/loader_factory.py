@@ -7,14 +7,7 @@ global_loader: Optional[loader.MultiSourceSkillLoader] = None
 
 
 def get_skill_loader(reset: bool = False) -> loader.MultiSourceSkillLoader:
-    """Get the global MultiSourceSkillLoader instance.
-
-    Args:
-        reset: If True, recreate the loader (useful for testing).
-
-    Returns:
-        The global MultiSourceSkillLoader instance.
-    """
+    """The global loader (recreated with ``reset``), wrapped when this run overrides skills."""
     global global_loader
     if global_loader is None or reset:
         global_loader = loader.MultiSourceSkillLoader()

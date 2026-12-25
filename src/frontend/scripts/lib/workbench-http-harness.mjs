@@ -5,7 +5,16 @@ import { resolve } from 'node:path';
 import { buildFixture, withBrowser } from './browser-harness.mjs';
 
 export async function startUvicornFixture({ python, app, port, root = resolve('../..'), env, readyUrl, onLog, host = '127.0.0.1', attempts = 100 }) {
-  const server = spawn(python, ['-m', 'uvicorn', app, '--host', host, '--port', String(port)], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  // The API host registers these at startup; the fixtures mount bare routers without that host.
+  const boot = `
+import sys, uvicorn, features
+features.register_product_tools()
+features.register_package_sources()
+features.register_resource_owners()
+features.register_run_capabilities()
+uvicorn.run(sys.argv[1], host=sys.argv[2], port=int(sys.argv[3]))`;
+  // Like the pytest suite: the result must not depend on the .env of this checkout.
+  const server = spawn(python, ['-c', boot, app, host, String(port)], { cwd: root, env: { ...(env ?? process.env), PYTHON_DOTENV_DISABLED: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';
   const append = (chunk) => { log += chunk; if (onLog) onLog(String(chunk)); };
   server.stdout.on('data', append);
@@ -27,9 +36,10 @@ export async function startUvicornFixture({ python, app, port, root = resolve('.
   throw new Error('Fixture server failed: ' + log);
 }
 
-export async function runWorkbenchPluginSuite({ python, scratchName, host, port, includeNavigation = false, afterSandbox, afterProbe }) {
+export async function runWorkbenchPluginSuite({ python, scratchName, host, port, views = [], afterSandbox, afterProbe }) {
   const root = resolve('../..'), scratch = resolve(root, '.scratch', scratchName), output = resolve(scratch, 'browser');
   await mkdir(output, { recursive: true });
+  await mkdir(resolve(scratch, 'tmp'), { recursive: true });
   const env = {
     ...process.env, PYTHONPATH: 'src/backend', AUTH_MODE: 'session', SESSION_STORE: 'memory', SESSION_COOKIE_SECURE: 'false',
     DATABASE_URL: 'sqlite:///' + resolve(scratch, 'browser-' + Date.now() + '.db'), STORAGE_PATH: resolve(scratch, 'storage'),
@@ -41,17 +51,19 @@ export async function runWorkbenchPluginSuite({ python, scratchName, host, port,
     contents: `
 import {createRoot} from 'react-dom/client';
 import {createBrowserRouter,RouterProvider,useLocation} from 'react-router';
-import {bindRouter${includeNavigation ? ',navigateTo' : ''}} from './src/routing/navigation';
+import {bindRouter,navigateTo} from './src/routing/navigation';
 import {WorkspaceApplication} from './src/workbench/WorkspaceApplication';
+import {WorkspaceRuntime} from './src/workbench/WorkspaceRuntime';
+import './src/applicationWorkspaceActions';
 import AppCenterPanel from './src/components/docs/AppCenterPanel';
 import {useAuthStore} from './src/stores/authStore';
 import {useUIStore} from './src/stores/uiStore';
 import {reloadDirectory} from './src/workbench/catalog';
 import {attachWorkspaceBridge} from './src/workbench/workspaceBridge';
 useAuthStore.setState({authUser:{user_id:'wb07',allowed_apps:null}});
-window.fixture={${includeNavigation ? 'open:navigateTo,' : ''}probe:(html,delay)=>new Promise(resolve=>{const frame=document.createElement('iframe');frame.id='protocol-probe';frame.sandbox='allow-scripts';frame.srcdoc=html;document.body.append(frame);setTimeout(()=>{const bridge=attachWorkspaceBridge(frame,{protocolVersion:'1.0.0',theme:'light',locale:'en',capabilities:['host.info'],context:{applicationKey:'probe',installId:'probe',packageRevision:'1'}},()=>resolve('ready'),code=>resolve(code));window.fixture.closeProbe=()=>{bridge.dispose();frame.remove();};},delay);}),reload:reloadDirectory,theme:()=>useUIStore.setState({themeMode:'dark'}),
+window.fixture={open:navigateTo,probe:(html,delay)=>new Promise(resolve=>{const frame=document.createElement('iframe');frame.id='protocol-probe';frame.sandbox='allow-scripts';frame.srcdoc=html;document.body.append(frame);setTimeout(()=>{const bridge=attachWorkspaceBridge(frame,{protocolVersion:'1.0.0',theme:'light',locale:'en',capabilities:['host.info'],context:{applicationKey:'probe',installId:'probe',packageRevision:'1'}},()=>resolve('ready'),code=>resolve(code));window.fixture.closeProbe=()=>{bridge.dispose();frame.remove();};},delay);}),reload:reloadDirectory,theme:()=>useUIStore.setState({themeMode:'dark'}),
  switchUser:async()=>{await fetch('/fixture/session/other',{method:'POST'});useAuthStore.setState({authUser:{user_id:'other',allowed_apps:null}})}};
-function Page(){const location=useLocation();return location.pathname.startsWith('/apps/')?<WorkspaceApplication/>:<AppCenterPanel/>}
+function Page(){const location=useLocation();return <><WorkspaceRuntime/>{location.pathname.startsWith('/apps/')?<WorkspaceApplication/>:<AppCenterPanel/>}</>}
 const router=createBrowserRouter([{path:'*',element:<Page/>}]);bindRouter(router);
 createRoot(document.getElementById('root')).render(<RouterProvider router={router}/>);
 `,
@@ -66,8 +78,8 @@ createRoot(document.getElementById('root')).render(<RouterProvider router={route
   assert.equal(install.status, 0, install.stdout + install.stderr);
   const entry = resolve(consumer, 'page.js'), pageBundle = resolve(consumer, 'page.bundle.js');
   await writeFile(entry, `
-import {connect${includeNavigation ? ',workspaceNavigation' : ''}} from '@hugagent/workbench-sdk';
-(async()=>{const c=await connect();window.connection=c;${includeNavigation ? 'window.navigation=workspaceNavigation(c);' : ''}
+import {connect,workspaceNavigation} from '@hugagent/workbench-sdk';
+(async()=>{const c=await connect();window.connection=c;window.navigation=workspaceNavigation(c);
 document.querySelector('h1').textContent='SDK ready';document.querySelector('p').textContent=JSON.stringify(await c.request('host.info'));
 c.onUpdate(info=>{document.querySelector('p').textContent=JSON.stringify(info);});
 try{await c.request('native.invoke')}catch(e){document.querySelector('aside').textContent=e.message;}
@@ -75,14 +87,14 @@ window.addEventListener('unload',()=>c.dispose());})();
 `);
   await buildFixture({ output: consumer, entryPoints: [entry], outfile: pageBundle, format: 'iife', target: 'es2022', define: {}, loader: {} });
   const zip = (html, e = 'web/index.html') => {
-    const script = "from tests.features.workbench.workbench_plugin_support import package; import sys; sys.stdout.buffer.write(package(html=sys.argv[1],entry=sys.argv[2],assets={'web/page.js':open(sys.argv[3]).read(),'web/style.css':'h1{color:rgb(1,2,3)}'}))";
-    const r = spawnSync(python, ['-c', script, html, e, pageBundle], { cwd: root, env, maxBuffer: 2 ** 24 });
+    const script = "from tests.features.workbench.workbench_plugin_support import package, ui_of; import json, sys; sys.stdout.buffer.write(package(html=sys.argv[1],entry=sys.argv[2],assets={'web/page.js':open(sys.argv[3]).read(),'web/style.css':'h1{color:rgb(1,2,3)}'},mutate_manifest=lambda m: ui_of(m)['applications'][0].update(views=json.loads(sys.argv[4]))))";
+    const r = spawnSync(python, ['-c', script, html, e, pageBundle, JSON.stringify(views)], { cwd: root, env, maxBuffer: 2 ** 24 });
     assert.equal(r.status, 0, r.stderr?.toString() || String(r.error));
     return r.stdout;
   };
   let proc, log = '', cookie = '';
   const start = async () => {
-    proc = await startUvicornFixture({ python, app: 'tests.features.workbench.workbench_routing_http_fixture:app', port, root, env, readyUrl: serviceOrigin + '/ready', onLog: (c) => { log += c; } });
+    proc = await startUvicornFixture({ python, app: 'tests.features.workbench.workbench_routing_http_fixture:app', port, root, env, attempts: 600, readyUrl: serviceOrigin + '/ready', onLog: (c) => { log += c; } });
   };
   const stop = async () => { if (proc) await proc.stop(); };
   await withBrowser(async (browser) => {
@@ -119,7 +131,7 @@ window.addEventListener('unload',()=>c.dispose());})();
       await frame.locator('p').filter({ hasText: 'installId' }).waitFor();
       const info = JSON.parse(await frame.locator('p').innerText());
       assert.equal(info.context.installId, installed);
-      assert.deepEqual(Object.keys(info.context).sort(), ['applicationKey', 'installId', 'packageRevision']);
+      assert.deepEqual(Object.keys(info.context).sort(), ['applicationKey', 'executionScope', 'installId', 'instanceId', 'origin', 'packageRevision']);
       await frame.locator('aside').filter({ hasText: 'unknown_method' }).waitFor();
       assert.equal(await frame.locator('aside').innerText(), 'unknown_method');
       const limits = await page.frames()[1].evaluate(async () => {
@@ -135,7 +147,7 @@ window.addEventListener('unload',()=>c.dispose());})();
       assert.equal(limits.concurrency.filter((x) => x === 'concurrency_limit').length, 1);
       assert.ok(limits.rate.includes('rate_limited'));
       assert.equal(await page.locator('iframe').getAttribute('sandbox'), 'allow-scripts');
-      if (afterSandbox) await afterSandbox({ page, frame, origin, pluginKey });
+      await afterSandbox({ page, frame, origin, pluginKey });
       assert.equal(await page.frames()[1].evaluate(() => { try { void parent.localStorage; return 'accessible'; } catch { return 'blocked'; } }), 'blocked');
       await page.evaluate(() => window.fixture.theme());
       await frame.locator('p').filter({ hasText: '"theme":"dark"' }).waitFor();
@@ -150,7 +162,7 @@ window.addEventListener('unload',()=>c.dispose());})();
       await page.getByRole('button', { name: '关闭', exact: true }).click();
       await upload('<h1>Never ready</h1>'); await page.evaluate(() => window.fixture.reload());
       await page.getByRole('button', { name: 'SDK reports', exact: true }).click();
-      await page.getByRole('alert').filter({ hasText: '插件页面未能加载' }).waitFor({ timeout: 12000 });
+      await page.getByRole('alert').filter({ hasText: '应用未能加载' }).waitFor({ timeout: 12000 });
       await upload(html); await page.getByRole('button', { name: '重试', exact: true }).click();
       await frame.getByRole('heading', { name: 'SDK ready' }).waitFor();
       for (const [enabled, check] of [[false, () => page.waitForFunction(() => !document.querySelector('iframe'))], [true, async () => { assert.ok(page.url().includes('/apps/'), 'reenabling restores the same deep link'); await frame.getByRole('heading', { name: 'SDK ready' }).waitFor(); }]]) {
@@ -166,7 +178,7 @@ window.addEventListener('unload',()=>c.dispose());})();
       await probe.locator('p').filter({ hasText: 'installId' }).waitFor();
       assert.equal(JSON.parse(await probe.locator('p').innerText()).locale, 'en');
       await page.evaluate(() => window.fixture.closeProbe());
-      if (afterProbe) await afterProbe({ page, origin });
+      await afterProbe({ page, origin });
       assert.deepEqual(errors, []);
       console.log('Real HTTP + Chromium: install, isolated readiness, bounded methods, theme, close, restart, timeout/retry, disable, account disposal passed');
     } finally { await stop(); await writeFile(resolve(scratch, 'browser-server.log'), log); }

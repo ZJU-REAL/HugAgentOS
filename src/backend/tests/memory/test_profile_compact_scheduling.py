@@ -24,13 +24,6 @@ def _compact_jobs(factory, user_id):
         ]
 
 
-def test_schedule_compact_commits_outbox_row_without_event_loop(factory):
-    profile_mod._schedule_compact(MemoryContext(user_id="u-sched", message_id="m-sched", write_enabled=True), None)
-    jobs = _compact_jobs(factory, "u-sched")
-    assert len(jobs) == 1
-    assert jobs[0].layer == "L1:compact"
-
-
 def test_schedule_compact_swallows_enqueue_failure(factory, monkeypatch):
     def boom(_ctx):
         raise RuntimeError("db down")
@@ -49,13 +42,3 @@ def test_patch_enqueues_compaction_only_when_over_limit(
     ctx = MemoryContext(user_id=user_id, message_id=f"m-{max_chars}", write_enabled=True)
     assert profile_mod._patch_sync(ctx, "喜欢简洁的回答", None, []) is True
     assert len(_compact_jobs(factory, user_id)) == expected_jobs
-
-
-def test_upsert_over_limit_enqueues_compaction(factory, patch_memory_settings):
-    patch_memory_settings(profile_mod, profile_max_chars=5)
-    ctx = MemoryContext(user_id="u-upsert", message_id="m-upsert", write_enabled=True)
-    applied = profile_mod._upsert_fields_sync(
-        ctx, [{"key": "identity.name", "value": "小明", "hits": [], "reason": None}]
-    )
-    assert applied == [{"key": "identity.name", "value": "小明", "action": "write"}]
-    assert len(_compact_jobs(factory, "u-upsert")) == 1

@@ -6,10 +6,9 @@ from typing import Literal
 from api.deps import require_config
 from features.desktop.api.capability_dependencies import require_capability_user as _require_capability_user
 from core.db.engine import SessionLocal, get_db
-from core.db.models import UserShadow
 from features.desktop.models import DesktopSyncDevice
 from core.infra.responses import paginated_response, success_response
-from features.desktop.observability.projection import ingest, list_records
+from features.desktop.observability.projection import ingest, list_records, user_names
 from features.desktop.constants import MAX_BATCH_BYTES
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import select
@@ -68,18 +67,7 @@ def records(
         page=page,
         page_size=page_size,
     )
-    user_ids = {row["user_id"] for row in rows}
-    names = (
-        dict(
-            db.execute(
-                select(UserShadow.user_id, UserShadow.username).where(
-                    UserShadow.user_id.in_(user_ids)
-                )
-            ).all()
-        )
-        if user_ids
-        else {}
-    )
+    names = user_names(db, rows)
     for row in rows:
         row["username"] = names.get(row["user_id"], row["user_id"])
     return paginated_response(items=rows, page=page, page_size=page_size, total_items=total)

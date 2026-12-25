@@ -3,13 +3,15 @@ import pytest
 from sqlalchemy import select
 from integrations.channels.protocol import InboundMsg
 from integrations.channels.models import ChannelConnection
-from core.db.models import ChatMessage
+from core.db.models import ChatMessage, Artifact
+from core.db.repository.chat import ChatSessionRepository
 from personal_agent.models import PersonalAgent, PersonalWorkItem
 from personal_agent.context import AgentContext
 from personal_agent.identity.config import locked_agent
 from personal_agent.conversation.message_routing import admit
-from personal_agent.conversation.conversations import channel_session, listing
+from personal_agent.conversation.conversations import channel_session, listing, latest_origin
 from tests.test_personal_agent_routing import sessions, personal_agent_on, turn, scripted  # noqa: F401
+from tests.test_personal_agent import agent_api, as_user, start_run
 from tests.personal_agent_db_support import patch_pa_db
 
 
@@ -40,7 +42,6 @@ def test_peer_room_bot_and_owner_boundaries(sessions):
         with pytest.raises(LookupError):
             AgentContext(db, "other", chat_id=ids[0]).conversation.list()
         assert svc.identity.agent().chat_id not in ids
-        from core.db.repository.chat import ChatSessionRepository
         assert ChatSessionRepository(db).list_by_user("owner")[1] == 0
         with pytest.raises(ValueError): ChatSessionRepository(db).soft_delete(ids[0])
 
@@ -80,21 +81,12 @@ async def test_channel_history_reply_and_task_result_stay_in_source(sessions):
 
 
 def test_http_conversation_scope_and_owner_checks(sessions, monkeypatch):
-    from fastapi import FastAPI
     from fastapi.testclient import TestClient
-    from core.auth.backend import UserContext, get_current_user
-    from core.db.engine import get_db
-    from personal_agent.api.agent import router
 
     with sessions() as db:
         alice = conversation(db)
-    app = FastAPI()
-    app.include_router(router)
-    def database():
-        with sessions() as db: yield db
-    app.dependency_overrides[get_db] = database
+    app = agent_api(sessions)
     patch_pa_db(monkeypatch, sessions)
-    app.dependency_overrides[get_current_user] = lambda: UserContext(user_id="owner", user_center_id="owner", username="owner")
     with TestClient(app) as client:
         response = client.post("/v1/personal-agent/messages", params={"chat_id": alice},
                                json={"content": "reply to Alice", "request_key": "web-reply"})
@@ -103,43 +95,10 @@ def test_http_conversation_scope_and_owner_checks(sessions, monkeypatch):
         assert client.get("/v1/personal-agent/messages").json()["data"] == []
         assert client.get("/v1/personal-agent/messages", params={"chat_id": alice}).json()["data"][0]["id"] == ident
         assert len(client.get("/v1/personal-agent/conversations").json()["data"]) == 1
-        app.dependency_overrides[get_current_user] = lambda: UserContext(user_id="other", user_center_id="other", username="other")
+        as_user(app, "other")
         assert client.get("/v1/personal-agent/messages", params={"chat_id": alice}).status_code == 404
         assert client.post("/v1/personal-agent/messages", params={"chat_id": alice},
                            json={"content":"foreign", "request_key":"foreign"}).status_code == 404
-
-
-async def test_channel_delivery_uses_source_session_for_file_and_message(sessions, monkeypatch):
-    import time
-    from core.db.models import Artifact
-    from personal_agent.delivery import delivery
-    from personal_agent.channels import channel_bridge
-    from personal_agent.tasks.task_ops import create
-    with sessions() as db:
-        alice = conversation(db)
-        svc = AgentContext(db, "owner", chat_id=alice)
-        from personal_agent.conversation.conversations import latest_origin
-        entry = admit(svc, "make report", "report", extra={"channel_origin": latest_origin(db, svc.identity.agent(), alice)})
-        message = db.get(ChatMessage, entry["message_id"])
-        task = create(svc, message, "make report", "report-task")
-        task.status, task.owner, task.run_id, task.lease_until = "running", "worker", "run", time.time()+300
-        task_id, generation = task.id, svc.identity.agent().generation
-        db.commit()
-    class Storage:
-        def upload_bytes(self, content, key): return key
-        def delete(self, key): pass
-    patch_pa_db(monkeypatch, sessions, delivery)
-    monkeypatch.setattr('core.files.storage.get_storage', lambda: Storage())
-    state={"owner":"worker","run_id":"run","generation":generation}
-    receipt = delivery._publish(task_id, "owner", state, "delivery-id", "artifact-id", "hash",
-                               b"report", "report.txt", "text/plain", "finished")
-    with sessions() as db:
-        item = db.get(Artifact, receipt["artifact_id"])
-        message = db.get(ChatMessage, receipt["message_id"])
-        assert item.chat_id == message.chat_id == alice
-        assert message.extra_data["channel_delivery"]["origin"]["msg"]["external_conversation_id"] == "alice"
-        assert channel_bridge.exported_artifact(db, alice, item.artifact_id) is not None
-        assert len(AgentContext(db, "owner").conversation.list()) == 0
 
 
 def test_session_idempotency_and_task_visibility(sessions):
@@ -159,3 +118,32 @@ def test_session_idempotency_and_task_visibility(sessions):
         a.tasks.steer(task["id"], "extra details", "update-key")
         assert [m["content"] for m in a.conversation.list()].count("extra details") == 1
         assert not AgentContext(db, "owner").conversation.list()
+
+
+async def test_channel_delivery_uses_source_session_for_file_and_message(sessions, monkeypatch):
+    from personal_agent.delivery import delivery
+    from personal_agent.channels import channel_bridge
+    from personal_agent.tasks.task_ops import create
+    with sessions() as db:
+        alice = conversation(db)
+        svc = AgentContext(db, "owner", chat_id=alice)
+        entry = admit(svc, "make report", "report", extra={"channel_origin": latest_origin(db, svc.identity.agent(), alice)})
+        message = db.get(ChatMessage, entry["message_id"])
+        task = create(svc, message, "make report", "report-task")
+        task_id, generation = task.id, svc.identity.agent().generation
+        start_run(db, task_id, lease=300)
+    class Storage:
+        def upload_bytes(self, content, key): return key
+        def delete(self, key): pass
+    patch_pa_db(monkeypatch, sessions, delivery)
+    monkeypatch.setattr('core.files.storage.get_storage', lambda: Storage())
+    state={"owner":"worker","run_id":"run","generation":generation}
+    receipt = delivery._publish(task_id, "owner", state, "delivery-id", "artifact-id", "hash",
+                               b"report", "report.txt", "text/plain", "finished")
+    with sessions() as db:
+        item = db.get(Artifact, receipt["artifact_id"])
+        message = db.get(ChatMessage, receipt["message_id"])
+        assert item.chat_id == message.chat_id == alice
+        assert message.extra_data["channel_delivery"]["origin"]["msg"]["external_conversation_id"] == "alice"
+        assert channel_bridge.exported_artifact(db, alice, item.artifact_id) is not None
+        assert len(AgentContext(db, "owner").conversation.list()) == 0

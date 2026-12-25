@@ -1,5 +1,5 @@
 """S3 directory operations shared by S3-compatible services."""
-from core.files.storage.entries import DirectoryPage, StorageEntry, page_limit, validate_key
+from core.files.storage.entries import DirectoryPage, StorageEntry, page_limit, require_empty, validate_key
 
 def error_code(exc) -> str:
     return str(getattr(exc, "response", {}).get("Error", {}).get("Code"))
@@ -54,14 +54,17 @@ class S3DirectoryOperations:
             self.bucket, validate_key(destination),
         )
 
+    def list_keys(self, prefix):
+        """Every object key under ``prefix``, without directory markers."""
+        keys, args = [], dict(Bucket=self.bucket, Prefix=prefix)
+        while True:
+            result = self.s3_client.list_objects_v2(**args)
+            keys.extend(item["Key"] for item in result.get("Contents", []) if not item["Key"].endswith("/"))
+            if not result.get("IsTruncated"):
+                return keys
+            args["ContinuationToken"] = result["NextContinuationToken"]
+
     def remove_directory(self, prefix):
         prefix = validate_key(prefix, directory=True)
-        cursor = None
-        while True:
-            page = self.list_directory(prefix, cursor=cursor, limit=2)
-            if page.entries:
-                raise OSError("Directory is not empty")
-            if not page.next_cursor:
-                break
-            cursor = page.next_cursor
+        require_empty(self, prefix)
         self.s3_client.delete_object(Bucket=self.bucket, Key=prefix)

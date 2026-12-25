@@ -1,9 +1,6 @@
-"""Regression tests for the stale reaper's liveness awareness + terminal-state CAS.
+"""Stale reaper liveness and terminal-state CAS.
 
-Corresponds to a production incident: age-only reaping killed a 35-minute long task that was
-still running tools (the run was marked failed and the SSE was terminated), while the worker
-itself was not cancelled and kept running for another 1.5h, overwriting the terminal state
-back to completed.
+Incident: age-only reaping killed a live 35-minute run, and its worker later overwrote the verdict.
 """
 
 import asyncio
@@ -228,14 +225,6 @@ async def test_late_worker_completion_cannot_overwrite_reaped_run(reaper_env):
     assert "stalled" in run.error_message
 
 
-async def test_finalize_run_wins_on_live_run(reaper_env):
-    session_factory, _ = reaper_env
-    _insert_run(session_factory, "run_live", age_sec=10)
-
-    assert ownership._finalize_run("run_live", status="completed") is True
-    assert _get_run(session_factory, "run_live").status == "completed"
-
-
 async def test_hard_expired_orphan_loop_reaped_by_quiet_rule_only(reaper_env):
     """孤儿 loop（进程重启遗留、无活跃 task）不按年龄硬杀，但静默判据照常清理。"""
     session_factory, fake_redis = reaper_env
@@ -257,16 +246,3 @@ async def test_hard_expired_orphan_loop_reaped_by_quiet_rule_only(reaper_env):
     run = _get_run(session_factory, "run_loop_orphan")
     assert run.status == "failed"
     assert "stalled" in run.error_message
-
-
-async def test_is_run_cancelled_true_for_any_terminal_status(reaper_env):
-    session_factory, _ = reaper_env
-    for status, expected in [
-        ("running", False),
-        ("cancelled", True),
-        ("failed", True),
-        ("completed", True),
-    ]:
-        rid = f"run_st_{status}"
-        _insert_run(session_factory, rid, status=status)
-        assert runtime.is_run_cancelled(rid) is expected

@@ -1,17 +1,17 @@
 """An obsolete executor cannot overwrite an adopted or terminal run."""
 
-from tests.features.automation.run_fixtures import running_run
-import importlib.util
-from pathlib import Path
+import asyncio
+from types import SimpleNamespace
 
 import pytest
-from alembic.migration import MigrationContext
-from alembic.operations import Operations
+from core.infra import ephemeral
 from features.automation.models import ScheduledTaskRun
 from features.automation.runs import AutomationRunRepository
-from sqlalchemy import create_engine, inspect, text
+from features.automation.service import AutomationService
+from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from tests.db_support import share_factory
+from tests.features.automation.run_fixtures import running_run
 
 
 @pytest.fixture
@@ -20,6 +20,18 @@ def factory(tmp_path):
     ScheduledTaskRun.__table__.create(engine)
     yield sessionmaker(bind=engine)
     engine.dispose()
+
+
+@pytest.fixture
+def lease_state(factory, monkeypatch):
+    """Recovery reads running rows from its own session; of the task it only needs the owner."""
+    share_factory(monkeypatch, factory)
+    monkeypatch.setattr(
+        AutomationService, "get_task_by_id", lambda *a: SimpleNamespace(user_id="u")
+    )
+    state = ephemeral.LocalEphemeralState()
+    monkeypatch.setattr(ephemeral, "get_ephemeral_state", lambda: state)
+    return state
 
 
 def test_takeover_rejects_old_completion_and_terminal_rewrites(factory):
@@ -38,81 +50,18 @@ def test_takeover_rejects_old_completion_and_terminal_rewrites(factory):
         assert db.get(ScheduledTaskRun, run_id).result_summary == "accepted"
 
 
-def test_pending_row_requires_claim_before_completion(factory):
-    with factory() as db:
-        repository = AutomationRunRepository(db)
-        run = ScheduledTaskRun(run_id="pending", task_id="task", status="pending")
-        db.add(run)
-        db.commit()
-        run_id = run.run_id
-        assert repository.complete(run_id, lease_token="new", status="success") is None
-        assert repository.claim(run_id, "new", expected_token=None)
-        assert repository.complete(run_id, lease_token="new", status="success") is not None
 
 
-def test_conditional_result_can_rollback_with_task_bookkeeping(factory):
-    with factory() as db:
-        repository = AutomationRunRepository(db)
-        run_id = running_run(db, "task", "owner").run_id
-        assert (
-            repository.complete(run_id, lease_token="owner", status="success", commit=False)
-            is not None
-        )
-        db.rollback()
-        assert db.get(ScheduledTaskRun, run_id).status == "running"
 
 
-@pytest.mark.parametrize(
-    "relative",
-    [
-        "src/backend/alembic/versions/automationlease01_run_token.py",
-        "ce/overlay/src/backend/alembic/versions/ce_0031_automation_lease_token.py",
-    ],
-)
-def test_migration_preserves_existing_rows_and_roundtrips(relative):
-    root = Path(__file__).resolve().parents[5]
-    spec = importlib.util.spec_from_file_location("lease_migration", root / relative)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    engine = create_engine("sqlite://")
-    with engine.begin() as conn:
-        conn.execute(
-            text("CREATE TABLE scheduled_task_runs (run_id TEXT PRIMARY KEY, status TEXT)")
-        )
-        conn.execute(text("INSERT INTO scheduled_task_runs VALUES ('legacy', 'running')"))
-        module.op = Operations(MigrationContext.configure(conn))
-        module.upgrade()
-        module.upgrade()  # fresh-schema create_all may already include the column
-        assert "lease_token" in {
-            c["name"] for c in inspect(conn).get_columns("scheduled_task_runs")
-        }
-        assert conn.execute(text("SELECT lease_token FROM scheduled_task_runs")).scalar() is None
-        module.downgrade()
-        assert "lease_token" not in {
-            c["name"] for c in inspect(conn).get_columns("scheduled_task_runs")
-        }
-        assert conn.execute(text("SELECT status FROM scheduled_task_runs")).scalar() == "running"
-        module.upgrade()
-    engine.dispose()
 
 
-def test_delayed_claim_cannot_replace_a_newer_claim(factory):
-    with factory() as db:
-        repository = AutomationRunRepository(db)
-        run_id = running_run(db, "task", "original").run_id
-        assert repository.claim(run_id, "current", expected_token="original")
-        assert not repository.claim(run_id, "late", expected_token="original")
-        assert repository.complete(run_id, lease_token="current", status="success") is not None
 
 
 async def test_obsolete_observer_does_not_cancel_adopted_child(factory, monkeypatch):
-    import asyncio
-    from types import SimpleNamespace
-
     from orchestration.automations import automation_conversation as conversation
 
     with factory() as db:
-        repository = AutomationRunRepository(db)
         run_id = running_run(db, "task", "old").run_id
     monkeypatch.setattr(conversation.db_engine, "SessionLocal", factory)
     entered = asyncio.Event()
@@ -140,51 +89,30 @@ async def test_obsolete_observer_does_not_cancel_adopted_child(factory, monkeypa
     assert cancelled == []
 
 
-async def test_expired_recovery_claimant_leaves_new_ownership_untouched(factory, monkeypatch):
-    from types import SimpleNamespace
-
-    from core.infra import ephemeral
-    from features.automation.service import AutomationService
+async def test_expired_recovery_claimant_leaves_new_ownership_untouched(factory, lease_state):
     from orchestration.automations.automation_recovery import recover_task
     from orchestration.automations.automation_scheduler import AutomationScheduler
 
-    # Recovery reads running rows from its own session; task metadata is enough
-    # because expired ownership must return before observing/starting a child.
-    share_factory(monkeypatch, factory)
-    monkeypatch.setattr(
-        AutomationService, "get_task_by_id", lambda *a: SimpleNamespace(user_id="u")
-    )
-    state = ephemeral.LocalEphemeralState()
-    monkeypatch.setattr(ephemeral, "get_ephemeral_state", lambda: state)
     with factory() as db:
         run_id = running_run(db, "task", "original").run_id
     scheduler = AutomationScheduler()
     assert await scheduler._acquire_lock("task")
     lease = scheduler._leases["task"]
-    await state.put(lease.key, "new", ttl=60)
+    await lease_state.put(lease.key, "new", ttl=60)
     await recover_task(scheduler, "task")
     with factory() as db:
         assert db.get(ScheduledTaskRun, run_id).lease_token == "original"
     await scheduler._release_lock("task")
-    assert await state.get(lease.key) == "new"
+    assert await lease_state.get(lease.key) == "new"
 
 
-async def test_recovery_stops_before_claiming_next_run_after_lease_loss(factory, monkeypatch):
-    from types import SimpleNamespace
-
-    from core.infra import ephemeral
-    from features.automation.service import AutomationService
+async def test_recovery_stops_before_claiming_next_run_after_lease_loss(
+    factory, lease_state, monkeypatch
+):
     from orchestration.automations import automation_dispatch, automation_recovery
     from orchestration.automations.automation_scheduler import AutomationScheduler
 
-    share_factory(monkeypatch, factory)
-    monkeypatch.setattr(
-        AutomationService, "get_task_by_id", lambda *a: SimpleNamespace(user_id="u")
-    )
-    state = ephemeral.LocalEphemeralState()
-    monkeypatch.setattr(ephemeral, "get_ephemeral_state", lambda: state)
     with factory() as db:
-        repository = AutomationRunRepository(db)
         for i in range(2):
             run = running_run(db, "task", "original")
             run.chat_id = f"chat-{i}"
@@ -197,7 +125,7 @@ async def test_recovery_stops_before_claiming_next_run_after_lease_loss(factory,
 
     async def resume(*args, run_id, **kwargs):
         calls.append(run_id)
-        await state.put(lease.key, "replacement", ttl=60)
+        await lease_state.put(lease.key, "replacement", ttl=60)
         with factory() as db:
             other = (
                 db.query(ScheduledTaskRun).filter(ScheduledTaskRun.run_id != run_id).one()
@@ -215,19 +143,10 @@ async def test_recovery_stops_before_claiming_next_run_after_lease_loss(factory,
     await scheduler._release_lock("task")
 
 
-async def test_recovery_reloads_child_link_created_before_claim(factory, monkeypatch):
-    from core.infra import ephemeral
-    from features.automation.service import AutomationService
+async def test_recovery_reloads_child_link_created_before_claim(factory, lease_state, monkeypatch):
     from orchestration.automations import automation_dispatch, automation_recovery
     from orchestration.automations.automation_scheduler import AutomationScheduler
-    from types import SimpleNamespace
 
-    share_factory(monkeypatch, factory)
-    monkeypatch.setattr(
-        AutomationService, "get_task_by_id", lambda *a: SimpleNamespace(user_id="u")
-    )
-    state = ephemeral.LocalEphemeralState()
-    monkeypatch.setattr(ephemeral, "get_ephemeral_state", lambda: state)
     with factory() as db:
         run_id = running_run(db, "task", "original").run_id
     original_claim = AutomationRunRepository.claim

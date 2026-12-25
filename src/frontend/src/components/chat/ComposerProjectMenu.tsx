@@ -20,10 +20,8 @@ type ProjectRow = ComposerState['projects'][number];
 const rowIcon = (kind: string | undefined) => projectKindIcon(kind, kind === 'local' ? Laptop : Folder);
 
 /**
- * 输入框上层的项目位：新对话放进哪个项目。
- *
- * 桌面双模式下分两段：左段选位置（本机 / 云端），右段只列这个位置的项目；换位置时项目回到
- * 那一侧的「本机对话 / 云端对话」。开聊之后两段都锁定（会话已经落在某一侧，中途搬家会割裂历史）。
+ * 输入框上层的项目位：新对话放进哪个项目。桌面双模式下左段选位置，右段只列这个位置的项目。
+ * 开聊之后两段都锁定（会话已经落在某一侧，中途搬家会割裂历史）。
  */
 export function ComposerProjectMenu({ state }: { state: ComposerState }) {
   const { currentChatId, boundProjectId, boundProjectName, projects, projectOpen, setProjectOpen } = state;
@@ -49,12 +47,10 @@ export function ComposerProjectMenu({ state }: { state: ComposerState }) {
   const canCreateCloud = !state.isDesktopShell || state.canCreateCloudProject;
   const canOpenFolder = state.isDesktopShell && state.canCreateLocalProject;
   const name = boundProjectId ? boundProjectName : dual ? (local ? t('本机对话') : t('云端对话')) : t('默认');
-  // 双模式里没放进项目是对话气泡。
   const icon = dual && !boundProjectId ? <MessageCircle />
     : rowIcon(local ? 'local' : projects.find((p) => p.project_id === boundProjectId)?.kind);
   const location = dual && <ComposerLocationMenu local={local} plane={plane} waiting={waiting} locked={started} onPick={pickPlain} />;
 
-  // 开聊后位置锁定：绑定的项目不能换；双模式下没放进项目的对话也不能在云端/本机之间换（请求已落在一侧）。
   if (started && (boundProjectId || dual)) return <>{location}<LockedCtxItem icon={icon} name={name} /></>;
 
   const needle = query.trim().toLowerCase();
@@ -142,10 +138,6 @@ function LocalPlaneWaitingItem({ plane, checked }: { plane: LocalPlane; checked?
     icon={plane === 'offline' ? <Unplug /> : <LoaderCircle className="jx-spin" />} disabled onClick={() => undefined} />;
 }
 
-/**
- * 桌面双模式输入框上层的左段：对话在哪里运行（这台电脑 / 云端）。
- * 换位置时右段的项目回到那一侧的「本机对话 / 云端对话」，由调用方处理；开聊后锁定。
- */
 function ComposerLocationMenu({ local, plane, waiting, locked, onPick }: {
   local: boolean; plane: LocalPlane; waiting: boolean; locked: boolean; onPick: (wantLocal: boolean) => void;
 }) {

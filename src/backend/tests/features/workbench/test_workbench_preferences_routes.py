@@ -1,9 +1,7 @@
 """Public navigation preference behavior through authenticated HTTP."""
 
 import pytest
-from core.auth.backend import UserContext, get_current_user
-from core.db.engine import get_db
-from tests.db_support import share_factory
+from tests.features.workbench.workbench_plugin_support import act_as, use_own_sessions
 
 BASE = "/v1/workbench/me/navigation-preferences"
 
@@ -26,43 +24,27 @@ def test_navigation_is_independent_durable_conditional_and_keeps_unavailable_ref
 def test_user_environment_isolation_and_reset_do_not_change_other_preferences(client, db_session):
     from core.db.models import UserShadow
 
-    db_session.add(
-        UserShadow(
-            user_id="alice",
-            username="Alice",
-            extra_data={"theme": "dark", "preferences": {"language": "en"}},
-        )
-    )
+    own = {"theme": "dark", "preferences": {"language": "en"}}
+    db_session.add(UserShadow(user_id="alice", username="Alice", extra_data=own))
     db_session.commit()
     body = {"revision": 0, "pinned": [], "order": ["plugin:install_123:missing"]}
     assert client.put(BASE + "?environment=local", json=body).status_code == 200
     assert client.get(BASE).json()["data"]["revision"] == 0
-    client.app.dependency_overrides[get_current_user] = lambda: UserContext(
-        user_id="bob", user_center_id="bob", username="Bob"
-    )
+    act_as(client, "bob", "Bob")
     assert client.get(BASE + "?environment=local").json()["data"]["revision"] == 0
-    assert (
-        client.put(
-            BASE + "?environment=local", json={**body, "pinned": ["builtin:automation"]}
-        ).status_code
-        == 200
+    response = client.put(
+        BASE + "?environment=local", json={**body, "pinned": ["builtin:automation"]}
     )
-    client.app.dependency_overrides[get_current_user] = lambda: UserContext(
-        user_id="alice", user_center_id="alice", username="Alice"
-    )
+    assert response.status_code == 200
+    act_as(client, "alice", "Alice")
     assert client.get(BASE + "?environment=local").json()["data"]["pinned"] == []
-    assert (
-        client.put(
-            BASE + "?environment=local", json={"revision": 1, "pinned": None, "order": []}
-        ).status_code
-        == 200
+    response = client.put(
+        BASE + "?environment=local", json={"revision": 1, "pinned": None, "order": []}
     )
+    assert response.status_code == 200
     assert client.get(BASE + "?environment=local").json()["data"]["pinned"] is None
     db_session.expire_all()
-    assert db_session.get(UserShadow, "alice").extra_data == {
-        "theme": "dark",
-        "preferences": {"language": "en"},
-    }
+    assert db_session.get(UserShadow, "alice").extra_data == own
 
 
 @pytest.mark.parametrize("revision", [0, 1])
@@ -70,18 +52,9 @@ def test_two_devices_same_revision_have_one_winner(client, db_session, revision,
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
 
-    from sqlalchemy.orm import sessionmaker
-
     if revision:
         assert client.put(BASE, json={"revision": 0, "pinned": [], "order": []}).status_code == 200
-    factory = sessionmaker(bind=db_session.get_bind())
-
-    def database():
-        with factory() as db:
-            yield db
-
-    client.app.dependency_overrides[get_db] = database
-    share_factory(monkeypatch, factory)
+    use_own_sessions(client, db_session, monkeypatch)
     barrier = Barrier(2)
 
     def write(key):
@@ -91,9 +64,7 @@ def test_two_devices_same_revision_have_one_winner(client, db_session, revision,
         ).status_code
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        first = pool.submit(write, "builtin:projects")
-        second = pool.submit(write, "external:missing")
-        assert sorted([first.result(), second.result()]) == [200, 409]
+        assert sorted(pool.map(write, ["builtin:projects", "external:missing"])) == [200, 409]
     final = client.get(BASE).json()["data"]
     assert final["revision"] == revision + 1
     assert final["pinned"] in [["builtin:projects"], ["external:missing"]]
@@ -126,12 +97,8 @@ def test_preferences_do_not_grant_discovery_or_mutate_admin_policy(client, db_se
 
     db_session.add(UserShadow(user_id="alice", username="Alice", extra_data={"allowed_apps": []}))
     db_session.commit()
-    assert (
-        client.put(
-            BASE, json={"revision": 0, "pinned": ["external:secret"], "order": []}
-        ).status_code
-        == 200
-    )
+    response = client.put(BASE, json={"revision": 0, "pinned": ["external:secret"], "order": []})
+    assert response.status_code == 200
     directory = client.get("/v1/workbench/catalog").json()["data"]
     assert not any(item["applicationKey"] == "external:secret" for item in directory["items"])
     assert directory["policy"]["revision"] == 0

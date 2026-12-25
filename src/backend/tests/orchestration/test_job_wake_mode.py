@@ -1,17 +1,6 @@
 """作业唤醒轮必须继承会话的工作流模式。
 
-背景（线上实测）：一次 265 项的批量作业跑完（265/265 全成），唤醒轮却把整件事搞砸了。
-唤醒消息明明写着"可以用 run_job(action='resume') 续跑 / 读取作业结果完成最终交付"，
-模型回过头看自己的工具面，却找不到 run_job——因为 `_enqueue_followup_run` 从零搭
-context，没带 `workflow_chat`，而 `workflow_mode` 正是 run_job 注册与批量提示词注入
-的唯一开关（见 agent_factory 的 Phase 3.85）。
-
-后果不是"少一个工具"这么轻：模型只能弃用作业面，把 265 个工作项拖回主循环逐项重做
-（每轮重发全部历史，成本随进度二次方增长），后台作业卡片也随之消失——用户看到的是
-"任务从后台掉回前台"。
-
-所以这里锁的是这条不变量：唤醒轮的 context 必须如实反映会话元数据里的
-`workflow_chat`，进度唤醒和终态唤醒两条路都要带。
+事故：唤醒轮的 context 没带 workflow_chat，run_job 注册不上，模型把 265 项拖回主循环逐项重做。
 """
 from core.chat import service as service_module
 

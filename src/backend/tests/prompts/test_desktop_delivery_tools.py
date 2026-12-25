@@ -11,9 +11,15 @@ def test_factory_delivery_tools_match_execution_mode(tmp_path):
 import asyncio
 from core.db.engine import Base, engine
 import core.db.models
-from core.llm import agent_factory
+from core.llm import factory as agent_factory
+from core.harness.registry import load_models
+from features import register_product_tools, register_run_capabilities
+from features.installed import INSTALLED_FEATURES
 import core.capabilities.skills.loader as skill_loader
 from core.config import local_mode
+register_product_tools()
+register_run_capabilities()
+load_models(INSTALLED_FEATURES)
 Base.metadata.create_all(engine)
 class EmptyLoader:
     def load_all_metadata(self): return {}

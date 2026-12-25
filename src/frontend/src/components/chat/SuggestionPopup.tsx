@@ -20,7 +20,6 @@ interface SuggestionPopupProps {
   selectedIndex: number;
   onSelect: (index: number) => void;
   onHover: (index: number) => void;
-  /** 没有匹配时的一行，例如「没有找到 …」 */
   empty?: ReactNode;
 }
 

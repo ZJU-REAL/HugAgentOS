@@ -65,8 +65,6 @@ class _OpenSandboxReclamationMixin:
                 if processes:
                     await processes.close_owner(session_id)
                 clean = await stop(session_id)
-            except asyncio.CancelledError:
-                raise
             except Exception:
                 await self._release_session(session_id, sess, reuse_sandbox=False)
                 raise

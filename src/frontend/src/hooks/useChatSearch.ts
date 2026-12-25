@@ -6,7 +6,6 @@ export function useChatSearch() {
   const setSearchResults = useUIStore((s) => s.setSearchResults);
   const setSearchLoading = useUIStore((s) => s.setSearchLoading);
   const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // ── Search debounce ──
   // Use searchSessions (which fully resolves mode fields like agentName/planChat via
   // toChatItem); otherwise SearchModal's _mode:* type filters would all fail on search hits.
   // The cancelled flag prevents a late fetch from backfilling stale results after the user

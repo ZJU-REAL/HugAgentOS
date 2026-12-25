@@ -19,6 +19,7 @@ from typing import Optional
 
 from core.capabilities.skills.store import layout, publish, sources
 from core.capabilities.skills.store import files as skill_files
+from core.files.storage.parallel import each
 
 logger = logging.getLogger(__name__)
 
@@ -61,8 +62,8 @@ def _fetch(skill_id: str, source: sources.Source) -> tuple[dict[str, bytes], str
     if published is not None:
         storage = publish._storage()
         prefix = layout.skill_prefix(skill_id, source.owner)
-        files = {name: storage.download_bytes(prefix + name) for name in published}
-        return files, source.fingerprint
+        contents = each(lambda name: storage.download_bytes(prefix + name), published)
+        return dict(zip(published, contents)), source.fingerprint
     files, fingerprint, _owner = source.load()
     return files, fingerprint
 

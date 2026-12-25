@@ -7,17 +7,13 @@ from core.evolution.cycle import memory_findings
 
 logger = logging.getLogger(__name__)
 
+
 def run_extras(
     views: Sequence[Dict[str, Any]],
     *,
     scan_findings: Optional[Sequence[Any]] = None,
 ) -> Dict[str, Any]:
-    """Everything the cycle was missing, in one call.
-
-    Each section is independently guarded: a failure in the decremental pass
-    must not cost the intent pass its findings, because they answer different
-    questions and an operator needs whichever ones succeeded.
-    """
+    """Every section independently guarded, so one failure costs no other its findings."""
     report: Dict[str, Any] = {}
     for name, fn in (
         ("intent", lambda: extra_findings.intent_findings(views)),

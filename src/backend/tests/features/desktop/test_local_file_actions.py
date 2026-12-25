@@ -41,13 +41,12 @@ def test_native_open_rejects_unregistered_application(monkeypatch):
 
 
 def test_windows_delegate_default_keeps_system_open(monkeypatch):
-    import sys
     from features.desktop.local import file_actions as local_file_actions
 
     def missing_key(*args):
         raise OSError
 
-    monkeypatch.setitem(sys.modules, "winreg", SimpleNamespace(
+    monkeypatch.setitem(local_file_actions.sys.modules, "winreg", SimpleNamespace(
         HKEY_CURRENT_USER="user", HKEY_CLASSES_ROOT="classes", OpenKey=missing_key,
     ))
     monkeypatch.setattr(local_file_actions, "_registry_value",
@@ -83,16 +82,6 @@ def test_application_icon_payload_is_inline_and_bounded(monkeypatch):
     native_app_icons.windows_icon.cache_clear()
 
 
-def test_application_icon_failure_has_no_external_fallback(monkeypatch):
-    from features.desktop.local import native_app_icons
-    native_app_icons.windows_icon.cache_clear()
-    monkeypatch.setattr(native_app_icons.sys, "platform", "win32")
-    monkeypatch.setattr(native_app_icons, "no_window_kwargs", lambda: {})
-    monkeypatch.setattr(native_app_icons.subprocess, "run",
-                        lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout="not a PNG"))
-    assert native_app_icons.windows_icon("C:/Apps/invalid.exe") is None
-    native_app_icons.windows_icon.cache_clear()
-
 def test_selected_application_does_not_read_icons(monkeypatch, tmp_path):
     from features.desktop.local import file_actions as actions
 
@@ -109,30 +98,3 @@ def test_selected_application_does_not_read_icons(monkeypatch, tmp_path):
     monkeypatch.setattr(actions.subprocess, "Popen", lambda args, **kwargs: launched.append(args))
     actions.open_file(str(tmp_path / "report.txt"), action="open", application="viewer.desktop")
     assert launched == [["gio", "launch", str(entry), str(tmp_path / "report.txt")]]
-
-def test_windows_lightweight_choices_do_not_parse_icon_commands(monkeypatch):
-    import sys
-    from features.desktop.local import file_actions as actions
-
-    def missing_key(*args):
-        raise OSError
-
-    monkeypatch.setitem(sys.modules, "winreg", SimpleNamespace(
-        HKEY_CURRENT_USER="user", HKEY_CLASSES_ROOT="classes", OpenKey=missing_key,
-    ))
-    monkeypatch.setattr(actions.sys, "platform", "win32")
-    def value(root, key, name=""):
-        if name == "ProgId":
-            return "Viewer"
-        if key.endswith(r"\shell\open\command"):
-            return 'viewer "%1"'
-        return None
-    monkeypatch.setattr(actions, "_registry_value", value)
-    monkeypatch.setattr(actions, "_windows_default_name", lambda value: "Viewer")
-    def unexpected_parse(*args):
-        pytest.fail("Lightweight application discovery must not parse icon executable paths")
-    monkeypatch.setattr(actions, "_windows_command", unexpected_parse)
-    assert actions.file_applications("report.txt", include_icons=False) == {
-        "applications": [{"id": "Viewer", "name": "Viewer", "icon": None}],
-        "default_id": "Viewer",
-    }

@@ -1,10 +1,13 @@
 """Shared test doubles, builders, and fixtures for LLM subsystem tests."""
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
+from contextlib import asynccontextmanager, contextmanager
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import patch
 
 import httpx
 import openai
@@ -226,8 +229,67 @@ def make_permission_service(
     return ToolPermissionService(registry, runtime)
 
 
-from contextlib import contextmanager
-from unittest.mock import patch
+@contextmanager
+def bound_ticket(ticket):
+    """Run the block as the dispatch that owns ``ticket``."""
+    from core.sandbox.permissions.dispatch_models import CURRENT_PERMISSION_TICKET
+
+    token = CURRENT_PERMISSION_TICKET.set(ticket)
+    try:
+        yield ticket
+    finally:
+        CURRENT_PERMISSION_TICKET.reset(token)
+
+
+def path_ticket(tool: str, target, *modes: str):
+    from core.sandbox.permissions.dispatch_models import PermissionIntent, PermissionTicket
+
+    intents = tuple(PermissionIntent("local_path", mode, str(target), "test") for mode in modes)
+    return PermissionTicket(tool, "call", "", "test", intents)
+
+
+async def authorized_call(service, tools, name: str, **args):
+    """Authorize ``name`` and run it under its ticket; a refusal raises PermissionError."""
+    outcome = await service.authorize(SimpleNamespace(name=name, id="call", input=args))
+    if not outcome.proceed:
+        raise PermissionError(outcome.payload)
+    with bound_ticket(outcome.ticket):
+        return await next(tool for tool in tools if tool.name == name)._func(**args)
+
+
+@asynccontextmanager
+async def running(*coroutines):
+    """The coroutines as tasks, cancelled and collected when the block ends."""
+    tasks = [asyncio.create_task(coroutine) for coroutine in coroutines]
+    try:
+        yield tasks
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def pending_on(registry, chat: str, count: int = 1):
+    """The chat's open questions or confirmations, once ``count`` of them are published."""
+    for _ in range(300):
+        pending = await registry.get_all_pending_shared(chat)
+        if len(pending) >= count:
+            return pending
+        await asyncio.sleep(0.01)
+    raise AssertionError("pending interaction was never published")
+
+
+@pytest.fixture
+def local_interactions(monkeypatch):
+    """Questions and confirmations use one in-process store, without Redis."""
+    from core.infra.ephemeral import LocalEphemeralState
+    from core.llm.tools import confirmation
+
+    store = LocalEphemeralState()
+    monkeypatch.setattr("core.infra.ephemeral.get_ephemeral_state", lambda: store)
+    monkeypatch.setattr("core.llm.runtime.interaction_store.get_ephemeral_state", lambda: store)
+    monkeypatch.setattr(confirmation.state.process_state(), "CHATS", {})
+    return store
 
 
 @contextmanager

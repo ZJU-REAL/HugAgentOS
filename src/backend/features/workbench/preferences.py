@@ -1,6 +1,6 @@
 """User and environment scoped navigation. Independent of installs and permissions."""
 
-from features.workbench.coordination import runtime
+from features.workbench.coordination import replace_revision, runtime
 
 import re
 from copy import deepcopy
@@ -10,7 +10,6 @@ from features.workbench import external
 from core.config.local_mode import local_mode_enabled
 from core.db.models import ContentBlock
 from core.infra.time import utc_now
-from sqlalchemy import update
 
 def identity(user_id, environment):
     return "workbench_navigation:" + sha256((user_id + "\0" + environment).encode()).hexdigest()
@@ -44,16 +43,7 @@ def save(db, user_id, environment, body):
     if current["revision"] == 0:
         db.add(ContentBlock(id=key, payload=value, updated_by=user_id, updated_at=now))
     else:
-        count = db.execute(
-            update(ContentBlock)
-            .where(
-                ContentBlock.id == key,
-                ContentBlock.payload["revision"].as_integer() == current["revision"],
-            )
-            .values(payload=value, updated_by=user_id, updated_at=now)
-            .execution_options(synchronize_session=False)
-        ).rowcount
-        if count != 1:
+        if not replace_revision(db, key, current["revision"], value, user_id, now):
             db.rollback()
             external.fail(409, "revision_conflict")
     db.commit()

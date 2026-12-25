@@ -1,8 +1,7 @@
 """Organization connectors in the user-facing MCP marketplace.
 
 Connectors an administrator configured directly (platform built-ins and servers
-added by address) have no marketplace item.  They are listed here so that
-every organization connector can be found in the market, like built-in skills:
+added by address) have no marketplace item, so they are listed here:
 
 * enabled by the administrator: provided to everyone, shown as installed;
 * disabled by the administrator: not provided by default; a user installs it

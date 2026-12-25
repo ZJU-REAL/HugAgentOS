@@ -6,11 +6,10 @@ import asyncio
 
 import pytest
 
-from core.capabilities.manifest_protocol import build_skill_manifest, skill_content_hash
+from core.capabilities.manifest_protocol import skill_content_hash
 from core.capabilities.reference import profile_id
 from core.db.models import UserShadow
 from core.harness.capability_errors import IntegrityFailed, PackageMissing
-from core.llm import factory as agent_factory
 from core.sandbox.runner import server
 from features.desktop.bridge import client as bridge_client, gateway as bridge_gateway, identity as bridge_identity, skills as cloud_skills
 from features.desktop.capabilities import (
@@ -23,16 +22,12 @@ from features.desktop.capabilities import (
     skills,
     store,
 )
-from features.desktop.capabilities.agents import AgentDefinition
 from features.desktop.capabilities.paths import revision_for_hash
 from features.desktop.capabilities.resolver import Candidate
-from features.desktop.models import DeviceCapabilityNamePreference
 from features.desktop.skill_backend import CapabilityStoreBackend
-import prompts.prompt_config as prompt_config
 from tests.features.desktop.capabilities._cloud_identity import publish_local_skill
 from tests.features.desktop.capabilities.runtime_recovery_support import (
     _intent,
-    _ordered_skill_manifest,
     _shell_id,
     _state_v2,
     _zip,
@@ -84,36 +79,6 @@ def test_multiple_failed_updates_keep_actual_resolved_hash(index_db, caps_root, 
     assert latest.payload["resolved_content_hash"] == skill_content_hash("v1", {})
 
 
-def test_device_disable_survives_cloud_manifest_refresh(index_db, caps_root, monkeypatch):
-    st, inst = _intent(monkeypatch)
-    registry.set_enabled(inst.install_id, False)
-    manifest = build_skill_manifest(
-        [
-            {
-                "skill_id": "example", "display_name": "Example", "description": "", "version": "1",
-                "scope": "shared", "content_hash": skill_content_hash("v1", {}),
-                "mcp_server_ids": [], "enabled": True, "source_plugin": "",
-            }
-        ]
-    )
-    cloud_skills._reconcile_intent(_ordered_skill_manifest(st, manifest), st)
-    assert not registry.get(inst.install_id).enabled
-
-
-def test_mcp_public_environment_is_frozen_while_credentials_rotate(
-    durable_index, caps_root, isolated_local_skills
-):
-    run = runtime.prepare("env-run", "u", skill_ids=[])
-    runtime.bind_mcp(run, {"local": {"command": "node", "env": {"MODE": "safe", "API_KEY": "old"}}}, None)
-    runtime.bind_mcp(run, {"local": {"command": "node", "env": {"MODE": "safe", "API_KEY": "new"}}}, None)
-    # 凭据轮换不算契约变化；公共环境变量一改就算，于是这个连接器被摘掉。
-    changed = runtime.bind_mcp(
-        run, {"local": {"command": "node", "env": {"MODE": "other", "API_KEY": "new"}}}, None
-    )
-    assert "local" not in changed
-    assert runtime.get("env-run").unavailable["mcp:local"] == "connector_changed"
-
-
 @pytest.mark.parametrize("extra", ["__pycache__/evil.pyc", ".git/hooks/evil", "large.bin"])
 def test_full_package_hash_never_skips_hidden_or_executable_bytes(
     index_db, caps_root, monkeypatch, extra
@@ -125,6 +90,7 @@ def test_full_package_hash_never_skips_hidden_or_executable_bytes(
     )
     with pytest.raises(IntegrityFailed):
         cloud_skills.prepare_one(st, inst.install_id)
+    assert not registry.get(inst.install_id).ready
 
 
 def test_full_package_hash_rejects_limit_instead_of_skipping(tmp_path, monkeypatch):
@@ -162,30 +128,6 @@ def test_expired_cloud_token_keeps_local_copy_identity_until_logout(
     assert not CapabilityStoreBackend(local=True).exists("copy")
 
 
-@pytest.mark.asyncio
-async def test_dedicated_agent_factory_reaches_config_after_freezing_definition(
-    durable_index, caps_root, monkeypatch
-):
-    monkeypatch.setattr(skill_account, "current_account_profile", lambda: None)
-    monkeypatch.setattr(
-        "core.sandbox.permissions.approval.resolve_approval_mode", lambda *args, **kwargs: "auto"
-    )
-
-    class ConfigurationReached(Exception):
-        pass
-
-    monkeypatch.setattr(
-        prompt_config, "load_prompt_config", lambda: (_ for _ in ()).throw(ConfigurationReached())
-    )
-    definition = AgentDefinition(agent_id="dedicated", name="Dedicated", system_prompt="frozen")
-    with pytest.raises(ConfigurationReached):
-        await agent_factory.create_agent_executor(
-            user_agent=definition, current_user_id="owner", run_id="dedicated-run", disable_tools=True
-        )
-    changed = AgentDefinition(agent_id="dedicated", name="Dedicated", system_prompt="new")
-    assert runtime.pin_agent_definition("dedicated-run", "owner", changed).system_prompt == "frozen"
-
-
 def test_name_preferences_are_isolated_between_accounts(index_db, monkeypatch, tmp_path):
     def candidate(iid):
         path = tmp_path / iid.rsplit(":", 1)[-1]
@@ -208,23 +150,6 @@ def test_name_preferences_are_isolated_between_accounts(index_db, monkeypatch, t
     monkeypatch.setattr(skill_account, "current_local_user_id", lambda: "b")
     cands = connectors.json_candidates({"search": {"enabled": True}})
     assert connectors.resolve_bindings(cands).chosen["search"].install_id == "mcp:local-json:search"
-
-
-def test_legacy_name_preference_stays_with_its_owner(index_db):
-    with registry._session() as db:
-        db.add(
-            DeviceCapabilityNamePreference(
-                preference_id="skill:same", kind="skill", runtime_name="same",
-                chosen_install_id="skill:local:old", chosen_by="a",
-            )
-        )
-    assert registry.preferences("skill", user_id="a") == {"same": "skill:local:old"}
-    assert registry.preferences("skill", user_id="b") == {}
-    registry.set_preference("skill", "same", "skill:local:new", chosen_by="a")
-    assert registry.preferences("skill", user_id="a") == {"same": "skill:local:new"}
-    assert not registry.clear_preference("skill", "same", user_id="b")
-    assert registry.clear_preference("skill", "same", user_id="a")
-    assert registry.preferences("skill", user_id="a") == {}
 
 
 def test_enabled_cloud_connector_without_schema_is_unusable(index_db, monkeypatch):

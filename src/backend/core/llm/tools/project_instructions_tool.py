@@ -24,9 +24,8 @@ def project_instruction_path(project_ctx: dict) -> str:
 
 
 def register_project_instruction_tools(toolkit, *, project_id: str, user_id: str, local_path=None, instruction_path=None, allow_write=True):
-    from core.sandbox.constants import READ, WRITE
+    from core.sandbox.constants import OP_EDIT, READ, WRITE
     from core.sandbox.permissions.tool_specs import local_path_tool
-    from core.sandbox.constants import OP_EDIT
 
     target = instruction_path or (f"{local_path.rstrip('/')}/AGENTS.md" if local_path else "/myspace/AGENTS.md")
 
@@ -34,10 +33,9 @@ def register_project_instruction_tools(toolkit, *, project_id: str, user_id: str
         from core.auth.edition import resolve_project_permission
         from core.db.engine import SessionLocal
         from core.db.models import Project
-        from core.projects.instructions import ProjectInstructionsService
+        from core.projects.instructions import ProjectInstructionsService, read_authorized_project_instructions
 
         if content is None:
-            from core.projects.instructions import read_authorized_project_instructions
             return {"ok": True, "path": target, **read_authorized_project_instructions(project_id, user_id)}
 
         with SessionLocal() as db:
@@ -47,11 +45,10 @@ def register_project_instruction_tools(toolkit, *, project_id: str, user_id: str
             if project is None or resolve_project_permission(db, user_id, project) not in ("admin", "edit"):
                 raise HTTPException(403, "项目不存在或已失去编辑权限")
             service = ProjectInstructionsService(db)
-            if content is not None:
-                if not revision:
-                    raise HTTPException(409, "先调用 read_project_instructions 获取最新 revision")
-                service.write(project, user_id, content, expected_revision=revision)
-                db.commit()
+            if not revision:
+                raise HTTPException(409, "先调用 read_project_instructions 获取最新 revision")
+            service.write(project, user_id, content, expected_revision=revision)
+            db.commit()
             return {"ok": True, "path": target, **service.read(project)}
 
     async def read_project_instructions():

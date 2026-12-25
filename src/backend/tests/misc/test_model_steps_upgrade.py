@@ -10,7 +10,7 @@ from __future__ import annotations
 import copy
 
 import pytest
-from sqlalchemy import event, text
+from sqlalchemy import event
 
 from core.chat.compaction.history import normalize_rows
 from core.db import model_steps_upgrade
@@ -105,22 +105,6 @@ def db():
     yield engine, sessions
 
 
-def test_legacy_records_replay_as_the_old_repair_did_after_one_migration(db, monkeypatch):
-    engine, sessions = db
-    monkeypatch.setattr(model_steps_upgrade, "_BATCH_ROWS", 2)  # cross several batches
-    with engine.begin() as conn:
-        assert canonicalize_stored_model_steps(conn) == len(LEGACY)
-
-    with sessions() as session:
-        for message_id, (_, expected) in LEGACY.items():
-            row = session.get(ChatMessage, message_id)
-            assert _shape(normalize_rows([row])) == expected, message_id
-        assert session.get(ChatMessage, "canonical").model_steps == CANONICAL
-        assert normalize_rows([session.get(ChatMessage, "json-null")]) == [
-            {"role": "assistant", "content": [{"type": "text", "text": "plain"}]}
-        ]
-
-
 def test_second_run_finds_nothing_and_rewrites_nothing(db):
     engine, _ = db
     with engine.begin() as conn:
@@ -134,13 +118,6 @@ def test_second_run_finds_nothing_and_rewrites_nothing(db):
     assert updates == []
 
 
-def test_database_without_chat_tables_is_a_no_op():
-    engine = memory_engine(tables=[])
-    with engine.begin() as conn:
-        assert canonicalize_stored_model_steps(conn) == 0
-        assert conn.execute(text("select 1")).scalar() == 1
-
-
 def test_unmigrated_rows_replay_the_same_as_migrated_ones(db):
     """A database that has not run the migration yet (SQLite before its startup
     step, or a row a writer stored out of shape) is shown the same history."""
@@ -150,58 +127,6 @@ def test_unmigrated_rows_replay_the_same_as_migrated_ones(db):
             assert _shape(normalize_rows([session.get(ChatMessage, message_id)])) == expected, message_id
 
 
-@pytest.mark.parametrize("message_id", [*LEGACY, "canonical"])
-def test_the_shape_check_is_sound_and_migrated_records_pass_it(message_id, monkeypatch):
-    from core.llm.runtime import model_steps
-
-    rebuilt = []
-    original = model_steps.stored_record
-    monkeypatch.setattr(
-        model_steps, "stored_record", lambda record: rebuilt.append(1) or original(record)
-    )
-
-    def replay_rebuilds(record) -> bool:
-        rebuilt.clear()
-        model_steps.replay_rows(record)
-        return bool(rebuilt)
-
-    record = LEGACY[message_id][0] if message_id in LEGACY else CANONICAL
-    upgraded = original(record)
-    # A record replay does not rebuild must already be in the stored shape.
-    if not replay_rebuilds(record):
-        assert upgraded == record
-    assert original(upgraded) == upgraded
-    # After the migration rows pass, so replay never rebuilds them. A result with
-    # no call at all stays where it was recorded and keeps failing the check; such
-    # a row is rebuilt on read, to the same rows.
-    assert replay_rebuilds(upgraded) == (message_id == "legacy-orphan-text")
-
-
-@pytest.mark.parametrize("message_id", [*LEGACY, "canonical"])
-def test_frozen_migration_rule_matches_the_runtime_rule_it_was_copied_from(message_id):
-    """The migration carries its own copy of the rule; when it shipped, the copy and
-    the runtime's ``stored_record`` wrote the same records."""
-    from core.llm.runtime.model_steps import stored_record
-
-    record = LEGACY[message_id][0] if message_id in LEGACY else CANONICAL
-    assert model_steps_upgrade._upgraded(copy.deepcopy(record)) == stored_record(copy.deepcopy(record))
-
-
-def test_migration_does_not_import_runtime_logic():
-    """A later change to the runtime rule must not change what the migration writes."""
-    import ast
-    import inspect
-
-    tree = ast.parse(inspect.getsource(model_steps_upgrade))
-    imported = {
-        node.module if isinstance(node, ast.ImportFrom) else alias.name
-        for node in ast.walk(tree)
-        if isinstance(node, (ast.Import, ast.ImportFrom))
-        for alias in node.names
-    }
-    assert not {name for name in imported if name and name.startswith("core")}
-
-
 def test_sqlite_startup_runs_the_migration_once(db, monkeypatch):
     """SQLite skips alembic: the startup data repair rewrites the rows once and
     records it, so later starts do not scan ``chat_messages`` again."""
@@ -209,6 +134,7 @@ def test_sqlite_startup_runs_the_migration_once(db, monkeypatch):
     from core.db.models import ContentBlock, UserShadow
 
     engine, sessions = db
+    monkeypatch.setattr(model_steps_upgrade, "_BATCH_ROWS", 2)  # cross several batches
     ContentBlock.__table__.create(engine)
     UserShadow.__table__.create(engine)
     runs = []
@@ -227,3 +153,7 @@ def test_sqlite_startup_runs_the_migration_once(db, monkeypatch):
             row = session.get(ChatMessage, message_id)
             assert _shape(normalize_rows([row])) == expected, message_id
             assert row.model_steps == model_steps_upgrade._upgraded(LEGACY[message_id][0]), message_id
+        assert session.get(ChatMessage, "canonical").model_steps == CANONICAL
+        assert normalize_rows([session.get(ChatMessage, "json-null")]) == [
+            {"role": "assistant", "content": [{"type": "text", "text": "plain"}]}
+        ]

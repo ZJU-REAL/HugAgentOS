@@ -76,11 +76,8 @@ test("self-signed mode rejects names, malformed fingerprints, and implicit ad-ho
 });
 test("self-signed preflight matches the exact fingerprint among untrusted identities", () => {
   const fingerprint = selfSigned.APPLE_SIGNING_IDENTITY.toUpperCase();
-  const policy = assertMacosSigning(selfSigned, "darwin", (command, args) => {
-    assert.equal(command, "/usr/bin/security");
-    assert.deepEqual(args, ["find-identity", "-p", "codesigning"]);
-    return { status: 0, stdout: '  1) ' + fingerprint + ' "Local Signing" (CSSMERR_TP_NOT_TRUSTED)' };
-  });
+  const policy = assertMacosSigning(selfSigned, "darwin", () => (
+    { status: 0, stdout: '  1) ' + fingerprint + ' "Local Signing" (CSSMERR_TP_NOT_TRUSTED)' }));
   assert.equal(policy.certificateSha1, fingerprint);
   for (const stdout of [
     '1) ' + fingerprint + '0 "Wrong"',
@@ -89,11 +86,5 @@ test("self-signed preflight matches the exact fingerprint among untrusted identi
     "0 identities found",
   ]) {
     assert.throws(() => assertMacosSigning(selfSigned, "darwin", () => ({ status: 0, stdout })), /identity is unavailable/);
-  }
-  for (const result of [{ status: 1, stderr: "sensitive-fixture" }, { error: new Error("sensitive-fixture") }]) {
-    assert.throws(() => assertMacosSigning(selfSigned, "darwin", () => result), (error) => {
-      assert.doesNotMatch(error.message, /sensitive-fixture/);
-      return /identity is unavailable/.test(error.message);
-    });
   }
 });

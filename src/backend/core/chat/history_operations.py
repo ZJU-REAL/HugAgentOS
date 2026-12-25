@@ -21,7 +21,6 @@ def history_operations(*, user_id, chat_id=None, project_id=None):
                 "chats": [session_brief(session) for session in sessions],
             }
 
-
     def _read(target_chat_id: str, mode: str, offset: int, limit: int):
         from core.db.engine import SessionLocal
         from core.chat.references import read_session_messages, session_card
@@ -36,7 +35,6 @@ def history_operations(*, user_id, chat_id=None, project_id=None):
             if page is None:
                 return {"ok": False, "error": f"会话不存在或你无权访问：{target_chat_id}"}
             return {"ok": True, "mode": "full", "title": card["title"], **page}
-
 
     async def _digest(target_chat_id: str):
         from core.chat.references import build_session_digest

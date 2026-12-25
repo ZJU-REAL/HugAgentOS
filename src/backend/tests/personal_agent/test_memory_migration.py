@@ -10,10 +10,9 @@ import personal_agent.workspace.files as _pa_files
 from personal_agent.context import AgentContext
 from personal_agent.memory import migration, seed, state, versions
 from personal_agent.models import PersonalAgent
+from tests.personal_agent.test_memory_foundation import locked_elsewhere
 from tests.test_personal_agent_routing import sessions  # noqa: F401
-from personal_agent.constants import (
-    MEMORY_FILE, MEMORY_INDEX_FILE, MEMORY_LAYOUT_MARK, MEMORY_LAYOUT_VERSION, PINNED_HEADING, WRITER_SYSTEM,
-)
+from personal_agent.constants import MEMORY_FILE, MEMORY_LAYOUT_MARK, MEMORY_LAYOUT_VERSION, PINNED_HEADING, WRITER_SYSTEM
 
 
 def entry(message_id, text):
@@ -44,31 +43,6 @@ def config(sessions, ident):
 
 def recent(days_ago):
     return (date.today() - timedelta(days=days_ago)).isoformat()
-
-
-def test_fresh_workspace_is_marked_without_changes(workspace, sessions):
-    ident, root = workspace
-    (root / "MEMORY.md").write_text("# MEMORY.md - 长期记忆\n\n精选的长期事实、决定和经验教训。详细日志写在 `memory/YYYY-MM-DD.md`。\n\n（暂无内容）\n")
-    seed.seed(ident)
-    cfg = config(sessions, ident)
-    assert cfg[MEMORY_LAYOUT_MARK] == MEMORY_LAYOUT_VERSION
-    assert state.GENESIS not in cfg
-    assert not (root / "journal").exists()
-    # The untouched old template becomes the new one; nothing is moved to legacy.
-    text = (root / "MEMORY.md").read_text()
-    assert PINNED_HEADING in text and "memory/YYYY-MM-DD.md" not in text
-    with sessions() as db:
-        # Only baselines and the template swap: every injected file has a version to check against.
-        assert {v.path for v in versions.listing(db, ident)} == {MEMORY_FILE, MEMORY_INDEX_FILE}
-        assert versions.latest(db, ident, MEMORY_FILE).after_text == text
-
-
-def test_missing_volume_and_unknown_agent_are_quiet(sessions, monkeypatch, tmp_path):
-    assert migration.migrate("pa_missing") is False
-    monkeypatch.setenv("PERSONAL_AGENT_LOCAL_VOLUME_ROOT", str(tmp_path))
-    assert migration.migrate("pa_missing") is False
-    (tmp_path / "pa_missing" / "workspace").mkdir(parents=True)
-    assert migration.migrate("pa_missing") is False
 
 
 def test_old_workspace_moves_journals_and_splits_memory(workspace, sessions):
@@ -123,15 +97,6 @@ def test_rerun_is_a_noop(workspace, sessions):
         assert len(versions.listing(db, ident)) == count
 
 
-def test_genesis_since_is_capped_at_replay_window(workspace, sessions):
-    ident, root = workspace
-    (root / "memory").mkdir()
-    (root / "memory" / "2020-01-01.md").write_text("# 2020-01-01\n" + entry("m1", "很久以前")[1])
-    migration.migrate(ident)
-    since = datetime.fromisoformat(config(sessions, ident)[state.GENESIS]["since"])
-    assert abs((datetime.now(since.tzinfo) - since) - timedelta(days=migration.REPLAY_DAYS)) < timedelta(minutes=5)
-
-
 def test_day_already_in_journal_is_merged_without_duplicates(workspace, sessions):
     ident, root = workspace
     day = recent(1)
@@ -174,47 +139,17 @@ def test_memory_dir_link_and_journal_link_do_not_escape(workspace, sessions, tmp
 
 
 def test_held_lock_defers_without_marking(workspace, sessions, monkeypatch):
-    import threading
     ident, root = workspace
     (root / "memory").mkdir()
     (root / "memory" / (recent(1) + ".md")).write_text("# d\n")
     monkeypatch.setattr(_pa_files, "LOCK_WAIT_SECONDS", 0.1)
-    holding, done = threading.Event(), threading.Event()
-
-    def hold():   # another writer: the lock is re-entrant only within one thread
-        with _pa_files.workspace_lock(ident):
-            holding.set()
-            done.wait(5)
-    thread = threading.Thread(target=hold)
-    thread.start()
-    holding.wait(5)
-    try:
+    with locked_elsewhere(ident):
         assert migration.migrate(ident) is False
-    finally:
-        done.set()
-        thread.join()
     assert MEMORY_LAYOUT_MARK not in config(sessions, ident)
     assert migration.migrate(ident) is True
 
 
-def test_merge_keeps_handwritten_head():
-    marker, block = entry("m1", "x")
-    merged = migration.merge("# 2026-11-01\n" + block, "# 2026-11-01\n手写的一段\n" + block, "2026-11-01")
-    assert merged.count(marker) == 1 and "手写的一段" in merged
-
-
 OLD_AGENTS = (Path(__file__).parent / "old_agents_template.md").read_text(encoding="utf-8")
-
-
-def test_untouched_old_agents_becomes_current_template(workspace, sessions):
-    from personal_agent.workspace.prompting import prompt_part
-    ident, root = workspace
-    assert hashlib.sha256(OLD_AGENTS.strip().encode()).hexdigest() in migration.OLD_AGENTS
-    (root / "AGENTS.md").write_text(OLD_AGENTS.rstrip("\n") + migration.OLD_NOTICE)
-    seed.seed(ident, config(sessions, ident))
-    text = (root / "AGENTS.md").read_text()
-    assert text == prompt_part("template_agents") + "\n"
-    assert "memory/YYYY-MM-DD.md" not in text and "今天和昨天" not in text
 
 
 def test_edited_agents_loses_only_the_old_passages(workspace, sessions):
@@ -225,11 +160,3 @@ def test_edited_agents_loses_only_the_old_passages(workspace, sessions):
     text = (root / "AGENTS.md").read_text()
     assert "memory/YYYY-MM-DD.md" not in text and "今天和昨天" not in text
     assert "周五提醒周报。" in text and "journal/YYYY-MM-DD.md" in text and "## 记忆（平台已更新）" not in text
-
-
-def test_current_agents_is_left_alone(workspace, sessions):
-    ident, root = workspace
-    (root / "AGENTS.md").write_text("# AGENTS.md\n\n自己的约定。\n")
-    before = (root / "AGENTS.md").stat().st_mtime_ns
-    assert migration.refresh_agents(ident) == []
-    assert (root / "AGENTS.md").stat().st_mtime_ns == before

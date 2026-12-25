@@ -1,7 +1,5 @@
-/** English dictionary for the CE browser first-run setup. */
 export const ONBOARDING_DICT: Record<string, string> = {
   '主模型': 'Primary model',
-  '模型配置': 'Model setup',
   '联网搜索': 'Web search',
   '文件解析': 'Document parsing',
   '记忆与进化': 'Memory & evolution',
@@ -11,19 +9,12 @@ export const ONBOARDING_DICT: Record<string, string> = {
   '重排模型': 'Reranker model',
   '未知错误': 'Unknown error',
   '保存失败，请重试': 'Could not save. Try again.',
-  '无法继续': 'Could not continue',
   '添加新模型': 'Add a new model',
-  '上下文窗口': 'Context window',
   '搜索服务': 'Search service',
-  '已配置': 'Configured',
-  '留空跳过': 'Leave blank to skip',
   '解析方式': 'Parsing mode',
   'OCR 语言': 'OCR language',
   '识别公式': 'Recognize formulas',
   '识别表格': 'Recognize tables',
   '当前实例未配置记忆服务': 'Memory service is not configured for this instance',
   '开启记忆前请先配置并分配 embedding 模型': 'Configure and assign an embedding model before enabling memory',
-  '启动进化': 'Enable evolution',
-  '开启': 'On',
-  '首次设置': 'First-run setup',
 };

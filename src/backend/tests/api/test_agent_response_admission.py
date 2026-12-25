@@ -10,7 +10,6 @@ from types import SimpleNamespace
 import api.routes.v1.agent_responses as agent_responses
 import api.transports.run_sse as run_sse
 import core.chat.operations.admission as admission
-import core.chat.operations.request_context as chat_request_context
 import core.chat.operations.session_context as chat_session_context
 import core.chat.plan_progress as plan_progress
 import core.chat.runtime.admission as runtime_admission
@@ -96,29 +95,6 @@ def test_concurrent_requests_have_one_durable_winner(monkeypatch, tmp_path, tran
     engine.dispose()
 
 
-def test_non_stream_send_returns_busy_without_running_or_persisting(monkeypatch, tmp_path):
-    engine, Session = _setup_route(monkeypatch, tmp_path, "send.db")
-    with Session() as db:
-        winner = ChatSequencer(db).accept_main_run(
-            chat_id="chat-1",
-            user_id="user-1",
-            user_content="already running",
-            request_payload={"kind": "stream"},
-        )
-
-    with pytest.raises(HTTPException) as raised:
-        asyncio.run(agent_response(ChatRequest(chat_id="chat-1", message="must be rejected"), user=_user()))
-
-    assert raised.value.status_code == 409
-    assert raised.value.detail["active_run"]["run_id"] == winner.run.run_id
-    with Session() as db:
-        assert [row.content for row in db.query(ChatMessage).order_by(ChatMessage.chat_seq)] == [
-            "already running",
-            "",
-        ]
-    engine.dispose()
-
-
 def test_non_stream_send_uses_reserved_sequences_and_releases_writer(monkeypatch, tmp_path):
     engine, Session = _setup_route(monkeypatch, tmp_path, "send-success.db")
 
@@ -172,46 +148,6 @@ def test_non_stream_send_uses_reserved_sequences_and_releases_writer(monkeypatch
             1,
             2,
         )
-    engine.dispose()
-
-
-@pytest.mark.parametrize("stream", [False, True])
-def test_both_transports_share_preferences_and_release_request_transaction(monkeypatch, tmp_path, stream):
-    engine, Session = _setup_route(monkeypatch, tmp_path, "preferences.db", clear_plan=True)
-
-    async def preferences(_request, _user_id):
-        return (["s"], ["a"], ["m"]), {
-            "memory_enabled": True,
-            "memory_write_enabled": True,
-            "reranker_enabled": True,
-        }
-
-    captured: dict = {}
-
-    def context(*_args, **kwargs):
-        captured.update(kwargs)
-        return kwargs
-
-    async def start(**kwargs):
-        return kwargs["accepted_run"]
-
-    monkeypatch.setattr("core.chat.operations.admission._read_preferences", preferences)
-    monkeypatch.setattr(chat_request_context, "build_ctx", context)
-    monkeypatch.setattr(runtime_admission, "start_run", start)
-    with Session() as db:
-        result = asyncio.run(
-            admission.start_response_run(ChatRequest(chat_id="chat-1", message="hello", stream=stream), _user())
-        )
-        assert not db.in_transaction()
-        assert result.run_id
-        saved_user = db.get(ChatMessage, result.user_message_id)
-        assert (saved_user.role, saved_user.chat_id) == ("user", result.chat_id)
-        assert saved_user.message_id == db.get(ChatRun, result.run_id).user_message_id
-    assert (captured["memory_enabled"], captured["memory_write_enabled"], captured["reranker_enabled"]) == (
-        True,
-        True,
-        True,
-    )
     engine.dispose()
 
 

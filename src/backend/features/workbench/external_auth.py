@@ -24,6 +24,24 @@ INTENT = "workbench_external_intent:"
 def digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
+def _drop(db, prefix, condition):
+    db.execute(delete(ContentBlock).where(ContentBlock.id.startswith(prefix, autoescape=True), condition))
+
+def _issue(db, prefix, ttl, payload):
+    """Store a single-use token by its digest, dropping expired ones of the same kind."""
+    token = secrets.token_urlsafe(32)
+    now = int(time.time())
+    _drop(db, prefix, ContentBlock.payload["expiresAt"].as_integer() <= now)
+    db.add(ContentBlock(id=prefix + digest(token), payload={**payload, "expiresAt": now + ttl}))
+    return token
+
+def _consume(db, prefix, token):
+    # DELETE RETURNING is one atomic statement on SQLite and PostgreSQL. No
+    # fallback to SELECT then DELETE is safe when workers redeem concurrently.
+    return db.execute(
+        delete(ContentBlock).where(ContentBlock.id == prefix + digest(token)).returning(ContentBlock.payload)
+    ).scalar_one_or_none()
+
 def row(db, key):
     return db.get(ContentBlock, CONFIG + key)
 
@@ -87,26 +105,10 @@ def save(db, key, body, actor, trace):
         record.updated_by = actor
     else:
         db.add(ContentBlock(id=CONFIG + key, payload=value, updated_by=actor))
-    db.execute(
-        delete(ContentBlock).where(
-            ContentBlock.id.startswith(CHALLENGE, autoescape=True),
-            ContentBlock.payload["applicationKey"].as_string() == key,
-        )
-    )
-    db.execute(
-        delete(ContentBlock).where(
-            ContentBlock.id.startswith(INTENT, autoescape=True),
-            ContentBlock.payload["applicationKey"].as_string() == key,
-        )
-    )
     # Revocation/rotation invalidates outstanding launches, even if the app's
     # declaration revision has not changed.
-    db.execute(
-        delete(ContentBlock).where(
-            ContentBlock.id.startswith(TICKET, autoescape=True),
-            ContentBlock.payload["applicationKey"].as_string() == key,
-        )
-    )
+    for prefix in (CHALLENGE, INTENT, TICKET):
+        _drop(db, prefix, ContentBlock.payload["applicationKey"].as_string() == key)
     db.add(
         ContentBlock(
             id=AUDIT_PREFIX + uuid4().hex,
@@ -142,27 +144,13 @@ def launch(db, user_id, item, session_hash=None):
     if key.startswith("legacy:") and config["revision"] == 0:
         external.fail(409, "auth_configuration_required")
     destination(config["initiationUrl"], target["url"])
-    token = secrets.token_urlsafe(32)
-    now = int(time.time())
-    db.execute(
-        delete(ContentBlock).where(
-            ContentBlock.id.startswith(INTENT, autoescape=True),
-            ContentBlock.payload["expiresAt"].as_integer() <= now,
-        )
-    )
-    db.add(
-        ContentBlock(
-            id=INTENT + digest(token),
-            payload={
-                "applicationKey": key,
-                "subject": user_id,
-                "sessionHash": session_hash,
-                "appRevision": item["revision"],
-                "authRevision": config["revision"],
-                "expiresAt": now + 30,
-            },
-        )
-    )
+    token = _issue(db, INTENT, 30, {
+        "applicationKey": key,
+        "subject": user_id,
+        "sessionHash": session_hash,
+        "appRevision": item["revision"],
+        "authRevision": config["revision"],
+    })
     db.commit()
     parts = urlsplit(config["initiationUrl"])
     target["url"] = urlunsplit((*parts[:4], urlencode({"intent": token})))
@@ -183,11 +171,7 @@ def challenge(db, body, credential):
     config = target_config(db, key, credential)
     if body["audience"] != config["audience"] or body["callback"] != config["callback"]:
         external.fail(401, "invalid_target_binding")
-    intent = db.execute(
-        delete(ContentBlock)
-        .where(ContentBlock.id == INTENT + digest(body["intent"]))
-        .returning(ContentBlock.payload)
-    ).scalar_one_or_none()
+    intent = _consume(db, INTENT, body["intent"])
     if (
         not intent
         or intent["expiresAt"] <= int(time.time())
@@ -196,28 +180,14 @@ def challenge(db, body, credential):
     ):
         db.commit()
         external.fail(401, "invalid_launch_intent")
-    token = secrets.token_urlsafe(32)
-    now = int(time.time())
-    db.execute(
-        delete(ContentBlock).where(
-            ContentBlock.id.startswith(CHALLENGE, autoescape=True),
-            ContentBlock.payload["expiresAt"].as_integer() <= now,
-        )
-    )
-    db.add(
-        ContentBlock(
-            id=CHALLENGE + digest(token),
-            payload={
-                "applicationKey": key,
-                "stateHash": digest(body["state"]),
-                "authRevision": config["revision"],
-                "expiresAt": now + 30,
-                "subject": intent["subject"],
-                "sessionHash": intent["sessionHash"],
-                "appRevision": intent["appRevision"],
-            },
-        )
-    )
+    token = _issue(db, CHALLENGE, 30, {
+        "applicationKey": key,
+        "stateHash": digest(body["state"]),
+        "authRevision": config["revision"],
+        "subject": intent["subject"],
+        "sessionHash": intent["sessionHash"],
+        "appRevision": intent["appRevision"],
+    })
     db.commit()
     return token
 
@@ -225,11 +195,7 @@ def authorize(db, user_id, body, session_hash=None, validate_boundary=None):
     configuration(db)
     # The authenticated target registered the browser nonce before the host
     # could issue a ticket. The target MUST also verify its own pre-login cookie.
-    pending = db.execute(
-        delete(ContentBlock)
-        .where(ContentBlock.id == CHALLENGE + digest(body["challenge"]))
-        .returning(ContentBlock.payload)
-    ).scalar_one_or_none()
+    pending = _consume(db, CHALLENGE, body["challenge"])
     if (
         not pending
         or pending["expiresAt"] <= int(time.time())
@@ -254,30 +220,16 @@ def authorize(db, user_id, body, session_hash=None, validate_boundary=None):
     destination(config["callback"], item["declaration"]["target"]["url"])
     if validate_boundary:
         validate_boundary(item["declaration"]["target"], config)
-    token = secrets.token_urlsafe(32)
-    now = int(time.time())
-    db.execute(
-        delete(ContentBlock).where(
-            ContentBlock.id.startswith(TICKET, autoescape=True),
-            ContentBlock.payload["expiresAt"].as_integer() <= now,
-        )
-    )
-    db.add(
-        ContentBlock(
-            id=TICKET + digest(token),
-            payload={
-                "applicationKey": key,
-                "subject": user_id,
-                "audience": config["audience"],
-                "callback": config["callback"],
-                "stateHash": digest(body["state"]),
-                "expiresAt": now + config["ttlSeconds"],
-                "authRevision": config["revision"],
-                "appRevision": item["revision"],
-                "sessionHash": session_hash,
-            },
-        )
-    )
+    token = _issue(db, TICKET, config["ttlSeconds"], {
+        "applicationKey": key,
+        "subject": user_id,
+        "audience": config["audience"],
+        "callback": config["callback"],
+        "stateHash": digest(body["state"]),
+        "authRevision": config["revision"],
+        "appRevision": item["revision"],
+        "sessionHash": session_hash,
+    })
     db.commit()
     parts = urlsplit(config["callback"])
     return urlunsplit((*parts[:4], urlencode({"ticket": token, "state": body["state"]})))
@@ -285,13 +237,7 @@ def authorize(db, user_id, body, session_hash=None, validate_boundary=None):
 def redeem(db, body, credential):
     configuration(db)
     config = target_config(db, body["applicationKey"], credential)
-    # DELETE RETURNING is one atomic statement on SQLite and PostgreSQL. No
-    # fallback to SELECT then DELETE is safe when workers redeem concurrently.
-    payload = db.execute(
-        delete(ContentBlock)
-        .where(ContentBlock.id == TICKET + digest(body["ticket"]))
-        .returning(ContentBlock.payload)
-    ).scalar_one_or_none()
+    payload = _consume(db, TICKET, body["ticket"])
     db.commit()
     if payload is None:
         external.fail(401, "invalid_launch_ticket")

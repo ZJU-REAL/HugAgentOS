@@ -1,13 +1,9 @@
 import React from 'react';
 import type { ToolCall } from '../../../types';
-import { unwrapMcpResult } from '../../../utils/mcpResult';
 import { t } from '../../../i18n';
 import { PREVIEW_LEN } from '../../../constants/tools';
 
-export { unwrapMcpResult };
-
-/** 证据锚点小徽章：条目自带 cite_id（后端中间件注入）时展示，让用户把
- *  正文里的 [锚文本](cite:e7) 与工具卡片里的具体条目肉眼对上。 */
+/** 条目自带 cite_id（后端中间件注入）时展示，让用户把正文里的 [锚文本](cite:e7) 与这里的条目对上。 */
 export function citeTag(item: unknown): React.ReactNode {
   const cid = (item && typeof item === 'object') ? String((item as any).cite_id || '') : '';
   if (!/^e\d+$/.test(cid)) return null;
@@ -15,18 +11,15 @@ export function citeTag(item: unknown): React.ReactNode {
 }
 export const preview = (s: string) => s.length > PREVIEW_LEN ? s.slice(0, PREVIEW_LEN) + '…' : s;
 
-/** Resolve display-time tool status — a still-streaming message treats 'running' as 'success'.
- *
- *  中断是它自己的一档，不能并进 success：流收尾时没拿到结果的调用会被标成
- *  interrupted（见 hooks/chatStream.ts），在这里再抹平一次，用户看到的就还是一张
- *  "成功但没有输出"的卡，异常照样隐形。 */
+/** Resolve display-time tool status — 'running' counts only while the message still streams.
+ *  中断不能并进 success：流收尾时没拿到结果的调用会标成 interrupted（见 hooks/chatStream.ts），
+ *  抹平后就是一张"成功但没有输出"的卡，异常照样隐形。 */
 export function computeEffectiveStatus(
   tool: Pick<ToolCall, 'status'>,
   isStreaming?: boolean,
 ): 'running' | 'success' | 'error' | 'interrupted' {
   const raw = tool.status ?? 'success';
-  if (raw === 'error') return 'error';
-  if (raw === 'interrupted') return 'interrupted';
+  if (raw === 'error' || raw === 'interrupted') return raw;
   if (raw === 'running') return isStreaming ? 'running' : 'success';
   return 'success';
 }

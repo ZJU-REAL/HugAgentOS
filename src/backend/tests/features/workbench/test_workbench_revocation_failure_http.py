@@ -21,14 +21,20 @@ from core.sandbox import factory
 from features.workbench import activity
 from features.workbench.constants import EXTERNAL_PREFIXES
 from features.workbench.revocation_sweep import reconcile_owner
-from tests.features.workbench.workbench_plugin_support import package
-from tests.http_support import session_boundary
+from tests.features.workbench.workbench_plugin_support import (
+    import_package,
+    package,
+    plugin_items,
+    plugin_resource,
+    session_app,
+    ui_of,
+)
 
 USER = "wb-user"
 
 
 @pytest.fixture()
-def boundary(monkeypatch):
+def boundary(monkeypatch, tmp_path):
     from tests.features.workbench.test_workbench_external_routes import AUTH
 
     monkeypatch.setenv("CONFIG_TOKEN", AUTH["Authorization"].removeprefix("Bearer "))
@@ -52,77 +58,48 @@ def boundary(monkeypatch):
 
     monkeypatch.setattr(factory, "get_sandbox_provider", lambda: ControlledDeadlineProvider())
     users = {USER: {"username": "Reader", "extra_data": {"can_import_plugin": True}}}
-    with session_boundary(users) as (clients, tokens):
+    with session_app(monkeypatch, tmp_path, users) as (clients, tokens):
         yield clients[USER], tokens[USER]
 
 
 def background_package():
     def _enable_background(manifest):
-        ui = manifest["extensions"]["org.hugagent"]["ui"]["contributes"]
+        ui = ui_of(manifest)
         ui["applications"][0]["permissions"] = ["background"]
         ui["modules"][0]["grants"] = ["background"]
 
     return package(mutate_manifest=_enable_background)
 
 
-def setup_workers(client):
-    response = client.post(
-        "/v1/plugins/import",
-        files={"file": ("workers.zip", background_package(), "application/zip")},
-    )
-    assert response.status_code == 201, response.text
-    item = next(
-        value
-        for value in client.get("/v1/workbench/catalog").json()["data"]["items"]
-        if value["declaration"]["target"]["kind"] == "plugin"
-    )
+def setup_workers(client, instances, background):
+    """One active worker per instance, with consent, lease and tickets; ``background`` promoted."""
+    import_package(client, background_package())
+    item = plugin_items(client)[0]
+    root = "/v1/workbench/applications/" + item["applicationKey"]
     binding = {"revision": str(item["revision"]), **item["binding"]}
-    prefix = f"/v1/workbench/applications/{item['applicationKey']}/instances/"
     tickets = {}
-    for rid in ["worker-a", "worker-b"]:
-        path = prefix + rid + "/activity"
-        assert client.post(path, json={"binding": binding}).status_code == 200
-        assert client.post(path + "/consent", json={"capabilities": ["background"]}).status_code == 200
+    for rid, instance in instances.items():
+        path = f"{root}/instances/{instance}/activity"
+        lease = {"revision": item["revision"], "instanceId": instance}
+        for url, body in [
+            (path, {"binding": binding, "moduleId": "page"}),
+            (path + "/consent", {"capabilities": ["background"]}),
+            (root + "/revision-leases", lease),
+        ]:
+            response = client.post(url, json=body)
+            assert response.status_code == 200, response.text
         with SessionLocal() as db:
-            row = PluginResource(
-                resource_id=rid,
-                user_id=USER,
-                chat_id=None,
-                application_key=item["applicationKey"],
-                instance_id=rid,
-                install_id=binding["installId"],
-                revision=binding["packageRevision"],
-                slug=binding["slug"],
-                module_id="page",
-                scope=binding["executionScope"],
-                descriptor=encrypt_secret(json.dumps({"process_id": rid, "provider": "controlled_deadline"})),
-                status="active",
-                request_digest=rid,
-                created_at=time.time(),
-                expires_at=time.time() + 60,
-            )
+            descriptor = json.dumps({"process_id": rid, "provider": "controlled_deadline"})
+            row = plugin_resource(rid, USER, item, instance, descriptor=encrypt_secret(descriptor))
             db.add(row)
-            db.add(
-                ContentBlock(
-                    id="workbench_plugin_lease:" + rid,
-                    payload={
-                        "userId": USER,
-                        "applicationKey": item["applicationKey"],
-                        "revision": binding["packageRevision"],
-                        "expiresAt": time.time() + 60,
-                        "closed": False,
-                    },
-                )
-            )
             db.commit()
             tickets[rid] = (store.ticket(db, row, "https://host.test"), store.asset_ticket(db, row))
-    assert (
-        client.post(prefix + "worker-a/activity/background", json={"resourceId": "worker-a"}).status_code
-        == 200
-    )
+    path = f"{root}/instances/{instances[background]}/activity/background"
+    response = client.post(path, json={"resourceId": background})
+    assert response.status_code == 200, response.text
     with SessionLocal() as db:
-        assert activity.read(db, USER)["background"]["worker-a"]["expiresAt"] > time.time()
-    return item, prefix, tickets
+        assert activity.read(db, USER)["background"][background]["expiresAt"] > time.time()
+    return item, root, tickets
 
 
 def credentials_revoked():
@@ -146,7 +123,8 @@ def test_revocation_commits_before_failed_close_and_continues(boundary, monkeypa
     from tests.features.workbench.test_workbench_external_routes import APP, AUTH, BASE, create
 
     client, old_token = boundary
-    item, prefix, tickets = setup_workers(client)
+    instances = {"worker-a": "worker-instance-a", "worker-b": "worker-instance-b"}
+    item, root, tickets = setup_workers(client, instances, "worker-a")
     assert create(client).status_code == 200
     assert configure(client).status_code == 200
     exchange = launch(client)
@@ -171,21 +149,11 @@ def test_revocation_commits_before_failed_close_and_continues(boundary, monkeypa
         fresh = asyncio.run(session.create_session({"user_id": USER, "username": "Reader"}))
         client.cookies.set(settings.session.cookie_name, fresh)
     else:
-        assert (
-            client.patch(
-                "/v1/plugins/installed/" + item["binding"]["installId"] + "/enable",
-                json={"enabled": False},
-            ).status_code
-            == 200
-        )
-        assert (
-            client.put(
-                BASE + "/admin/external-applications/external:wb_reports",
-                headers=AUTH,
-                json={"revision": 1, "declaration": APP, "enabled": False},
-            ).status_code
-            == 200
-        )
+        installed = "/v1/plugins/installed/" + item["binding"]["installId"]
+        assert client.patch(installed + "/enable", json={"enabled": False}).status_code == 200
+        reports = BASE + "/admin/external-applications/external:wb_reports"
+        disabled = {"revision": 1, "declaration": APP, "enabled": False}
+        assert client.put(reports, headers=AUTH, json=disabled).status_code == 200
         asyncio.run(reconcile_owner(USER))
 
     assert calls == ["worker-a", "worker-b"]
@@ -196,14 +164,10 @@ def test_revocation_commits_before_failed_close_and_continues(boundary, monkeypa
             assert store.consume(db, ticket, rid, "https://host.test") is None
             assert db.get(PluginResource, rid).status == ("closing" if rid == "worker-a" else "closed")
         assert client.get(f"/v1/plugin-resource-assets/cloud/{asset_ticket}/web/index.html").status_code == 404
-        assert client.post(prefix + rid + "/resources/" + rid + "/lease", json={}).status_code == 410
-        assert (
-            client.post(
-                prefix + rid + "/resources/" + rid + "/command",
-                json={"id": "after-revocation", "action": "state", "params": {}},
-            ).status_code
-            == 410
-        )
+        resource = f"{root}/instances/{instances[rid]}/resources/{rid}"
+        assert client.post(resource + "/lease", json={}).status_code == 410
+        command = {"id": "after-revocation", "action": "state", "params": {}}
+        assert client.post(resource + "/command", json=command).status_code == 410
     assert client.get("/v1/workbench/me/activity").json()["data"]["background"] == []
     # A subsequent real janitor sweep can retry the retained exact failed handle.
     fail_first[0] = False

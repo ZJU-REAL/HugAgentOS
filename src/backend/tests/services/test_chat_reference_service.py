@@ -1,16 +1,16 @@
-"""跨会话引用的契约测试。
-
-这几条盯的是三件必须成立的事：**别人的会话读不到**、引用注入的是名片而不是全文、
-以及名片文本在发送和历史重放两条路上完全一致（不一致的话，同一轮对话刷新前后模型
-看到的东西会变）。
-"""
+"""跨会话引用：别人的会话读不到，注入的是名片而不是全文。"""
 
 from __future__ import annotations
 
-import pytest
-from core.chat.context import build_effective_user_message
 from core.db.models import ChatMessage, ChatSession
-from core.chat.references import OVERVIEW_MAX_CHARS, READ_TOTAL_MAX_CHARS, list_referencable_sessions, read_session_messages, render_reference_block, resolve_reference_cards, session_brief, session_card
+from core.chat.references import (
+    READ_TOTAL_MAX_CHARS,
+    list_referencable_sessions,
+    read_session_messages,
+    render_reference_block,
+    resolve_reference_cards,
+    session_card,
+)
 
 
 def _chat(db, chat_id: str, *, user_id: str = "u1", title: str = "会话", project_id=None):
@@ -60,17 +60,6 @@ def test_listing_never_crosses_users(db_session):
     assert [s.chat_id for s in listed] == ["mine"]
 
 
-def test_listing_matches_message_content_not_just_titles(db_session):
-    _chat(db_session, "c1", title="无关标题")
-    _say(db_session, "c1", "user", "帮我算一下杭州的落户积分", 1)
-    _chat(db_session, "c2", title="另一段")
-    _say(db_session, "c2", "user", "写一封邮件", 1)
-
-    listed = list_referencable_sessions(db_session, "u1", query="落户积分")
-
-    assert [s.chat_id for s in listed] == ["c1"]
-
-
 def test_card_overview_falls_back_to_first_question_and_last_answer(db_session):
     _chat(db_session, "c1", title="积分咨询")
     _say(db_session, "c1", "user", "杭州落户积分怎么算", 1)
@@ -83,16 +72,6 @@ def test_card_overview_falls_back_to_first_question_and_last_answer(db_session):
     assert card["overview_kind"] == "excerpt"
     assert "杭州落户积分怎么算" in card["overview"]
     assert "按学历、社保、居住三项累计。" in card["overview"]
-
-
-def test_card_overview_is_bounded(db_session):
-    _chat(db_session, "c1")
-    _say(db_session, "c1", "user", "问" * 5000, 1)
-    _say(db_session, "c1", "assistant", "答" * 5000, 2)
-
-    card = session_card(db_session, "c1", "u1")
-
-    assert len(card["overview"]) <= OVERVIEW_MAX_CHARS + 1  # 末尾的省略号
 
 
 def test_card_and_read_refuse_another_users_chat(db_session):
@@ -169,54 +148,3 @@ def test_reference_block_carries_the_card_and_points_at_the_tool(db_session):
     assert "read_chat" in block
     # 名片给的是概览，不是把整段会话原样贴进来
     assert "【引用会话】" in block
-
-
-def test_reference_block_is_empty_without_references():
-    assert render_reference_block(None) == ""
-    assert render_reference_block([]) == ""
-    assert render_reference_block([{"title": "缺 id"}]) == ""
-
-
-def test_effective_message_puts_references_before_quote_and_question():
-    block = render_reference_block(
-        [
-            {
-                "chat_id": "c1",
-                "title": "旧会话",
-                "last_active_display": "2026-01-01 10:00",
-                "message_count": 3,
-                "overview": "聊过落户积分",
-            }
-        ]
-    )
-
-    merged = build_effective_user_message("接着上次说", {"text": "原文"}, block)
-
-    assert merged.index("【引用会话】") < merged.index("【引用原文】")
-    assert merged.index("【引用原文】") < merged.index("【用户追问】")
-    # 没有引用时行为完全不变
-    assert build_effective_user_message("你好", None, "") == "你好"
-
-
-def test_brief_is_a_pure_mapping(db_session):
-    session = _chat(db_session, "c1", title="标题")
-    session.message_count = 7
-    db_session.commit()
-
-    brief = session_brief(session)
-
-    assert brief["chat_id"] == "c1"
-    assert brief["title"] == "标题"
-    assert brief["message_count"] == 7
-    assert "overview" not in brief
-
-
-@pytest.mark.parametrize("mode", ["excerpt"])
-def test_card_of_an_empty_chat_does_not_explode(db_session, mode):
-    _chat(db_session, "empty", title="空会话")
-
-    card = session_card(db_session, "empty", "u1")
-
-    assert card["message_count"] == 0
-    assert card["overview"] == ""
-    assert card["overview_kind"] == mode

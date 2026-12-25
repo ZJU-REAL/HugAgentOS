@@ -10,6 +10,7 @@ is left behind.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from core.infra.proc import no_window_kwargs
@@ -61,4 +62,9 @@ async def run_cli(
         except (asyncio.TimeoutError, ProcessLookupError):
             pass
         return "", f"{name} {' '.join(args[:2])} timeout", 124
+    finally:
+        # Also when the caller is cancelled (its own, shorter timeout): the CLI must not outlive the call.
+        if proc.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
     return out.decode("utf-8", "replace"), err.decode("utf-8", "replace"), proc.returncode or 0

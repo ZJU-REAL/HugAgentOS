@@ -1,4 +1,3 @@
-"""parser extract responsibilities."""
 from __future__ import annotations
 import re
 import uuid
@@ -11,11 +10,6 @@ from features.knowledge.constants import MIME_TO_SUFFIX
 IMAGE_MIME_TO_EXT = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif"}
 
 MD_IMAGE_RE = re.compile(r"!\[[^\]]*\]\(([^)\s]+)\)")
-
-def extract_text(file_bytes: bytes, mime_type: str) -> list[dict]:
-    """Extract structured paragraphs from a document."""
-    paragraphs, _ = extract_text_with_assets(file_bytes, mime_type, with_assets=False)
-    return paragraphs
 
 def extract_text_with_assets(
     file_bytes: bytes,
@@ -38,19 +32,16 @@ def extract_text_with_assets(
         rich = extract_pdf_rich(file_bytes)
         if rich is not None:
             return rich
-    # Try core/file_parser for all other known types
     suffix = MIME_TO_SUFFIX.get(mt)
     if suffix:
         try:
             from core.files.content.file_parser import parse_file
-            filename = f"upload{suffix}"
-            content = parse_file(file_bytes, filename)
+            content = parse_file(file_bytes, f"upload{suffix}")
             if content:
                 return markdown_to_paragraphs(content), []
         except RuntimeError:
             # file_parser failed (e.g. service down) — fall through to built-in
             pass
-    # Fallback: treat as plain text
     return extract_plain_text(file_bytes), []
 
 def extract_standalone_image(
@@ -86,13 +77,11 @@ def extract_pdf_rich(file_bytes: bytes) -> Optional[tuple[list[dict], list[parse
         return paragraphs, []
     # Layout metadata (caption / bbox / page) keyed by the same path the markdown
     # references, so each figure's asset carries where it came from.
-    meta_by_path: dict[str, dict] = {}
-    for block in result.blocks:
-        if block.get("type") != "image":
-            continue
-        path = str(block.get("img_path") or "")
-        if path:
-            meta_by_path[path] = block
+    meta_by_path = {
+        str(block["img_path"]): block
+        for block in result.blocks
+        if block.get("type") == "image" and block.get("img_path")
+    }
     assets: list[parser_types.RawAsset] = []
     seen: set[str] = set()
     # Iterate in document order: the markdown's image links are the source of truth for
@@ -133,8 +122,6 @@ def guess_image_mime(path: str) -> str:
     for mime, ext in IMAGE_MIME_TO_EXT.items():
         if lowered.endswith(ext):
             return mime
-    if lowered.endswith(".jpeg"):
-        return "image/jpeg"
     return "image/jpeg"
 
 def image_extension_for_mime(mime_type: str) -> str:
@@ -152,29 +139,18 @@ def markdown_to_paragraphs(text: str) -> list[dict]:
             table_buffer.clear()
     for line in text.splitlines():
         stripped = line.strip()
-        # Empty line — flush table buffer, skip
         if not stripped:
             _flush_table()
             continue
-        # Markdown table row
         if stripped.startswith("|") and stripped.endswith("|"):
             table_buffer.append(stripped)
             continue
-        # Not a table row — flush any pending table
         _flush_table()
-        # Markdown heading
         md_match = re.match(r'^(#{1,6})\s+(.*)', stripped)
-        if md_match:
-            level = len(md_match.group(1))
-            paragraphs.append({"text": stripped, "heading_level": level, "element_type": "heading"})
-            continue
-        # Chinese legal/report heading patterns
-        heading_level = detect_heading_level(stripped)
-        if heading_level:
-            paragraphs.append({"text": stripped, "heading_level": heading_level, "element_type": "heading"})
-            continue
-        # Regular paragraph
-        paragraphs.append({"text": stripped, "heading_level": None, "element_type": "paragraph"})
+        level = len(md_match.group(1)) if md_match else detect_heading_level(stripped)
+        paragraphs.append(
+            {"text": stripped, "heading_level": level, "element_type": "heading" if level else "paragraph"}
+        )
     _flush_table()
     return paragraphs
 
@@ -203,7 +179,6 @@ def extract_xlsx(file_bytes: bytes) -> list[dict]:
 
 def extract_plain_text(file_bytes: bytes) -> list[dict]:
     """Fallback: decode as text and split into paragraphs."""
-    # Try common encodings
     for enc in ("utf-8", "gbk", "latin-1"):
         try:
             text = file_bytes.decode(enc)

@@ -1,18 +1,14 @@
 """Bearer identities for AUTH_MODE=mock / remote.
 
-Resolving a Bearer token is two steps with different costs. Verifying it is a
-round trip to the user center (remote) or a pure function of the token (mock);
-binding the identity to a ``users_shadow`` row is local database work. Both used
-to run synchronously on the event loop for every request, so one slow user
-center stalled every stream the worker was serving.
+Verifying a token is a round trip to the user center (remote) or a pure function of the
+token (mock); it must stay asynchronous, or one slow user center stalls every stream the
+worker is serving.
 
-Verification is now asynchronous, and a verified token is remembered for
-``VERIFIED_TOKEN_TTL_SECONDS`` in the shared TTL keyspace, so every worker
-reuses it and the user center sees one request per token per window. That
-window is also how long a token revoked at the user center keeps working here.
-Rejections are never remembered: a token that failed may be valid a moment later.
-The cache is an optimization; when the store is unavailable the token is simply
-verified again.
+A verified token is remembered for ``VERIFIED_TOKEN_TTL_SECONDS`` in the shared TTL
+keyspace, so the user center sees one request per token per window. That window is also how
+long a token revoked at the user center keeps working here. Rejections are never
+remembered: a token that failed may be valid a moment later. When the store is unavailable
+the token is simply verified again.
 """
 
 from __future__ import annotations

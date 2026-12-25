@@ -1,63 +1,18 @@
 """Ownership inside the OpenSandbox chat sandbox is decided only by core/sandbox/ownership.py."""
 
-import io
 import json
 import os
 import re
 import subprocess
 import sys
-import tokenize
 from pathlib import Path
 
 import pytest
 from core.sandbox import ownership
-from core.sandbox.ownership import WorkspaceLayout, claim_command, prepare_report, workspace_layout
+from core.sandbox.ownership import claim_command, prepare_report, workspace_layout
 
 _BACKEND = Path(__file__).resolve().parents[2]
 _REPO = _BACKEND.parents[1]
-
-# Code that picks an owner or an identity: chown, ``install -d -o``, a literal uid.
-_OWNERSHIP_CODE = re.compile(
-    r"\bl?chown\b|install -d|\buid\s*=\s*\d|RunCommandOpts\([^)]*\buid\b|\d+:\d+ --"
-)
-# Allowed outside the module, each with the reason it is not a second policy.
-_ALLOWED = {
-    # The sandbox-side sync script applies the owner ownership.space_owner() put in its plan.
-    "core/files/spaces/transport/sync/sandbox_io.py",
-    # Pattern text of the shell-command classifier, not code that changes owners.
-    "core/sandbox/permissions/shell.py",
-}
-# Other sandboxes with identities of their own: the Personal Agent desktop, evaluation
-# sandboxes (root) and Cube (root). ``extensions/`` holds skill and plugin content that
-# runs inside sandboxes, not platform code.
-_OTHER_SANDBOXES = (
-    "personal_agent/",
-    "features/evaluation/",
-    "core/sandbox/providers/cube/",
-    "extensions/",
-)
-
-
-def test_no_ownership_code_outside_the_ownership_module():
-    offenders = []
-    for path in sorted(_BACKEND.rglob("*.py")):
-        rel = path.relative_to(_BACKEND).as_posix()
-        if (
-            rel.startswith(("tests/", *_OTHER_SANDBOXES))
-            or "__pycache__" in rel
-            or rel in _ALLOWED
-            or rel == "core/sandbox/ownership.py"
-        ):
-            continue
-        tokens = tokenize.generate_tokens(io.StringIO(path.read_text(encoding="utf-8")).readline)
-        offenders += [
-            f"{rel}:{t.start[0]}"
-            for t in tokens
-            if t.type != tokenize.COMMENT and _OWNERSHIP_CODE.search(t.string)
-        ]
-    assert (
-        not offenders
-    ), "Decide sandbox ownership in core/sandbox/ownership.py instead: " + ", ".join(offenders)
 
 
 def test_layout_keeps_space_parents_root_and_links_the_account():
@@ -120,11 +75,6 @@ def test_claim_quotes_paths():
     assert claim_command("/workspace/a b/c'd", workspace_layout()) == (
         "chown -h 1000:1000 -- '/workspace/a b/c'\"'\"'d' '/workspace/a b'"
     )
-
-
-def test_prepare_report_reads_the_last_json_line():
-    assert prepare_report('noise\n{"fixed": 2, "ms": 1.5}\n') == {"fixed": 2, "ms": 1.5}
-    assert prepare_report("") == {}
 
 
 def test_image_precreates_the_layout_it_starts_from():

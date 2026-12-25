@@ -18,6 +18,20 @@ from sqlalchemy.orm import Session
 router = APIRouter()
 
 
+def _owned_run(run_id: str, user: UserContext, *, include_reserved: bool):
+    # A scoped session, not the request's: the caller's stream outlives its handler.
+    with db_engine.SessionLocal() as db:
+        db_user_id = chat_context.resolve_db_user_id(
+            db, chat_session_context.authenticated_user_id(user)
+        )
+    run = runtime.get_run(run_id)
+    if run is None or (not include_reserved and reserved_chat_owner(run.chat_id)):
+        raise HTTPException(status_code=404, detail="run not found")
+    if run.user_id != db_user_id:
+        raise HTTPException(status_code=403, detail="无权访问该 run")
+    return run
+
+
 @router.get("/active-runs", summary="列出当前用户所有进行中的会话")
 @quiet_access_log
 def list_active_chat_runs(
@@ -49,23 +63,10 @@ def chat_stream_resume(
 
     校验 run 存在且归属当前用户（非属主 403、不存在 404），返回 text/event-stream。
     """
-
-    # A scoped session, not the request's: the stream below outlives this handler.
-    with db_engine.SessionLocal() as db:
-        db_user_id = chat_context.resolve_db_user_id(
-            db, chat_session_context.authenticated_user_id(user)
-        )
-    run = runtime.get_run(run_id)
     # A module-owned chat's run is replayed by its module, not as an ordinary chat.
-    if run is None or reserved_chat_owner(run.chat_id):
-        raise HTTPException(status_code=404, detail="run not found")
-    if run.user_id != db_user_id:
-        raise HTTPException(status_code=403, detail="无权访问该 run")
-    resumed_chat_id = run.chat_id
+    run = _owned_run(run_id, user, include_reserved=False)
     return responses.sse_response(
-        run_sse.follow_run_as_sse(
-            run_id, chat_id=resumed_chat_id, from_offset=from_offset
-        ),
+        run_sse.follow_run_as_sse(run_id, chat_id=run.chat_id, from_offset=from_offset),
     )
 
 
@@ -94,16 +95,7 @@ def chat_run_subscription(
     """Native ordinary-chat snapshot + tail; the raw replay API is separate."""
     from core.chat.projection.subscription import subscribe_run
 
-    # A scoped session, not the request's: the stream below outlives this handler.
-    with db_engine.SessionLocal() as db:
-        db_user_id = chat_context.resolve_db_user_id(
-            db, chat_session_context.authenticated_user_id(user)
-        )
-    run = runtime.get_run(run_id)
-    if run is None:
-        raise HTTPException(status_code=404, detail="run not found")
-    if run.user_id != db_user_id:
-        raise HTTPException(status_code=403, detail="无权访问该 run")
+    run = _owned_run(run_id, user, include_reserved=True)
     payload = run.request_payload if isinstance(run.request_payload, dict) else {}
     if payload.get("kind", "chat") != "chat":
         raise HTTPException(status_code=400, detail="This run uses a specialized progress protocol")

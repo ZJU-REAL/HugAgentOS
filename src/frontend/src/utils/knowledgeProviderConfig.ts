@@ -1,5 +1,4 @@
 type ExternalKnowledgeProvider = 'dify' | 'fastgpt' | 'weknora';
-type KnowledgeProviderConfigField = 'url' | 'api_key' | 'allowed_dataset_ids';
 
 const EXTERNAL_PROVIDERS = new Set<ExternalKnowledgeProvider>([
   'dify',
@@ -29,13 +28,6 @@ export function getKnowledgeProviderLabel(value: string | null | undefined): str
   if (provider === 'fastgpt') return 'FastGPT';
   if (provider === 'weknora') return 'WeKnora';
   return 'Dify';
-}
-
-export function getKnowledgeProviderConfigKey(
-  provider: ExternalKnowledgeProvider,
-  field: KnowledgeProviderConfigField,
-): string {
-  return `knowledge_base.${provider}.${field}`;
 }
 
 export function isKnowledgeProviderConfigVisible(

@@ -3,9 +3,8 @@
 import pytest
 
 from core.db.models.evolution import EvolutionCandidate, EvolutionEpisode, EvolutionRelease
-from core.evolution.constants import OWN_EVIDENCE_THRESHOLD
 from core.evolution.cycle import activation as activation_module
-from core.evolution.profiles import personal_review as personal_review_module
+from core.evolution.profiles import personal_review
 
 
 def _episodes(db, count: int, user: str = "alice", prefix: str = "e") -> list[str]:
@@ -50,23 +49,32 @@ def _personal_release(db, release_id, candidate_id, owner, stage="active"):
     )
 
 
-# ── Scoping & queue eligibility ──────────────────────────────────────────────
+def _pending(user="alice"):
+    return personal_review.pending_for_user(user)
 
 
-def test_a_candidate_from_my_own_evidence_is_mine_to_approve(db):
+# Scoping & queue eligibility
+
+
+def test_a_candidate_from_my_own_evidence_is_offered_with_what_it_changes(db):
     _candidate(db, "c1", _episodes(db, 5))
     db.commit()
-    pending = personal_review_module.pending_for_user("alice")
-    assert [c["candidate_id"] for c in pending] == ["c1"]
-    assert pending[0]["own_share"] == 1.0
+    (row,) = _pending("alice")
+    assert (row["candidate_id"], row["own_share"]) == ("c1", 1.0)
+    assert row["tool_sequence"] == ["a", "b"]
+    change = row["change"]
+    assert (change["type"], change["display_name"], change["steps"]) == (
+        "skill_sequence",
+        "固定调用顺序：a → b",
+        ["a", "b"],
+    )
+    assert "`a`、`b`" in change["description"]
 
 
-def test_the_threshold_is_explicit_not_incidental(db):
+def test_sixty_percent_own_evidence_is_enough(db):
     _candidate(db, "c1", _episodes(db, 6, "alice", "mine") + _episodes(db, 4, "bob", "theirs"))
     db.commit()
-    pending = personal_review_module.pending_for_user("alice")
-    assert pending and pending[0]["own_share"] == pytest.approx(0.6)
-    assert OWN_EVIDENCE_THRESHOLD == 0.6
+    assert _pending("alice")[0]["own_share"] == pytest.approx(0.6)
 
 
 @pytest.mark.parametrize(
@@ -94,26 +102,28 @@ def test_the_threshold_is_explicit_not_incidental(db):
             id="orchestration_profile_not_personal",
         ),
         pytest.param(
-            lambda db: (_candidate(db, "c1", _episodes(db, 5)), _personal_release(db, "r1", "c1", "alice")),
+            lambda db: _candidate(
+                db, "c1", _episodes(db, 5), ir={"changes": [{"tool_sequence": ["view_text_file"]}]}
+            ),
             "alice",
-            id="already_accepted_leaves_queue",
+            id="legacy_single_tool",
         ),
     ],
 )
 def test_ineligible_candidates_are_not_offered_in_personal_queue(db, setup_fn, viewer):
     setup_fn(db)
     db.commit()
-    assert personal_review_module.pending_for_user(viewer) == []
+    assert _pending(viewer) == []
 
 
-# ── Approval enforcement & previews ──────────────────────────────────────────
+# Approval enforcement & previews
 
 
 def test_approving_someone_elses_candidate_is_refused(db):
     _candidate(db, "c1", _episodes(db, 1, "alice", "mine") + _episodes(db, 9, "bob", "theirs"))
     db.commit()
     with pytest.raises(PermissionError) as exc:
-        personal_review_module.approve_for_user("c1", "alice")
+        personal_review.approve_for_user("c1", "alice")
     assert "管理员" in str(exc.value)
 
 
@@ -127,33 +137,8 @@ def test_the_pending_list_is_the_authorisation_source(db, monkeypatch):
         return {"skill_id": "evo-x", "tools": ["a", "b"]}
 
     monkeypatch.setattr(activation_module, "materialise_skill_candidate", fake_materialise)
-    result = personal_review_module.approve_for_user("c1", "alice")
+    result = personal_review.approve_for_user("c1", "alice")
     assert (called["owner"], called["approver"], result["scope"]) == ("alice", "user:alice", "personal")
-
-
-def test_the_tool_sequence_is_surfaced_so_approval_is_informed(db):
-    _candidate(db, "c1", _episodes(db, 5))
-    db.commit()
-    assert personal_review_module.pending_for_user("alice")[0]["tool_sequence"] == ["a", "b"]
-
-
-def test_sequence_only_skill_has_an_inspectable_change_preview(db):
-    _candidate(db, "c1", _episodes(db, 5))
-    db.commit()
-    change = personal_review_module.pending_for_user("alice")[0]["change"]
-    assert (change["type"], change["display_name"], change["steps"]) == (
-        "skill_sequence",
-        "固定调用顺序：a → b",
-        ["a", "b"],
-    )
-    assert "`a`、`b`" in change["description"]
-
-
-def test_legacy_single_tool_candidate_is_hidden_without_deleting_evidence(db):
-    _candidate(db, "single", _episodes(db, 5), ir={"changes": [{"tool_sequence": ["view_text_file"]}]})
-    db.commit()
-    assert personal_review_module.pending_for_user("alice") == []
-    assert db.get(EvolutionCandidate, "single") is not None
 
 
 def test_a_memory_candidate_is_offered_as_a_memory_change_not_an_install(db):
@@ -166,7 +151,7 @@ def test_a_memory_candidate_is_offered_as_a_memory_change_not_an_install(db):
         ir={"changes": [{"user_id": "alice", "operations": [{"operation": "reweight", "memory_ref": "ref-1", "after": {"weight": 1.5}}]}]},
     )
     db.commit()
-    row = personal_review_module.pending_for_user("alice")[0]
+    row = _pending("alice")[0]
     assert row["action"] == "apply_memory" and row["action_label"] != "为我启用"
     assert row["change"]["type"] == "memory_ops"
 
@@ -174,7 +159,7 @@ def test_a_memory_candidate_is_offered_as_a_memory_change_not_an_install(db):
 def test_a_replayed_medium_risk_skill_is_personally_approvable(db):
     _candidate(db, "s3", _episodes(db, 3), status="replay_passed", risk_tier="medium")
     db.commit()
-    assert [c["candidate_id"] for c in personal_review_module.pending_for_user("alice")] == ["s3"]
+    assert [c["candidate_id"] for c in _pending("alice")] == ["s3"]
 
 
 def test_the_skill_body_is_shown_so_approval_is_a_decision(db):
@@ -196,25 +181,21 @@ def test_the_skill_body_is_shown_so_approval_is_a_decision(db):
         },
     )
     db.commit()
-    change = personal_review_module.pending_for_user("alice")[0]["change"]
+    change = _pending("alice")[0]["change"]
     assert change["type"] == "skill_document"
     assert "## 步骤" in change["content"] and change["allowed_tools"] == ["internet_search"]
 
 
-def test_my_acceptance_does_not_hide_the_candidate_from_others(db):
+def test_acceptance_hides_only_my_candidate_until_it_is_rolled_back(db):
     _candidate(db, "ca", _episodes(db, 3, "alice", "a"))
     _candidate(db, "cb", _episodes(db, 3, "bob", "b"))
     _personal_release(db, "r1", "ca", "alice")
     db.commit()
-    assert personal_review_module.pending_for_user("alice") == []
-    assert [c["candidate_id"] for c in personal_review_module.pending_for_user("bob")] == ["cb"]
-
-
-def test_a_rolled_back_personal_release_reoffers_the_candidate(db):
-    _candidate(db, "c1", _episodes(db, 5))
-    _personal_release(db, "r1", "c1", "alice", stage="rolled_back")
+    assert _pending("alice") == []
+    assert [c["candidate_id"] for c in _pending("bob")] == ["cb"]
+    db.get(EvolutionRelease, "r1").stage = "rolled_back"
     db.commit()
-    assert [c["candidate_id"] for c in personal_review_module.pending_for_user("alice")] == ["c1"]
+    assert [c["candidate_id"] for c in _pending("alice")] == ["ca"]
 
 
 def test_re_approving_an_accepted_candidate_is_refused_with_the_reason(db):
@@ -222,5 +203,5 @@ def test_re_approving_an_accepted_candidate_is_refused_with_the_reason(db):
     _personal_release(db, "r1", "c1", "alice")
     db.commit()
     with pytest.raises(PermissionError) as exc:
-        personal_review_module.approve_for_user("c1", "alice")
+        personal_review.approve_for_user("c1", "alice")
     assert "已启用" in str(exc.value)

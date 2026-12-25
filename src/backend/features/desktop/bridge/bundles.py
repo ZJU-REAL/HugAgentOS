@@ -60,15 +60,10 @@ def _download(kind: str, state: Dict[str, Any], ident: str) -> bytes:
     return resp.content
 
 def _dir_hash(comp: store.StoredComponent) -> str:
-    files = {rel: path.read_text(encoding="utf-8") for rel, path in _text_files(comp)}
-    return entity_content_hash(files)
-
-def _text_files(comp: store.StoredComponent):
-    from core.capabilities import archive as archive
-    for rel, path in archive.iter_files(comp.path):
-        if rel == INVENTORY_NAME:
-            continue
-        yield rel, path
+    from core.capabilities import archive
+    return entity_content_hash(
+        {rel: path.read_text(encoding="utf-8") for rel, path in archive.iter_files(comp.path) if rel != INVENTORY_NAME}
+    )
 
 def _prepare(kind: str, state: Dict[str, Any], inst: registry_types.Installation) -> None:
     from features.desktop.capabilities.preparation import prepare_component
@@ -93,7 +88,6 @@ def _prepare(kind: str, state: Dict[str, Any], inst: registry_types.Installation
     )
 
 def prepare(state: Dict[str, Any], install_ids: List[str]) -> List[Dict[str, Any]]:
-    """Prepare selected agent/plugin definitions using the same verified publication."""
     from core.harness.capability_errors import PackageMissing
     results = []
     for iid in install_ids:
@@ -261,7 +255,6 @@ def restore_manifests(manifests: Dict[str, Dict[str, Any]]) -> None:
             _manifests[kind] = manifest
 
 def synced_manifests() -> Dict[str, Optional[Dict[str, Any]]]:
-    """Read the accepted definition snapshots without changing installations."""
     import copy
     with _lock:
         return copy.deepcopy(_manifests)
@@ -297,8 +290,4 @@ def status() -> Dict[str, Any]:
         }
     return out
 
-def reset_for_tests() -> None:  # pragma: no cover
-    with _lock:
-        for kind in _manifests:
-            _manifests[kind] = None
-            _errors[kind] = None
+reset_for_tests = on_account_switch

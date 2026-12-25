@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import or_
@@ -10,12 +9,10 @@ from sqlalchemy.orm import Session
 
 from core.capabilities.constants import SECRETS_FILENAME
 from core.capabilities.plugins.management import admin_config as plugin_admin_config
+from core.capabilities.plugins.management.lifecycle import _load_plugin
 from core.capabilities.plugins.packaging import sources as plugin_sources
 from core.capabilities.skills.installation import strip_frontmatter as _strip_frontmatter
 from core.db.models import AdminMcpServer, AdminSkill, InstalledPlugin
-from core.infra.exceptions import BadRequestError, ResourceNotFoundError
-
-logger = logging.getLogger(__name__)
 
 
 def list_installed(
@@ -27,14 +24,10 @@ def list_installed(
     if device_catalog.active():
         return []
 
-    q = db.query(InstalledPlugin)
-    if owner_user_id is None:
-        q = q.filter(InstalledPlugin.owner_user_id.is_(None))
-    elif include_global:
-        q = q.filter(or_(InstalledPlugin.owner_user_id == owner_user_id, InstalledPlugin.owner_user_id.is_(None)))
-    else:
-        q = q.filter(InstalledPlugin.owner_user_id == owner_user_id)
-    rows = q.order_by(InstalledPlugin.created_at.desc()).all()
+    visible = InstalledPlugin.owner_user_id == owner_user_id  # None renders IS NULL
+    if include_global:
+        visible = or_(visible, InstalledPlugin.owner_user_id.is_(None))
+    rows = db.query(InstalledPlugin).filter(visible).order_by(InstalledPlugin.created_at.desc()).all()
     if owner_user_id is not None and include_global:
         global_slugs = {r.slug for r in rows if r.owner_user_id is None}
         rows = [r for r in rows if r.owner_user_id is None or r.slug not in global_slugs]
@@ -46,10 +39,12 @@ def list_installed(
         {r[0] for r in db.query(AdminSkill.skill_id).filter(AdminSkill.skill_id.in_(all_skill_ids), AdminSkill.dep_status == "ready").all()}
         if all_skill_ids else set()
     )
-    callable_mcps = (
-        {r[0] for r in db.query(AdminMcpServer.server_id).filter(AdminMcpServer.server_id.in_(all_mcp_ids)).all()}
-        if all_mcp_ids else set()
-    )
+    servers = db.query(AdminMcpServer).filter(AdminMcpServer.server_id.in_(all_mcp_ids)).all() if all_mcp_ids else []
+    callable_mcps = {srv.server_id for srv in servers}
+    component_tools = {
+        srv.server_id: [t["name"] for t in (srv.tools_json or []) if isinstance(t, dict) and isinstance(t.get("name"), str)]
+        for srv in servers
+    }
     if all_mcp_ids:
         from core.harness.registry.marketplace_catalog import marketplace_catalog
 
@@ -65,17 +60,7 @@ def list_installed(
             {r[0] for r in db.query(AdminSkill.skill_id).filter(AdminSkill.skill_id.in_(all_skill_ids), AdminSkill.is_enabled.is_(True)).all()}
             if all_skill_ids else set()
         )
-        enabled_mcps = (
-            {r[0] for r in db.query(AdminMcpServer.server_id).filter(AdminMcpServer.server_id.in_(all_mcp_ids), AdminMcpServer.is_enabled.is_(True)).all()}
-            if all_mcp_ids else set()
-        )
-
-    component_tools = {}
-    if all_mcp_ids:
-        for row in db.query(AdminMcpServer).filter(AdminMcpServer.server_id.in_(all_mcp_ids)).all():
-            component_tools[row.server_id] = [
-                t["name"] for t in (row.tools_json or []) if isinstance(t, dict) and isinstance(t.get("name"), str)
-            ]
+        enabled_mcps = {srv.server_id for srv in servers if srv.is_enabled}
 
     out: List[Dict[str, Any]] = []
     for r in rows:
@@ -105,12 +90,7 @@ def _installed_to_dict(r: InstalledPlugin, *, enabled: bool = True, callable_now
 
 
 def get_installed_detail(db: Session, install_id: str, *, owner_user_id: Optional[str]) -> Dict[str, Any]:
-    row = db.query(InstalledPlugin).filter(InstalledPlugin.install_id == install_id).first()
-    if row is None:
-        raise ResourceNotFoundError("installed_plugin", install_id)
-    if row.owner_user_id is not None and row.owner_user_id != owner_user_id:
-        raise BadRequestError(message="无权查看该插件")
-
+    row = _load_plugin(db, install_id, owner_user_id, "无权查看该插件", allow_global=True)
     cids = row.component_ids or {}
     skill_ids, server_ids = plugin_sources.component_keys(cids, "skills"), plugin_sources.component_keys(cids, "mcp")
     eff_skills: Optional[set] = None
