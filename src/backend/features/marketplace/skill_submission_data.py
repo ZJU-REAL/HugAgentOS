@@ -1,80 +1,71 @@
-"""skill submission data responsibilities."""
 from __future__ import annotations
-from core.capabilities.skills import installation as package_installation
+
 import re
 from typing import Any, Dict
+
+from core.capabilities.skills import installation as package_installation
+from features.marketplace import constants, submission_workflow as wf
 from features.marketplace.models import MarketplaceSubmission
-from sqlalchemy.orm import Session
-from features.marketplace import constants
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.orm import Session, defer, with_expression
+from sqlalchemy.sql.functions import GenericFunction
+from sqlalchemy.types import Integer
 
 SECRETS_SECTION_HEADER = "## 🔑 凭据配置（由安装者提供）"
 
-def strip_injected_secrets(skill_content: str) -> str:
-    """Strip the "credentials configuration" section appended by _inject_secrets (including its preceding --- separator).
 
-    Listing snapshots must be in the pre-injection form — the section instructs
-    reading secrets.json, which the snapshot has already excluded; the
-    installer's own credentials get a fresh section re-injected at install time.
-    """
+class _json_key_count(GenericFunction):
+    """Number of keys of a JSON object column (0 for anything else)."""
+
+    type = Integer()
+    inherit_cache = True
+
+
+@compiles(_json_key_count)
+def _key_count_sqlite(element, compiler, **kw):
+    return f"(SELECT count(*) FROM json_each({compiler.process(element.clauses, **kw)}))"
+
+
+@compiles(_json_key_count, "postgresql")
+def _key_count_postgresql(element, compiler, **kw):
+    column = compiler.process(element.clauses, **kw)
+    return (
+        f"(SELECT count(*) FROM jsonb_object_keys("
+        f"CASE WHEN jsonb_typeof({column}) = 'object' THEN {column} ELSE '{{}}'::jsonb END))"
+    )
+
+
+def list_options() -> tuple:
+    """Loader options for lists: they show how many files a package has, not its text and files."""
+    return (
+        defer(MarketplaceSubmission.skill_content),
+        defer(MarketplaceSubmission.extra_files),
+        with_expression(MarketplaceSubmission.listed_file_count, _json_key_count(MarketplaceSubmission.extra_files)),
+    )
+
+
+def strip_injected_secrets(skill_content: str) -> str:
     idx = skill_content.find(SECRETS_SECTION_HEADER)
     if idx < 0:
         return skill_content
     sep = skill_content.rfind("\n---", 0, idx)
-    cut = sep if sep >= 0 else idx
-    return skill_content[:cut].rstrip() + "\n"
-
-
-def existing_slugs(db: Session) -> set:
-    """Currently occupied market slugs: the preloaded directory + all submissions.
-
-    Must include rejected rows — the slug column is table-wide UNIQUE and
-    rejected submissions still occupy their slug; if derivation skipped them,
-    "re-submitting after rejection" would hit the unique constraint and 500
-    outright.
-    """
-    slugs = set()
-    if constants.MARKETPLACE_DIR.is_dir():
-        slugs.update(c.name for c in constants.MARKETPLACE_DIR.iterdir() if c.is_dir())
-    rows = db.query(MarketplaceSubmission.slug).all()
-    slugs.update(r[0] for r in rows)
-    return slugs
+    return skill_content[: sep if sep >= 0 else idx].rstrip() + "\n"
 
 
 def derive_slug(db: Session, skill_id: str, owner_user_id: str) -> str:
-    """Derive the market slug from the source skill id: strip the user's own install-fingerprint suffix, then ensure global uniqueness."""
-    base = skill_id
     suffix = f"-{package_installation.owner_suffix(owner_user_id)}"
-    if base.endswith(suffix):
-        base = base[: -len(suffix)]
+    base = skill_id[: -len(suffix)] if skill_id.endswith(suffix) else skill_id
     base = re.sub(r"[^a-z0-9_-]+", "-", base.lower()).strip("-") or "skill"
-    taken = existing_slugs(db)
-    slug = base
-    n = 2
-    while slug in taken:
-        slug = f"{base}-{n}"
-        n += 1
-    return slug
+    taken = wf.existing_slugs(db, constants.MARKETPLACE_DIR, MarketplaceSubmission)
+    return wf.unique_slug(base, taken)
 
 
 def submission_to_dict(sub: MarketplaceSubmission, *, with_content: bool = False) -> Dict[str, Any]:
+    count = sub.listed_file_count
     data = {
-        "submission_id": sub.submission_id,
-        "slug": sub.slug,
-        "skill_id": sub.skill_id,
-        "owner_user_id": sub.owner_user_id,
-        "submitter_name": sub.submitter_name or "",
-        "display_name": sub.display_name,
-        "summary": sub.summary or "",
-        "user_intro": sub.user_intro or "",
-        "category": sub.category or "社区共享",
-        "tags": list(sub.tags or []),
-        "version": sub.version or "1.0.0",
-        "note": sub.note or "",
-        "status": sub.status,
-        "review_note": sub.review_note or "",
-        "reviewed_at": sub.reviewed_at.isoformat() if sub.reviewed_at else None,
-        "created_at": sub.created_at.isoformat() if sub.created_at else None,
-        "file_count": len(sub.extra_files or {}),
+        **wf.base_submission_dict(sub, "社区共享"),
+        "skill_id": sub.skill_id, "display_name": sub.display_name,
+        "user_intro": sub.user_intro or "", "file_count": len(sub.extra_files or {}) if count is None else count,
     }
     if with_content:
         data["instructions"] = package_installation.strip_frontmatter(sub.skill_content or "")

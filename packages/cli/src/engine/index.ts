@@ -7,15 +7,13 @@ import { DeviceEngine, RemoteEngine } from './remote.js';
 interface FactoryDefaults {
   /** --server: the cloud server for cloud and device modes. */
   server?: string;
-  env?: NodeJS.ProcessEnv;
   /** Progress text while a local engine starts (only shown by callers that want it). */
   onStatus?: (message: string) => void;
 }
 
 export function buildEngine(mode: Mode, options: { cwd: string }, defaults: FactoryDefaults = {}): Engine {
-  const env = defaults.env ?? process.env;
-  if (mode === 'local') return new LocalEngine({ cwd: options.cwd, env, onStatus: defaults.onStatus });
-  const credentials = resolveCloudCredentials(defaults.server, env);
+  if (mode === 'local') return new LocalEngine({ cwd: options.cwd, onStatus: defaults.onStatus });
+  const credentials = resolveCloudCredentials(defaults.server);
   return mode === 'cloud' ? new RemoteEngine(credentials) : new DeviceEngine(mode, credentials);
 }
 
@@ -27,7 +25,3 @@ export function engineFactory(defaults: FactoryDefaults = {}): EngineFactory {
     return engine;
   };
 }
-
-export { LocalEngine } from './local.js';
-export { DeviceEngine, RemoteEngine } from './remote.js';
-export * from './errors.js';

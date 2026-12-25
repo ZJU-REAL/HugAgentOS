@@ -39,8 +39,10 @@ RUN useradd -m -u 1000 -s /bin/bash appuser
 WORKDIR /app
 
 # curl is the HEALTHCHECK probe.
+# media-types: /etc/mime.types, which `mimetypes` needs to know .md, .docx, .xlsx and so on.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
+    media-types \
     tzdata \
     && rm -rf /var/lib/apt/lists/*
 
@@ -71,18 +73,17 @@ CMD ["python", "-m", "extensions.mcp_servers._launcher"]
 # Stage 3: Backend runtime
 FROM python:3.11-slim AS production
 RUN sed -i 's/deb.debian.org/mirrors.huaweicloud.com/g' /etc/apt/sources.list.d/debian.sources
-# Create non-root user
 RUN useradd -m -u 1000 -s /bin/bash appuser
 
 WORKDIR /app
 
-# Install runtime dependencies (including font support and document parsing tools)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     postgresql-client \
     curl \
     gnupg \
     ca-certificates \
     openssh-client \
+    media-types \
     tzdata \
     fonts-wqy-zenhei \
     fontconfig \
@@ -127,7 +128,7 @@ RUN if curl -fsSL --retry 2 --retry-delay 2 --retry-all-errors --connect-timeout
 # ——沙箱镜像才用 npm 全局装。凭据落 $STORAGE/lark_cache/{uid}/，bind-mount 进沙盒。
 # ⚠️ 必须与三个沙箱镜像（Dockerfile.opensandbox / .script-runner / .cube-sandbox）里
 # npm 安装的 @larksuite/cli 版本一致——后端写凭据、沙箱读凭据，后端还要解析 `auth status`
-# 的输出格式。曾经后端锁 1.0.34、沙箱浮动到 1.0.78，两边行为不一致且无人察觉。
+# 的输出格式，版本不一致会静默出错。
 # 所有镜像的 CLI 版本以 docker/tool-versions.env 为准，CI 用 scripts/check_tool_versions.py 校验。
 ARG LARK_CLI_VERSION=1.0.78
 RUN if curl -fsSL --retry 2 --retry-delay 2 --retry-all-errors --connect-timeout 15 --max-time 30 \
@@ -155,30 +156,22 @@ RUN HIMALAYA_ARCH="$([ "${TARGETARCH:-amd64}" = "arm64" ] && echo aarch64 || ech
       echo "[backend] optional himalaya download failed; email integration will be unavailable" >&2; \
     fi && rm -f /tmp/himalaya.tgz
 
-# Copy installed packages from builder
 COPY --from=builder /root/.local /home/appuser/.local
 
-# Prepare mount points and writable directories.
 RUN mkdir -p /app/src/backend /app/storage /app/logs /app/storage/manual /app/storage/page_config && \
     chown -R appuser:appuser /app/src/backend /app/storage /app/logs /app/storage/manual /app/storage/page_config
 
-# Set PATH for user-installed packages
 ENV PATH=/home/appuser/.local/bin:$PATH
 ENV PYTHONPATH=/app/src/backend
 ENV TZ=Asia/Shanghai
 
-# Set container timezone to Asia/Shanghai
 RUN ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ >/etc/timezone
 
-# Health check
 HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
     CMD curl -f http://localhost:3001/health || exit 1
 
-# Switch to non-root user
 USER appuser
 
-# Expose port
 EXPOSE 3001
 
-# Start command
 CMD ["bash", "/app/src/backend/scripts/backend_entrypoint.sh"]

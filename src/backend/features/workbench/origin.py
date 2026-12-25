@@ -12,7 +12,6 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 IDENTITY = "workbench_origin_identity"
 
-
 def current(db):
     row = db.get(ContentBlock, IDENTITY)
     if row is None:
@@ -29,7 +28,6 @@ def current(db):
         raise HTTPException(409, detail={"code": "origin_identity_invalid"})
     return {"kind": "local" if local_mode.local_mode_enabled() else "cloud", "id": identifier}
 
-
 def require_current(request, db):
     values = [
         value
@@ -41,7 +39,6 @@ def require_current(request, db):
     ]
     if values and any(value != current(db)["id"] for value in values):
         raise HTTPException(409, detail={"code": "origin_mismatch"})
-
 
 def execution_reason(declaration, source):
     scopes = declaration.get("availability", {}).get("executionScopes")

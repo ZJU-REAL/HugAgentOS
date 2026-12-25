@@ -8,7 +8,6 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from core.db import engine as db_engine
 from tests.db_support import share_factory
 
 
@@ -67,35 +66,6 @@ async def test_resource_checkpoint_saves_after_the_worker_answers(monkeypatch, i
     assert order == ["network"]
 
 
-async def test_workbench_workers_close_without_a_shared_session(monkeypatch):
-    from features.workbench import revocation
-
-    loop_thread = threading.get_ident()
-    events = []
-
-    async def close(row):
-        events.append(("close", row.resource_id))
-
-    def release(db, row):
-        events.append(("release", row.resource_id, threading.get_ident() != loop_thread))
-
-    from core.db import threads
-
-    monkeypatch.setattr(revocation.service, "close", close)
-    monkeypatch.setattr(revocation, "_release_background_reservation", release)
-    # No database needed: the release step gets no session, only its thread matters.
-    monkeypatch.setattr(threads, "_in_session", lambda fn, args, kwargs: fn(None, *args, **kwargs))
-    rows = [SimpleNamespace(resource_id="a"), SimpleNamespace(resource_id="b")]
-    result = await revocation._close_workers(rows)
-    assert result == {"closed": 2, "deferred": 0}
-    assert events == [
-        ("close", "a"),
-        ("release", "a", True),
-        ("close", "b"),
-        ("release", "b", True),
-    ]
-
-
 async def test_stopping_prewarmed_workers_closes_rows_after_shutdowns(monkeypatch, isolated_db):
     from core.capabilities.plugins.resources import prewarm, store
 
@@ -114,3 +84,25 @@ async def test_stopping_prewarmed_workers_closes_rows_after_shutdowns(monkeypatc
     with factory() as db:
         statuses = {row.resource_id: row.status for row in db.query(store.PluginResource)}
     assert statuses == {"w1": "closed", "w2": "closed", "a1": "active"}
+
+
+async def test_closing_workbench_workers_releases_each_off_the_loop_and_defers_failures(monkeypatch):
+    from core.db import threads
+    from features.workbench import revocation
+
+    released = []
+
+    async def close(row):
+        if row.resource_id == "stuck":
+            raise ConnectionError("worker unreachable")
+
+    def release(db, row):
+        released.append((row.resource_id, threading.get_ident()))
+
+    monkeypatch.setattr(revocation.service, "close", close)
+    monkeypatch.setattr(revocation, "_release_background_reservation", release)
+    monkeypatch.setattr(threads, "_in_session", lambda fn, args, kwargs: fn(None, *args, **kwargs))
+    rows = [SimpleNamespace(resource_id=name) for name in ("stuck", "ok")]
+    assert await revocation._close_workers(rows) == {"closed": 1, "deferred": 1}
+    ((name, thread),) = released
+    assert name == "ok" and thread != threading.get_ident()

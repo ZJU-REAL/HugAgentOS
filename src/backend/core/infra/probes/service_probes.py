@@ -1,17 +1,15 @@
 """External-service connectivity probes and config utilities (shared by CE/EE).
 
-Underlying implementation shared by `api/routes/v1/service_configs.py` (EE system console)
-and `api/routes/v1/me_system.py` (CE personal system settings): connectivity testing, secret
-masking, and MCP connection-pool rebuild after config changes. service_configs.py physically
-does not exist in the CE derived tree, so these functions must live in core (CE-safe)
-and cannot remain in the EE route file.
+Used by `api/routes/v1/service_configs.py` (EE system console) and `api/routes/v1/me_system.py`
+(CE personal system settings). The CE derived tree has no service_configs.py, so these
+functions must live in core (CE-safe), not in the EE route file.
 """
 
 from __future__ import annotations
 
 import logging
 import time
-from typing import Optional
+from typing import Any, Callable, Optional
 
 import httpx
 
@@ -23,9 +21,6 @@ from extensions.mcp_servers.constants import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-# ── Secret masking ───────────────────────────────────────────────────────────
 
 
 def mask_secret(value: Optional[str]) -> Optional[str]:
@@ -42,167 +37,110 @@ def config_row_to_dict(cfg: dict, mask: bool = True) -> dict:
     return result
 
 
-# ── After config changes: rebuild the MCP connection pool ────────────────────
+async def _probe(
+    method: str, url: str, error_of: Callable[[httpx.Response], Optional[str]], **request
+) -> dict:
+    """Send one request; ``error_of`` names what is wrong with its response, None when it passes."""
+    start = time.monotonic()
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            resp = await getattr(client, method)(url, **request)
+        latency = int((time.monotonic() - start) * 1000)
+        error = error_of(resp)
+    except Exception as exc:
+        latency = int((time.monotonic() - start) * 1000)
+        error = str(exc)
+    return {"success": error is None, "latency_ms": latency, "error": error}
 
 
-
-
-# ── Connectivity probes ──────────────────────────────────────────────────────
+def _http_error(resp: httpx.Response) -> Optional[str]:
+    return None if resp.status_code == 200 else f"HTTP {resp.status_code}: {resp.text[:200]}"
 
 
 async def test_http_health(base_url: str) -> dict:
     """Simple HTTP GET connectivity check."""
-    url = base_url.rstrip("/")
-    start = time.monotonic()
-    try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            resp = await client.get(url)
-        latency = int((time.monotonic() - start) * 1000)
-        if resp.status_code < 500:
-            return {"success": True, "latency_ms": latency, "error": None}
-        return {"success": False, "latency_ms": latency, "error": f"HTTP {resp.status_code}"}
-    except Exception as exc:
-        latency = int((time.monotonic() - start) * 1000)
-        return {"success": False, "latency_ms": latency, "error": str(exc)}
-
-
+    return await _probe(
+        "get",
+        base_url.rstrip("/"),
+        lambda resp: None if resp.status_code < 500 else f"HTTP {resp.status_code}",
+    )
 
 
 async def test_tavily(api_key: str) -> dict:
     """Test Tavily API key by making a minimal search request."""
-    start = time.monotonic()
-    try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            resp = await client.post(
-                TAVILY_SEARCH_URL,
-                json={
-                    "api_key": api_key,
-                    "query": "test",
-                    "max_results": 1,
-                },
-            )
-        latency = int((time.monotonic() - start) * 1000)
-        if resp.status_code == 200:
-            return {"success": True, "latency_ms": latency, "error": None}
-        return {
-            "success": False,
-            "latency_ms": latency,
-            "error": f"HTTP {resp.status_code}: {resp.text[:200]}",
-        }
-    except Exception as exc:
-        latency = int((time.monotonic() - start) * 1000)
-        return {"success": False, "latency_ms": latency, "error": str(exc)}
-
-
+    return await _probe(
+        "post",
+        TAVILY_SEARCH_URL,
+        _http_error,
+        json={"api_key": api_key, "query": "test", "max_results": 1},
+    )
 
 
 async def test_baidu(api_key: str) -> dict:
     """Test Baidu AI Search API key by making a minimal search request."""
-    start = time.monotonic()
-    try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            resp = await client.post(
-                BAIDU_SEARCH_URL,
-                headers={
-                    "Content-Type": "application/json",
-                    "X-Appbuilder-Authorization": f"Bearer {api_key}",
-                },
-                json={
-                    "messages": [{"content": "test", "role": "user"}],
-                    "search_source": "baidu_search_v2",
-                    "resource_type_filter": [{"type": "web", "top_k": 1}],
-                },
-            )
-        latency = int((time.monotonic() - start) * 1000)
-        if resp.status_code == 200:
-            return {"success": True, "latency_ms": latency, "error": None}
-        return {
-            "success": False,
-            "latency_ms": latency,
-            "error": f"HTTP {resp.status_code}: {resp.text[:200]}",
-        }
-    except Exception as exc:
-        latency = int((time.monotonic() - start) * 1000)
-        return {"success": False, "latency_ms": latency, "error": str(exc)}
-
-
+    return await _probe(
+        "post",
+        BAIDU_SEARCH_URL,
+        _http_error,
+        headers={
+            "Content-Type": "application/json",
+            "X-Appbuilder-Authorization": f"Bearer {api_key}",
+        },
+        json={
+            "messages": [{"content": "test", "role": "user"}],
+            "search_source": "baidu_search_v2",
+            "resource_type_filter": [{"type": "web", "top_k": 1}],
+        },
+    )
 
 
 async def test_langsearch(api_key: str) -> dict:
     """Test a LangSearch API key with a minimal Web Search request."""
-    start = time.monotonic()
-    try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            resp = await client.post(
-                LANGSEARCH_SEARCH_URL,
-                headers={
-                    "Authorization": f"Bearer {api_key}",
-                    "Content-Type": "application/json",
-                },
-                json={
-                    "query": "test",
-                    "freshness": "noLimit",
-                    "summary": False,
-                    "count": 1,
-                },
-            )
-        latency = int((time.monotonic() - start) * 1000)
-        if resp.status_code != 200:
-            return {
-                "success": False,
-                "latency_ms": latency,
-                "error": f"HTTP {resp.status_code}: {resp.text[:200]}",
-            }
+
+    def error_of(resp: httpx.Response) -> Optional[str]:
+        if error := _http_error(resp):
+            return error
         data = resp.json()
         if data.get("code") in (200, "200"):
-            return {"success": True, "latency_ms": latency, "error": None}
-        message = data.get("msg") or "unknown API error"
-        return {
-            "success": False,
-            "latency_ms": latency,
-            "error": f"LangSearch API {data.get('code')}: {message}",
-        }
-    except Exception as exc:
-        latency = int((time.monotonic() - start) * 1000)
-        return {"success": False, "latency_ms": latency, "error": str(exc)}
+            return None
+        return f"LangSearch API {data.get('code')}: {data.get('msg') or 'unknown API error'}"
 
-
+    return await _probe(
+        "post",
+        LANGSEARCH_SEARCH_URL,
+        error_of,
+        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        json={"query": "test", "freshness": "noLimit", "summary": False, "count": 1},
+    )
 
 
 async def test_deepseek_search(api_key: str) -> dict:
     """Test a DeepSeek API key with a minimal Search request."""
-    start = time.monotonic()
-    try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            resp = await client.post(
-                DEEPSEEK_SEARCH_URL,
-                headers={
-                    "Authorization": f"Bearer {api_key}",
-                    "Content-Type": "application/json",
-                },
-                json={"query": "test", "count": 1},
-            )
-        latency = int((time.monotonic() - start) * 1000)
-        if resp.status_code != 200:
-            return {
-                "success": False,
-                "latency_ms": latency,
-                "error": f"HTTP {resp.status_code}: {resp.text[:200]}",
-            }
+
+    def error_of(resp: httpx.Response) -> Optional[str]:
+        if error := _http_error(resp):
+            return error
         if isinstance(resp.json().get("results"), list):
-            return {"success": True, "latency_ms": latency, "error": None}
-        return {
-            "success": False,
-            "latency_ms": latency,
-            "error": "DeepSeek Search 响应缺少 results 数组",
-        }
-    except Exception as exc:
-        latency = int((time.monotonic() - start) * 1000)
-        return {"success": False, "latency_ms": latency, "error": str(exc)}
+            return None
+        return "DeepSeek Search 响应缺少 results 数组"
+
+    return await _probe(
+        "post",
+        DEEPSEEK_SEARCH_URL,
+        error_of,
+        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        json={"query": "test", "count": 1},
+    )
+
+
+def _untested(error: str, **more: Any) -> dict:
+    return {"success": False, "error": error, "latency_ms": 0, **more}
 
 
 async def test_service_group(group_key: str) -> dict:
     """Run one connectivity test for a group (reading the current SystemConfigService config).
+
+    ``configured`` is False in the result when there is nothing to connect to.
 
     Supports knowledge_base / file_parser / internet_search; other groups return
     "unsupported". Shared by service_configs (EE) and me_system (CE).
@@ -230,41 +168,27 @@ async def test_service_group(group_key: str) -> dict:
             url = url or svc.get("knowledge_base.url")
             api_key = api_key or svc.get("knowledge_base.api_key")
         if not url:
-            return {"success": False, "error": "URL 未配置", "latency_ms": 0}
+            return _untested("URL 未配置", configured=False)
         return await test_external_knowledge(url, api_key or "")
 
     if group_key == "file_parser":
         url = svc.get("file_parser.api_url")
         if not url:
-            return {"success": False, "error": "URL 未配置", "latency_ms": 0}
+            return _untested("URL 未配置", configured=False)
         return await test_http_health(url)
 
     if group_key == "internet_search":
         engine = (svc.get("internet_search.engine") or "tavily").strip().lower()
-        if engine == "baidu":
-            api_key = svc.get("internet_search.baidu_api_key")
-            if not api_key:
-                return {"success": False, "error": "百度搜索 API Key 未配置", "latency_ms": 0}
-            return await test_baidu(api_key)
-        if engine == "langsearch":
-            api_key = svc.get("internet_search.langsearch_api_key")
-            if not api_key:
-                return {"success": False, "error": "LangSearch API Key 未配置", "latency_ms": 0}
-            return await test_langsearch(api_key)
-        if engine == "deepseek":
-            api_key = svc.get("internet_search.deepseek_api_key")
-            if not api_key:
-                return {"success": False, "error": "DeepSeek Search API Key 未配置", "latency_ms": 0}
-            return await test_deepseek_search(api_key)
-        if engine == "tavily":
-            api_key = svc.get("internet_search.tavily_api_key")
-            if not api_key:
-                return {"success": False, "error": "Tavily API Key 未配置", "latency_ms": 0}
-            return await test_tavily(api_key)
-        return {
-            "success": False,
-            "error": f"不支持的搜索引擎: {engine}",
-            "latency_ms": 0,
+        engines = {
+            "baidu": ("百度搜索", test_baidu),
+            "langsearch": ("LangSearch", test_langsearch),
+            "deepseek": ("DeepSeek Search", test_deepseek_search),
+            "tavily": ("Tavily", test_tavily),
         }
+        if engine not in engines:
+            return _untested(f"不支持的搜索引擎: {engine}")
+        label, probe = engines[engine]
+        api_key = svc.get(f"internet_search.{engine}_api_key")
+        return await probe(api_key) if api_key else _untested(f"{label} API Key 未配置", configured=False)
 
-    return {"success": False, "error": "不支持的分组", "latency_ms": 0}
+    return _untested("不支持的分组")

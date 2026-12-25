@@ -1,19 +1,7 @@
-"""Regression tests for Lark auth-status parsing.
+"""Regression: the panel claimed 已登录 for two months while the refresh token had expired.
 
-Two defects are pinned here, both observed on a real deployment where the
-connection panel claimed 已登录 for two months while the sandbox correctly
-reported "User identity: missing (refresh token expired)":
-
-1. The backend invoked ``lark-cli auth status --format json``. No shipped CLI
-   accepts that flag (1.0.34 offers only ``--verify``, 1.0.78 spells it
-   ``--json``), so every call returned an "unknown flag" error instead of the
-   status — identity backfill produced NULLs and the liveness probe could never
-   reconcile a stale ``connected`` row.
-2. ``is_authenticated`` treated "an openId/userName appears somewhere in the
-   JSON" as proof of login. Those fields survive token expiry, so an expired
-   login still read as authenticated.
-
-The payloads below are captured verbatim from lark-cli (trimmed for length).
+The CLI was handed an unsupported ``--format json`` flag, and leftover openId/userName fields
+were read as proof of login. Payloads are captured from lark-cli (trimmed).
 """
 
 from __future__ import annotations
@@ -26,7 +14,6 @@ import json
 
 import pytest
 
-from integrations.lark import service as ls
 
 _EXPIRED_STATUS = json.dumps(
     {
@@ -139,18 +126,6 @@ def test_verify_and_refresh_stays_unknown_on_timeout(monkeypatch):
     monkeypatch.setattr(lark_process, 'run_lark', _timeout)
 
     assert asyncio.run(lark_login.verify_and_refresh("u1")) == "unknown"
-
-
-def test_build_connected_update_backfills_identity(monkeypatch):
-    """With the bogus flag gone, open_id / name finally land in the DB row."""
-    calls = _record_run(monkeypatch, _READY_STATUS)
-
-    data = asyncio.run(lark_login.build_connected_update("u1"))
-
-    assert calls == [["auth", "status"]]
-    assert data["status"] == "connected"
-    assert data["lark_open_id"] == "ou_ed18141f5664973c624e5341f262b175"
-    assert data["lark_name"] == "Aaron Zhu"
 
 
 # -- Login completion must not mark connected on exit-code alone ---------

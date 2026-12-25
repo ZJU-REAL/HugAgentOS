@@ -4,6 +4,7 @@ import os
 import base64
 import json
 import shlex
+import time
 import uuid
 from datetime import timedelta
 from contextlib import asynccontextmanager
@@ -14,8 +15,7 @@ from core.sandbox.providers.opensandbox.provider import OpenSandboxProvider
 from core.sandbox.providers.opensandbox.models import SandboxSessionRecord as _Session
 from core.sandbox.errors import SandboxError
 from personal_agent.models import PersonalAgent
-from core.db.threads import off_loop, run_db
-from core.db.threads import run_in_session
+from core.db.threads import off_loop, run_db, run_in_session
 from core.config.personal_agent_settings import personal_agent_settings
 from personal_agent.constants import DESKTOP_HOME, FILE_MAX_BYTES, SANDBOX_PYTHON
 
@@ -119,11 +119,9 @@ class PersonalSandboxProvider(OpenSandboxProvider):
         ident, sandbox_id, generation = await run_db(self._binding, session_id, user_id)
         lock = await self._get_session_lock(session_id)
         async with lock:
+            alive = self.__dict__.setdefault("_alive_at", {})
             cached = self._sessions.get(session_id)
             if cached and cached.sandbox.id == sandbox_id:
-                import time
-                alive = getattr(self, "_alive_at", None)
-                if alive is None: alive = self._alive_at = {}
                 if alive.get(session_id, 0) > time.monotonic() - ALIVE_SECONDS: return cached
                 try:
                     await self._check_alive(cached.sandbox)
@@ -153,9 +151,7 @@ class PersonalSandboxProvider(OpenSandboxProvider):
             session = _Session(sandbox=sandbox,
                                user_id=user_id, setup_done=True, pool_source="none")
             self._sessions[session_id] = session
-            import time
-            if getattr(self, "_alive_at", None) is None: self._alive_at = {}
-            self._alive_at[session_id] = time.monotonic()
+            alive[session_id] = time.monotonic()
             return session
 
     def forget_alive(self, session_id):
@@ -211,11 +207,18 @@ class PersonalSandboxProvider(OpenSandboxProvider):
                 db.commit()
         await run_in_session(_drop)
 
+    async def _bind(self, ident, sandbox):
+        def _mark_ready(db):
+            row = db.get(PersonalAgent, ident)
+            row.sandbox_id, row.computer_status = sandbox.id, "ready"
+            db.commit()
+        await run_in_session(_mark_ready)
+        return sandbox
+
     async def _provision(self, ident, session_id, user_id, generation):
         from opensandbox import Sandbox
         from opensandbox.models.sandboxes import Host, Volume
         from core.infra.ephemeral import get_ephemeral_state
-        import uuid
         token = uuid.uuid4().hex
         key = "pa:provision:" + ident
         state = get_ephemeral_state()
@@ -252,12 +255,7 @@ class PersonalSandboxProvider(OpenSandboxProvider):
                         await self._retire(ident, None)
                         _, _, generation = self._binding(session_id, user_id)
                     else:
-                        def _mark_ready(db):
-                            row = db.get(PersonalAgent, ident)
-                            row.sandbox_id, row.computer_status = sandbox.id, "ready"
-                            db.commit()
-                        await run_in_session(_mark_ready)
-                        return sandbox
+                        return await self._bind(ident, sandbox)
             finally: await manager.close()
             settings = personal_agent_settings()
             root = settings.volume_root
@@ -284,12 +282,7 @@ class PersonalSandboxProvider(OpenSandboxProvider):
                     timeout=None, skip_health_check=False, volumes=[volume, desktop_volume],
                     metadata=metadata, entrypoint=["/bin/bash", "/opt/personal-agent/start.sh"]),
                 metadata={"hugagent-owner": "personal-agent", "hugagent-user-id": user_id, "personal-agent-id": ident, "generation": str(generation)})
-            def _mark_ready(db):
-                row = db.get(PersonalAgent, ident)
-                row.sandbox_id, row.computer_status = sandbox.id, "ready"
-                db.commit()
-            await run_in_session(_mark_ready)
-            return sandbox
+            return await self._bind(ident, sandbox)
         finally:
             # Only the token owner releases; do not delete a successor's lock.
             await state.compare_exchange(key, token, "released", ttl=1)
@@ -299,7 +292,6 @@ class PersonalSandboxProvider(OpenSandboxProvider):
 
     async def _sync_inputs(self, sess, req):
         for group, encoded in ((req.resource_files, False), (req.input_files, False), (req.input_files_b64, True)):
-            import base64
             for path, content in (group or {}).items():
                 await self.put_file(req.session_id, path, base64.b64decode(content) if encoded else content, user_id=req.user_id)
 

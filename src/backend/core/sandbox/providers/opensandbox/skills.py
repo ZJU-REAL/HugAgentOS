@@ -12,7 +12,7 @@ import uuid
 
 from core.sandbox.errors import SandboxError
 from core.sandbox.providers.opensandbox.runtime import logger
-from core.sandbox.constants import SANDBOX_RUN_GID, SANDBOX_RUN_UID
+from core.sandbox.ownership import as_user
 
 # Serializes staging per sandbox object inside one process.
 _LOCK_ATTR = "_jx_skill_view_lock"
@@ -70,6 +70,11 @@ def _view_digest(user_id: str | None, files: list[tuple[str, bytes, int]]) -> st
         digest.update(relative.encode() + b"\0" + str(mode).encode() + b"\0")
         digest.update(hashlib.sha256(content).digest())
     return digest.hexdigest()
+
+
+def _current_view(user_id: str | None) -> tuple[list[tuple[str, bytes, int]], str]:
+    files = _view_files(user_id)
+    return files, _view_digest(user_id, files)
 
 
 def _view_archive(files: list[tuple[str, bytes, int]]) -> bytes:
@@ -157,8 +162,7 @@ async def stage_skill_view(sandbox, request):
 
     from core.sandbox.providers.opensandbox.runtime import sandbox_lock
     async with sandbox_lock(sandbox, _LOCK_ATTR):
-        files = await asyncio.to_thread(_view_files, request.user_id)
-        digest = _view_digest(request.user_id, files)
+        files, digest = await asyncio.to_thread(_current_view, request.user_id)
         if await _installed_digest(sandbox) == digest:
             return
         state = get_ephemeral_state()
@@ -171,7 +175,7 @@ async def stage_skill_view(sandbox, request):
         try:
             result = await sandbox.commands.run(
                 "python3 -c " + shlex.quote(_SYNC_VIEW) + " " + shlex.quote(source),
-                opts=RunCommandOpts(uid=str(SANDBOX_RUN_UID), gid=str(SANDBOX_RUN_GID), timeout=timedelta(seconds=60)))
+                opts=as_user(timeout=timedelta(seconds=60)))
             if getattr(result, "exit_code", None) != 0:
                 raise SandboxError("Failed to synchronize authorized skill view")
         finally:
@@ -227,14 +231,11 @@ async def link_skill_view(sandbox, request) -> None:
     async with sandbox_lock(sandbox, _LOCK_ATTR):
         if await _installed_digest(sandbox) == digest:
             return
-        from opensandbox.models.execd import RunCommandOpts
-
         state = get_ephemeral_state()
         await state.drop(_installed_key(sandbox))
         result = await sandbox.commands.run(
             "python3 -c " + shlex.quote(_LINK_VIEW) + " " + shlex.quote(payload),
-            opts=RunCommandOpts(uid=str(SANDBOX_RUN_UID), gid=str(SANDBOX_RUN_GID),
-                                timeout=timedelta(seconds=30)))
+            opts=as_user(timeout=timedelta(seconds=30)))
         if getattr(result, "exit_code", None) != 0:
             raise SandboxError("Failed to link the skill view")
         await state.put(_installed_key(sandbox), digest, ttl=settings.sandbox.idle_ttl_s)

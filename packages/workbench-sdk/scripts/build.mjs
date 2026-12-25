@@ -28,14 +28,12 @@ if (hostTools) {
 }
 const program = ts.createProgram(parsed.fileNames, options, compilerHost);
 const diagnostics = [...parsed.errors, ...ts.getPreEmitDiagnostics(program)];
-if (diagnostics.length) throw new Error(ts.formatDiagnosticsWithColorAndContext(diagnostics, {
+const format = items => ts.formatDiagnosticsWithColorAndContext(items, {
   getCurrentDirectory: () => root, getCanonicalFileName: name => name, getNewLine: () => '\n',
-}));
+});
+if (diagnostics.length) throw new Error(format(diagnostics));
 const emitted = program.emit();
-if (emitted.emitSkipped) throw new Error('SDK declaration emit failed: ' +
-  ts.formatDiagnosticsWithColorAndContext(emitted.diagnostics, {
-    getCurrentDirectory: () => root, getCanonicalFileName: name => name, getNewLine: () => '\n',
-  }));
+if (emitted.emitSkipped) throw new Error('SDK declaration emit failed: ' + format(emitted.diagnostics));
 await require('esbuild').build({
   entryPoints: [root + 'src/index.ts'], outfile: root + 'dist/index.js',
   bundle: true, platform: 'browser', format: 'esm', target: 'es2022',

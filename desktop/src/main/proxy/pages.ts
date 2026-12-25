@@ -6,19 +6,9 @@ import { provisionModeWire } from '../config/provision-mode.ts';
 import type { Brand, ProvisionMode } from '../contracts/index.ts';
 import { injectAfterBody } from './chrome.ts';
 
-export interface PageTemplates {
-  shellCss: string;
-  themeBootJs: string;
-  login: string;
-  init: string;
-  initFixed: string;
-  setup: string;
-  closeConfirm: string;
-  serverConfig: string;
-  updateProgress: string;
-}
+type PageTemplates = ReturnType<typeof loadPageTemplates>;
 
-export function loadPageTemplates(sharedDir: string): PageTemplates {
+export function loadPageTemplates(sharedDir: string) {
   const page = (name: string): string => readFileSync(path.join(sharedDir, 'pages', `${name}.html`), 'utf8');
   return {
     shellCss: page('shell-css'),
@@ -54,7 +44,7 @@ export function brandMark(brand: Brand): string {
 }
 
 /** Theme boot script inserted right after the first `<head>`, before any style. */
-export function withThemeBoot(html: string, templates: PageTemplates, brand: Brand): string {
+function withThemeBoot(html: string, templates: PageTemplates, brand: Brand): string {
   const boot = templates.themeBootJs.replaceAll('__THEME_STORAGE_KEY__', brand.themeStorageKey);
   const index = html.indexOf('<head>');
   if (index < 0) return `${boot}${html}`;
@@ -109,7 +99,6 @@ export function serverConfigPage(ctx: PageContext): string {
 
 export function setupPage(ctx: PageContext): string {
   const html = ctx.templates.setup
-    .replaceAll('__CURRENT_BASE__', htmlEscape(ctx.serverBase))
     .replaceAll('__ACTIVE_LOCAL__', bool(ctx.activeLocal))
     .replaceAll('__HYBRID_DUAL__', bool(ctx.provisionMode === 'dual'))
     .replaceAll('__HYBRID_ONLY__', bool(ctx.brand.hybridOnly))
@@ -137,15 +126,7 @@ export function fixedInitPage(ctx: PageContext): string {
   return framed(html, ctx);
 }
 
-export interface ShellPages {
-  login: string;
-  closeConfirm: string;
-  serverConfig: string;
-  setup: string;
-  init: string;
-}
-
-export function renderShellPages(ctx: PageContext): ShellPages {
+export function renderShellPages(ctx: PageContext) {
   return {
     login: loginPage(ctx),
     closeConfirm: closeConfirmPage(ctx),

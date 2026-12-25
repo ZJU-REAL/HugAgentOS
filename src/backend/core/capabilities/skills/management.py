@@ -29,20 +29,13 @@ def _sanitize_frontmatter_value(value: str) -> str:
     return (value or "").replace("\r\n", " ").replace("\n", " ").replace("\r", " ").strip()
 
 
-def _parse_frontmatter_list(skill_content: Optional[str], field_name: str) -> List[str]:
+def extract_mcp_server_ids(skill_content: Optional[str]) -> List[str]:
+    """Return MCP bindings persisted in generated ``SKILL.md`` content."""
     try:
         frontmatter, _ = split_frontmatter(skill_content or "")
     except Exception:
         return []
-    raw = str(frontmatter.get(field_name, "") or "")
-    return list(
-        dict.fromkeys(item.strip() for item in raw.replace(",", " ").split() if item.strip())
-    )
-
-
-def extract_mcp_server_ids(skill_content: Optional[str]) -> List[str]:
-    """Return MCP bindings persisted in generated ``SKILL.md`` content."""
-    return _parse_frontmatter_list(skill_content, "mcp_servers")
+    return list(dict.fromkeys(frontmatter.get("mcp_servers", "").replace(",", " ").split()))
 
 
 def resolve_mcp_bindings(

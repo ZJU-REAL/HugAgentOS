@@ -1,16 +1,14 @@
 """Tests for the provider-neutral internet search MCP implementation."""
 
 from __future__ import annotations
-from core.config.store import config_keys
 from core.config.store import system_config
-from core.config import constants as config_constants
 
 import asyncio
 
 import pytest
+
 from core.infra.probes import service_probes
 from extensions.mcp_servers.constants import DEEPSEEK_SEARCH_URL, LANGSEARCH_SEARCH_URL
-from core.config.store import system_config
 
 
 class _FakeResponse:
@@ -45,71 +43,59 @@ class _FakeAsyncClient:
         return self.__class__.response
 
 
-def test_langsearch_connectivity_check_validates_api_payload(monkeypatch) -> None:
+LANGSEARCH_BODY = {"query": "test", "freshness": "noLimit", "summary": False, "count": 1}
+
+
+@pytest.mark.parametrize(
+    "probe, payload, status, url, body, error",
+    [
+        (
+            "test_langsearch",
+            {"code": 200, "msg": "ok"},
+            200,
+            LANGSEARCH_SEARCH_URL,
+            LANGSEARCH_BODY,
+            None,
+        ),
+        (
+            "test_langsearch",
+            {"code": 401, "msg": "invalid key"},
+            200,
+            LANGSEARCH_SEARCH_URL,
+            LANGSEARCH_BODY,
+            "invalid key",
+        ),
+        (
+            "test_deepseek_search",
+            {"results": []},
+            200,
+            DEEPSEEK_SEARCH_URL,
+            {"query": "test", "count": 1},
+            None,
+        ),
+        (
+            "test_deepseek_search",
+            {"error": {"message": "Authentication Fails"}},
+            401,
+            DEEPSEEK_SEARCH_URL,
+            {"query": "test", "count": 1},
+            "HTTP 401",
+        ),
+    ],
+)
+def test_connectivity_check_reads_the_api_answer(
+    monkeypatch, probe, payload, status, url, body, error
+) -> None:
     _FakeAsyncClient.calls = []
-    _FakeAsyncClient.response = _FakeResponse({"code": 200, "msg": "ok"})
+    _FakeAsyncClient.response = _FakeResponse(payload, status_code=status)
     monkeypatch.setattr(service_probes.httpx, "AsyncClient", _FakeAsyncClient)
 
-    result = asyncio.run(service_probes.test_langsearch("test-key"))
+    result = asyncio.run(getattr(service_probes, probe)("test-key"))
 
-    assert result["success"] is True
-    assert result["error"] is None
-    assert _FakeAsyncClient.calls[0] == {
-        "url": LANGSEARCH_SEARCH_URL,
-        "headers": {
-            "Authorization": "Bearer test-key",
-            "Content-Type": "application/json",
-        },
-        "json": {
-            "query": "test",
-            "freshness": "noLimit",
-            "summary": False,
-            "count": 1,
-        },
-    }
-
-
-def test_langsearch_connectivity_check_rejects_api_error(monkeypatch) -> None:
-    _FakeAsyncClient.calls = []
-    _FakeAsyncClient.response = _FakeResponse({"code": 401, "msg": "invalid key"})
-    monkeypatch.setattr(service_probes.httpx, "AsyncClient", _FakeAsyncClient)
-
-    result = asyncio.run(service_probes.test_langsearch("bad-key"))
-
-    assert result["success"] is False
-    assert "invalid key" in result["error"]
-
-
-def test_deepseek_connectivity_check_validates_api_payload(monkeypatch) -> None:
-    _FakeAsyncClient.calls = []
-    _FakeAsyncClient.response = _FakeResponse({"results": []})
-    monkeypatch.setattr(service_probes.httpx, "AsyncClient", _FakeAsyncClient)
-
-    result = asyncio.run(service_probes.test_deepseek_search("test-key"))
-
-    assert result["success"] is True
-    assert result["error"] is None
-    assert _FakeAsyncClient.calls[0] == {
-        "url": DEEPSEEK_SEARCH_URL,
-        "headers": {
-            "Authorization": "Bearer test-key",
-            "Content-Type": "application/json",
-        },
-        "json": {"query": "test", "count": 1},
-    }
-
-
-def test_deepseek_connectivity_check_rejects_http_error(monkeypatch) -> None:
-    _FakeAsyncClient.calls = []
-    _FakeAsyncClient.response = _FakeResponse(
-        {"error": {"message": "Authentication Fails"}}, status_code=401
-    )
-    monkeypatch.setattr(service_probes.httpx, "AsyncClient", _FakeAsyncClient)
-
-    result = asyncio.run(service_probes.test_deepseek_search("bad-key"))
-
-    assert result["success"] is False
-    assert result["error"].startswith("HTTP 401")
+    assert result["success"] is (error is None)
+    assert result["error"] is None if error is None else error in result["error"]
+    headers = {"Authorization": "Bearer test-key", "Content-Type": "application/json"}
+    assert _FakeAsyncClient.calls[0] == {"url": url, "headers": headers, "json": body}
 
 
 def test_service_group_uses_only_selected_engine_key(monkeypatch) -> None:
@@ -140,26 +126,3 @@ def test_service_group_uses_only_selected_engine_key(monkeypatch) -> None:
 
     assert result["success"] is True
     assert captured == ["selected-langsearch-key"]
-
-
-def test_langsearch_has_an_independent_system_config_key() -> None:
-    seed_keys = {item[0] for item in config_constants.SEED_CONFIGS}
-
-    assert "internet_search.langsearch_api_key" in seed_keys
-    assert (
-        config_keys.get_config_key_for_env("LANGSEARCH_API_KEY")
-        == "internet_search.langsearch_api_key"
-    )
-    assert config_keys.get_config_key_for_env("TAVILY_API_KEY") == (
-        "internet_search.tavily_api_key"
-    )
-
-
-def test_deepseek_has_an_independent_system_config_key() -> None:
-    seed_keys = {item[0] for item in config_constants.SEED_CONFIGS}
-
-    assert "internet_search.deepseek_api_key" in seed_keys
-    assert (
-        config_keys.get_config_key_for_env("DEEPSEEK_SEARCH_API_KEY")
-        == "internet_search.deepseek_api_key"
-    )

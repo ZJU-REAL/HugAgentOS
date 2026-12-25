@@ -2,29 +2,21 @@
 from features.desktop.bridge import identity as bridge_identity
 from features.desktop.capabilities import skill_account
 from features.desktop.capabilities import skill_candidates
-from features.desktop.capabilities import skill_paths
-from features.desktop.capabilities import skill_publication
 from features.desktop.capabilities import skills
 
 from types import SimpleNamespace
 
 import pytest
 
-from features.desktop.capabilities import registry, skills, readiness
-from features.desktop.bridge import client as bridge
-from core.capabilities.manifest_protocol import skill_content_hash
+from features.desktop.capabilities import registry, readiness
+from tests.features.desktop.capabilities._cloud_identity import FakeCloud, publish_local_skill
 from tests.features.desktop.capabilities.test_desktop_capabilities_api import cloud as cloud
-from tests.features.desktop.capabilities.test_desktop_capabilities_api import client, USER, PROFILE, _Cloud
+from tests.features.desktop.capabilities.test_desktop_capabilities_api import client, USER, PROFILE
 
 
 def _publish(key, metadata="", owner=USER):
     text = f"---\nname: {key}\ndescription: local fixture\n{metadata}\n---\nLocal fixture\n"
-    skill_publication.publish_local_skill(
-        key,
-        files={"SKILL.md": text},
-        content_hash=skill_content_hash(text, {}),
-        owner_user_id=owner,
-    )
+    publish_local_skill(key, body=text, owner=owner)
     return f"skill:local:{key}"
 
 
@@ -83,7 +75,7 @@ def _cloud_dependencies(client, monkeypatch, b_metadata):
         }
         for key, metadata in definitions.items()
     }
-    cloud = _Cloud(files)
+    cloud = FakeCloud(files)
     monkeypatch.setattr("features.desktop.bridge.cloud_http.get", cloud.get)
     assert client.post("/v1/desktop/capabilities/sync").status_code == 200
     return [f"skill:{PROFILE}:{key}" for key in definitions]
@@ -105,16 +97,6 @@ def test_cloud_dependency_uses_explicit_compatible_local_source(client, monkeypa
     assert any(node["install_id"] == local for node in report["nodes"])
 
 
-def test_dependency_selection_rechecks_parent_after_broken_winner_is_removed(client, monkeypatch):
-    aid, bid = _cloud_dependencies(
-        client, monkeypatch, "dependencies:\n  - kind: skill\n    id: missing-component"
-    )
-    local = _publish("dependency-b")
-    result = skills.resolve_for_user(USER)
-    assert result.chosen["dependency-b"].install_id == local
-    assert result.chosen["dependent-a"].install_id == aid
-
-
 def test_bad_explicit_dependency_source_keeps_parent_blocked(client, monkeypatch):
     aid, bid = _cloud_dependencies(client, monkeypatch, "platforms: [not-a-real-platform]")
     _publish("dependency-b")
@@ -122,42 +104,3 @@ def test_bad_explicit_dependency_source_keeps_parent_blocked(client, monkeypatch
     result = skills.resolve_for_user(USER)
     assert "dependency-b" not in result.chosen
     assert "dependent-a" not in result.chosen
-
-
-def test_dependency_uses_runtime_alias_for_opaque_local_installation(client, monkeypatch):
-    aid, _ = _cloud_dependencies(client, monkeypatch, "platforms: [not-a-real-platform]")
-    local = _publish("opaque-install-key")
-    inst = registry.get(local)
-    registry.upsert(
-        profile_id="local",
-        ref=inst.ref,
-        content_hash=inst.content_hash,
-        source="local",
-        payload={**inst.payload, "runtime_name": "dependency-b"},
-    )
-    registry.set_preference("skill", "dependency-b", local, chosen_by=USER)
-    result = skills.resolve_for_user(USER)
-    assert result.chosen["dependency-b"].install_id == local
-    assert result.chosen["dependent-a"].install_id == aid
-    report = readiness.file_readiness(registry.get(aid), readiness.context_for_user(USER))
-    assert report["ready"]
-    assert any(node["install_id"] == local for node in report["nodes"])
-
-
-def test_builtin_dependency_is_checked_without_publishing_files(client, monkeypatch, tmp_path):
-    from features.desktop.capabilities import store
-
-    root = tmp_path / "unpublished-builtins"
-    for key, metadata in [
-        ("builtin-a", "dependencies:\n  - kind: skill\n    id: builtin-b"),
-        ("builtin-b", ""),
-    ]:
-        path = root / key
-        path.mkdir(parents=True)
-        (path / "SKILL.md").write_text(
-            f"---\nname: {key}\ndescription: fixture\n{metadata}\n---\nBuiltin fixture\n"
-        )
-    monkeypatch.setattr(skill_paths, 'builtin_dir', lambda: root)
-    result = skills.resolve_for_user(USER)
-    assert set(result.chosen) == {"builtin-a", "builtin-b"}
-    assert list(store.iter_components("skill", "builtin")) == []

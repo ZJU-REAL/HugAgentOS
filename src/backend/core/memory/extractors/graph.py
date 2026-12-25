@@ -1,17 +1,10 @@
-"""L3 graph extractor for stable declarative relationships.
-
-The graph is deliberately complementary to the procedural L2 store. It records
-who/what is connected to whom/what, while L2 records how a task should be done.
-Only relationships asserted or explicitly confirmed by the user are eligible;
-assistant-only claims are not evidence.
-"""
-
+"""L3 graph extractor for stable declarative relationships."""
 from __future__ import annotations
 
 from typing import Optional
 
-from core.memory.extractors._base import fill_prompt, parse_json, run_llm_with_prompt
 from core.memory.constants import PREDICATE_LABELS
+from core.memory.extractors._base import extract_json_prompt
 
 PROMPT = """你是一个 L3 知识图谱关系抽取器。只抽取用户明确陈述或明确确认的、跨会话仍有价值的稳定实体关系。
 
@@ -62,16 +55,7 @@ person / organization / team / project / system / document / metric / concept / 
 
 async def extract(user_msg: str, assistant_msg: str, timeout_s: int) -> Optional[dict]:
     predicates = "\n".join(f"- {key}: {label}" for key, label in PREDICATE_LABELS.items())
-    prompt = fill_prompt(
-        PROMPT,
-        user_msg,
-        assistant_msg,
-        extra={"predicates": predicates},
+    return await extract_json_prompt(
+        PROMPT, user_msg, assistant_msg, timeout_s,
+        max_tokens=900, require_key="relations", require_list=True, extra={"predicates": predicates},
     )
-    raw = await run_llm_with_prompt(prompt, timeout_s=timeout_s, max_tokens=900)
-    if raw is None:
-        return None
-    parsed = parse_json(raw, require_key="relations")
-    if not isinstance(parsed, dict) or not isinstance(parsed.get("relations"), list):
-        return None
-    return parsed

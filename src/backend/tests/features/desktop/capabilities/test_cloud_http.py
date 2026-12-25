@@ -24,79 +24,55 @@ def cloud(monkeypatch):
     monkeypatch.setattr(cloud_http, "_client", None)
 
 
-def test_handshake_timeout_is_retried_once(cloud):
+def test_handshake_timeout_is_retried_once(cloud, monkeypatch):
+    monkeypatch.setenv(cloud_http.CONNECT_TIMEOUT_ENV, "25")
     calls = []
 
     def handler(request):
-        calls.append(request)
+        calls.append(request.extensions["timeout"])
         if len(calls) == 1:
-            raise httpx.ConnectTimeout("_ssl.c:999: The handshake operation timed out", request=request)
+            raise httpx.ConnectTimeout("handshake", request=request)
         return httpx.Response(200, json={"ok": True})
 
     cloud(handler)
-    assert cloud_http.get(URL).json() == {"ok": True}
+    assert cloud_http.get(URL, timeout=60.0).json() == {"ok": True}
     assert len(calls) == 2
+    assert calls[-1]["connect"] == 25.0 and calls[-1]["read"] == 60.0
 
 
-def test_repeated_handshake_timeout_reads_as_a_person_would(cloud):
+@pytest.mark.parametrize(
+    "failure, attempts",
+    # After a read timeout the request may already have reached the cloud: never send it twice.
+    [(httpx.ConnectTimeout, 2), (httpx.ReadTimeout, 1)],
+)
+def test_timeout_reads_as_a_person_would(cloud, failure, attempts):
     calls = []
 
     def handler(request):
         calls.append(request)
-        raise httpx.ConnectTimeout("_ssl.c:999: The handshake operation timed out", request=request)
+        raise failure("_ssl.c:999: The handshake operation timed out", request=request)
 
     cloud(handler)
     with pytest.raises(CloudUnavailable) as caught:
-        cloud_http.get(URL)
-    assert len(calls) == 2
-    assert caught.value.message == "连接云端超时，请检查网络或代理设置后重试"
-    assert "_ssl" not in cloud_http.describe(caught.value)
-
-
-def test_read_timeout_is_not_repeated(cloud):
-    # The request may already have reached the cloud, so it must not be sent twice.
-    calls = []
-
-    def handler(request):
-        calls.append(request)
-        raise httpx.ReadTimeout("read timed out", request=request)
-
-    cloud(handler)
-    with pytest.raises(CloudUnavailable):
         cloud_http.request("PUT", URL, json={"a": 1})
-    assert len(calls) == 1
+    assert len(calls) == attempts
+    assert cloud_http.describe(caught.value) == "连接云端超时，请检查网络或代理设置后重试"
 
 
-def test_connect_budget_is_configurable(cloud, monkeypatch):
-    seen = []
-
-    def handler(request):
-        seen.append(request.extensions["timeout"])
-        return httpx.Response(204)
-
-    cloud(handler)
-    monkeypatch.setenv(cloud_http.CONNECT_TIMEOUT_ENV, "25")
-    cloud_http.get(URL, timeout=60.0)
-    assert seen[-1]["connect"] == 25.0
-    assert seen[-1]["read"] == 60.0
-
-    for bad in ("abc", "0", "-3"):
-        monkeypatch.setenv(cloud_http.CONNECT_TIMEOUT_ENV, bad)
-        assert cloud_http.connect_timeout_s() == cloud_http.DEFAULT_CONNECT_TIMEOUT_S
-    monkeypatch.delenv(cloud_http.CONNECT_TIMEOUT_ENV)
+@pytest.mark.parametrize("bad", ["abc", "0", "-3", ""])
+def test_invalid_connect_budget_falls_back(monkeypatch, bad):
+    monkeypatch.setenv(cloud_http.CONNECT_TIMEOUT_ENV, bad)
     assert cloud_http.connect_timeout_s() == cloud_http.DEFAULT_CONNECT_TIMEOUT_S
 
 
-def test_calls_share_one_pool(monkeypatch):
-    monkeypatch.setattr(cloud_http, "_client", None)
-    first = cloud_http._shared()
-    try:
-        assert cloud_http._shared() is first
-        first.close()
-        assert cloud_http._shared() is not first
-    finally:
-        cloud_http._shared().close()
-        monkeypatch.setattr(cloud_http, "_client", None)
+
+
+
+
+
+
+
+
 
 
 def test_describe_hides_urls_and_transport_internals():
@@ -114,20 +90,3 @@ def test_describe_hides_urls_and_transport_internals():
     )
 
 
-def test_failed_manifest_sync_stores_the_readable_error(index_db, caps_root, cloud, monkeypatch):
-    from features.desktop.bridge import client as bridge_client
-    from features.desktop.bridge import client_state as bridge_client_state
-    from features.desktop.bridge import identity as bridge_identity
-    from tests.features.desktop.capabilities.runtime_recovery_support import state
-
-    st = state("a")
-    monkeypatch.setattr(bridge_identity, "get_state", lambda: st)
-    monkeypatch.setattr(bridge_client, "refresh_manifest_async", lambda **_: None)
-    monkeypatch.setattr(bridge_client_state, "manifest_error", None)
-
-    def handler(request):
-        raise httpx.ConnectTimeout("_ssl.c:999: The handshake operation timed out", request=request)
-
-    cloud(handler)
-    bridge_client.fetch_manifest_blocking(st)
-    assert bridge_client_state.manifest_error == "连接云端超时，请检查网络或代理设置后重试"

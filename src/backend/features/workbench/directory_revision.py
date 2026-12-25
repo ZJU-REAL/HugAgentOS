@@ -4,9 +4,8 @@ import hashlib
 import json
 
 from features.workbench import catalog
+from features.workbench.coordination import records
 from core.config.local_mode import local_mode_enabled
-from core.db.models import ContentBlock
-
 
 def snapshot(db, user_id):
     projection = catalog.directory(db, user_id)
@@ -14,9 +13,7 @@ def snapshot(db, user_id):
     visible = {item["applicationKey"] for item in projection["items"]}
     auth_revisions = sorted(
         (row.id, row.payload.get("revision", 0))
-        for row in db.query(ContentBlock)
-        .filter(ContentBlock.id.startswith("workbench_external_auth:", autoescape=True))
-        .all()
+        for row in records(db, "workbench_external_auth:")
         if row.id.removeprefix("workbench_external_auth:") in visible
     )
     encoded = json.dumps(
@@ -27,7 +24,6 @@ def snapshot(db, user_id):
     ).encode()
     revision = hashlib.sha256(encoded).hexdigest()
     return {**projection, "revision": revision}, scope
-
 
 def matches(header, revision):
     return (header or "").strip() == "*" or any(

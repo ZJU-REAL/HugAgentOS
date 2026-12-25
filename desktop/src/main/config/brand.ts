@@ -14,7 +14,7 @@ import { PROVISION_MODES } from '../constants.ts';
 /** App identifier (names the data dirs). Brand builds override it through their config overlay. */
 export const DEFAULT_APP_IDENTIFIER = 'com.hugagent.desktop';
 /** Product name; JX_BRAND_NAME overrides it for branded builds. */
-export const DEFAULT_BRAND_NAME = 'HugAgentOS';
+const DEFAULT_BRAND_NAME = 'HugAgentOS';
 /** Updater public key trusted by every installed HugAgentOS client (key id 28228CD179B81766). */
 export const DEFAULT_UPDATER_PUBLIC_KEY =
   'dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDI4MjI4Q0QxNzlCODE3NjYKUldSbUY3aDUwWXdpS0w2bW1tYzU4Tk4xUDJpRnRLdUhZVjc4ZXIyYzhoWUtHUjMzUkhnRS9RRkoK';
@@ -54,7 +54,7 @@ function checked(name: string, value: string | undefined, fallback: string, patt
   return value;
 }
 
-export interface BrandOverrides {
+interface BrandOverrides {
   /** Electron `app.getVersion()` (package.json `version`). */
   appVersion: string;
 }

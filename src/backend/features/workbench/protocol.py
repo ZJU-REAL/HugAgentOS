@@ -16,10 +16,8 @@ _POLICY = json.loads((_ROOT / "host.json").read_text())
 HOST_CAPABILITIES = _POLICY["capabilities"]
 UI_VERSION = _POLICY["uiVersion"]
 
-
 def _issue(path, code, message):
     return {"path": path, "code": code, "message": message}
-
 
 def _structure(validator, value):
     # Never include jsonschema messages: they contain the rejected input.
@@ -30,7 +28,6 @@ def _structure(validator, value):
         for e in validator.iter_errors(value)
     ]
 
-
 def validate_application(value, context=None):
     context = context or {}
     errors = _structure(_APPLICATION, value)
@@ -40,13 +37,8 @@ def validate_application(value, context=None):
 
     def reject(path, code, message):
         errors.append(_issue(path, code, message))
-
     if context.get("source") == "plugin" and target["kind"] != "plugin":
-        reject(
-            "/target/kind",
-            "untrusted_target",
-            "Plugin applications must reference their own modules",
-        )
+        reject("/target/kind", "untrusted_target", "Plugin applications must reference their own modules",)
     if target["kind"] == "builtin" and target["componentId"] not in context.get("componentIds", []):
         reject("/target/componentId", "unknown_component", "Unknown component")
     if target["kind"] == "command" and target["commandId"] not in context.get("commandIds", []):
@@ -55,7 +47,6 @@ def validate_application(value, context=None):
     def module_exists(mid):
         matches = [m for m in context.get("modules", []) if m["id"] == mid]
         return len(matches) == 1 and matches[0]["surface"] == "workspace"
-
     if target["kind"] == "plugin" and not module_exists(target["moduleId"]):
         reject("/target/moduleId", "invalid_module", "Expected one workspace module")
     ids, paths = set(), set()
@@ -66,9 +57,7 @@ def validate_application(value, context=None):
             reject(f"/views/{i}/path", "duplicate_path", "Duplicate view path")
         ids.add(view["id"])
         paths.add(view["path"])
-        if view.get("moduleId") and (
-            target["kind"] != "plugin" or not module_exists(view["moduleId"])
-        ):
+        if view.get("moduleId") and (target["kind"] != "plugin" or not module_exists(view["moduleId"])):
             reject(f"/views/{i}/moduleId", "invalid_module", "Expected one workspace module")
     if target["kind"] == "external":
         try:
@@ -91,9 +80,7 @@ def validate_application(value, context=None):
     compatibility = value.get("compatibility", {})
     version = compatibility.get("protocolVersion")
     if version and (version.split(".")[0] != "1" or int(version.split(".")[1]) > 0):
-        reject(
-            "/compatibility/protocolVersion", "incompatible_version", "Unsupported protocol version"
-        )
+        reject("/compatibility/protocolVersion", "incompatible_version", "Unsupported protocol version")
     for i, capability in enumerate(compatibility.get("requiredCapabilities", [])):
         if capability not in context.get("capabilities", HOST_CAPABILITIES):
             reject(
@@ -102,7 +89,6 @@ def validate_application(value, context=None):
                 "Required capability is unavailable",
             )
     return errors
-
 
 def validate_contributions(value, context=None):
     context = context or {}
@@ -125,7 +111,6 @@ def validate_contributions(value, context=None):
             and "id" in item
             and sum(isinstance(e, dict) and e.get("id") == item["id"] for e in items) > 1
         )
-
     for i, module in enumerate(entries("modules")):
         prefix = f"/modules/{i}"
         problems = _structure(_MODULE, module)
@@ -137,9 +122,7 @@ def validate_contributions(value, context=None):
             continue
         valid = True
         for j, grant in enumerate(module.get("grants", [])):
-            if grant not in context.get("capabilities", HOST_CAPABILITIES) and not grant.startswith(
-                "data_source:"
-            ):
+            if grant not in context.get("capabilities", HOST_CAPABILITIES) and not grant.startswith("data_source:"):
                 errors.append(
                     _issue(
                         prefix + f"/grants/{j}",
@@ -156,9 +139,7 @@ def validate_contributions(value, context=None):
                 )
                 != 1
             ):
-                errors.append(
-                    _issue(prefix + f"/grants/{j}", "invalid_reference", "Unknown data source")
-                )
+                errors.append(_issue(prefix + f"/grants/{j}", "invalid_reference", "Unknown data source"))
                 valid = False
         if valid:
             result["modules"].append(
@@ -179,8 +160,6 @@ def validate_contributions(value, context=None):
             projected = {k: v for k, v in app.items() if k in _APPLICATION.schema["properties"]}
             if "compatibility" in app:
                 allowed = _APPLICATION.schema["properties"]["compatibility"]["properties"]
-                projected["compatibility"] = {
-                    k: v for k, v in app["compatibility"].items() if k in allowed
-                }
+                projected["compatibility"] = {k: v for k, v in app["compatibility"].items() if k in allowed}
             result["applications"].append(projected)
     return result

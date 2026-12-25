@@ -7,27 +7,30 @@ from features.desktop.bridge import cloud_http
 from features.desktop.bridge import identity as bridge_identity
 from features.desktop.bridge import status as bridge_status
 
-import base64
-import json
 import threading
 
 import httpx
 import pytest
-from features.desktop.bridge import client as bridge
 from features.desktop.bridge import bundles as desktop_cloud_bundles, skills as desktop_cloud_skills
+from tests.features.desktop.capabilities._cloud_identity import signed_token
 
 
 def _token(user_id: str, nonce: str) -> str:
-    claims = {
-        "u": user_id,
-        "c": "center",
-        "a": 1,
-        "h": f"session-{user_id}",
-        "d": "device",
-        "n": nonce,
-    }
-    body = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
-    return f"dcap2.{body}.sig"
+    return signed_token(u=user_id, c="center", a=1, h=f"session-{user_id}", d="device", n=nonce)
+
+
+def _login(nonce: str) -> None:
+    bridge_client.set_state("https://cloud", _token("u-1", nonce), 600, device_id="device")
+
+
+def _refuse_every_request(monkeypatch) -> None:
+    monkeypatch.setattr(
+        cloud_http,
+        "get",
+        lambda url, **kw: httpx.Response(
+            401, request=httpx.Request("GET", url, headers=kw.get("headers"))
+        ),
+    )
 
 
 def _refusal(status: int, state=None) -> httpx.HTTPStatusError:
@@ -53,7 +56,7 @@ def forced(monkeypatch):
 
 
 def test_headers_sign_with_the_renewed_token_of_the_same_account(forced):
-    bridge_client.set_state("https://cloud", _token("u-1", "a"), 600, device_id="device")
+    _login("a")
     snapshot = bridge_identity.get_state()
     renewed = _token("u-1", "b")
     bridge_client.set_state("https://cloud", renewed, 600, device_id="device")
@@ -63,80 +66,59 @@ def test_headers_sign_with_the_renewed_token_of_the_same_account(forced):
 
 
 def test_renewal_after_a_refused_token_resyncs_once(forced):
-    bridge_client.set_state("https://cloud", _token("u-1", "a"), 600, device_id="device")
-    bridge_client.set_state("https://cloud", _token("u-1", "b"), 600, device_id="device")
+    _login("a")
+    _login("b")
     assert len(forced) == 1
     snapshot = bridge_identity.get_state()
     bridge_identity.note_rejected_credential(snapshot, _refusal(500))
-    bridge_client.set_state("https://cloud", _token("u-1", "c"), 600, device_id="device")
+    _login("c")
     assert len(forced) == 1
     # A late refusal of b must not reject the already installed c.
     bridge_identity.note_rejected_credential(snapshot, _refusal(401, snapshot))
     assert bridge_client_state.credential_rejected == ""
     bridge_identity.note_rejected_credential(bridge_identity.get_state(), _refusal(401))
-    bridge_client.set_state("https://cloud", _token("u-1", "d"), 600, device_id="device")
+    _login("d")
     assert len(forced) == 2
-    bridge_client.set_state("https://cloud", _token("u-1", "e"), 600, device_id="device")
+    _login("e")
     assert len(forced) == 2
 
 
 def test_logout_forgets_the_refusal(forced):
-    bridge_client.set_state("https://cloud", _token("u-1", "a"), 600, device_id="device")
+    _login("a")
     bridge_identity.note_rejected_credential(bridge_identity.get_state(), _refusal(401))
     bridge_identity.clear_state()
-    bridge_client.set_state("https://cloud", _token("u-1", "b"), 600, device_id="device")
+    _login("b")
     assert len(forced) == 2  # first login + re-login only
-    bridge_client.set_state("https://cloud", _token("u-1", "c"), 600, device_id="device")
+    _login("c")
     assert len(forced) == 2
 
 
-@pytest.mark.parametrize("kind", ["agent", "plugin"])
-def test_definition_sync_records_a_refused_credential(forced, monkeypatch, kind):
-    bridge_client.set_state("https://cloud", _token("u-1", "a"), 600, device_id="device")
+@pytest.mark.parametrize("kind", ["agent", "plugin", "skill"])
+def test_sync_records_a_refused_credential(forced, monkeypatch, kind):
+    _login("a")
     state = bridge_identity.get_state()
     monkeypatch.setattr(desktop_cloud_bundles, "capabilities_enabled", lambda: True)
-    monkeypatch.setattr(
-        cloud_http,
-        "get",
-        lambda url, **kw: httpx.Response(
-            401, request=httpx.Request("GET", url, headers=kw.get("headers"))
-        ),
-    )
-    assert desktop_cloud_bundles.sync_kind(kind, state) is False
-    assert bridge_client_state.credential_rejected == bridge_identity.state_fingerprint(state)
-
-
-def test_skill_sync_records_a_refused_credential(forced, monkeypatch):
-    bridge_client.set_state("https://cloud", _token("u-1", "a"), 600, device_id="device")
-    state = bridge_identity.get_state()
     monkeypatch.setattr(desktop_cloud_skills, "capabilities_enabled", lambda: True)
-    monkeypatch.setattr(
-        cloud_http,
-        "get",
-        lambda url, **kw: httpx.Response(
-            401, request=httpx.Request("GET", url, headers=kw.get("headers"))
-        ),
-    )
-    desktop_cloud_skills.sync_blocking(state)
+    _refuse_every_request(monkeypatch)
+    if kind == "skill":
+        desktop_cloud_skills.sync_blocking(state)
+    else:
+        assert desktop_cloud_bundles.sync_kind(kind, state) is False
     assert bridge_client_state.credential_rejected == bridge_identity.state_fingerprint(state)
+
+
 
 
 def test_refusal_of_an_expired_token_is_still_recorded(forced, monkeypatch):
-    bridge_client.set_state("https://cloud", _token("u-1", "a"), 600, device_id="device")
+    _login("a")
     state = bridge_identity.get_state()
     with bridge_client_state.state_lock:
         bridge_client_state.state["expires_at"] = 0  # expired, renewal not pushed yet
     assert bridge_identity.get_state() is None
     monkeypatch.setattr(desktop_cloud_bundles, "capabilities_enabled", lambda: True)
-    monkeypatch.setattr(
-        cloud_http,
-        "get",
-        lambda url, **kw: httpx.Response(
-            401, request=httpx.Request("GET", url, headers=kw.get("headers"))
-        ),
-    )
+    _refuse_every_request(monkeypatch)
     desktop_cloud_bundles.sync_kind("plugin", state)
-    bridge_client.set_state("https://cloud", _token("u-1", "b"), 600, device_id="device")
+    _login("b")
     assert len(forced) == 2
 
 
@@ -157,11 +139,11 @@ def test_forced_refresh_during_a_running_pass_reruns_after_it(monkeypatch):
         runs.append(st["token"])
         if len(runs) == 1:
             bridge_identity.note_rejected_credential(st, _refusal(401))
-            bridge_client.set_state("https://cloud", _token("u-1", "b"), 600, device_id="device")
+            _login("b")
         raise RuntimeError("cloud unreachable")
 
     monkeypatch.setattr(bridge_identity, 'cloud_headers', headers)
-    bridge_client.set_state("https://cloud", _token("u-1", "a"), 600, device_id="device")
+    _login("a")
     while any(t.is_alive() for t in list(threads)):
         for t in list(threads):
             t.join(5)
@@ -171,7 +153,7 @@ def test_forced_refresh_during_a_running_pass_reruns_after_it(monkeypatch):
 
 
 def test_readiness_reads_progress_without_holding_the_identity_lock(forced, monkeypatch):
-    bridge_client.set_state("https://cloud", _token("u-1", "a"), 600, device_id="device")
+    _login("a")
     seen = {}
 
     def status():

@@ -1,7 +1,6 @@
 """Persist credential revocation before best-effort worker cleanup."""
 
-from features.workbench.coordination import runtime
-
+from features.workbench.coordination import records, runtime
 
 from core.db.threads import run_in_session
 import asyncio
@@ -9,27 +8,19 @@ import logging
 from copy import deepcopy
 
 from core.db.models import ContentBlock
-from core.db.models.plugin_resource import (
-    PluginResource,
-    PluginResourceAssetTicket,
-    PluginResourceTicket,
-)
+from core.db.models.plugin_resource import PluginResource, PluginResourceAssetTicket, PluginResourceTicket
 from core.capabilities.plugins.resources import service
 from sqlalchemy import delete, or_
-from features.workbench.constants import EXTERNAL_PREFIXES
+from features.workbench.constants import EXTERNAL_PREFIXES, PLUGIN_LEASE_PREFIX
 
 LIVE_STATUSES = ("active", "starting", "warming", "warm", "closing")
-
 
 def _lock(db, user_id):
     runtime(db, user_id)
     db.expire_all()
 
-
 def _revoke_activity(db, user_id, keys=None):
-    """Stage revoked activity credentials in the caller's transaction."""
     from features.workbench import activity
-
     row = db.get(ContentBlock, activity.identity(user_id))
     if row is None:
         return
@@ -37,11 +28,8 @@ def _revoke_activity(db, user_id, keys=None):
 
     def matches(key):
         return keys is None or key in keys
-
     for collection in ("grants", "badges"):
-        value[collection] = {
-            key: record for key, record in value.get(collection, {}).items() if not matches(key)
-        }
+        value[collection] = {key: record for key, record in value.get(collection, {}).items() if not matches(key)}
     value["instances"] = {
         key: record
         for key, record in value.get("instances", {}).items()
@@ -56,21 +44,11 @@ def _revoke_activity(db, user_id, keys=None):
             record.update(expiresAt=0, deadline=0, revoked=True)
     row.payload = value
 
-
 def _revoke_worker_credentials(db, user_id, rows, keys=None):
     _revoke_activity(db, user_id, keys)
     from features.workbench.capabilities import revoke_matching
-
     revoke_matching(db, user_id, keys)
-    leases = (
-        db.query(ContentBlock)
-        .filter(
-            ContentBlock.id.startswith("workbench_plugin_lease:", autoescape=True),
-            ContentBlock.payload["userId"].as_string() == user_id,
-        )
-        .all()
-    )
-    for lease in leases:
+    for lease in records(db, PLUGIN_LEASE_PREFIX, ContentBlock.payload["userId"].as_string() == user_id):
         if keys is None or lease.payload.get("applicationKey") in keys:
             lease.payload = {**lease.payload, "closed": True}
     for row in rows:
@@ -82,29 +60,16 @@ def _revoke_worker_credentials(db, user_id, rows, keys=None):
         asset_filters = (PluginResourceAssetTicket.user_id == user_id,)
     else:
         ids = [row.resource_id for row in rows]
-        filters = (
-            PluginResourceTicket.user_id == user_id,
-            PluginResourceTicket.resource_id.in_(ids),
-        )
-        asset_filters = (
-            PluginResourceAssetTicket.user_id == user_id,
-            PluginResourceAssetTicket.resource_id.in_(ids),
-        )
+        filters = (PluginResourceTicket.user_id == user_id, PluginResourceTicket.resource_id.in_(ids),)
+        asset_filters = (PluginResourceAssetTicket.user_id == user_id, PluginResourceAssetTicket.resource_id.in_(ids))
     db.execute(delete(PluginResourceTicket).where(*filters))
     db.execute(delete(PluginResourceAssetTicket).where(*asset_filters))
 
-
 def _external_tickets(db, user_id):
     prefixes = or_(*(ContentBlock.id.startswith(p, autoescape=True) for p in EXTERNAL_PREFIXES))
-    return (
-        db.query(ContentBlock)
-        .filter(prefixes, ContentBlock.payload["subject"].as_string() == user_id)
-        .all()
-    )
-
+    return (db.query(ContentBlock).filter(prefixes, ContentBlock.payload["subject"].as_string() == user_id).all())
 
 def _revoke_credentials(db, user_id):
-    """Revoke every user-owned credential in one transaction; return the live rows."""
     _lock(db, user_id)
     rows = (
         db.query(PluginResource)
@@ -125,33 +90,20 @@ def _revoke_credentials(db, user_id):
         db.expunge(row)
     return rows
 
-
 async def revoke_user_workbench(user_id, session_hash=None):
-    """Revoke all user-owned credentials atomically; then attempt every worker.
-
-    Resources and grants are user-owned, not browser-session-owned. Logout
-    therefore revokes all matching host tickets, including other tab tickets.
-    Third-party sessions remain outside this host boundary.
-    """
+    """Revoke all user-owned credentials atomically; then attempt every worker."""
     return await _close_workers(await run_in_session(_revoke_credentials, user_id))
-
 
 def stage_unavailable(db, user_id):
     """Revoke stale credentials before attempting each affected worker."""
     from features.workbench import activity
     from features.workbench.plugin_revisions import resolve_revision
-
     from features.workbench.catalog import directory
     from features.workbench import origin
-
     origin.current(db)
     _lock(db, user_id)
     projection = directory(db, user_id)
-    available = {
-        item["applicationKey"]: item
-        for item in projection["items"]
-        if item["availability"]["available"]
-    }
+    available = {item["applicationKey"]: item for item in projection["items"] if item["availability"]["available"]}
     rows = (
         db.query(PluginResource)
         .filter(
@@ -192,14 +144,7 @@ def stage_unavailable(db, user_id):
         if record["applicationKey"] not in available
     )
     # Approvals without activity/resource records must still be revoked permanently.
-    approvals = (
-        db.query(ContentBlock)
-        .filter(
-            ContentBlock.id.startswith("workbench_approval:", autoescape=True),
-            ContentBlock.payload["userId"].as_string() == user_id,
-        )
-        .all()
-    )
+    approvals = records(db, "workbench_approval:", ContentBlock.payload["userId"].as_string() == user_id)
     keys.update(
         row.payload["applicationKey"]
         for row in approvals
@@ -221,10 +166,8 @@ def stage_unavailable(db, user_id):
     cleanup = stale + [row for row in cleanup_only if row.application_key not in keys]
     return [row.resource_id for row in cleanup]
 
-
 def _release_background_reservation(db, row):
     from features.workbench import activity
-
     _lock(db, row.user_id)
     stored = db.get(ContentBlock, activity.identity(row.user_id))
     if stored is not None:
@@ -235,9 +178,7 @@ def _release_background_reservation(db, row):
             stored.payload = value
     db.commit()
 
-
 async def _close_workers(rows):
-    """Stop each worker, then release its reservation; no session spans a shutdown."""
     closed = 0
     failures = []
     for row in rows:

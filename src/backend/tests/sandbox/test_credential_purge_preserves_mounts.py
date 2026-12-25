@@ -24,9 +24,7 @@ import pytest
 from sqlalchemy.orm import sessionmaker
 
 import core.db.models  # noqa: F401  registers all models (FKs depend on users_shadow)
-import core.sandbox.workspace.credentials as common_credentials
 from core.db.models import UserShadow
-from core.sandbox.workspace.credentials import purge_credential_dir
 from tests.db_support import memory_engine, share_factory
 
 # The bind-mount subpaths the volume builders declare, per platform. These are
@@ -75,35 +73,6 @@ def _assert_emptied_but_mounted(root: Path, inodes: dict[str, int]) -> None:
         d = root / sub
         assert d.is_dir(), f"mount source {sub} was unlinked — live sandboxes would break"
         assert d.stat().st_ino == ino, f"mount source {sub} was recreated as a new inode"
-
-
-# ── The helper itself ────────────────────────────────────────────────────
-
-
-def test_purge_removes_files_and_keeps_every_mount_inode(tmp_path):
-    root = tmp_path / "lark_cache" / "u1"
-    inodes = _seed_tree(root)
-
-    purge_credential_dir(root)
-
-    _assert_emptied_but_mounted(root, inodes)
-
-
-def test_purge_is_a_noop_when_the_tree_does_not_exist(tmp_path):
-    purge_credential_dir(tmp_path / "never_created")  # must not raise
-
-
-def test_purge_keeps_the_root_itself(tmp_path):
-    root = tmp_path / "dws_cache" / "u1"
-    root.mkdir(parents=True)
-    ino = root.stat().st_ino
-
-    purge_credential_dir(root)
-
-    assert root.is_dir() and root.stat().st_ino == ino
-
-
-# ── The three services that clear credentials ────────────────────────────
 
 
 def test_email_purge_config_preserves_the_himalaya_mount(db, monkeypatch, tmp_path):

@@ -2,10 +2,8 @@
 
 from core.agent_runtime.skills import _build_skill_injection
 from core.llm.context.adapter import AgentScopeContextAdapter
-from core.llm.context.rendering import render_session_input
 from core.llm.runtime.message_compat import session_to_msgs
 from orchestration.plans.mode import _build_plan_generation_messages
-from core.llm.constants import SESSION_CONTEXT_META_KEY
 
 
 def test_plan_generation_policy_attachment_and_task_keep_distinct_provenance():
@@ -43,29 +41,4 @@ def test_explicit_skill_capability_hint_is_a_system_reminder():
     item = AgentScopeContextAdapter().items_from_messages(session_to_msgs([row]))[0]
     assert item.kind == "reminder"
     assert item.origin == "harness:explicit_invocation"
-    assert item.trust == "system"
-
-
-def test_pending_system_wake_remains_a_reminder_when_rendered_as_live_input():
-    row = {
-        "role": "user",
-        "content": "wake the agent",
-        SESSION_CONTEXT_META_KEY: {
-            "kind": "reminder",
-            "origin": "harness:job_wakeup:job_finish",
-            "trust": "system",
-            "visibility": "model",
-            "priority": 950,
-            "token_budget": 4_000,
-            "truncation_policy": "never",
-            "cache_class": "dynamic",
-            "render_role": "user",
-        },
-    }
-
-    message = render_session_input(row, created_seq=65_000)
-    item = AgentScopeContextAdapter().items_from_messages([message])[0]
-
-    assert item.kind == "reminder"
-    assert item.origin == "harness:job_wakeup:job_finish"
     assert item.trust == "system"

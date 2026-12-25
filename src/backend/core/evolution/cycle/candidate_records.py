@@ -1,23 +1,27 @@
 """Persist candidates and derive their attribution features."""
+
 from __future__ import annotations
-from core.evolution.cycle import patterns
-from core.evolution.constants import DRAFT, PATTERN_REPEATED_FAILURE
-from typing import Any, Dict, List, Optional
+
+import logging
+from typing import Any, Dict, List, Optional, Sequence
+
 from core.db.engine import SessionLocal
 from core.db.models.evolution import EvolutionCandidate
-from core.evolution.evidence.credit import CreditFeatures
-from core.evolution.ir import EvolutionIR, new_candidate_id
-import logging
+from core.evolution.constants import ASSET_SKILL, DRAFT, PATTERN_REPEATED_FAILURE
+from core.evolution.cycle import patterns
+from core.evolution.evidence.credit import (
+    CreditDecision,
+    CreditFeatures,
+    aggregate_finding,
+    confidence_from_evidence,
+)
+from core.evolution.ir import EvolutionIR, InvariantViolation, new_candidate_id, validate_ir
+
 logger = logging.getLogger(__name__)
 
-def features_for(pattern: patterns.Pattern) -> CreditFeatures:
-    """Translate a discovered pattern into attribution features.
 
-    Success-subsequence tool patterns no longer come through here: they are an
-    aggregate observation over successful runs, and inventing a ``failed``
-    verdict to route them through the failure attributor is the exact move
-    :func:`core.evolution.evidence.credit.aggregate_finding` exists to replace.
-    """
+def features_for(pattern: patterns.Pattern) -> CreditFeatures:
+    """Translate a discovered pattern into attribution features."""
     if pattern.kind == PATTERN_REPEATED_FAILURE:
         return CreditFeatures(
             outcome_verdict="failed",
@@ -28,30 +32,52 @@ def features_for(pattern: patterns.Pattern) -> CreditFeatures:
     return CreditFeatures(outcome_verdict="unknown", outcome_confidence=0.3)
 
 
+def sequence_finding(pattern: patterns.Pattern, *, observed_in: str = "") -> CreditDecision:
+    """The credit a recurring successful tool sequence earns as a skill."""
+    return aggregate_finding(
+        target=ASSET_SKILL,
+        explanation=(
+            f"{pattern.support} 个成功 Episode 复现同一 {len(pattern.tool_sequence)} 步工具序列"
+            f"（成功率 {pattern.success_rate:.0%}）{observed_in}"
+        ),
+        confidence=confidence_from_evidence(pattern.support, saturates_at=10),
+        evidence_count=pattern.support,
+    )
+
+
+def judge_sequence(
+    pattern: patterns.Pattern,
+    proposal: Any,
+    objectives: List[str],
+    report: Dict[str, Any],
+) -> Optional[Any]:
+    """The model's verdict when it finds the sequence worth a skill; a refusal goes into ``report``."""
+    from core.evolution.assessment.sop_judge import adjudicate_sequence_sop
+
+    verdict = run_async(
+        adjudicate_sequence_sop(
+            representative=str(proposal.payload.get("intent") or ""),
+            objectives=objectives,
+            tool_sequence=[str(t) for t in proposal.payload.get("tool_sequence", [])],
+            occasions=int(proposal.payload.get("occasions") or 0),
+            support=proposal.support,
+            success_rate=pattern.success_rate,
+        )
+    )
+    if verdict.worthy:
+        return verdict
+    report["rejected"].append(
+        {
+            "signature": proposal.signature,
+            "code": "sop_judge_unavailable" if verdict.judge_unavailable else "sop_judge_refused",
+            "reason": verdict.reason,
+        }
+    )
+    return None
+
+
 def features_for_ordering_rules(constraints: List[Any]) -> CreditFeatures:
-    """Attribution features for "a stable ordering keeps being re-derived".
-
-    The mapping, stated so it can be argued with:
-
-    * ``repeated_tool_subsequence`` — a pairwise ordering recurring across
-      different tool sets is a repeated successful subsequence that is
-      re-planned on every occurrence, which is what the feature means.
-    * ``outcome_verdict="failed"`` — the runs this would fix are the ones that
-      ordered the calls wrongly; the successful ones are the evidence, not the
-      target.
-
-    ``step_order_suspect`` is deliberately *not* set even though ordering is the
-    subject. That feature says "this pipeline's step order looks wrong", a
-    workflow-level claim, and asserting it ties workflow with skill at 0.65 —
-    the assigner then correctly reports ``unidentifiable`` and nothing is
-    produced. The evidence here does separate them: an ordering that holds
-    across several different tool sets and task types is reusable knowledge, not
-    one fixed pipeline, and "the workflow is fixed" is the reading it rules out.
-
-    Confidence sits just above the ``MIN_CONFIDENCE`` floor on purpose: with
-    support and context breadth at their minimum it lands below the floor and
-    resolves to No-Update, so thin evidence cannot mint a permanent asset.
-    """
+    """Attribution features for stable pairwise tool orderings."""
     support = max((int(getattr(c, "support", 0) or 0) for c in constraints), default=0)
     contexts = max((int(getattr(c, "contexts", 0) or 0) for c in constraints), default=0)
     return CreditFeatures(
@@ -62,21 +88,12 @@ def features_for_ordering_rules(constraints: List[Any]) -> CreditFeatures:
 
 
 def uncovered_constraints(constraints: List[Any], covered_tool_sets: List[Any]) -> List[Any]:
-    """Rules that no sequence candidate would carry into the runtime.
-
-    A rule attached to a materialised sequence already reaches the agent through
-    that skill. The ones worth a candidate of their own are the rest — and on
-    real traffic that is most of them, because a rule earns its scope by
-    appearing in *several* tool-set shapes and no single sequence covers them
-    all.
-    """
-    out: List[Any] = []
-    for constraint in constraints:
-        pair = {constraint.before, constraint.after}
-        if any(pair <= set(tools) for tools in covered_tool_sets):
-            continue
-        out.append(constraint)
-    return out
+    """Rules that no sequence candidate would carry into the runtime."""
+    return [
+        c
+        for c in constraints
+        if not any({c.before, c.after} <= set(tools) for tools in covered_tool_sets)
+    ]
 
 
 def persist_candidate(
@@ -85,18 +102,16 @@ def persist_candidate(
     credit: Dict[str, Any],
     proposer: str,
     evidence_refs: List[str],
+    evidence_pack_id: Optional[str] = None,
+    log_tag: str = "[evolution-loop]",
 ) -> Optional[str]:
     """Store a candidate, collapsing duplicates rather than failing on them."""
     from core.evolution.evidence import lineage
 
-    # Attribution outlives the candidate that happened to carry it: every
-    # decision that reaches persistence gets its own ledger row, and the stored
-    # copy inside the candidate becomes a cache keyed by ``decision_id``.
     decision_id = lineage.record_credit_decision(
         credit, episode_id=(evidence_refs[0] if evidence_refs else "")
     )
-    credit = {**credit, "decision_id": decision_id}
-
+    stored_credit = {**credit, "decision_id": decision_id}
     checksum = ir.change_checksum()
     try:
         with SessionLocal() as db:
@@ -111,11 +126,10 @@ def persist_candidate(
                 .first()
             )
             if existing is not None:
-                # Same edit proposed again from fresh evidence: one review item,
-                # not two.
                 return existing.candidate_id
 
             candidate_id = new_candidate_id()
+            extra = {"evidence_pack_id": evidence_pack_id} if evidence_pack_id is not None else {}
             db.add(
                 EvolutionCandidate(
                     candidate_id=candidate_id,
@@ -126,63 +140,67 @@ def persist_candidate(
                     ir=ir.to_dict(),
                     hypothesis=ir.hypothesis,
                     change_checksum=checksum,
-                    evidence_refs=evidence_refs,
-                    credit_decision=credit,
+                    evidence_refs=list(evidence_refs),
+                    credit_decision=stored_credit,
                     risk_tier=ir.risk_tier,
                     scope=ir.scope,
                     status=DRAFT,
                     proposer=proposer,
+                    **extra,
                 )
             )
             db.commit()
-    except Exception as exc:
-        logger.warning("[evolution-loop] persisting candidate failed: %s", exc)
+            return candidate_id
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("%s persisting candidate failed: %s", log_tag, exc)
         return None
 
-    # No backfill onto the turn cards. A skill candidate is a batch product
-    # reviewed in the console; pushing it back into a conversation from days ago
-    # put capability claims on a card whose only subject is what that turn
-    # remembered. The candidate's own evidence_refs still record which episodes
-    # produced it, which is where that link belongs.
-    return candidate_id
+
+def submit_candidate(
+    ir: EvolutionIR,
+    *,
+    decision: CreditDecision,
+    proposer: str,
+    label: str,
+    entry: Dict[str, Any],
+    created_extra: Optional[Dict[str, Any]] = None,
+    dry_run: bool = False,
+    base_tools: Optional[Sequence[str]] = None,
+    allowed_scopes: Optional[Sequence[str]] = None,
+) -> List[Dict[str, Any]]:
+    """Validate and store one engine candidate; returns its report entry, or nothing when refused."""
+    credit = decision.to_dict()
+    try:
+        validate_ir(
+            ir, credit_decision=credit, base_tools=base_tools, allowed_scopes=allowed_scopes
+        )
+    except InvariantViolation as violation:
+        logger.info("[evolution-loop] %s rejected: %s", label, violation.code)
+        return []
+    if dry_run:
+        return [{"dry_run": True, **entry}]
+    candidate_id = persist_candidate(
+        ir, credit=credit, proposer=proposer, evidence_refs=ir.evidence_refs
+    )
+    return (
+        [{"candidate_id": candidate_id, **entry, **(created_extra or {})}] if candidate_id else []
+    )
 
 
 def cross_user_mining_available() -> bool:
-    """Whether fleet-wide mining may run in this edition.
-
-    Personal evolution runs everywhere — it needs no aggregation across people
-    and its output reaches only its owner. Mining *across* users and releasing
-    to everyone is a governance surface, so it is enterprise-gated. The
-    community edition keeps a complete personal evolution path rather than a
-    degraded one.
-    """
+    """Whether fleet-wide mining may run in this edition."""
     try:
-        # Resolved by name rather than a literal enterprise-tree import, so the
-        # community build's boundary scan does not read this file as reaching
-        # across the edition boundary. The behaviour is unchanged: the module is
-        # physically absent in CE and the resulting ImportError still lands in
-        # the handler below.
         from importlib import import_module
 
         features = import_module("edition_ee.licensing.features")
         manager = import_module("edition_ee.licensing.manager")
-
         return bool(manager.license_manager.has(features.Feature.EVOLUTION_CONTROL))
     except Exception:
-        # The community tree physically excludes edition_ee, so an import error
-        # here is the expected CE signal rather than a fault: personal only.
         return False
 
 
 def run_async(coro) -> Any:
-    """Run one coroutine from the cycle's synchronous body.
-
-    The cycle is a background job and must run in a worker thread. Calling it
-    from inside a running loop is a programming error and is raised as one:
-    degrading to "skip the generators" would produce a cycle that silently
-    stopped writing skills, which is the failure mode this whole rework exists
-    to eliminate.
-    """
+    """Run one coroutine from the cycle's synchronous body."""
     import asyncio
 
     try:

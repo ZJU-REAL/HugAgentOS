@@ -1,18 +1,16 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import test from "node:test";
 import { machOKind, macRuntimeSigningTargets, signingBatches } from "./macos-runtime-signing.mjs";
+import { tempDir, writeFixtureFile } from "./test-helpers.mjs";
 
 // A 64-bit executable header.
 const MACH_O = Buffer.from("cffaedfe0c000001000000000200000000000000", "hex");
 
 function fixture(t) {
-  const root = mkdtempSync(join(tmpdir(), "mac-runtime-signing-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const file = (name) => { const path = join(root, name); mkdirSync(join(path, ".."), { recursive: true }); writeFileSync(path, MACH_O); return path; };
-  return { root, file };
+  const root = tempDir(t, "mac-runtime-signing-");
+  return { root, file: (name) => writeFixtureFile(root, name, MACH_O) };
 }
 
 test("framework helpers are signed before the framework executable and parent application", (t) => {

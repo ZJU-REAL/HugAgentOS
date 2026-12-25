@@ -1,4 +1,7 @@
-import { useTaskReminderScope } from './useTaskReminderScope';
+import { configureReadSync, useTaskNotificationStore } from '../stores/taskNotificationStore';
+import { getApiUrl } from '../api';
+import { markChatRead, markPersonalRead } from '../sidebarStatusApi';
+configureReadSync({ chat: markChatRead, personal: markPersonalRead });
 import { usePersonalAgentNotifications } from '../personalAgentEdition';
 import {
   message
@@ -10,7 +13,6 @@ import { listenForFolderProjects } from '../desktop/folderMenu';
 import { t } from '../i18n';
 import { isConversationPath, panelFromPath } from '../routing/navigation';
 import { usePanel } from '../routing/usePanel';
-import { useProjectResources } from './useProjectResources';
 import { projectOverviewId } from '../stores/chatStore';
 import { useProjectListBootstrap } from './useProjectListBootstrap';
 import { useAppBootstrap } from './useAppBootstrap';
@@ -19,7 +21,6 @@ import { useSideChatHydration } from './useSideChatHydration';
 import { useChatSearch } from './useChatSearch';
 import { useChatViewport } from './useChatViewport';
 
-/* styles loaded via styles/index.ts in main.tsx */
 import type { SearchResultItem } from '../api';
 import { useChatActions, useChatInit, useStreaming } from '../hooks';
 import { usePageConfig, usePageConfigAll, usePageConfigPolling } from '../hooks/usePageConfig';
@@ -27,9 +28,7 @@ import {
   useAuthStore,
   useAutomationChatStore,
   useCanvasStore,
-  useCatalogStore,
   useChatStore,
-  useEditionStore,
   useUIStore
 } from '../stores';
 import { useDeploymentModeStore } from '../stores/deploymentModeStore';
@@ -38,7 +37,6 @@ import type { ChatItem, PanelKey } from '../types';
 import { isImeKey } from '../utils/ime';
 import { DESKTOP_OPEN_PROJECT_FOLDER_EVENT } from '../constants/events';
 import { PENDING_PROJECT_FOLDER_KEY } from '../constants/storage';
-
 
 export function useAppController() {
   useTaskReminderScope();
@@ -85,7 +83,6 @@ export function useAppController() {
   }));
   const panel = usePanel();
   const chatSurface = isConversationPath();
-  const setCatalogPanel = useCatalogStore((s) => s.setPanel);
   const isDesktopShell = useDeploymentModeStore((s) => s.isDesktop);
   const desktopProvisionMode = useDeploymentModeStore((s) => s.provisionMode);
   const canvasOpen = useCanvasStore((s) => s.isOpen);
@@ -97,7 +94,6 @@ export function useAppController() {
   const openOntologySidebar = useCanvasStore((s) => s.openOntology);
   const automationActiveGroup = useAutomationChatStore((s) => s.activeGroup);
   const exitAutomationChat = useAutomationChatStore((s) => s.exitAutomationChat);
-  const isCE = useEditionStore((s) => s.edition === 'ce');
 
   const { closeMobileSidebar, openMobileSidebar, authUserId: bootstrapUserId } = useAppBootstrap(chatSurface);
 
@@ -137,10 +133,8 @@ export function useAppController() {
 
   const { inputRef, fileInputRef, chatListRef, messagesEndRef, handleContentRef, userScrolledUpRef } = useChatViewport(currentChatId, hasMessages, chatSurface);
 
-  // ── Initialization hook (auth, sessions, catalog, etc.) ──
-  const { effectiveApiUrl, refreshCatalog } = useChatInit();
+  const { effectiveApiUrl } = useChatInit();
 
-  // ── Chat actions hook ──
   const {
     newChat, deleteChat,
     toggleChatPinned, toggleChatFavorite,
@@ -151,7 +145,6 @@ export function useAppController() {
     setPanelSafe,
   } = useChatActions(effectiveApiUrl);
 
-  // ── Streaming hook ──
   // The streaming API is chat-id explicit. The main pane binds it to the current chat below;
   // a side chat binds the same API to its own id (ChatStreamingContext, see App.tsx).
   const streaming = useStreaming(effectiveApiUrl, generateSummary);
@@ -206,7 +199,6 @@ export function useAppController() {
 
   useChatSearch();
 
-  // ── Sidebar handlers ──
   const handleSelectChat = (id: string) => {
     // Automation virtual entries are handled by Sidebar via automationChatStore
     // — but if the user clicks a *normal* chat while in automation mode, exit first.
@@ -284,10 +276,7 @@ export function useAppController() {
     return stop;
   }, [isDesktopShell, desktopProvisionMode, bootstrapUserId]);
 
-  // ── Derived header text (for non-chat panels) ──
   const title = panelTitles[panel as string] || brandName;
-  const panelSubtitles = pageConfig.navigation.panel_subtitles;
-  const hint = panelSubtitles[panel as string] ?? '';
 
   // 帮助页使用通栏标题，其余模块自带页头。
   // 写成正面枚举而不是逐个 `panel !== 'x'` 的否定链：新增面板默认不显示，不必回来补一行。
@@ -317,7 +306,6 @@ export function useAppController() {
     handleRightSidebarToggle,
     showHeader,
     title,
-    hint,
     chatProjectName,
     handleContentRef,
     panel,
@@ -337,13 +325,27 @@ export function useAppController() {
     chatListRef,
     messagesEndRef,
     overviewProjectId,
-    setCatalogPanel,
     toolResultPanel,
-    isCE,
-    automationActiveGroup,
     rightSidebarView,
     detailModal,
     setDetailModal,
-    refreshCatalog,
   };
+}
+
+function useTaskReminderScope() {
+  const userId = useAuthStore((s) => s.authUser?.user_id), checking = useAuthStore((s) => s.authChecking);
+  const server = useDeploymentModeStore((s) => s.serverBase), mode = useDeploymentModeStore((s) => s.provisionMode);
+  useEffect(() => {
+    useTaskNotificationStore.getState().hydrate(!checking && userId ? JSON.stringify([server || getApiUrl(), mode, userId]) : '');
+  }, [userId, checking, server, mode]);
+}
+
+function useProjectResources(projectId: string | undefined) {
+  const userId = useAuthStore((s) => s.authUser?.user_id);
+  useEffect(() => {
+    const projects = useProjectStore.getState();
+    if (!projectId || !userId) { projects.closeCurrentProject(); return; }
+    void projects.reloadProject(projectId);
+    return () => projects.closeCurrentProject();
+  }, [projectId, userId]);
 }

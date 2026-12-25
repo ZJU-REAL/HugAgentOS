@@ -27,6 +27,8 @@ REPLY_CHARS = 6000
 # A run on the user's computer is asked about through the device queue, at most this often.
 DEVICE_CHECK_SEC = 60
 WATCH_PREFIX = "watch:"
+# Started runs one pair of statements sorts out.
+_WATCH_BATCH = 500
 
 def started_runs(db, since, cloud=True):
     """Runs that a task started with the session tool: in the cloud, or on the user's computers."""
@@ -37,6 +39,26 @@ def started_runs(db, since, cloud=True):
     for row in rows:
         run_id = (row.result or {}).get("run_id") if isinstance(row.result, dict) else None
         if run_id: yield row, run_id
+
+def unreported(db, since, cloud=True):
+    """(operation, run id, task, inbox key) of each started run nobody was told about yet whose task no longer
+    works. Most runs of the window were reported long ago: they are sorted out in batches, by columns alone."""
+    started = [(op, run_id, ("run:" + run_id)[:100]) for op, run_id in started_runs(db, since, cloud)]
+    open_ = []
+    for start in range(0, len(started), _WATCH_BATCH):
+        batch = started[start:start + _WATCH_BATCH]
+        agents = {ident: agent_id for ident, agent_id, status in db.execute(select(PersonalWorkItem.id, PersonalWorkItem.agent_id,
+            PersonalWorkItem.status).where(PersonalWorkItem.id.in_({op.work_item_id for op, _, _ in batch})))
+            if status not in TASK_ACTIVE_STATUSES}
+        told = set(db.execute(select(PersonalMessageInbox.agent_id, PersonalMessageInbox.request_key).where(
+            PersonalMessageInbox.agent_id.in_(set(agents.values())),
+            PersonalMessageInbox.request_key.in_({key for _, _, key in batch}))).tuples())
+        open_ += [item for item in batch if item[0].work_item_id in agents and (agents[item[0].work_item_id], item[2]) not in told]
+    for op, run_id, key in open_:
+        task = db.get(PersonalWorkItem, op.work_item_id)
+        # A task still working may follow the run itself; it is reported once the task is done.
+        if task is None or task.status in TASK_ACTIVE_STATUSES: continue
+        if run_id not in (task.checkpoint or {}).get("observed_runs", []): yield op, run_id, task, key
 
 def describe_run(db, run):
     chat = db.get(ChatSession, run.chat_id)
@@ -98,27 +120,14 @@ def device_run_ended(db, op, run_id):
 def report_finished():
     """One watcher cycle. Idempotent across workers: one event per run and agent."""
     with SessionLocal() as db:
-        for op, run_id in list(started_runs(db, utc_now() - timedelta(hours=WATCH_HOURS), cloud=False)):
-            task = db.get(PersonalWorkItem, op.work_item_id)
-            if task is None or task.status in TASK_ACTIVE_STATUSES: continue
-            if run_id in (task.checkpoint or {}).get("observed_runs", []): continue
-            key = ("run:" + run_id)[:100]
-            if db.scalar(select(PersonalMessageInbox.message_id).where(PersonalMessageInbox.agent_id == task.agent_id,
-                    PersonalMessageInbox.request_key == key)): continue
+        for op, run_id, task, key in unreported(db, utc_now() - timedelta(hours=WATCH_HOURS), cloud=False):
             status = device_run_ended(db, op, run_id)
             if status: report(task.id, task.agent_id, run_id, key, describe_device_run(op.target, status))
     with SessionLocal() as db:
         found = []
-        for op, run_id in started_runs(db, utc_now() - timedelta(hours=WATCH_HOURS)):
-            task = db.get(PersonalWorkItem, op.work_item_id)
-            # A task still working may follow the run itself; it is reported once the task is done.
-            if task is None or task.status in TASK_ACTIVE_STATUSES: continue
-            if run_id in (task.checkpoint or {}).get("observed_runs", []): continue
+        for op, run_id, task, key in unreported(db, utc_now() - timedelta(hours=WATCH_HOURS)):
             run = db.get(ChatRun, run_id)
             if run is None or run.user_id != op.user_id or run.status not in TERMINAL_STATUSES: continue
-            key = ("run:" + run_id)[:100]
-            if db.scalar(select(PersonalMessageInbox.message_id).where(PersonalMessageInbox.agent_id == task.agent_id,
-                    PersonalMessageInbox.request_key == key)): continue
             found.append((task.id, task.agent_id, run_id, key))
     for task_id, agent_id, run_id, key in found:
         with SessionLocal() as db:

@@ -3,8 +3,8 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from core.db import engine, models
-from core.runs import ownership, tasks, runtime
+from core.db import models
+from core.runs import ownership, runtime
 from orchestration import pending
 from tests.orchestration.test_background_commands import command_db
 from tests.db_support import share_factory

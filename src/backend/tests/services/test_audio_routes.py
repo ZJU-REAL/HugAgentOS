@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from fastapi import FastAPI, HTTPException
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import sessionmaker
 
@@ -14,8 +14,8 @@ from core.db.models import UserShadow
 from core.models.repository import create_provider, assign_role, update_provider
 from core.chat.audio_transcription import resolve_audio_model
 from tests.services.test_audio_transcription import wav
-from tests.db_support import share_session
 from tests.db_support import memory_engine
+from tests.http_support import make_api_app
 
 
 @pytest.fixture
@@ -24,10 +24,7 @@ def setup(monkeypatch):
     with sessionmaker(bind=engine)() as db:
         db.add(UserShadow(user_id="owner", username="owner", extra_data={"can_use_voice": True}))
         db.commit()
-        app = FastAPI()
-        app.include_router(audio.router)
-        app.dependency_overrides[get_db] = lambda: db
-        share_session(monkeypatch, db)
+        app = make_api_app(audio.router, db_session=db, monkeypatch=monkeypatch)
         auth = audio.audio_transcription.__defaults__[0].dependency
         app.dependency_overrides[auth] = lambda: SimpleNamespace(user_id="owner", public_chat_visitor=None)
         # require_auth creates separate closures for each endpoint.

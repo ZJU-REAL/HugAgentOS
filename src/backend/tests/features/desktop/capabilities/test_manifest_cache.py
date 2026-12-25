@@ -23,18 +23,13 @@ def test_round_trip_is_scoped_to_the_account_session(tmp_path, monkeypatch):
     manifest_cache.save(_state(), KIND_TOOLS, manifest)
     assert manifest_cache.load(_state(), KIND_TOOLS) == manifest
     assert manifest_cache.load(_state("other-login"), KIND_TOOLS) is None
+    manifest_cache.clear_all()
+    assert manifest_cache.load(_state(), KIND_TOOLS) is None
 
 
 def test_tampered_cache_is_ignored(tmp_path, monkeypatch):
     monkeypatch.setenv("HUGAGENT_CAPS_ROOT", str(tmp_path))
     manifest_cache.save(_state(), KIND_TOOLS, {**_tools(), "revision": "forged"})
-    assert manifest_cache.load(_state(), KIND_TOOLS) is None
-
-
-def test_logout_clears_every_snapshot(tmp_path, monkeypatch):
-    monkeypatch.setenv("HUGAGENT_CAPS_ROOT", str(tmp_path))
-    manifest_cache.save(_state(), KIND_TOOLS, _tools())
-    manifest_cache.clear_all()
     assert manifest_cache.load(_state(), KIND_TOOLS) is None
 
 

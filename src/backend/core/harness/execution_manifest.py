@@ -13,6 +13,8 @@ import hashlib
 import json
 import math
 from dataclasses import asdict, dataclass, field, is_dataclass, replace
+from functools import cached_property
+from itertools import groupby
 from enum import Enum
 from pathlib import Path
 from typing import Any, Dict, Iterable, Mapping, Optional, Tuple
@@ -33,8 +35,24 @@ _PUBLIC_CONTEXT_REFS = {
 }
 
 
+def _by_str_key(pair: Tuple[Any, Any]) -> str:
+    return str(pair[0])
+
+
 def _canonical_value(value: Any) -> Any:
     """Convert supported runtime values into deterministic JSON data."""
+    # Exact JSON types first: they are nearly every node of a manifest, and the
+    # generic checks below (dataclass, Enum, Path) are the slow part of a walk.
+    cls = type(value)
+    if cls is str or cls is int or cls is bool or value is None:
+        return value
+    if cls is dict:
+        return {
+            str(key): _canonical_value(item)
+            for key, item in sorted(value.items(), key=_by_str_key)
+        }
+    if cls is list or cls is tuple:
+        return [_canonical_value(item) for item in value]
     if is_dataclass(value) and not isinstance(value, type):
         value = asdict(value)
     if isinstance(value, Enum):
@@ -44,7 +62,7 @@ def _canonical_value(value: Any) -> Any:
     if isinstance(value, Mapping):
         return {
             str(key): _canonical_value(item)
-            for key, item in sorted(value.items(), key=lambda pair: str(pair[0]))
+            for key, item in sorted(value.items(), key=_by_str_key)
         }
     if isinstance(value, (list, tuple)):
         return [_canonical_value(item) for item in value]
@@ -62,33 +80,127 @@ def _canonical_value(value: Any) -> Any:
     return str(value)
 
 
+_CANONICAL_ENCODER = json.JSONEncoder(
+    ensure_ascii=False,
+    sort_keys=True,
+    separators=(",", ":"),
+    allow_nan=False,
+)
+
+
 def canonical_json(value: Any) -> str:
     """RFC-8259-compatible stable JSON used by every manifest hash."""
-    return json.dumps(
-        _canonical_value(value),
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
-    )
+    return _CANONICAL_ENCODER.encode(_canonical_value(value))
+
+
+def _sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def stable_hash(value: Any) -> str:
-    return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
+    return _sha256(canonical_json(value))
+
+
+class _DocumentView(FrozenDict):
+    """Read-only mapping over a canonical document, decoded on first read.
+
+    Evidence travels through ``freeze_json`` (bundles, manifests); being a
+    ``FrozenDict`` lets it pass through untouched, so a document nobody reads
+    is never decoded.
+    """
+
+    __slots__ = ("_document", "_decoded")
+
+    def __init__(self, document: "CanonicalDocument") -> None:  # noqa: D107
+        self._document = document
+        self._decoded: Optional[FrozenDict] = None
+
+    def _view(self) -> FrozenDict:
+        if self._decoded is None:
+            decoded = freeze_json(self._document.load())
+            if not isinstance(decoded, FrozenDict):
+                raise TypeError("a document view requires a JSON object")
+            self._decoded = decoded
+        return self._decoded
+
+    def __getitem__(self, key: str) -> Any:
+        return self._view()[key]
+
+    def __iter__(self):  # noqa: ANN204
+        return iter(self._view())
+
+    def __len__(self) -> int:
+        return len(self._view())
+
+    def __repr__(self) -> str:
+        return repr(self._view())
+
+    def __eq__(self, other: object) -> bool:
+        return self._view() == other
+
+
+@dataclass(frozen=True, eq=False)
+class CanonicalDocument:
+    """One evidence document sealed as its canonical JSON text.
+
+    The text is the single source of truth: the digest is derived from it once,
+    readers decode a detached copy (``load``) or share an immutable view
+    (``view``), and no layer re-serializes or re-hashes what another already did.
+    """
+
+    text: str
+
+    @classmethod
+    def of_json_data(cls, value: Any) -> "CanonicalDocument":
+        """Seal plain JSON data — string keys, JSON scalars, lists and tuples.
+
+        For such data the C encoder alone already produces ``canonical_json``'s
+        exact bytes, so the per-node canonicalization walk is skipped. Producers
+        that build their payload from typed fields use this.
+        """
+        return cls(_CANONICAL_ENCODER.encode(value))
+
+    @cached_property
+    def digest(self) -> str:
+        return _sha256(self.text)
+
+    def load(self) -> Any:
+        """A detached, mutable copy."""
+        return json.loads(self.text)
+
+    @cached_property
+    def view(self) -> FrozenDict:
+        """A shared immutable mapping, decoded on first read."""
+        return _DocumentView(self)
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, CanonicalDocument) and other.text == self.text
+
+    def __hash__(self) -> int:
+        return hash(self.text)
 
 
 def stable_tool_schema_order(
     schemas: Iterable[Mapping[str, Any]],
 ) -> list[Mapping[str, Any]]:
-    """Keep the provider-facing tool prefix stable across registration order."""
+    """Keep the provider-facing tool prefix stable across registration order.
 
-    def _key(schema: Mapping[str, Any]) -> tuple[str, str]:
+    Ordered by name, then by canonical form. Names are unique on any real
+    surface, so the canonical form is serialized only for schemas whose names
+    tie — the order is exactly that of sorting by ``(name, canonical_json)``.
+    """
+
+    def _name(schema: Mapping[str, Any]) -> str:
         function = schema.get("function")
         if not isinstance(function, Mapping):
             function = schema
-        return str(function.get("name") or ""), canonical_json(schema)
+        return str(function.get("name") or "")
 
-    return sorted(list(schemas or []), key=_key)
+    ordered: list[Mapping[str, Any]] = []
+    for _, same_name in groupby(sorted(list(schemas or []), key=_name), key=_name):
+        group = list(same_name)
+        ordered.extend(group if len(group) == 1 else sorted(group, key=canonical_json))
+    return ordered
 
 
 def _token_estimate(text: str) -> int:
@@ -136,24 +248,6 @@ class PromptSectionManifest:
             payload.pop("reference")
         return payload
 
-    @classmethod
-    def from_dict(cls, raw: Mapping[str, Any]) -> "PromptSectionManifest":
-        return cls(
-            id=str(raw.get("id") or ""),
-            origin=str(raw.get("origin") or "unknown"),
-            trust=str(raw.get("trust") or "runtime"),
-            priority=int(raw.get("priority") or 0),
-            cache_class=str(raw.get("cache_class") or "dynamic"),
-            budget=int(raw.get("budget") or 0),
-            token_estimate=int(raw.get("token_estimate") or 0),
-            content_hash=str(raw.get("content_hash") or ""),
-            version=str(raw.get("version") or "1"),
-            reference=(
-                str(raw["reference"]) if raw.get("reference") is not None else None
-            ),
-            sensitive=bool(raw.get("sensitive")),
-        )
-
 
 @dataclass(frozen=True)
 class ToolDefinitionManifest:
@@ -188,8 +282,7 @@ class ExecutionManifest:
     tool_definitions: Tuple[ToolDefinitionManifest, ...]
     context_refs: Mapping[str, Any]
     base_context_hash: str = ""
-    context_manifest_hash: str = ""
-    context_manifest: Mapping[str, Any] = field(default_factory=FrozenDict)
+    context_document: Optional[CanonicalDocument] = field(default=None, repr=False)
     _prompt_contents: Tuple[str, ...] = field(
         default_factory=tuple, repr=False, compare=False
     )
@@ -201,10 +294,11 @@ class ExecutionManifest:
         object.__setattr__(
             self, "base_context_hash", str(self.base_context_hash or self.context_hash)
         )
-        object.__setattr__(
-            self, "context_manifest", freeze_json(self.context_manifest or {})
-        )
         object.__setattr__(self, "_prompt_contents", tuple(self._prompt_contents or ()))
+
+    @property
+    def context_manifest_hash(self) -> str:
+        return self.context_document.digest if self.context_document is not None else ""
 
     def prompt_section_content(self, index: int) -> str:
         """Return transient live plaintext; it is deliberately absent from ``to_dict``."""
@@ -212,39 +306,34 @@ class ExecutionManifest:
             return self._prompt_contents[index]
         return ""
 
-    def with_context_manifest(self, manifest: Mapping[str, Any]) -> "ExecutionManifest":
-        """Bind the sanitized, final model-request context to this execution."""
-        payload = thaw_json(freeze_json(manifest or {}))
-        manifest_hash = stable_hash(payload)
-        base_context_hash = str(self.base_context_hash or self.context_hash)
+    def with_context_manifest(self, document: CanonicalDocument) -> "ExecutionManifest":
+        """Bind the sanitized, final model-request context to this execution.
+
+        The document arrives sealed by its producer, so its digest is reused
+        rather than recomputed from a re-serialized copy.
+        """
+        manifest_hash = document.digest
         context_hash = stable_hash(
             {
-                "base_context_hash": base_context_hash,
+                "base_context_hash": self.base_context_hash,
                 "context_manifest_hash": manifest_hash,
             }
         )
-        aggregate_hash = stable_hash(
-            {
-                "schema_version": self.schema_version,
-                "surface_generation": self.surface_generation,
-                "prompt_hash": self.prompt_hash,
-                "prompt_manifest_hash": self.prompt_manifest_hash,
-                "tool_manifest_hash": self.tool_manifest_hash,
-                "context_hash": context_hash,
-                "context_manifest_hash": manifest_hash,
-            }
-        )
-        return replace(
+        header = self._header()
+        del header["aggregate_hash"]
+        header.update(context_hash=context_hash, context_manifest_hash=manifest_hash)
+        request = replace(
             self,
-            base_context_hash=base_context_hash,
             context_hash=context_hash,
-            context_manifest_hash=manifest_hash,
-            context_manifest=payload,
-            aggregate_hash=aggregate_hash,
+            context_document=document,
+            aggregate_hash=stable_hash(header),
         )
+        # Only context fields changed: the frozen surface evidence is shared.
+        request.__dict__["_surface_evidence"] = self._surface_evidence
+        return request
 
-    def to_dict(self) -> Dict[str, Any]:
-        payload = {
+    def _header(self) -> Dict[str, Any]:
+        return {
             "schema_version": self.schema_version,
             "surface_generation": self.surface_generation,
             "prompt_hash": self.prompt_hash,
@@ -252,19 +341,50 @@ class ExecutionManifest:
             "tool_manifest_hash": self.tool_manifest_hash,
             "context_hash": self.context_hash,
             "aggregate_hash": self.aggregate_hash,
+        }
+
+    def _surface_payload(self) -> Dict[str, Any]:
+        return {
             "prompt_manifest": {
                 "sections": [section.to_dict() for section in self.prompt_sections]
             },
             "tool_manifest": {
                 "definitions": [tool.to_dict() for tool in self.tool_definitions]
             },
-            "context_refs": thaw_json(self.context_refs),
         }
-        if self.context_manifest_hash:
+
+    @cached_property
+    def _surface_evidence(self) -> FrozenDict:
+        """Prompt and tool evidence, frozen once per surface."""
+        payload = self._surface_payload()
+        payload["context_refs"] = self.context_refs
+        return freeze_json(payload)
+
+    def to_dict(self) -> Dict[str, Any]:
+        """A detached, JSON-serializable copy of the evidence."""
+        payload = self._header()
+        payload.update(self._surface_payload())
+        payload["context_refs"] = thaw_json(self.context_refs)
+        if self.context_document is not None:
             payload["base_context_hash"] = self.base_context_hash
             payload["context_manifest_hash"] = self.context_manifest_hash
-            payload["context_manifest"] = thaw_json(self.context_manifest)
+            payload["context_manifest"] = self.context_document.load()
         return payload
+
+    def evidence(self) -> FrozenDict:
+        """The same evidence as ``to_dict``, immutable and without copying.
+
+        The surface part is shared by every request bound to this surface and
+        the context manifest is decoded only when someone reads it, so binding a
+        request costs a handful of keys instead of a deep copy per model call.
+        """
+        payload = self._header()
+        payload.update(self._surface_evidence)
+        if self.context_document is not None:
+            payload["base_context_hash"] = self.base_context_hash
+            payload["context_manifest_hash"] = self.context_manifest_hash
+            payload["context_manifest"] = self.context_document.view
+        return FrozenDict(payload)
 
 
 class PromptManifestBuilder:
@@ -309,7 +429,6 @@ class PromptManifestBuilder:
         self._prompt_contents.append(text)
         return section
 
-
     def prompt_section_sources(self) -> Tuple[Tuple[PromptSectionManifest, str], ...]:
         """Expose live sources to request assembly without persisting plaintext."""
         return tuple(zip(self._prompt_sections, self._prompt_contents))
@@ -346,7 +465,8 @@ class PromptManifestBuilder:
             "permission_policy": permission,
             "recovery_policy": recovery,
         }
-        estimate = _token_estimate(canonical_json(canonical_definition))
+        definition_json = canonical_json(canonical_definition)
+        estimate = _token_estimate(definition_json)
         tool = ToolDefinitionManifest(
             id=name,
             origin=str(origin),
@@ -355,7 +475,7 @@ class PromptManifestBuilder:
             cache_class=str(cache_class),
             budget=max(0, int(budget if budget is not None else estimate)),
             token_estimate=estimate,
-            content_hash=stable_hash(canonical_definition),
+            content_hash=_sha256(definition_json),
             version=str(version or "1"),
             description_hash=stable_hash(description),
             schema_hash=stable_hash(parameters),
@@ -433,13 +553,13 @@ def tool_manifest_from_schemas(
             trust="platform" if name in builtin else "configured_service",
             priority=100,
             cache_class="stable",
-            version="1",
             permission_policy={"decision": "allow", "source": "jx_trusted"},
             recovery_policy={"strategy": "runtime_default"},
         )
 
 
 __all__ = [
+    "CanonicalDocument",
     "ExecutionManifest",
     "MANIFEST_SCHEMA_VERSION",
     "PromptManifestBuilder",

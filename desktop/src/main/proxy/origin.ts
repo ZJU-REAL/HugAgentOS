@@ -51,29 +51,21 @@ export function isModuleAssetRequest(method: string, path: string): boolean {
   );
 }
 
+function isUnder(path: string, prefixes: string[]): boolean {
+  return prefixes.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
+}
+
 /** Sites and their management APIs only live in the cloud. */
 export function isCloudSitePath(path: string): boolean {
-  return (
-    path === '/site' ||
-    path.startsWith('/site/') ||
-    path === '/api/v1/sites' ||
-    path.startsWith('/api/v1/sites/') ||
-    path === '/api/v1/applications' ||
-    path.startsWith('/api/v1/applications/') ||
-    path === '/applications-mcp' ||
-    path.startsWith('/applications-mcp/')
-  );
+  return isUnder(path, ['/site', '/api/v1/sites', '/api/v1/applications', '/applications-mcp']);
 }
 
 /** Paths forwarded to the backend. */
 export function isProxyPath(path: string): boolean {
-  for (const prefix of ['/api', '/files', '/site', '/applications-mcp']) {
-    if (path === prefix || path.startsWith(`${prefix}/`)) return true;
-  }
-  return path.startsWith('/docs/');
+  return isUnder(path, ['/api', '/files', '/site', '/applications-mcp']) || path.startsWith('/docs/');
 }
 
 /** `hg_target=local` appears as an exact query pair. */
 export function queryTargetsLocal(query: string): boolean {
-  return query.split('&').some((pair) => pair === 'hg_target=local');
+  return query.split('&').includes('hg_target=local');
 }

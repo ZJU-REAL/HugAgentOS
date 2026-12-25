@@ -7,6 +7,7 @@ import logging
 from contextlib import aclosing, suppress
 from dataclasses import dataclass
 
+from core.llm.context.compaction import is_compact_command
 from core.llm.context.safety import request_admission_scope
 from core.chat.compaction.progress import progress_scope, report_outcome
 from core.chat.compaction.budget_checkpoint import ContextStopCheckpoint
@@ -20,8 +21,16 @@ class _WorkflowChunk:
     consumed: asyncio.Future
 
 
-def is_compact_command(text: str) -> bool:
-    return text.strip() == "/compact"
+# Reply to /compact for each manual outcome (see core.chat.compaction.manual).
+_MANUAL_REPLIES = {
+    "compacted": "上下文已压缩，可以继续对话。",
+    "nothing": "没有新的对话需要压缩。",
+    "busy": "已有上下文压缩任务正在执行，请稍后重试。",
+    "failed": "上下文压缩未完成，请稍后输入 /compact 重试。",
+    "disabled": "上下文压缩未启用。",
+}
+# Outcomes the coordinator does not report itself, so the stream reports them.
+_UNREPORTED_REASONS = {"disabled": "disabled", "nothing": "not_needed"}
 
 
 async def stream_with_compaction(
@@ -50,32 +59,13 @@ async def stream_with_compaction(
                 progress_scope(sink, chat_id, run_id, context=context),
             ):
                 if is_compact_command(raw_user_message):
-                    from core.config.settings import settings
-                    from core.chat.compaction.service import run_compaction
+                    from core.chat.compaction.manual import compact_chat_now
 
-                    if not settings.compaction.enabled:
-                        await report_outcome(chat_id, run_id, "manual", "skipped", "disabled")
-                        text = "上下文压缩未启用。"
-                    else:
-                        replacement = await run_compaction(chat_id, run_id=run_id)
-                        if replacement is not None:
-                            text = "上下文已压缩，可以继续对话。"
-                        elif latest_progress and latest_progress["status"] in (
-                            "failed",
-                            "interrupted",
-                        ):
-                            text = "上下文压缩未完成，请稍后输入 /compact 重试。"
-                        else:
-                            if latest_progress is None:
-                                await report_outcome(
-                                    chat_id, run_id, "manual", "skipped", "not_needed"
-                                )
-                            text = (
-                                "已有上下文压缩任务正在执行，请稍后重试。"
-                                if latest_progress.get("reason") == "busy"
-                                else "当前上下文无需压缩。"
-                            )
-                    await queue.put({"type": "content", "delta": text})
+                    outcome = (await compact_chat_now(chat_id, run_id=run_id)).outcome
+                    reason = _UNREPORTED_REASONS.get(outcome)
+                    if reason and latest_progress is None:
+                        await report_outcome(chat_id, run_id, "manual", "skipped", reason)
+                    await queue.put({"type": "content", "delta": _MANUAL_REPLIES[outcome]})
                     await queue.put({"type": "meta", "manual_compaction": True})
                 else:
                     async with aclosing(
@@ -102,15 +92,12 @@ async def stream_with_compaction(
         except Exception as exc:
             stopped = admission.stopped
             if stopped is not None:
+                exc = stopped
                 if not stopped.saved:
                     try:
                         await asyncio.to_thread(checkpoint.save, context, stopped)
                     except Exception as checkpoint_error:
                         exc = checkpoint_error
-                    else:
-                        exc = stopped
-                else:
-                    exc = stopped
             if not closing:
                 await queue.put(exc)
             else:
@@ -124,8 +111,12 @@ async def stream_with_compaction(
     try:
         while True:
             try:
-                item = await asyncio.wait_for(queue.get(), timeout=10)
-            except asyncio.TimeoutError:
+                # A deadline on this task, not a task per chunk (wait_for).
+                async with asyncio.timeout(10):
+                    item = await queue.get()
+            except TimeoutError:
+                item = None
+            if item is None:
                 yield {
                     "type": (
                         "model_progress"

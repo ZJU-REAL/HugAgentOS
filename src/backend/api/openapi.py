@@ -11,6 +11,7 @@ envelope without touching any route. ``data`` stays untyped unless
 overridden.
 """
 
+
 def _build_custom_openapi(app):
     from api.openapi_data_schemas import DATA_COMPONENTS, DATA_SCHEMAS
     from api.openapi_edition_schemas import EDITION_DATA_COMPONENTS, EDITION_DATA_SCHEMAS
@@ -18,7 +19,7 @@ def _build_custom_openapi(app):
 
     def _custom_openapi():
         if app.openapi_schema:
-            # The heavy schema is cached, but the brand title is refreshed from the admin-platform config every time (renames take effect immediately)
+            # The heavy schema is cached; the brand title is not, so renames apply immediately.
             app.openapi_schema["info"]["title"] = _docs_title()
             return app.openapi_schema
 
@@ -31,7 +32,6 @@ def _build_custom_openapi(app):
 
         components = schema.setdefault("components", {}).setdefault("schemas", {})
 
-        # Inject business-entity component schemas (from the central registry)
         for name, comp_schema in {**DATA_COMPONENTS, **EDITION_DATA_COMPONENTS}.items():
             if name not in components:
                 components[name] = comp_schema
@@ -80,10 +80,6 @@ def _build_custom_openapi(app):
         envelope_ref = {"$ref": "#/components/schemas/ApiResponseEnvelope"}
 
         def _is_empty_schema(s):
-            if not isinstance(s, dict):
-                return True
-            if not s:
-                return True
             informative_keys = {
                 "$ref",
                 "type",
@@ -96,7 +92,7 @@ def _build_custom_openapi(app):
                 "additionalProperties",
                 "format",
             }
-            return not any(k in s for k in informative_keys)
+            return not (isinstance(s, dict) and any(k in s for k in informative_keys))
 
         def _envelope_schema_for(method_upper: str, path: str) -> dict:
             """Registry hit → allOf merge; otherwise fall back to a plain envelope ref."""
@@ -153,12 +149,14 @@ def _build_custom_openapi(app):
 
     return _custom_openapi
 
+
 def _docs_title() -> str:
+    """Live docs title (product_name + API-docs label) from the admin-platform config.
+
+    Falls back to app.title, already the env brand, when the DB read fails.
+    """
     from api.app import app
-    """Title for the docs pages (Swagger / ReDoc) and OpenAPI info.title — fetched
-    live from the admin-platform config (product_name + API-docs label),
-    removing the hard-coded brand. Falls back to app.title when the DB read
-    fails (already the env brand, no literal "HugAgentOS")."""
+
     try:
         from core.files.content.branding import get_admin_platform_info
 

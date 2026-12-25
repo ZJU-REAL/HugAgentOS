@@ -1,9 +1,4 @@
-"""Trusted current applications and effective discovery/launch decisions.
-
-allowed_apps retains its existing domain: mode commands, automation and external
-apps. It does not become a new whitelist for basic chat, files, projects or settings.
-Plugin declarations are not executable here until their installation host exists.
-"""
+"""Trusted current applications and effective discovery/launch decisions."""
 
 from copy import deepcopy
 
@@ -16,7 +11,10 @@ from features.workbench.constants import BUILTINS
 WHITELIST_BUILTINS = {"automation", "plan_mode"}
 
 
-def definitions(db, user_id=None, include_disabled=False):
+def definitions(db, user_id=None, include_disabled=False, key=None):
+    """Every current application; ``key`` builds only the source that can declare it."""
+    if key is not None and key.startswith("plugin:"):
+        return plugin_items(db, user_id, include_disabled, key)
     values = []
     for identifier, (title, kind, target) in BUILTINS.items():
         values.append(
@@ -38,13 +36,10 @@ def definitions(db, user_id=None, include_disabled=False):
     external_values = external.items(db)
     for item in external_values:
         if item.get("legacyIcon") and not item["declaration"].get("icon"):
-            item["declaration"] = {
-                **item["declaration"], "icon": {"light": item["legacyIcon"]}
-            }
+            item["declaration"] = {**item["declaration"], "icon": {"light": item["legacyIcon"]}}
     values.extend(external_values)
-    from features.workbench.migration_compat import active, app_config
-
-    config = {"apps": []} if active(db) else app_config(db)
+    from features.workbench.migration_compat import active, legacy_app_config
+    config = {"apps": []} if active(db) else legacy_app_config(db)
     for app in config["apps"]:
         values.append(
             {
@@ -66,16 +61,21 @@ def definitions(db, user_id=None, include_disabled=False):
                 },
             }
         )
-    if user_id is not None:
-        from features.workbench import plugin_catalog
-
-        values.extend(plugin_catalog.items(db, user_id, include_disabled=include_disabled))
+    if key is None:
+        values.extend(plugin_items(db, user_id, include_disabled))
     return values
+
+
+def plugin_items(db, user_id, include_disabled, key=None):
+    if user_id is None:
+        return []
+    from features.workbench import plugin_catalog
+
+    return plugin_catalog.items(db, user_id, include_disabled=include_disabled, key=key)
 
 
 # Built-in modules gated by an account capability (the frontend mirrors this in sidebar/items.ts).
 BUILTIN_CAPABILITIES = {"lab": "lab_enabled", "sites": "sites_enabled"}
-
 
 def permitted(item, caps, layout):
     key = item["applicationKey"]
@@ -87,7 +87,6 @@ def permitted(item, caps, layout):
         return capability is None or caps[capability]
     allowed = caps["allowed_apps"]
     return allowed is None or identifier in allowed
-
 
 def project(item, layout):
     value = deepcopy(item)
@@ -103,13 +102,10 @@ def project(item, layout):
     }
     return value
 
-
 def directory(db, user_id):
     caps = resolve_user_capabilities(db, user_id)
     layout = policy.read(db)
-    values = [
-        project(item, layout) for item in definitions(db, user_id) if permitted(item, caps, layout)
-    ]
+    values = [project(item, layout) for item in definitions(db, user_id) if permitted(item, caps, layout)]
     visible = {i["applicationKey"] for i in values}
     return {
         "origin": origin.current(db),
@@ -121,11 +117,10 @@ def directory(db, user_id):
         },
     }
 
-
 def readable(db, user_id, key, include_disabled=False):
     caps = resolve_user_capabilities(db, user_id)
     layout = policy.read(db)
-    for item in definitions(db, user_id, include_disabled=include_disabled):
+    for item in definitions(db, user_id, include_disabled=include_disabled, key=key):
         if item["applicationKey"] == key and permitted(item, caps, layout):
             return project(item, layout)
     external.fail(404, "app_not_found")

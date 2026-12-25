@@ -1,4 +1,4 @@
-"""Shared helpers for the desktop capability routes: gateway HTTP client, capability-token user check, content/secret guards, manifest and bundle responses."""
+"""Shared helpers for the desktop capability routes."""
 from __future__ import annotations
 from typing import Optional
 import httpx
@@ -19,14 +19,12 @@ def client() -> httpx.AsyncClient:
         )
     return desktop_capability_state.gateway_client
 
-
 async def require_capability_user(
     request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(desktop_capability_state.bearer),
 ) -> str:
     from features.desktop.capability.service import verify_capability_token
     from features.desktop.constants import CAPABILITY_DEVICE_HEADER
-
     token = credentials.credentials if credentials else ""
     user_id = await verify_capability_token(
         token,
@@ -38,18 +36,12 @@ async def require_capability_user(
     request.state.desktop_observation_user = user_id
     return user_id
 
-
 def public_content(user_id: str, value, *, bundle: bool = False):
     from features.desktop.capability.service import CapabilityContentRejected, guard_capability_bundle, guard_capability_content
-
     try:
         if callable(value):
             value = value()
-        return (
-            guard_capability_bundle(user_id, value)
-            if bundle
-            else guard_capability_content(user_id, value)
-        )
+        return (guard_capability_bundle(user_id, value) if bundle else guard_capability_content(user_id, value))
     except CapabilityContentRejected:
         raise HTTPException(
             status_code=422,
@@ -59,10 +51,8 @@ def public_content(user_id: str, value, *, bundle: bool = False):
             },
         ) from None
 
-
 def stream_secrets(user_id: str, target: dict) -> set[str]:
     from features.desktop.capability.service import CapabilityContentRejected, gateway_stream_secrets
-
     try:
         return gateway_stream_secrets(user_id, target)
     except CapabilityContentRejected:
@@ -71,10 +61,8 @@ def stream_secrets(user_id: str, target: dict) -> set[str]:
             detail={"code": "integrity_failed", "message": "credential policy unavailable"},
         ) from None
 
-
 async def checked_upstream_bytes(upstream: httpx.Response, secrets: set[str]):
     from features.desktop.capability.service import CapabilityContentRejected, guard_capability_stream
-
     try:
         async for chunk in guard_capability_stream(upstream.aiter_raw(), secrets):
             yield chunk
@@ -86,7 +74,6 @@ async def checked_upstream_bytes(upstream: httpx.Response, secrets: set[str]):
     finally:
         await upstream.aclose()
 
-
 def manifest_response(request: Request, response: Response, manifest: dict):
     etag = f'"{manifest["revision"]}"'
     headers = {"ETag": etag, "Cache-Control": "private, max-age=0, must-revalidate"}
@@ -94,7 +81,6 @@ def manifest_response(request: Request, response: Response, manifest: dict):
         return Response(status_code=304, headers=headers)
     response.headers.update(headers)
     return success_response(data=manifest)
-
 
 def bundle_response(request: Request, resolved):
     if resolved is None:

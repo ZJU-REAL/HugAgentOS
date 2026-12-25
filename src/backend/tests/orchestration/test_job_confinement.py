@@ -1,20 +1,14 @@
-"""A batch job's script runs where a Bash command from the same conversation would.
+"""A batch job's script runs under the same sandbox and verdict as a Bash command; only the provider is fake."""
 
-The script is model-written and on the desktop it is a plain host process, so the
-whole path is exercised here with only the provider replaced: permission verdict,
-ticket, tool, job service, process request.
-"""
-
+import asyncio
 import base64
 import json
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import core.jobs.notifications as notifications
 import core.jobs.owner as owner
 import core.jobs.process as process
 import core.jobs.state as state
-import core.jobs.supervisor as supervisor
 import pytest
 from agentscope.message import ToolCallBlock
 from core.db.models import Job
@@ -25,8 +19,6 @@ from core.sandbox.oslayer import SandboxLaunch
 from core.sandbox.permissions.dispatch_models import CURRENT_PERMISSION_TICKET, PermissionRuntime
 from core.sandbox.permissions.models import Policy
 from core.sandbox.permissions.tool_specs import ToolPermissionRegistry, builtin_tool_permission
-from sqlalchemy.orm import sessionmaker
-from tests.db_support import memory_engine, share_factory
 
 LAUNCH = SandboxLaunch(backend="test", argv_prefix=("confine",))
 
@@ -61,29 +53,18 @@ class HostProvider:
         return {"status": "running", "session_id": "p"}
 
     async def write_stdin(self, sid, **kwargs):
+        # A real poll is a round trip, so the launch sees the running state before the exit.
+        await asyncio.sleep(0.01)
         return {"status": "exited", "exit_code": 3}
 
 
 @pytest.fixture
-def world(monkeypatch, tmp_path):
-    engine = memory_engine()
-    session = sessionmaker(bind=engine)
-    monkeypatch.setattr(state, "SessionLocal", session)
-    share_factory(monkeypatch, session)
-    monkeypatch.setattr(owner.process_state(), "loop", None)
-    monkeypatch.setattr(supervisor.process_state(), "entries", {})
+def world(monkeypatch, job_sessions):
     monkeypatch.delenv("JOB_CALLBACK_URL", raising=False)
-
-    async def no_wake(*args, **kwargs):
-        pass
-
-    monkeypatch.setattr(supervisor, "_maybe_wake", no_wake)
-    monkeypatch.setattr(notifications, "_maybe_wake", no_wake)
     provider = HostProvider()
     monkeypatch.setattr("core.sandbox.get_sandbox_provider", lambda: provider)
     monkeypatch.setattr(process, "get_sandbox_provider", lambda: provider)
-    yield SimpleNamespace(provider=provider, policy=Policy())
-    engine.dispose()
+    return SimpleNamespace(provider=provider, policy=Policy())
 
 
 async def _run_job(world, *, mode="ask", local=True, ticket=True, confine=LAUNCH, **args):
@@ -101,7 +82,7 @@ async def _run_job(world, *, mode="ask", local=True, ticket=True, confine=LAUNCH
     run_job = job_operations(user_id="user", chat_id=None, sandbox_session_id="session")
     with (
         patch("core.config.local_mode.local_mode_enabled", return_value=local),
-        patch("core.harness.registry.local_files.grants_for_gate", return_value=[]),
+        patch("core.harness.registry.local_files.security_for_gate", return_value=([], world.policy)),
         patch("core.harness.registry.local_files.policy_for_gate", return_value=world.policy),
         patch("core.sandbox.permissions.os_gate.confine", return_value=confine),
     ):
@@ -130,10 +111,12 @@ async def test_every_process_of_a_job_carries_the_sandbox(world, mode):
 
 @pytest.mark.asyncio
 async def test_resuming_a_job_confines_it_too(world):
-    first = await _run_job(world, script_path="job.py", wait=True)
+    await _run_job(world, script_path="job.py", wait=True)
     world.provider.requests.clear()
+    with state.SessionLocal() as db:
+        job_id = db.query(Job).one().job_id
 
-    await _run_job(world, action="resume", job_id=first["job_id"], wait=True)
+    await _run_job(world, action="resume", job_id=job_id, wait=True)
 
     started = [r for r in world.provider.requests if r.script_name == "job_runner.sh"]
     assert len(started) == 1

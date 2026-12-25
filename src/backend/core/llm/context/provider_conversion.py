@@ -17,8 +17,17 @@ from core.llm.constants import (
     VISIBILITY_MODEL,
 )
 
+def result_pair_id(
+    raw_id: str, pending: dict[str, list[str]], orphans: dict[str, int]
+) -> str:
+    """The oldest open call with this id that a tool result answers, or a unique orphan id."""
+    if waiting := pending.get(raw_id):
+        return waiting.pop(0)
+    orphans[raw_id] = orphans.get(raw_id, 0) + 1
+    return f"{raw_id}#orphan-result-{orphans[raw_id]}"
+
+
 def items_from_provider_messages(
-    self,
     messages: Sequence[Mapping[str, Any]],
 ) -> list[ContextItem]:
     """Reify an already-formatted provider retry as exact canonical items.
@@ -73,19 +82,12 @@ def items_from_provider_messages(
             continue
         if role == "tool":
             raw_pair_id = str(message.get("tool_call_id") or "")
-            pending = pending_tool_pairs.get(raw_pair_id) or []
-            if pending:
-                pair_id = pending.pop(0)
-            else:
-                occurrence = orphan_results.get(raw_pair_id, 0) + 1
-                orphan_results[raw_pair_id] = occurrence
-                pair_id = f"{raw_pair_id}#orphan-result-{occurrence}"
             defaults = {
                 "kind": KIND_TOOL_RESULT,
                 "origin": "tool:provider_result",
                 "trust": "tool",
                 "priority": 900,
-                "pair_id": pair_id,
+                "pair_id": result_pair_id(raw_pair_id, pending_tool_pairs, orphan_results),
             }
         elif role == "system":
             defaults = {

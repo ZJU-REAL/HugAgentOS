@@ -1,69 +1,34 @@
 """Per-run hooks contributed by installed modules."""
 from __future__ import annotations
-
 from collections.abc import Callable, Iterable, Iterator
 from typing import TYPE_CHECKING, Any
+from core.harness.registry._slot import BundleSlot, CollectionState
 
 if TYPE_CHECKING:
     from core.harness.hooks import HookSpec
 
 HookFactory = Callable[[Any], Iterable["HookSpec"]]
 
+_state = CollectionState(factories=list)
+registration_state = _state.accessor()
+
+_run_slot = BundleSlot("steering", "command_completion")
+run_hook_factories = _run_slot.accessor()
+
 
 def register_hook_factory(factory: HookFactory) -> None:
-    """Register once; invoke afresh for each agent assembly."""
-    if factory not in registration_state().factories:
-        registration_state().factories.append(factory)
+    if factory not in _state.factories:
+        _state.factories.append(factory)
 
 
 def hook_specs(request: Any) -> Iterator[HookSpec]:
-    for factory in tuple(registration_state().factories):
+    for factory in tuple(_state.factories):
         yield from factory(request)
 
 
-# Run-domain policies are created at assembly time, never shared between agents.
-from dataclasses import dataclass, field
-from functools import lru_cache
-
-
-@dataclass
-class RunHookFactories:
-    steering: Callable[[], Any] | None = None
-    command_completion: Callable[[], Iterable[HookSpec]] | None = None
-
-
-@lru_cache(maxsize=1)
-def run_hook_factories() -> RunHookFactories:
-    return RunHookFactories()
-
-
 def register_run_hook_factories(*, steering, command_completion) -> None:
-    factories = run_hook_factories()
-    factories.steering = steering
-    factories.command_completion = command_completion
+    _run_slot.set_fields(steering=steering, command_completion=command_completion)
 
 
-def create_steering_policy():
-    factory = run_hook_factories().steering
-    if factory is None:
-        raise RuntimeError("Run steering policy is not registered")
-    return factory()
-
-
-def command_completion_hooks():
-    factory = run_hook_factories().command_completion
-    if factory is None:
-        raise RuntimeError("Command completion hooks are not registered")
-    return factory()
-
-
-@dataclass
-class RegistrationState:
-    factories: list[HookFactory] = field(default_factory=list)
-
-
-_REGISTRATIONS = RegistrationState()
-
-
-def registration_state() -> RegistrationState:
-    return _REGISTRATIONS
+create_steering_policy = _run_slot.call_field("steering", "Run steering policy is not registered")
+command_completion_hooks = _run_slot.call_field("command_completion", "Command completion hooks are not registered")

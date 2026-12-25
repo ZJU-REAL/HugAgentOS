@@ -3,8 +3,7 @@
 from fastapi import APIRouter, Depends
 
 from personal_agent.api.schemas import ChannelAccount
-from personal_agent.api.dependencies import service
-from personal_agent.api.dependencies import perform
+from personal_agent.api.dependencies import perform, service
 
 router = APIRouter()
 

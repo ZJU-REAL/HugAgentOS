@@ -6,9 +6,7 @@ from features.desktop.capabilities import skills
 
 from types import SimpleNamespace
 
-from features.desktop.capabilities import warmup, skills, dependency, registry, store
-from features.desktop.bridge import client as bridge
-from core.capabilities.skills import loader
+from features.desktop.capabilities import warmup, dependency, registry, store
 
 
 def test_warmup_filters_identity_and_owner(monkeypatch):

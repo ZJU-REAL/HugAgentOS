@@ -7,7 +7,6 @@ from core.infra.time import utc_now
 
 PREFIX = "workbench_state_recovery:"
 
-
 def preserve_before_reset(db, state_row):
     value = state_row.payload
     fingerprint = sha256(

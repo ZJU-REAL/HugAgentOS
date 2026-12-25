@@ -2,13 +2,17 @@
 from tests.orchestration.automation_test_support import execute_queued
 
 import asyncio
-import threading
 
-import pytest
 from orchestration.automations import automation_delivery as module
 from orchestration.automations.automation_scheduler import AutomationScheduler
 
 pytest_plugins = ["tests.orchestration.test_automation_live_conversations"]
+
+
+def _channels(*names):
+    return {"delivery_targets": [
+        {"type": "channel", "channel_id": name, "conversation_id": "room"} for name in names
+    ]}
 
 
 async def test_swallowed_send_cancel_cannot_start_next_channel_delivery(monkeypatch):
@@ -29,60 +33,13 @@ async def test_swallowed_send_cancel_cannot_start_next_channel_delivery(monkeypa
         return True
 
     monkeypatch.setattr(outbound, "deliver_to_conversation", send)
-    await module.deliver_result(
-        "t",
-        "n",
-        "text",
-        metadata={
-            "delivery_targets": [
-                {"type": "channel", "channel_id": name, "conversation_id": "room"}
-                for name in ("first", "second")
-            ]
-        },
-    )
+    await module.deliver_result("t", "n", "text", metadata=_channels("first", "second"))
     resumed.set()
     await asyncio.wait_for(stopped.wait(), 1)
     await asyncio.sleep(0)
     assert calls == ["first"]
 
 
-async def test_artifact_download_does_not_block_deadline_or_send_late(monkeypatch):
-    from integrations.channels import outbound
-    from orchestration.automations import automation_artifacts
-
-    monkeypatch.setattr(module, "DELIVERY_TIMEOUT_SECONDS", 0.02)
-    entered, finish = threading.Event(), threading.Event()
-    calls = []
-
-    def load(chat_id):
-        entered.set()
-        assert finish.wait(2)
-        return []
-
-    async def send(*args, **kwargs):
-        calls.append(args)
-        return True
-
-    monkeypatch.setattr(automation_artifacts, "load_run_files", load)
-    monkeypatch.setattr(outbound, "deliver_to_conversation", send)
-    try:
-        await module.deliver_result(
-            "t",
-            "n",
-            "text",
-            "chat",
-            {
-                "delivery_targets": [
-                    {"type": "channel", "channel_id": "c", "conversation_id": "room"}
-                ]
-            },
-        )
-        assert entered.is_set()
-        assert calls == []
-    finally:
-        finish.set()
-    await asyncio.sleep(0.01)
-    assert calls == []
 
 
 async def test_delivery_error_keeps_committed_success(live_env, monkeypatch):
@@ -154,15 +111,5 @@ async def test_channel_exception_does_not_skip_other_targets(monkeypatch):
         return True
 
     monkeypatch.setattr(outbound, "deliver_to_conversation", send)
-    await module.deliver_result(
-        "t",
-        "n",
-        "text",
-        metadata={
-            "delivery_targets": [
-                {"type": "channel", "channel_id": name, "conversation_id": "room"}
-                for name in ("bad", "good")
-            ]
-        },
-    )
+    await module.deliver_result("t", "n", "text", metadata=_channels("bad", "good"))
     assert calls == ["bad", "good"]

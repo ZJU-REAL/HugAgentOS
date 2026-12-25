@@ -1,75 +1,59 @@
-"""The manifest and AgentScope request must consume one frozen surface."""
+"""Requests that do not fit the window are refused or trimmed whole, never mangled."""
 
-from __future__ import annotations
+import json
 
 import pytest
 from agentscope.message import UserMsg
 from agentscope.tool import FunctionTool, ToolChunk
-from core.llm.context.rendering import next_request_sequence, render_context_item
-from core.llm.context.items import make_text_context_item
-from core.models.constants import IMAGE_TOKEN_RESERVE
+from core.llm.context import attachment_hook
+from core.llm.context.safety import ContextBudgetExceeded
 from core.llm.runtime.manifest_agent import ManifestBoundAgent
 from core.llm.runtime.message_compat import session_to_msgs
+from core.llm.runtime.state import AgentRuntimeState
 from core.llm.tools.ontology_toolkit import OntologyFilteredToolkit
-from tests.llm.test_execution_surface_snapshot import CaptureModel
-from core.llm.constants import KIND_USER_INPUT, POLICY_NEVER
+from core.models.constants import IMAGE_TOKEN_RESERVE
+from tests.llm.conftest import CaptureModel
+from tests.llm.context_test_support import request_message
+from tests.orchestration.hook_support import make_adapter
 
 
 @pytest.mark.asyncio
 async def test_public_reply_does_not_invent_message_budget_when_window_is_consumed():
-    model = CaptureModel()
-    model.context_size = 5
-
     def oversized_tool() -> ToolChunk:
         """A deliberately oversized schema reserve."""
         return ToolChunk(content=[])
 
-    toolkit = OntologyFilteredToolkit(
-        tools=[FunctionTool(oversized_tool, description="schema" * 200)]
-    )
+    model = CaptureModel(context_size=5)
+    tool = FunctionTool(oversized_tool, description="schema" * 200)
     agent = ManifestBoundAgent(
         name="zero-budget-test",
         system_prompt="rules",
         model=model,
-        toolkit=toolkit,
+        toolkit=OntologyFilteredToolkit(tools=[tool]),
     )
-
-    from core.llm.context.safety import ContextBudgetExceeded
-
     with pytest.raises(ContextBudgetExceeded):
         await agent.reply(UserMsg(name="user", content="current"))
     assert model.calls == []
-
     assert agent.request_context_manifest["total_budget"] == 0
     assert agent.request_context_manifest["budget_details"]["message_budget"] == 0
 
 
 @pytest.mark.asyncio
 async def test_public_multimodal_request_keeps_or_drops_each_image_whole(monkeypatch):
-    from core.llm.context import attachment_hook as mw
-    from core.llm.runtime.state import AgentRuntimeState
-    from tests.orchestration.hook_support import make_adapter
-
+    files = attachment_hook.file_context
+    monkeypatch.setattr(files, "build_file_context", lambda _files: "TEXT-FILE-EVIDENCE")
+    monkeypatch.setattr(attachment_hook, "supports_native_images", lambda state: True)
     monkeypatch.setattr(
-        mw.file_context,
-        "build_file_context",
-        lambda files: "TEXT-FILE-EVIDENCE",
+        files, "fetch_image_base64", lambda file, user_id=None: ("A" * 4_000, "image/png")
     )
-    monkeypatch.setattr(mw, "supports_native_images", lambda state: True)
-    monkeypatch.setattr(
-        mw.file_context,
-        "fetch_image_base64",
-        lambda file, user_id=None: ("A" * 4_000, "image/png"),
-    )
-    model = CaptureModel()
     # Room for one image reserve and the surrounding text, never for two.
-    model.context_size = IMAGE_TOKEN_RESERVE + 376
+    model = CaptureModel(context_size=IMAGE_TOKEN_RESERVE + 376)
     agent = ManifestBoundAgent(
         name="image-budget-test",
         system_prompt="rules",
         model=model,
         toolkit=OntologyFilteredToolkit(),
-        middlewares=[make_adapter(mw.attachment_context_hook())],
+        middlewares=[make_adapter(attachment_hook.attachment_context_hook())],
         state=AgentRuntimeState(
             uploaded_files=[
                 {"file_id": "doc", "name": "notes.txt", "mime_type": "text/plain"},
@@ -80,56 +64,24 @@ async def test_public_multimodal_request_keeps_or_drops_each_image_whole(monkeyp
             user_id="user-1",
         ),
     )
-    agent.state.context.extend(
-        session_to_msgs(
-            [
-                {"role": "user", "content": "older question"},
-                {"role": "assistant", "content": "older answer"},
-            ]
-        )
-    )
-    request_seq = next_request_sequence(agent.state.context)
-    current = render_context_item(
-        make_text_context_item(
-            "inspect the images",
-            item_id=f"request:{request_seq}",
-            kind=KIND_USER_INPUT,
-            origin="user:chat",
-            trust="user",
-            created_seq=request_seq,
-            priority=1_000,
-            token_budget=100_000,
-            truncation_policy=POLICY_NEVER,
-        )
-    )
+    history = [{"role": "user", "content": "older question"}]
+    agent.state.context.extend(session_to_msgs(history))
+    await agent.reply(request_message(agent.state.context, "inspect the images"))
 
-    await agent.reply(current)
-
-    blocks = [block for message in model.calls[0]["messages"] for block in message.content]
-    data_blocks = [
-        block
-        for block in blocks
-        if (block.get("type") if isinstance(block, dict) else getattr(block, "type", "")) == "data"
+    messages = model.calls[0]["messages"]
+    blocks = [
+        block if isinstance(block, dict) else block.model_dump(mode="json")
+        for message in messages
+        for block in message.content
     ]
-    assert len(data_blocks) == 1
-    data_payload = (
-        data_blocks[0]
-        if isinstance(data_blocks[0], dict)
-        else data_blocks[0].model_dump(mode="json")
-    )
-    assert data_payload["source"]["data"] == "A" * 4_000
-    assert not any(isinstance(block, str) and '"type":"data"' in block for block in blocks)
-    assert model.calls[0]["messages"][-1].get_text_content() == "inspect the images"
-    assert any(
-        "TEXT-FILE-EVIDENCE" in message.get_text_content()
-        for message in model.calls[0]["messages"][:-1]
-    )
+    [image] = [block for block in blocks if block["type"] == "data"]
+    assert image["source"]["data"] == "A" * 4_000
+    assert '\\"type\\":' not in json.dumps(blocks), "an image must not degrade to JSON text"
+    texts = [message.get_text_content() or "" for message in messages]
+    assert texts[-1] == "inspect the images"
+    assert any("TEXT-FILE-EVIDENCE" in text for text in texts[:-1])
     manifest = agent.request_context_manifest
-    attachment_entries = [
-        entry
-        for section in ("included", "excluded")
-        for entry in manifest[section]
-        if entry["kind"] == "attachment"
-    ]
-    assert len(attachment_entries) == 4  # file evidence + image prefix + two atomic images
-    assert sum(entry["action"] == "excluded" for entry in attachment_entries) == 1
+    entries = [*manifest["included"], *manifest["excluded"]]
+    actions = [entry["action"] for entry in entries if entry["kind"] == "attachment"]
+    # File evidence, the image prefix and two atomic images.
+    assert len(actions) == 4 and actions.count("excluded") == 1

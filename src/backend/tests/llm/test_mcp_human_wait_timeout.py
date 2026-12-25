@@ -1,271 +1,204 @@
 """Human waits do not consume the active MCP invocation budget."""
+
 import asyncio
-import uuid
 import json
-import socket
+import uuid
 from contextlib import asynccontextmanager
 
-import uvicorn
+import pytest
+from core.llm.tools import user_questions as uq
+from mcp import types
+from mcp.server.mcpserver import Context, MCPServer
 from starlette.applications import Starlette
 from starlette.responses import Response, StreamingResponse
 from starlette.routing import Route
+from tests.llm.conftest import pending_on, running
+from tests.llm.mcp_test_support import (
+    by_kind,
+    connected,
+    http_cfg,
+    probe_server,
+    run_binding,
+    serve_app,
+)
 
-import pytest
-from mcp import types
-from mcp.server.mcpserver import Context, MCPServer
+pytestmark = pytest.mark.usefixtures("local_interactions")
 
-from core.llm.mcp.lifetime import discover
-from core.llm.tools import user_questions as uq
-from tests.llm.test_mcp_parallel_execution import probe_server
-from tests.llm.test_mcp_runtime_pool import _run
+_FORM = {
+    "type": "object",
+    "properties": {"color": {"type": "string"}},
+    "required": ["color"],
+}
 
 
 def question_server():
     server = MCPServer("human-budget")
 
     @server.tool()
-    async def choose(ctx: Context, before: float = 0, after: float = 0, questions: int = 1) -> str | types.InputRequiredResult:
+    async def choose(
+        ctx: Context, before: float = 0, after: float = 0, questions: int = 1
+    ) -> str | types.InputRequiredResult:
         if ctx.input_responses:
             await asyncio.sleep(after)
             answer = ctx.input_responses["choice"]
             return answer.action + ":" + str((answer.content or {}).get("color", ""))
         await asyncio.sleep(before)
-        return types.InputRequiredResult(input_requests={key: types.ElicitRequest(
-            params=types.ElicitRequestFormParams(message="Choose a color", requested_schema={
-                "type": "object", "properties": {"color": {"type": "string"}}, "required": ["color"],
-            }),
-        ) for key in ("choice", "second")[:questions]})
+        params = types.ElicitRequestFormParams(message="Choose a color", requested_schema=_FORM)
+        asked = ("choice", "second")[:questions]
+        return types.InputRequiredResult(
+            input_requests={key: types.ElicitRequest(params=params) for key in asked}
+        )
+
     return server
 
 
-async def pending_question(chat):
-    async with asyncio.timeout(5):
-        while True:
-            pending = await uq.get_all_pending_shared(chat)
-            if pending:
-                return pending[0]
-            await asyncio.sleep(.01)
-
-
-@pytest.mark.asyncio
-async def test_answer_after_execution_budget_still_resumes_real_mcp_call():
+@asynccontextmanager
+async def asking(cfg):
+    """A connected server whose questions go to a fresh chat; yields the chat and its resource."""
     chat = "mcp-wait-" + uuid.uuid4().hex
+    async with connected("human", cfg, interactions=run_binding(chat=chat)) as resource:
+        yield chat, resource
+
+
+async def answer(chat, question):
+    blue = [{"id": "color", "custom": "blue"}]
+    assert (await uq.answer_shared(chat, question["request_id"], blue))["ok"]
+
+
+async def test_answer_after_execution_budget_still_resumes_real_mcp_call():
     async with probe_server(question_server()) as (url, _):
-        resource = await discover("human-budget", {
-            "transport": "streamable_http", "url": url, "execution_timeout": .5, "transport_timeout": .15,
-        }, interactions=_run("unused", chat=chat))
-        task = asyncio.create_task(resource.tools[0](after=.25))
-        try:
-            question = await pending_question(chat)
-            await asyncio.sleep(.7)
-            assert not task.done(), "Human wait consumed the MCP execution budget"
-            reply = await uq.answer_shared(chat, question["request_id"], [{"id": "color", "custom": "blue"}])
-            assert reply["ok"]
-            result = await asyncio.wait_for(task, 3)
-            assert "accept:blue" in str(result.content)
-            assert not await uq.get_all_pending_shared(chat)
-        finally:
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
-            await resource.close()
+        cfg = http_cfg(url, execution_timeout=0.5, transport_timeout=0.15)
+        async with asking(cfg) as (chat, resource):
+            async with running(resource.tools[0](after=0.25)) as [task]:
+                [question] = await pending_on(uq, chat)
+                await asyncio.sleep(0.7)
+                assert not task.done(), "Human wait consumed the MCP execution budget"
+                await answer(chat, question)
+                assert "accept:blue" in str((await asyncio.wait_for(task, 3)).content)
+                assert not await uq.get_all_pending_shared(chat)
 
 
-@pytest.mark.asyncio
 async def test_answer_resumes_remaining_budget_instead_of_resetting_it():
-    chat = "mcp-remaining-" + uuid.uuid4().hex
     async with probe_server(question_server()) as (url, _):
-        resource = await discover("human-budget", {
-            "transport": "streamable_http", "url": url, "execution_timeout": .8,
-        }, interactions=_run("unused", chat=chat))
-        # Each server phase fits the budget alone; their sum must still time out.
-        task = asyncio.create_task(resource.tools[0](before=.5, after=.5))
-        try:
-            question = await pending_question(chat)
-            await asyncio.sleep(1)
-            assert not task.done()
-            assert (await uq.answer_shared(chat, question["request_id"], [
-                {"id": "color", "custom": "blue"},
-            ]))["ok"]
-            result = await asyncio.wait_for(task, 2)
-            assert result.metadata.get("outcome_unknown") is True
-            assert "TimeoutError" in str(result.content)
-        finally:
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
-            await resource.close()
+        async with asking(http_cfg(url, execution_timeout=0.8)) as (chat, resource):
+            # Each server phase fits the budget alone; their sum must still time out.
+            async with running(resource.tools[0](before=0.5, after=0.5)) as [task]:
+                [question] = await pending_on(uq, chat)
+                await asyncio.sleep(1)
+                assert not task.done()
+                await answer(chat, question)
+                result = await asyncio.wait_for(task, 2)
+                assert result.metadata.get("outcome_unknown") is True
+                assert "TimeoutError" in str(result.content)
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("cancel_call", [False, True])
 async def test_cancellation_during_human_wait_cleans_pending_question(cancel_call):
-    chat = "mcp-cancel-" + uuid.uuid4().hex
     async with probe_server(question_server()) as (url, _):
-        resource = await discover("human-budget", {
-            "transport": "streamable_http", "url": url, "execution_timeout": .5,
-        }, interactions=_run("unused", chat=chat))
-        task = asyncio.create_task(resource.tools[0]())
-        try:
-            question = await pending_question(chat)
-            await asyncio.sleep(.7)
-            assert not task.done()
-            if cancel_call:
-                task.cancel()
-                with pytest.raises(asyncio.CancelledError):
-                    await asyncio.wait_for(task, 2)
-            else:
-                assert (await uq.cancel_shared(chat, question["request_id"]))["ok"]
-                assert "cancel:" in str((await asyncio.wait_for(task, 2)).content)
-            assert not await uq.get_all_pending_shared(chat)
-        finally:
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
-            await resource.close()
+        async with asking(http_cfg(url, execution_timeout=0.5)) as (chat, resource):
+            async with running(resource.tools[0]()) as [task]:
+                [question] = await pending_on(uq, chat)
+                if cancel_call:
+                    task.cancel()
+                    with pytest.raises(asyncio.CancelledError):
+                        await asyncio.wait_for(task, 2)
+                else:
+                    assert (await uq.cancel_shared(chat, question["request_id"]))["ok"]
+                    assert "cancel:" in str((await asyncio.wait_for(task, 2)).content)
+                assert not await uq.get_all_pending_shared(chat)
+
+
+async def test_overlapping_questions_keep_budget_paused_until_last_answer():
+    async with probe_server(question_server()) as (url, _):
+        async with asking(http_cfg(url, execution_timeout=0.5)) as (chat, resource):
+            async with running(resource.tools[0](questions=2)) as [task]:
+                for question in await pending_on(uq, chat, 2):
+                    await asyncio.sleep(0.7)
+                    assert not task.done()
+                    await answer(chat, question)
+                assert "accept:blue" in str((await asyncio.wait_for(task, 3)).content)
+
+
+async def test_waiting_call_does_not_pause_another_invocations_budget():
+    async with probe_server(question_server()) as (url, _):
+        cfg = http_cfg(url, execution_timeout=0.5)
+        async with asking(cfg) as (chat, waiting), asking(cfg) as (_, working):
+            async with running(waiting.tools[0]()) as [task]:
+                [question] = await pending_on(uq, chat)
+                result = await asyncio.wait_for(working.tools[0](before=1), 2)
+                assert result.metadata.get("outcome_unknown") is True
+                assert not task.done()
+                await answer(chat, question)
+                assert "accept:blue" in str((await asyncio.wait_for(task, 3)).content)
 
 
 @asynccontextmanager
 async def legacy_server():
-    # A real pre-2026 protocol peer: negotiate initialize and issue a callback
-    # while tools/call remains outstanding (unlike modern InputRequiredResult).
+    """A real pre-2026 peer: it negotiates ``initialize`` and asks back while the
+    invocation is outstanding (unlike the modern InputRequiredResult)."""
     messages = asyncio.Queue()
-    tool_id = None
-    invocation_method = None
+    invocation = {}
+    listings = {
+        "initialize": {
+            "protocolVersion": "2025-11-25",
+            "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
+            "serverInfo": {"name": "legacy-human-budget", "version": "1"},
+        },
+        "tools/list": {
+            "tools": [{"name": "choose", "inputSchema": {"type": "object", "properties": {}}}]
+        },
+        "resources/list": {"resources": [{"uri": "test://color", "name": "color"}]},
+        "resources/templates/list": {"resourceTemplates": []},
+        "prompts/list": {"prompts": [{"name": "color"}]},
+    }
 
     async def stream(request):
         async def events():
             yield "event: endpoint\ndata: /messages/\n\n"
             while True:
                 yield "event: message\ndata: " + json.dumps(await messages.get()) + "\n\n"
+
         return StreamingResponse(events(), media_type="text/event-stream")
 
+    def answered(result):
+        text = result["action"] + ":" + result.get("content", {}).get("color", "")
+        content = {"type": "text", "text": text}
+        return {
+            "resources/read": {"contents": [{"uri": "test://color", "text": text}]},
+            "prompts/get": {"messages": [{"role": "user", "content": content}]},
+            "tools/call": {"content": [content]},
+        }[invocation["method"]]
+
     async def post(request):
-        nonlocal tool_id, invocation_method
         body = await request.json()
-        method = body.get("method")
-        ident = body.get("id")
-        result = {}
+        method, ident = body.get("method"), body.get("id")
+        reply = {"id": ident, "result": listings.get(method, {})}
         if method == "server/discover":
-            await messages.put({"jsonrpc": "2.0", "id": ident,
-                                "error": {"code": -32601, "message": "Method not found"}})
-            return Response(status_code=202)
-        if method == "initialize":
-            result = {"protocolVersion": "2025-11-25", "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
-                      "serverInfo": {"name": "legacy-human-budget", "version": "1"}}
-        elif method == "tools/list":
-            result = {"tools": [{"name": "choose", "inputSchema": {"type": "object", "properties": {}}}]}
-        elif method == "resources/list":
-            result = {"resources": [{"uri": "test://color", "name": "color"}]}
-        elif method == "resources/templates/list":
-            result = {"resourceTemplates": []}
-        elif method == "prompts/list":
-            result = {"prompts": [{"name": "color"}]}
+            reply = {"id": ident, "error": {"code": -32601, "message": "Method not found"}}
         elif method in {"tools/call", "resources/read", "prompts/get"}:
-            tool_id = ident
-            invocation_method = method
-            await messages.put({"jsonrpc": "2.0", "id": "question", "method": "elicitation/create",
-                                "params": {"mode": "form", "message": "Choose a color",
-                                           "requestedSchema": {"type": "object",
-                                               "properties": {"color": {"type": "string"}}, "required": ["color"]}}})
-            return Response(status_code=202)
+            invocation.update(id=ident, method=method)
+            params = {"mode": "form", "message": "Choose a color", "requestedSchema": _FORM}
+            reply = {"id": "question", "method": "elicitation/create", "params": params}
         elif method is None and ident == "question":
-            answer = body["result"]
-            ident = tool_id
-            text = answer["action"] + ":" + answer.get("content", {}).get("color", "")
-            if invocation_method == "resources/read":
-                result = {"contents": [{"uri": "test://color", "text": text}]}
-            elif invocation_method == "prompts/get":
-                result = {"messages": [{"role": "user", "content": {"type": "text", "text": text}}]}
-            else:
-                result = {"content": [{"type": "text", "text": text}]}
+            reply = {"id": invocation["id"], "result": answered(body["result"])}
         if ident is not None:
-            await messages.put({"jsonrpc": "2.0", "id": ident, "result": result})
+            await messages.put({"jsonrpc": "2.0", **reply})
         return Response(status_code=202)
 
-    app = Starlette(routes=[Route("/sse", stream), Route("/messages/", post, methods=["POST"])])
-    sock = socket.socket()
-    sock.bind(("127.0.0.1", 0))
-    http = uvicorn.Server(uvicorn.Config(app, log_level="error"))
-    task = asyncio.create_task(http.serve(sockets=[sock]))
-    try:
-        async with asyncio.timeout(5):
-            while not http.started:
-                if task.done():
-                    await task
-                await asyncio.sleep(.01)
-        yield f"http://127.0.0.1:{sock.getsockname()[1]}/sse"
-    finally:
-        http.should_exit = True
-        await asyncio.wait_for(task, 5)
-        sock.close()
+    routes = [Route("/sse", stream), Route("/messages/", post, methods=["POST"])]
+    async with serve_app(Starlette(routes=routes)) as base:
+        yield base + "/sse"
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["tool", "resource", "prompt"])
 async def test_legacy_sse_request_clock_also_excludes_human_wait(kind):
-    chat = "mcp-legacy-" + uuid.uuid4().hex
     async with legacy_server() as url:
-        resource = await discover("legacy-human-budget", {
-            "transport": "sse", "url": url, "execution_timeout": .5,
-        }, interactions=_run("unused", chat=chat))
-        tool = next(tool for tool in resource.tools if getattr(tool, "kind", "tool") == kind)
-        task = asyncio.create_task(tool())
-        try:
-            question = await pending_question(chat)
-            await asyncio.sleep(.7)
-            assert not task.done(), "Legacy SDK request timeout interrupted the human wait"
-            assert (await uq.answer_shared(chat, question["request_id"], [
-                {"id": "color", "custom": "blue"},
-            ]))["ok"]
-            assert "accept:blue" in str((await asyncio.wait_for(task, 3)).content)
-        finally:
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
-            await resource.close()
-
-
-@pytest.mark.asyncio
-async def test_overlapping_questions_keep_budget_paused_until_last_answer():
-    chat = "mcp-overlap-" + uuid.uuid4().hex
-    async with probe_server(question_server()) as (url, _):
-        resource = await discover("human-budget", {
-            "transport": "streamable_http", "url": url, "execution_timeout": .5,
-        }, interactions=_run("unused", chat=chat))
-        task = asyncio.create_task(resource.tools[0](questions=2))
-        try:
-            async with asyncio.timeout(5):
-                while len(pending := await uq.get_all_pending_shared(chat)) < 2:
-                    await asyncio.sleep(.01)
-            for question in pending:
-                await asyncio.sleep(.7)
-                assert not task.done()
-                assert (await uq.answer_shared(chat, question["request_id"], [
-                    {"id": "color", "custom": "blue"},
-                ]))["ok"]
-            assert "accept:blue" in str((await asyncio.wait_for(task, 3)).content)
-        finally:
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
-            await resource.close()
-
-
-@pytest.mark.asyncio
-async def test_waiting_call_does_not_pause_another_invocations_budget():
-    chat = "mcp-isolated-" + uuid.uuid4().hex
-    async with probe_server(question_server()) as (url, _):
-        cfg = {"transport": "streamable_http", "url": url, "execution_timeout": .5}
-        waiting = await discover("human-budget", cfg, interactions=_run("unused", chat=chat))
-        working = await discover("human-budget", cfg, interactions=_run("unused", chat=chat + "-other"))
-        task = asyncio.create_task(waiting.tools[0]())
-        try:
-            question = await pending_question(chat)
-            result = await asyncio.wait_for(working.tools[0](before=1), 2)
-            assert result.metadata.get("outcome_unknown") is True
-            assert not task.done()
-            assert (await uq.answer_shared(chat, question["request_id"], [
-                {"id": "color", "custom": "blue"},
-            ]))["ok"]
-            assert "accept:blue" in str((await asyncio.wait_for(task, 3)).content)
-        finally:
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
-            await waiting.close()
-            await working.close()
+        cfg = {"transport": "sse", "url": url, "execution_timeout": 0.5}
+        async with asking(cfg) as (chat, resource):
+            tool = resource.tools[0] if kind == "tool" else by_kind(resource)[kind]
+            async with running(tool()) as [task]:
+                [question] = await pending_on(uq, chat)
+                await asyncio.sleep(0.7)
+                assert not task.done(), "Legacy SDK request timeout interrupted the human wait"
+                await answer(chat, question)
+                assert "accept:blue" in str((await asyncio.wait_for(task, 3)).content)

@@ -9,7 +9,6 @@ def current_account_profile() -> Optional[str]:
     """Profile id of the cloud account this device is currently bridged to."""
     from core.capabilities.manifest_protocol import token_subject
     from features.desktop.bridge.identity import get_state
-
     st = get_state()
     if not st:
         return None
@@ -18,11 +17,9 @@ def current_account_profile() -> Optional[str]:
         return None
     return profile_id(str(st["cloud_base"]), subject)
 
-
 def current_local_user_id() -> Optional[str]:
     """Map the signed stable cloud subject to this device's shadow-user ID."""
     from features.desktop.bridge.identity import get_identity_state
-
     identity = get_identity_state()
     # 本机影子用户按壳送来的命名空间标识建档（cloud:<host>:<port>:<ucid>），
     # 查找必须用同一标识，而不是凭据里的原始云端 id。
@@ -35,7 +32,6 @@ def current_local_user_id() -> Optional[str]:
     if hit is not None:
         return hit
     from core.db.models import UserShadow
-
     with registry._session() as db:
         row = db.query(UserShadow).filter(UserShadow.user_center_id == center).first()
         if row is None:
@@ -43,10 +39,8 @@ def current_local_user_id() -> Optional[str]:
         skills_state.shadow_user_ids[center] = str(row.user_id)
         return skills_state.shadow_user_ids[center]
 
-
 def account_authorized_for(user_id: Optional[str]) -> bool:
     from features.desktop.bridge.identity import get_state
-
     st = get_state()
     if not st or not str(st.get("token") or "").startswith("dcap2."):
         return False

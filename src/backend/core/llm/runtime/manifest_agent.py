@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import inspect
 import logging
-from typing import Any, Callable, Optional
+from dataclasses import dataclass
+from functools import cached_property
+from typing import Any, Callable, Mapping, Optional
 
 from agentscope.agent import Agent, InjectionConfig
 from core.llm.context.adapter import AgentScopeContextAdapter
@@ -13,8 +15,21 @@ from core.llm.context.content import estimate_context_tokens
 from core.models.context_window import usable_context_window
 from core.models.constants import FALLBACK_CONTEXT_WINDOW
 from core.llm.context.safety import enforce_context_budget
+from core.models.tool_schemas import derived
 
 logger = logging.getLogger(__name__)
+
+_TOOL_RESERVE_KEY = ("context_tool_reserve_tokens",)
+
+
+@dataclass
+class _FittedRequest:
+    """One request's context assembled for one context window."""
+
+    assembly: Any
+    # The rendered messages; ``None`` for the request's own window, whose
+    # messages are the ones the model is already being called with.
+    messages: Optional[list[Any]] = None
 
 
 class ManifestBoundAgent(Agent):
@@ -26,11 +41,40 @@ class ManifestBoundAgent(Agent):
         kwargs.setdefault("injection_config", InjectionConfig(inject_runtime_state=False))
         super().__init__(*args, **kwargs)
         self._context_adapter_factory = context_adapter_factory or AgentScopeContextAdapter
-        self._tool_reserve_memo: Optional[tuple[int, int]] = None
 
     @property
     def context_adapter_factory(self):  # noqa: ANN201
         return self._context_adapter_factory
+
+    @cached_property
+    def _context_adapter(self) -> Any:
+        """One adapter for every request of this agent, so it keeps its memo."""
+        return self._context_adapter_factory()
+
+    @cached_property
+    def _fallback_context_adapter(self) -> Any:
+        """The adapter that refits rendered requests to failover windows.
+
+        Its input is the primary request's rendered messages, not the agent's
+        state, so it keeps a memo of its own: sharing the primary adapter would
+        replace that memo with these items after every failover switch.
+        """
+        return self._context_adapter_factory()
+
+    def _reference_items(self, base_manifest: Any) -> list[Any]:
+        """Prompt-side items of the bound surface, derived once per surface.
+
+        ``bind_execution_surface`` replaces the manifest object whenever the
+        surface changes, so the object itself is the key.
+        """
+        memo = getattr(self, "_jx_reference_items", None)
+        if memo is None or memo[0] is not base_manifest:
+            memo = (
+                base_manifest,
+                self._context_adapter.reference_items_from_execution_manifest(base_manifest),
+            )
+            self._jx_reference_items = memo
+        return memo[1]
 
     async def compress_context(self, context_config=None, instructions=None) -> None:  # noqa: ANN001
         """Disable AgentScope's second, opaque context selector.
@@ -44,9 +88,10 @@ class ManifestBoundAgent(Agent):
         del context_config, instructions
 
     @property
-    def request_context_manifest(self) -> dict[str, Any]:
+    def request_context_manifest(self) -> Mapping[str, Any]:
+        """The latest request's context manifest, shared and read-only."""
         assembly = getattr(self, "_jx_context_assembly", None)
-        return assembly.manifest if assembly is not None else {}
+        return assembly.payload if assembly is not None else {}
 
     @property
     def execution_manifest(self) -> Any:
@@ -78,14 +123,14 @@ class ManifestBoundAgent(Agent):
         self._jx_execution_manifest = manifest
         self._jx_asset_bundle = None
 
-    async def _publish_context_assembly(self, assembly: Any, base_manifest: Any) -> None:
+    async def _publish_context_assembly(self, fitted: _FittedRequest, base_manifest: Any) -> None:
         """Publish one final assembly through the same evidence listener."""
+        assembly = fitted.assembly
         self._jx_context_assembly = assembly
-        self._jx_context_manifest = assembly.manifest
         await enforce_context_budget(self, assembly)
         if base_manifest is None:
             return
-        request_manifest = base_manifest.with_context_manifest(assembly.manifest)
+        request_manifest = base_manifest.with_context_manifest(assembly.document)
         self._jx_execution_manifest = request_manifest
         listener = getattr(self, "_jx_context_manifest_listener", None)
         if listener is not None:
@@ -93,12 +138,9 @@ class ManifestBoundAgent(Agent):
             if inspect.isawaitable(result):
                 await result
 
-    async def _prepare_candidate_context(self, candidate, messages, tools):
-        await enforce_context_budget(self)
-        adapter = self._context_adapter_factory()
-        items = adapter.items_from_messages(messages, summary_text=self.state.summary)
-        window = int(getattr(candidate, "context_size", 0) or FALLBACK_CONTEXT_WINDOW)
-        reserve = estimate_context_tokens(tools or [])
+    @staticmethod
+    def _fit(items: list[Any], window: int, reserve: int) -> _FittedRequest:
+        """Assemble *items* for one context window after the tool reserve."""
         budget = max(0, usable_context_window(window) - reserve)
         details = {
             "context_window": window,
@@ -106,41 +148,55 @@ class ManifestBoundAgent(Agent):
             "message_budget": budget,
         }
         assembly = ContextAssembler(total_budget=budget, budget_details=details).assemble(items)
-        self._jx_context_budget = budget
-        self._jx_context_budget_details = details
-        base_manifest = getattr(self, "_jx_base_execution_manifest", None)
-        await self._publish_context_assembly(assembly, base_manifest)
-        return adapter.messages_from_items(assembly.included)
+        return _FittedRequest(assembly=assembly)
 
-    def _tool_reserve_tokens(self, snapshot: Any, tools: Any) -> int:
-        """Token cost of the frozen tool schemas, recomputed only when they change.
+    async def _prepare_candidate_context(self, candidate, messages, tools):
+        """Fit the assembled request to the failover candidate about to be called.
+
+        ``messages`` is what ``_prepare_model_input`` produced (model-call hooks
+        observe it but cannot rewrite it). Each window is assembled once per
+        request: the primary's window is the request's own assembly, and a
+        fallback window is fitted from those messages on first use. Switching
+        candidates republishes the evidence of the window actually called.
+        """
+        await enforce_context_budget(self)
+        window = int(getattr(candidate, "context_size", 0) or FALLBACK_CONTEXT_WINDOW)
+        fitted_by_window = getattr(self, "_jx_fitted_requests", None)
+        if fitted_by_window is None:
+            # Listener installed without a prepared request (direct callers).
+            fitted_by_window = self._jx_fitted_requests = {}
+        fitted = fitted_by_window.get(window)
+        if fitted is None:
+            adapter = self._fallback_context_adapter
+            items = adapter.items_from_messages(messages, summary_text=self.state.summary)
+            fitted = self._fit(items, window, self._tool_reserve_tokens(tools))
+            fitted.messages = adapter.messages_from_items(fitted.assembly.included)
+            fitted_by_window[window] = fitted
+        if getattr(self, "_jx_context_assembly", None) is not fitted.assembly:
+            base_manifest = getattr(self, "_jx_base_execution_manifest", None)
+            await self._publish_context_assembly(fitted, base_manifest)
+        return messages if fitted.messages is None else fitted.messages
+
+    @staticmethod
+    def _tool_reserve_tokens(tools: Any) -> int:
+        """Token cost of the frozen tool schemas, measured once per surface generation.
 
         The estimate walks and re-serializes every schema — milliseconds per
         call on a large tool surface, and this runs on every model call in the
-        ReAct loop. The surface is content-addressed by ``generation``, and the
-        tools AgentScope hands us come from the same frozen enumeration, so the
-        generation is an exact cache key rather than a heuristic.
+        ReAct loop. The toolkit hands every request of one generation the same
+        ``FrozenToolSchemas`` value, so the measurement is remembered on it.
         """
-        generation = getattr(snapshot, "generation", None)
-        if generation is None:
-            return estimate_context_tokens(tools)
-        memo = self._tool_reserve_memo
-        if memo is not None and memo[0] == generation:
-            return memo[1]
-        reserve = estimate_context_tokens(tools)
-        self._tool_reserve_memo = (generation, reserve)
-        return reserve
+        return derived(tools, _TOOL_RESERVE_KEY, lambda: estimate_context_tokens(tools))
 
     async def _prepare_model_input(self):  # noqa: ANN202
         await enforce_context_budget(self)
-        snapshot = None
         freeze = getattr(self.toolkit, "freeze_execution_surface", None)
         if freeze is not None:
-            groups = self.state.tool_context.activated_groups
-            snapshot = await freeze(groups)
+            # Publishes a changed surface (evidence, compaction) before use.
+            await freeze(self.state.tool_context.activated_groups)
         model_input = await super()._prepare_model_input()
 
-        adapter = self._context_adapter_factory()
+        adapter = self._context_adapter
         items = adapter.items_from_messages(
             model_input["messages"],
             summary_text=self.state.summary,
@@ -155,28 +211,18 @@ class ManifestBoundAgent(Agent):
             # behind the system prompt and ahead of the conversation. The
             # assembler emits items in the order it receives them, so place them
             # here instead of appending and relying on a sort to hoist them back.
-            references = adapter.reference_items_from_execution_manifest(base_manifest)
+            references = self._reference_items(base_manifest)
             if references:
                 head = 0
                 while head < len(items) and items[head].render_role == "system":
                     head += 1
                 items[head:head] = references
 
-        context_size = int(getattr(self.model, "context_size", 0) or 0)
         # The usable share already carries the headroom for the response, so the
         # only thing subtracted here is the measured tool schema.
-        effective_window = context_size or FALLBACK_CONTEXT_WINDOW
-        tool_reserve = self._tool_reserve_tokens(snapshot, model_input.get("tools") or [])
-        request_budget = max(0, usable_context_window(effective_window) - tool_reserve)
-        budget_details = {
-            "context_window": effective_window,
-            "tool_reserve_tokens": tool_reserve,
-            "message_budget": request_budget,
-        }
-        assembly = ContextAssembler(
-            total_budget=request_budget,
-            budget_details=budget_details,
-        ).assemble(items)
+        window = int(getattr(self.model, "context_size", 0) or 0) or FALLBACK_CONTEXT_WINDOW
+        fitted = self._fit(items, window, self._tool_reserve_tokens(model_input.get("tools")))
+        assembly = fitted.assembly
         if assembly.cut_units or assembly.pruned_items:
             logger.info(
                 "[context] history reduced to fit the request budget: "
@@ -187,9 +233,8 @@ class ManifestBoundAgent(Agent):
                 assembly.total_budget,
             )
         model_input["messages"] = adapter.messages_from_items(assembly.included)
-        self._jx_context_budget = request_budget
-        self._jx_context_budget_details = budget_details
-        await self._publish_context_assembly(assembly, base_manifest)
+        self._jx_fitted_requests = {window: fitted}
+        await self._publish_context_assembly(fitted, base_manifest)
         set_candidate_listener = getattr(self.model, "set_candidate_context_listener", None)
         if callable(set_candidate_listener):
             set_candidate_listener(self._prepare_candidate_context)

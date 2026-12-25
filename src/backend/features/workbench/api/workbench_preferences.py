@@ -12,13 +12,11 @@ from sqlalchemy.orm import Session
 
 Environment = Literal["web", "cloud", "local", "dual"]
 
-
 class PreferenceWrite(BaseModel):
     model_config = ConfigDict(extra="forbid")
     revision: int = Field(ge=0, strict=True)
     pinned: list[str] | None = Field(max_length=200)
     order: list[str] = Field(max_length=200)
-
 
 def routes(route_class, json_write):
     router = APIRouter(route_class=route_class)
@@ -42,8 +40,5 @@ def routes(route_class, json_write):
         db: Session = Depends(get_db),
     ):
         response.headers["Cache-Control"] = "private, no-store"
-        return success_response(
-            data=preferences.save(db, user.user_id, environment, body.model_dump())
-        )
-
+        return success_response(data=preferences.save(db, user.user_id, environment, body.model_dump()))
     return router

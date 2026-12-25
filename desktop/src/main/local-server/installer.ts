@@ -5,8 +5,8 @@ import path from 'node:path';
 import {
   installPayloads, needsInstall, pendingRuntimeDownload, pruneOldReleases, restorePrevious, type VerifiedArchive,
 } from '../payload/index.ts';
-import { localServerStrings as S } from '../strings/index.ts';
-import { errorText } from '../util/errors.ts';
+import { localServerStrings as S } from '../strings/local-server.ts';
+import { attemptAsync, errorText } from '../util/errors.ts';
 import { backupLocalData, pruneDataBackups, restoreLocalData } from './backup.ts';
 import { fetchRuntime } from './runtime-download.ts';
 import type { ManagerState } from './state.ts';
@@ -71,9 +71,7 @@ export async function runInstall(state: ManagerState): Promise<void> {
   if (c.target === 'unsupported') throw new Error(S.noOfflineRuntimeForCpu);
   const { sourceArchive, sourceManifest, runtimeArchive, runtimeManifest } = c.resources;
   const present = await Promise.all([sourceArchive, sourceManifest, runtimeArchive, runtimeManifest].map(isFile));
-  if (!present.every(Boolean)) {
-    throw new Error(S.bundleMissingResources);
-  }
+  if (!present.every(Boolean)) throw new Error(S.bundleMissingResources);
   // Download before stopping: the running version keeps serving meanwhile.
   const downloaded = await acquireRuntime(state);
   const upgrading = state.isInstalled();
@@ -90,21 +88,12 @@ export async function runInstall(state: ManagerState): Promise<void> {
   }
   // Lines already queued on the log handle must land before the truncation, not after it.
   await state.closeLog();
-  try {
-    await mkdir(path.dirname(state.installerLogPath()), { recursive: true });
-  } catch (error) {
-    throw new Error(`${S.createInstallLogDirFailed}${errorText(error)}`);
-  }
-  try {
-    await writeFile(state.installerLogPath(), '');
-  } catch (error) {
-    throw new Error(`${S.resetInstallLogFailed}${errorText(error)}`);
-  }
+  await attemptAsync(S.createInstallLogDirFailed, () => mkdir(path.dirname(state.installerLogPath()), { recursive: true }));
+  await attemptAsync(S.resetInstallLogFailed, () => writeFile(state.installerLogPath(), ''));
   state.status.logs = [];
   state.update('installing', 2, S.preparing);
   state.appendLog(S.installStarting);
 
-  let installError: unknown = null;
   try {
     await installPayloads(state.payloadPaths(downloaded?.file ?? runtimeArchive), {
       spawnManaged: c.spawnManaged,
@@ -116,14 +105,11 @@ export async function runInstall(state: ManagerState): Promise<void> {
       },
     });
   } catch (error) {
-    installError = error;
+    if (state.isInstalled()) await restartOldService(state);
+    throw error;
   }
   // Unpacked into runtimes/<fingerprint>; the downloaded archive is no longer needed.
-  if (downloaded && !installError) await rm(downloaded.file, { force: true });
-  if (installError) {
-    if (state.isInstalled()) await restartOldService(state);
-    throw installError;
-  }
+  if (downloaded) await rm(downloaded.file, { force: true });
 
   state.status.installed = state.isInstalled();
   state.update('starting', 92, S.runtimeReadyStarting);

@@ -1,6 +1,4 @@
-import { apiRequest, unwrapData } from './core';
-
-// ── Personal API keys ────────────────────────────────────────────────────
+import { apiDelete, apiGet, apiPatch, apiPost, apiPut } from './core';
 
 export interface ApiKeyItem {
   id: string;
@@ -17,38 +15,27 @@ export interface ApiKeyItem {
 }
 
 export async function listApiKeys(): Promise<ApiKeyItem[]> {
-  const wrapped = await apiRequest<unknown>('/v1/me/api-keys');
-  const data = unwrapData<{ items?: ApiKeyItem[] }>(wrapped);
+  const data = await apiGet<{ items?: ApiKeyItem[] }>('/v1/me/api-keys');
   return Array.isArray(data.items) ? data.items : [];
 }
 
 export async function createApiKey(name: string, expiresInDays: number | null, forGateway = false): Promise<ApiKeyItem> {
-  const wrapped = await apiRequest<unknown>('/v1/me/api-keys', {
-    method: 'POST',
-    body: JSON.stringify({ name, expires_in_days: expiresInDays, for_gateway: forGateway }),
-  });
-  return unwrapData<ApiKeyItem>(wrapped);
+  return apiPost<ApiKeyItem>('/v1/me/api-keys', { name, expires_in_days: expiresInDays, for_gateway: forGateway });
 }
 
 /** Retrieve the full plaintext of an API key again (for copying). Backend returns 400 for legacy keys with no stored ciphertext. */
 export async function revealApiKey(keyId: string): Promise<string> {
-  const wrapped = await apiRequest<unknown>(`/v1/me/api-keys/${encodeURIComponent(keyId)}/reveal`);
-  const data = unwrapData<ApiKeyItem>(wrapped);
+  const data = await apiGet<ApiKeyItem>(`/v1/me/api-keys/${encodeURIComponent(keyId)}/reveal`);
   return data.api_key ?? '';
 }
 
 export async function toggleApiKey(keyId: string, enabled: boolean): Promise<void> {
-  await apiRequest(`/v1/me/api-keys/${encodeURIComponent(keyId)}`, {
-    method: 'PATCH',
-    body: JSON.stringify({ enabled }),
-  });
+  await apiPatch(`/v1/me/api-keys/${encodeURIComponent(keyId)}`, { enabled });
 }
 
 export async function revokeApiKey(keyId: string): Promise<void> {
-  await apiRequest(`/v1/me/api-keys/${encodeURIComponent(keyId)}`, { method: 'DELETE' });
+  await apiDelete(`/v1/me/api-keys/${encodeURIComponent(keyId)}`);
 }
-
-// ── Personal system settings (delegated to users on CE: model providers / service configs / my logs) ──
 
 interface SystemAccessInfo {
   allowed: boolean;
@@ -62,8 +49,7 @@ interface OntologyGovernanceAccessInfo {
 
 /** Probe: whether the current user can manage personal system settings (the frontend shows/hides the "System management" entry based on this). */
 export async function getMySystemAccess(): Promise<SystemAccessInfo> {
-  const wrapped = await apiRequest<unknown>('/v1/me/system/access');
-  return unwrapData<SystemAccessInfo>(wrapped);
+  return apiGet<SystemAccessInfo>('/v1/me/system/access');
 }
 
 /** Probe: whether the current CE user may manage the instance-wide Domain Packs from Settings. */
@@ -90,18 +76,14 @@ export interface ServiceConfigGroup {
 }
 
 export async function getMyServiceConfigs(): Promise<ServiceConfigGroup[]> {
-  const wrapped = await apiRequest<unknown>('/v1/me/system/service-configs');
-  const data = unwrapData<ServiceConfigGroup[]>(wrapped);
+  const data = await apiGet<ServiceConfigGroup[]>('/v1/me/system/service-configs');
   return Array.isArray(data) ? data : [];
 }
 
 export async function updateMyServiceConfigs(
   items: Array<{ key: string; value: string | null }>,
 ): Promise<void> {
-  await apiRequest('/v1/me/system/service-configs', {
-    method: 'PUT',
-    body: JSON.stringify({ items }),
-  });
+  await apiPut('/v1/me/system/service-configs', { items });
 }
 
 interface ServiceTestResult {
@@ -111,14 +93,8 @@ interface ServiceTestResult {
 }
 
 export async function testMyServiceConfig(groupKey: string): Promise<ServiceTestResult> {
-  const wrapped = await apiRequest<unknown>(
-    `/v1/me/system/service-configs/test/${encodeURIComponent(groupKey)}`,
-    { method: 'POST' },
-  );
-  return unwrapData<ServiceTestResult>(wrapped);
+  return apiPost<ServiceTestResult>(`/v1/me/system/service-configs/test/${encodeURIComponent(groupKey)}`);
 }
-
-// ── Model provider management (/v1/models, gate = require_system_settings) ──
 
 export interface ModelProviderItem {
   provider_id: string;
@@ -209,71 +185,47 @@ export interface ContextProbeResult {
 export async function detectModelContextLength(
   input: ContextProbeInput,
 ): Promise<ContextProbeResult> {
-  const wrapped = await apiRequest<unknown>('/v1/models/providers/detect-context', {
-    method: 'POST',
-    body: JSON.stringify(input),
-  });
-  return unwrapData<ContextProbeResult>(wrapped);
+  return apiPost<ContextProbeResult>('/v1/models/providers/detect-context', input);
 }
 
 export async function listModelProviders(): Promise<ModelProviderItem[]> {
-  const wrapped = await apiRequest<unknown>('/v1/models/providers');
-  const data = unwrapData<ModelProviderItem[]>(wrapped);
+  const data = await apiGet<ModelProviderItem[]>('/v1/models/providers');
   return Array.isArray(data) ? data : [];
 }
 
 export async function createModelProvider(input: ModelProviderInput): Promise<ModelProviderItem> {
-  const wrapped = await apiRequest<unknown>('/v1/models/providers', {
-    method: 'POST',
-    body: JSON.stringify(input),
-  });
-  return unwrapData<ModelProviderItem>(wrapped);
+  return apiPost<ModelProviderItem>('/v1/models/providers', input);
 }
 
 export async function updateModelProvider(
   providerId: string,
   input: Partial<ModelProviderInput>,
 ): Promise<ModelProviderItem> {
-  const wrapped = await apiRequest<unknown>(
-    `/v1/models/providers/${encodeURIComponent(providerId)}`,
-    { method: 'PUT', body: JSON.stringify(input) },
-  );
-  return unwrapData<ModelProviderItem>(wrapped);
+  return apiPut<ModelProviderItem>(`/v1/models/providers/${encodeURIComponent(providerId)}`, input);
 }
 
 export async function deleteModelProvider(providerId: string): Promise<void> {
-  await apiRequest(`/v1/models/providers/${encodeURIComponent(providerId)}`, {
-    method: 'DELETE',
-  });
+  await apiDelete(`/v1/models/providers/${encodeURIComponent(providerId)}`);
 }
 
 export async function testModelProvider(providerId: string): Promise<ServiceTestResult> {
-  const wrapped = await apiRequest<unknown>(
-    `/v1/models/providers/${encodeURIComponent(providerId)}/test`,
-    { method: 'POST' },
-  );
-  return unwrapData<ServiceTestResult>(wrapped);
+  return apiPost<ServiceTestResult>(`/v1/models/providers/${encodeURIComponent(providerId)}/test`);
 }
 
 export async function listModelRoles(): Promise<ModelRoleAssignment[]> {
-  const wrapped = await apiRequest<unknown>('/v1/models/roles');
-  const data = unwrapData<ModelRoleAssignment[]>(wrapped);
+  const data = await apiGet<ModelRoleAssignment[]>('/v1/models/roles');
   return Array.isArray(data) ? data : [];
 }
 
 export async function assignModelRole(roleKey: string, providerId: string): Promise<void> {
-  await apiRequest(`/v1/models/roles/${encodeURIComponent(roleKey)}`, {
-    method: 'PUT',
-    body: JSON.stringify({ provider_id: providerId }),
-  });
+  await apiPut(`/v1/models/roles/${encodeURIComponent(roleKey)}`, { provider_id: providerId });
 }
 
 export async function unassignModelRole(roleKey: string): Promise<void> {
-  await apiRequest(`/v1/models/roles/${encodeURIComponent(roleKey)}`, { method: 'DELETE' });
+  await apiDelete(`/v1/models/roles/${encodeURIComponent(roleKey)}`);
 }
 
 export async function getModelProviderSchemas(): Promise<ProviderSchema[]> {
-  const wrapped = await apiRequest<unknown>('/v1/models/provider-schemas');
-  const data = unwrapData<ProviderSchema[]>(wrapped);
+  const data = await apiGet<ProviderSchema[]>('/v1/models/provider-schemas');
   return Array.isArray(data) ? data : [];
 }

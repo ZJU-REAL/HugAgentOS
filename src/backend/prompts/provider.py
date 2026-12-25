@@ -24,7 +24,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Protocol
+from typing import Any, Dict
 
 
 # ── File content cache (mtime-based) ───────────────────────────────────────
@@ -51,10 +51,6 @@ def _read_file_cached(p: Path) -> str:
     content = p.read_text(encoding="utf-8")
     _FILE_CONTENT_CACHE[key] = (current_mtime, content)
     return content
-
-
-class PromptProvider(Protocol):
-    def get_prompt(self, prompt_id: str, role: str, vars: Dict[str, Any] | None = None) -> str: ...
 
 
 class _LooseFormatDict(dict):

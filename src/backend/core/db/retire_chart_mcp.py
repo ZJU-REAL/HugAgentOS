@@ -10,6 +10,7 @@ import uuid
 from datetime import datetime, timezone
 
 import sqlalchemy as sa
+from core.db._sqlite_ddl import autoload_table_getter
 from core.db.rebind_mcp_ids import rebind_value, rebind_mcp_ids
 
 CHART_SERVER_ID = "generate_chart_tool"
@@ -20,18 +21,8 @@ def retire_chart_mcp(bind: sa.Connection, *, skill_ids: set[str] | None = None) 
 
     ``skill_ids`` collects the skills whose bindings were rewritten (see ``rebind_mcp_ids``).
     """
-    inspector = sa.inspect(bind)
-    names = set(inspector.get_table_names())
-    metadata = sa.MetaData()
-    tables = {}
+    _names, table = autoload_table_getter(bind)
     counts = {}
-
-    def table(name):
-        if name not in names:
-            return None
-        if name not in tables:
-            tables[name] = sa.Table(name, metadata, autoload_with=bind)
-        return tables[name]
 
     def delete(name, condition):
         target = table(name)

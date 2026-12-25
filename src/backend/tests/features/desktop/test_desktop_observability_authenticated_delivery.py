@@ -3,7 +3,6 @@ from features.desktop.bridge import client_state as bridge_client_state
 from features.desktop.bridge import identity as bridge_identity
 from features.desktop.api import desktop_capability
 """Signed cloud authentication and shell publication recover a durable desktop outbox."""
-from features.desktop.api import desktop_capability_state
 
 import asyncio
 import time
@@ -12,34 +11,25 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
+
+from tests.features.desktop.observability_support import local_store, store  # noqa: F401 (fixtures)
 
 
-def test_expired_credential_renews_via_apis_and_preserves_account_outboxes(tmp_path, monkeypatch):
-    from features.desktop.api import desktop_capability as control
+def test_expired_credential_renews_via_apis_and_preserves_account_outboxes(
+    store, local_store, monkeypatch
+):
     from features.desktop.api import desktop_observability as upload
     from core.auth import session
     from core.config.settings import settings
     from core.db.models import ChatSession, ContentBlock, UserShadow
-    from features.desktop.models import DesktopOutbox, DesktopRecord, DesktopSyncDevice
     from features.desktop.capability import service as capability
-    from features.desktop.bridge import client as bridge
     from features.desktop.bridge import bundles as desktop_cloud_bundles, skills as desktop_cloud_skills
     from features.desktop.observability.projection import list_records
-    from features.desktop.observability.sync import SOURCES, DesktopSyncWorker, install_capture, prepare_batch
+    from features.desktop.observability.sync import DesktopSyncWorker, install_capture, prepare_batch
     from fastapi import FastAPI
 
-    local_engine = create_engine("sqlite:///" + str(tmp_path / "local.db"))
-    cloud_engine = create_engine("sqlite:///" + str(tmp_path / "cloud.db"))
-    for model in {UserShadow, DesktopOutbox, *(m for m, _ in SOURCES.values())}:
-        model.__table__.create(local_engine)
-    for model in (UserShadow, ContentBlock, DesktopRecord, DesktopSyncDevice):
-        model.__table__.create(cloud_engine)
-    local_factory, cloud_factory = (
-        sessionmaker(bind=local_engine),
-        sessionmaker(bind=cloud_engine),
-    )
+    local_factory, cloud_factory = local_store, store
+    ContentBlock.__table__.create(cloud_factory.kw["bind"])
     monkeypatch.setattr(capability, "SessionLocal", cloud_factory)
     monkeypatch.setattr(capability, "_secret_cache", None)
     monkeypatch.setattr(upload, "SessionLocal", cloud_factory)
@@ -173,5 +163,3 @@ def test_expired_credential_renews_via_apis_and_preserves_account_outboxes(tmp_p
         asyncio.run(scenario())
     finally:
         remove()
-        local_engine.dispose()
-        cloud_engine.dispose()

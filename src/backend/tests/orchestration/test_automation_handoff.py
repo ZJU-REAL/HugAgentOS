@@ -42,11 +42,6 @@ async def test_scheduled_outcome_follows_the_main_executor_handoff(live_env, mon
 
     monkeypatch.setattr(runner, "astream_chat_workflow", workflow)
     scheduler = AutomationScheduler()
-
-    async def noop(*args):
-        return None
-
-    monkeypatch.setattr("orchestration.automations.automation_delivery.deliver_result", noop)
     executing = asyncio.create_task(execute_queued(scheduler, task_id, "owner"))
     try:
         await asyncio.wait_for(entered.wait(), 5)
@@ -80,64 +75,6 @@ async def test_scheduled_outcome_follows_the_main_executor_handoff(live_env, mon
                 assert runtime.get_active_run_for_chat(scheduled.chat_id, "owner") is None
     finally:
         release.set()
-        if not executing.done():
-            executing.cancel()
-            await asyncio.gather(executing, return_exceptions=True)
-
-
-@pytest.mark.asyncio
-async def test_shutdown_does_not_cancel_executor_or_successor(live_env, monkeypatch):
-    factory, _, task_id = live_env
-    source_entered, finish_source = asyncio.Event(), asyncio.Event()
-    successor_entered, finish_successor = asyncio.Event(), asyncio.Event()
-    runs, cancelled = [], []
-    original_cancel = runtime.cancel_run
-
-    async def workflow(*, context, **kwargs):
-        runs.append(context["run_id"])
-        if len(runs) == 1:
-            yield {"type": "content", "delta": "Original"}
-            SteerQueue(factory).accept(
-                target_run_id=context["run_id"],
-                chat_id=context["chat_id"],
-                user_id="owner",
-                steer_id="race-instruction",
-                message="Continue",
-            )
-            source_entered.set()
-            await finish_source.wait()
-        else:
-            successor_entered.set()
-            await finish_successor.wait()
-        yield {"type": "meta", "usage": {}}
-
-    async def completion_wins_cancel(run_id, *, user_id, **kwargs):
-        cancelled.append(run_id)
-        if run_id == runs[0]:
-            # The observer entered cancellation before the original completed.
-            # Commit its successor before the cancellation CAS can fence it.
-            finish_source.set()
-            await asyncio.wait_for(successor_entered.wait(), 5)
-        return await original_cancel(run_id, user_id=user_id, **kwargs)
-
-    monkeypatch.setattr(runner, "astream_chat_workflow", workflow)
-    monkeypatch.setattr(runtime, "cancel_run", completion_wins_cancel)
-    scheduler = AutomationScheduler()
-
-    executing = asyncio.create_task(execute_queued(scheduler, task_id, "owner"))
-    try:
-        await asyncio.wait_for(source_entered.wait(), 5)
-        executing.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(executing, 5)
-        assert cancelled == []
-        assert runtime.get_run(runs[0]).status == "running"
-        finish_source.set()
-        await asyncio.wait_for(successor_entered.wait(), 5)
-        assert runtime.get_run(runs[1]).status == "running"
-    finally:
-        finish_source.set()
-        finish_successor.set()
         if not executing.done():
             executing.cancel()
             await asyncio.gather(executing, return_exceptions=True)

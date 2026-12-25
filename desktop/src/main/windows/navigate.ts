@@ -5,7 +5,7 @@ import type { BrowserWindow, WebContents } from 'electron';
 import { leavesWithoutAsking } from '../navigation/policy.ts';
 
 /** `replace`: the page leaves no way back (session changes); `push`: Back returns (Cancel buttons). */
-export type NavigationMode = 'push' | 'replace';
+type NavigationMode = 'push' | 'replace';
 
 /** Chromium's net::ERR_ABORTED: a newer navigation or the page's beforeunload stopped the load. */
 const ERR_ABORTED = -3;

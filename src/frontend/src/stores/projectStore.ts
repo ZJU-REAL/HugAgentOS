@@ -33,17 +33,14 @@ let pendingProject: { id: string; generation: number; promise: Promise<void> } |
 type SortKey = 'activity' | 'name' | 'created';
 
 interface ProjectStoreState {
-  // List state
   list: ProjectItem[];
   listLoading: boolean;
-  /** True once the first list request settles. */
+  /** True once the first list request settles; later refetches keep the shown list instead of a skeleton. */
   listLoaded: boolean;
   searchKeyword: string;
   sort: SortKey;
   listError: string | null;
-  total: number;
 
-  // Detail state
   currentProjectId: string | null;
   currentProject: ProjectDetail | null;
   /** Why the current project failed to load; while null and currentProject is not loaded yet, it is loading. */
@@ -57,15 +54,12 @@ interface ProjectStoreState {
   /** Batch upload progress (non-null during uploadFiles), consumed by the right-column progress bar */
   uploadProgress: UploadProgress | null;
 
-  // Dialog state
   createModalOpen: boolean;
-  referenceModalOpen: boolean;
   instructionsEditOpen: boolean;
   /** The sidebar's "Project settings" asks this project's header to open its name/goal form; openProject clears it. */
   infoEditProjectId: string | null;
 
 
-  // ── Actions ──
   setSearchKeyword: (q: string) => void;
   setSort: (s: SortKey) => void;
   fetchProjects: () => Promise<void>;
@@ -90,15 +84,12 @@ interface ProjectStoreState {
   togglePinnedById: (projectId: string, on: boolean) => Promise<void>;
 
   refreshFiles: () => Promise<void>;
-  uploadFile: (file: File) => Promise<void>;
   /** Batch upload (including the local folder webkitdirectory case). Returns { succeeded, failed } */
   uploadFiles: (files: File[]) => Promise<{ succeeded: number; failed: number }>;
   /** Delete a project file (effectively a soft-delete of that MySpace artifact) */
   removeFile: (artifactId: string) => Promise<void>;
 
-
   setCreateModalOpen: (v: boolean) => void;
-  setReferenceModalOpen: (v: boolean) => void;
   setInstructionsEditOpen: (v: boolean) => void;
   setInfoEditProjectId: (projectId: string | null) => void;
 }
@@ -110,7 +101,6 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
   searchKeyword: '',
   sort: 'activity',
   listError: null,
-  total: 0,
 
   currentProjectId: null,
   currentProject: null,
@@ -123,7 +113,6 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
   uploadProgress: null,
 
   createModalOpen: false,
-  referenceModalOpen: false,
   instructionsEditOpen: false,
   infoEditProjectId: null,
 
@@ -134,7 +123,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
   resetProjectList: () => {
     projectListGeneration += 1;
     projectSelectionGeneration += 1;
-    set({ list: [], total: 0, listLoading: false, listLoaded: false, listError: null, searchKeyword: '' });
+    set({ list: [], listLoading: false, listLoaded: false, listError: null, searchKeyword: '' });
   },
 
   fetchProjects: async () => {
@@ -144,7 +133,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
     try {
       const r = await listProjects({ q: searchKeyword.trim() || undefined, sort: SORT_MAP[sort] });
       if (generation !== projectListGeneration) return;
-      set({ list: r.items, total: r.pagination?.total_items || r.items.length });
+      set({ list: r.items });
     } catch (err) {
       if (generation !== projectListGeneration) return;
       set({ listError: (err as Error).message || t('加载失败') });
@@ -320,7 +309,6 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
     if (!currentProjectId) return;
     await toggleProjectFavorite(currentProjectId, on);
     if (currentProject) set({ currentProject: { ...currentProject, favorite: on } });
-    // sync list
     set({
       list: get().list.map((p) =>
         p.project_id === currentProjectId ? { ...p, favorite: on } : p,
@@ -345,7 +333,6 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
     try {
       await toggleProjectFavorite(projectId, on);
     } catch (err) {
-      // Roll back on failure
       applyFavorite(!on);
       console.warn('toggleFavoriteById failed', projectId, err);
     }
@@ -398,14 +385,6 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
     }
   },
 
-  uploadFile: async (file) => {
-    const { currentProjectId } = get();
-    if (!currentProjectId) return;
-    await uploadProjectFile(currentProjectId, file);
-    await get().refreshFiles();
-    await get().refreshInstructions();
-  },
-
   uploadFiles: async (files) => {
     const { currentProjectId } = get();
     if (!currentProjectId) return { succeeded: 0, failed: 0 };
@@ -441,7 +420,6 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
   },
 
   setCreateModalOpen: (v) => set({ createModalOpen: v }),
-  setReferenceModalOpen: (v) => set({ referenceModalOpen: v }),
   setInstructionsEditOpen: (v) => set({ instructionsEditOpen: v }),
   setInfoEditProjectId: (projectId) => set({ infoEditProjectId: projectId }),
 }));

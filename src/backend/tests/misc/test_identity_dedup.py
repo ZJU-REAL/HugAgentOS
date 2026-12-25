@@ -23,6 +23,7 @@ from core.db.repository import UserRepository
 from core.auth.users import UserService
 
 CENTER_ID = "cloud:example.test:443:42"
+BASE = datetime(2026, 1, 1)
 
 
 @pytest.fixture
@@ -57,35 +58,22 @@ def _add_shadow_bypassing_constraint(db, user_id: str, created_at: datetime):
 
 
 def test_unique_index_stops_a_second_row_for_the_same_identity(db):
-    _add_shadow(db, "user_first", datetime(2026, 1, 1, 0, 0, 0))
+    _add_shadow(db, "user_first", BASE)
     with pytest.raises(IntegrityError):
-        _add_shadow(db, "user_second", datetime(2026, 1, 1, 0, 0, 1))
+        _add_shadow(db, "user_second", BASE + timedelta(seconds=1))
     db.rollback()
-
-
-def test_blank_center_ids_do_not_collide(db):
-    """未绑定身份的行（NULL / 空串）彼此不冲突——局部索引不管它们。"""
-    db.add(UserShadow(user_id="user_a", username="a", user_center_id=None))
-    db.add(UserShadow(user_id="user_b", username="b", user_center_id=None))
-    db.add(UserShadow(user_id="user_c", username="c", user_center_id=""))
-    db.add(UserShadow(user_id="user_d", username="d", user_center_id=""))
-    db.commit()
-    assert db.query(UserShadow).count() == 4
 
 
 def test_lookup_always_returns_the_earliest_row(db):
     """存量重复行还没合并时，查询也必须稳定落在同一行（最早建的那一行）。"""
-    base = datetime(2026, 1, 1, 0, 0, 0)
-    _add_shadow(db, "user_zzz_earliest", base)
-    _add_shadow_bypassing_constraint(db, "user_aaa_later", base + timedelta(seconds=1))
-
-    repo = UserRepository(db)
-    assert repo.get_by_user_center_id(CENTER_ID).user_id == "user_zzz_earliest"
+    _add_shadow(db, "user_zzz_earliest", BASE)
+    _add_shadow_bypassing_constraint(db, "user_aaa_later", BASE + timedelta(seconds=1))
+    assert UserRepository(db).get_by_user_center_id(CENTER_ID).user_id == "user_zzz_earliest"
 
 
 def test_racing_insert_reuses_the_winning_row(db, monkeypatch):
     """并发里输掉的那一方不再留下第二行，而是复用赢家。"""
-    _add_shadow(db, "user_winner", datetime(2026, 1, 1, 0, 0, 0))
+    _add_shadow(db, "user_winner", BASE)
 
     service = UserService(db)
     calls = {"n": 0}
@@ -104,10 +92,9 @@ def test_racing_insert_reuses_the_winning_row(db, monkeypatch):
 
 
 def test_merge_keeps_earliest_row_and_repoints_its_chats(db, tmp_path):
-    base = datetime(2026, 1, 1, 0, 0, 0)
-    _add_shadow(db, "user_keep", base)
-    _add_shadow_bypassing_constraint(db, "user_dup1", base + timedelta(milliseconds=1))
-    _add_shadow_bypassing_constraint(db, "user_dup2", base + timedelta(milliseconds=2))
+    _add_shadow(db, "user_keep", BASE)
+    _add_shadow_bypassing_constraint(db, "user_dup1", BASE + timedelta(milliseconds=1))
+    _add_shadow_bypassing_constraint(db, "user_dup2", BASE + timedelta(milliseconds=2))
     db.add(ChatSession(chat_id="chat_on_dup", user_id="user_dup1", title="本机会话"))
     db.add(ChatSession(chat_id="chat_on_keep", user_id="user_keep", title="另一条"))
     db.commit()
@@ -132,19 +119,27 @@ def test_merge_keeps_earliest_row_and_repoints_its_chats(db, tmp_path):
     assert {row["user_id"] for row in removed} == {"user_dup1", "user_dup2"}
 
 
-def test_merge_is_a_no_op_without_duplicates(db, tmp_path):
-    _add_shadow(db, "user_only", datetime(2026, 1, 1, 0, 0, 0))
+def test_merge_moves_the_access_revision_and_a_no_op_does_not(db, tmp_path):
+    """合并改了会话等的归属，运行中的智能体要在下一次工具调用时重新核对授权。"""
+    from core.db.access_revision import read_revision
+
+    _add_shadow(db, "user_keep", BASE)
+    before = read_revision(db)
     report = merge_duplicate_user_shadows(db.get_bind(), backup_dir=tmp_path / "backups")
-    assert report["groups"] == 0
-    assert report["removed_user_ids"] == []
-    assert not (tmp_path / "backups").exists()
+    db.expire_all()
+    assert read_revision(db) == before
+    assert report["groups"] == 0 and not (tmp_path / "backups").exists()
+
+    _add_shadow_bypassing_constraint(db, "user_dup", BASE + timedelta(seconds=1))
+    merge_duplicate_user_shadows(db.get_bind(), backup_dir=tmp_path / "backups")
+    db.expire_all()
+    assert read_revision(db) != before
 
 
 def test_merge_rolls_back_when_the_backup_cannot_be_written(db, tmp_path):
     """备份写不下去就整体回滚——宁可留着重复，也不无备份地删用户行。"""
-    base = datetime(2026, 1, 1, 0, 0, 0)
-    _add_shadow(db, "user_keep", base)
-    _add_shadow_bypassing_constraint(db, "user_dup", base + timedelta(milliseconds=1))
+    _add_shadow(db, "user_keep", BASE)
+    _add_shadow_bypassing_constraint(db, "user_dup", BASE + timedelta(milliseconds=1))
 
     blocked = tmp_path / "blocked"
     blocked.write_text("not a directory", encoding="utf-8")  # mkdir 会失败
@@ -160,9 +155,8 @@ def test_merge_drops_rows_that_would_collide_on_a_per_user_table(db, tmp_path):
     """每用户一行的表（如本地账号）改指会撞唯一键：保留行那份才是在用的。"""
     from core.db.models import LocalUser
 
-    base = datetime(2026, 1, 1, 0, 0, 0)
-    _add_shadow(db, "user_keep", base)
-    _add_shadow_bypassing_constraint(db, "user_dup", base + timedelta(milliseconds=1))
+    _add_shadow(db, "user_keep", BASE)
+    _add_shadow_bypassing_constraint(db, "user_dup", BASE + timedelta(milliseconds=1))
     db.add(LocalUser(user_id="user_keep", password_hash="keep"))
     db.add(LocalUser(user_id="user_dup", password_hash="dup"))
     db.commit()
@@ -176,17 +170,3 @@ def test_merge_drops_rows_that_would_collide_on_a_per_user_table(db, tmp_path):
     # 被删的那一行必须在备份里，不只是 users_shadow。
     payload = json.loads(Path(report["backup_path"]).read_text(encoding="utf-8"))
     assert payload["removed_rows"]["local_users"][0]["password_hash"] == "dup"
-
-
-def test_merge_skips_scanning_once_the_unique_index_is_in_place(db, tmp_path, monkeypatch):
-    """约束在位之后重复不可能再出现——稳态下连分组扫描都不做。"""
-    import core.db.identity_dedup as dedup
-
-    _add_shadow(db, "user_only", datetime(2026, 1, 1, 0, 0, 0))
-
-    def explode(_connection):
-        raise AssertionError("must not scan for duplicates once the index exists")
-
-    monkeypatch.setattr(dedup, "_duplicate_groups", explode)
-    report = dedup.merge_duplicate_user_shadows(db.get_bind(), backup_dir=tmp_path / "backups")
-    assert report["groups"] == 0

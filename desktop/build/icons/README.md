@@ -5,6 +5,7 @@
 - Windows：`icon.ico`（应用、NSIS 安装器与卸载器共用）
 - Linux：`icon.png` 及各尺寸 PNG
 - macOS：`icon.icns`
+- 系统托盘（各平台）：`icon.ico` 与 PNG 随包放到 `resources/icons/`，运行时读取
 
 PNG 与 `icon.ico` 是透明底的品牌标志。macOS 的 `icon.icns` 单独生成：标志放在白色圆角方块上，
 按 Apple 1024 网格（824 主体、圆角 185、轻阴影）绘制。macOS 26 会把不符合标准圆角方块形状的旧式图标

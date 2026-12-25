@@ -4,7 +4,7 @@ import { langOf, uiStrings } from '../strings/ui.ts';
 
 type Labels = (typeof uiStrings.contextMenu)['zh'] | (typeof uiStrings.contextMenu)['en'];
 
-export function contextMenuTemplate(params: Pick<ContextMenuParams, 'isEditable' | 'selectionText' | 'linkURL' | 'mediaType' | 'srcURL' | 'misspelledWord' | 'dictionarySuggestions' | 'editFlags'>, labels: Labels, actions: {
+function contextMenuTemplate(params: Pick<ContextMenuParams, 'isEditable' | 'selectionText' | 'linkURL' | 'mediaType' | 'srcURL' | 'misspelledWord' | 'dictionarySuggestions' | 'editFlags'>, labels: Labels, actions: {
   replaceMisspelling(word: string): void;
   addToDictionary(word: string): void;
   copyImageAt(): void;

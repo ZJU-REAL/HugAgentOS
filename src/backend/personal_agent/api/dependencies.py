@@ -1,18 +1,12 @@
 """Authentication and error translation for feature routes."""
 
-from fastapi import Depends, HTTPException, Query, Header
-
-from sqlalchemy.orm import Session
-
 from core.auth.backend import UserContext, get_current_user
-
 from core.db.engine import get_db
-
 from core.infra.responses import success_response
-
+from fastapi import Depends, Header, HTTPException, Query
 from personal_agent import access
-
 from personal_agent.context import AgentContext
+from sqlalchemy.orm import Session
 
 
 def service(
@@ -31,6 +25,19 @@ def perform(fn):
         raise HTTPException(404, str(exc)) from None
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from None
+
+
+async def perform_async(fn, *, map_runtime_error: bool = False):
+    try:
+        return success_response(data=await fn())
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from None
+    except RuntimeError as exc:
+        if map_runtime_error:
+            raise HTTPException(502, str(exc)) from None
+        raise
 
 
 def device_token(authorization: str = Header()):

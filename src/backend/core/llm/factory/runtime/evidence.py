@@ -11,7 +11,9 @@ def cache_compaction_execution_surface(agent: Any, base_prompt: str, surface: An
     agent._jx_compaction_system_prompt = (
         f"{base_prompt}\n{skill_instructions}" if skill_instructions else base_prompt
     )
-    agent._jx_compaction_tool_schemas = getattr(surface, "tool_schemas", None)
+    # The generation's shared, read-only schema value: budget estimators memoize
+    # their measurement on it, so it is serialized once per generation.
+    agent._jx_compaction_tool_schemas = getattr(surface, "model_tool_schemas", None)
 
 
 def _default_allow_builtin_tools(

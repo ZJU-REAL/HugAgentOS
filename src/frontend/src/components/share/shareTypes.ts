@@ -2,7 +2,6 @@ import type { PlanCardProps } from '../chat/PlanCard';
 
 /** One tool call as a share froze it (the stored record's wire names). */
 export interface SharedToolCall {
-  tool_id?: string;
   tool_name?: string;
   tool_display_name?: string;
   tool_args?: unknown;
@@ -33,7 +32,7 @@ export interface ShareMessageItem {
   content: string;
   is_markdown?: boolean;
   created_at?: string | null;
-  plan_data?: Omit<PlanCardProps, 'isStreaming'> | null;
+  plan_data?: PlanCardProps | null;
   tool_record?: SharedToolRecord | null;
   files?: SharedFile[] | null;
 }
@@ -43,7 +42,6 @@ export interface SharePayload {
   title: string;
   created_at: string;
   expires_at?: string | null;
-  expiry_option?: '3d' | '15d' | '3m' | 'permanent';
   created_by_username?: string;
   items: ShareMessageItem[];
 }

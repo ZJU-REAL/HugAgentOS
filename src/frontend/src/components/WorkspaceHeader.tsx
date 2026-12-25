@@ -7,7 +7,8 @@ import { useChatStore } from '../stores/chatStore';
 import { useProjectStore } from '../stores/projectStore';
 import { useRunMonitorStore } from '../stores/runMonitorStore';
 import { ChatShareScope, ChatTopbarMenu } from './chat';
-import { LocationBadge } from './desktop/titlebar/LocationBadge';
+import { isHybridDual, isLocalChat, isLocalProject } from '../api/core';
+import { LocalTag } from './desktop/hybrid/LocationSwitch';
 import { LAYOUT_ITEMS } from './sidebar/items';
 import { IconButton, confirmDanger } from './ui';
 import type { useAppController } from '../hooks/useAppController';
@@ -63,4 +64,13 @@ function ChatHeader({ state, showRunMonitorToggle, menu, newChat }: {
     </div>
     {newChat}
   </header>;
+}
+
+const HOME = /^(?:\/Users\/[^/]+|\/home\/[^/]+|[A-Za-z]:[\\/]Users[\\/][^\\/]+)(?=[\\/]|$)/;
+
+/** In local + cloud mode, marks a conversation that runs on this machine, with its folder. Cloud conversations show nothing. */
+function LocationBadge({ chatId, projectId }: { chatId: string; projectId?: string | null }) {
+  const path = useProjectStore(s => (projectId && s.list.find(p => p.project_id === projectId)?.local_path) || '');
+  if (!isHybridDual() || !(isLocalChat(chatId) || isLocalProject(projectId))) return null;
+  return <LocalTag name={path.replace(HOME, '~') || undefined} />;
 }

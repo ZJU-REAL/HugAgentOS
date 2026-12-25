@@ -10,11 +10,7 @@ from core.db.engine import SessionLocal
 from features.desktop.capability import manifest_cache
 from features.desktop.capability.credentials import CapabilityContentRejected
 
-# ── 智能体 / 插件清单与定义包（云端侧） ──────────────────────────────────
-#
-# 两类都是纯定义（没有脚本、没有二进制），定义体随清单哈希发布，正文按
-# bundle 下发；本机侧按同一哈希核对后落到 R/agents、R/plugins 的 profile 目录。
-# 模型服务密钥、企业上游地址永远不进这些文件。
+# 模型服务密钥、企业上游地址永远不进这些定义文件。
 
 _AGENT_PUBLIC_KEYS = (
     "agent_id",
@@ -40,17 +36,14 @@ _AGENT_PUBLIC_KEYS = (
     "version",
 )
 
-
 def _zip_files(root: str, files: Dict[str, str]) -> bytes:
     import io
     import zipfile
-
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for rel, body in sorted(files.items()):
             zf.writestr(f"{root}/{rel}", body)
     return buf.getvalue()
-
 
 _DECLARATION_ENTRY_KEYS = frozenset(
     {
@@ -80,47 +73,31 @@ _RUNTIME_CONSTRAINT_KEYS = (
     "node_version",
 )
 
-
 def _declaration_atom(value: Any, depth: int = 0) -> Any:
-    """Declarations contain scalar metadata, never arbitrary connection objects."""
     if value is None or isinstance(value, (str, bool, int, float)):
         return value
     if isinstance(value, list) and depth < 4:
         return [_declaration_atom(item, depth + 1) for item in value]
     raise CapabilityContentRejected()
 
-
 def _declaration_entry(value: Any) -> Any:
     if isinstance(value, str):
         return value  # Legacy component ID / runtime package requirement.
     if not isinstance(value, dict):
         raise CapabilityContentRejected()
-    return {
-        key: _declaration_atom(item)
-        for key, item in value.items()
-        if key in _DECLARATION_ENTRY_KEYS
-    }
-
+    return {key: _declaration_atom(item) for key, item in value.items() if key in _DECLARATION_ENTRY_KEYS}
 
 def _declaration_entries(values: Any) -> List[Any]:
     if values is None:
         return []
-    return [
-        _declaration_entry(value) for value in (values if isinstance(values, list) else [values])
-    ]
-
+    return [_declaration_entry(value) for value in (values if isinstance(values, list) else [values])]
 
 def _declaration_groups(value: Any) -> Dict[str, Any]:
     if not isinstance(value, dict):
         raise CapabilityContentRejected()
     # Unknown groups retain their identities and required flags so the resolver
     # reports unsupported required components instead of making them disappear.
-    return {
-        str(group): _declaration_entries(entries)
-        for group, entries in value.items()
-        if group != "warnings"
-    }
-
+    return {str(group): _declaration_entries(entries) for group, entries in value.items() if group != "warnings"}
 
 def _public_declarations(value: Dict[str, Any]) -> Dict[str, Any]:
     public: Dict[str, Any] = {}
@@ -129,9 +106,7 @@ def _public_declarations(value: Dict[str, Any]) -> Dict[str, Any]:
             public[key] = _declaration_atom(value[key])
     if "dependencies" in value:
         deps = value["dependencies"]
-        public["dependencies"] = (
-            _declaration_groups(deps) if isinstance(deps, dict) else _declaration_entries(deps)
-        )
+        public["dependencies"] = (_declaration_groups(deps) if isinstance(deps, dict) else _declaration_entries(deps))
     if "components" in value:
         public["components"] = _declaration_groups(value["components"])
     if "extensions" in value:
@@ -154,13 +129,10 @@ def _public_declarations(value: Dict[str, Any]) -> Dict[str, Any]:
             public[key] = _declaration_entries(value[key])
     return public
 
-
 def _public_agent_extra(value: Any) -> Dict[str, Any]:
     if not isinstance(value, dict):
         return {}
-    public = {
-        key: _declaration_atom(value[key]) for key in ("version", "ontology_tags") if key in value
-    }
+    public = {key: _declaration_atom(value[key]) for key in ("version", "ontology_tags") if key in value}
     if "capability_requirements" in value:
         requirements = value["capability_requirements"]
         public["capability_requirements"] = (
@@ -169,7 +141,6 @@ def _public_agent_extra(value: Any) -> Dict[str, Any]:
             else _declaration_entries(requirements)
         )
     return public
-
 
 def _agent_files(serialized: Dict[str, Any]) -> Dict[str, str]:
     definition = {k: serialized.get(k) for k in _AGENT_PUBLIC_KEYS}
@@ -180,10 +151,8 @@ def _agent_files(serialized: Dict[str, Any]) -> Dict[str, str]:
         "instructions.md": str(serialized.get("system_prompt") or ""),
     }
 
-
 def _plugin_files(installed: Dict[str, Any]) -> Dict[str, str]:
     from core.capabilities.plugins.connections import connection_type
-
     uploaded = installed.get("_uploaded_files")
     definition = {
         "install_id": installed["install_id"],
@@ -216,21 +185,16 @@ def _plugin_files(installed: Dict[str, Any]) -> Dict[str, str]:
         **assets,
     }
 
-
 def _user_agents(user_id: str) -> List[Dict[str, Any]]:
     from core.capabilities.agents.edition import UserAgentService
-
     with SessionLocal() as db:
         return list(UserAgentService(db).list_for_user(user_id) or [])
-
 
 def _user_plugins(user_id: str) -> List[Dict[str, Any]]:
     from core.db.models import InstalledPlugin
     from core.capabilities.plugins import management as plugin_service
-
     with SessionLocal() as db:
         from features.desktop.capability.workcopies import active_plugin_files
-
         rows = plugin_service.list_installed(db, user_id, include_global=True)
         metadata = {
             r.install_id: {
@@ -243,16 +207,13 @@ def _user_plugins(user_id: str) -> List[Dict[str, Any]]:
             )
         }
     from core.capabilities.plugins.management.admin_config import connection_for_slug as _connection_for_slug
-
     for r in rows:
         r.update(metadata.get(r["install_id"], {}))
         r["connection"] = _connection_for_slug(r["slug"])
     return rows
 
-
 def build_user_agent_manifest(user_id: str, *, use_cache: bool = True) -> Dict[str, Any]:
     from core.capabilities.manifest_protocol import build_entity_manifest, entity_content_hash
-
     uid = str(user_id)
     now = time.monotonic()
     stamp = manifest_cache.capability_stamp()
@@ -275,20 +236,16 @@ def build_user_agent_manifest(user_id: str, *, use_cache: bool = True) -> Dict[s
     manifest_cache.put("agent", uid, manifest, stamp=stamp, built_at=now)
     return manifest
 
-
 def resolve_agent_bundle(user_id: str, agent_id: str) -> Optional[Tuple[bytes, str]]:
     from core.capabilities.manifest_protocol import entity_content_hash
-
     for a in _user_agents(str(user_id)):
         if a["agent_id"] == agent_id:
             files = _agent_files(a)
             return _zip_files(agent_id, files), entity_content_hash(files)
     return None
 
-
 def build_user_plugin_manifest(user_id: str, *, use_cache: bool = True) -> Dict[str, Any]:
     from core.capabilities.manifest_protocol import build_entity_manifest, entity_content_hash
-
     uid = str(user_id)
     now = time.monotonic()
     stamp = manifest_cache.capability_stamp()
@@ -315,10 +272,8 @@ def build_user_plugin_manifest(user_id: str, *, use_cache: bool = True) -> Dict[
     manifest_cache.put("plugin", uid, manifest, stamp=stamp, built_at=now)
     return manifest
 
-
 def resolve_plugin_bundle(user_id: str, install_id: str) -> Optional[Tuple[bytes, str]]:
     from core.capabilities.manifest_protocol import entity_content_hash
-
     for p in _user_plugins(str(user_id)):
         if p["install_id"] == install_id:
             files = _plugin_files(p)

@@ -8,7 +8,6 @@ from core.capabilities.reference import local_ref
 from features.desktop.models import DeviceCapabilityInstallation
 from core.capabilities.plugins.management.package import snapshot, serialized
 
-
 def _owned(user_id, install_id, db=None):
     if not user_id:
         raise PermissionError("authentication required")
@@ -20,7 +19,6 @@ def _owned(user_id, install_id, db=None):
         raise ValueError("plugin component must be managed through its plugin")
     return inst
 
-
 def _result(inst):
     from features.desktop.capabilities.readiness import file_readiness
     from features.desktop.capabilities.management_context import management_context
@@ -30,17 +28,14 @@ def _result(inst):
             "source": "local", "enabled": inst.enabled, "path": str(comp.path) if comp else None,
             "readiness": file_readiness(inst, management_context(inst.payload.get("owner_user_id")))}
 
-
 def get(user_id, install_id):
     return _result(_owned(user_id, install_id))
-
 
 def list_skills(user_id):
     if not user_id:
         raise PermissionError("authentication required")
     return [_result(x) for x in registry.list_installations(kind="skill", profile_id=LOCAL_PROFILE)
             if x.payload.get("owner_user_id") == user_id and not x.source_plugin]
-
 
 def _prepare(user_id, root, key=None):
     from core.capabilities.skills.registry import load_skill_metadata_from_str, split_frontmatter
@@ -63,7 +58,6 @@ def _prepare(user_id, root, key=None):
     comp = store.write_from_files("skill", LOCAL_PROFILE, key, revision, files)
     return key, meta, digest, comp, original
 
-
 def _invalidate():
     from core.capabilities.catalog.runtime import invalidate_runtime_catalog_cache
     from core.capabilities.catalog.resolver import invalidate_capability_cache
@@ -74,7 +68,6 @@ def _invalidate():
     invalidate_runtime_catalog_cache()
     from core.capabilities.skills.loader_factory import get_skill_loader
     get_skill_loader(reset=True)
-
 
 @serialized
 def install(user_id, source_path):
@@ -98,6 +91,14 @@ def install(user_id, source_path):
     _invalidate()
     return get(user_id, iid)
 
+def _advance(db, install_id, expected_revision, **values):
+    """Compare-and-swap on the revision the caller saw."""
+    row = DeviceCapabilityInstallation
+    changed = db.execute(sql_update(row).where(
+        row.install_id == install_id, row.resolved_revision == expected_revision, row.state != "removed",
+    ).values(generation=row.generation + 1, **values))
+    if changed.rowcount != 1:
+        raise ValueError("revision_conflict")
 
 @serialized
 def update(user_id, install_id, source_path, expected_revision):
@@ -108,19 +109,11 @@ def update(user_id, install_id, source_path, expected_revision):
         key, meta, digest, comp, original = _prepare(user_id, root, inst.key)
     with registry._session() as db:
         current = _owned(user_id, install_id, db)
-        changed = db.execute(sql_update(DeviceCapabilityInstallation).where(
-            DeviceCapabilityInstallation.install_id == install_id,
-            DeviceCapabilityInstallation.resolved_revision == expected_revision,
-            DeviceCapabilityInstallation.state != "removed",
-        ).values(resolved_revision=comp.revision, content_hash=digest,
+        _advance(db, install_id, expected_revision, resolved_revision=comp.revision, content_hash=digest,
                  description=meta.description, version=meta.version,
-                 generation=DeviceCapabilityInstallation.generation + 1,
-                 payload={**current.payload, "resolved_content_hash": digest}))
-        if changed.rowcount != 1:
-            raise ValueError("revision_conflict")
+                 payload={**current.payload, "resolved_content_hash": digest})
     _invalidate()
     return get(user_id, install_id)
-
 
 @serialized
 def uninstall(user_id, install_id, expected_revision):
@@ -128,16 +121,9 @@ def uninstall(user_id, install_id, expected_revision):
         inst = _owned(user_id, install_id, db)
         if not expected_revision or inst.resolved_revision != expected_revision:
             raise ValueError("revision_conflict")
-        changed = db.execute(sql_update(DeviceCapabilityInstallation).where(
-            DeviceCapabilityInstallation.install_id == install_id,
-            DeviceCapabilityInstallation.resolved_revision == expected_revision,
-            DeviceCapabilityInstallation.state != "removed",
-        ).values(state="removed", enabled=False, generation=DeviceCapabilityInstallation.generation + 1))
-        if changed.rowcount != 1:
-            raise ValueError("revision_conflict")
+        _advance(db, install_id, expected_revision, state="removed", enabled=False)
     _invalidate()
     return {"ok": True, "install_id": install_id, "source": "local", "action": "uninstalled"}
-
 
 @serialized
 def set_presentation(user_id, install_id, values, expected_revision=None):

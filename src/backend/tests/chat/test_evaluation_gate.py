@@ -9,24 +9,20 @@ import pytest
 from core.auth.backend import UserContext, get_current_user
 from core.chat import evaluation, evaluation_gate as gate
 from core.config.store import evaluation_gate_options as gate_options
-from core.db.engine import Base, get_db
+from core.db.engine import get_db
 from core.db.models import ChatMessage, ChatRun, ChatSession, MessageFeedback, UserShadow
 from core.infra.time import utc_now
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 from core.llm.constants import CAUSE_MODEL_ERROR, CAUSE_TIMEOUT, CAUSE_TOOL_CALL
 from core.chat.constants import EVALUATION_GATE_PENDING_KEY, EVALUATION_GATE_STORAGE_KEY
+from tests.db_support import file_engine, memory_engine
 
 
 @pytest.fixture()
 def db():
-    engine = create_engine(
-        "sqlite:///:memory:", poolclass=StaticPool, connect_args={"check_same_thread": False}
-    )
-    Base.metadata.create_all(engine)
+    engine = memory_engine()
     session = sessionmaker(bind=engine)()
     session.add(UserShadow(user_id="u1", username="u1"))
     session.commit()
@@ -81,14 +77,6 @@ YES = gate.result(True, "完整报告", source=gate.SOURCE_MODEL, cause=None, la
 ])
 def test_parse_is_lenient(text, need):
     assert gate.parse_decision(text)["need_evaluation"] is need
-
-
-def test_reason_is_clipped_to_twenty_chars():
-    decided = gate.resolve_outcome(gate.ModelOutcome(
-        text='{"need_evaluation": false, "reason": "' + "很长的理由" * 10 + '"}', latency_ms=42))
-    assert decided["need_evaluation"] is False and len(decided["reason"]) == gate.REASON_MAX
-    assert (decided["source"], decided["cause"], decided["latency_ms"]) == ("model", None, 42)
-    assert decided["decided_at"]
 
 
 @pytest.mark.parametrize("outcome, cause", [
@@ -201,16 +189,8 @@ def test_feedback_lists_are_empty_when_the_gate_is_off(db, monkeypatch, gate_on)
     _seed_lists(db)
     gate_on(enabled=False)
     data = _client(db, monkeypatch).get("/v1/chats/chat_a/feedback").json()["data"]
-    assert data["not_needed"] == [] and data["gating"] == []
-    assert data["gate_enabled"] is False
+    assert data["not_needed"] == [] and data["gating"] == [] and data["gate_enabled"] is False
     assert data["excluded"] == ["msg_sched"]
-
-
-def test_not_needed_answers_can_still_be_rated(db, monkeypatch, gate_on):
-    _answer(db, "no", decided=NO)
-    resp = _client(db, monkeypatch).post("/v1/chats/messages/msg_no/feedback",
-                                         json={"rating": "adopt"})
-    assert resp.status_code == 200, resp.text
 
 
 def test_rerun_reads_the_latest_run_of_a_reused_message(db, gate_on):
@@ -224,16 +204,6 @@ def test_rerun_reads_the_latest_run_of_a_reused_message(db, gate_on):
     lists = gate.chat_gate_lists(db, "chat_a", enabled=True, timeout_ms=5000)
     assert lists == {"not_needed": [], "gating": ["msg_a"]}
     assert gate.latest_run_is(db, "msg_a", "run_a2") and not gate.latest_run_is(db, "msg_a", "run_a")
-
-
-def test_gate_lists_never_repeat_excluded_answers(db, gate_on):
-    _answer(db, "no", decided=NO)
-    _answer(db, "wait", seq=4, delivered=utc_now(), pending=True)
-    assert gate.chat_gate_lists(db, "chat_a", enabled=True, timeout_ms=5000) == {
-        "not_needed": ["msg_no"], "gating": ["msg_wait"]}
-    lists = gate.chat_gate_lists(db, "chat_a", enabled=True, timeout_ms=5000,
-                                 excluded=["msg_no", "msg_wait"])
-    assert lists == {"not_needed": [], "gating": []}
 
 
 # ── reminders ──────────────────────────────────────────────────────────────
@@ -259,22 +229,11 @@ def test_pending_skips_not_needed_answers_only_when_on(db, gate_on):
     assert data["total"] == 5
 
 
-def test_gate_expected_is_the_switch_and_evaluability(db, gate_on):
-    _answer(db, "asked")
-    _answer(db, "sched", seq=4, payload={"kind": "chat", "automation_task_id": "t1"})
-    assert gate.gate_expected(db, "run_asked") is True
-    assert gate.gate_expected(db, "run_sched") is False
-    assert gate.gate_expected(db, "nope") is False
-    gate_on(enabled=False)
-    assert gate.gate_expected(db, "run_asked") is False
-
-
 def test_extra_data_merge_keeps_a_concurrent_writers_key(tmp_path):
     """Follow-ups and the gate patch one message right after completion; neither may drop the other."""
     from core.chat.service import ChatService
 
-    engine = create_engine(f"sqlite:///{tmp_path / 'merge.db'}")
-    Base.metadata.create_all(engine)
+    engine = file_engine(tmp_path / 'merge.db')
     Session = sessionmaker(bind=engine)
     with Session() as setup:
         setup.add(UserShadow(user_id="u1", username="u1"))

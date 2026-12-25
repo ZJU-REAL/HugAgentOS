@@ -7,12 +7,34 @@ import uuid
 from core.infra.time import utc_now
 from typing import Any, Dict, List, Optional, Tuple
 
-from core.auth.edition import ProjectPermissionLevel, resolve_project_permission
+from core.auth.edition import ProjectAccessInfo, ProjectPermissionLevel, resolve_project_permission
 from core.db.models import Artifact, ChatSession, Project, ProjectFavorite, UserFolder, UserShadow
 from fastapi import HTTPException
-from sqlalchemy import desc, func, or_
+from sqlalchemy import and_, desc, func, or_
 from sqlalchemy.orm import Session
 from core.db.reserved_chats import ordinary_chat_filter
+
+
+def _clean_name(name: Optional[str]) -> str:
+    clean = (name or "").strip()
+    if not clean:
+        raise HTTPException(status_code=400, detail="项目名不能为空")
+    if len(clean) > 120:
+        raise HTTPException(status_code=400, detail="项目名过长（≤120 字）")
+    return clean
+
+
+def _new_project_id() -> str:
+    return f"prj_{uuid.uuid4().hex[:16]}"
+
+
+def _own_chats(user_id: str):
+    """SQL clause for the user's live ordinary chats."""
+    return and_(
+        ChatSession.user_id == user_id,
+        ChatSession.deleted_at.is_(None),
+        ordinary_chat_filter(ChatSession.chat_id),
+    )
 
 
 class BaseProjectService:
@@ -54,17 +76,10 @@ class BaseProjectService:
             stack.extend(children.get(folder_id, ()))
         return out
 
-    def _file_count(
-        self,
-        project: Project,
-        children: Optional[Dict[str, List[str]]] = None,
-    ) -> int:
-        """``children`` must be ``_folder_children(project.owner_user_id)`` when given."""
+    def _file_count(self, project: Project) -> int:
         if not project.linked_folder_id:
             return 0
-        folder_ids = self._subtree_ids(
-            project.linked_folder_id, project.owner_user_id, children
-        )
+        folder_ids = self._subtree_ids(project.linked_folder_id, project.owner_user_id)
         return int(
             self.db.query(func.count(Artifact.artifact_id))
             .filter(
@@ -75,6 +90,20 @@ class BaseProjectService:
             .scalar()
             or 0
         )
+
+    def _owned_file_counts(self, user_id: str) -> Dict[str, int]:
+        """Live files per folder of one user, so a project list does not count each project."""
+        return {
+            folder_id: int(count)
+            for folder_id, count in self.db.query(Artifact.user_folder_id, func.count(Artifact.artifact_id))
+            .filter(
+                Artifact.user_id == user_id,
+                Artifact.user_folder_id.isnot(None),
+                Artifact.deleted_at.is_(None),
+            )
+            .group_by(Artifact.user_folder_id)
+            .all()
+        }
 
     def list_visible(
         self,
@@ -125,9 +154,7 @@ class BaseProjectService:
                 )
                 .filter(
                     ChatSession.project_id.in_(ids),
-                    ChatSession.user_id == user_id,
-                    ChatSession.deleted_at.is_(None),
-                    ordinary_chat_filter(ChatSession.chat_id),
+                    _own_chats(user_id),
                 )
                 .group_by(ChatSession.project_id)
                 .all()
@@ -146,18 +173,55 @@ class BaseProjectService:
             if folder_ids
             else {}
         )
-        # Every listed project is owned by user_id, so one children map serves them all.
+        # Every listed project is owned by user_id, so one map of folders and one of file
+        # counts serve them all.
         children = self._folder_children(user_id) if folder_ids else {}
+        counts = self._owned_file_counts(user_id) if folder_ids else {}
+
+        def file_count(project: Project) -> int:
+            if not project.linked_folder_id:
+                return 0
+            subtree = self._subtree_ids(project.linked_folder_id, user_id, children)
+            return sum(counts.get(folder_id, 0) for folder_id in subtree)
+
         return [
             personal_summary.summarize(
                 project,
                 favorite=project.project_id in favorite_ids,
                 folder_name=folder_names.get(project.linked_folder_id),
-                file_count=self._file_count(project, children),
+                file_count=file_count(project),
                 chat_count=chat_counts.get(project.project_id, 0),
             )
             for project in projects
         ], total
+
+    def _name_taken(self, kind: str, owner: str, name: str, *, exclude_id: Optional[str] = None) -> bool:
+        query = self.db.query(Project.project_id).filter(
+            Project.kind == kind,
+            Project.owner_user_id == owner,
+            Project.name == name,
+            Project.deleted_at.is_(None),
+        )
+        if exclude_id is not None:
+            query = query.filter(Project.project_id != exclude_id)
+        return query.first() is not None
+
+    def _insert_project(self, user_id: str, name: str, description: Optional[str], **fields) -> Project:
+        now = utc_now()
+        project = Project(
+            name=name,
+            description=(description or "").strip() or None,
+            owner_user_id=user_id,
+            pinned=False,
+            created_at=now,
+            updated_at=now,
+            last_activity_at=now,
+            **fields,
+        )
+        self.db.add(project)
+        self.db.commit()
+        self.db.refresh(project)
+        return project
 
     def create_personal(
         self,
@@ -167,23 +231,10 @@ class BaseProjectService:
         *,
         linked_folder_id: Optional[str] = None,
     ) -> Project:
-        clean = (name or "").strip()
-        if not clean:
-            raise HTTPException(status_code=400, detail="项目名不能为空")
-        if len(clean) > 120:
-            raise HTTPException(status_code=400, detail="项目名过长（≤120 字）")
-        duplicate = (
-            self.db.query(Project.project_id)
-            .filter(
-                Project.kind == "personal",
-                Project.owner_user_id == user_id,
-                Project.name == clean,
-                Project.deleted_at.is_(None),
-            )
-            .first()
-        )
-        if duplicate:
+        clean = _clean_name(name)
+        if self._name_taken("personal", user_id, clean):
             raise HTTPException(status_code=400, detail="同名项目已存在")
+
         if linked_folder_id:
             folder = (
                 self.db.query(UserFolder)
@@ -224,24 +275,10 @@ class BaseProjectService:
             if not result.ok or not result.folder_id:
                 raise HTTPException(status_code=400, detail=result.message or "新建项目文件夹失败")
             linked_folder_id = result.folder_id
-        now = utc_now()
-        project = Project(
-            project_id=f"prj_{uuid.uuid4().hex[:16]}",
-            name=clean,
-            description=(description or "").strip() or None,
-            kind="personal",
-            owner_user_id=user_id,
-            linked_folder_id=linked_folder_id,
-            extra_data={},
-            pinned=False,
-            created_at=now,
-            updated_at=now,
-            last_activity_at=now,
+        return self._insert_project(
+            user_id, clean, description, kind="personal", project_id=_new_project_id(),
+            linked_folder_id=linked_folder_id, extra_data={},
         )
-        self.db.add(project)
-        self.db.commit()
-        self.db.refresh(project)
-        return project
 
     def get_raw(self, project_id: str) -> Optional[Project]:
         return (
@@ -265,67 +302,33 @@ class BaseProjectService:
     ) -> Project:
         """Create a desktop **local** project bound to a real host folder.
 
-        The host path + machine + workspace slug live in ``extra_data['local']``
-        so no schema migration is needed (cloud/web schema is untouched). The
-        folder itself is never created or deleted by this service — the desktop
-        shell authorizes it and it already exists on disk.
+        Host path, machine and workspace slug live in ``extra_data['local']``. The folder is
+        never created or deleted here: the desktop shell authorizes it and it already exists.
         """
-        clean = (name or "").strip()
-        if not clean:
-            raise HTTPException(status_code=400, detail="项目名不能为空")
-        if len(clean) > 120:
-            raise HTTPException(status_code=400, detail="项目名过长（≤120 字）")
+        clean = _clean_name(name)
         path = (local_path or "").strip()
         if not path:
             raise HTTPException(status_code=400, detail="本地项目必须指定文件夹路径")
-        duplicate = (
-            self.db.query(Project.project_id)
-            .filter(
-                Project.kind == "local",
-                Project.owner_user_id == user_id,
-                Project.name == clean,
-                Project.deleted_at.is_(None),
-            )
-            .first()
-        )
-        if duplicate:
+        if self._name_taken("local", user_id, clean):
             raise HTTPException(status_code=400, detail="同名本地项目已存在")
-        now = utc_now()
-        project_id = f"prj_{uuid.uuid4().hex[:16]}"
-        # slug: stable, filesystem-safe, unique per project — used as the sandbox
-        # ``local/<slug>`` mount name (ticket #04).
+
+        project_id = _new_project_id()
+        # Stable, filesystem-safe and unique per project: the sandbox ``local/<slug>`` mount name.
         slug = f"{project_names.slugify(clean)}-{project_id[-6:]}"
-        project = Project(
-            project_id=project_id,
-            name=clean,
-            description=(description or "").strip() or None,
-            kind="local",
-            owner_user_id=user_id,
+        return self._insert_project(
+            user_id, clean, description, kind="local", project_id=project_id,
             linked_folder_id=None,
             extra_data={"local": {"path": path, "slug": slug, "machine": machine}},
-            pinned=False,
-            created_at=now,
-            updated_at=now,
-            last_activity_at=now,
         )
-        self.db.add(project)
-        self.db.commit()
-        self.db.refresh(project)
-        return project
 
-    def get(self, project_id: str, user_id: str) -> Optional[Dict[str, Any]]:
+    def get(
+        self, project_id: str, user_id: str, *, access: Optional[ProjectAccessInfo] = None
+    ) -> Optional[Dict[str, Any]]:
+        # The shared project operation supplies access from the route. Personal-project
+        # permissions are still checked against the current project row.
         project = self.get_raw(project_id)
         if project is None or resolve_project_permission(self.db, user_id, project) == "none":
             return None
-        favorite = (
-            self.db.query(ProjectFavorite)
-            .filter(
-                ProjectFavorite.project_id == project_id,
-                ProjectFavorite.user_id == user_id,
-            )
-            .first()
-            is not None
-        )
         folder = (
             self.db.query(UserFolder.name)
             .filter(UserFolder.folder_id == project.linked_folder_id)
@@ -337,16 +340,14 @@ class BaseProjectService:
             self.db.query(func.count(ChatSession.chat_id))
             .filter(
                 ChatSession.project_id == project_id,
-                ChatSession.user_id == user_id,
-                ChatSession.deleted_at.is_(None),
-                ordinary_chat_filter(ChatSession.chat_id),
+                _own_chats(user_id),
             )
             .scalar()
             or 0
         )
         data = personal_summary.summarize(
             project,
-            favorite=favorite,
+            favorite=self._favorite(project_id, user_id) is not None,
             folder_name=folder[0] if folder else None,
             file_count=self._file_count(project),
             chat_count=chat_count,
@@ -382,18 +383,7 @@ class BaseProjectService:
             clean = (patch["name"] or "").strip()
             if not clean or len(clean) > 120:
                 raise HTTPException(status_code=400, detail="项目名不合法")
-            duplicate = (
-                self.db.query(Project.project_id)
-                .filter(
-                    Project.kind == "personal",
-                    Project.owner_user_id == project.owner_user_id,
-                    Project.name == clean,
-                    Project.project_id != project_id,
-                    Project.deleted_at.is_(None),
-                )
-                .first()
-            )
-            if duplicate:
+            if self._name_taken("personal", project.owner_user_id, clean, exclude_id=project_id):
                 raise HTTPException(status_code=400, detail="同名项目已存在")
             project.name = clean
         if "description" in patch:
@@ -428,15 +418,13 @@ class BaseProjectService:
         self.db.commit()
         return True
 
+    def _favorite(self, project_id: str, user_id: str) -> Optional[ProjectFavorite]:
+        return self.db.query(ProjectFavorite).filter(
+            ProjectFavorite.project_id == project_id, ProjectFavorite.user_id == user_id
+        ).first()
+
     def toggle_favorite(self, project_id: str, user_id: str, on: bool) -> bool:
-        row = (
-            self.db.query(ProjectFavorite)
-            .filter(
-                ProjectFavorite.project_id == project_id,
-                ProjectFavorite.user_id == user_id,
-            )
-            .first()
-        )
+        row = self._favorite(project_id, user_id)
         if on and row is None:
             self.db.add(ProjectFavorite(project_id=project_id, user_id=user_id))
         elif not on and row is not None:
@@ -460,9 +448,7 @@ class BaseProjectService:
     ) -> Tuple[List[Dict[str, Any]], int]:
         query = self.db.query(ChatSession).filter(
             ChatSession.project_id == project_id,
-            ChatSession.user_id == user_id,
-            ChatSession.deleted_at.is_(None),
-            ordinary_chat_filter(ChatSession.chat_id),
+            _own_chats(user_id),
         )
         total = query.count()
         rows = (

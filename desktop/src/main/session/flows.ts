@@ -18,9 +18,9 @@ export interface SessionHybridHooks {
 }
 
 /** The ShellHost members the session flows use. */
-export type SessionShell = Pick<ShellHost, 'navigateMain' | 'showMain' | 'openExternal'>;
+type SessionShell = Pick<ShellHost, 'navigateMain' | 'showMain' | 'openExternal'>;
 
-export interface SessionFlowDeps {
+interface SessionFlowDeps {
   /** Source of server_base and cookie_name; login updates raw.cookie_name in place. */
   config: Pick<ConfigView, 'raw' | 'serverBaseTrimmed'>;
   /** Persists the cookie name the server delivered with a login. */
@@ -121,11 +121,11 @@ export function createSessionFlows(deps: SessionFlowDeps): SessionFlows {
   }
 
   function cancelAttempt(): void {
-    const cancelledGeneration = login.generation();
     login.invalidate();
-    const old = login.attempt && login.attempt.generation <= cancelledGeneration ? login.attempt : null;
-    if (old) login.attempt = null;
-    if (old) void action(http, serverBase, old, 'cancel').catch(() => undefined);
+    const old = login.attempt;
+    if (!old) return;
+    login.attempt = null;
+    void action(http, serverBase, old, 'cancel').catch(() => undefined);
   }
 
   async function resetLoginState(expected: number): Promise<boolean> {
@@ -214,13 +214,8 @@ export function createSessionFlows(deps: SessionFlowDeps): SessionFlows {
     handleDeepLink(raw) {
       // Only `<brand scheme>://auth/focus` arrives here (app/deep-link.ts filters the scheme).
       // It only focuses the window; credentials arrive over the bound request.
-      let url: URL;
-      try {
-        url = new URL(raw);
-      } catch {
-        return;
-      }
-      if (url.hostname === 'auth' && url.pathname === '/focus') deps.shell.showMain();
+      const url = URL.parse(raw);
+      if (url?.hostname === 'auth' && url.pathname === '/focus') deps.shell.showMain();
     },
 
     startDeviceLogin() {

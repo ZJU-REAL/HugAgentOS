@@ -8,15 +8,8 @@ from core.capabilities.skills.binary_files import decode_binary, is_binary_value
 from core.capabilities.constants import JUNK_BASENAMES, SKILL_MD_NAME, ZIP_SKIP_DIR_PARTS
 
 
-
 def build_skill_zip(skill_id: str, skill_content: str, extra_files: Dict[str, str]) -> bytes:
-    """Pack a DB skill into a zip byte stream (inverse of ``parse_skill_zip``).
-
-    Layout is ``<skill_id>/SKILL.md`` + ``<skill_id>/<relative path>``,
-    consistent with the upload/import convention, so an exported package can be
-    re-imported directly. base64 values in extra_files carrying the binary
-    marker are restored to their original bytes.
-    """
+    """Pack a DB skill as ``<skill_id>/...`` so it can be re-imported (inverse of ``parse_skill_zip``)."""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr(f"{skill_id}/{SKILL_MD_NAME}", skill_content or "")
@@ -27,12 +20,7 @@ def build_skill_zip(skill_id: str, skill_content: str, extra_files: Dict[str, st
 
 
 def build_skill_zip_from_dir(skill_id: str, skill_dir: Path) -> bytes:
-    """Pack an on-disk skill directory (built-in/filesystem skills) into a zip byte stream.
-
-    Same layout as ``build_skill_zip``; skips version-control/cache directories
-    and junk files, and packs binary files as-is (no base64 round-trip,
-    lossless).
-    """
+    """``build_skill_zip`` for an on-disk skill, without cache directories and junk files."""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         for p in sorted(skill_dir.rglob("*")):

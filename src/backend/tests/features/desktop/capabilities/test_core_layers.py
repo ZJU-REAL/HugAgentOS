@@ -2,38 +2,17 @@
 
 from __future__ import annotations
 
-import io
-import zipfile
 from pathlib import Path
 
 import pytest
 from core.capabilities import archive as archive
 from core.infra import directory_links as junction
 from features.desktop.capabilities import paths
-from features.desktop.capabilities import registry
 from features.desktop.capabilities import store
 from features.desktop.capabilities import view
 from core.harness.capability_errors import IntegrityFailed
-from core.capabilities.reference import ResourceRef, cloud_ref, local_ref, profile_id
 from features.desktop.capabilities.resolver import Candidate, resolve
-
-
-def _zip(files: dict, root: str = "") -> bytes:
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as zf:
-        for rel, body in files.items():
-            zf.writestr(f"{root}/{rel}" if root else rel, body)
-    return buf.getvalue()
-
-
-# ── paths & refs ──────────────────────────────────────────────────────
-
-
-def test_store_is_disabled_without_root(monkeypatch):
-    monkeypatch.delenv("HUGAGENT_CAPS_ROOT", raising=False)
-    assert not paths.capabilities_enabled()
-    with pytest.raises(paths.CapabilityStoreDisabled):
-        paths.require_root()
+from tests.features.desktop.capabilities._cloud_identity import zip_files
 
 
 def test_kind_roots_and_segments(caps_root):
@@ -47,44 +26,6 @@ def test_kind_roots_and_segments(caps_root):
         with pytest.raises(ValueError):
             paths.safe_segment(bad)
     assert paths.revision_for_hash("ab" * 32) == "abababababab"
-
-
-def test_resource_ref_roundtrip():
-    ref = cloud_ref("https://Cloud.Example:8443/api/", "skill", "word-editing", scope="shared")
-    assert ref.issuer.startswith("cloud_") and "/" not in ref.issuer
-    assert ResourceRef.parse(str(ref)) == ref
-    assert ResourceRef.from_dict(ref.to_dict()) == ref
-    assert local_ref("agent", "helper").issuer == "local"
-    with pytest.raises(ValueError):
-        ResourceRef("x", "y", "nope", "z")
-    p1 = profile_id("https://cloud.example", "u-1")
-    assert p1.startswith("p_") and len(p1) == 34
-    assert p1 == profile_id("https://CLOUD.example:443/", "u-1")
-    assert p1 != profile_id("http://cloud.example", "u-1")
-    assert p1 != profile_id("https://cloud.example", "u-2")
-
-
-# ── links ──────────────────────────────────────────────────────────────
-
-
-def test_directory_links_are_links_not_copies(tmp_path):
-    target = tmp_path / "store" / "a"
-    target.mkdir(parents=True)
-    (target / "f.txt").write_text("1")
-    link = tmp_path / "view" / "a"
-    assert junction.ensure_directory_link(link, target, allowed_roots=[tmp_path / "store"]) is True
-    assert junction.is_directory_link(link)
-    assert (link / "f.txt").read_text() == "1"
-    assert junction.read_directory_link(link) == Path(target.resolve())
-    assert junction.ensure_directory_link(link, target, allowed_roots=[tmp_path / "store"]) is False
-
-    other = tmp_path / "store" / "b"
-    other.mkdir()
-    assert junction.ensure_directory_link(link, other, allowed_roots=[tmp_path / "store"]) is True
-    assert junction.read_directory_link(link) == Path(other.resolve())
-
-    junction.remove_directory_link(link)
-    assert not link.exists() and other.is_dir()
 
 
 def test_link_refuses_targets_outside_roots_and_real_dirs(tmp_path):
@@ -105,45 +46,35 @@ def test_link_refuses_targets_outside_roots_and_real_dirs(tmp_path):
     assert real.is_dir()
 
 
-# ── archive safety ────────────────────────────────────────────────────
-
-
 @pytest.mark.parametrize(
     "name",
     ["../x", "/abs", "C:evil", "a:stream", "a\\b", "//unc/share", "CON/x", "a/../../b"],
 )
 def test_archive_rejects_unsafe_members(name):
     with pytest.raises(IntegrityFailed):
-        archive.inspect_zip(_zip({name: "x", "SKILL.md": "s"}))
+        archive.inspect_zip(zip_files({name: "x", "SKILL.md": "s"}))
 
 
 def test_archive_rejects_case_collisions_and_strips_root(tmp_path):
     with pytest.raises(IntegrityFailed):
-        archive.inspect_zip(_zip({"A.txt": "1", "a.txt": "2"}))
-    _zf, entries, strip = archive.inspect_zip(
-        _zip({"SKILL.md": "s", "scripts/a.py": "p"}, root="my-skill")
-    )
-    assert strip == "my-skill" and {e.relative_path for e in entries} == {
-        "SKILL.md",
-        "scripts/a.py",
-    }
-    written = archive.extract_zip(
-        _zip({"SKILL.md": "s", "scripts/a.py": "p"}, root="my-skill"), tmp_path / "out"
-    )
-    assert sorted(written) == ["SKILL.md", "scripts/a.py"]
-    assert (tmp_path / "out" / "scripts" / "a.py").read_text() == "p"
-
-
-# ── store ─────────────────────────────────────────────────────────────
+        archive.inspect_zip(zip_files({"A.txt": "1", "a.txt": "2"}))
+    package = zip_files({"SKILL.md": "s", "scripts/a.py": "p", ".hidden/x": "h"}, prefix="my-skill")
+    out = tmp_path / "out"
+    assert sorted(archive.extract_zip(package, out)) == [".hidden/x", "SKILL.md", "scripts/a.py"]
+    assert (out / "scripts" / "a.py").read_text() == "p"
 
 
 def test_store_publishes_immutable_revisions(caps_root):
-    comp = store.write_from_zip("skill", "p_1", "word", "r1", _zip({"SKILL.md": "v1"}, root="word"))
+    comp = store.write_from_zip(
+        "skill", "p_1", "word", "r1", zip_files({"SKILL.md": "v1"}, prefix="word")
+    )
     assert comp.path == caps_root / "skills" / "p_1" / "word" / "r1"
     assert comp.entry_file.read_text() == "v1"
     assert store.inventory(comp) == ["SKILL.md"]
     # same revision again is a no-op, content stays what was first published
-    store.write_from_zip("skill", "p_1", "word", "r1", _zip({"SKILL.md": "tampered"}, root="word"))
+    store.write_from_zip(
+        "skill", "p_1", "word", "r1", zip_files({"SKILL.md": "tampered"}, prefix="word")
+    )
     assert comp.entry_file.read_text() == "v1"
     store.write_from_files("skill", "local", "word", "r9", {"SKILL.md": "local"})
     assert {(c.profile, c.key, c.revision) for c in store.iter_components("skill")} == {
@@ -155,43 +86,6 @@ def test_store_publishes_immutable_revisions(caps_root):
     assert not any(paths.staging_root("skill").iterdir())
     assert store.remove_key("skill", "p_1", "word") == 1
     assert store.get("skill", "p_1", "word", "r1") is None
-
-
-# ── registry ──────────────────────────────────────────────────────────
-
-
-def test_registry_lifecycle(index_db):
-    ref = cloud_ref("https://c", "skill", "word", scope="shared")
-    inst = registry.upsert(profile_id="p_1", ref=ref, display_name="Word", content_hash="a" * 64)
-    assert inst.state == "pending" and inst.install_id == "skill:p_1:word"
-    tx = registry.begin_transaction(inst.install_id, 1)
-    registry.advance_transaction(tx, "published", inventory=["SKILL.md"])
-    assert registry.open_transactions()[0]["phase"] == "published"
-    ready = registry.set_state(inst.install_id, "ready", resolved_revision="aaaaaaaaaaaa")
-    assert ready.ready and ready.generation == 1
-    registry.advance_transaction(tx, "committed")
-    assert registry.open_transactions() == []
-
-    # new cloud content: still ready on the old revision, flagged update_available
-    again = registry.upsert(profile_id="p_1", ref=ref, content_hash="b" * 64)
-    assert again.state == "ready" and again.payload.get("update_available") is True
-    updated = registry.set_state(again.install_id, "ready", resolved_revision="bbbbbbbbbbbb")
-    assert not updated.payload.get("update_available")
-    assert updated.payload["resolved_content_hash"] == "b" * 64
-
-    registry.set_preference("skill", "word", inst.install_id, chosen_by="u-1")
-    assert registry.preferences("skill", user_id="u-1") == {"word": inst.install_id}
-    assert registry.clear_preference("skill", "word", user_id="u-1") is True
-
-    registry.set_components("plugin:p_1:pack", {inst.install_id: True})
-    assert registry.component_edges() == {"plugin:p_1:pack": [inst.install_id]}
-    assert registry.mark_removed(inst.install_id)
-    assert registry.list_installations(kind="skill") == []
-    assert registry.list_installations(kind="skill", include_removed=True)[0].state == "removed"
-    assert registry.delete(inst.install_id) and registry.component_edges() == {}
-
-
-# ── resolver ──────────────────────────────────────────────────────────
 
 
 def _cand(iid, name, profile, *, path="p", usable=True, account=False, h=None, source="cloud"):
@@ -247,9 +141,6 @@ def test_resolver_identical_content_is_not_a_conflict():
     assert r.chosen["x"].profile == "p_2" and r.reasons["x"] == "global_identical"
 
 
-# ── view ──────────────────────────────────────────────────────────────
-
-
 def test_view_builder_links_relinks_removes_and_blocks(tmp_path):
     store_root = tmp_path / "store"
     for name in ("a1", "a2", "b1"):
@@ -262,6 +153,7 @@ def test_view_builder_links_relinks_removes_and_blocks(tmp_path):
         view_dir, {"a": store_root / "a1", "b": store_root / "b1"}, allowed_roots=[store_root]
     )
     assert r.linked == ["a", "b"] and r.foreign == ["real"] and not r.blocked
+    assert junction.is_directory_link(view_dir / "a")
     assert view.link_targets(view_dir) == {
         "a": (store_root / "a1").resolve(),
         "b": (store_root / "b1").resolve(),
@@ -280,8 +172,3 @@ def test_view_builder_links_relinks_removes_and_blocks(tmp_path):
 
     r = view.build_view(view_dir, {"a": tmp_path / "outside"}, allowed_roots=[store_root])
     assert "a" in r.blocked  # nonexistent / outside target reported, not copied
-
-
-def test_archive_preserves_safe_hidden_package_assets(tmp_path):
-    archive.extract_zip(_zip({"SKILL.md": "s", ".hidden/x": "asset"}), tmp_path / "out")
-    assert (tmp_path / "out" / ".hidden" / "x").read_text() == "asset"

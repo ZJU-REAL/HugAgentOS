@@ -1,10 +1,7 @@
 """Model context window policy.
 
-Owns the window itself and the two fractions every layer budgets against: how
-much of it a request may occupy, and how full it may get before compaction
-runs. Keeping both here is the point — output headroom is carried once, as
-``EFFECTIVE_CONTEXT_WINDOW_RATIO``, instead of each layer subtracting its own
-guess at the model's ``max_tokens``.
+Output headroom is carried once, as ``EFFECTIVE_CONTEXT_WINDOW_RATIO``, instead of
+each layer subtracting its own guess at the model's ``max_tokens``.
 """
 
 from __future__ import annotations
@@ -22,13 +19,10 @@ def usable_context_window(context_window: int) -> int:
 def resolve_model_context_window(model_name: str) -> int:
     """Read the context window size from the Config admin platform's model configuration.
 
-    Data source: ModelProvider.extra_config.context_length (DB-driven, single source of truth).
-    **No default fallback**: unconfigured / empty model name / query failure all raise
-    ``ValueError``, forcing every model's real context_length to be filled in under
-    Config admin → model configuration — the silent 128k fallback once caused a real
-    256k model to repeatedly trigger compression at half its window.
-    Callers that can tolerate "no window, just skip" (e.g. the compression-trigger check)
-    should try/except themselves.
+    Source of truth: ModelProvider.extra_config.context_length. **No default fallback**:
+    unconfigured / empty model name / query failure all raise ``ValueError`` — a silent 128k
+    fallback once made a real 256k model repeatedly trigger compression at half its window.
+    Callers that can tolerate a missing window must catch it themselves.
     """
     if not model_name:
         raise ValueError(
@@ -46,7 +40,9 @@ def resolve_model_context_window(model_name: str) -> int:
     if ctx_len and ctx_len > 0:
         return ctx_len
 
+    from core.models.labels import shown_model_name
+
     raise ValueError(
-        f"模型 '{model_name}' 未配置 context_length（上下文窗口）。"
+        f"模型 '{shown_model_name(model_name)}' 未配置 context_length（上下文窗口）。"
         "请到 Config 后管平台 → 模型配置中为该模型补齐真实上下文长度。"
     )

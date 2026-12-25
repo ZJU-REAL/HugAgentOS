@@ -2,39 +2,27 @@
 
 from __future__ import annotations
 
-from fastapi import HTTPException
 
+def resolve_scope_verdict(scope, actor):
+    """This moment's scope verdict, read from the database (blocking)."""
+    from core.projects.source import read_scope_access, scope_verdict
 
-def validate_scope(db, scope, actor, *, write=False):
-    from core.projects.source import ProjectSourceService
-
-    project = ProjectSourceService(db).authorized_project(scope.project_id, actor, write=write)
-    from core.projects.files import ProjectFileService
-
-    if not ProjectFileService(db).matches_scope(project, scope):
-        raise HTTPException(409, "项目空间已变更，请重新打开项目会话后再操作")
-    return project
+    return scope_verdict(scope, actor, read_scope_access(scope, actor))
 
 
 def current_scope_error(scope, actor, *, write=False):
+    """The tool error for this call's project scope, or None.
+
+    A governed tool runs under a permission ticket whose dispatch already
+    checked the scope off the event loop, immediately before this call; the
+    tool reads that verdict. Only a call without one checks the database here.
+    """
     if not scope:
         return None
-    if scope.is_local:
-        from core.config.local_mode import local_mode_enabled
-        if not local_mode_enabled():
-            return {"error": "本地项目只能在本机模式下操作", "status": 403}
-        from core.projects.local_workspace import validate_current_project
-        try:
-            validate_current_project(scope, actor, write=write)
-        except (HTTPException, ValueError, OSError) as exc:
-            return {"error": str(getattr(exc, "detail", exc)),
-                    "status": getattr(exc, "status_code", 409)}
-        return None
-    from core.db.engine import SessionLocal
+    from core.sandbox.permissions.dispatch_models import CURRENT_PERMISSION_TICKET
 
-    try:
-        with SessionLocal() as db:
-            validate_scope(db, scope, actor or "", write=write)
-    except HTTPException as exc:
-        return {"error": exc.detail, "status": 403 if exc.status_code == 404 else exc.status_code}
-    return None
+    ticket = CURRENT_PERMISSION_TICKET.get()
+    verdict = ticket.project_scope if ticket is not None and ticket.active else None
+    if verdict is None or not verdict.covers(scope, actor):
+        verdict = resolve_scope_verdict(scope, actor)
+    return verdict.error(write=write)

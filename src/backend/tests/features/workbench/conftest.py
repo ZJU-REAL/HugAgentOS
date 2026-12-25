@@ -1,22 +1,19 @@
 """Fixtures shared by the workbench route tests."""
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
-from core.auth.backend import UserContext, get_current_user
-from core.db.engine import get_db
-from tests.db_support import share_session
+from tests.http_support import make_api_client, make_user, session_auth
 
 
 @pytest.fixture()
 def client(db_session, monkeypatch):
     from features.workbench.api.workbench import router
 
-    app = FastAPI()
-    app.include_router(router)
-    app.dependency_overrides[get_db] = lambda: db_session
-    share_session(monkeypatch, db_session)
-    app.dependency_overrides[get_current_user] = lambda: UserContext(
-        user_id="alice", user_center_id="alice", username="Alice"
+    return make_api_client(
+        router, db_session=db_session, user=make_user("alice", "Alice"), monkeypatch=monkeypatch
     )
-    return TestClient(app)
+
+
+@pytest.fixture()
+def cookie_sessions():
+    """Authenticate requests by session cookie instead of the suite's mock user."""
+    with session_auth():
+        yield

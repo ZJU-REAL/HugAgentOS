@@ -30,6 +30,7 @@ downloads/
 eggs/
 .eggs/
 lib/
+!/src/frontend/scripts/lib/
 lib64/
 parts/
 sdist/

@@ -50,7 +50,7 @@ export function summarizeArgs(input: unknown, max = 60): string {
   return '';
 }
 
-export function formatBytes(bytes: number): string {
+function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
@@ -102,7 +102,6 @@ export function contextPercent(raw: unknown): number | undefined {
   if (!Number.isFinite(used) || !Number.isFinite(window) || window <= 0) return undefined;
   return Math.min(100, Math.max(0, (used / window) * 100));
 }
-
 
 export function str(value: unknown): string {
   return typeof value === 'string' ? value : value == null ? '' : String(value);

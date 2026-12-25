@@ -1,7 +1,6 @@
 """Expose existing account revision authorization and compare-and-swap semantics."""
 from features.desktop.capability import workcopies
 
-
 class CloudCapabilityRevisions:
     def model(self, db, kind, key):
         return workcopies.get_model(db, kind, key)

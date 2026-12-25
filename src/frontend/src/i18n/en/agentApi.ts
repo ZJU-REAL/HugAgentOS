@@ -1,12 +1,10 @@
 export const AGENT_API_DICT: Record<string, string> = {
-  '对话历史': 'Conversation history',
   '发送失败': 'Could not send the message',
   '启用对话链接': 'Enable chat link',
   '更新链接失败，请重试': 'Could not update the link. Please retry.',
   '对话暂不可用，请重试或联系发布者。': 'Chat is unavailable. Retry or contact the publisher.',
   '中止失败，请重试': 'Could not stop the response. Please retry',
   '新会话': 'New conversation',
-  '项目 API': 'Project API',
   '调用示例': 'Request example',
   'API 调用': 'API calls',
   '项目 ID': 'Project ID',

@@ -1,7 +1,4 @@
-"""Shared helpers used by catalog_loader and catalog_migration.
-
-Kept in a separate module to avoid circular imports between the two.
-"""
+"""Catalog item construction and file access, shared without import cycles."""
 
 from __future__ import annotations
 
@@ -13,19 +10,23 @@ from typing import Any, Dict, Optional
 CATALOG_PATH = Path(os.environ.get("CATALOG_PATH", str(Path(__file__).resolve().parents[2] / "config" / "catalog.json")))
 
 
+_ITEM_KIND = {"agents": "subagent", "mcp": "mcp_server", "kb": "knowledge_base"}
+
+
+def _bucket_item_kind(bucket: str) -> str:
+    """The item ``kind`` a catalog bucket holds."""
+    return _ITEM_KIND.get(bucket, "tool_bundle")
+
+
 def _normalize_kind(kind: str) -> str:
     raw = (kind or "").strip().lower()
     alias = {
-        "skills": "skills",
         "skill": "skills",
-        "agents": "agents",
         "agent": "agents",
         "subagent": "agents",
         "subagents": "agents",
-        "mcp": "mcp",
         "mcp_server": "mcp",
         "mcp_servers": "mcp",
-        "kb": "kb",
         "knowledge_base": "kb",
     }
     return alias.get(raw, raw)

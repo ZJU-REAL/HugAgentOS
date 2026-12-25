@@ -6,9 +6,6 @@ export const WORKBENCH_DICT: Record<string, string> = {
 
   '插件工作区': 'Plugin workspace',
   '插件应用': 'Plugin applications',
-  '工作台布局策略': "Workbench layout policy",
-  '默认入口': "Default entry",
-  '应用已停用': "Application disabled",
   '当前环境不支持此应用': 'Application unavailable in this environment',
   '正在加载应用目录…': "Loading application directory…",
   '外部应用': "External apps",
@@ -44,7 +41,6 @@ export const WORKBENCH_DICT: Record<string, string> = {
   '外部页面承载器': "External page carrier",
   '打开方式': "Open mode",
   '浏览器': "Browser",
-  '嵌入工作区': "Embedded workspace",
   '宿主未启用安全嵌入隔离，请在浏览器中打开': "Host embedding isolation is unavailable. Open in browser.",
 
   '本机执行面尚未就绪': 'Local execution plane is not ready',
@@ -61,7 +57,6 @@ export const WORKBENCH_DICT: Record<string, string> = {
   '打开应用': "Open application",
   '忽略通知': "Dismiss notification",
   '角标': "Badge",
-  '后台运行': "Background execution",
   '选择设备文件并上传到': 'Select a device file and upload it to',
   '选择设备文件并上传': 'Select and upload a device file',
   '打开外部链接': 'Open external link',

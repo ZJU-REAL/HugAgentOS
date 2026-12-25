@@ -1,9 +1,9 @@
-from personal_agent.identity.capabilities import default_capabilities
+"""Owner-scoped identity operations."""
+from personal_agent.identity import capabilities
 from personal_agent.constants import (
     APPROVAL_MODES, CAPABILITY_SELECTION_KEYS, DEFAULTS_VERSION, DEFAULT_CONCURRENCY, DEFAULT_NAME,
     MAX_CONCURRENCY, NAME_MAX_CHARS,
 )
-"""Owner-scoped identity operations."""
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 import uuid
@@ -15,12 +15,7 @@ from personal_agent.identity.config import update_config, validate_avatar
 
 class IdentityService:
     def __init__(self, context):
-        self.context = context
         self.db, self.user_id = context.db, context.user_id
-
-    @property
-    def chat_id(self):
-        return self.context.chat_id
 
     def agent(self):
         return self.db.scalar(select(PersonalAgent).where(PersonalAgent.user_id == self.user_id))
@@ -30,7 +25,7 @@ class IdentityService:
         if row is None:
             # Catalog reads can seed system configuration through another DB
             # session. Finish them before taking SQLite's identity write lock.
-            defaults = default_capabilities(self.db, self.user_id)
+            defaults = capabilities.default_capabilities(self.db, self.user_id)
             ident = uuid.uuid4().hex
             chat_id = "pa_chat_" + ident
             self.db.add(ChatSession(chat_id=chat_id, user_id=self.user_id, title=DEFAULT_NAME, extra_data={"personal_agent": True}))
@@ -54,18 +49,13 @@ class IdentityService:
             named = "name" not in config
             if named: config["name"] = self._legacy_name(row.id)
             if "capability_selection" not in config:
-                config.update({key: value for key, value in default_capabilities(self.db, self.user_id).items() if value is not None})
+                config.update({key: value for key, value in capabilities.default_capabilities(self.db, self.user_id).items() if value is not None})
             config["defaults_version"] = DEFAULTS_VERSION
             # Through store: the row is not locked here, and a config written back whole takes its times with it.
             from personal_agent.scheduling.schedules import store
             store(row, config)
             self.db.commit()
-            if named:
-                self._title(config["name"])
-                from personal_agent.workspace.files import WorkspaceUnavailable
-                from personal_agent.workspace.persona import sync_name
-                try: sync_name(row.id, config["name"])
-                except (WorkspaceUnavailable, OSError): pass
+            if named: self._rename(row.id, config["name"])
         self._schedule_proactive(row)
         self._sync_capabilities(row)
         from personal_agent import capability_sync
@@ -83,32 +73,29 @@ class IdentityService:
             self.db.rollback()
 
     def _sync_capabilities(self, row):
-        from personal_agent.identity.capabilities import available_capabilities, reconcile
         try:
-            available = available_capabilities(self.db, self.user_id)
+            available = capabilities.available_capabilities(self.db, self.user_id)
         except ValueError:
             return
         current = dict(row.config or {})
-        reconcile(current, available)
+        capabilities.reconcile(current, available)
         if current == (row.config or {}): return
-        update_config(self.db, self.user_id, lambda config: reconcile(config, available))
+        update_config(self.db, self.user_id, lambda config: capabilities.reconcile(config, available))
         self.db.refresh(row)
         # A bound skill or plugin was revoked or came back: the workspace copy follows, off this request.
         from personal_agent import capability_sync
         capability_sync.request(self.user_id)
 
     def capability_options(self):
-        from personal_agent.identity.capabilities import available_capabilities
         from personal_agent.skills import builtin_skills
-        return {**available_capabilities(self.db, self.user_id),
+        return {**capabilities.available_capabilities(self.db, self.user_id),
                 "builtin_skills": [{key: skill[key] for key in ("id", "name", "description")} for skill in builtin_skills()]}
 
     @staticmethod
     def _legacy_name(ident):
         """An unnamed agent keeps a name it gave itself in IDENTITY.md; the old placeholder becomes Hugo."""
-        from personal_agent.workspace.files import WorkspaceUnavailable
+        from personal_agent.workspace.files import WorkspaceUnavailable, read_text
         from personal_agent.workspace.persona import identity_name
-        from personal_agent.workspace.files import read_text
         try: name = identity_name(read_text(ident, "IDENTITY.md"))
         except WorkspaceUnavailable: name = None
         return name if name and name != "Personal Agent" and len(name) <= NAME_MAX_CHARS else DEFAULT_NAME
@@ -124,8 +111,7 @@ class IdentityService:
         self.ensure()
         allowed = {"concurrency", "email_enabled", "timezone", "name", "avatar", "heartbeat", "dreaming", "model_provider_id", "thinking_effort", "approval_mode", "skill_ids", "mcp_ids", "plugin_ids"}
         if set(patch) - allowed: raise ValueError("Unknown Personal Agent setting")
-        if "approval_mode" in patch:
-            if patch["approval_mode"] not in APPROVAL_MODES: raise ValueError("Unknown approval mode")
+        if "approval_mode" in patch and patch["approval_mode"] not in APPROVAL_MODES: raise ValueError("Unknown approval mode")
         if "concurrency" in patch and (type(patch["concurrency"]) is not int or not 1 <= patch["concurrency"] <= MAX_CONCURRENCY):
             raise ValueError("Concurrency must be from 1 to " + str(MAX_CONCURRENCY))
         if "timezone" in patch:
@@ -138,22 +124,15 @@ class IdentityService:
         if "thinking_effort" in patch and patch["thinking_effort"] not in {"fast", "low", "medium", "high", "xhigh", "max"}:
             raise ValueError("Invalid thinking effort")
         if "model_provider_id" in patch:
-            # Empty means the platform default model. Otherwise the same allowlist as the chat model picker.
-            from core.auth.model_selection import resolve_user_model_provider_id
-            wanted = (patch["model_provider_id"] or "").strip()
-            patch["model_provider_id"] = resolve_user_model_provider_id(self.db, wanted, user_id=self.user_id) if wanted else None
-            if wanted and patch["model_provider_id"] is None: raise ValueError("Model switching is not available to this user")
-        from personal_agent.identity.capabilities import validate_selection, selection, reconcile
+            # Empty means the platform default model.
+            patch["model_provider_id"] = self._permitted_model(patch["model_provider_id"])
         choices = {key: patch.pop(key) for key in CAPABILITY_SELECTION_KEYS if key in patch}
         available = self.capability_options() if choices else None
         beat = patch.pop("heartbeat", None)
         dream = patch.pop("dreaming", None)
         if isinstance(dream, dict) and "model_provider_id" in dream:
             # The cheaper Dreaming model passes the same allowlist; empty means the agent's own model.
-            from core.auth.model_selection import resolve_user_model_provider_id
-            wanted = (dream["model_provider_id"] or "").strip()
-            dream = {**dream, "model_provider_id": resolve_user_model_provider_id(self.db, wanted, user_id=self.user_id) if wanted else None}
-            if wanted and dream["model_provider_id"] is None: raise ValueError("Model switching is not available to this user")
+            dream = {**dream, "model_provider_id": self._permitted_model(dream["model_provider_id"])}
 
         def change(config):
             moved = "timezone" in patch and patch["timezone"] != config.get("timezone")
@@ -166,17 +145,17 @@ class IdentityService:
                 from personal_agent.memory.dreaming.runs import validate as validate_dreaming
                 config["dreaming"] = validate_dreaming(dream, config)
             if choices:
-                validate_selection(choices, available, selection(config))
-                config["capability_selection"] = {**selection(config), **choices}
-                reconcile(config, available)
+                capabilities.validate_selection(choices, available, capabilities.selection(config))
+                config["capability_selection"] = {**capabilities.selection(config), **choices}
+                capabilities.reconcile(config, available)
             if beat is not None:
-                from personal_agent.scheduling.heartbeat import validate
+                from personal_agent.scheduling.proactive_state import validate
                 from personal_agent.channels.channel_bridge import connected_ids
                 channels = connected_ids(self.db, self.user_id) if beat.get("channel_id") else ()
                 # Merged under the row lock: the scheduler writes the state fields of the same object.
                 config["heartbeat"] = validate(beat, config, channels=channels)
         # The proactive list (HEARTBEAT.md) is written once, when the scheduler first seeds the agent
-        # looked at by the scheduler (heartbeat._before_lock), never on a settings save: an emptied list is
+        # looked at by the scheduler (heartbeat._look), never on a settings save: an emptied list is
         # how the user stops the checks. update_timed keeps next_due_at with the times that changed.
         from personal_agent.scheduling.schedules import update_timed
         update_timed(self.db, self.user_id, change)
@@ -188,13 +167,24 @@ class IdentityService:
             # The nightly slot moved: the Dreaming loop recomputes when it next has to wake.
             from personal_agent.memory.dreaming import wake
             wake.notify()
-        if "name" in patch:
-            self._title(patch["name"])
-            from personal_agent.workspace.files import WorkspaceUnavailable
-            from personal_agent.workspace.persona import sync_name
-            try: sync_name(self.agent().id, patch["name"])
-            except (WorkspaceUnavailable, OSError): pass
+        if "name" in patch: self._rename(self.agent().id, patch["name"])
         return self.view(self.agent())
+
+    def _permitted_model(self, value):
+        """The model id, checked against the allowlist of the chat model picker; None when it is empty."""
+        from core.auth.model_selection import resolve_user_model_provider_id
+        wanted = (value or "").strip()
+        model = resolve_user_model_provider_id(self.db, wanted, user_id=self.user_id) if wanted else None
+        if wanted and model is None: raise ValueError("Model switching is not available to this user")
+        return model
+
+    def _rename(self, ident, name):
+        """Carry the agent's name into the conversation title and IDENTITY.md."""
+        from personal_agent.workspace.files import WorkspaceUnavailable
+        from personal_agent.workspace.persona import sync_name
+        self._title(name)
+        try: sync_name(ident, name)
+        except (WorkspaceUnavailable, OSError): pass
 
     def _title(self, name):
         """The agent's conversation carries its name as the title."""

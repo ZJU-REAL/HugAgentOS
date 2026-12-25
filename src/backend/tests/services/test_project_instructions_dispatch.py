@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
 
 import pytest
 from core.chat.schemas import ChatRequest
@@ -88,24 +87,38 @@ async def test_normal_chat_can_read_canonical_rules_but_has_no_init_write_tool(e
 
 
 @pytest.mark.asyncio
-async def test_read_tool_ignores_stale_root_cache_without_changing_nested_rules(env, monkeypatch):
+async def test_read_tool_follows_the_live_root_rules_without_changing_nested_rules(
+    env, monkeypatch
+):
+    from core.files.spaces.access import personal_grant
+    from core.files.storage import get_storage
     from core.llm.factory.tools.definitions import ToolAssembly
     from core.llm.tools.read_tool import register_read
     from core.projects.edition import project_scope_from_context
+    from core.projects.files import ProjectFileService
+    from core.sandbox import SandboxError
 
     db, _ = env
     monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: False)
     p = ProjectService(db).create_personal("alice", "ReadRoot")
-    update(db, p, "FRESH-628")
+    files = ProjectFileService(db)
+    files.upload(p, "alice", b"NESTED-314", "child/AGENTS.md", "text/markdown")
+    update(db, p, "STALE-314")
     scope = project_scope_from_context(build_project_ctx(db, p.project_id))
-    cache = {}
+    grant = personal_grant("alice")
 
     class Provider:
-        async def get_file(self, session, path, **kwargs):
-            return cache.get(path, b"STALE-314")
+        """The sandbox sees the account's space itself: a mount, not a copy."""
 
-        async def put_file(self, session, path, data, **kwargs):
-            cache[path] = data
+        async def get_file(self, session, path, **kwargs):
+            assert path.startswith(grant.mount_path + "/")
+            key = grant.key(path[len(grant.mount_path) + 1 :])
+            if get_storage().stat_object(key) is None:
+                raise SandboxError("file not found")
+            return get_storage().download_bytes(key)
+
+        async def put_file(self, *args, **kwargs):
+            raise AssertionError("reading must not write to the mounted space")
 
     monkeypatch.setattr("core.sandbox.get_sandbox_provider", lambda: Provider())
     collector = ToolAssembly()
@@ -118,19 +131,18 @@ async def test_read_tool_ignores_stale_root_cache_without_changing_nested_rules(
     )
     read = next(t for t in collector if t.name == "Read")._func
     root = f"/myspace/{scope.folder_name}/AGENTS.md"
+    assert "STALE-314" in json.loads((await read(root)).content[0].text)["content"]
+    update(db, p, "FRESH-628")
     result = json.loads((await read(root)).content[0].text)
     assert "FRESH-628" in result["content"] and "STALE" not in result["content"]
-    assert list(cache.values()) == [b"FRESH-628"]
     nested = json.loads(
         (await read(f"/myspace/{scope.folder_name}/child/AGENTS.md")).content[0].text
     )
-    assert "STALE-314" in nested["content"]
-    # Removing the canonical file must not revive the disposable sandbox copy.
-    art = ProjectInstructionsService(db)._artifact(p)
-    art.deleted_at = datetime.utcnow()
-    db.commit()
+    assert "NESTED-314" in nested["content"]
+    # A removed file must not come back from an earlier read.
+    files.delete(p.project_id, "alice", "AGENTS.md")
     deleted = json.loads((await read(root)).content[0].text)
-    assert "不存在" in deleted["error"]
+    assert "file not found" in deleted["error"] and "content" not in deleted
     p.owner_user_id = "bob"
     db.commit()
     assert json.loads((await read(root)).content[0].text)["status"] == 403

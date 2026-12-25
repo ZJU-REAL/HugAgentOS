@@ -1,34 +1,25 @@
-"""Inbound channel bots: /v1/channels/*
-
-Owner service-account model: a user self-binds one external IM bot (Lark preferred);
-the bot runs with that user's identity + permissions.
-Self CRUD + bind testing require login; the webhook entry is a public endpoint
-(relies on channel signature verification, no session).
-
-See internal design docs.
-"""
+"""Inbound channel bots: /v1/channels/*"""
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Literal
-
-from fastapi import APIRouter, Depends, Request, status
-from fastapi.responses import JSONResponse, PlainTextResponse
-from pydantic import BaseModel, Field
-from sqlalchemy.orm import Session
+from typing import Any, Dict, List, Literal, Optional
 
 from core.auth.backend import UserContext, get_current_user
-from integrations.channels.protocol import ChannelCaps
-from integrations.channels.registry import get_adapter, list_adapters
 from core.db.engine import get_db
 from core.db.threads import run_in_session
+from core.infra.exceptions import BadRequestError
 from core.infra.responses import created_response, success_response
+from fastapi import APIRouter, Depends, Request, status
+from fastapi.responses import JSONResponse, PlainTextResponse
+from integrations.channels.protocol import ChannelCaps
+from integrations.channels.registry import get_adapter, list_adapters
 from integrations.channels.service import ChannelService, bot_to_dict
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
 
 router = APIRouter(prefix="/v1/channels", tags=["Channels"])
 
 
-# ── Pydantic ────────────────────────────────────────────────────────────
 class _ResourceScope(BaseModel):
     kb_ids: Optional[List[str]] = None
     skill_ids: Optional[List[str]] = None
@@ -42,20 +33,12 @@ class CreateBotRequest(BaseModel):
     app_secret: str = Field(..., description="应用 App Secret")
     encrypt_key: Optional[str] = Field(None, description="飞书 Encrypt Key（webhook 加密时填）")
     verification_token: Optional[str] = Field(None, description="飞书 Verification Token（webhook 模式填）")
-    # Per-channel extra credentials (e.g. WeCom agent_id/token/aes_key): key -> plaintext value;
-    # backend encrypts each into config individually.
     extra: Optional[Dict[str, str]] = Field(None, description="渠道附加凭据（按 credential_fields 提供）")
     display_name: Optional[str] = Field(None, max_length=100)
     transport: str = Field("long_conn", description="long_conn | webhook")
     resource_scope: Optional[_ResourceScope] = None
-    # Bind to a specific sub-agent (passed when binding from the "sub-agent page"): inbound
-    # messages are pinned to that sub-agent; omitted / null -> main agent (owner's default
-    # capabilities); the "my bot" binding uses this path.
     agent_id: Optional[str] = Field(None, description="绑定的子智能体 ID；空 = 主智能体")
-    group_listen_mode: str = Field(
-        "mention_only",
-        description="群聊旁听：mention_only=仅处理 @ 机器人的消息；observe_all=旁观群内其他消息作为上下文（不回复）",
-    )
+    group_listen_mode: str = Field("mention_only", description="群聊旁听：mention_only | observe_all")
 
 
 class UpdateBotRequest(BaseModel):
@@ -63,8 +46,6 @@ class UpdateBotRequest(BaseModel):
     enabled: Optional[bool] = None
     resource_scope: Optional[_ResourceScope] = None
     group_listen_mode: Optional[str] = Field(None, description="群聊旁听模式；不传 = 不改")
-    # Rebind only when this key is explicitly passed (including passing null to unbind);
-    # untouched if omitted. Distinguished via model_fields_set.
     agent_id: Optional[str] = Field(None, description="改绑的子智能体 ID；null = 解绑回主智能体")
 
 
@@ -80,7 +61,11 @@ def _caps_to_dict(caps: ChannelCaps) -> Dict[str, Any]:
     }
 
 
-# ── Meta info: supported channels ────────────────────────────────────────
+def _require_local_binding(execution_location: str, local_binding_id: Optional[str]) -> None:
+    if (execution_location == "local") != bool(local_binding_id):
+        raise BadRequestError("选择本机需要当前桌面设备授权")
+
+
 @router.get("/adapters", summary="支持的渠道类型及能力")
 async def list_channel_adapters():
     out: List[Dict[str, Any]] = []
@@ -92,7 +77,6 @@ async def list_channel_adapters():
     return success_response(data={"adapters": out})
 
 
-# ── My bots CRUD ─────────────────────────────────────────────────────────
 @router.get("/bots", summary="我的机器人列表")
 def list_my_bots(
     agent_id: Optional[str] = None,
@@ -100,43 +84,35 @@ def list_my_bots(
     user: UserContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """``agent_id`` → 仅列绑该子智能体的 bot（子智能体页面用）；``main_only`` → 仅列主智能体
-    bot（设置「我的机器人」用）；都不传 → 全部。"""
-    svc = ChannelService(db)
-    bots = svc.list_bots(str(user.user_id), agent_id=agent_id, main_only=main_only)
     from integrations.channels.relay import ChannelRelayService, execution
+
+    bots = ChannelService(db).list_bots(str(user.user_id), agent_id=agent_id, main_only=main_only)
     relay = ChannelRelayService(db)
-    return success_response(data={"bots": [
-        {
-            **bot_to_dict(bot),
-            "device_online": (
-                relay.online(execution(bot).get("binding_id")) if execution(bot) else None
-            ),
+    return success_response(
+        data={
+            "bots": [
+                {
+                    **bot_to_dict(bot),
+                    "device_online": relay.online(execution(bot).get("binding_id")) if execution(bot) else None,
+                }
+                for bot in bots
+            ]
         }
-        for bot in bots
-    ]})
+    )
 
 
 @router.get("/conversations", summary="我的渠道会话（供定时投递选择目标）")
-def list_my_conversations(
-    user: UserContext = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    """列出本人渠道 bot 已产生的会话（群/单聊），供 Web 后台配置定时投递目标。"""
+def list_my_conversations(user: UserContext = Depends(get_current_user), db: Session = Depends(get_db)):
     from integrations.channels.service import list_owner_conversations
+
     return success_response(data={"conversations": list_owner_conversations(db, str(user.user_id))})
 
 
 @router.post("/bots", status_code=status.HTTP_201_CREATED, summary="绑定新机器人")
-async def create_bot(
-    body: CreateBotRequest,
-    user: UserContext = Depends(get_current_user),
-):
-    from core.infra.exceptions import BadRequestError
+async def create_bot(body: CreateBotRequest, user: UserContext = Depends(get_current_user)):
     from integrations.channels.service import create_bot as register
 
-    if (body.execution_location == "local") != bool(body.local_binding_id):
-        raise BadRequestError("选择本机需要当前桌面设备授权")
+    _require_local_binding(body.execution_location, body.local_binding_id)
     conn = await register(
         str(user.user_id),
         channel_type=body.channel_type,
@@ -153,7 +129,6 @@ async def create_bot(
         local_binding_id=body.local_binding_id,
     )
     data = bot_to_dict(conn)
-    # In webhook mode, echo back the callback address for the user to fill into the channel backend.
     if conn.transport == "webhook":
         data["webhook_path"] = f"/v1/channels/{conn.channel_id}/webhook"
     return created_response(data=data)
@@ -166,8 +141,7 @@ def update_bot(
     user: UserContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    svc = ChannelService(db)
-    conn = svc.update_bot(
+    conn = ChannelService(db).update_bot(
         str(user.user_id),
         channel_id,
         display_name=body.display_name,
@@ -182,28 +156,18 @@ def update_bot(
 
 
 @router.delete("/bots/{channel_id}", summary="删除机器人并清除凭据")
-def delete_bot(
-    channel_id: str,
-    user: UserContext = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    svc = ChannelService(db)
-    svc.delete_bot(str(user.user_id), channel_id)
+def delete_bot(channel_id: str, user: UserContext = Depends(get_current_user), db: Session = Depends(get_db)):
+    ChannelService(db).delete_bot(str(user.user_id), channel_id)
     return success_response(data={"deleted": True})
 
 
 @router.post("/bots/{channel_id}/test", summary="测试机器人凭据连通性")
-async def test_bot(
-    channel_id: str,
-    user: UserContext = Depends(get_current_user),
-):
+async def test_bot(channel_id: str, user: UserContext = Depends(get_current_user)):
     from integrations.channels.service import test_bot as check
 
-    data = await check(str(user.user_id), channel_id)
-    return success_response(data=data)
+    return success_response(data=await check(str(user.user_id), channel_id))
 
 
-# ── WeChat QR-code binding (qr mode) ──────────────────────────────────────
 @router.post("/weixin/bind/start", summary="微信扫码绑定：取二维码")
 async def weixin_bind_start(
     agent_id: Optional[str] = None,
@@ -211,60 +175,35 @@ async def weixin_bind_start(
     local_binding_id: Optional[str] = None,
     user: UserContext = Depends(get_current_user),
 ):
-    from core.infra.exceptions import BadRequestError
     from integrations.channels.service import start_weixin_bind
 
-    if (execution_location == "local") != bool(local_binding_id):
-        raise BadRequestError("选择本机需要当前桌面设备授权")
-    data = await start_weixin_bind(str(user.user_id), agent_id=agent_id, local_binding_id=local_binding_id)
-    return success_response(data=data)
+    _require_local_binding(execution_location, local_binding_id)
+    return success_response(
+        data=await start_weixin_bind(str(user.user_id), agent_id=agent_id, local_binding_id=local_binding_id)
+    )
 
 
 @router.get("/weixin/bind/{bind_id}/status", summary="微信扫码绑定：轮询扫码状态")
-async def weixin_bind_status(
-    bind_id: str,
-    user: UserContext = Depends(get_current_user),
-):
+async def weixin_bind_status(bind_id: str, user: UserContext = Depends(get_current_user)):
     from integrations.channels.service import poll_weixin_bind
 
-    data = await poll_weixin_bind(str(user.user_id), bind_id)
-    return success_response(data=data)
+    return success_response(data=await poll_weixin_bind(str(user.user_id), bind_id))
 
 
-# ── webhook entry (public endpoint, relies on channel signature verification) ──
 @router.get("/{channel_id}/webhook", summary="渠道 webhook URL 校验（公开，企业微信用）")
-def channel_webhook_verify(
-    channel_id: str,
-    request: Request,
-    db: Session = Depends(get_db),
-):
-    """企业微信配置回调 URL 时发 GET 带 echostr → 核签后裸文本回明文。"""
-    params = {k: v for k, v in request.query_params.items()}
-    svc = ChannelService(db)
-    echo = svc.handle_webhook_get(channel_id, params)
-    return PlainTextResponse(content=echo)
+def channel_webhook_verify(channel_id: str, request: Request, db: Session = Depends(get_db)):
+    return PlainTextResponse(content=ChannelService(db).handle_webhook_get(channel_id, dict(request.query_params)))
 
 
 @router.post("/{channel_id}/webhook", summary="渠道 webhook 入口（公开）")
-async def channel_webhook(
-    channel_id: str,
-    request: Request,
-):
+async def channel_webhook(channel_id: str, request: Request):
     body = await request.body()
-    # Signature params: Lark uses headers (x-lark-*), WeCom uses the query string
-    # (msg_signature/timestamp/nonce) -> merge both into one lowercased dict passed to
-    # adapter.verify_webhook.
     headers = {k.lower(): v for k, v in request.headers.items()}
-    for k, v in request.query_params.items():
-        headers[k.lower()] = v
-    result, inbound = await run_in_session(
-        lambda db: ChannelService(db).handle_webhook(channel_id, headers, body)
-    )
+    headers.update({k.lower(): v for k, v in request.query_params.items()})
+    result, inbound = await run_in_session(lambda db: ChannelService(db).handle_webhook(channel_id, headers, body))
     if inbound is not None:
         from core.infra.background import spawn
         from integrations.channels.inbound import handle_inbound
 
         spawn(handle_inbound(inbound), name="channel.handle_inbound")
-    # The webhook response must be the bare JSON the channel expects (e.g. Lark url_verification's
-    # challenge), not wrapped in an envelope.
     return JSONResponse(content=result)

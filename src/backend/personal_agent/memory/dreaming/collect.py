@@ -5,11 +5,12 @@ replays every written receipt since genesis["since"], oldest first, from a curso
 the genesis state, so the first wiki of an existing user is built in batches of MAX_SOURCES.
 """
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime
 
 from sqlalchemy import and_, or_, select
 
 from core.db.models import ChatMessage
+from core.infra.time import as_utc
 from personal_agent.memory import snapshots, state as memory_state
 from personal_agent.memory.dreaming import render, runs
 from personal_agent.workspace import files
@@ -21,7 +22,7 @@ SCAN = 100
 
 @dataclass
 class Batch:
-    sources: list = field(default_factory=list)  # {"index", "sid", "path", "text", "part", "parts", "receipt", "changes", "owner_words"}
+    sources: list = field(default_factory=list)  # {"sid", "path", "text", "part", "parts", "receipt", "changes", "owner_words"}
     receipts: list = field(default_factory=list)  # message ids whose every part is in this batch
     skipped: list = field(default_factory=list)   # {"message_id", "reason"}
     provider: str | None = None
@@ -32,14 +33,14 @@ class Batch:
 
 
 def _since(value):
-    try: parsed = datetime.fromisoformat(str(value))
+    try: return as_utc(datetime.fromisoformat(str(value)))
     except ValueError: return None
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
 def genesis_query(agent, since, cursor):
+    from personal_agent.conversation.conversations import own_chat_ids
     receipt = ChatMessage.extra_data[FILE_MEMORY_KEY]
-    query = select(ChatMessage).where(receipt["agent_id"].as_string() == agent.id,
+    query = select(ChatMessage).where(ChatMessage.chat_id.in_(own_chat_ids(agent)), receipt["agent_id"].as_string() == agent.id,
                                       receipt["status"].as_string() == "written")
     if since is not None: query = query.where(ChatMessage.created_at >= since)
     if cursor:
@@ -83,11 +84,9 @@ def prepare(sessions, ident, run_id, owner, limit=MAX_SOURCES):
                 batch.exhausted = False
                 break
             for number, text in enumerate(parts, 1):
-                index = len(batch.sources) + 1
-                batch.sources.append({"index": index, "sid": rendered["sid"], "path": "sources/" + str(index) + ".txt",
+                batch.sources.append({"sid": rendered["sid"], "path": "sources/" + str(len(batch.sources) + 1) + ".txt",
                                       "text": text, "part": number, "parts": len(parts), "receipt": row.message_id,
-                                      "changes": rendered["changes"], "owner_words": rendered["owner_words"] if number == 1 else [],
-                                      "day": rendered["day"]})
+                                      "changes": rendered["changes"], "owner_words": rendered["owner_words"] if number == 1 else []})
             batch.receipts.append(row.message_id)
             batch.cursor = _cursor(row)
         dreaming = (agent.config or {}).get("dreaming_state") or {}
@@ -97,8 +96,7 @@ def prepare(sessions, ident, run_id, owner, limit=MAX_SOURCES):
 
 
 def _cursor(row):
-    created = row.created_at
-    if created is not None and created.tzinfo is None: created = created.replace(tzinfo=timezone.utc)
+    created = as_utc(row.created_at)
     return {"at": created.isoformat() if created else "", "id": row.message_id}
 
 

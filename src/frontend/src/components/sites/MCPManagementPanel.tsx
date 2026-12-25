@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, Input, message } from 'antd';
+import { Button, Input, message, Form, Select } from 'antd';
 import { Copy, Pencil, Plus } from 'lucide-react';
 import { t } from '../../i18n';
 import { copyToClipboard } from '../../utils/clipboard';
 import { AskCard, IconButton, List, Row, confirmDanger } from '../ui';
 import { applicationRequest, type Application, type MCPPublishReceipt, type MCPToolDefinition, type Target } from './applicationApi';
-import { applicationMcpUrl } from './applicationFormatting';
-import { McpToolForm } from './McpToolForm';
+import { stablePublicOrigin } from '../../stores/deploymentModeStore';
 
 async function copy(text: string) {
   if (await copyToClipboard(text)) message.success(t('已复制')); else message.error(t('复制失败，请手动复制'));
@@ -20,7 +19,7 @@ export function MCPManagementPanel({ app, target, onChanged }: { app: Applicatio
   const [receipt, setReceipt] = useState<MCPPublishReceipt | null>(null);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  const url = applicationMcpUrl(app.id);
+  const url = `${stablePublicOrigin()}/applications-mcp/${app.id}`;
 
   const publish = async (tools: MCPToolDefinition[] | null) => {
     setBusy(true);
@@ -74,4 +73,54 @@ export function MCPManagementPanel({ app, target, onChanged }: { app: Applicatio
     </List>
     {editing === null && app.tools.length < 30 && <Button className="jx-sites-add" icon={<Plus />} disabled={busy} onClick={() => setEditing(app.tools.length)}>{t('添加工具')}</Button>}
   </div>;
+}
+
+const IDENTIFIER = /^[a-z][a-z0-9_]{0,47}$/;
+const RESERVED = new Set(['id', 'version', 'created_at', '_request_key']);
+
+/** One tool, edited where it is listed. */
+function McpToolForm({ app, tool, busy, onSave, onCancel, onRemove }: {
+  app: Application; tool?: MCPToolDefinition; busy: boolean;
+  onSave: (tool: MCPToolDefinition) => void; onCancel: () => void; onRemove?: () => void;
+}) {
+  const [form] = Form.useForm<MCPToolDefinition>();
+  const tables = Object.keys(app.tables);
+  const columnsOf = (table: string) => (app.tables[table]?.columns ?? []).filter(column => isMcpField(column.name));
+  const initial = tool ?? { name: '', description: '', table: tables[0], fields: columnsOf(tables[0]).map(column => column.name), filters: [] };
+  const columns = columnsOf(Form.useWatch('table', form) ?? initial.table);
+  return <Form form={form} className="jx-sites-toolForm" colon={false} requiredMark={false} labelAlign="left" labelCol={{ flex: '88px' }} disabled={busy}
+    initialValues={initial} onFinish={onSave}>
+    <Form.Item name="name" label={t('名称')} rules={[
+      { required: true, message: t('请输入工具名称') },
+      { pattern: IDENTIFIER, message: t('小写字母开头，只用小写字母、数字和下划线') },
+      { validator: async (_, value: string) => {
+        if (RESERVED.has(value)) throw new Error(t('该名称为保留名称'));
+        if (app.tools.some(item => item !== tool && item.name === value)) throw new Error(t('工具名称不能重复'));
+      } },
+    ]}><Input autoFocus maxLength={48} /></Form.Item>
+    <Form.Item name="description" label={t('说明')} rules={[{ required: true, whitespace: true, message: t('请输入工具说明') }]}>
+      <Input.TextArea autoSize={{ minRows: 1, maxRows: 3 }} maxLength={1000} /></Form.Item>
+    <Form.Item name="table" label={t('数据表')} rules={[{ required: true }]}>
+      <Select options={tables.map(name => ({ value: name, label: name }))} onChange={() => form.setFieldsValue({ fields: [], filters: [] })} /></Form.Item>
+    <Form.Item name="fields" label={t('返回')} rules={[{ required: true, type: 'array', min: 1, message: t('请至少选择一个返回字段') }]}>
+      <Select mode="multiple" options={columns.map(column => ({ value: column.name, label: column.name }))} /></Form.Item>
+    <Form.Item name="filters" label={t('筛选字段')}>
+      <Select mode="multiple" options={columns.filter(column => column.type !== 'json').map(column => ({ value: column.name, label: column.name }))} /></Form.Item>
+    <div className="jx-sites-inline">
+      <Button type="primary" size="small" htmlType="submit" loading={busy}>{t('保存')}</Button>
+      <Button type="text" size="small" onClick={onCancel}>{t('取消')}</Button>
+      {onRemove && <Button type="text" size="small" onClick={onRemove}>{t('删除工具')}</Button>}
+    </div>
+  </Form>;
+}
+
+const reserved = new Set([
+  'limit', 'offset', 'and', 'as', 'assert', 'async', 'await', 'break', 'class',
+  'continue', 'def', 'del', 'elif', 'else', 'except', 'finally', 'for', 'from',
+  'global', 'if', 'import', 'in', 'is', 'lambda', 'nonlocal', 'not', 'or', 'pass',
+  'raise', 'return', 'try', 'while', 'with', 'yield',
+]);
+
+function isMcpField(name: string): boolean {
+  return !reserved.has(name) && !name.startsWith('model_');
 }

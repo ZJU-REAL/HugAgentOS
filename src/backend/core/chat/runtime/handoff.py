@@ -16,6 +16,7 @@ import core.runs.runtime as runtime
 import core.chat.service as services_ChatService_module
 import core.runs.journal as run_journal
 from core.db.models import ChatRun
+from core.db.threads import run_db
 from core.infra.logging import get_logger
 from core.chat.service import ChatService
 
@@ -30,7 +31,7 @@ def _persisted_history(chat_service: ChatService, chat_id: str) -> List[Dict[str
     """
     from core.chat.compaction.service import _load_history
 
-    return writer._json_safe(_load_history(chat_service, chat_id, repair=False))
+    return _load_history(chat_service, chat_id, repair=False)
 
 
 def _commit_queued_handoff_in_session(
@@ -47,10 +48,6 @@ def _commit_queued_handoff_in_session(
     This includes a steer accepted after the source run crossed its final safe
     model/tool boundary. Such an instruction can no longer enter the source
     ReAct loop, so completion hands it to a successor instead of stranding it.
-
-    The successor's history is read back from the rows this transaction just
-    committed — the step record included — never rebuilt from the text the
-    source run happened to hold in memory.
     """
     from core.db.models.chat import reserve_chat_sequences
     from core.chat.steer_queue import SteerQueue
@@ -101,7 +98,8 @@ def _commit_queued_handoff_in_session(
             "handoff_root_run_id": root_run_id,
         }
     )
-    next_session_messages = _persisted_history(services_ChatService_module.ChatService(db), chat_id)
+    chat_service = services_ChatService_module.ChatService(db)
+    next_session_messages = _persisted_history(chat_service, chat_id)
     next_session_messages.append({"role": "user", "content": handoff.message})
     worker_args = {
         "session_messages": next_session_messages,
@@ -137,7 +135,7 @@ def _commit_queued_handoff_in_session(
         assistant_chat_seq=first_seq + 1,
         writer_slot="main",
     )
-    services_ChatService_module.ChatService(db).upsert_message(
+    chat_service.upsert_message(
         chat_id=chat_id,
         role="user",
         content=handoff.message,
@@ -241,7 +239,9 @@ async def _write_queued_run_started_projection(
 ) -> None:
     """Best-effort event projection; the queue API is the durable backfill seam."""
     try:
-        offset = ownership.journal().allocate_event_offset(source_run_id, terminal=True)
+        offset = await run_db(
+            ownership.journal().allocate_event_offset, source_run_id, terminal=True
+        )
         await writer.xadd_event(
             source_run_id,
             offset,

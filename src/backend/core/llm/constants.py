@@ -28,6 +28,11 @@ CONTEXT_SCHEMA_VERSION = "harness.context.v2"
 # personal_agent worker) and read by llm/context and llm/runtime.
 SESSION_CONTEXT_META_KEY = "_context_item"
 
+# AgentScope ``Msg.metadata`` key carrying the context items a message was
+# rendered from (llm/context/adapter writes and reads it; llm/runtime
+# message_compat writes it when replaying history). In-memory only.
+CONTEXT_META_KEY = "harness_context_items"
+
 # Context item kinds (persisted in message metadata; llm/context/*, usage
 # accounting, agent_runtime, chat, sandbox, jobs, orchestration, personal_agent).
 KIND_SYSTEM_RULE = "system_rule"
@@ -203,6 +208,10 @@ MODEL_PROGRESS_MIN_INTERVAL_S = 5.0
 # Poll interval of the stream loop's event queue (llm/runtime/stream_loop).
 QUEUE_POLL_INTERVAL_S = 3.0
 
+# Sub-agents running at once on one event loop, across every chat and user;
+# further call_subagent dispatches wait their turn (llm/subagents/tool).
+SUBAGENT_MAX_CONCURRENT = 16
+
 # Streaming deltas (answer text, thinking, tool arguments) are merged by
 # ``delta_coalescer`` into at most one event per interval, or sooner once this
 # many characters wait (llm/runtime/delta_coalescer).
@@ -252,8 +261,11 @@ CITATION_WHOLE_SNIPPET_MAX = 500
 # A "file_id" field in a tool result (llm/context/workspace_hooks).
 FILE_ID_RE = re.compile(r'"file_id"\s*:\s*"([A-Za-z0-9_\-]+)"')
 
-# An HTTP 4xx/5xx status in a model error text (llm/runtime/stream_text).
-HTTP_ERR_RE = re.compile(r"HTTP\s*[45]\d\d")
+# An HTTP 4xx/5xx status in a model error text (llm/runtime/stream_text). Every
+# match starts with HTTP_ERR_PREFIX, case-sensitively: the caller finds that
+# literal first and runs the regex only from there.
+HTTP_ERR_PREFIX = "HTTP"
+HTTP_ERR_RE = re.compile(re.escape(HTTP_ERR_PREFIX) + r"\s*[45]\d\d")
 
 # A citation anchor id such as "e12" (llm/citations/allocator).
 CITATION_ANCHOR_RE = re.compile(r"^e(\d+)$")

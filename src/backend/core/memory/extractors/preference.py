@@ -1,14 +1,9 @@
-"""PREFERENCE extractor —— writes into the L1 Profile.
-
-Only extracts stable, reusable expression preferences that are meaningful guidance for future conversations.
-One-off requests ("just use a table this time") are not extracted.
-"""
-
+"""PREFERENCE extractor —— writes into the L1 Profile."""
 from __future__ import annotations
 
 from typing import Optional
 
-from core.memory.extractors._base import fill_prompt, parse_json, run_llm_with_prompt
+from core.memory.extractors._base import extract_json_prompt
 
 PROMPT = """你是一个用户偏好抽取器。只抽取**稳定、可复用**的表达偏好。
 
@@ -47,11 +42,4 @@ output: {{"facts": []}}
 
 
 async def extract(user_msg: str, assistant_msg: str, timeout_s: int) -> Optional[dict]:
-    prompt = fill_prompt(PROMPT, user_msg, assistant_msg)
-    raw = await run_llm_with_prompt(prompt, timeout_s=timeout_s, max_tokens=500)
-    if raw is None:
-        return None
-    parsed = parse_json(raw, require_key="facts")
-    if not isinstance(parsed, dict) or "facts" not in parsed:
-        return None
-    return parsed
+    return await extract_json_prompt(PROMPT, user_msg, assistant_msg, timeout_s, max_tokens=500, require_key="facts")

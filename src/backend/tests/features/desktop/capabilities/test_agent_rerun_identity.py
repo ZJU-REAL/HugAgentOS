@@ -8,28 +8,27 @@ import api.routes.v1.chats.reruns as chat_reruns
 import api.transports.run_sse as run_sse
 import core.chat.context as chat_context
 import core.chat.runtime.admission as admission
-import core.db.engine as db_engine
 import core.infra.responses as responses
-import core.auth.users as chat_services_UserService_module
 import core.chat.operations.agent_targets as chat_agent_targets
 import core.chat.operations.request_context as chat_request_context
 import core.chat.operations.schemas as chat_models
 import core.chat.operations.session_context as chat_session_context
 import pytest
 from core.auth.backend import UserContext
-from features.desktop.capabilities import agents, registry, runtime, skills, store
-from features.desktop.capabilities.paths import revision_for_hash
-from core.capabilities.reference import cloud_ref, profile_id
+from features.desktop.capabilities import agents, registry, runtime
+from core.capabilities.reference import profile_id
 from core.chat.schemas import ChatRequest
+from core.harness.capability_errors import PermissionDenied
 from core.db.models import ChatMessage, ChatRun, ChatSession
-from features.desktop.bridge import client as bridge
 from core.chat.service import ChatService
 from fastapi import HTTPException
-from tests.features.desktop.capabilities.test_runtime_recovery import state
+from tests.features.desktop.capabilities._cloud_identity import install_cloud_component
+from tests.features.desktop.capabilities.runtime_recovery_support import durable_index, state  # noqa: F401
 
 
 @pytest.fixture
-def rerun(index_db, caps_root, monkeypatch):
+def rerun(durable_index, caps_root, monkeypatch):
+    index_db = durable_index
     st = state("cloud-a")
     current = [st]
     profile = profile_id(st["cloud_base"], "cloud-a")
@@ -37,33 +36,27 @@ def rerun(index_db, caps_root, monkeypatch):
     monkeypatch.setattr(bridge_identity, 'ensure_current_authorization', lambda: None)
     monkeypatch.setattr(skill_account, 'current_local_user_id', lambda: "owner")
     monkeypatch.setattr("core.db.engine.SessionLocal", index_db)
-    monkeypatch.setattr(db_engine, "SessionLocal", index_db)
 
-    def publish(profile, cloud_base=st["cloud_base"]):
-        definition = agents.AgentDefinition(
-            agent_id="saved-agent",
-            name="Saved agent",
-            system_prompt="OLD_DEFINITION_CANARY",
+    definition = agents.AgentDefinition(
+        agent_id="saved-agent",
+        name="Saved agent",
+        system_prompt="OLD_DEFINITION_CANARY",
+        profile=profile,
+        origin="cloud",
+    )
+
+    def publish(profile):
+        return install_cloud_component(
+            "agent",
+            "saved-agent",
+            definition.to_files(),
+            definition.content_hash(),
             profile=profile,
-            origin="cloud",
-        )
-        digest = definition.content_hash()
-        inst = registry.upsert(
-            profile_id=profile,
-            ref=cloud_ref(cloud_base, "agent", "saved-agent", scope="private"),
-            content_hash=digest,
             payload={"owner_user_id": "owner"},
         )
-        comp = store.write_from_files(
-            "agent", profile, inst.key, revision_for_hash(digest), definition.to_files()
-        )
-        registry.set_state(inst.install_id, "ready", resolved_revision=comp.revision)
-        return inst, definition
 
-    inst, definition = publish(profile)
+    inst, comp = publish(profile)
     with index_db() as db:
-        for model in (ChatSession, ChatMessage, ChatRun):
-            model.__table__.create(db.get_bind(), checkfirst=True)
         db.add(
             ChatSession(
                 chat_id="rerun",
@@ -78,16 +71,6 @@ def rerun(index_db, caps_root, monkeypatch):
         answer = svc.add_message(chat_id="rerun", role="assistant", content="original answer")
         question_id, answer_id = question.message_id, answer.message_id
 
-    class UserService:
-        def __init__(self, db):
-            pass
-
-        def get_disabled_builtin_subagent_ids(self, user_id):
-            return set()
-
-        def get_user_settings(self, user_id):
-            return {}
-
     class AgentService:
         def __init__(self, db):
             pass
@@ -100,8 +83,6 @@ def rerun(index_db, caps_root, monkeypatch):
         def get_by_id(self, agent_id, user_id=None):
             return next(row for row in self.list_for_user(user_id) if row["agent_id"] == agent_id)
 
-    monkeypatch.setattr('core.auth.users.UserService', UserService)
-    monkeypatch.setattr(chat_services_UserService_module, "UserService", UserService)
     monkeypatch.setattr('core.capabilities.agents.edition.UserAgentService', AgentService)
     monkeypatch.setattr(chat_session_context, 'ensure_main_model_configured', lambda: None)
     monkeypatch.setattr(
@@ -174,6 +155,7 @@ def rerun(index_db, caps_root, monkeypatch):
         profile=profile,
         current=current,
         inst=inst,
+        component=comp,
         source_snapshot=source_snapshot,
         publish=publish,
     )
@@ -252,3 +234,19 @@ def test_new_user_message_saves_server_resolved_agent_profile(rerun):
     extra = chat_request_context._build_user_extra_data(request)
     assert extra["agent_id"] == "saved-agent"
     assert extra["agent_profile"] == rerun.profile
+
+
+@pytest.mark.parametrize("revoke", ["remove", "disable"])
+def test_cloud_definition_revoked_during_creation_cannot_be_pinned(rerun, monkeypatch, revoke):
+    loaded = agents.load_definition(rerun.component, origin="cloud")
+    install_id = rerun.inst.install_id
+
+    def revoked_online():
+        if revoke == "remove":
+            registry.mark_removed(install_id)
+        else:
+            registry.set_enabled(install_id, False)
+
+    monkeypatch.setattr(bridge_identity, "ensure_current_authorization", revoked_online)
+    with pytest.raises(PermissionDenied):
+        runtime.pin_agent_definition("revoked-before-run", "owner", loaded)

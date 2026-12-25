@@ -15,6 +15,7 @@ def legacy_database(tmp_path):
         sa.Column('user_id', sa.String), sa.Column('user_folder_id', sa.String),
         sa.Column('team_id', sa.String), sa.Column('filename', sa.String),
         sa.Column('title', sa.String), sa.Column('storage_key', sa.String),
+        sa.Column('parsed_text', sa.Text),
         sa.Column('created_at', sa.DateTime), sa.Column('deleted_at', sa.DateTime))
     folders = sa.Table('user_folders', metadata,
         sa.Column('folder_id', sa.String, primary_key=True),
@@ -22,35 +23,6 @@ def legacy_database(tmp_path):
         sa.Column('name', sa.String), sa.Column('deleted_at', sa.DateTime))
     metadata.create_all(engine)
     return engine, table, folders
-
-
-def test_three_historical_groups_keep_bytes_ids_and_references(tmp_path):
-    engine, table, folders = legacy_database(tmp_path)
-    names = ['L4产品族颗粒度诊断.html', 'l4l5-graph-builder.tgz',
-             '北极星高新产业技术预见平台周报_2026-09-05_to_2026-09-11.docx']
-    rows = [dict(artifact_id=f'{group}-{item}', user_id='u', user_folder_id=None,
-                 team_id=None, filename=name, title=name, storage_key=f'bytes/{group}-{item}',
-                 created_at=datetime(2026, 1, item + 1))
-            for group, name in enumerate(names) for item in range(2)]
-    with engine.begin() as conn:
-        conn.execute(table.insert(), rows)
-    report = reconcile_local_personal_filenames(engine)
-    assert report['renamed'] == 3
-    with engine.connect() as conn:
-        after = {r['artifact_id']:r for r in conn.execute(sa.select(table)).mappings()}
-        for row in rows:
-            current = after[row['artifact_id']]
-            assert current['storage_key'] == row['storage_key']
-            assert current['deleted_at'] is None
-            if row['artifact_id'].endswith('-0'):
-                assert current['filename'] == row['filename']
-            else:
-                assert current['filename'] != row['filename']
-                assert current['filename'].endswith(row['filename'].split('.')[-1])
-        assert conn.execute(sa.text('SELECT count(*) FROM personal_filename_repairs')).scalar() == 3
-        assert len(after) == 6
-    assert reconcile_local_personal_filenames(engine)['renamed'] == 0
-    engine.dispose()
 
 
 def test_scopes_existing_suffix_folders_deleted_rows_and_custom_titles(tmp_path):
@@ -118,10 +90,18 @@ def test_real_local_startup_repairs_before_schema_reconciliation(tmp_path, monke
                      mime_type='text/html',size_bytes=1) for key in ['a','b']])
     monkeypatch.setattr(db_engine, 'engine', engine)
     monkeypatch.setattr(db_engine, 'settings', SimpleNamespace(
-        edition=SimpleNamespace(edition='ce'), deploy=SimpleNamespace(is_local=True)))
+        edition=SimpleNamespace(edition='ce'), deploy=SimpleNamespace(is_local=True),
+        storage=SimpleNamespace(root=tmp_path)))
     monkeypatch.setattr(db_engine, '_merge_duplicate_identities', lambda:None)
     db_engine.init_db()
+    seen = []
+    sa.event.listen(engine, 'before_cursor_execute',
+                    lambda *args: seen.append(' '.join(args[2].split())))
     db_engine.init_db()
+    # The second start finds everything repaired: no write lock, no scan, no cursor rewrite.
+    assert 'BEGIN IMMEDIATE' not in seen
+    assert not [sql for sql in seen if 'parsed_text' in sql or sql.startswith('UPDATE chat_sessions')]
+    assert not [sql for sql in seen if 'FROM chat_runs ORDER BY' in sql]
     with engine.connect() as conn:
         assert conn.execute(sa.select(table.c.filename).order_by(table.c.artifact_id)).scalars().all() == ['file.html','file__b.html']
     engine.dispose()

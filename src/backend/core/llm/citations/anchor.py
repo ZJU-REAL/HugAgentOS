@@ -30,18 +30,13 @@ def annotate_tool_result(
         parsed = None
 
     try:
-        if isinstance(parsed, dict):
-            items = extraction.extract_and_inject(tool_name, tool_id, parsed, allocator)
+        if isinstance(parsed, (dict, list)):
+            # 裸数组结果包壳后按启发式处理；条目就地注号，输出仍是裸数组
+            data = parsed if isinstance(parsed, dict) else {"items": parsed}
+            items = extraction.extract_and_inject(tool_name, tool_id, data, allocator)
             if not items:
                 return text, []
             return json.dumps(parsed, ensure_ascii=False), items
-        if isinstance(parsed, list):
-            # 裸数组结果：包壳后按启发式处理，回注仍输出裸数组语义（保持兼容 → 整份 1 条）
-            parsed = {"items": parsed}
-            items = extraction.extract_and_inject(tool_name, tool_id, parsed, allocator)
-            if not items:
-                return text, []
-            return json.dumps(parsed["items"], ensure_ascii=False), items
         # 纯文本结果：整份 1 条，文末追加锚点行
         spec = anchor_state.TOOL_SPECS.get(tool_name)
         if spec and spec.mode == "list":

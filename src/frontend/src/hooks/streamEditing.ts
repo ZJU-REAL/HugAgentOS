@@ -17,9 +17,6 @@ import type { ChatMessage } from '../types';
 import type { SendTarget, StreamingContext } from './streamingContext';
 
 export function createStreamEditing(ctx: Pick<StreamingContext, 'abortControllersRef' | 'effectiveApiUrl' | 'followUpAbortRef' | 'generateSummary' | 'processRegenerateStream' | 'queueDuringRun' | 'send'>) {
-
-
-  /** Regenerate the last assistant response */
   async function regenerate(chatId: string, messageIndex: number) {
     const { sendingChatIds, addSendingChatId, removeSendingChatId, truncateMessagesFrom } = useChatStore.getState();
     if (!chatId || sendingChatIds.has(chatId)) return;
@@ -51,8 +48,6 @@ export function createStreamEditing(ctx: Pick<StreamingContext, 'abortController
     }
   }
 
-
-  /** Edit a user message and regenerate */
   async function editAndResend(chatId: string, messageIndex: number, newContent: string) {
     const { addSendingChatId, removeSendingChatId, truncateMessagesFrom, setEditingMessageUid } = useChatStore.getState();
     if (!chatId || !newContent.trim()) return;
@@ -139,7 +134,6 @@ export function createStreamEditing(ctx: Pick<StreamingContext, 'abortController
     }
   }
 
-
   async function smartSend(target: SendTarget) {
     const { chatId, directMessage } = target;
     const state = useChatStore.getState();
@@ -169,7 +163,6 @@ export function createStreamEditing(ctx: Pick<StreamingContext, 'abortController
     return ctx.send(target);
   }
 
-
   function windDownStreamingBubble(chatId: string) {
     const store = useChatStore.getState();
     store.updateStore((prev) => {
@@ -190,7 +183,6 @@ export function createStreamEditing(ctx: Pick<StreamingContext, 'abortController
     store.removeSendingChatId(chatId);
     store.clearActiveRun(chatId);
   }
-
 
   /** Abort the stream for a specific chat (defaults to the currently viewed chat).
    *  Actually kills the background task: first call /v1/chat-runs/{run_id}/cancel, then abort
@@ -263,7 +255,6 @@ export function createStreamEditing(ctx: Pick<StreamingContext, 'abortController
     }
 
   }
-
 
   function continueLoop(chatId: string) {
     return continueLoopImpl(ctx.abortControllersRef, chatId);

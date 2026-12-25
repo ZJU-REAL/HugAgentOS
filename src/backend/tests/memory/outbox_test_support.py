@@ -2,17 +2,16 @@ from types import SimpleNamespace
 
 from sqlalchemy.orm import sessionmaker
 
-from core.db.models import ChatMessage, ChatSession
-from core.evolution.settlement import settlement as evolution_settlement
-from core.memory.extractors import writers as W
-from core.memory import outbox as O
-from core.memory.outbox import common as outbox_common
-
-from core.memory import pipeline as P
-from core.memory import service as S
+from core.db.models import ChatMessage, ChatSession, MemoryOutbox
 from core.memory import backend as memory_backend
 from core.memory import effect_lane as E
+from core.memory import outbox as O
 from core.memory import profile_store as PS
+from core.memory.context import MemoryContext
+from core.memory.extractors import writers as W
+from core.memory.outbox import common as outbox_common
+from core.memory.outbox import leases as outbox_leases
+from core.memory.outbox import settlement as outbox_settlement
 from tests.db_support import share_factory
 
 
@@ -45,14 +44,49 @@ def _memory_settings(**overrides):
     return SimpleNamespace(**values)
 
 
-def _add_assistant_message(factory, message_id: str) -> None:
+def _add_assistant_message(factory, message_id: str, *, extra_data=None) -> None:
     with factory() as db:
-        db.add(
-            ChatMessage(
-                message_id=message_id,
-                chat_id="c1",
-                role="assistant",
-                content="ok",
-            )
-        )
+        db.add(ChatMessage(message_id=message_id, chat_id="c1", role="assistant", content="ok", extra_data=extra_data))
         db.commit()
+
+
+def close_milvus_breaker(monkeypatch) -> None:
+    monkeypatch.setattr(
+        W,
+        "milvus_breaker",
+        SimpleNamespace(is_open=lambda: False, record_success=lambda: None, record_failure=lambda: None),
+    )
+
+
+def stub_memory_get(monkeypatch, *, user_id: str = "u1", workspace_id: str = "default") -> None:
+    monkeypatch.setattr(
+        memory_backend,
+        "_get_memory",
+        lambda: SimpleNamespace(get=lambda ident: {"id": ident, "user_id": user_id, "metadata": {"workspace_id": workspace_id}}),
+    )
+
+
+def claim_and_detach(factory, job_id: str, owner: str) -> MemoryOutbox:
+    assert outbox_leases._claim_specific(job_id, owner) is True
+    with factory() as db:
+        row = db.get(MemoryOutbox, job_id)
+        db.expunge(row)
+        return row
+
+
+def enqueue_processing_settlement(
+    factory, message_id: str, lease_owner: str, *, attempts: int = 1, extra_data=None
+) -> str:
+    ctx = MemoryContext(user_id="u1", message_id=message_id, write_enabled=True)
+    pipeline_id = O.enqueue_pipeline_job(ctx, "remember", "ok")
+    with factory() as db:
+        db.get(MemoryOutbox, pipeline_id).status = "succeeded"
+        settlement_id = outbox_settlement._enqueue_settlement_if_ready(db, message_id, outbox_common._utcnow())
+        settlement = db.get(MemoryOutbox, settlement_id)
+        settlement.status = "processing"
+        settlement.lease_owner = lease_owner
+        settlement.attempts = attempts
+        if extra_data is not None:
+            db.add(ChatMessage(message_id=message_id, chat_id="c1", role="assistant", content="ok", extra_data=extra_data))
+        db.commit()
+    return settlement_id

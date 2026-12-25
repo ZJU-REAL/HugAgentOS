@@ -30,8 +30,7 @@ export async function saveVersion(saved: PromptVersionDetail, draft: PromptVersi
     id: draft.id, kind: draft.kind, ...content(draft),
     ...(saved.revision != null ? { revision: saved.revision } : {}), base: content(saved),
   }) });
-  const data = (res?.data && typeof res.data === 'object' ? res.data : {}) as Partial<PromptVersionDetail> & { merge?: PromptMerge };
-  const { merge, ...rest } = data;
+  const { merge, ...rest } = (res?.data && typeof res.data === 'object' ? res.data : {}) as Partial<PromptVersionDetail> & { merge?: PromptMerge };
   // 旧后端只回少量字段，缺什么用本地的补上。
   const version = normalizeDetail({ ...draft, ...rest, parts: rest.parts ?? draft.parts, is_active: draft.is_active });
   return { version, merge: merge ?? null };
@@ -39,7 +38,6 @@ export async function saveVersion(saved: PromptVersionDetail, draft: PromptVersi
 
 type SaveNotice = { level: 'success' | 'info' | 'warning'; text: string };
 
-/** 保存后给用户的提示：普通保存、自动合并、有冲突、版本被删后重建。 */
 export function mergeNotice(merge: PromptMerge | null, before: PromptVersionDetail, after: PromptVersionDetail): SaveNotice {
   if (!merge) return { level: 'success', text: t('已保存') };
   if (merge.recreated) return { level: 'warning', text: t('这个版本已被其他人删除，已按你的内容重新创建。') };
@@ -50,8 +48,7 @@ export function mergeNotice(merge: PromptMerge | null, before: PromptVersionDeta
       ? t('已与 {who} 的修改合并。{parts} 两人都改了，保留你的内容；对方的内容另存为版本“{copy}”。', { who, parts: names, copy: merge.conflict_copy })
       : t('已与 {who} 的修改合并。{parts} 两人都改了，保留你的内容。', { who, parts: names }) };
   }
-  if (merge.merged) return { level: 'info', text: t('已与 {who} 的修改自动合并', { who }) };
-  return { level: 'success', text: t('已保存') };
+  return merge.merged ? { level: 'info', text: t('已与 {who} 的修改自动合并', { who }) } : { level: 'success', text: t('已保存') };
 }
 
 function conflictName({ part_id, field }: PromptMerge['conflicts'][number], before: PromptVersionDetail, after: PromptVersionDetail) {

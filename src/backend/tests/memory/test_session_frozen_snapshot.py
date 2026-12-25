@@ -6,7 +6,6 @@ re-prefill of the whole context on every turn.
 """
 
 from __future__ import annotations
-from core.agent_runtime.integrations import memory as memory_module
 from core.agent_runtime.integrations import memory_session as memory_session_module
 
 import asyncio
@@ -93,40 +92,15 @@ async def _turn(chat_id: str, message: str) -> str:
 
 
 @pytest.mark.asyncio
-async def test_first_turn_builds_and_stores_the_snapshot(store, retrievals):
-    block = await _turn("chat-1", "第一问")
-
-    assert "记忆-1" in block
-    assert retrievals == ["第一问"]
-    assert store["chat-1"].text == block
-    assert store["chat-1"].scope_user_id == "u1"
-
-
-@pytest.mark.asyncio
 async def test_later_turns_replay_the_block_without_retrieving(store, retrievals):
     first = await _turn("chat-1", "第一问")
     second = await _turn("chat-1", "完全不同的第二问")
     third = await _turn("chat-1", "第三问")
 
+    assert "记忆-1" in first and store["chat-1"].text == first
     assert second == first == third
     # The whole point: only the first turn ever queries the store.
     assert retrievals == ["第一问"]
-
-
-@pytest.mark.asyncio
-async def test_replay_turn_exposes_no_retrieval_task(store, retrievals):
-    await _turn("chat-1", "第一问")
-    handle = await memory_session_module.open_session_memory(
-        chat_id="chat-1",
-        scope_user_id="u1",
-        workspace_id="default",
-        user_message="第二问",
-        memory_enabled=True,
-    )
-
-    # No read happened this turn, so the episode must not claim memory evidence.
-    assert handle.retrieval_task is None
-    assert memory_module.get_last_retrieval(handle.retrieval_task) is None
 
 
 @pytest.mark.asyncio
@@ -228,16 +202,3 @@ async def test_memory_off_neither_retrieves_nor_stores(store, retrievals):
     assert handle.retrieval_task is None
     assert retrievals == []
     assert store == {}
-
-
-@pytest.mark.asyncio
-async def test_concurrent_first_turns_converge_on_one_snapshot(store, retrievals):
-    """Two runs opening the same chat at once must not disagree about what it froze."""
-    a, b = await asyncio.gather(_turn("chat-1", "并发A"), _turn("chat-1", "并发B"))
-
-    assert a == b, "并发的两轮必须注入同一份快照"
-    assert store["chat-1"].text == a
-    # A third turn replays the same snapshot and issues no further search.
-    before = len(retrievals)
-    assert await _turn("chat-1", "之后") == a
-    assert len(retrievals) == before

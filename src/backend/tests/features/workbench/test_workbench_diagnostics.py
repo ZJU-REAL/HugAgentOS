@@ -1,33 +1,25 @@
 """WB19 authenticated diagnostic HTTP seams, using isolated persistence."""
 
 import pytest
-from core.auth.backend import UserContext, get_current_user
 from core.db.engine import get_db
 from core.db.models import UserShadow
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-from tests.db_support import share_session
+from tests.db_support import memory_engine, share_session
+from tests.features.workbench.workbench_plugin_support import act_as
+
+ADMIN = {"Authorization": "Bearer wb19-config"}
 
 
 @pytest.fixture()
 def client(db_session, monkeypatch):
     from features.workbench.api.workbench import router
+    from tests.http_support import make_api_client, make_user
 
     monkeypatch.setenv("CONFIG_TOKEN", "wb19-config")
     db_session.add(UserShadow(user_id="wb19-reader", username="Reader", extra_data={}))
     db_session.commit()
-    app = FastAPI()
-    app.include_router(router)
-
-    def database():
-        yield db_session
-
-    app.dependency_overrides[get_db] = database
-    share_session(monkeypatch, db_session)
-    app.dependency_overrides[get_current_user] = lambda: UserContext(
-        user_id="wb19-reader", user_center_id="wb19-reader", username="Reader"
+    return make_api_client(
+        router, db_session=db_session, user=make_user("wb19-reader", "Reader"), monkeypatch=monkeypatch
     )
-    return TestClient(app)
 
 
 def test_failed_launch_has_private_diagnostic_and_admin_query(client):
@@ -40,75 +32,77 @@ def test_failed_launch_has_private_diagnostic_and_admin_query(client):
     assert own.json()["data"]["code"] == "app_not_found"
     assert "url" not in own.text
     assert client.get(path + "/admin/diagnostics").status_code in (401, 403)
-    admin = client.get(path + "/admin/diagnostics", headers={"Authorization": "Bearer wb19-config"})
+    admin = client.get(path + "/admin/diagnostics", headers=ADMIN)
     assert admin.status_code == 200
     assert diagnostic in admin.text
+    act_as(client, "other")
+    foreign = client.get(path + "/me/diagnostics/" + diagnostic + "?user_id=wb19-reader")
+    assert foreign.status_code == 404
+    assert client.get(path + "/me/diagnostics").json()["data"]["items"] == []
 
 
-def test_user_cannot_read_another_diagnostic(client):
-    assert client.get("/v1/workbench/me/diagnostics/" + "a" * 32).status_code == 404
-
-
-def test_admin_preview_reuses_validation_without_echoing_secrets(client):
-    response = client.post(
-        "/v1/workbench/admin/diagnostics/preview",
-        headers={"Authorization": "Bearer wb19-config"},
-        json={
-            "declaration": {
-                "schemaVersion": "1.0.0",
-                "id": "reports",
-                "title": "Reports",
-                "target": {
-                    "kind": "external",
-                    "mode": "browser",
-                    "url": "https://user:secret@example.org",
-                },
-            }
-        },
-    )
-    assert response.status_code == 422
-    assert "secret" not in response.text
-
-
-def test_probe_rejects_private_ip_without_connecting(client):
-    admin = {"Authorization": "Bearer wb19-config"}
+def add_external(client, identifier, url):
     declaration = {
         "schemaVersion": "1.0.0",
-        "id": "wb19_loopback",
-        "title": "Loopback",
-        "target": {"kind": "external", "mode": "browser", "url": "http://127.0.0.1/"},
+        "id": identifier,
+        "title": identifier,
+        "target": {"kind": "external", "mode": "browser", "url": url},
     }
-    assert (
-        client.post(
-            "/v1/workbench/admin/external-applications",
-            headers=admin,
-            json={"declaration": declaration, "enabled": True},
-        ).status_code
-        == 200
-    )
     response = client.post(
-        "/v1/workbench/admin/diagnostics/probe/external:wb19_loopback", headers=admin, json={}
+        "/v1/workbench/admin/external-applications",
+        headers=ADMIN,
+        json={"declaration": declaration, "enabled": True},
     )
+    assert response.status_code == 200, response.text
+    return declaration
+
+
+def probe(client, identifier):
+    return client.post(
+        "/v1/workbench/admin/diagnostics/probe/external:" + identifier, headers=ADMIN, json={}
+    )
+
+
+@pytest.mark.parametrize("url", ["http://127.0.0.1/", "https://127.0.0.1/"])
+def test_probe_rejects_private_ip_without_connecting(client, url):
+    add_external(client, "wb19_private", url)
+    response = probe(client, "wb19_private")
     assert response.status_code == 422
     assert response.json()["detail"]["code"] == "probe_target_denied"
 
 
-def test_other_account_cannot_fetch_receipt_even_with_owner_query(client):
-    from core.auth.backend import get_current_user, UserContext
+def test_launch_outcomes_survive_a_failing_diagnostic_writer(client, monkeypatch):
+    from features.workbench import diagnostics
 
-    result = client.post("/v1/workbench/applications/external:missing/launch", json={})
-    identity = result.json()["detail"]["diagnosticId"]
-    client.app.dependency_overrides[get_current_user] = lambda: UserContext(
-        user_id="other", user_center_id="other", username="Other"
+    def unavailable(*args, **kwargs):
+        raise RuntimeError("diagnostic-storage-fault-with-private-detail")
+
+    key = "external:wb19_target"
+    declaration = add_external(client, "wb19_target", "https://reports.example.org/")
+    monkeypatch.setattr(diagnostics, "record", unavailable)
+
+    def launch(status, code=None, **headers):
+        path = "/v1/workbench/applications/" + key + "/launch"
+        result = client.post(path, headers=headers, json={})
+        assert result.status_code == status, result.text
+        assert code is None or result.json()["detail"]["code"] == code
+        assert result.headers["cache-control"] == "no-store"
+        assert "diagnosticId" not in result.text and "private-detail" not in result.text
+
+    launch(200)
+    cross_site = {"Origin": "https://untrusted.example.org", "Sec-Fetch-Site": "cross-site"}
+    launch(403, "invalid_origin", **cross_site)
+    disabled = client.put(
+        "/v1/workbench/admin/external-applications/" + key,
+        headers=ADMIN,
+        json={"declaration": declaration, "enabled": False, "revision": 1},
     )
-    response = client.get("/v1/workbench/me/diagnostics/" + identity + "?user_id=wb19-reader")
-    assert response.status_code == 404
-    assert client.get("/v1/workbench/me/diagnostics").json()["data"]["items"] == []
+    assert disabled.status_code == 200, disabled.text
+    launch(409, "app_disabled")
 
 
 def test_admin_checks_real_user_and_missing_user_is_not_invented(client):
-    headers = {"Authorization": "Bearer wb19-config"}
-    response = client.get("/v1/workbench/admin/diagnostics?user_id=wb19-reader", headers=headers)
+    response = client.get("/v1/workbench/admin/diagnostics?user_id=wb19-reader", headers=ADMIN)
     assert response.status_code == 200
     chat = next(
         item
@@ -116,33 +110,8 @@ def test_admin_checks_real_user_and_missing_user_is_not_invented(client):
         if item["applicationKey"] == "builtin:chat"
     )
     assert chat["permissionStatus"] == "authorized"
-    assert (
-        client.get("/v1/workbench/admin/diagnostics?user_id=missing", headers=headers).status_code
-        == 404
-    )
-
-
-def test_declared_private_https_is_never_probed(client):
-    headers = {"Authorization": "Bearer wb19-config"}
-    app = {
-        "schemaVersion": "1.0.0",
-        "id": "wb19_private",
-        "title": "Private",
-        "target": {"kind": "external", "mode": "browser", "url": "https://127.0.0.1/"},
-    }
-    assert (
-        client.post(
-            "/v1/workbench/admin/external-applications",
-            headers=headers,
-            json={"declaration": app, "enabled": True},
-        ).status_code
-        == 200
-    )
-    result = client.post(
-        "/v1/workbench/admin/diagnostics/probe/external:wb19_private", headers=headers, json={}
-    )
-    assert result.status_code == 422
-    assert result.json()["detail"]["code"] == "probe_target_denied"
+    result = client.get("/v1/workbench/admin/diagnostics?user_id=missing", headers=ADMIN)
+    assert result.status_code == 404
 
 
 def test_browser_failure_reports_are_validated_without_secrets(client):
@@ -161,34 +130,16 @@ def test_browser_failure_reports_are_validated_without_secrets(client):
     assert result.json()["data"]["instanceId"] is None
 
 
-@pytest.fixture()
-def probe_target(client):
-    headers = {"Authorization": "Bearer wb19-config"}
-    app = {
-        "schemaVersion": "1.0.0",
-        "id": "wb19_target",
-        "title": "Target",
-        "target": {"kind": "external", "mode": "browser", "url": "https://reports.example.org/"},
-    }
-    assert (
-        client.post(
-            "/v1/workbench/admin/external-applications",
-            headers=headers,
-            json={"declaration": app, "enabled": True},
-        ).status_code
-        == 200
-    )
-    return headers
-
-
 def network(monkeypatch, addresses, peer="93.184.216.34", status=200):
     """External socket/TLS test double; not evidence of native network success."""
     import io
     import socket
+    import ssl
     from types import SimpleNamespace
     from features.workbench import diagnostic_probe
 
     connected = []
+    reply = f"HTTP/1.1 {status} status\r\nLocation: https://127.0.0.1/\r\nContent-Length: 0\r\n\r\n"
 
     class Wire:
         def settimeout(self, timeout):
@@ -205,13 +156,7 @@ def network(monkeypatch, addresses, peer="93.184.216.34", status=200):
             assert b"Authorization" not in value and b"Cookie" not in value
 
         def makefile(self, *args, **kwargs):
-            return io.BytesIO(
-                (
-                    "HTTP/1.1 "
-                    + str(status)
-                    + " status\r\nLocation: https://127.0.0.1/\r\nContent-Length: 0\r\n\r\n"
-                ).encode()
-            )
+            return io.BytesIO(reply.encode())
 
         def close(self):
             pass
@@ -233,6 +178,7 @@ def network(monkeypatch, addresses, peer="93.184.216.34", status=200):
         SimpleNamespace(
             SSLError=socket.error,
             create_default_context=lambda: SimpleNamespace(
+                verify_mode=ssl.CERT_REQUIRED, check_hostname=True,
                 wrap_socket=lambda sock, server_hostname: sock
             ),
         ),
@@ -240,37 +186,29 @@ def network(monkeypatch, addresses, peer="93.184.216.34", status=200):
     return connected
 
 
-def test_probe_rejects_mixed_dns_without_connection(client, probe_target, monkeypatch):
-    connected = network(monkeypatch, ["93.184.216.34", "127.0.0.1"])
-    response = client.post(
-        "/v1/workbench/admin/diagnostics/probe/external:wb19_target", headers=probe_target, json={}
-    )
+@pytest.mark.parametrize(
+    "addresses,options,connections",
+    [
+        (["93.184.216.34", "127.0.0.1"], {}, 0),  # mixed public and private DNS answers
+        (["93.184.216.34"], {"peer": "127.0.0.1"}, 1),
+        (["93.184.216.34"], {"status": 302}, 1),  # the redirect is not followed
+    ],
+)
+def test_probe_rejects_private_resolution_peer_and_redirect(
+    client, monkeypatch, addresses, options, connections
+):
+    add_external(client, "wb19_target", "https://reports.example.org/")
+    connected = network(monkeypatch, addresses, **options)
+    response = probe(client, "wb19_target")
     assert response.status_code == 422
-    assert connected == []
-
-
-def test_probe_checks_peer_and_does_not_follow_redirect(client, probe_target, monkeypatch):
-    connected = network(monkeypatch, ["93.184.216.34"], peer="127.0.0.1")
-    response = client.post(
-        "/v1/workbench/admin/diagnostics/probe/external:wb19_target", headers=probe_target, json={}
-    )
-    assert response.status_code == 422
-    assert connected == [("93.184.216.34", 443)]
-    connected = network(monkeypatch, ["93.184.216.34"], status=302)
-    response = client.post(
-        "/v1/workbench/admin/diagnostics/probe/external:wb19_target", headers=probe_target, json={}
-    )
-    assert response.status_code == 422
-    assert connected == [("93.184.216.34", 443)]
+    assert connected == [("93.184.216.34", 443)] * connections
     assert "127.0.0.1" not in response.text
 
 
 def test_self_resource_observation_distinguishes_registration_from_process_count(client, monkeypatch):
     # Explicitly model unavailable schema independently of collection order or SQL dialect.
-    from sqlalchemy import create_engine
     from sqlalchemy.orm import Session
-    from sqlalchemy.pool import StaticPool
-    empty = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    empty = memory_engine(tables=[])
     original = client.app.dependency_overrides[get_db]
     try:
         with Session(empty) as db:

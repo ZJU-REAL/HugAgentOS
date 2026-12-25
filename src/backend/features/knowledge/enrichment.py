@@ -1,29 +1,39 @@
-"""enrichment responsibilities."""
 from __future__ import annotations
 import os
 import re
+import time
 import logging
+from concurrent.futures import ThreadPoolExecutor
+from typing import Callable, Sequence
 logger = logging.getLogger(__name__)
 
+# 单篇文档同时在途的抽词 / 造问请求数。每篇各有自己的额度，大文档不会让小文档排在它后面；
+# 全进程上限是它乘以 KB_INDEX_CONCURRENCY。
+_PARALLEL_CALLS_PER_DOCUMENT = 4
+_RATE_LIMIT_ATTEMPTS = 3
+
+def enrich_chunks(contents: Sequence[str], *, keywords: int, questions: int) -> tuple[list[list[str]], list[list[str]]]:
+    """为一篇文档的每个分块抽关键词、造检索问题，按分块顺序返回；数量为 0 的那项全是空列表。"""
+    with ThreadPoolExecutor(_PARALLEL_CALLS_PER_DOCUMENT, thread_name_prefix="kb-enrich") as pool:
+        def run_all(produce: Callable[[str, int], list[str]], count: int):
+            if count <= 0:
+                return [[] for _ in contents]
+            return pool.map(lambda content: produce(content, count), contents)
+        tags, asked = run_all(extract_keywords_llm, keywords), run_all(generate_questions_llm, questions)
+        return list(tags), list(asked)
+
 def _strip_markdown(text: str) -> str:
-    """Remove markdown formatting from LLM output."""
     text = text.strip()
-    # Remove markdown bold/italic markers
     text = re.sub(r'\*+', '', text)
-    # Remove markdown headers
     text = re.sub(r'^#+\s*', '', text, flags=re.MULTILINE)
-    # Remove bullet points
     text = re.sub(r'^[\-\*]\s*', '', text, flags=re.MULTILINE)
     return text.strip()
-
 
 def resolve_main_endpoint():
     """main_agent 端点，带上它说的协议——KB 的两处抽取都得走对那条线。"""
     from core.models.completions.single_turn import Endpoint
-
     try:
         from core.models.config import ModelConfigService
-
         cfg = ModelConfigService.get_instance().resolve("main_agent")
         if cfg and cfg.base_url and cfg.model_name:
             return Endpoint.from_resolved(cfg)
@@ -31,7 +41,6 @@ def resolve_main_endpoint():
         pass
     base_url, api_key, model_name = resolve_main_model_config()
     return Endpoint(base_url=base_url, api_key=api_key, model_name=model_name)
-
 
 def resolve_main_model_config() -> tuple[str, str, str]:
     """Resolve main_agent model config from DB, with env fallback."""
@@ -42,31 +51,25 @@ def resolve_main_model_config() -> tuple[str, str, str]:
             return cfg.base_url.rstrip("/"), cfg.api_key, cfg.model_name
     except Exception:
         pass
-    return (
-        os.getenv("MODEL_URL", "").rstrip("/"),
-        os.getenv("API_KEY", ""),
-        os.getenv("BASE_MODEL_NAME", ""),
-    )
+    return (os.getenv("MODEL_URL", "").rstrip("/"), os.getenv("API_KEY", ""), os.getenv("BASE_MODEL_NAME", ""),)
 
-
-def call_main_model(
-    *, system: str, user: str, temperature: float, max_tokens: int, timeout: int = 30
-) -> str:
+def call_main_model(*, system: str, user: str, temperature: float, max_tokens: int, timeout: int = 30) -> str:
     """跑一次主模型补全；未配置时返回空串，调用方按「这一步没产出」处理。"""
     import requests as _requests
-
     from core.models.completions.single_turn import build_request, parse_response, turns
-
     endpoint = resolve_main_endpoint()
     if not endpoint.base_url or not endpoint.model_name:
         return ""
     url, headers, payload = build_request(
         endpoint, turns(user, system), temperature=temperature, max_tokens=max_tokens
     )
-    resp = _requests.post(url, headers=headers, json=payload, timeout=timeout)
+    for attempt in range(1, _RATE_LIMIT_ATTEMPTS + 1):
+        resp = _requests.post(url, headers=headers, json=payload, timeout=timeout)
+        if resp.status_code != 429 or attempt == _RATE_LIMIT_ATTEMPTS:
+            break
+        time.sleep(2 ** attempt)
     resp.raise_for_status()
     return parse_response(endpoint, resp.json()).text
-
 
 def extract_keywords_llm(content: str, count: int) -> list[str]:
     """Call configured LLM to extract keywords from a text chunk."""
@@ -84,17 +87,12 @@ def extract_keywords_llm(content: str, count: int) -> list[str]:
             )
         )
         lines = [ln.strip() for ln in raw.split("\n") if ln.strip()]
-        best_line = raw
-        for line in reversed(lines):
-            if ("," in line or "，" in line) and len(line) < 500:
-                best_line = line
-                break
+        best_line = next((ln for ln in reversed(lines) if ("," in ln or "，" in ln) and len(ln) < 500), raw)
         keywords = [kw.strip() for kw in best_line.replace("，", ",").split(",") if kw.strip() and len(kw.strip()) < 30]
         return keywords[:count]
     except Exception as exc:
         logger.warning("LLM keyword extraction failed: %s", exc)
         return []
-
 
 def generate_questions_llm(content: str, count: int) -> list[str]:
     """Call configured LLM to generate retrieval questions for a text chunk."""
@@ -114,11 +112,8 @@ def generate_questions_llm(content: str, count: int) -> list[str]:
         questions = []
         for q in raw.split("\n"):
             q = q.strip().lstrip("0123456789.、）)-— ").strip()
-            if not q or len(q) < 5:
-                continue
-            if q.startswith(("分析", "角色", "任务", "输出", "规则", "示例")):
-                continue
-            questions.append(q)
+            if len(q) >= 5 and not q.startswith(("分析", "角色", "任务", "输出", "规则", "示例")):
+                questions.append(q)
         return questions[:count]
     except Exception as exc:
         logger.warning("LLM question generation failed: %s", exc)

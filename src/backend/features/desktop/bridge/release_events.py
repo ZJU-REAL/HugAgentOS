@@ -4,7 +4,6 @@ import hashlib
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
-
 class ReleaseEvents:
     def __init__(self, directory: Path, interval: float = 2.0):
         self.directory = directory

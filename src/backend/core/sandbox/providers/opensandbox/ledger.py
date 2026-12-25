@@ -1,22 +1,4 @@
-"""Capacity slots for one OpenSandbox controller, shared by every backend worker.
-
-Capacity is a backend policy: ``limit`` fixed slot keys in
-:mod:`core.infra.ephemeral` (Redis when configured, in-process for the
-single-worker desktop). Each slot is taken with one atomic put-if-absent, so no
-global lock exists and over-admission is impossible by construction.
-
-A slot is in exactly one of three states:
-
-- ``creating`` – a live creator renews it; it vanishes with the creator.
-- ``bound``    – a sandbox id occupies it; only a confirmed delete or a
-  reconciliation that no longer sees the sandbox frees it.
-- ``orphan``   – creation failed or was cancelled with an unknown remote
-  outcome; reconciliation binds it to the sandbox carrying its token, or frees
-  it once the controller can no longer be finishing that request.
-
-Every write keeps the ledger conservative: an uncertain outcome holds a slot
-rather than freeing one.
-"""
+"""Capacity slots for one OpenSandbox controller, shared by every backend worker."""
 
 from __future__ import annotations
 
@@ -58,11 +40,10 @@ def parse(raw: Optional[str]) -> Optional[Slot]:
     try:
         data = json.loads(raw)
         return Slot(
-            state=str(data["s"]), raw=raw, at=float(data["at"]), token=data.get("t"),
-            sandbox_id=data.get("id"), grace_s=float(data.get("g") or 0),
+            state=str(data["s"]), raw=raw, at=float(data["at"]),
+            token=data.get("t"), sandbox_id=data.get("id"), grace_s=float(data.get("g") or 0),
         )
     except (ValueError, KeyError, TypeError):
-        # An unreadable slot is still occupied; reconciliation rewrites it.
         return Slot(state="unknown", raw=raw, at=0.0)
 
 
@@ -75,6 +56,11 @@ class SlotLedger:
         namespace = hashlib.sha256(controller.encode()).hexdigest()[:16]
         self.prefix = f"jx:sandbox:admission:{namespace}:"
         self.limit = limit
+        self.ready_key = self.prefix + "ready"
+        self.overflow_key = self.prefix + "overflow"
+        self.reconcile_key = self.prefix + "reconciling"
+        self.fresh_key = self.prefix + "fresh"
+        self.periodic_key = self.prefix + "periodic"
 
     def slot_key(self, index: int) -> str:
         return f"{self.prefix}slot:{index}"
@@ -85,32 +71,12 @@ class SlotLedger:
     def gate_key(self, index: int) -> str:
         return f"{self.prefix}gate:{index}"
 
-    @property
-    def ready_key(self) -> str:
-        return self.prefix + "ready"
-
-    @property
-    def overflow_key(self) -> str:
-        return self.prefix + "overflow"
-
-    @property
-    def reconcile_key(self) -> str:
-        return self.prefix + "reconciling"
-
-    @property
-    def fresh_key(self) -> str:
-        return self.prefix + "fresh"
-
-    @property
-    def periodic_key(self) -> str:
-        return self.prefix + "periodic"
-
     async def read(self) -> list[tuple[int, Optional[Slot]]]:
         state = get_ephemeral_state()
         return [(i, parse(await state.get(self.slot_key(i)))) for i in range(self.limit)]
 
     async def read_all(self) -> list[tuple[int, Optional[Slot]]]:
-        """Include slots above ``limit`` left behind by a lowered limit."""
+        """Include slots above limit left behind by a lowered limit."""
         state = get_ephemeral_state()
         indexes = set(range(self.limit))
         for key in await state.keys(self.prefix + "slot:"):
@@ -121,35 +87,25 @@ class SlotLedger:
         return [(i, parse(await state.get(self.slot_key(i)))) for i in sorted(indexes)]
 
     async def claim(self, index: int, value: str, *, ttl: int) -> bool:
-        return await get_ephemeral_state().mutate_if(
-            {self.slot_key(index): None}, {self.slot_key(index): value}, ttl=ttl,
-        )
+        return await get_ephemeral_state().mutate_if({self.slot_key(index): None}, {self.slot_key(index): value}, ttl=ttl)
 
     async def renew(self, index: int, raw: str, *, ttl: int) -> bool:
-        return await get_ephemeral_state().compare_exchange(
-            self.slot_key(index), raw, raw, ttl=ttl,
-        )
+        return await get_ephemeral_state().compare_exchange(self.slot_key(index), raw, raw, ttl=ttl)
 
     async def replace(self, index: int, raw: str, value: str, *, ttl: int) -> bool:
-        return await get_ephemeral_state().compare_exchange(
-            self.slot_key(index), raw, value, ttl=ttl,
-        )
+        return await get_ephemeral_state().compare_exchange(self.slot_key(index), raw, value, ttl=ttl)
 
     async def bind(self, index: int, raw: str, sandbox_id: str) -> bool:
-        """Turn a creating/orphan slot into the sandbox's slot."""
         return await get_ephemeral_state().mutate_if(
             {self.slot_key(index): raw},
-            {self.slot_key(index): bound_value(sandbox_id),
-             self.reverse_key(sandbox_id): str(index)},
+            {self.slot_key(index): bound_value(sandbox_id), self.reverse_key(sandbox_id): str(index)},
             ttl=BOUND_TTL_S,
         )
 
     async def adopt(self, index: int, sandbox_id: str) -> bool:
-        """Account a live sandbox nobody holds a slot for."""
         return await get_ephemeral_state().mutate_if(
             {self.slot_key(index): None},
-            {self.slot_key(index): bound_value(sandbox_id),
-             self.reverse_key(sandbox_id): str(index)},
+            {self.slot_key(index): bound_value(sandbox_id), self.reverse_key(sandbox_id): str(index)},
             ttl=BOUND_TTL_S,
         )
 
@@ -169,7 +125,6 @@ class SlotLedger:
         )
 
     async def free(self, index: int, slot: Slot) -> bool:
-        """Free one observed slot value; never someone else's newer value."""
         state = get_ephemeral_state()
         remove = [self.slot_key(index)]
         expected: dict[str, Optional[str]] = {self.slot_key(index): slot.raw}

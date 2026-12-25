@@ -15,7 +15,6 @@ from features.desktop.capabilities import skill_paths
 def targets(res: Resolution) -> Dict[str, Path]:
     return {name: c.path for name, c in res.chosen.items() if c.path is not None}
 
-
 def rebuild_device_view() -> view_mod.ViewReport:
     res = resolve(
         KIND_SKILL,
@@ -28,7 +27,6 @@ def rebuild_device_view() -> view_mod.ViewReport:
     log_report("device", report)
     return report
 
-
 def rebuild_user_view(user_id: str) -> Optional[view_mod.ViewReport]:
     vdir = skill_paths.user_view_dir(user_id)
     if vdir is None:
@@ -38,7 +36,6 @@ def rebuild_user_view(user_id: str) -> Optional[view_mod.ViewReport]:
     log_report(f"user:{user_id}", report)
     return report
 
-
 def rebuild_views(user_id: Optional[str]) -> Dict[str, view_mod.ViewReport]:
     reports = {"device": rebuild_device_view()}
     if user_id:
@@ -46,7 +43,6 @@ def rebuild_views(user_id: Optional[str]) -> Dict[str, view_mod.ViewReport]:
         if user_report is not None:
             reports["user"] = user_report
     return reports
-
 
 def log_report(label: str, report: view_mod.ViewReport) -> None:
     if report.changed:

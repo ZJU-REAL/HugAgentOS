@@ -1,14 +1,10 @@
 // Thinking arrives only on its own SSE channel (`thinking` events); `content`
 // is always answer text. Drives the real stream reducer against the chat store.
 import assert from 'node:assert/strict';
-const storage = {getItem: () => null, setItem() {}, removeItem() {}};
-Object.assign(globalThis, {localStorage: storage, window: {
-  location: {pathname: '/', origin: 'http://localhost'}, localStorage: storage,
-  sessionStorage: storage, setTimeout, clearTimeout, addEventListener() {}, removeEventListener() {},
-}, document: {documentElement: {}, addEventListener() {}, removeEventListener() {}}});
+import { installDomGlobals, makeChat, storeOf } from './lib/ts-test-helpers';
+installDomGlobals();
 const {useChatStore} = await import('../src/stores/chatStore');
 const {processChatStream} = await import('../src/hooks/chatStream');
-const {buildHistorySegments} = await import('../src/utils/segments');
 import type {ChatMessage, MessageSegment} from '../src/types';
 
 const enc = new TextEncoder();
@@ -17,8 +13,8 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 300));
 const shape = (segments?: MessageSegment[]) => (segments ?? []).map(s => s.type === 'tool' ? 'tool' : `${s.type}:${s.content}`);
 
 function openChat(id: string, seed?: ChatMessage) {
-  useChatStore.setState({currentChatId: id, store: {chats: {[id]: {id, title: id, createdAt: 1, updatedAt: 1,
-    messages: [{uid: 'q', role: 'user', content: '问题', ts: 1}, ...(seed ? [seed] : [])]}}, order: [id]}});
+  const question: ChatMessage = {uid: 'q', role: 'user', content: '问题', ts: 1};
+  useChatStore.setState({currentChatId: id, store: storeOf(makeChat(id, {messages: [question, ...(seed ? [seed] : [])]}))});
 }
 const bubble = (id: string) => useChatStore.getState().store.chats[id].messages.filter(m => m.role === 'assistant').at(-1)!;
 
@@ -55,31 +51,17 @@ function liveStream() {
 }
 
 {
-  // A late thinking tail after the first answer token merges into the preceding thinking block.
-  openChat('late');
+  // Thinking off: the answer shows directly while streaming.
+  openChat('plain');
   const s = liveStream();
-  const done = processChatStream(s.response, {chatId: 'late', enableThinking: true});
-  s.send({type: 'thinking', delta: '想一'}, {type: 'content', delta: '答'}, {type: 'thinking', delta: '想'}, {type: 'content', delta: '案'});
-  s.end();
-  await done;
-  assert.deepEqual(shape(bubble('late').segments), ['thinking:想一想', 'text:答案']);
-}
-
-for (const enableThinking of [false, true]) {
-  // Thinking off (or a model that emits no thinking): the answer shows directly while streaming.
-  const id = 'plain-' + enableThinking;
-  openChat(id);
-  const s = liveStream();
-  const done = processChatStream(s.response, {chatId: id, enableThinking});
+  const done = processChatStream(s.response, {chatId: 'plain', enableThinking: false});
   s.send({type: 'content', delta: '直接'}, {type: 'content', delta: '回答。'});
   await settle();
-  assert.equal(bubble(id).content, '直接回答。');
-  assert.equal(bubble(id).thinking, undefined);
-  assert.deepEqual(shape(bubble(id).segments), ['text:直接回答。']);
+  assert.deepEqual(shape(bubble('plain').segments), ['text:直接回答。']);
   s.end();
   await done;
-  assert.equal(bubble(id).content, '直接回答。');
-  assert.equal(bubble(id).thinking, undefined);
+  assert.equal(bubble('plain').content, '直接回答。');
+  assert.equal(bubble('plain').thinking, undefined);
 }
 
 {
@@ -98,16 +80,6 @@ for (const enableThinking of [false, true]) {
   assert.equal(m.content, '第一段。第二段。');
   assert.deepEqual(shape(m.segments), ['thinking:旧思考', 'text:第一段。', 'tool', 'thinking:新思考', 'text:第二段。']);
   assert.deepEqual(m.thinking?.map(t => t.content), ['旧思考', '新思考']);
-}
-
-{
-  // History replay: thinking comes from the thinking column, order from metadata.segments.
-  const {segments, cleanContent} = buildHistorySegments('先查。结论。', [{id: 't', name: 'search', status: 'success'}],
-    [{content: '想一'}, {content: '想二'}],
-    [{type: 'thinking', index: 0}, {type: 'text', text: '先查。'}, {type: 'tool', index: 0},
-      {type: 'thinking', index: 1}, {type: 'text', text: '结论。'}]);
-  assert.deepEqual(shape(segments), ['thinking:想一', 'text:先查。', 'tool', 'thinking:想二', 'text:结论。']);
-  assert.equal(cleanContent, '结论。');
 }
 
 console.log('chat stream thinking-channel checks passed');

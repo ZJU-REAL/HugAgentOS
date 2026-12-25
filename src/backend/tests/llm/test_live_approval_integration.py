@@ -2,244 +2,115 @@
 
 import asyncio
 import uuid
+
 import pytest
-from core.llm.tools import confirmation as confirms
-from core.chat.tool_log import build_interaction_event
 from core.auth.users import UserService
-from tests.llm.test_shared_human_interactions import shared_store, pending_on
-from tests.storage.project_fixtures import team
+from core.chat.tool_log import build_interaction_event
+from core.llm.tools import confirmation as confirms
+from tests.http_support import make_api_client
+from tests.llm.conftest import pending_on, running
+from tests.storage.project_fixtures import team  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("local_interactions")
 
 
-@pytest.fixture(autouse=True)
-def isolated_local_confirm_state(monkeypatch):
-    monkeypatch.setattr(confirms.state.process_state(), "CHATS", {})
-
-
-@pytest.mark.asyncio
-async def test_full_setting_releases_waiting_permissions_but_not_questions(team, monkeypatch):
-    db, _ = team
-    monkeypatch.setattr(confirms.state, "_confirm_enabled", lambda kind: True)
-    permission = asyncio.create_task(
-        confirms.gate(
-            chat_id="alice",
-            op="delete",
-            logical_path="/myspace/a.txt",
-            interactive=True,
-            timeout=5,
-            approval_user_id="alice",
-        )
+def _gate(path: str, *, chat_id="alice", op="delete", timeout=3, approval_user_id="alice"):
+    kwargs = {} if approval_user_id is None else {"approval_user_id": approval_user_id}
+    return confirms.gate(
+        chat_id=chat_id, op=op, logical_path=path, interactive=True, timeout=timeout, **kwargs
     )
-    choice = asyncio.create_task(
-        confirms.pick(
-            chat_id="alice",
-            question="Choose a design",
-            options=[{"id": "one", "title": "One"}],
-            interactive=True,
-            timeout=5,
-        )
-    )
-    try:
-        for _ in range(100):
-            pending = await confirms.get_all_pending_shared("alice")
-            if len(pending) == 2:
-                break
-            await asyncio.sleep(0.01)
-        assert len(pending) == 2
-        UserService(db).update_user_metadata("alice", {"tool_approval_mode": "full"})
-        assert await asyncio.wait_for(permission, 2) is None
-        assert not choice.done()
-    finally:
-        permission.cancel()
-        choice.cancel()
-        await asyncio.gather(permission, choice, return_exceptions=True)
 
 
-@pytest.mark.asyncio
-async def test_full_never_publishes_new_permission_dialog(team, monkeypatch):
-    db, _ = team
-    monkeypatch.setattr(confirms.state, "_confirm_enabled", lambda kind: True)
+def _full_access(db):
     UserService(db).update_user_metadata("alice", {"tool_approval_mode": "full"})
-    queue = confirms.get_ui_queue("alice")
-    while queue is not None and not queue.empty():
-        queue.get_nowait()
-    assert (
-        await confirms.gate(
-            chat_id="alice",
-            op="delete",
-            logical_path="/myspace/no-dialog.txt",
-            interactive=True,
-            timeout=2,
-            approval_user_id="alice",
-        )
-        is None
-    )
-    queue = confirms.get_ui_queue("alice")
-    signals = []
-    while queue is not None and not queue.empty():
-        signals.append(queue.get_nowait())
-    assert all(signal.get("outcome") != "timeout" for signal in signals)
 
 
-@pytest.mark.asyncio
-async def test_account_auto_approval_cannot_deduplicate_module_prompt(team, monkeypatch):
-    db, _ = team
-    monkeypatch.setattr(confirms.state, "_confirm_enabled", lambda kind: True)
-    UserService(db).update_user_metadata("alice", {"tool_approval_mode": "full"})
-    scoped = asyncio.create_task(
-        confirms.gate(
-            chat_id="alice",
-            op="delete",
-            logical_path="/myspace/same.txt",
-            interactive=True,
-            timeout=3,
-        )
-    )
-    try:
-        pending = await pending_on(confirms, "alice")
-        assert all("_approval_user_id" not in item for item in pending)
-        assert (
-            await confirms.gate(
-                chat_id="alice",
-                op="delete",
-                logical_path="/myspace/same.txt",
-                interactive=True,
-                timeout=2,
-                approval_user_id="alice",
-            )
-            is None
-        )
-        assert not scoped.done()
-    finally:
-        scoped.cancel()
-        await asyncio.gather(scoped, return_exceptions=True)
-
-
-@pytest.mark.asyncio
-async def test_account_session_grant_cannot_release_module_prompt(team, monkeypatch):
-    monkeypatch.setattr(confirms.state, "_confirm_enabled", lambda kind: True)
-    first = asyncio.create_task(
-        confirms.gate(
-            chat_id="alice",
-            op="delete",
-            logical_path="/myspace/grant.txt",
-            interactive=True,
-            timeout=3,
-            approval_user_id="alice",
-        )
-    )
-    module = None
-    try:
-        pending = await pending_on(confirms, "alice")
-        assert (
-            await confirms.set_decision_shared("alice", pending[0]["confirm_id"], "allow_session")
-        )["ok"]
-        assert await first is None
-        assert (
-            await confirms.gate(
-                chat_id="alice",
-                op="delete",
-                logical_path="/myspace/grant-again.txt",
-                interactive=True,
-                timeout=3,
-                approval_user_id="alice",
-            )
-            is None
-        )
-        module = asyncio.create_task(
-            confirms.gate(
-                chat_id="alice",
-                op="delete",
-                logical_path="/myspace/module.txt",
-                interactive=True,
-                timeout=3,
-            )
-        )
-        await pending_on(confirms, "alice")
-        assert not module.done()
-    finally:
-        first.cancel()
-        if module is not None:
-            module.cancel()
-        await asyncio.gather(*[task for task in (first, module) if task], return_exceptions=True)
-
-
-@pytest.mark.asyncio
-async def test_cancelled_waiter_does_not_claim_execution(monkeypatch):
-    monkeypatch.setattr(confirms.state, "_confirm_enabled", lambda kind: True)
-    chat = "cancel-execution-" + uuid.uuid4().hex
-
-    async def ask():
-        return await confirms.gate(
-            chat_id=chat, op="edit", logical_path="/myspace/same.txt", interactive=True, timeout=3
-        )
-
-    first = asyncio.create_task(ask())
-    second = asyncio.create_task(ask())
-    try:
-        pending = await pending_on(confirms, chat)
-        cid = pending[0]["confirm_id"]
-        for _ in range(100):
-            if confirms.state.process_state().CHATS[chat].pending[cid].waiters == 2:
-                break
-            await asyncio.sleep(0.01)
-        assert (await confirms.set_decision_shared(chat, cid, "allow"))["ok"]
-        first.cancel()
-        results = await asyncio.gather(first, second, return_exceptions=True)
-        assert isinstance(results[0], asyncio.CancelledError)
-        assert results[1] is None
-    finally:
-        first.cancel()
-        second.cancel()
-        await asyncio.gather(first, second, return_exceptions=True)
-
-
-def _drain_relayed(chat_id):
-    queue = confirms.get_ui_queue(chat_id)
-    signals = []
+def _drain_relayed(chat_id: str = "alice"):
+    queue, signals = confirms.get_ui_queue(chat_id), []
     while queue is not None and not queue.empty():
         signals.append(build_interaction_event("file_confirm", queue.get_nowait(), chat_id))
     return signals
 
 
-@pytest.mark.asyncio
-async def test_relayed_close_reports_decision_not_timeout(team, monkeypatch):
-    """An approved write must not reach the browser as a timeout toast."""
-    monkeypatch.setattr(confirms.state, "_confirm_enabled", lambda kind: True)
-    waiting = asyncio.create_task(
-        confirms.gate(
-            chat_id="alice",
-            op="write",
-            logical_path="/myspace/approved.txt",
-            interactive=True,
-            timeout=5,
-            approval_user_id="alice",
-        )
+async def test_full_setting_releases_waiting_permissions_but_not_questions(team):
+    options = [{"id": "one", "title": "One"}]
+    pick = confirms.pick(
+        chat_id="alice", question="Choose a design", options=options, interactive=True, timeout=5
     )
-    try:
+    async with running(_gate("/myspace/a.txt", timeout=5), pick) as [permission, choice]:
+        await pending_on(confirms, "alice", 2)
+        _full_access(team[0])
+        assert await asyncio.wait_for(permission, 2) is None
+        assert not choice.done()
+
+
+async def test_account_auto_approval_cannot_release_or_deduplicate_module_prompt(team):
+    _full_access(team[0])
+    async with running(_gate("/myspace/same.txt", approval_user_id=None)) as [scoped]:
         pending = await pending_on(confirms, "alice")
-        await confirms.set_decision_shared("alice", pending[0]["confirm_id"], "allow")
+        assert all("_approval_user_id" not in item for item in pending)
+        assert await _gate("/myspace/same.txt", timeout=2) is None
+        assert not scoped.done()
+        assert len(await confirms.get_all_pending_shared("alice")) == 1  # no dialog under "full"
+
+
+async def test_account_session_grant_cannot_release_module_prompt(team):
+    async with running(_gate("/myspace/grant.txt")) as [first]:
+        cid = (await pending_on(confirms, "alice"))[0]["confirm_id"]
+        assert (await confirms.set_decision_shared("alice", cid, "allow_session"))["ok"]
+        assert await first is None
+    assert await _gate("/myspace/grant-again.txt") is None
+    async with running(_gate("/myspace/module.txt", approval_user_id=None)) as [module]:
+        await pending_on(confirms, "alice")
+        assert not module.done()
+
+
+async def test_cancelled_waiter_does_not_claim_execution():
+    chat = "cancel-execution-" + uuid.uuid4().hex
+    gates = [_gate("/myspace/same.txt", chat_id=chat, approval_user_id=None) for _ in range(2)]
+    async with running(*gates) as [first, second]:
+        cid = (await pending_on(confirms, chat))[0]["confirm_id"]
+        async with asyncio.timeout(2):
+            while confirms.state.process_state().CHATS[chat].pending[cid].waiters < 2:
+                await asyncio.sleep(0.01)
+        assert (await confirms.set_decision_shared(chat, cid, "allow"))["ok"]
+        first.cancel()
+        results = await asyncio.gather(first, second, return_exceptions=True)
+        assert isinstance(results[0], asyncio.CancelledError) and results[1] is None
+
+
+async def test_relayed_close_tells_a_decision_from_a_timeout(team):
+    async with running(_gate("/myspace/approved.txt", op="write", timeout=5)) as [waiting]:
+        cid = (await pending_on(confirms, "alice"))[0]["confirm_id"]
+        await confirms.set_decision_shared("alice", cid, "allow")
         assert await asyncio.wait_for(waiting, 2) is None
-    finally:
-        waiting.cancel()
-        await asyncio.gather(waiting, return_exceptions=True)
-    opened, closed = _drain_relayed("alice")
+    opened, closed = _drain_relayed()
     assert opened["kind"] == "myspace" and not opened.get("expired")
-    assert closed["expired"] and closed["outcome"] == "decided"
-    assert closed["confirm_id"] == opened["confirm_id"]
     assert not any(key.startswith("_") for key in opened)
+    assert closed["expired"] and closed["outcome"] == "decided"
+    assert closed["confirm_id"] == opened["confirm_id"] == cid
 
-
-@pytest.mark.asyncio
-async def test_relayed_close_reports_real_timeout(team, monkeypatch):
-    monkeypatch.setattr(confirms.state, "_confirm_enabled", lambda kind: True)
-    result = await confirms.gate(
-        chat_id="alice",
-        op="write",
-        logical_path="/myspace/late.txt",
-        interactive=True,
-        timeout=0.3,
-        approval_user_id="alice",
-    )
-    assert result["status"] == "confirm_timeout"
-    closed = _drain_relayed("alice")[-1]
+    late = await _gate("/myspace/late.txt", op="write", timeout=0.3)
+    assert late["status"] == "confirm_timeout"
+    closed = _drain_relayed()[-1]
     assert closed["expired"] and closed["outcome"] == "timeout"
+
+
+@pytest.mark.parametrize("decision", ["allow", "deny"])
+async def test_only_the_chat_owner_decides_through_the_endpoint(team, decision):
+    from api.routes.v1.chats.confirms import router
+
+    def post(user, confirm_id):
+        client = make_api_client(router, user=user)
+        body = {"confirm_id": confirm_id, "decision": decision}
+        response = client.post("/alice/file-confirm", json=body)
+        return response.status_code, (response.json().get("data") or {}).get("stale", False)
+
+    async with running(_gate("/myspace/a.txt", op="write", timeout=5)) as [waiting]:
+        cid = (await pending_on(confirms, "alice"))[0]["confirm_id"]
+        assert await asyncio.to_thread(post, "bob", cid) == (404, False)
+        assert await asyncio.to_thread(post, "alice", "deadbeef") == (200, True)
+        assert not waiting.done()
+        assert await asyncio.to_thread(post, "alice", cid) == (200, False)
+        result = await asyncio.wait_for(waiting, 2)
+    assert result is None if decision == "allow" else result["status"] == "denied_by_user"

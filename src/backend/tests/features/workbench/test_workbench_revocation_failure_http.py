@@ -1,42 +1,53 @@
 """Real logout/catalog HTTP with persisted credentials and injected shutdown failure."""
 
 import asyncio
-import io
 import json
 import time
-import zipfile
 
 import pytest
 
 from core.auth import session
+from core.capabilities.plugins.resources import lifecycle, service, store
+from core.capabilities.plugins.resources.crypto import encrypt_secret
 from core.config.settings import settings
-from core.db.engine import Base, SessionLocal, engine
-from core.db.models import ContentBlock, UserShadow
+from core.db.engine import SessionLocal
+from core.db.models import ContentBlock
 from core.db.models.plugin_resource import (
     PluginResource,
     PluginResourceAssetTicket,
     PluginResourceTicket,
 )
-from core.capabilities.plugins.resources import service, store
-from core.capabilities.plugins.resources.crypto import encrypt_secret
-from fastapi.testclient import TestClient
+from core.sandbox import factory
+from features.workbench import activity
+from features.workbench.constants import EXTERNAL_PREFIXES
+from features.workbench.revocation_sweep import reconcile_owner
+from tests.features.workbench.workbench_plugin_support import (
+    import_package,
+    package,
+    plugin_items,
+    plugin_resource,
+    session_app,
+    ui_of,
+)
 
 USER = "wb-user"
 
 
 @pytest.fixture()
-def boundary(monkeypatch):
+def boundary(monkeypatch, tmp_path):
     from tests.features.workbench.test_workbench_external_routes import AUTH
+
     monkeypatch.setenv("CONFIG_TOKEN", AUTH["Authorization"].removeprefix("Bearer "))
     monkeypatch.setenv("PLUGIN_RESOURCE_SECRET_KEY", "wb-revocation-isolated-secret-key")
-    from core.sandbox import factory
 
     class ControlledDeadlineProvider:
         """Transport stub only: these tests make no physical process claim."""
+
         name = "controlled_deadline"
 
-        async def set_process_deadline(self, process_id, *, sandbox_session_id,
-                                       user_id, binding, expires_at, absolute_deadline=None):
+        async def set_process_deadline(
+            self, process_id, *, sandbox_session_id, user_id, binding, expires_at, absolute_deadline=None
+        ):
             assert process_id in {"worker-a", "worker-b", "cleanup-a", "healthy-b"}
             assert user_id == USER
             assert sandbox_session_id.startswith("workbench-")
@@ -46,126 +57,55 @@ def boundary(monkeypatch):
             return {"armed": True}
 
     monkeypatch.setattr(factory, "get_sandbox_provider", lambda: ControlledDeadlineProvider())
-    from api.app import app
-
-    assert settings.auth.mode == "session"
-    assert session._use_memory_store()
-    session.process_state().MEMORY_SESSIONS.clear()
-    Base.metadata.create_all(engine)
-    with SessionLocal() as db:
-        db.add(
-            UserShadow(
-                user_id=USER,
-                user_center_id=USER,
-                username="Reader",
-                extra_data={"can_import_plugin": True},
-            )
-        )
-        db.commit()
-    token = asyncio.run(session.create_session({"user_id": USER, "username": "Reader"}))
-    client = TestClient(app)
-    client.cookies.set(settings.session.cookie_name, token)
-    yield client, token
-    client.close()
-    session.process_state().MEMORY_SESSIONS.clear()
-    Base.metadata.drop_all(engine)
+    users = {USER: {"username": "Reader", "extra_data": {"can_import_plugin": True}}}
+    with session_app(monkeypatch, tmp_path, users) as (clients, tokens):
+        yield clients[USER], tokens[USER]
 
 
 def background_package():
-    from tests.features.workbench.workbench_plugin_support import package
+    def _enable_background(manifest):
+        ui = ui_of(manifest)
+        ui["applications"][0]["permissions"] = ["background"]
+        ui["modules"][0]["grants"] = ["background"]
 
-    output = io.BytesIO()
-    with zipfile.ZipFile(io.BytesIO(package())) as original:
-        with zipfile.ZipFile(output, "w") as archive:
-            for name in original.namelist():
-                value = original.read(name)
-                if name == "plugin.json":
-                    manifest = json.loads(value)
-                    ui = manifest["extensions"]["org.hugagent"]["ui"]["contributes"]
-                    ui["applications"][0]["permissions"] = ["background"]
-                    ui["modules"][0]["grants"] = ["background"]
-                    value = json.dumps(manifest)
-                archive.writestr(name, value)
-    return output.getvalue()
+    return package(mutate_manifest=_enable_background)
 
 
-def setup_workers(client):
-    from features.workbench import activity
-
-    response = client.post(
-        "/v1/plugins/import",
-        files={"file": ("workers.zip", background_package(), "application/zip")},
-    )
-    assert response.status_code == 201, response.text
-    item = next(
-        value
-        for value in client.get("/v1/workbench/catalog").json()["data"]["items"]
-        if value["declaration"]["target"]["kind"] == "plugin"
-    )
+def setup_workers(client, instances, background):
+    """One active worker per instance, with consent, lease and tickets; ``background`` promoted."""
+    import_package(client, background_package())
+    item = plugin_items(client)[0]
+    root = "/v1/workbench/applications/" + item["applicationKey"]
     binding = {"revision": str(item["revision"]), **item["binding"]}
-    prefix = f"/v1/workbench/applications/{item['applicationKey']}/instances/"
     tickets = {}
-    for rid in ["worker-a", "worker-b"]:
-        path = prefix + rid + "/activity"
-        assert client.post(path, json={"binding": binding}).status_code == 200
-        assert (
-            client.post(path + "/consent", json={"capabilities": ["background"]}).status_code == 200
-        )
+    for rid, instance in instances.items():
+        path = f"{root}/instances/{instance}/activity"
+        lease = {"revision": item["revision"], "instanceId": instance}
+        for url, body in [
+            (path, {"binding": binding, "moduleId": "page"}),
+            (path + "/consent", {"capabilities": ["background"]}),
+            (root + "/revision-leases", lease),
+        ]:
+            response = client.post(url, json=body)
+            assert response.status_code == 200, response.text
         with SessionLocal() as db:
-            row = PluginResource(
-                resource_id=rid,
-                user_id=USER,
-                chat_id=None,
-                application_key=item["applicationKey"],
-                instance_id=rid,
-                install_id=binding["installId"],
-                revision=binding["packageRevision"],
-                slug=binding["slug"],
-                module_id="page",
-                scope=binding["executionScope"],
-                descriptor=encrypt_secret(json.dumps({"process_id": rid, "provider": "controlled_deadline"})),
-                status="active",
-                request_digest=rid,
-                created_at=time.time(),
-                expires_at=time.time() + 60,
-            )
+            descriptor = json.dumps({"process_id": rid, "provider": "controlled_deadline"})
+            row = plugin_resource(rid, USER, item, instance, descriptor=encrypt_secret(descriptor))
             db.add(row)
-            db.add(
-                ContentBlock(
-                    id="workbench_plugin_lease:" + rid,
-                    payload={
-                        "userId": USER,
-                        "applicationKey": item["applicationKey"],
-                        "revision": binding["packageRevision"],
-                        "expiresAt": time.time() + 60,
-                        "closed": False,
-                    },
-                )
-            )
             db.commit()
-            tickets[rid] = (
-                store.ticket(db, row, "https://host.test"),
-                store.asset_ticket(db, row),
-            )
-    assert (
-        client.post(
-            prefix + "worker-a/activity/background", json={"resourceId": "worker-a"}
-        ).status_code
-        == 200
-    )
+            tickets[rid] = (store.ticket(db, row, "https://host.test"), store.asset_ticket(db, row))
+    path = f"{root}/instances/{instances[background]}/activity/background"
+    response = client.post(path, json={"resourceId": background})
+    assert response.status_code == 200, response.text
     with SessionLocal() as db:
-        assert activity.read(db, USER)["background"]["worker-a"]["expiresAt"] > time.time()
-    return item, prefix, tickets
+        assert activity.read(db, USER)["background"][background]["expiresAt"] > time.time()
+    return item, root, tickets
 
 
 def credentials_revoked():
-    from features.workbench import activity
-    from features.workbench.constants import EXTERNAL_PREFIXES
-
     with SessionLocal() as db:
         value = activity.read(db, USER)
-        assert value["grants"] == {}
-        assert value["instances"] == {}
+        assert value["grants"] == {} and value["instances"] == {}
         assert value["background"].get("worker-a", {}).get("expiresAt", 0) == 0
         assert db.query(PluginResourceTicket).count() == 0
         assert db.query(PluginResourceAssetTicket).count() == 0
@@ -174,23 +114,21 @@ def credentials_revoked():
             if row.id.startswith("workbench_plugin_lease:"):
                 assert row.payload["closed"] is True
         for row in db.query(PluginResource).all():
-            assert row.status in {"closing", "closed"}
-            assert row.expires_at == 0
+            assert row.status in {"closing", "closed"} and row.expires_at == 0
 
 
 @pytest.mark.parametrize("trigger", ["logout", "unavailable"])
 def test_revocation_commits_before_failed_close_and_continues(boundary, monkeypatch, trigger):
-    from features.workbench import activity
     from tests.features.workbench.test_workbench_auth_routes import configure, launch, redeem
     from tests.features.workbench.test_workbench_external_routes import APP, AUTH, BASE, create
 
     client, old_token = boundary
-    item, prefix, tickets = setup_workers(client)
+    instances = {"worker-a": "worker-instance-a", "worker-b": "worker-instance-b"}
+    item, root, tickets = setup_workers(client, instances, "worker-a")
     assert create(client).status_code == 200
     assert configure(client).status_code == 200
     exchange = launch(client)
-    calls = []
-    fail_first = [True]
+    calls, fail_first = [], [True]
 
     async def shutdown(row, path, body=None, **kwargs):
         assert path == "/shutdown"
@@ -211,22 +149,11 @@ def test_revocation_commits_before_failed_close_and_continues(boundary, monkeypa
         fresh = asyncio.run(session.create_session({"user_id": USER, "username": "Reader"}))
         client.cookies.set(settings.session.cookie_name, fresh)
     else:
-        assert (
-            client.patch(
-                "/v1/plugins/installed/" + item["binding"]["installId"] + "/enable",
-                json={"enabled": False},
-            ).status_code
-            == 200
-        )
-        assert (
-            client.put(
-                BASE + "/admin/external-applications/external:wb_reports",
-                headers=AUTH,
-                json={"revision": 1, "declaration": APP, "enabled": False},
-            ).status_code
-            == 200
-        )
-        from features.workbench.revocation_sweep import reconcile_owner
+        installed = "/v1/plugins/installed/" + item["binding"]["installId"]
+        assert client.patch(installed + "/enable", json={"enabled": False}).status_code == 200
+        reports = BASE + "/admin/external-applications/external:wb_reports"
+        disabled = {"revision": 1, "declaration": APP, "enabled": False}
+        assert client.put(reports, headers=AUTH, json=disabled).status_code == 200
         asyncio.run(reconcile_owner(USER))
 
     assert calls == ["worker-a", "worker-b"]
@@ -235,29 +162,15 @@ def test_revocation_commits_before_failed_close_and_continues(boundary, monkeypa
     for rid, (ticket, asset_ticket) in tickets.items():
         with SessionLocal() as db:
             assert store.consume(db, ticket, rid, "https://host.test") is None
-            row = db.get(PluginResource, rid)
-            assert row.status == ("closing" if rid == "worker-a" else "closed")
-        assert (
-            client.get(
-                f"/v1/plugin-resource-assets/cloud/{asset_ticket}/web/index.html"
-            ).status_code
-            == 404
-        )
-        assert (
-            client.post(prefix + rid + "/resources/" + rid + "/lease", json={}).status_code == 410
-        )
-        assert (
-            client.post(
-                prefix + rid + "/resources/" + rid + "/command",
-                json={"id": "after-revocation", "action": "state", "params": {}},
-            ).status_code
-            == 410
-        )
+            assert db.get(PluginResource, rid).status == ("closing" if rid == "worker-a" else "closed")
+        assert client.get(f"/v1/plugin-resource-assets/cloud/{asset_ticket}/web/index.html").status_code == 404
+        resource = f"{root}/instances/{instances[rid]}/resources/{rid}"
+        assert client.post(resource + "/lease", json={}).status_code == 410
+        command = {"id": "after-revocation", "action": "state", "params": {}}
+        assert client.post(resource + "/command", json=command).status_code == 410
     assert client.get("/v1/workbench/me/activity").json()["data"]["background"] == []
     # A subsequent real janitor sweep can retry the retained exact failed handle.
     fail_first[0] = False
-    from core.capabilities.plugins.resources import lifecycle
-
     with SessionLocal() as db:
         asyncio.run(lifecycle.reconcile(USER))
         db.expire_all()

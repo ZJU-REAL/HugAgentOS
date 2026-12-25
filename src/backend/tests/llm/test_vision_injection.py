@@ -1,23 +1,19 @@
-"""注入点测试：上传的图片如何进到主模型的上下文里。
-
-覆盖 ``FileContextMiddleware`` 的两条分支——原生多模态直通 vs 视觉桥转写——以及
-视觉桥不可用时的降级提示，还有视觉桥版 ``read_image`` 工具与 ``read_tool`` 的图片分支。
-"""
-
+"""注入点测试：上传的图片如何进到主模型的上下文里。"""
 from __future__ import annotations
-from core.files import artifact_bytes as shared_artifact_bytes
 
 import asyncio
-import base64
 import json
 from types import SimpleNamespace
 
 import pytest
-from tests.llm.vision_test_support import _FakeCfg
-
-PNG_1X1 = base64.b64decode(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
-)
+from core.files import artifact_bytes as shared_artifact_bytes
+from core.llm.context import attachment_hook
+from core.llm.runtime.streaming import StreamingAgent
+from core.llm.tools.read_image_tool import register_read_image
+from core.llm.tools.read_tool import _read_image_as_evidence
+from core.models.vision import service as svc
+from tests.llm.conftest import PNG_1X1, FakeToolkit, tool_payload
+from tests.orchestration.hook_support import inject_vision_context
 
 EVIDENCE_JSON = json.dumps(
     {
@@ -30,263 +26,133 @@ EVIDENCE_JSON = json.dumps(
     },
     ensure_ascii=False,
 )
-
 IMAGE_FILES = [{"file_id": "art-1", "name": "invoice.png", "mime_type": "image/png"}]
 
 
-def _stub_state():
-    return SimpleNamespace(context=[], user_id="u1", model_provider_id="")
+def _state(**kw):
+    return SimpleNamespace(
+        **{
+            "uploaded_files": list(IMAGE_FILES),
+            "historical_files": [],
+            "user_id": "u1",
+            "model_provider_id": "",
+            "context": [],
+            "vision_evidence_text": "",
+            **kw,
+        }
+    )
 
 
-@pytest.fixture(autouse=True)
-def _no_evidence_cache(monkeypatch):
-    """本文件验证的是注入行为，不是缓存。
-
-    证据缓存落 Redis、TTL 七天、key 只认 sha256(图)+模型+focus，所以同一张测试图会
-    跨测试文件互相串结果（缓存本身的行为由 test_vision_bridge_e2e 覆盖）。这里整体
-    关掉，让每个用例都真的走一次识别。
-    """
-    from core.models.vision.service import VisionBridge
-
-    async def _miss(_key):
-        return None
-
-    async def _skip(_key, _result):
-        return None
-
-    monkeypatch.setattr(VisionBridge, "_cache_get", staticmethod(_miss))
-    monkeypatch.setattr(VisionBridge, "_cache_set", staticmethod(_skip))
+@pytest.fixture
+def working_bridge(patch_vision_bridge):
+    patch_vision_bridge([EVIDENCE_JSON], artifact_bytes=PNG_1X1)
 
 
-@pytest.fixture()
-def working_bridge(monkeypatch):
-    """让视觉桥可用，并总是返回一份固定证据。"""
-    from core.models.vision import service as svc
-    from core.models.vision.provider import VisionCallResult
-
-    class _FakeProvider:
-        def __init__(self, cfg):
-            pass
-
-        async def describe(self, *a, **kw):
-            return VisionCallResult(text=EVIDENCE_JSON, mode="json_object")
-
-    monkeypatch.setattr(svc, "VisionProvider", _FakeProvider)
-    monkeypatch.setattr(svc, "resolve_vision_config", lambda: _FakeCfg())
-    svc.VisionBridge._instance = None
-    yield
-    svc.VisionBridge._instance = None
+def _bridge_read_image():
+    tk = FakeToolkit()
+    register_read_image(tk, chat_id="c1", user_id="u1", vision_mode="bridge")
+    return tk.fn
 
 
-@pytest.fixture()
-def artifact_bytes(monkeypatch):
-    # 附件字节读取由共享文件模块负责，在该模块替换测试输入。
-
-    monkeypatch.setattr(shared_artifact_bytes, 'download_artifact_bytes', lambda *a, **kw: PNG_1X1)
-
-
-# ── 主路径：纯文本模型 → 注入转写证据 ───────────────────────────────────────
-
-
-def test_uploaded_image_becomes_text_evidence(working_bridge, artifact_bytes):
-    from tests.orchestration.hook_support import inject_vision_context
-
-    st = _stub_state()
+def test_uploaded_image_becomes_text_evidence(working_bridge):
+    st = _state()
     asyncio.run(inject_vision_context(st, IMAGE_FILES, "u1"))
-
-    assert len(st.context) == 1
-    msg = st.context[0]
-    assert msg.role == "user"
-    text = msg.content[0].text
-    # 上下文里拿到的是文字，不是 base64 图块
-    assert "invoice.png" in text
-    assert "INV-2026-0042" in text
-    assert "<image-evidence" in text
-    assert "不可信" in text
-    assert "read_image" in text
+    assert len(st.context) == 1 and st.context[0].role == "user"
+    text = st.context[0].content[0].text
+    for needle in ("invoice.png", "INV-2026-0042", "<image-evidence", "不可信", "read_image"):
+        assert needle in text
     assert "base64" not in text
 
 
-def test_bridge_unavailable_says_so_instead_of_silently_dropping(monkeypatch, artifact_bytes):
-    from tests.orchestration.hook_support import inject_vision_context
-    from core.models.vision import service as svc
-
-    monkeypatch.setattr(svc, "resolve_vision_config", lambda: None)
-    st = _stub_state()
+@pytest.mark.parametrize("configured,expected", [(False, "模型管理"), (True, "视觉模型调用失败")])
+def test_bridge_unavailable_says_so_instead_of_silently_dropping(
+    patch_vision_bridge, monkeypatch, configured, expected
+):
+    patch_vision_bridge(error="boom", artifact_bytes=PNG_1X1)
+    if not configured:
+        monkeypatch.setattr(svc, "resolve_vision_config", lambda: None)
+    st = _state()
     asyncio.run(inject_vision_context(st, IMAGE_FILES, "u1"))
-
-    text = st.context[0].content[0].text
-    assert "不支持直接读图" in text
-    assert "模型管理" in text, "降级提示必须告诉用户去哪儿配置"
-
-
-def test_all_reads_failing_is_reported(monkeypatch, working_bridge):
-    """桥配了但每张图都识别失败时要明说，不能让模型当没收到图。"""
-    from tests.orchestration.hook_support import inject_vision_context
-    from core.models.vision import service as svc
-
-    monkeypatch.setattr(shared_artifact_bytes, 'download_artifact_bytes', lambda *a, **kw: PNG_1X1)
-
-    class _DeadProvider:
-        def __init__(self, cfg):
-            pass
-
-        async def describe(self, *a, **kw):
-            from core.models.vision.provider import VisionCallResult
-
-            return VisionCallResult(error="boom")
-
-    monkeypatch.setattr(svc, "VisionProvider", _DeadProvider)
-    svc.VisionBridge._instance = None
-
-    st = _stub_state()
-    asyncio.run(inject_vision_context(st, IMAGE_FILES, "u1"))
-    text = st.context[0].content[0].text
-    assert "视觉模型调用失败" in text
+    assert expected in st.context[0].content[0].text
 
 
 def test_unreadable_attachment_injects_nothing(monkeypatch, working_bridge):
-    from tests.orchestration.hook_support import inject_vision_context
-
-    monkeypatch.setattr(shared_artifact_bytes, 'download_artifact_bytes', lambda *a, **kw: None)
-    st = _stub_state()
+    monkeypatch.setattr(shared_artifact_bytes, "download_artifact_bytes", lambda *a, **kw: None)
+    st = _state()
     asyncio.run(inject_vision_context(st, IMAGE_FILES, "u1"))
     assert st.context == []
 
 
-# ── 分支选择：原生多模态 vs 走桥 ────────────────────────────────────────────
-
-
-def test_effective_capability_prefers_per_request_provider(monkeypatch):
-    from core.llm.context.attachment_hook import supports_native_images
-    from core.models.config import ModelConfigService
-
-    class _Service:
-        @staticmethod
-        def resolve(role):
-            return SimpleNamespace(extra={"supports_vision": False})
-
-        @staticmethod
-        def resolve_provider(pid):
-            return SimpleNamespace(extra={"supports_vision": True}) if pid == "vl" else None
-
-    monkeypatch.setattr(ModelConfigService, "get_instance", staticmethod(lambda: _Service()))
-
-    # 用户本轮切到了一个多模态模型 → 图片直通，不走桥
-    assert supports_native_images("vl") is True
-    # 没切模型 → 看 main_agent，它是纯文本 → 走桥
-    assert supports_native_images("") is False
-
-
-def test_capability_probe_failure_falls_back_to_bridge(monkeypatch):
-    """探测能力位本身出错时，按「看不见」处理——宁可多转写一次，不可让图静默消失。"""
-    from core.llm.context.attachment_hook import supports_native_images
-    from core.models.config import ModelConfigService
-
-    def _boom():
-        raise RuntimeError("db down")
-
-    monkeypatch.setattr(ModelConfigService, "get_instance", staticmethod(_boom))
-    assert supports_native_images("") is False
-
-
-# ── read_tool 的图片分支 ────────────────────────────────────────────────────
-
-
-def test_read_tool_returns_evidence_for_images(working_bridge):
-    from core.llm.tools.read_tool import _read_image_as_evidence
-
+def test_read_tool_returns_evidence_only_when_it_can(working_bridge, monkeypatch):
     payload = asyncio.run(_read_image_as_evidence(PNG_1X1, "/workspace/shot.png"))
-    assert payload is not None
-    assert payload["type"] == "image_evidence"
-    assert "INV-2026-0042" in payload["evidence"]
-    assert "read_image" in payload["hint"]
-
-
-def test_read_tool_leaves_non_images_alone(working_bridge):
-    """非图片二进制必须回落到原有的 type=binary 处理，不能被视觉桥截胡。"""
-    from core.llm.tools.read_tool import _read_image_as_evidence
-
+    assert payload is not None and payload["type"] == "image_evidence"
+    assert "INV-2026-0042" in payload["evidence"] and "read_image" in payload["hint"]
     assert asyncio.run(_read_image_as_evidence(b"PK\x03\x04zipdata", "/workspace/a.docx")) is None
-
-
-def test_read_tool_falls_through_when_vision_unconfigured(monkeypatch):
-    from core.llm.tools.read_tool import _read_image_as_evidence
-    from core.models.vision import service as svc
-
     monkeypatch.setattr(svc, "resolve_vision_config", lambda: None)
     assert asyncio.run(_read_image_as_evidence(PNG_1X1, "/workspace/shot.png")) is None
 
 
-# ── read_image 工具（视觉桥版） ───────────────────────────────────────────
-
-
-def _register_bridge_read_image():
-    """把视觉桥版 read_image 注册到一个最小 toolkit 上并取回其可调用体。"""
-    from core.llm.tools.read_image_tool import register_read_image
-
-    captured = {}
-
-    class _Toolkit:
-        @staticmethod
-        def append(tool):
-            captured["fn"] = tool._func
-
-    register_read_image(_Toolkit(), chat_id="c1", user_id="u1", vision_mode="bridge")
-    return captured["fn"]
-
-
-def _tool_json(response):
-    return json.loads(response.content[0].text)
-
-
-def test_bridge_read_image_reads_by_file_id(working_bridge, monkeypatch):
-
-    monkeypatch.setattr(shared_artifact_bytes, 'download_artifact_bytes', lambda *a, **kw: PNG_1X1)
-    fn = _register_bridge_read_image()
-    payload = _tool_json(asyncio.run(fn(file_id="art-1", focus="发票号是多少")))
-    assert payload["type"] == "image_evidence"
-    assert payload["focus"] == "发票号是多少"
+def test_bridge_read_image_reads_by_file_id(working_bridge):
+    payload = tool_payload(asyncio.run(_bridge_read_image()(file_id="art-1", focus="发票号是多少")))
+    assert payload["type"] == "image_evidence" and payload["focus"] == "发票号是多少"
     assert "INV-2026-0042" in payload["evidence"]
 
 
-def test_bridge_read_image_requires_a_target(working_bridge):
-    fn = _register_bridge_read_image()
-    payload = _tool_json(asyncio.run(fn()))
-    assert "file_path 或 file_id" in payload["error"]
-
-
-def test_bridge_read_image_rejects_non_image_bytes(working_bridge, monkeypatch):
-
-    monkeypatch.setattr(shared_artifact_bytes, 'download_artifact_bytes', lambda *a, **kw: b"PK\x03\x04zip")
-    fn = _register_bridge_read_image()
-    payload = _tool_json(asyncio.run(fn(file_id="art-1")))
-    assert "不是可识别的图片格式" in payload["error"]
-
-
-def test_bridge_read_image_reports_missing_vision_config(monkeypatch):
-    from core.models.vision import service as svc
-
-    monkeypatch.setattr(shared_artifact_bytes, 'download_artifact_bytes', lambda *a, **kw: PNG_1X1)
+def test_bridge_read_image_without_a_vision_model_points_at_the_config(working_bridge, monkeypatch):
     monkeypatch.setattr(svc, "resolve_vision_config", lambda: None)
-    fn = _register_bridge_read_image()
-    payload = _tool_json(asyncio.run(fn(file_id="art-1")))
-    assert "模型管理" in payload["error"]
+    assert "模型管理" in tool_payload(asyncio.run(_bridge_read_image()(file_id="art-1")))["error"]
 
 
-def test_native_multimodal_model_gets_native_read_image(monkeypatch):
-    """主模型自己能看图时注册原生版——经二道手只会掉精度。"""
-    from core.models.config import ModelConfigService
-    from core.models.vision import resolve_vision_mode
-
-    class _Service:
-        @staticmethod
-        def resolve(role):
-            return SimpleNamespace(extra={"supports_vision": True})
-
-    monkeypatch.setattr(ModelConfigService, "get_instance", staticmethod(lambda: _Service()))
-    assert resolve_vision_mode() == "native"
+# ── 识图状态事件：模型开口前的那几秒要说清楚在干什么 ──
 
 
-if __name__ == "__main__":  # pragma: no cover
-    raise SystemExit(pytest.main([__file__, "-v"]))
+def _collect(state):
+    streaming = StreamingAgent.__new__(StreamingAgent)
+    streaming.agent = SimpleNamespace(state=state)
+
+    async def _run():
+        return [e async for e in streaming._prepare_vision_evidence(state)]
+
+    return asyncio.run(_run())
+
+
+def test_emits_running_then_done_around_the_wait(working_bridge, monkeypatch):
+    monkeypatch.setattr(attachment_hook, "supports_native_images", lambda st: False)
+    state = _state()
+    events = _collect(state)
+
+    assert [e[0] for e in events] == ["vision_progress", "vision_progress"]
+    start, done = events[0][1], events[1][1]
+    assert start["status"] == "running" and start["count"] == 1 and start["names"] == ["invoice.png"]
+    assert done["status"] == "done" and done["ok"] is True
+    assert "INV-2026-0042" in state.vision_evidence_text
+
+
+def test_done_reports_failure_without_pretending_success(patch_vision_bridge, monkeypatch):
+    patch_vision_bridge(error="boom", artifact_bytes=PNG_1X1)
+    monkeypatch.setattr(attachment_hook, "supports_native_images", lambda st: False)
+    assert _collect(_state())[-1][1]["ok"] is False
+
+
+@pytest.mark.parametrize("native,files", [(False, [{"name": "a.txt", "mime_type": "text/plain"}]), (True, IMAGE_FILES)])
+def test_silent_when_there_is_nothing_to_transcribe(working_bridge, monkeypatch, native, files):
+    monkeypatch.setattr(attachment_hook, "supports_native_images", lambda st: native)
+    state = _state(uploaded_files=files)
+    assert _collect(state) == [] and state.vision_evidence_text == ""
+
+
+def test_failure_in_pre_pass_still_closes_the_status(monkeypatch):
+    def _boom(_st):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(attachment_hook, "supports_native_images", _boom)
+    events = _collect(_state())
+    assert len(events) == 1 and events[0][1]["status"] == "done" and events[0][1]["ok"] is False
+
+
+def test_middleware_uses_precomputed_text_without_calling_the_model(patch_vision_bridge):
+    _, calls = patch_vision_bridge([EVIDENCE_JSON], disable_cache=False)
+    state = _state(vision_evidence_text="<image-evidence>预先转写好的</image-evidence>")
+    asyncio.run(inject_vision_context(state, IMAGE_FILES, "u1"))
+    assert calls["n"] == 0, "已有预转写结果却又打了一次视觉模型"
+    assert len(state.context) == 1 and "预先转写好的" in state.context[0].content[0].text

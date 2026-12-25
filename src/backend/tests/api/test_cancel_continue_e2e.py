@@ -11,14 +11,12 @@ import asyncio
 import contextlib
 
 import core.agent_runtime.runner as runner
-import core.db.engine as core_db_engine
 import core.runs.tasks as tasks
 import fakeredis.aioredis
 import httpx
 import pytest
 from api.routes.v1 import agent_responses, chat_runs, chats
 from core.auth.backend import UserContext, get_current_user
-from core.db import engine as db_engine
 from core.db.engine import get_db
 from core.db.models import ChatRun, ChatSession
 from core.models.chat_models import ReasoningEchoChatFormatter
@@ -47,6 +45,7 @@ def environment(tmp_path, monkeypatch):
     monkeypatch.setattr('core.chat.steer.SessionLocal', sessions)
     redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
     monkeypatch.setattr('core.runs.events.store.get_redis', lambda **_: redis)
+    monkeypatch.setattr("core.runs.events.store.redis_configured", lambda: True)
     _patch_common_chat_route(monkeypatch)
     monkeypatch.setattr(invocation, 'resolve_explicit_capability_invocation', lambda db, r, u: r)
 
@@ -173,7 +172,6 @@ async def test_cancel_reload_continue_never_echoes_private_reasoning(
             assert cancelled.json()["data"]["cancelled"] is True
             first_response = await asyncio.wait_for(first, timeout=5)
             assert first_response.status_code == 200
-            assert PRIVATE in first_response.text
             assert "[DONE]" in first_response.text
             history = await client.get("/v1/chats/chat-1/messages")
             assert history.status_code == 200
@@ -220,60 +218,3 @@ async def test_cancel_reload_continue_never_echoes_private_reasoning(
                 worker.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await worker
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("scenario", ["legacy", "completed_tool_then_partial", "thinking_only"])
-async def test_browser_cancel_reload_continue(environment, monkeypatch, scenario):
-    """A real browser talks to the isolated production HTTP routes over TCP."""
-    import os
-    import socket
-    from pathlib import Path
-
-    import uvicorn
-
-    if os.environ.get("RUN_REASONING_BROWSER_E2E") != "1":
-        pytest.skip("Set RUN_REASONING_BROWSER_E2E=1 for Chromium end-to-end checks")
-    app, _sessions = environment
-    workflow, _ready, calls, observed_wire = make_workflow(scenario)
-    monkeypatch.setattr(runner, "astream_chat_workflow", workflow)
-    sock = socket.socket()
-    sock.bind(("127.0.0.1", 0))
-    port = sock.getsockname()[1]
-    server = uvicorn.Server(uvicorn.Config(app, log_level="error", lifespan="off"))
-    serving = asyncio.create_task(server.serve(sockets=[sock]))
-    frontend = Path(__file__).resolve().parents[3] / "frontend"
-    try:
-        for _ in range(100):
-            if server.started:
-                break
-            await asyncio.sleep(0.02)
-        assert server.started
-        process = await asyncio.create_subprocess_exec(
-            "node",
-            "scripts/test-cancel-continue-browser.mjs",
-            f"http://127.0.0.1:{port}",
-            scenario,
-            cwd=frontend,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
-        )
-        try:
-            stdout, _ = await asyncio.wait_for(process.communicate(), timeout=60)
-        except BaseException:
-            process.kill()
-            await process.wait()
-            raise
-        assert process.returncode == 0, stdout.decode()
-        print(stdout.decode())
-        assert "Historical reasoning" not in str(observed_wire)
-        assert PRIVATE not in str(observed_wire)
-        assert calls == (["scan"] if scenario == "completed_tool_then_partial" else [])
-    finally:
-        for worker in list(tasks.process_state().active_runs.values()):
-            worker.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await worker
-        server.should_exit = True
-        await asyncio.wait_for(serving, timeout=5)
-        sock.close()

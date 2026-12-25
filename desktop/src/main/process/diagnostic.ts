@@ -2,7 +2,7 @@
 // cancellation, and the whole tree killed afterwards.
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { ManagedChild, SpawnOptions } from '../contracts/index.ts';
-import { localServerStrings as S } from '../strings/index.ts';
+import { localServerStrings as S } from '../strings/local-server.ts';
 import { ownChild } from './own-child.ts';
 
 const TAIL_BYTES = 8192;
@@ -11,9 +11,7 @@ const CANCEL_POLL_MS = 200;
 
 export type SpawnManaged = (cmd: string, args: string[], opts: SpawnOptions) => ManagedChild;
 
-export interface DiagnosticOptions {
-  cwd?: string;
-  env?: Record<string, string>;
+interface DiagnosticOptions extends SpawnOptions {
   timeoutMs: number;
   isCancelled?: () => boolean;
 }

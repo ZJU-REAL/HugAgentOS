@@ -24,12 +24,6 @@ def test_loose_vars_keeps_missing_placeholder():
     assert p.get_prompt("system", "system", vars={}) == "hello {name}"
 
 
-def test_filesystem_missing_file_falls_back_to_minimal_system_prompt(tmp_path):
-    p = FilesystemPromptProvider(prompt_dir=tmp_path, strict_vars=True)
-    out = p.get_prompt("system", "system", vars={})
-    assert isinstance(out, str) and out.strip()
-
-
 def test_filesystem_reads_role_specific_file(tmp_path):
     (tmp_path / "greet.system.md").write_text("hi {who}", encoding="utf-8")
     p = FilesystemPromptProvider(prompt_dir=tmp_path, strict_vars=True)

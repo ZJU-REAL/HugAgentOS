@@ -54,13 +54,48 @@ def discovery_timeout(cfg: dict) -> float:
     return _positive_timeout(cfg.get("discovery_timeout"), 30.0)
 
 
+def _signs_invocations(cfg) -> bool:
+    from core.llm.constants import MCP_INVOCATION_HEADER
+    return any(str(key).lower() == MCP_INVOCATION_HEADER.lower() for key in cfg.get("headers") or {})
+
+
+def credential(cfg):
+    """Which OAuth credential the server is reached with, never the secret itself."""
+    from core.infra.hashing import stable_json_hash
+    provider = cfg.get("oauth_provider")
+    if provider is None:
+        return None
+    storage = getattr(getattr(provider, "context", None), "storage", None)
+    tokens = (getattr(storage, "bundle", None) or {}).get("tokens")
+    if not isinstance(tokens, dict) or not tokens.get("access_token"):
+        # No recognizable token: this provider is its own identity, so nothing is shared.
+        return f"provider:{id(provider)}"
+    return {"storage": type(storage).__name__, "user": getattr(storage, "user_id", None),
+            "token": stable_json_hash(tokens["access_token"])}
+
+
+def connection_config(cfg) -> dict:
+    """``cfg`` as plain data that decides what a connection built from it sends.
+
+    The OAuth provider becomes the credential it carries; the invocation proof is left
+    out because ``authorized_transport`` signs every request afresh."""
+    from core.llm.constants import MCP_INVOCATION_HEADER
+    plain = {key: value for key, value in cfg.items() if key != "oauth_provider"}
+    if cfg.get("headers"):
+        plain["headers"] = {key: value for key, value in cfg["headers"].items()
+                            if str(key).lower() != MCP_INVOCATION_HEADER.lower()}
+    plain["credential"] = credential(cfg)
+    return plain
+
+
 @asynccontextmanager
 async def authorized_transport(name, cfg):
-    from core.llm.mcp.invocation import for_url
-    from core.llm.constants import MCP_INVOCATION_HEADER, MCP_PLUGIN_HEADER
+    from core.llm.mcp.invocation import audience_for, issue
+    from core.llm.constants import MCP_PLUGIN_HEADER
     provider = cfg.get("oauth_provider")
     headers = cfg.get("headers") or {}
-    signed = any(key.lower() == MCP_INVOCATION_HEADER.lower() for key in headers)
+    # A built-in server's audience is fixed by its URL: resolve it once, sign each request.
+    audience = audience_for(cfg["url"]) if _signs_invocations(cfg) else None
 
     async def authorize(request):
         from core.llm.mcp.callbacks import CURRENT_CALL
@@ -71,11 +106,14 @@ async def authorized_transport(name, cfg):
             request.extensions["timeout"] = {**request.extensions.get("timeout", {}), "read": None}
         if provider is not None:
             await provider.mcp_request_hook(request)
-        if signed:
-            request.headers.update(for_url(
-                cfg["url"], request.headers.get("x-current-user-id"),
-                request.headers.get("x-chat-id"), request.headers.get(MCP_PLUGIN_HEADER, ""),
-            ))
+        if audience:
+            try:
+                request.headers.update(issue(
+                    audience, request.headers.get("x-current-user-id") or "",
+                    request.headers.get("x-chat-id") or "", request.headers.get(MCP_PLUGIN_HEADER, ""),
+                ))
+            except ValueError:
+                pass  # signing is not configured: the server refuses the call itself
 
     timeout = _http_transport_timeout(name, cfg, _execution_timeout(name, cfg))
     if cfg["transport"] == "sse":
@@ -95,6 +133,10 @@ async def authorized_transport(name, cfg):
                 yield streams
 
 
+class ToolSchemaChanged(ValueError):
+    """A tool listed by a frozen client differs from the one the run was authorized on."""
+
+
 class AuthorizedClient(Client):
     """Reject schema changes within a frozen run instead of replaying an old permission."""
     def freeze(self, descriptors):
@@ -106,11 +148,12 @@ class AuthorizedClient(Client):
         if frozen is not None:
             for tool in page.tools:
                 if frozen.get(tool.name) != tool.model_dump(mode="json"):
-                    raise ValueError("MCP tool schema changed; a new authorized run is required")
+                    raise ToolSchemaChanged("MCP tool schema changed; a new authorized run is required")
         return page
 
 
-def make_client(name: str, cfg: dict, *, sampling_callback=None, elicitation_callback=None) -> Client:
+def make_client(name: str, cfg: dict, *, sampling_callback=None, elicitation_callback=None,
+                message_handler=None) -> Client:
     """One native client per authorized lifetime; negotiation belongs to the SDK.
 
     Cross-run listing reuse lives in core.llm.mcp.discovery, which can verify a reused
@@ -124,4 +167,5 @@ def make_client(name: str, cfg: dict, *, sampling_callback=None, elicitation_cal
     # bounds each invocation; never mutate a shared SDK timer during a callback.
     sdk_timeout = math.inf if elicitation_callback is not None else _execution_timeout(name, cfg)
     return AuthorizedClient(transport, mode="auto", read_timeout_seconds=sdk_timeout,
-                            sampling_callback=sampling_callback, elicitation_callback=elicitation_callback)
+                            sampling_callback=sampling_callback, elicitation_callback=elicitation_callback,
+                            message_handler=message_handler)

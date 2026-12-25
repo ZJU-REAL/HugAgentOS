@@ -7,11 +7,33 @@ from typing import Any, Dict, List, Optional
 
 from core.llm.constants import CONTEXT_USAGE_SCHEMA_VERSION
 from core.llm.context import compaction as C
+from core.models.tool_schemas import derived
 
 
 def estimate_history_tokens(history: List[Dict[str, Any]]) -> int:
     """Estimate history text and image reserves without DB or LLM calls."""
     return sum(C.estimate_content_tokens(m.get("content")) for m in history)
+
+
+_TOOL_TOKENS_KEY = ("context_budget_tool_schema_tokens",)
+
+
+def _tool_schema_tokens(tool_schema: Any) -> int:
+    serialized_tools = (
+        json.dumps(tool_schema, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        if tool_schema
+        else ""
+    )
+    return C.approx_token_count(serialized_tools)
+
+
+def estimate_tool_schema_tokens(tool_schema: Any) -> int:
+    """Token estimate of the serialized tool schemas a request sends.
+
+    A surface generation's ``FrozenToolSchemas`` value remembers the result, so
+    the schemas are serialized once per generation, not once per estimate.
+    """
+    return derived(tool_schema, _TOOL_TOKENS_KEY, lambda: _tool_schema_tokens(tool_schema))
 
 
 def estimate_context_budget(
@@ -37,13 +59,8 @@ def estimate_context_budget(
     # not participate in token arithmetic.
     del context_window, model_name, model_provider_id
     history = messages or []
-    serialized_tools = (
-        json.dumps(tool_schema, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-        if tool_schema
-        else ""
-    )
     system_tokens = C.approx_token_count(system_prompt or "")
-    tool_tokens = C.approx_token_count(serialized_tools)
+    tool_tokens = estimate_tool_schema_tokens(tool_schema)
     message_tokens = estimate_history_tokens(history)
     overhead_tokens = (
         max(0, int(provider_overhead_tokens))

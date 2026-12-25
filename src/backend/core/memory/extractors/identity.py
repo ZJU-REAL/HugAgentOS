@@ -1,13 +1,9 @@
-"""IDENTITY extractor —— writes into the L1 Profile.
-
-Only extracts stable identity facts that the user **explicitly self-states**. ID numbers / unconfirmed contact info / sensitive attributes are all REDACTED.
-"""
-
+"""IDENTITY extractor —— writes into the L1 Profile."""
 from __future__ import annotations
 
 from typing import Optional
 
-from core.memory.extractors._base import fill_prompt, parse_json, run_llm_with_prompt
+from core.memory.extractors._base import extract_json_prompt
 
 PROMPT = """你是一个严格的用户身份信息抽取器。从下面对话中抽取**用户自述**或**明确要求记住**的稳定身份事实，用于构建用户档案。
 
@@ -80,11 +76,4 @@ output: {{"facts": []}}
 
 async def extract(user_msg: str, assistant_msg: str, timeout_s: int) -> Optional[dict]:
     """Return {"facts": [...]} or None."""
-    prompt = fill_prompt(PROMPT, user_msg, assistant_msg)
-    raw = await run_llm_with_prompt(prompt, timeout_s=timeout_s, max_tokens=600)
-    if raw is None:
-        return None
-    parsed = parse_json(raw, require_key="facts")
-    if not isinstance(parsed, dict) or "facts" not in parsed:
-        return None
-    return parsed
+    return await extract_json_prompt(PROMPT, user_msg, assistant_msg, timeout_s, max_tokens=600, require_key="facts")

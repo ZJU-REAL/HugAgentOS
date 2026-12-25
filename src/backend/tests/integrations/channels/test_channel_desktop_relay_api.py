@@ -8,7 +8,6 @@ from integrations.channels.protocol import InboundMsg, SendResult
 from core.db.engine import get_db
 from integrations.channels.models import ChannelConnection
 from core.db.models import UserShadow
-from core.infra.exceptions import BadRequestError
 from integrations.channels.relay import ChannelRelayService
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -104,6 +103,14 @@ def create_local(api):
     return grant, response.json()["data"]
 
 
+def claim(client, grant, device="device-a"):
+    return client.post(
+        "/v1/channels/desktop/claim",
+        headers=headers(device),
+        json={"binding_ids": [grant["binding_id"]]},
+    ).json()["data"]["delivery"]
+
+
 def enqueue(factory, bot, message="hello"):
     with factory() as db:
         return ChannelRelayService(db).enqueue(
@@ -138,15 +145,8 @@ def test_device_claim_and_reply_retry_are_isolated(api):
     client, factory, sent = api
     grant, bot = create_local(api)
     delivery = enqueue(factory, bot)
-    wrong = client.post(
-        "/v1/channels/desktop/claim",
-        headers=headers("other-device"),
-        json={"binding_ids": [grant["binding_id"]]},
-    ).json()["data"]
-    assert wrong["delivery"] is None
-    item = client.post(
-        "/v1/channels/desktop/claim", headers=headers(), json={"binding_ids": [grant["binding_id"]]}
-    ).json()["data"]["delivery"]
+    assert claim(client, grant, "other-device") is None
+    item = claim(client, grant)
     assert item["delivery_id"] == delivery
     assert "SENSITIVE_TEST_CREDENTIAL" not in str(item)
     payload = {
@@ -167,9 +167,7 @@ def test_attachment_cannot_escape_task_and_disable_revokes_lease(api):
     client, factory, _ = api
     grant, bot = create_local(api)
     delivery = enqueue(factory, bot)
-    item = client.post(
-        "/v1/channels/desktop/claim", headers=headers(), json={"binding_ids": [grant["binding_id"]]}
-    ).json()["data"]["delivery"]
+    item = claim(client, grant)
     url = f"/v1/channels/desktop/{delivery}/operation"
     payload = {
         "lease": item["lease"],
@@ -202,9 +200,7 @@ def test_execution_failure_is_reported_to_channel_once(api):
     client, factory, sent = api
     grant, bot = create_local(api)
     delivery = enqueue(factory, bot)
-    item = client.post(
-        "/v1/channels/desktop/claim", headers=headers(), json={"binding_ids": [grant["binding_id"]]}
-    ).json()["data"]["delivery"]
+    item = claim(client, grant)
     url = f"/v1/channels/desktop/{delivery}/complete"
     payload = {"lease": item["lease"], "error": "local agent unavailable"}
     assert client.post(url, headers=headers(), json=payload).status_code == 200

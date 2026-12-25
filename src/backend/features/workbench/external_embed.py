@@ -5,7 +5,6 @@ from urllib.parse import urlsplit, urlunsplit
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-
 class EmbeddingPolicy(BaseModel):
     model_config = ConfigDict(extra="forbid")
     origin: str = Field(max_length=2048)
@@ -13,10 +12,8 @@ class EmbeddingPolicy(BaseModel):
     allowForms: bool = Field(default=False, strict=True)
     originStorage: bool = Field(default=False, strict=True)
 
-
 def reject(code="invalid_embedding_policy"):
     raise HTTPException(422, detail={"code": code})
-
 
 def exact_origin(value):
     try:
@@ -25,19 +22,13 @@ def exact_origin(value):
         if ":" in host:
             host = "[" + host + "]"
         port = u.port
-        suffix = (
-            ":" + str(port)
-            if port is not None and port != {"http": 80, "https": 443}.get(u.scheme)
-            else ""
-        )
+        suffix = (":" + str(port) if port is not None and port != {"http": 80, "https": 443}.get(u.scheme) else "")
         return urlunsplit((u.scheme, host + suffix, "", "", ""))
     except (AttributeError, ValueError, UnicodeError):
         reject()
 
-
 def validate_policy(target, embedding, host_origin=None):
     from features.workbench.external import validate_url
-
     if target["mode"] != "embedded":
         if embedding is not None:
             reject()
@@ -62,7 +53,6 @@ def validate_policy(target, embedding, host_origin=None):
     if config["ready"] == "integrated" and not config["originStorage"]:
         reject()
     return config
-
 
 def launch_policy(item, host_origin, target=None):
     target = target or item["declaration"]["target"]

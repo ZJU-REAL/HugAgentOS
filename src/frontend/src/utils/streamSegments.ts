@@ -11,15 +11,9 @@ const SINGLE_HAN_CHARACTER = /^\p{Script=Han}$/u;
 export const isSingleHanCharacter = (text: string): boolean => SINGLE_HAN_CHARACTER.test(text);
 
 /**
- * Thinking-capable models occasionally emit the first character of their next
- * sentence in the same model round as a tool call. When that happens between
- * two execution phases, committing the character immediately produces:
- *
- *   tool run → "数" → tool run → "仓确认……"
- *
- * Hold only the narrow, unambiguous shape observed in production: one Han
- * character after an earlier process segment. Longer narration remains exactly
- * where the model emitted it.
+ * Thinking models occasionally emit the first character of the next sentence in the same round as a
+ * tool call, which would render as: tool run → "数" → tool run → "仓确认……".
+ * Hold only that narrow shape: one Han character after an earlier process segment.
  */
 export function deferThinkingTextFragmentBeforeTool(
   segments: MessageSegment[],
@@ -86,16 +80,9 @@ export function appendThinkingContentBeforeTrailingText(
 }
 
 /**
- * 智能体子步骤的思考/正文增量归并——与主链路
- * `appendThinkingContentBeforeTrailingText` 同一条「迟到思考尾并回前块」规则。
- *
- * 独立思考通道的收尾增量常在正文首 token 之后才到达。原样按到达顺序
- * 追加，会在正文中间插进一个思考块，随后的正文增量又新开一个 content 段——
- * 智能体卡片里就成了「思考 / 正文碎片 / 思考 / 正文碎片」交错，一句话被拦腰
- * 切开（正常会话已在 00a55638、808d4c92 修好，这里是同一形态）。
- *
- * 规则：thinking 增量落在「思考块 → 正文段」尾部时并回那个思考块，正文段保持
- * 完整，后续正文增量继续追加同一段。
+ * 智能体子步骤的思考/正文增量归并，与主链路 `appendThinkingContentBeforeTrailingText` 同一条规则：
+ * 思考通道的收尾增量常在正文首 token 之后才到，落在「思考块 → 正文段」尾部时并回那个思考块，
+ * 否则一句正文会被拦腰切开。
  */
 export function appendSubagentStepDelta(
   steps: SubagentStep[],

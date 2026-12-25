@@ -1,7 +1,6 @@
 """Public L2 lifecycle against genuine mem0, vector stores and embedding HTTP."""
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import math
@@ -88,7 +87,6 @@ def real_memory(tmp_path, monkeypatch, request):
         config["history_db_path"] = ":memory:"
     memory = None
     try:
-        backend._patch_mem0_embedding()
         memory = mem0.Memory.from_config(config)
         if provider == "pgvector":
             from core.memory.pgvector_store import prepare_collection

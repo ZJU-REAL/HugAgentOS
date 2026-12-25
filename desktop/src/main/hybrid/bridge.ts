@@ -13,7 +13,7 @@ import { syncDesktopRuntimeOnce, type BridgeContext, type RevisionSlot } from '.
  * Change watcher over LocalServerManager.subscribe: `changed()` resolves true on the next
  * unseen bump and false once closed. An aborted wait leaves the bump unseen.
  */
-export interface StatusWatcher {
+interface StatusWatcher {
   changed(signal?: AbortSignal): Promise<boolean>;
   close(): void;
 }
@@ -66,7 +66,7 @@ async function raceSleep(ms: number, changes: StatusWatcher): Promise<{ slept: t
   }
 }
 
-export type RenewalWake = 'deadline' | 'restarted' | 'closed';
+type RenewalWake = 'deadline' | 'restarted' | 'closed';
 
 /**
  * Sleep until `deadline` (performance.now() ms), returning early only when the local backend
@@ -112,7 +112,7 @@ const readinessErrors = phrasedErrors(
   () => sessionStrings.hybridReadinessInvalid,
 );
 
-export async function readCapabilityReadiness(ctx: BridgeContext): Promise<{ ready: boolean; error: string | null }> {
+async function readCapabilityReadiness(ctx: BridgeContext): Promise<{ ready: boolean; error: string | null }> {
   const record = await cloudJson(
     ctx.http,
     `${ctx.localBase}/api/v1/desktop/capability/cloud-bridge/readiness`,
@@ -122,7 +122,7 @@ export async function readCapabilityReadiness(ctx: BridgeContext): Promise<{ rea
   return { ready: record.ready === true, error: typeof record.error === 'string' ? record.error : null };
 }
 
-export type LocalReadiness = Pick<LocalServerManager, 'isReady' | 'readyGeneration' | 'subscribe'>;
+type LocalReadiness = Pick<LocalServerManager, 'isReady' | 'readyGeneration' | 'subscribe'>;
 
 export interface BridgeTimings {
   reprobeMs?: number;

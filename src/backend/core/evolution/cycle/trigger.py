@@ -1,31 +1,4 @@
-"""When to run an evolution cycle (automatic triggering).
-
-The obvious design — run a cycle after every conversation — is wrong for three
-concrete reasons, and each one shapes what is here instead:
-
-1. **It usually cannot produce anything.**  A pattern needs ``MIN_SUPPORT``
-   similar episodes before it can be distilled at all.  Firing after turns 1
-   through 4 does the full scan-and-attribute pass and provably finds nothing.
-2. **It costs O(corpus) per turn.**  Discovery reads back hundreds of episodes
-   and their events.  Paying that on every turn to learn nothing is the kind of
-   background load that only shows up as unexplained database pressure.
-3. **It contradicts the design's own stability rule.**  Skills sit on an
-   hours-to-days cadence precisely so the system does not become non-stationary;
-   a per-turn learner is the "joint jitter" the multi-timescale layer exists to
-   prevent.
-
-So the trigger is **threshold plus debounce**: after an episode lands, ask a
-cheap question — has enough *new* evidence accumulated since the last cycle, and
-has the debounce elapsed? Almost always the answer is no and the cost is one
-indexed count. When it is yes, a cycle runs in the background, off the response
-path.
-
-Note the debounce here governs *candidate generation*, which is harmless — a
-candidate is a proposal. Activation stays on the far slower skill-layer cooldown
-in ``timescales``; the two are deliberately different numbers because they carry
-different risk.
-"""
-
+"""Threshold + debounce automatic trigger for evolution cycles."""
 from __future__ import annotations
 
 import logging
@@ -33,9 +6,11 @@ import os
 import threading
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, Optional, Tuple
 
+from core.config.store.system_config import SystemConfigService
 from core.db.engine import SessionLocal
+from core.evolution.constants import LOOP_ENABLED_KEY
 from core.infra.time import utc_now as _now
 
 logger = logging.getLogger(__name__)
@@ -50,51 +25,69 @@ def _env_int(name: str, default: int) -> int:
 
 def _env_bool(name: str, default: bool) -> bool:
     raw = (os.getenv(name, "") or "").strip().lower()
-    if not raw:
-        return default
-    return raw in ("1", "true", "yes", "on")
+    return default if not raw else raw in ("1", "true", "yes", "on")
 
 
-# Automatic triggering is on by default; the thresholds below keep it cheap.
 AUTO_TRIGGER_ENABLED = _env_bool("EVOLUTION_AUTO_TRIGGER", True)
-
-# Below MIN_SUPPORT new episodes a cycle provably cannot find a new pattern, so
-# this is not a tuning knob so much as the point beneath which running is waste.
 MIN_NEW_EPISODES = _env_int("EVOLUTION_TRIGGER_MIN_EPISODES", 5)
-
-# Stops a burst of conversations from queueing a cycle per turn.
 DEBOUNCE_SECONDS = _env_int("EVOLUTION_TRIGGER_DEBOUNCE_S", 600)
+_CLAIM_PREFIX = "evolution:trigger:"
+_CLAIM_SLACK_S = 5
 
 
-# Per-user debounce, so a busy person cannot crowd out everyone else's cycle.
+def loop_enabled() -> bool:
+    """The administrator's master switch of the learning loop (on unless switched off)."""
+    return SystemConfigService.get_instance().is_on(LOOP_ENABLED_KEY)
 
 
 def _episode_count() -> int:
-    """Cheap indexed count of mineable episodes."""
     from core.db.models.evolution import EvolutionEpisode
     from core.evolution.constants import PRIVACY_PRIVATE
 
     with SessionLocal() as db:
-        return (
-            db.query(EvolutionEpisode)
-            .filter(EvolutionEpisode.privacy_class != PRIVACY_PRIVATE)
-            .count()
-        )
+        return db.query(EvolutionEpisode).filter(EvolutionEpisode.privacy_class != PRIVACY_PRIVATE).count()
+
+
+def _claim_window(name: str) -> bool:
+    """Whether this process is the first of all workers to run cycle ``name`` in this debounce window.
+
+    Without a shared store there is one process, and a store that fails must not stop evolution: in
+    both cases the per-process debounce alone decides.
+    """
+    from core.infra.redis import create_sync_client, redis_configured
+
+    if not redis_configured():
+        return True
+    try:
+        with create_sync_client() as client:
+            # Slightly shorter than the debounce, so the winner's own next cycle is not refused.
+            return bool(client.set(f"{_CLAIM_PREFIX}{name}", "1", nx=True, ex=max(1, DEBOUNCE_SECONDS - _CLAIM_SLACK_S)))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[evo-trigger] claim of %s failed, running anyway: %s", name, exc)
+        return True
+
+
+def _dispatch_bg(fn: Callable[[], Any]) -> None:
+    try:
+        import asyncio
+
+        asyncio.get_running_loop().run_in_executor(None, fn)
+    except RuntimeError:
+        fn()
 
 
 def should_trigger(*, now: Optional[datetime] = None) -> Tuple[bool, str]:
-    """Whether a cycle is worth running right now.
-
-    Returns ``(decision, reason)`` — the reason is kept so an operator asking
-    "why has it not run?" gets an answer instead of silence.
-    """
+    """Return ``(decision, reason)`` for whether an evolution cycle should run now."""
     if not AUTO_TRIGGER_ENABLED:
         return False, "auto_trigger_disabled"
+    if not loop_enabled():
+        return False, "loop_disabled"
 
-    with process_state().state_lock:
-        if process_state().running:
+    state = process_state()
+    with state.state_lock:
+        if state.running:
             return False, "cycle_already_running"
-        last_at, last_count = process_state().last_cycle_at, process_state().last_cycle_episode_count
+        last_at, last_count = state.last_cycle_at, state.last_cycle_episode_count
 
     moment = now or _now()
     if last_at is not None:
@@ -110,37 +103,26 @@ def should_trigger(*, now: Optional[datetime] = None) -> Tuple[bool, str]:
 
     new_since = total - last_count
     if new_since < MIN_NEW_EPISODES:
-        # Not a threshold to tune: fewer than this cannot form a pattern.
         return False, f"insufficient_new_evidence:{new_since}/{MIN_NEW_EPISODES}"
-
     return True, f"ready:{new_since}_new_episodes"
 
 
 def _mark_started(total: int, *, now: Optional[datetime] = None) -> None:
-    """Record that a cycle began.
-
-    Takes the clock as a parameter so the debounce can be exercised without
-    sleeping — a debounce tested only against the real clock is a debounce
-    nobody tests.
-    """
-    with process_state().state_lock:
-        process_state().running = True
-        process_state().last_cycle_at = now or _now()
-        process_state().last_cycle_episode_count = total
+    state = process_state()
+    with state.state_lock:
+        state.running = True
+        state.last_cycle_at = now or _now()
+        state.last_cycle_episode_count = total
 
 
 def _mark_finished() -> None:
-    with process_state().state_lock:
-        process_state().running = False
+    state = process_state()
+    with state.state_lock:
+        state.running = False
 
 
 def run_cycle_if_due(*, limit: int = 400) -> Optional[Dict[str, Any]]:
-    """Run a cycle when the trigger says so. Returns the report, or ``None``.
-
-    Synchronous and safe to call from a background task. Never raises: this runs
-    after the user already has their answer, and a failed cycle must leave the
-    product untouched.
-    """
+    """Run an evolution cycle synchronously when due; never raises."""
     due, reason = should_trigger()
     if not due:
         logger.debug("[evo-trigger] skipped: %s", reason)
@@ -153,14 +135,15 @@ def run_cycle_if_due(*, limit: int = 400) -> Optional[Dict[str, Any]]:
 
     _mark_started(total)
     try:
+        if not _claim_window("fleet"):
+            logger.debug("[evo-trigger] another worker is running this cycle")
+            return None
         from core.evolution.cycle.loop import run_evolution_cycle
 
         report = run_evolution_cycle(limit=limit)
         logger.info(
             "[evo-trigger] cycle ran: patterns=%s candidates=%s no_update=%s",
-            report.get("patterns"),
-            len(report.get("candidates") or []),
-            report.get("no_update"),
+            report.get("patterns"), len(report.get("candidates") or []), report.get("no_update"),
         )
         return report
     except Exception as exc:
@@ -171,74 +154,56 @@ def run_cycle_if_due(*, limit: int = 400) -> Optional[Dict[str, Any]]:
 
 
 def schedule_personal(user_id: str) -> bool:
-    """Run this user's own cycle after their episode landed.
-
-    Personal evolution is what every edition gets, so this is the path that
-    matters for most deployments. It is gated by the same debounce, but scoped
-    per user so one busy person cannot starve everyone else's cycle.
-    """
+    """Debounce and schedule a personal evolution cycle for one user."""
     if not user_id or not AUTO_TRIGGER_ENABLED:
         return False
 
     moment = _now()
-    with process_state().state_lock:
-        last = process_state().personal_last_run.get(user_id)
+    state = process_state()
+    with state.state_lock:
+        last = state.personal_last_run.get(user_id)
         if last is not None and (moment - last).total_seconds() < DEBOUNCE_SECONDS:
             return False
-        process_state().personal_last_run[user_id] = moment
+        state.personal_last_run[user_id] = moment
 
     def _run() -> None:
+        if not loop_enabled():
+            return
         try:
+            if not _claim_window(f"user:{user_id}"):
+                return
             from core.evolution.profiles.personal import run_personal_cycle
 
             report = run_personal_cycle(user_id)
             if report.get("candidates"):
-                logger.info(
-                    "[evo-trigger] personal cycle for %s produced %d candidate(s)",
-                    user_id,
-                    len(report["candidates"]),
-                )
+                logger.info("[evo-trigger] personal cycle for %s produced %d candidate(s)", user_id, len(report["candidates"]))
         except Exception as exc:
             logger.warning("[evo-trigger] personal cycle failed for %s: %s", user_id, exc)
 
-    try:
-        import asyncio
-
-        asyncio.get_running_loop().run_in_executor(None, _run)
-    except RuntimeError:
-        _run()
+    _dispatch_bg(_run)
     return True
 
 
 def schedule_if_due(*, limit: int = 400) -> bool:
-    """Fire-and-forget entry point for the post-response path.
+    """Fire-and-forget post-response hook; returns whether a cycle was scheduled."""
+    from core.evolution.cycle.candidate_records import cross_user_mining_available
 
-    Returns whether a cycle was scheduled. The cheap check runs inline so the
-    common case — nothing to do — costs one count and no task at all.
-    """
+    if not cross_user_mining_available():
+        return False  # the cycle would refuse to run: do not count episodes after every turn
     due, reason = should_trigger()
     if not due:
         logger.debug("[evo-trigger] not scheduling: %s", reason)
         return False
-
-    try:
-        import asyncio
-
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        # No event loop (a script, a worker): run it here rather than dropping it.
-        run_cycle_if_due(limit=limit)
-        return True
-
-    loop.run_in_executor(None, lambda: run_cycle_if_due(limit=limit))
+    _dispatch_bg(lambda: run_cycle_if_due(limit=limit))
     return True
 
 
 def status() -> Dict[str, Any]:
-    """Current trigger state, for the console and for answering "why not?"."""
+    """Return current trigger status for the console."""
     due, reason = should_trigger()
-    with process_state().state_lock:
-        last_at, last_count = process_state().last_cycle_at, process_state().last_cycle_episode_count
+    state = process_state()
+    with state.state_lock:
+        last_at, last_count = state.last_cycle_at, state.last_cycle_episode_count
     return {
         "enabled": AUTO_TRIGGER_ENABLED,
         "due": due,
@@ -251,17 +216,18 @@ def status() -> Dict[str, Any]:
 
 
 def reset_for_tests() -> None:
-    with process_state().state_lock:
-        process_state().last_cycle_at = None
-        process_state().last_cycle_episode_count = 0
-        process_state().running = False
-        process_state().personal_last_run.clear()
+    state = process_state()
+    with state.state_lock:
+        state.last_cycle_at = None
+        state.last_cycle_episode_count = 0
+        state.running = False
+        state.personal_last_run.clear()
 
 
 @dataclass
 class TriggerState:
-    state_lock: object = field(default_factory=lambda: threading.Lock())
-    personal_last_run: Dict[str, datetime] = field(default_factory=lambda: {})
+    state_lock: object = field(default_factory=threading.Lock)
+    personal_last_run: Dict[str, datetime] = field(default_factory=dict)
     last_cycle_at: Optional[datetime] = None
     last_cycle_episode_count: int = 0
     running: object = False

@@ -104,6 +104,14 @@ class ToolEffectGateway:
                 idempotency_key=idempotency_key,
                 lease_seconds=self.lease_seconds,
             )
+            if decision.action == "wait":
+                await asyncio.sleep(self.poll_interval)
+                terminal = await asyncio.to_thread(
+                    self.journal.terminal_decision, decision.effect_id
+                )
+                if terminal is None:
+                    continue
+                decision = terminal
             if decision.action == "known":
                 return types.ToolExecutionOutcome(
                     decision.result,
@@ -114,34 +122,13 @@ class ToolEffectGateway:
                 )
             if decision.action == "unknown":
                 raise errors.ToolOutcomeUnknown(decision.effect_id)
-            if decision.action == "wait":
-                await asyncio.sleep(self.poll_interval)
-                terminal = await asyncio.to_thread(
-                    self.journal.terminal_decision, decision.effect_id
-                )
-                if terminal is None:
-                    continue
-                if terminal.action == "unknown":
-                    raise errors.ToolOutcomeUnknown(decision.effect_id)
-                return types.ToolExecutionOutcome(
-                    terminal.result,
-                    terminal.intent.effect_id,
-                    terminal.intent.result_id,
-                    terminal.result_state,
-                    False,
-                )
             if decision.action not in ("execute", "reconcile"):
                 raise errors.ToolEffectError(
                     f"unsupported tool intent action: {decision.action}"
                 )
 
-            await asyncio.to_thread(
-                self.journal.acquire_invocation_claim,
-                decision.effect_id,
-                run_owner=owner,
-                claim_owner=claim_owner,
-                lease_seconds=self.lease_seconds,
-            )
+            # ``begin_intent`` returns execute/reconcile only with this claim
+            # already holding a fresh lease, validated under the owned-run lock.
             heartbeat, claim_lost = self._start_heartbeat(
                 decision.effect_id,
                 run_owner=owner,
@@ -159,7 +146,8 @@ class ToolEffectGateway:
             try:
                 if decision.action == "reconcile":
                     if policy.reconciler is None:
-                        self.journal.mark_unknown(
+                        await asyncio.to_thread(
+                            self.journal.mark_unknown,
                             decision.effect_id,
                             owner=owner,
                             claim_owner=claim_owner,
@@ -188,7 +176,8 @@ class ToolEffectGateway:
                             False,
                         )
                     if reconciliation.outcome != "not_applied":
-                        self.journal.mark_unknown(
+                        await asyncio.to_thread(
+                            self.journal.mark_unknown,
                             decision.effect_id,
                             owner=owner,
                             claim_owner=claim_owner,
@@ -199,11 +188,7 @@ class ToolEffectGateway:
                 result = await value if inspect.isawaitable(value) else value
                 if claim_lost.is_set():
                     raise errors.ToolEffectLeaseLost(decision.effect_id)
-                failed = (
-                    bool(classify_failure(result))
-                    if classify_failure is not None
-                    else False
-                )
+                failed = classify_failure is not None and bool(classify_failure(result))
                 # A returned error payload is still a definitive tool outcome.
                 # Persist it and give the original error back to the model so
                 # it can correct the request or explain an authorization issue.
@@ -224,15 +209,7 @@ class ToolEffectGateway:
                     "error" if failed else "success",
                     True,
                 )
-            except asyncio.CancelledError:
-                with suppress(Exception):
-                    self.journal.abandon_invocation_claim(
-                        decision.effect_id,
-                        run_owner=owner,
-                        claim_owner=claim_owner,
-                    )
-                raise
-            except errors.ToolOutcomeUnknown:
+            except (asyncio.CancelledError, errors.ToolOutcomeUnknown):
                 with suppress(Exception):
                     self.journal.abandon_invocation_claim(
                         decision.effect_id,

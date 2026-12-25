@@ -1,23 +1,14 @@
-"""Skill-selection evidence (GCE ticket 10).
+"""Skill-selection evidence: which skills a run was offered and why each other one lost.
 
-Until now the main path registered *every* enabled skill, and the selector
-existed only in a self-test.  That wasted tokens, but the worse cost was
-epistemic: with everything always loaded there is no way to tell "the skill was
-never selected" apart from "the skill was selected and did not help".  Those
-demand opposite fixes — better routing versus a better skill — and skill
-attribution cannot start until they are distinguishable.
-
-So selection records not just the winners but **why each candidate lost**. The
-rejected candidates are the most valuable negative examples available and
-nothing in the system captures them today.
+Without it "never selected" (fix routing) cannot be told apart from "selected but did
+not help" (fix the skill), so skill attribution has nothing to work from.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional
 
-# Why a candidate did not make the cut.
 REASON_NOT_RELEVANT = "not_relevant"
 REASON_RANKED_OUT = "ranked_out"  # relevant enough, but outside top-K
 REASON_SELECTOR_UNAVAILABLE = "selector_unavailable"
@@ -32,13 +23,7 @@ class SkillCandidate:
     rank: Optional[int] = None
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
-            "skill_id": self.skill_id,
-            "score": self.score,
-            "selected": self.selected,
-            "reason": self.reason,
-            "rank": self.rank,
-        }
+        return asdict(self)
 
 
 @dataclass
@@ -59,8 +44,6 @@ class SkillSelection:
             "degrade_reason": self.degrade_reason,
             "selected": list(self.selected_ids),
             "candidates": [c.to_dict() for c in self.candidates],
-            # Explicitly surfaced because "considered but rejected" is the
-            # signal skill attribution is built on.
             "rejected": [c.skill_id for c in self.candidates if not c.selected],
         }
 
@@ -79,31 +62,19 @@ def build_selection(
     chosen = list(dict.fromkeys(selected_ids))
     chosen_set = set(chosen)
 
-    candidates: List[SkillCandidate] = []
-    for index, skill_id in enumerate(chosen, start=1):
-        candidates.append(
-            SkillCandidate(
-                skill_id=skill_id,
-                score=scores.get(skill_id),
-                selected=True,
-                reason="",
-                rank=index,
-            )
-        )
+    candidates = [
+        SkillCandidate(skill_id=skill_id, score=scores.get(skill_id), selected=True, rank=index)
+        for index, skill_id in enumerate(chosen, start=1)
+    ]
     for skill_id in all_candidate_ids:
         if skill_id in chosen_set:
             continue
+        if degraded:
+            reason = REASON_SELECTOR_UNAVAILABLE
+        else:
+            reason = REASON_RANKED_OUT if skill_id in scores else REASON_NOT_RELEVANT
         candidates.append(
-            SkillCandidate(
-                skill_id=skill_id,
-                score=scores.get(skill_id),
-                selected=False,
-                reason=(
-                    REASON_SELECTOR_UNAVAILABLE
-                    if degraded
-                    else (REASON_RANKED_OUT if skill_id in scores else REASON_NOT_RELEVANT)
-                ),
-            )
+            SkillCandidate(skill_id=skill_id, score=scores.get(skill_id), reason=reason)
         )
 
     return SkillSelection(

@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Sequence
 
+
 @dataclass
 class EvidencePack:
     """Everything stage B is allowed to see, and nothing else."""
@@ -18,20 +19,6 @@ class EvidencePack:
     excluded_task_types: List[str] = field(default_factory=list)
     support: int = 0
 
-    def to_dict(self) -> Dict[str, Any]:
-        return {
-            "skill_id": self.skill_id,
-            "objectives": self.objectives[:10],
-            "tools": list(self.tools),
-            "successful_sequences": self.successful_sequences[:6],
-            "failures": self.failures[:6],
-            "ordering_constraints": self.ordering_constraints,
-            "procedures": self.procedures[:10],
-            "task_types": self.task_types,
-            "excluded_task_types": self.excluded_task_types,
-            "support": self.support,
-        }
-
 
 @dataclass
 class DraftResult:
@@ -41,9 +28,7 @@ class DraftResult:
     description: str = ""
     violations: List[str] = field(default_factory=list)
     attempts: int = 0
-    # ``True`` when no draft could be produced because the model was unreachable
-    # — an operational state, not a rejection, and the two must not look alike
-    # in the console.
+    # The model was unreachable: an operational state, not a rejection.
     generator_unavailable: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
@@ -67,9 +52,7 @@ def build_evidence_pack(
 ) -> EvidencePack:
     """Assemble what a skill may be written from.
 
-    Failures are included deliberately. A document distilled only from successes
-    describes a happy path and says nothing about the step where things actually
-    go wrong, which is the part a reader needs most.
+    Failures are included deliberately: they show the step where things go wrong.
     """
     objectives: List[str] = []
     tools: List[str] = []

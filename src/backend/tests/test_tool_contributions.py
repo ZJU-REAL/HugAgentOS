@@ -36,6 +36,14 @@ async def test_product_gates(contributions, monkeypatch, skills, channel, automa
     assert calls == expected
 
 
+def test_headless_host_composes_tools_without_asgi():
+    import subprocess
+    import sys
+    script = 'import asyncio\nimport logging\nimport sys\nfrom unittest.mock import patch\nfrom features import register_product_tools\nfrom core.harness.registry import NativeToolContext, install_tools\nfrom core.llm.factory.request import AgentRequest\nfrom core.llm.factory.tools.definitions import ToolAssembly\n\nassert "api.app" not in sys.modules\nregister_product_tools()\nregister_product_tools()\n\nasync def main():\n    toolkit = ToolAssembly()\n    context = NativeToolContext(AgentRequest(chat_id="test", current_user_id="test"), True, True, None, None, ["site-builder"], ["db_query"], logging.getLogger("test"))\n    for stage in ("after_sandbox", "after_image", "after_workflow"):\n        await install_tools(stage, toolkit, context)\n    names = [tool.name for tool in list(toolkit)]\n    assert names == ["choose_design", "channel_read_attachment"], names\n    assert "api.app" not in sys.modules\n    print("headless tool composition passed", names)\n\nasyncio.run(main())\n'
+    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("disabled,turbo,expected", [(False, False, ["after_sandbox", "after_image", "after_workflow"]), (True, False, []), (False, True, [])])
 async def test_native_assembly_gates_and_order(monkeypatch, disabled, turbo, expected):
@@ -57,11 +65,3 @@ async def test_native_assembly_gates_and_order(monkeypatch, disabled, turbo, exp
         _turbo_code_exec=False, allowed_skill_dirs=[], enabled_mcp_keys=[], loaded_skill_ids=[],
         loader=Mock(), skill_ids_to_register=[], toolkit=Mock())
     assert stages == expected
-
-
-def test_headless_host_composes_tools_without_asgi():
-    import subprocess
-    import sys
-    script = 'import asyncio\nimport logging\nimport sys\nfrom unittest.mock import patch\nfrom features import register_product_tools\nfrom core.harness.registry import NativeToolContext, install_tools\nfrom core.llm.factory.request import AgentRequest\nfrom core.llm.factory.tools.definitions import ToolAssembly\n\nassert "api.app" not in sys.modules\nregister_product_tools()\nregister_product_tools()\n\nasync def main():\n    toolkit = ToolAssembly()\n    context = NativeToolContext(AgentRequest(chat_id="test", current_user_id="test"), True, True, None, None, ["site-builder"], ["db_query"], logging.getLogger("test"))\n    for stage in ("after_sandbox", "after_image", "after_workflow"):\n        await install_tools(stage, toolkit, context)\n    names = [tool.name for tool in list(toolkit)]\n    assert names == ["choose_design", "channel_read_attachment"], names\n    assert "api.app" not in sys.modules\n    print("headless tool composition passed", names)\n\nasyncio.run(main())\n'
-    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
-    assert result.returncode == 0, result.stdout + result.stderr

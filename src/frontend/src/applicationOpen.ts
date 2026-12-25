@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import type { ApplicationEntry } from './applicationEntries';
 import type { PanelKey } from './types';
 import { LAYOUT_ITEMS } from './components/sidebar/items';
-import { builtinCommands } from './applicationCommands';
+import { useChatStore } from './stores/chatStore';
+import { useCatalogStore } from './stores/catalogStore';
+import { createWorkbenchRegistry } from './workbench/registry';
 import { apiRequest } from './api';
 import { navigateTo, pathForPanel } from './routing/navigation';
 import { openExternalApplication } from './workbench/openExternal';
@@ -51,3 +53,16 @@ export function useApplicationOpen(select?: (panel: PanelKey, sub?: string) => v
   }
   return {open,feedback};
 }
+
+const builtinCommands = createWorkbenchRegistry({
+  components: {},
+  commands: {
+    enter_plan: () => {
+      useChatStore.getState().enterChatMode('plan');
+      useCatalogStore.getState().setPanel('chat');
+    },
+  },
+  applications: [
+    { id: 'plan_mode', target: { kind: 'command', commandId: 'enter_plan' } },
+  ],
+});

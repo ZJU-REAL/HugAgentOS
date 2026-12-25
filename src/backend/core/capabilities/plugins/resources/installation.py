@@ -38,18 +38,7 @@ def resolve(db, slug, user_id, install_id=None):
     if not rows:
         raise HTTPException(404, "plugin_source_unavailable")
     row = rows[0]
-    from core.capabilities.catalog.resolver import resolve_all_runtime_enabled
-    from core.capabilities.plugins.packaging.sources import component_keys as _component_keys
-
-    skills, _, mcps = resolve_all_runtime_enabled(db, user_id)
-    cids = row.component_ids or {}
-    from core.harness.registry.package_views import enabled as workspace_enabled
-
-    if not (
-        workspace_enabled(db, row, user_id)
-        or set(_component_keys(cids, "skills")) & set(skills or [])
-        or set(_component_keys(cids, "mcp")) & set(mcps or [])
-    ):
+    if not _enabled_for(db, row, user_id):
         raise HTTPException(403, "plugin_not_enabled")
     ui = row.ui_contributions
     if not ui:
@@ -66,6 +55,27 @@ def resolve(db, slug, user_id, install_id=None):
     if package is None:
         raise HTTPException(409, "plugin_package_missing")
     return Installation(row.install_id, revision or row.version or "", slug, ui, Path(package))
+
+
+def _enabled_for(db, row, user_id) -> bool:
+    """The user enabled the installation itself, or one of its skills / connectors.
+
+    The workspace switch is one row read; the component check resolves the
+    user's whole runtime capability set, so it runs only when the switch is off.
+    """
+    from core.harness.registry.package_views import enabled as workspace_enabled
+
+    if workspace_enabled(db, row, user_id):
+        return True
+    from core.capabilities.catalog.resolver import resolve_all_runtime_enabled
+    from core.capabilities.plugins.packaging.sources import component_keys
+
+    skills, _, mcps = resolve_all_runtime_enabled(db, user_id)
+    cids = row.component_ids or {}
+    return bool(
+        set(component_keys(cids, "skills")) & set(skills or [])
+        or set(component_keys(cids, "mcp")) & set(mcps or [])
+    )
 
 
 def safe_path(root, relative):

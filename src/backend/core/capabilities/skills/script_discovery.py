@@ -5,7 +5,7 @@ from typing import Dict, List
 from core.capabilities.skills.backends import SkillFileInfo
 
 
-SCRIPT_EXTENSIONS = {".py", ".js", ".sh", ".r", ".R"}
+_SCRIPT_LANGUAGES = {".py": "python", ".js": "javascript", ".sh": "bash", ".r": "r"}
 
 
 def bound_skill_id(skill_info: SkillFileInfo, declared_id: str) -> str:
@@ -20,46 +20,23 @@ def auto_detect_scripts(
     extra_files: Dict[str, str],
     skill_info: "SkillFileInfo",
 ) -> List[Dict]:
-    """Auto-detect executable scripts when _scripts.json is absent.
+    """Whitelist entries for the script files a skill ships without declaring them.
 
-    Scans extra_files (DB skills) or the skill directory (filesystem skills)
-    for files with known script extensions and returns a whitelist entry for
-    each one, so users don't need to manually create _scripts.json.
+    Looks in ``extra_files``, then, for a filesystem skill, in the skill directory.
     """
-    scripts: List[Dict] = []
 
-    # Collect candidate filenames
-    candidates: List[str] = []
+    def is_script(name: str) -> bool:
+        return not name.startswith("_") and Path(name).suffix.lower() in _SCRIPT_LANGUAGES
 
-    # From extra_files (DB skills)
-    for fname in extra_files:
-        if fname.startswith("_"):
-            continue
-        ext = Path(fname).suffix.lower()
-        if ext in SCRIPT_EXTENSIONS:
-            candidates.append(fname)
-
-    # From filesystem (filesystem skills without extra_files)
+    candidates = [name for name in extra_files if is_script(name)]
     if not candidates and not skill_info.is_database and skill_info.content is None:
         skill_dir = skill_info.file_path.parent
-        for p in skill_dir.iterdir():
-            if (
-                p.is_file()
-                and not p.name.startswith("_")
-                and p.suffix.lower() in SCRIPT_EXTENSIONS
-            ):
-                candidates.append(p.name)
-
-    # Build whitelist entries
-    ext_to_lang = {".py": "python", ".js": "javascript", ".sh": "bash", ".r": "r", ".R": "r"}
-    for name in sorted(candidates):
-        ext = Path(name).suffix.lower()
-        scripts.append(
-            {
-                "name": name,
-                "language": ext_to_lang.get(ext, "python"),
-                "timeout": 60,
-            }
-        )
-
-    return scripts
+        candidates = [p.name for p in skill_dir.iterdir() if p.is_file() and is_script(p.name)]
+    return [
+        {
+            "name": name,
+            "language": _SCRIPT_LANGUAGES[Path(name).suffix.lower()],
+            "timeout": 60,
+        }
+        for name in sorted(candidates)
+    ]

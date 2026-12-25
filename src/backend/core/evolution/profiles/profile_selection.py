@@ -1,9 +1,13 @@
 """Pick the agent profile that governs a run."""
 from __future__ import annotations
+from core.db.capability_revision import RevisionMemo
 from core.evolution.profiles import agent_profile
 from typing import Any, Dict, List, Optional, Sequence, Tuple
+import copy
 import logging
+
 logger = logging.getLogger(__name__)
+
 
 def scope_rank(scope: Dict[str, str], *, user_id: str, tenant_id: str) -> Optional[int]:
     """How specific this profile is to the subject, or ``None`` if it is not.
@@ -49,31 +53,18 @@ def pick_profile(
 def profile_from_row(row: Any) -> agent_profile.AgentProfile:
     """The profile a stored row describes, with the columns believed over payload.
 
-    ``profile_id`` / ``version`` / ``task_types`` / ``scope`` exist as real
-    columns *and* inside ``payload`` (:meth:`AgentProfile.to_dict` writes them),
-    so for anything published through :mod:`core.evolution.cycle.activation` the two
-    agree and this is a no-op. They stop agreeing for a row written by hand or
-    by a seeding script, and reading only ``payload`` then fails open in the
-    worst possible direction: a missing ``task_types`` parses as ``[]``, which
-    :meth:`AgentProfile.applies_to` treats as *every* task type, and a missing
-    ``scope`` parses as ``{}``, which :func:`_scope_rank` treats as *every*
-    subject. A profile published for one task type silently governs every run —
-    reported under the id ``builtin``, because that is what
-    :meth:`AgentProfile.from_dict` falls back to, so the log line naming the
-    culprit names the deployment default instead.
+    ``profile_id`` / ``version`` / ``task_types`` / ``scope`` exist both as columns and
+    inside ``payload``, and disagree only for a row written outside the activation
+    path. Reading only ``payload`` would then fail open: missing ``task_types`` means
+    *every* task type and missing ``scope`` means *every* subject.
 
-    The two narrowing fields resolve to whichever side is non-empty rather than
-    to the column unconditionally: an empty column against a populated payload
-    is the same widening failure with the sides swapped. When both are populated
-    and disagree the column wins — it is what the activation uniqueness check and
-    the console read — and the disagreement is logged, because it means something
-    wrote this row outside the activation path.
+    The two narrowing fields take whichever side is non-empty, since an empty column
+    against a populated payload is the same widening failure. When both are populated
+    and disagree the column wins (the activation uniqueness check and the console read
+    it) and the disagreement is logged.
     """
     raw = dict(row.payload or {})
 
-    # Identity: the column is the primary key and NOT NULL, so it is always the
-    # more trustworthy of the two, and a wrong id here is what makes a bad
-    # profile untraceable in the logs.
     raw["profile_id"] = row.profile_id
     raw["version"] = row.version
 
@@ -98,50 +89,87 @@ def profile_from_row(row: Any) -> agent_profile.AgentProfile:
     return agent_profile.AgentProfile.from_dict(raw)
 
 
+def _load_active_profiles() -> Tuple[Tuple[agent_profile.AgentProfile, Tuple[bool, List[str]]], ...]:
+    """Every active profile, parsed and validated once, newest first."""
+    from core.db.engine import SessionLocal
+    from core.db.models.evolution import EvolutionAgentProfile
+
+    with SessionLocal() as db:
+        rows = (
+            db.query(EvolutionAgentProfile)
+            .filter(EvolutionAgentProfile.is_active.is_(True))
+            .order_by(EvolutionAgentProfile.updated_at.desc())
+            .all()
+        )
+        profiles = [profile_from_row(row) for row in rows]
+    return tuple((profile, agent_profile.validate_profile(profile)) for profile in profiles)
+
+
+def _active_profiles() -> Tuple[Tuple[agent_profile.AgentProfile, Tuple[bool, List[str]]], ...]:
+    """The active profiles for the current capability revision.
+
+    Every write to ``evolution_agent_profiles`` moves that revision in its own
+    transaction (a watched table of :mod:`core.db.capability_revision`), so a published or
+    disabled profile governs the next run in every worker without each run
+    reading and re-validating every row.
+    """
+    from core.db.capability_revision import current_revision
+
+    return _ACTIVE.get(current_revision(), None, _load_active_profiles)
+
+
+def _needs_tenant(profiles: Sequence[agent_profile.AgentProfile], task_type: str) -> bool:
+    """Whether a candidate is scoped to a tenant only, so the subject's tenant matters."""
+    return any(
+        profile.applies_to(task_type)
+        and str((profile.scope or {}).get("tenant_id") or "")
+        and not str((profile.scope or {}).get("user_id") or "")
+        for profile in profiles
+    )
+
+
 def load_active_profile(
     *,
     task_type: str = "chat",
     user_id: str = "",
-    tenant_id: str = "default",
+    tenant_id: Optional[str] = None,
 ) -> agent_profile.AgentProfile:
     """The profile in force for this run.
 
-    Read fresh on every call. Resolving once at import — which is what the old
-    orchestration policy did — means a published change needs a process restart
-    to take effect and different replicas disagree in the meantime, neither of
-    which is acceptable for an asset whose entire purpose is to change behaviour
-    between runs.
+    Current on every call: published or disabled profiles take effect on the next
+    run in every replica (see :func:`_active_profiles`). ``tenant_id`` defaults to
+    the subject's own tenant, looked up only when a tenant-scoped profile could
+    apply.
     """
-    from core.db.engine import SessionLocal
-    from core.db.models.evolution import EvolutionAgentProfile
-
     try:
-        with SessionLocal() as db:
-            rows = (
-                db.query(EvolutionAgentProfile)
-                .filter(EvolutionAgentProfile.is_active.is_(True))
-                .order_by(EvolutionAgentProfile.updated_at.desc())
-                .all()
-            )
-            profiles = [profile_from_row(row) for row in rows]
+        validated = _active_profiles()
+        profiles = [profile for profile, _ in validated]
+        scope = {"user_id": user_id}
+        if tenant_id is not None:
+            scope["tenant_id"] = tenant_id
+        elif _needs_tenant(profiles, task_type):
+            # Without a tenant-scoped candidate the tenant cannot change the pick.
+            from core.auth.tenancy import tenant_of
+
+            scope["tenant_id"] = tenant_of(user_id)
     except Exception as exc:  # noqa: BLE001
         logger.warning("[agent-profile] load failed, using built-in: %s", exc)
         return agent_profile.builtin_profile()
 
-    chosen = pick_profile(
-        profiles, task_type=task_type, user_id=user_id, tenant_id=tenant_id
-    )
+    chosen = pick_profile(profiles, task_type=task_type, **scope)
     if chosen is None:
         return agent_profile.builtin_profile()
-    ok, problems = agent_profile.validate_profile(chosen)
+    ok, problems = next(verdict for profile, verdict in validated if profile is chosen)
     if not ok:
-        # A stored profile that no longer validates is not applied. The
-        # alternative — applying it partially — produces a configuration nobody
-        # reviewed and nobody can reproduce.
+        # Applying it partially would run a configuration nobody reviewed.
         logger.warning(
             "[agent-profile] stored profile %s rejected at load: %s",
             chosen.profile_id,
             problems,
         )
         return agent_profile.builtin_profile()
-    return chosen
+    return copy.deepcopy(chosen)
+
+
+# The validated active profiles, one entry per capability revision.
+_ACTIVE: RevisionMemo[Tuple[Tuple[agent_profile.AgentProfile, Tuple[bool, List[str]]], ...]] = RevisionMemo()

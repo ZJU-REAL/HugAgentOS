@@ -49,8 +49,7 @@ class AdminSkillVersion(Base):
 def _snapshot_skill_changes(session, flush_context, instances) -> None:
     """Record a version for every ``AdminSkill`` whose SKILL.md or files change.
 
-    Registered with the model so no writer can skip it; the work lives in
-    ``core.capabilities.skills.versions`` and runs only when a skill is in the flush.
+    Registered with the model so no writer can skip it.
     """
     from core.db.models.admin import AdminSkill
 

@@ -1,1238 +1,206 @@
-/* ══════════════════════════════════════════════════════════════════════════
-   工具卡专属口音色（全局语义令牌之外的两族，浅/深各一档）
-
-   · indigo  —— 企业画像卡片族（搜索卡、时间线、专利榜）的靛蓝口音，浅色值 #4338CA
-                与历史硬编码 rgb(67,56,202) 完全相同，故 color-mix 出来的 tint 像素等价。
-   · 状态深字 —— 「深字 + 浅底」徽章配对色（成功/失败/警告）。浅色档保留原设计的深字，
-                深色档翻转成浅字，否则暗底上是一坨几乎不可见的墨绿/暗红。
-   ══════════════════════════════════════════════════════════════════════════ */
-:root{
-  --jx-tool-indigo:#4338CA;
-  --jx-tool-ok-text:#166534;
-  --jx-tool-err-text:#991B1B;
-  --jx-tool-warn-text:#92400E;
-  --jx-tool-warn-strong:#D97706;
+:root{--jx-tool-indigo:#4338CA; --jx-tool-ok-text:#166534;}
+:root[data-theme="dark"]{--jx-tool-indigo:#9C95FF; --jx-tool-ok-text:#6EE7A8;}
+.jx-tcr{margin: 0; display: block; width: 100%;}
+.jx-tcr-header{display: flex; width: 100%; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 6px; user-select: none; transition: background 0.15s;}
+.jx-tcr-header:is(button, [role="button"]){cursor: pointer;}
+.jx-tcr-header:is(button, [role="button"]):hover{background: color-mix(in srgb, var(--color-text) 3%, transparent);}
+.jx-tcr-header:is(button, [role="button"]):focus-visible{outline: 2px solid color-mix(in srgb, var(--color-primary) 30%, transparent); outline-offset: 1px;}
+.jx-tcr-status{display: flex; align-items: center; flex-shrink: 0;}
+.jx-tcr-icon{font-size: 14px; stroke-width: 3;}
+.jx-tcr-icon--running{color: color-mix(in srgb, var(--color-text) 55%, transparent);}
+.jx-tcr-header:is(button, [role="button"]):hover .jx-tcr-kind:not(.jx-tcr-kind--running){color: var(--color-text-secondary);}
+.jx-tcr-label{font-size: 14px; line-height: 1.6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex-shrink: 1; display: inline-flex; align-items: center; gap: 4px; max-width: calc(100% - 40px);}
+.jx-tcr-prefix{color: color-mix(in srgb, var(--color-text) 65%, transparent); flex-shrink: 0;}
+.jx-tcr-value{display: inline-block; padding: 0; color: var(--color-text-tertiary); font-weight: 400; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;}
+.jx-tcr-count{color: color-mix(in srgb, var(--color-text) 45%, transparent); flex-shrink: 0;}
+.jx-tcr-arrow{display: inline-block; width: 0; height: 0; flex-shrink: 0; border-style: solid; border-width: 4px 0 4px 5px; border-color: transparent transparent transparent color-mix(in srgb, var(--color-text) 35%, transparent); transition: transform 0.18s ease, border-color 0.15s, opacity 0.15s ease; margin-left: 2px; opacity: 0;}
+.jx-tcr-arrow--open{transform: rotate(90deg);}
+.jx-tcr-header:is(button, [role="button"]):hover .jx-tcr-arrow, .jx-tcr-header:is(button, [role="button"]):focus-visible .jx-tcr-arrow{opacity: 1; border-left-color: color-mix(in srgb, var(--color-text) 55%, transparent);}
+.jx-tcr-body{overflow:hidden; margin: 2px 0 8px 22px; padding: 0; -webkit-user-select: text; user-select: text;}
+.jx-tcr-subagent{margin: 2px 0 6px 22px; padding-left: 10px; border-left: 2px solid var(--color-border); display: flex; flex-direction: column; gap: 1px;}
+.jx-tcr-subagent .jx-tcr-header{padding: 3px 6px;}
+.jx-tcr-subagent .jx-tcr-prefix, .jx-tcr-subagent .jx-tcr-value{font-size: 12.5px;}
+.jx-tcr-subtext{font-size: 12.5px; line-height: 1.5; color: var(--color-text-tertiary); white-space: pre-wrap; word-break: break-word; max-height: 132px; overflow-y: auto; padding: 1px 6px;}
+.jx-tcr-subtext--content{color: var(--color-text-secondary); max-height: 480px;}
+.jx-tcr-liveCode{--ce-code-bg: var(--color-bg-gray); --ce-code-border: var(--color-border); --ce-line-num: var(--color-text-placeholder); --ce-line-border: color-mix(in srgb, var(--color-text-secondary) 12%, transparent); border: 1px solid var(--color-border); border-radius: var(--radius-sm); overflow: hidden; background: var(--color-bg-gray);}
+.jx-tcr-liveCode .jx-ce-codeWrap{max-height: 260px;}
+.jx-tcr-liveCode .jx-ce-codeBar{background: var(--color-fill-hover); border-bottom-color: color-mix(in srgb, var(--color-text-secondary) 12%, transparent);}
+.jx-tcr-liveCode .jx-ce-langDot{background: var(--color-fill-heavy) !important;}
+.jx-tcr-liveCode .jx-ce-code, .jx-tcr-liveCode .jx-ce-code .hljs, .jx-tcr-liveCode .jx-ce-code .hljs *{color: var(--color-text-secondary) !important;}
+.jx-tcr-liveCode .jx-ce-codeWrap::-webkit-scrollbar-thumb{background: color-mix(in srgb, var(--color-text-secondary) 16%, transparent);}
+.jx-tcr-liveCode .jx-ce-codeWrap::-webkit-scrollbar-thumb:hover{background: color-mix(in srgb, var(--color-text-secondary) 28%, transparent);}
+.jx-tcr-progress{margin-left: auto; padding-left: var(--space-sm); font-size: 12px; font-variant-numeric: tabular-nums; color: var(--color-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; min-width: 0;}
+.jx-trs{margin: 6px 0; --fadeInUp-distance: 6px; animation: jx-kf-fadeInUp .22s ease-out both;}
+.jx-trs-body > *{--fadeInUp-distance: -4px; animation: jx-kf-fadeInUp .18s ease-out both;}
+.jx-trs--static, .jx-trs--static .jx-trs-body > *{animation: none;}
+.jx-trs-head{display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 8px; margin: 0; border: 0; background: transparent; border-radius: 7px; font: inherit; text-align: left; color: color-mix(in srgb, var(--color-text) 72%, transparent); cursor: pointer; transition: background 0.15s ease;}
+.jx-trs-head:hover{background: color-mix(in srgb, var(--color-text) 3.5%, transparent);}
+.jx-trs-head:focus-visible{outline: 2px solid color-mix(in srgb, var(--color-text) 18%, transparent); outline-offset: 1px;}
+.jx-trs-title{font-size: 13.5px; font-weight: 500; letter-spacing: 0.01em; color: color-mix(in srgb, var(--color-text) 78%, transparent);}
+.jx-trs-note{font-size: 12px; font-variant-numeric: tabular-nums; color: color-mix(in srgb, var(--color-text) 62%, transparent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;}
+.jx-trs-chev{width: 7px; height: 7px; margin-left: auto; flex-shrink: 0; border-right: 1.5px solid color-mix(in srgb, var(--color-text) 40%, transparent); border-bottom: 1.5px solid color-mix(in srgb, var(--color-text) 40%, transparent); transform: rotate(-45deg); opacity: 0; transition: transform 0.2s ease, opacity 0.15s ease;}
+.jx-trs-chev--open{transform: rotate(45deg);}
+.jx-trs-head:hover .jx-trs-chev, .jx-trs-head:focus-visible .jx-trs-chev{opacity: 1; border-color: color-mix(in srgb, var(--color-text) 62%, transparent);}
+.jx-trs-bodyWrap{overflow: hidden; height: 0; transition: height 0.24s var(--motion-ease-brand-out), opacity 0.2s var(--motion-ease-standard); opacity: 0;}
+.jx-trs-bodyWrap--open{opacity: 1;}
+.jx-trs-bodyWrap > .jx-trs-body{overflow: hidden;}
+.jx-trs-body{display: flex; flex-direction: column; gap: 0; margin: 2px 0 4px 23px;}
+.jx-trs--tools .jx-trs-body{margin-left: 0;}
+.jx-trs--tools .jx-trs-body > * > .jx-tcr-header{padding-left: 3px;}
+.jx-trs-body .jx-tcr-header{padding: 3px 6px;}
+.jx-trs-body .jx-tcr-label{font-size: 13px;}
+.jx-trs-body .jx-tcr-prefix{color: var(--color-text-secondary);}
+.jx-tr-searchInline{display: flex; flex-direction: column; gap: 8px;}
+.jx-tr-searchQueryBar{display: flex; align-items: center; gap: 6px; padding: 5px 10px; background: color-mix(in srgb, var(--color-bg-gray) 90%, transparent); border: 1px solid color-mix(in srgb, var(--color-text) 8%, transparent); border-radius: 7px; overflow: hidden;}
+.jx-tr-searchQueryIcon{font-size: 12px; color: color-mix(in srgb, var(--color-text) 40%, transparent); flex-shrink: 0;}
+.jx-tr-searchQueryText{font-size: 12px; color: color-mix(in srgb, var(--color-text) 72%, transparent); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;}
+.jx-tr-searchQueryCount{font-size: 11px; font-weight: 700; color: color-mix(in srgb, var(--color-text) 38%, transparent); flex-shrink: 0; font-variant-numeric: tabular-nums;}
+.jx-tr-searchCardsWrap{display: flex; gap: 8px; overflow-x: auto; padding-bottom: 6px; -webkit-overflow-scrolling: touch; scrollbar-width: thin; scrollbar-color: var(--scrollbar-thumb-hover) transparent;}
+.jx-tr-searchCardsWrap::-webkit-scrollbar{height: 4px;}
+.jx-tr-searchCardsWrap::-webkit-scrollbar-track{background: transparent;}
+.jx-tr-searchCardsWrap::-webkit-scrollbar-thumb{background: var(--scrollbar-thumb-hover); border-radius: 3px;}
+.jx-tr-searchCardsWrap > .jx-tr-searchCard{--fadeInUp-distance: 10px; animation: jx-kf-fadeInUp var(--motion-duration-fast) var(--motion-ease-brand-out) both; animation-delay: calc(var(--stagger-i, 0) * 30ms);}
+.jx-tr-searchCard{flex-shrink: 0; width: 160px; padding: 10px 12px; background: var(--color-bg-container); border: 1px solid color-mix(in srgb, var(--color-text) 9%, transparent); border-radius: 10px; text-decoration: none; color: inherit; display: flex; flex-direction: column; gap: 6px; transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s; box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);}
+.jx-tr-searchCard:hover{border-color: color-mix(in srgb, var(--color-primary) 25%, transparent); box-shadow: 0 4px 12px rgba(18, 109, 255, 0.10); transform: translateY(-1px); text-decoration: none; color: inherit;}
+.jx-tr-searchCard:visited{color: inherit; text-decoration: none;}
+.jx-tr-searchCardTitle{font-size: 12px; font-weight: 600; color: color-mix(in srgb, var(--color-text) 88%, transparent); line-height: 1.45; flex: 1; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; word-break: break-word;}
+.jx-tr-searchCardFooter{display: flex; align-items: center; gap: 5px; margin-top: auto;}
+.jx-tr-searchCardFavicon{width: 12px; height: 12px; border-radius: 2px; flex-shrink: 0; object-fit: contain;}
+.jx-tr-searchCardDomain{font-size: 10.5px; color: color-mix(in srgb, var(--color-text) 38%, transparent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;}
+.jx-toolResultPanel{width:360px; min-width:300px; flex-shrink:0; border-left:1px solid color-mix(in srgb, var(--color-text) 8%, transparent); background:var(--color-bg-container); display:flex; flex-direction:column; height:100%; overflow:hidden; box-shadow:-2px 0 12px rgba(18,109,255,.06);}
+.jx-trp-header{padding:11px 14px 10px; border-bottom:1px solid color-mix(in srgb, var(--color-text) 7%, transparent); background:var(--color-bg-container); flex-shrink:0;}
+.jx-trp-headerRow{display:flex; align-items:center; gap:8px; min-width:0;}
+.jx-trp-headerLeft{display:flex; align-items:center; gap:7px; min-width:0; flex:1;}
+.jx-trp-icon{width:18px; height:18px; flex-shrink:0; object-fit:contain;}
+.jx-trp-title{font-size:14px; font-weight:700; color:color-mix(in srgb, var(--color-text) 88%, transparent); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0;}
+.jx-trp-summary{font-size:11px; color:color-mix(in srgb, var(--color-text) 42%, transparent); margin-top:3px; padding-left:22px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+.jx-trp-close{width:28px; height:28px; border:none; background:none; border-radius:6px; cursor:pointer; display:flex; align-items:center; justify-content:center; color:color-mix(in srgb, var(--color-text) 44%, transparent); transition:background .15s,color .15s; flex-shrink:0; font-size:13px;}
+.jx-trp-close:hover{background:color-mix(in srgb, var(--color-text) 7%, transparent); color:color-mix(in srgb, var(--color-text) 80%, transparent);}
+.jx-trp-body{flex:1; overflow-y:auto; padding:14px 16px;}
+.jx-trp-body--switch{animation:jx-kf-fadeIn .18s var(--motion-ease-standard) both;}
+.jx-sectionHeader{display:flex; align-items:center; gap:8px; font-weight:900; font-size:13px; color:color-mix(in srgb, var(--jx-tool-indigo) 90%, transparent); margin-bottom:8px; user-select:none;}
+.jx-sectionIcon{font-size:14px;}
+.jx-sectionTitle{font-weight:900;}
+.jx-toolCallsList{display:flex; flex-direction:column; gap:8px;}
+.jx-expandIcon{font-size:10px; color:color-mix(in srgb, var(--color-text) 55%, transparent);}
+.jx-imagePreviewRoot .ant-modal-mask{background:rgba(0,0,0,.62) !important;}
+.jx-imagePreviewModal .ant-modal{width:fit-content !important; max-width:92vw;}
+.jx-imagePreviewModal .ant-modal-body{padding:0 !important; display:flex; align-items:center; justify-content:center; background:transparent;}
+.jx-imagePreviewStage{position:relative; display:flex; align-items:center; justify-content:center;}
+.jx-imagePreviewCanvas{width:min(90vw, 1120px); height:82vh; display:flex; align-items:center; justify-content:center; overflow:hidden; touch-action:none;}
+.jx-imagePreviewImg{display:block; max-width:100%; max-height:100%; object-fit:contain; border-radius:0; box-shadow:none; border:none; transform-origin:center center; transition:transform .12s ease-out; user-select:none; -webkit-user-drag:none;}
+.jx-imagePreviewImg.dragging{transition:none;}
+.jx-imagePreviewImg--svg{width:min(82vh, 90vw); height:auto; max-height:none; background:var(--color-bg-container); border-radius:8px; padding:16px; box-sizing:border-box;}
+.jx-imagePreviewToolbar{position:absolute; bottom:18px; left:50%; transform:translateX(-50%); animation:jx-imgPreviewToolbarIn .25s ease-out .1s both; display:flex; align-items:center; gap:4px; padding:6px 10px; border-radius:12px; background:rgba(0,0,0,.58); backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px); border:1px solid rgba(255,255,255,.16);}
+.jx-imagePreviewTool{width:34px; height:34px; border-radius:8px; background:transparent; border:none; color:var(--color-text-white); display:flex; align-items:center; justify-content:center; cursor:pointer; font-size:16px; transition:background .15s ease, transform .1s ease;}
+.jx-imagePreviewTool:hover{background:rgba(255,255,255,.18); transform:scale(1.06);}
+@keyframes jx-imgPreviewToolbarIn {
+  from{opacity:0; transform:translate(-50%, 8px);}
+  to{opacity:1; transform:translate(-50%, 0);}
 }
-:root[data-theme="dark"]{
-  --jx-tool-indigo:#9C95FF;
-  --jx-tool-ok-text:#6EE7A8;
-  --jx-tool-err-text:#FF9E9E;
-  --jx-tool-warn-text:#F0B86A;
-  --jx-tool-warn-strong:#F5B24A;
-}
-
-/* ══════════════════════════════════════════════════════════════════════════
-   Unified LobeHub-style Tool Call Row (.jx-tcr-*)
-   Compact single-line: ✓ prefix + bold value + (count) + ▼/▶
-   ══════════════════════════════════════════════════════════════════════════ */
-
-.jx-tcr {
-  margin: 0;
-  display: block;
-  width: 100%;
-}
-/* ── Header row (full-width, click anywhere to toggle) ── */
-.jx-tcr-header {
-  display: flex;
-  width: 100%;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 6px;
-  border-radius: 6px;
-  user-select: none;
-  transition: background 0.15s;
-}
-.jx-tcr-header:is(button, [role="button"]) {
-  cursor: pointer;
-}
-.jx-tcr-header:is(button, [role="button"]):hover {
-  background: color-mix(in srgb, var(--color-text) 3%, transparent);
-}
-.jx-tcr-header:is(button, [role="button"]):focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--color-primary) 30%, transparent);
-  outline-offset: 1px;
-}
-
-/* ── Status icons (AntD) ── */
-.jx-tcr-status {
-  display: flex;
-  align-items: center;
-  flex-shrink: 0;
-}
-.jx-tcr-icon {
-  font-size: 14px;
-  stroke-width: 3;
-}
-.jx-tcr-icon--running {
-  color: color-mix(in srgb, var(--color-text) 55%, transparent);
-}
-/* Step glyphs are the line icons in toolIcons.tsx (.jx-tcr-kind, agent-activity.css);
-   a settled glyph darkens a step on hover like the rest of the row. */
-.jx-tcr-header:is(button, [role="button"]):hover .jx-tcr-kind:not(.jx-tcr-kind--running) {
-  color: var(--color-text-secondary);
-}
-
-/* ── Label: prefix + chip value + count  (NOT flex:1 — arrow sits next to text) ── */
-.jx-tcr-label {
-  font-size: 14px;
-  line-height: 1.6;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-  flex-shrink: 1;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  max-width: calc(100% - 40px);
-}
-.jx-tcr-prefix {
-  color: color-mix(in srgb, var(--color-text) 65%, transparent);
-  flex-shrink: 0;
-}
-/* Argument after the action: plain tertiary text, no chip — the row stays one quiet line */
-.jx-tcr-value {
-  display: inline-block;
-  padding: 0;
-  color: var(--color-text-tertiary);
-  font-weight: 400;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.jx-tcr-count {
-  color: color-mix(in srgb, var(--color-text) 45%, transparent);
-  flex-shrink: 0;
-}
-
-/* ── CSS triangle arrow — sits directly after label; clicks on empty
-   right-side space still hit the header because it has width: 100% ── */
-.jx-tcr-arrow {
-  display: inline-block;
-  width: 0;
-  height: 0;
-  flex-shrink: 0;
-  border-style: solid;
-  border-width: 4px 0 4px 5px;
-  border-color: transparent transparent transparent color-mix(in srgb, var(--color-text) 35%, transparent);
-  transition: transform 0.18s ease, border-color 0.15s, opacity 0.15s ease;
-  margin-left: 2px;
-  opacity: 0;
-}
-.jx-tcr-arrow--open {
-  transform: rotate(90deg);
-}
-.jx-tcr-header:is(button, [role="button"]):hover .jx-tcr-arrow,
-.jx-tcr-header:is(button, [role="button"]):focus-visible .jx-tcr-arrow {
-  opacity: 1;
-  border-left-color: color-mix(in srgb, var(--color-text) 55%, transparent);
-}
-
-/* ── Expanded body (uses .jx-expandWrap from variables.css) ── */
-.jx-tcr-body {
-  overflow:hidden;
-  margin: 2px 0 8px 22px;
-  padding: 0;
-  -webkit-user-select: text;
-  user-select: text;
-}
-
-/* ── 子智能体内部流式过程（挂在 call_subagent 卡下的嵌套子步骤）── */
-.jx-tcr-subagent {
-  margin: 2px 0 6px 22px;
-  padding-left: 10px;
-  border-left: 2px solid var(--color-border);
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-/* 子步骤里的工具卡整体稍微收敛，与父卡区分 */
-.jx-tcr-subagent .jx-tcr-header {
-  padding: 3px 6px;
-}
-.jx-tcr-subagent .jx-tcr-prefix,
-.jx-tcr-subagent .jx-tcr-value {
-  font-size: 12.5px;
-}
-/* thinking / content 文本子步骤：低对比、可滚动、不喧宾夺主 */
-.jx-tcr-subtext {
-  font-size: 12.5px;
-  line-height: 1.5;
-  color: var(--color-text-tertiary);
-  white-space: pre-wrap;
-  word-break: break-word;
-  max-height: 132px;
-  overflow-y: auto;
-  padding: 1px 6px;
-}
-.jx-tcr-subtext--content {
-  color: var(--color-text-secondary);
-  /* 正文放宽，避免子智能体回答被过早截断成小滚动窗 */
-  max-height: 480px;
-}
-
-/* ── Code/command view inside the running tool card ── */
-.jx-tcr-liveCode {
-  --ce-code-bg: var(--color-bg-gray);
-  --ce-code-border: var(--color-border);
-  --ce-line-num: var(--color-text-placeholder);
-  --ce-line-border: color-mix(in srgb, var(--color-text-secondary) 12%, transparent);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-  background: var(--color-bg-gray);
-}
-.jx-tcr-liveCode .jx-ce-codeWrap {
-  max-height: 260px;
-}
-.jx-tcr-liveCode .jx-ce-codeBar {
-  background: var(--color-fill-hover);
-  border-bottom-color: color-mix(in srgb, var(--color-text-secondary) 12%, transparent);
-}
-.jx-tcr-liveCode .jx-ce-langDot {
-  background: var(--color-fill-heavy) !important;
-}
-.jx-tcr-liveCode .jx-ce-code,
-.jx-tcr-liveCode .jx-ce-code .hljs,
-.jx-tcr-liveCode .jx-ce-code .hljs * {
-  color: var(--color-text-secondary) !important;
-}
-.jx-tcr-liveCode .jx-ce-codeWrap::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--color-text-secondary) 16%, transparent);
-}
-.jx-tcr-liveCode .jx-ce-codeWrap::-webkit-scrollbar-thumb:hover {
-  background: color-mix(in srgb, var(--color-text-secondary) 28%, transparent);
-}
-
-.jx-tcr-arrow {
-  flex-shrink: 0;
-}
-
-/* ── Live progress note on a long-running tool card (batch job n/m) ── */
-.jx-tcr-progress {
-  margin-left: auto;
-  padding-left: var(--space-sm);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  color: var(--color-text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  flex-shrink: 1;
-  min-width: 0;
-}
-
-/* ── Tool call list container ── */
-.jx-toolCallsList {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-}
-
-/* ══════════════════════════════════════════════════════════════════════════
-   Minimal collapsible run shell (.jx-trs-*)
-   One quiet line per contiguous tool batch; expands to the chip timeline.
-   Monochrome by intent — status reads from icon shape, never colour.
-   ══════════════════════════════════════════════════════════════════════════ */
-.jx-trs {
-  margin: 6px 0;
-  --fadeInUp-distance: 6px;
-  animation: jx-kf-fadeInUp .22s ease-out both;
-}
-/* 流式追加的步骤行入场（-4px = 从上方滑入；仅 streaming 壳；历史回放由 .jx-trs--static 关闭） */
-.jx-trs-body > * {
-  --fadeInUp-distance: -4px;
-  animation: jx-kf-fadeInUp .18s ease-out both;
-}
-/* 历史回放 / 非流式渲染豁免：壳、步骤行、标题一律静态 */
-.jx-trs--static,
-.jx-trs--static .jx-trs-body > * {
-  animation: none;
-}
-
-/* ── Header: a single calm line, full-width clickable ── */
-.jx-trs-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 5px 8px;
-  margin: 0;
-  border: 0;
-  background: transparent;
-  border-radius: 7px;
-  font: inherit;
-  text-align: left;
-  color: color-mix(in srgb, var(--color-text) 72%, transparent);
-  cursor: pointer;
-  transition: background 0.15s ease;
-}
-.jx-trs-head:hover {
-  background: color-mix(in srgb, var(--color-text) 3.5%, transparent);
-}
-.jx-trs-head:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--color-text) 18%, transparent);
-  outline-offset: 1px;
-}
-
-.jx-trs-title {
-  font-size: 13.5px;
-  font-weight: 500;
-  letter-spacing: 0.01em;
-  color: color-mix(in srgb, var(--color-text) 78%, transparent);
-}
-/* 折叠态里那行实时进度（批量作业 n/m）——比步骤数显眼一档，它是这段时间唯一在动的字 */
-.jx-trs-note {
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  color: color-mix(in srgb, var(--color-text) 62%, transparent);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-}
-/* Thin chevron, pushed to the right edge */
-.jx-trs-chev {
-  width: 7px;
-  height: 7px;
-  margin-left: auto;
-  flex-shrink: 0;
-  border-right: 1.5px solid color-mix(in srgb, var(--color-text) 40%, transparent);
-  border-bottom: 1.5px solid color-mix(in srgb, var(--color-text) 40%, transparent);
-  transform: rotate(-45deg);
-  /* 常驻的箭头在一屏好几张折叠卡时是纯噪音——留位不留形，悬浮/键盘聚焦才淡入，
-     用 opacity 而不是 display 保证标题行不会跳。 */
-  opacity: 0;
-  transition: transform 0.2s ease, opacity 0.15s ease;
-}
-.jx-trs-chev--open {
-  transform: rotate(45deg);
-}
-.jx-trs-head:hover .jx-trs-chev,
-.jx-trs-head:focus-visible .jx-trs-chev {
-  opacity: 1;
-  border-color: color-mix(in srgb, var(--color-text) 62%, transparent);
-}
-
-/* ── Expanded body: grid-rows collapse animation + thin guide line ── */
-.jx-trs-bodyWrap {
-  /* 高度由 useCollapseHeight 量好后写在 style 上；这里只负责裁切与过渡曲线。
-     原来用 grid-template-rows:0fr→1fr，那套在部分浏览器/内容结构下不插值，
-     点开就是"啪"一下没有过程。 */
-  overflow: hidden;
-  height: 0;
-  transition: height 0.24s var(--motion-ease-brand-out),
-              opacity 0.2s var(--motion-ease-standard);
-  opacity: 0;
-}
-.jx-trs-bodyWrap--open {
-  opacity: 1;
-}
-/* 靠这层 overflow:hidden 做 grid-rows 高度动画 */
-.jx-trs-bodyWrap > .jx-trs-body {
-  overflow: hidden;
-}
-/* No guide line or step dots: each row is icon · action · argument · time.
-   Tool-less runs keep the 20px agent slot + 9px gap in their header, so the
-   23px inset + the row's 6px padding puts step icons under the header text. */
-.jx-trs-body {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  margin: 2px 0 4px 23px;
-}
-/* Runs with tools start their header with the tool-kind chips at x=0: no inset,
-   and a 3px row padding centres the 14px step icons under the first 20px chip. */
-.jx-trs--tools .jx-trs-body {
-  margin-left: 0;
-}
-.jx-trs--tools .jx-trs-body > * > .jx-tcr-header {
-  padding-left: 3px;
-}
-
-/* Rows nested in the shell stay quiet; the shell owns the structure */
-.jx-trs-body .jx-tcr-header {
-  padding: 3px 6px;
-}
-.jx-trs-body .jx-tcr-label {
-  font-size: 13px;
-}
-.jx-trs-body .jx-tcr-prefix {
-  color: var(--color-text-secondary);
-}
-
-/* ══════════════════════════════════════════════════════════════════════════
-   LobeHub-style Inline Search Result Display (.jx-tr-searchInline-*)
-   Query bar + horizontal scrollable card strip
-   ══════════════════════════════════════════════════════════════════════════ */
-
-.jx-tr-searchInline {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-/* Query bar */
-.jx-tr-searchQueryBar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
-  background: color-mix(in srgb, var(--color-bg-gray) 90%, transparent);
-  border: 1px solid color-mix(in srgb, var(--color-text) 8%, transparent);
-  border-radius: 7px;
-  overflow: hidden;
-}
-.jx-tr-searchQueryIcon {
-  font-size: 12px;
-  color: color-mix(in srgb, var(--color-text) 40%, transparent);
-  flex-shrink: 0;
-}
-.jx-tr-searchQueryText {
-  font-size: 12px;
-  color: color-mix(in srgb, var(--color-text) 72%, transparent);
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.jx-tr-searchQueryCount {
-  font-size: 11px;
-  font-weight: 700;
-  color: color-mix(in srgb, var(--color-text) 38%, transparent);
-  flex-shrink: 0;
-  font-variant-numeric: tabular-nums;
-}
-
-/* Horizontal card strip */
-.jx-tr-searchCardsWrap {
-  display: flex;
-  gap: 8px;
-  overflow-x: auto;
-  padding-bottom: 6px;
-  -webkit-overflow-scrolling: touch;
-  scrollbar-width: thin;
-  scrollbar-color: var(--scrollbar-thumb-hover) transparent;
-}
-.jx-tr-searchCardsWrap::-webkit-scrollbar {
-  height: 4px;
-}
-.jx-tr-searchCardsWrap::-webkit-scrollbar-track {
-  background: transparent;
-}
-.jx-tr-searchCardsWrap::-webkit-scrollbar-thumb {
-  background: var(--scrollbar-thumb-hover);
-  border-radius: 3px;
-}
-
-/* 卡片条 stagger 入场：行内 --stagger-i（TSX 侧封顶 6）× 30ms。
-   位移须显式钉回 10px——祖先 .jx-trs / .jx-trs-body>* 设过 --fadeInUp-distance 会继承进来 */
-.jx-tr-searchCardsWrap > .jx-tr-searchCard {
-  --fadeInUp-distance: 10px;
-  animation: jx-kf-fadeInUp var(--motion-duration-fast) var(--motion-ease-brand-out) both;
-  animation-delay: calc(var(--stagger-i, 0) * 30ms);
-}
-
-/* Individual search card */
-.jx-tr-searchCard {
-  flex-shrink: 0;
-  width: 160px;
-  padding: 10px 12px;
-  background: var(--color-bg-container);
-  border: 1px solid color-mix(in srgb, var(--color-text) 9%, transparent);
-  border-radius: 10px;
-  text-decoration: none;
-  color: inherit;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s;
-  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
-}
-.jx-tr-searchCard:hover {
-  border-color: color-mix(in srgb, var(--color-primary) 25%, transparent);
-  box-shadow: 0 4px 12px rgba(18, 109, 255, 0.10);
-  transform: translateY(-1px);
-  text-decoration: none;
-  color: inherit;
-}
-.jx-tr-searchCard:visited {
-  color: inherit;
-  text-decoration: none;
-}
-
-.jx-tr-searchCardTitle {
-  font-size: 12px;
-  font-weight: 600;
-  color: color-mix(in srgb, var(--color-text) 88%, transparent);
-  line-height: 1.45;
-  flex: 1;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  line-clamp: 3;
-  overflow: hidden;
-  word-break: break-word;
-}
-
-.jx-tr-searchCardFooter {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  margin-top: auto;
-}
-.jx-tr-searchCardFavicon {
-  width: 12px;
-  height: 12px;
-  border-radius: 2px;
-  flex-shrink: 0;
-  object-fit: contain;
-}
-.jx-tr-searchCardDomain {
-  font-size: 10.5px;
-  color: color-mix(in srgb, var(--color-text) 38%, transparent);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-}
-
-/* ── 右侧工具结果面板（Canvas）── 与 Content 并列，独立滚动 */
-.jx-toolResultPanel{
-  width:360px;
-  min-width:300px;
-  flex-shrink:0;
-  border-left:1px solid color-mix(in srgb, var(--color-text) 8%, transparent);
-  background:var(--color-bg-container);
-  display:flex;
-  flex-direction:column;
-  height:100%;
-  overflow:hidden;
-  box-shadow:-2px 0 12px rgba(18,109,255,.06);
-}
-.jx-trp-header{
-  padding:11px 14px 10px;
-  border-bottom:1px solid color-mix(in srgb, var(--color-text) 7%, transparent);
-  background:var(--color-bg-container);
-  flex-shrink:0;
-}
-.jx-trp-headerRow{
-  display:flex;
-  align-items:center;
-  gap:8px;
-  min-width:0;
-}
-.jx-trp-headerLeft{
-  display:flex;
-  align-items:center;
-  gap:7px;
-  min-width:0;
-  flex:1;
-}
-.jx-trp-icon{width:18px;height:18px;flex-shrink:0;object-fit:contain;}
-.jx-trp-title{
-  font-size:14px;
-  font-weight:700;
-  color:color-mix(in srgb, var(--color-text) 88%, transparent);
-  white-space:nowrap;
-  overflow:hidden;
-  text-overflow:ellipsis;
-  min-width:0;
-}
-.jx-trp-summary{
-  font-size:11px;
-  color:color-mix(in srgb, var(--color-text) 42%, transparent);
-  margin-top:3px;
-  padding-left:22px;
-  white-space:nowrap;
-  overflow:hidden;
-  text-overflow:ellipsis;
-}
-.jx-trp-close{
-  width:28px;
-  height:28px;
-  border:none;
-  background:none;
-  border-radius:6px;
-  cursor:pointer;
-  display:flex;
-  align-items:center;
-  justify-content:center;
-  color:color-mix(in srgb, var(--color-text) 44%, transparent);
-  transition:background .15s,color .15s;
-  flex-shrink:0;
-  font-size:13px;
-}
-.jx-trp-close:hover{
-  background:color-mix(in srgb, var(--color-text) 7%, transparent);
-  color:color-mix(in srgb, var(--color-text) 80%, transparent);
-}
-.jx-trp-body{
-  flex:1;
-  overflow-y:auto;
-  padding:14px 16px;
-}
-/* 内容切换（key 重挂）淡入 */
-.jx-trp-body--switch{
-  animation:jx-kf-fadeIn .18s var(--motion-ease-standard) both;
-}
-
-/* Tool Calls Section */
-.jx-sectionHeader{
-  display:flex;
-  align-items:center;
-  gap:8px;
-  font-weight:900;
-  font-size:13px;
-  color:color-mix(in srgb, var(--jx-tool-indigo) 90%, transparent);
-  margin-bottom:8px;
-  user-select:none;
-}
-.jx-sectionIcon{
-  font-size:14px;
-}
-.jx-sectionTitle{
-  font-weight:900;
-}
-.jx-toolCallsList{
-  display:flex;
-  flex-direction:column;
-  gap:8px;
-}
-.jx-expandIcon{
-  font-size:10px;
-  color:color-mix(in srgb, var(--color-text) 55%, transparent);
-}
-
-/* ── 图片全屏预览 ── */
-.jx-imagePreviewRoot .ant-modal-mask{
-  background:rgba(0,0,0,.62) !important;
-}
-.jx-imagePreviewModal .ant-modal{
-  width:fit-content !important;
-  max-width:92vw;
-}
-.jx-imagePreviewModal .ant-modal-content{
-  border-radius:0;
-  padding:0;
-  background:transparent !important;
-  box-shadow:none !important;
-  border:none !important;
-}
-.jx-imagePreviewModal .ant-modal-body{
-  padding:0 !important;
-  display:flex;
-  align-items:center;
-  justify-content:center;
-  background:transparent;
-}
-/* 缩放预览舞台：图片区 + 悬浮工具栏 */
-.jx-imagePreviewStage{
-  position:relative;
-  display:flex;
-  align-items:center;
-  justify-content:center;
-}
-.jx-imagePreviewCanvas{
-  width:min(90vw, 1120px);
-  height:82vh;
-  display:flex;
-  align-items:center;
-  justify-content:center;
-  overflow:hidden;        /* 放大后超出部分裁掉，靠拖拽平移查看 */
-  touch-action:none;      /* 让指针事件接管，避免浏览器手势抢占 */
-}
-.jx-imagePreviewImg{
-  display:block;
-  max-width:100%;
-  max-height:100%;
-  object-fit:contain;
-  border-radius:0;
-  box-shadow:none;
-  border:none;
-  transform-origin:center center;
-  transition:transform .12s ease-out;
-  user-select:none;
-  -webkit-user-drag:none;
-}
-/* 拖拽平移中逐帧跟手，禁过渡 */
-.jx-imagePreviewImg.dragging{
-  transition:none;
-}
-/* SVG（矢量图）常缺省 width/height，作为 <img> 会退化成 300×150 的微缩尺寸；
-   且多数 SVG 背景透明、文字为深色，铺在暗色遮罩上几乎不可见。
-   这里强制其填满预览区（矢量放大无损），并垫一层白色卡纸保证可读。 */
-.jx-imagePreviewImg--svg{
-  width:min(82vh, 90vw);
-  height:auto;
-  max-height:none;
-  background:var(--color-bg-container);
-  border-radius:8px;
-  padding:16px;
-  box-sizing:border-box;
-}
-/* 悬浮工具栏 — 入场略晚于图片（delay .1s），上浮淡入 */
-.jx-imagePreviewToolbar{
-  position:absolute;
-  bottom:18px;
-  left:50%;
-  transform:translateX(-50%);
-  animation:jx-imgPreviewToolbarIn .25s ease-out .1s both;
-  display:flex;
-  align-items:center;
-  gap:4px;
-  padding:6px 10px;
-  border-radius:12px;
-  background:rgba(0,0,0,.58);
-  backdrop-filter:blur(12px);
-  -webkit-backdrop-filter:blur(12px);
-  border:1px solid rgba(255,255,255,.16);
-}
-.jx-imagePreviewTool{
-  width:34px;
-  height:34px;
-  border-radius:8px;
-  background:transparent;
-  border:none;
-  color:var(--color-text-white);
-  display:flex;
-  align-items:center;
-  justify-content:center;
-  cursor:pointer;
-  font-size:16px;
-  transition:background .15s ease, transform .1s ease;
-}
-.jx-imagePreviewTool:hover{
-  background:rgba(255,255,255,.18);
-  transform:scale(1.06);
-}
-@keyframes jx-imgPreviewToolbarIn{
-  from{opacity:0;transform:translate(-50%, 8px);}
-  to  {opacity:1;transform:translate(-50%, 0);}
-}
-/* motion-stop: 减弱动效下定格在终态（同名关键帧后定义者胜，用到它的规则一起生效） */
 @media (prefers-reduced-motion: reduce) {
-  @keyframes jx-imgPreviewToolbarIn { from, to { opacity:1;transform:translate(-50%, 0) } }
-}
-
-.jx-imagePreviewZoomLabel{
-  min-width:46px;
-  text-align:center;
-  color:var(--color-text-white);
-  font-size:12px;
-  font-variant-numeric:tabular-nums;
-  user-select:none;
-}
-@media (max-width: 640px){
-  .jx-imagePreviewCanvas{
-    width:92vw;
-    height:78vh;
-  }
-  .jx-imagePreviewImg--svg{
-    width:min(78vh, 92vw);
+  @keyframes jx-imgPreviewToolbarIn {
+    from, to{opacity:1; transform:translate(-50%, 0)}
   }
 }
-
-/* ── 工具结果结构化渲染（Tool Result Renderers）────────────────── */
-
-/* 通用空态 */
-.jx-tr-empty{
-  font-size:12px;
-  color:color-mix(in srgb, var(--color-text) 40%, transparent);
-  padding:12px 4px;
-  text-align:center;
+.jx-imagePreviewZoomLabel{min-width:46px; text-align:center; color:var(--color-text-white); font-size:12px; font-variant-numeric:tabular-nums; user-select:none;}
+@media (max-width: 640px) {
+  .jx-imagePreviewCanvas{width:92vw; height:78vh;}
+  .jx-imagePreviewImg--svg{width:min(78vh, 92vw);}
 }
-
-/* ── 数据库查询 ─────────────────────── */
-.jx-tr-dbHeader{
-  font-size:12px;
-  padding:4px 8px;
-  border-radius:4px;
-  margin-bottom:8px;
-  background:var(--color-bg-gray);
-  color:color-mix(in srgb, var(--color-text) 72%, transparent);
-}
-.jx-tr-dbHeader.success{color:color-mix(in srgb, var(--color-text) 55%, transparent);background:color-mix(in srgb, var(--color-text) 3.5%, transparent);border:1px solid color-mix(in srgb, var(--color-text) 7%, transparent);}
-.jx-tr-dbHeader.error{color:color-mix(in srgb, var(--color-text) 72%, transparent);background:color-mix(in srgb, var(--color-text) 5%, transparent);border:1px solid color-mix(in srgb, var(--color-text) 12%, transparent);}
-
-.jx-tr-tableWrap{overflow-x:auto;border-radius:6px;border:1px solid color-mix(in srgb, var(--color-primary) 14%, transparent);}
-.jx-tr-table{width:100%;border-collapse:collapse;font-size:12px;line-height:1.4;}
-.jx-tr-table th{
-  background:color-mix(in srgb, var(--color-primary) 7%, transparent);
-  color:var(--color-primary);
-  font-weight:700;
-  padding:6px 10px;
-  text-align:left;
-  border-bottom:1px solid color-mix(in srgb, var(--color-primary) 16%, transparent);
-  white-space:nowrap;
-  font-size:11.5px;
-}
-.jx-tr-table td{
-  padding:5px 10px;
-  border-bottom:1px solid color-mix(in srgb, var(--color-primary) 8%, transparent);
-  color:color-mix(in srgb, var(--color-text) 82%, transparent);
-  max-width:180px;
-  overflow:hidden;
-  text-overflow:ellipsis;
-  white-space:nowrap;
-}
+.jx-tr-empty{font-size:12px; color:color-mix(in srgb, var(--color-text) 40%, transparent); padding:12px 4px; text-align:center;}
+.jx-tr-dbHeader{font-size:12px; padding:4px 8px; border-radius:4px; margin-bottom:8px; background:var(--color-bg-gray); color:color-mix(in srgb, var(--color-text) 72%, transparent);}
+.jx-tr-dbHeader.success{color:color-mix(in srgb, var(--color-text) 55%, transparent); background:color-mix(in srgb, var(--color-text) 3.5%, transparent); border:1px solid color-mix(in srgb, var(--color-text) 7%, transparent);}
+.jx-tr-dbHeader.error{color:color-mix(in srgb, var(--color-text) 72%, transparent); background:color-mix(in srgb, var(--color-text) 5%, transparent); border:1px solid color-mix(in srgb, var(--color-text) 12%, transparent);}
+.jx-tr-tableWrap{overflow-x:auto; border-radius:6px; border:1px solid color-mix(in srgb, var(--color-primary) 14%, transparent);}
+.jx-tr-table{width:100%; border-collapse:collapse; font-size:12px; line-height:1.4;}
+.jx-tr-table th{background:color-mix(in srgb, var(--color-primary) 7%, transparent); color:var(--color-primary); font-weight:700; padding:6px 10px; text-align:left; border-bottom:1px solid color-mix(in srgb, var(--color-primary) 16%, transparent); white-space:nowrap; font-size:11.5px;}
+.jx-tr-table td{padding:5px 10px; border-bottom:1px solid color-mix(in srgb, var(--color-primary) 8%, transparent); color:color-mix(in srgb, var(--color-text) 82%, transparent); max-width:180px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
 .jx-tr-table tr:last-child td{border-bottom:none;}
 .jx-tr-table tr:nth-child(even) td{background:color-mix(in srgb, var(--color-bg-gray) 60%, transparent);}
-
-/* ── 知识库检索 ─────────────────────── */
-.jx-tr-kbList{display:flex;flex-direction:column;}
-.jx-tr-kbItem{
-  padding:8px 4px;
-  border-bottom:1px solid color-mix(in srgb, var(--color-primary) 9%, transparent);
-  border-radius:4px;
-}
+.jx-tr-kbList{display:flex; flex-direction:column;}
+.jx-tr-kbItem{padding:8px 4px; border-bottom:1px solid color-mix(in srgb, var(--color-primary) 9%, transparent); border-radius:4px;}
 .jx-tr-kbItem:last-child{border-bottom:none;}
-.jx-tr-kbItem--clickable{
-  cursor:pointer;
-  transition:background .15s;
-}
+.jx-tr-kbItem--clickable{cursor:pointer; transition:background .15s;}
 .jx-tr-kbItem--clickable:hover{background:color-mix(in srgb, var(--color-primary) 4%, transparent);}
-.jx-tr-kbDocName{
-  font-size:12.5px;
-  font-weight:700;
-  color:color-mix(in srgb, var(--color-text) 88%, transparent);
-  display:flex;
-  align-items:center;
-  gap:6px;
-  margin-bottom:4px;
-}
-.jx-tr-kbIdx{
-  display:inline-flex;
-  align-items:center;
-  justify-content:center;
-  min-width:18px;
-  height:18px;
-  border-radius:50%;
-  background:var(--color-primary);
-  color:var(--color-text-white);
-  font-size:10px;
-  font-weight:700;
-  flex-shrink:0;
-}
-.jx-tr-kbContent{
-  font-size:12px;
-  color:color-mix(in srgb, var(--color-text) 60%, transparent);
-  line-height:1.55;
-  flex:1;
-  min-width:0;
-}
-
-/* ── 证据锚点徽章（工具卡片条目上的 cite_id 标识，与正文引用编号对应）── */
-.jx-tr-citeTag{
-  display:inline-flex;
-  align-items:center;
-  margin-left:6px;
-  padding:0 5px;
-  border-radius:4px;
-  background:var(--color-primary-light);
-  border:1px solid color-mix(in srgb, var(--color-primary) 28%, transparent);
-  color:var(--color-primary);
-  font-size:10px;
-  font-weight:600;
-  font-family:var(--font-family-number);
-  line-height:16px;
-  flex-shrink:0;
-  user-select:none;
-  vertical-align:middle;
-}
-.jx-tr-kbPreview{display:flex;align-items:flex-end;justify-content:space-between;gap:8px;}
-.jx-tr-kbMore{
-  font-size:11px;
-  color:var(--color-primary);
-  white-space:nowrap;
-  flex-shrink:0;
-  opacity:.75;
-}
-
-.jx-tr-kbScore{
-  font-size:10px;
-  color:color-mix(in srgb, var(--color-primary) 55%, transparent);
-  margin-top:2px;
-}
-
-/* ── 互联网搜索 ─────────────────────── */
-.jx-tr-searchList{display:flex;flex-direction:column;}
-.jx-tr-searchItem{
-  padding:8px 4px;
-  border-bottom:none;
-  border-radius:4px;
-}
+.jx-tr-kbDocName{font-size:12.5px; font-weight:700; color:color-mix(in srgb, var(--color-text) 88%, transparent); display:flex; align-items:center; gap:6px; margin-bottom:4px;}
+.jx-tr-kbIdx{display:inline-flex; align-items:center; justify-content:center; min-width:18px; height:18px; border-radius:50%; background:var(--color-primary); color:var(--color-text-white); font-size:10px; font-weight:700; flex-shrink:0;}
+.jx-tr-kbContent{font-size:12px; color:color-mix(in srgb, var(--color-text) 60%, transparent); line-height:1.55; flex:1; min-width:0;}
+.jx-tr-citeTag{display:inline-flex; align-items:center; margin-left:6px; padding:0 5px; border-radius:4px; background:var(--color-primary-light); border:1px solid color-mix(in srgb, var(--color-primary) 28%, transparent); color:var(--color-primary); font-size:10px; font-weight:600; font-family:var(--font-family-number); line-height:16px; flex-shrink:0; user-select:none; vertical-align:middle;}
+.jx-tr-kbPreview{display:flex; align-items:flex-end; justify-content:space-between; gap:8px;}
+.jx-tr-kbMore{font-size:11px; color:var(--color-primary); white-space:nowrap; flex-shrink:0; opacity:.75;}
+.jx-tr-kbScore{font-size:10px; color:color-mix(in srgb, var(--color-primary) 55%, transparent); margin-top:2px;}
+.jx-tr-searchList{display:flex; flex-direction:column;}
+.jx-tr-searchItem{padding:8px 4px; border-bottom:none; border-radius:4px;}
 .jx-tr-searchItem:last-child{border-bottom:none;}
-.jx-tr-searchItem--link{
-  display:block;
-  text-decoration:none;
-  color:inherit;
-  transition:background .15s;
-}
-.jx-tr-searchItem--link:visited,
-.jx-tr-searchItem--link:hover,
-.jx-tr-searchItem--link:active{
-  text-decoration:none !important;
-  color:inherit;
-}
+.jx-tr-searchItem--link{display:block; text-decoration:none; color:inherit; transition:background .15s;}
+.jx-tr-searchItem--link:visited, .jx-tr-searchItem--link:hover, .jx-tr-searchItem--link:active{text-decoration:none !important; color:inherit;}
 .jx-tr-searchItem--link:hover{background:color-mix(in srgb, var(--color-primary) 4%, transparent);}
-.jx-tr-searchHeader{display:flex;align-items:center;gap:6px;margin-bottom:4px;}
-.jx-tr-searchTitle{
-  font-size:12.5px;
-  font-weight:700;
-  color:color-mix(in srgb, var(--color-text) 88%, transparent);
-  text-decoration:none;
-  line-height:1.4;
-  flex:1;
-  min-width:0;
-}
-.jx-tr-searchSnippet{font-size:12px;color:color-mix(in srgb, var(--color-text) 54%, transparent);line-height:1.5;margin-bottom:5px;}
-.jx-tr-searchFooter{display:flex;flex-wrap:wrap;gap:4px;margin-top:3px;}
-.jx-tr-searchDomain{
-  font-size:10px;
-  padding:1px 7px;
-  border-radius:999px;
-  background:color-mix(in srgb, var(--color-primary) 10%, transparent);
-  color:var(--color-primary);
-  border:1px solid color-mix(in srgb, var(--color-primary) 22%, transparent);
-  white-space:nowrap;
-}
-
-/* ── 详情弹窗内容 ────────────────────── */
-.jx-tr-detailBody{
-  font-size:13px;
-  line-height:1.75;
-  color:color-mix(in srgb, var(--color-text) 82%, transparent);
-  white-space:pre-wrap;
-  word-break:break-word;
-  max-height:60vh;
-  overflow-y:auto;
-  padding:2px 0;
-}
-
-.jx-tr-detailScroll{max-height:62vh;overflow-y:auto;padding:2px 0;}
-.jx-tr-detailKV{display:flex;flex-direction:column;gap:5px;}
-.jx-tr-detailKVRow{display:flex;align-items:flex-start;gap:8px;font-size:12.5px;line-height:1.55;}
-.jx-tr-detailKVKey{color:color-mix(in srgb, var(--color-text) 45%, transparent);flex-shrink:0;min-width:110px;white-space:nowrap;}
-.jx-tr-detailKVValue{color:color-mix(in srgb, var(--color-text) 82%, transparent);flex:1;min-width:0;}
-
-/* ── 技能激活 ───────────────────────── */
-.jx-tr-skillBadge{
-  display:flex;
-  align-items:center;
-  gap:8px;
-  font-size:12px;
-  color:var(--jx-tool-ok-text);
-  padding:8px 10px;
-  background:rgba(34,197,94,.07);
-  border:1px solid rgba(34,197,94,.20);
-  border-radius:6px;
-}
-
-/* 加载技能：能力中心同款的紧凑详情卡 */
-.jx-tr-skillCard{padding:10px 12px;display:flex;flex-direction:column;gap:8px;}
-.jx-tr-skillHead{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;}
-.jx-tr-skillName{font-size:14px;font-weight:600;color:var(--color-text);}
-.jx-tr-skillVersion{font-size:12px;color:var(--color-text-tertiary);font-weight:400;}
-.jx-tr-skillDesc{margin:0;font-size:12px;color:var(--color-text-secondary);line-height:1.55;}
-.jx-tr-skillTags{display:flex;flex-wrap:wrap;gap:4px;}
-.jx-tr-skillTag{font-size:11px;line-height:18px;padding:0 6px;margin:0;}
-.jx-tr-skillBody{
-  font-size:13px;
-  line-height:1.65;
-  color:var(--color-text);
-  max-height:320px;
-  overflow:auto;
-  padding:8px 10px;
-  background:color-mix(in srgb, var(--color-text) 2.5%, transparent);
-  border:1px solid color-mix(in srgb, var(--color-text) 6%, transparent);
-  border-radius:6px;
-}
+.jx-tr-searchHeader{display:flex; align-items:center; gap:6px; margin-bottom:4px;}
+.jx-tr-searchTitle{font-size:12.5px; font-weight:700; color:color-mix(in srgb, var(--color-text) 88%, transparent); text-decoration:none; line-height:1.4; flex:1; min-width:0;}
+.jx-tr-searchSnippet{font-size:12px; color:color-mix(in srgb, var(--color-text) 54%, transparent); line-height:1.5; margin-bottom:5px;}
+.jx-tr-searchFooter{display:flex; flex-wrap:wrap; gap:4px; margin-top:3px;}
+.jx-tr-searchDomain{font-size:10px; padding:1px 7px; border-radius:999px; background:color-mix(in srgb, var(--color-primary) 10%, transparent); color:var(--color-primary); border:1px solid color-mix(in srgb, var(--color-primary) 22%, transparent); white-space:nowrap;}
+.jx-tr-detailBody{font-size:13px; line-height:1.75; color:color-mix(in srgb, var(--color-text) 82%, transparent); white-space:pre-wrap; word-break:break-word; max-height:60vh; overflow-y:auto; padding:2px 0;}
+.jx-tr-detailScroll{max-height:62vh; overflow-y:auto; padding:2px 0;}
+.jx-tr-detailKV{display:flex; flex-direction:column; gap:5px;}
+.jx-tr-detailKVRow{display:flex; align-items:flex-start; gap:8px; font-size:12.5px; line-height:1.55;}
+.jx-tr-detailKVKey{color:color-mix(in srgb, var(--color-text) 45%, transparent); flex-shrink:0; min-width:110px; white-space:nowrap;}
+.jx-tr-detailKVValue{color:color-mix(in srgb, var(--color-text) 82%, transparent); flex:1; min-width:0;}
+.jx-tr-skillBadge{display:flex; align-items:center; gap:8px; font-size:12px; color:var(--jx-tool-ok-text); padding:8px 10px; background:rgba(34,197,94,.07); border:1px solid rgba(34,197,94,.20); border-radius:6px;}
+.jx-tr-skillCard{padding:10px 12px; display:flex; flex-direction:column; gap:8px;}
+.jx-tr-skillHead{display:flex; align-items:baseline; gap:8px; flex-wrap:wrap;}
+.jx-tr-skillName{font-size:14px; font-weight:600; color:var(--color-text);}
+.jx-tr-skillVersion{font-size:12px; color:var(--color-text-tertiary); font-weight:400;}
+.jx-tr-skillDesc{margin:0; font-size:12px; color:var(--color-text-secondary); line-height:1.55;}
+.jx-tr-skillTags{display:flex; flex-wrap:wrap; gap:4px;}
+.jx-tr-skillTag{font-size:11px; line-height:18px; padding:0 6px; margin:0;}
+.jx-tr-skillBody{font-size:13px; line-height:1.65; color:var(--color-text); max-height:320px; overflow:auto; padding:8px 10px; background:color-mix(in srgb, var(--color-text) 2.5%, transparent); border:1px solid color-mix(in srgb, var(--color-text) 6%, transparent); border-radius:6px;}
 .jx-tr-skillBody p:first-child{margin-top:0;}
 .jx-tr-skillBody p:last-child{margin-bottom:0;}
-.jx-tr-skillEmpty{font-size:12px;color:var(--color-text-tertiary);font-style:italic;}
-
-/* 加载文件：路径/预览块（与 skillCard 共用容器） */
-.jx-tr-filePath{
-  font-size:11px;
-  color:var(--color-text-tertiary);
-  font-family:var(--font-family-mono);
-  word-break:break-all;
-  background:color-mix(in srgb, var(--color-text) 3%, transparent);
-  border-radius:4px;
-  padding:2px 6px;
-}
-.jx-tr-filePreview{
-  margin:0;
-  padding:8px 10px;
-  background:color-mix(in srgb, var(--color-text) 2.5%, transparent);
-  border:1px solid color-mix(in srgb, var(--color-text) 6%, transparent);
-  border-radius:6px;
-  font-size:12px;
-  line-height:1.55;
-  color:var(--color-text);
-  font-family:var(--font-family-mono);
-  white-space:pre-wrap;
-  word-break:break-all;
-  max-height:200px;
-  overflow:auto;
-}
-
-/* Thinking Section — 旧版兼容样式（历史消息） */
-.jx-thinkingSection{
-  background:transparent;
-  border:none;
-  border-left:2px solid color-mix(in srgb, var(--color-text-placeholder) 34%, transparent);
-  border-radius:0;
-  padding:4px 0 4px 10px;
-}
-.jx-thinkingSection .jx-sectionHeader{
-  color:color-mix(in srgb, var(--color-text-secondary) 88%, transparent);
-}
-.jx-thinkingList{
-  display:flex;
-  flex-direction:column;
-  gap:6px;
-}
-
-/* ── 新版思考块（DeepSeek 风格，内联展示） ── */
-.jx-thinkingBlock{
-  border-left:2px solid color-mix(in srgb, var(--color-text-placeholder) 34%, transparent);
-  background:transparent;
-  border-radius:0;
-  overflow:visible;
-  margin:4px 0 8px;
-  padding-left:10px;
-}
-.jx-thinkingBlockHeader{
-  display:flex;
-  align-items:center;
-  justify-content:flex-start;
-  gap:6px;
-  padding:1px 0 2px;
-  cursor:pointer;
-  user-select:none;
-  transition:color .18s ease;
-}
-.jx-thinkingBlockHeader:hover{
-  color:color-mix(in srgb, var(--color-text) 90%, transparent);
-}
-.jx-thinkingBlockHeader:focus-visible{
-  outline:2px solid color-mix(in srgb, var(--color-text) 20%, transparent);
-  outline-offset:2px;
-  border-radius:6px;
-}
-.jx-thinkingHeaderLeft{
-  display:flex;
-  align-items:center;
-  gap:5px;
-}
-.jx-thinkingIcon{
-  font-size:13px;
-  color:color-mix(in srgb, var(--color-text-tertiary) 88%, transparent);
-}
-.jx-thinkingLabel{
-  font-size:13px;
-  font-weight:500;
-  color:color-mix(in srgb, var(--color-text-secondary) 90%, transparent);
-}
-.jx-thinkingBlockHeader .jx-expandIcon{
-  color:color-mix(in srgb, var(--color-text-tertiary) 72%, transparent);
-  font-size:10px;
-}
-/* ── Thinking body expand (uses .jx-expandWrap from variables.css) ── */
-.jx-thinkingContent{
-  overflow:hidden;
-  padding:5px 0 0;
-  font-size:13px;
-  line-height:1.72;
-  color:color-mix(in srgb, var(--color-text-secondary) 92%, transparent);
-  font-style:normal;
-  white-space:pre-wrap;
-  word-break:break-word;
-  border-top:none;
-  max-height:280px;
-}
-.jx-expandWrap--open>.jx-thinkingContent{
-  overflow-y:auto;
-}
+.jx-tr-skillEmpty{font-size:12px; color:var(--color-text-tertiary); font-style:italic;}
+.jx-tr-filePath{font-size:11px; color:var(--color-text-tertiary); font-family:var(--font-family-mono); word-break:break-all; background:color-mix(in srgb, var(--color-text) 3%, transparent); border-radius:4px; padding:2px 6px;}
+.jx-tr-filePreview{margin:0; padding:8px 10px; background:color-mix(in srgb, var(--color-text) 2.5%, transparent); border:1px solid color-mix(in srgb, var(--color-text) 6%, transparent); border-radius:6px; font-size:12px; line-height:1.55; color:var(--color-text); font-family:var(--font-family-mono); white-space:pre-wrap; word-break:break-all; max-height:200px; overflow:auto;}
+.jx-thinkingSection{background:transparent; border:none; border-left:2px solid color-mix(in srgb, var(--color-text-placeholder) 34%, transparent); border-radius:0; padding:4px 0 4px 10px;}
+.jx-thinkingSection .jx-sectionHeader{color:color-mix(in srgb, var(--color-text-secondary) 88%, transparent);}
+.jx-thinkingList{display:flex; flex-direction:column; gap:6px;}
+.jx-thinkingBlock{border-left:2px solid color-mix(in srgb, var(--color-text-placeholder) 34%, transparent); background:transparent; border-radius:0; overflow:visible; margin:4px 0 8px; padding-left:10px;}
+.jx-thinkingBlockHeader{display:flex; align-items:center; justify-content:flex-start; gap:6px; padding:1px 0 2px; cursor:pointer; user-select:none; transition:color .18s ease;}
+.jx-thinkingBlockHeader:hover{color:color-mix(in srgb, var(--color-text) 90%, transparent);}
+.jx-thinkingBlockHeader:focus-visible{outline:2px solid color-mix(in srgb, var(--color-text) 20%, transparent); outline-offset:2px; border-radius:6px;}
+.jx-thinkingHeaderLeft{display:flex; align-items:center; gap:5px;}
+.jx-thinkingIcon{font-size:13px; color:color-mix(in srgb, var(--color-text-tertiary) 88%, transparent);}
+.jx-thinkingLabel{font-size:13px; font-weight:500; color:color-mix(in srgb, var(--color-text-secondary) 90%, transparent);}
+.jx-thinkingBlockHeader .jx-expandIcon{color:color-mix(in srgb, var(--color-text-tertiary) 72%, transparent); font-size:10px;}
+.jx-thinkingContent{overflow:hidden; padding:5px 0 0; font-size:13px; line-height:1.72; color:color-mix(in srgb, var(--color-text-secondary) 92%, transparent); font-style:normal; white-space:pre-wrap; word-break:break-word; border-top:none; max-height:280px;}
+.jx-expandWrap--open>.jx-thinkingContent{overflow-y:auto;}
 .jx-thinkingContent::-webkit-scrollbar{width:5px}
-.jx-thinkingContent::-webkit-scrollbar-thumb{background:var(--scrollbar-thumb-drag);border-radius:3px}
-
-/* ── Thinking detail（子智能体步骤里的思考正文，见 ThinkingStepRow）── */
-.jx-thinkingDetailBody{
-  font-size:13px;
-  line-height:1.72;
-  color:color-mix(in srgb, var(--color-text-secondary) 92%, transparent);
-  white-space:pre-wrap;
-  word-break:break-word;
-}
-.jx-thinkingDetailBody--streaming{
-  max-height:none;
-}
-
-/* ── Code Section ── */
-.jx-ce-codeSection{
-  border-radius:var(--radius-sm);
-  overflow:hidden;
-  background:var(--ce-code-bg);
-  border:1px solid var(--ce-code-border);
-}
-
-/* Code header bar */
-.jx-ce-codeBar{
-  display:flex;
-  align-items:center;
-  justify-content:space-between;
-  padding:5px 10px;
-  background:color-mix(in srgb, var(--color-primary) 3%, transparent);
-  border-bottom:1px solid var(--ce-line-border);
-  min-height:30px;
-}
-.jx-ce-codeBarLeft{
-  display:flex;
-  align-items:center;
-  gap:7px;
-}
-.jx-ce-langDot{
-  width:7px;height:7px;border-radius:50%;
-  background:var(--color-fill-deep);
-  flex-shrink:0;
-}
-/* 语言点用 GitHub linguist 的语言身份色，是"这门语言的颜色"而不是主题色，两档一致 */
+.jx-thinkingContent::-webkit-scrollbar-thumb{background:var(--scrollbar-thumb-drag); border-radius:3px}
+.jx-thinkingDetailBody{font-size:13px; line-height:1.72; color:color-mix(in srgb, var(--color-text-secondary) 92%, transparent); white-space:pre-wrap; word-break:break-word;}
+.jx-thinkingDetailBody--streaming{max-height:none;}
+.jx-ce-codeSection{border-radius:var(--radius-sm); overflow:hidden; background:var(--ce-code-bg); border:1px solid var(--ce-code-border);}
+.jx-ce-codeBar{display:flex; align-items:center; justify-content:space-between; padding:5px 10px; background:color-mix(in srgb, var(--color-primary) 3%, transparent); border-bottom:1px solid var(--ce-line-border); min-height:30px;}
+.jx-ce-codeBarLeft{display:flex; align-items:center; gap:7px;}
+.jx-ce-langDot{width:7px; height:7px; border-radius:50%; background:var(--color-fill-deep); flex-shrink:0;}
 .jx-ce-langDot[data-lang="python"]{background:#3572A5;} /* dark-ok */
 .jx-ce-langDot[data-lang="javascript"]{background:#f1e05a;} /* dark-ok */
-.jx-ce-langDot[data-lang="bash"],.jx-ce-langDot[data-lang="sh"]{background:#4EAA25;} /* dark-ok */
-.jx-ce-langLabel{
-  font-size:11px;
-  font-weight:600;
-  color:var(--color-text-tertiary);
-  letter-spacing:.2px;
-}
-.jx-ce-lineCount{
-  font-size:10px;
-  color:var(--color-text-placeholder);
-}
-
-/* Code bar actions */
-.jx-ce-codeBarActions{
-  display:flex;
-  gap:2px;
-}
-
-/* Code body */
-.jx-ce-codeWrap{
-  display:flex;
-  max-height:320px;
-  overflow:auto;
-}
-/* width set by global variables.css (6px for code areas); only override color */
+.jx-ce-langDot[data-lang="bash"], .jx-ce-langDot[data-lang="sh"]{background:#4EAA25;} /* dark-ok */
+.jx-ce-langLabel{font-size:11px; font-weight:600; color:var(--color-text-tertiary); letter-spacing:.2px;}
+.jx-ce-lineCount{font-size:10px; color:var(--color-text-placeholder);}
+.jx-ce-codeWrap{display:flex; max-height:320px; overflow:auto;}
 .jx-ce-codeWrap::-webkit-scrollbar-thumb{background:color-mix(in srgb, var(--color-primary) 12%, transparent);}
 .jx-ce-codeWrap::-webkit-scrollbar-thumb:hover{background:color-mix(in srgb, var(--color-primary) 22%, transparent);}
-
-/* Line numbers */
-.jx-ce-lineNums{
-  display:flex;
-  flex-direction:column;
-  padding:10px 0;
-  min-width:34px;
-  text-align:right;
-  user-select:none;
-  flex-shrink:0;
-  border-right:1px solid var(--ce-line-border);
-}
-.jx-ce-lineNums span{
-  font-family:var(--ce-mono);
-  font-size:11px;
-  line-height:1.65;
-  color:var(--ce-line-num);
-  padding:0 8px 0 0;
-}
-
-/* Code content */
-.jx-ce-code{
-  margin:0;
-  padding:10px 14px;
-  flex:1;
-  min-width:0;
-  font-family:var(--ce-mono);
-  font-size:12px;
-  line-height:1.65;
-  color:var(--color-text);
-  white-space:pre;
-  overflow-x:auto;
-  background:transparent;
-  border:none;
-}
-.jx-ce-code code{
-  font-family:inherit;
-  font-size:inherit;
-  line-height:inherit;
-  background:transparent !important;
-}
-.jx-ce-code .hljs{
-  background:transparent !important;
-  color:var(--color-text);
-}
-/* §13 我的空间写操作确认浮条 —— 悬浮在输入框上方（借鉴 Claude 桌面版） */
-@keyframes jx-confirmBar-in{
-  from{ opacity:0; transform:translateY(8px); }
-  to{ opacity:1; transform:translateY(0); }
-}
-/* motion-stop: 减弱动效下定格在终态（同名关键帧后定义者胜，用到它的规则一起生效） */
-@media (prefers-reduced-motion: reduce) {
-  @keyframes jx-confirmBar-in { from, to { opacity:1; transform:translateY(0) } }
-}
-
-/* 建站设计三选一选择卡 —— 悬浮在输入框上方（与 .jx-confirmBar 同位同语） */
-/* 展开工具卡时按需回取完整结果的过渡提示（见 ToolCallRow 的 fetchFullOutput）。 */
-.jx-tcr-loadingFull{
-  padding:6px 0;
-  font-size:12px;
-  color:var(--color-text-tertiary, var(--color-text-tertiary));
-}
-
-.jx-tcr-capabilityIcon { display: inline-flex; flex: 0 0 22px; align-items: center; justify-content: center; }
-
-/* ── 「用户意图识别」展开内容：问题 / 结果 / 理由 / 换成，一行一项的键值 ── */
-.jx-intentRoute {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 4px 0 8px 24px;
-  font-size: 13px;
-  line-height: 1.6;
-}
-.jx-intentRoute-row {
-  display: flex;
-  gap: 8px;
-  min-width: 0;
-}
-.jx-intentRoute-key {
-  flex: none;
-  min-width: 32px;
-  color: var(--color-text-tertiary);
-}
-.jx-intentRoute-val {
-  flex: 1 1 auto;
-  min-width: 0;
-  color: var(--color-text-secondary);
-  overflow-wrap: anywhere;
-}
-.jx-intentRoute-options {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0 4px;
-  min-width: 0;
-}
-.jx-intentRoute-option {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-.jx-intentRoute-sep {
-  color: var(--color-text-tertiary);
-}
+.jx-ce-lineNums{display:flex; flex-direction:column; padding:10px 0; min-width:34px; text-align:right; user-select:none; flex-shrink:0; border-right:1px solid var(--ce-line-border);}
+.jx-ce-lineNums span{font-family:var(--ce-mono); font-size:11px; line-height:1.65; color:var(--ce-line-num); padding:0 8px 0 0;}
+.jx-ce-code{margin:0; padding:10px 14px; flex:1; min-width:0; font-family:var(--ce-mono); font-size:12px; line-height:1.65; color:var(--color-text); white-space:pre; overflow-x:auto; background:transparent; border:none;}
+.jx-ce-code code{font-family:inherit; font-size:inherit; line-height:inherit; background:transparent !important;}
+.jx-ce-code .hljs{background:transparent !important; color:var(--color-text);}
+.jx-tcr-loadingFull{padding:6px 0; font-size:12px; color:var(--color-text-tertiary, var(--color-text-tertiary));}
+.jx-tcr-capabilityIcon{display: inline-flex; flex: 0 0 22px; align-items: center; justify-content: center;}
+.jx-intentRoute{display: flex; flex-direction: column; gap: 4px; padding: 4px 0 8px 24px; font-size: 13px; line-height: 1.6;}
+.jx-intentRoute-row{display: flex; gap: 8px; min-width: 0;}
+.jx-intentRoute-key{flex: none; min-width: 32px; color: var(--color-text-tertiary);}
+.jx-intentRoute-val{flex: 1 1 auto; min-width: 0; color: var(--color-text-secondary); overflow-wrap: anywhere;}
+.jx-intentRoute-options{display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 4px; min-width: 0;}
+.jx-intentRoute-option{display: inline-flex; align-items: center; gap: 4px;}
+.jx-intentRoute-sep{color: var(--color-text-tertiary);}

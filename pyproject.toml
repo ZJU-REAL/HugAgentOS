@@ -26,9 +26,18 @@ dev = [
     "pytest-cov>=5.0",
     "pytest-timeout>=2.3",
     # In-process Redis for tests (2.21+ honours blocking XREAD / GETDEL / INCRBYFLOAT).
-    "fakeredis>=2.21.0",
-    "black>=23.0.0",
-    "isort>=5.12.0",
+    # [lua]: the run-event store and locks execute Lua scripts.
+    "fakeredis[lua]>=2.21.0",
+    # Real modules behind the sandbox controller patch and the Office preview tests.
+    "docker==7.1.0",
+    "python-docx>=1.1",
+    # The bundled PDF skill runs with this interpreter in its tests.
+    "pdfplumber>=0.11",
+    # Splits the suite across CPU cores.
+    "pytest-xdist>=3.6",
+    # Pinned: another version formats differently and would change what `make lint` reports.
+    "black==26.12.0",
+    "isort==9.0.2",
     # Same pin as the blocking mypy gate in CI (mypy-gate.ini).
     "mypy==2.4.1",
     "bandit>=1.7.5",

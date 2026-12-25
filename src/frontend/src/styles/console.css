@@ -1,42 +1,11 @@
-/* Panel content: the editors are plain antd, written for a wide window.
-   These let them shrink instead of pushing the page wider than the viewport. */
-.jx-console .ant-table-container,
-.jx-console .ant-descriptions-view {
-  overflow-x: auto;
-}
-
-.jx-console .ant-card-head-wrapper {
-  flex-wrap: wrap;
-  row-gap: 8px;
-}
-
-.jx-console .ant-card-head-title {
-  min-width: 0;
-}
-
-.jx-console .ant-card-extra {
-  max-width: 100%;
-  margin-inline-start: auto;
-}
-
-/* antd Space without `wrap` is a nowrap row; toolbars of 3–6 buttons then
-   overflow narrow windows. Space already sets row-gap, so only wrapping is needed. */
-.jx-console .ant-space-horizontal {
-  flex-wrap: wrap;
-}
-
-.jx-console .ant-statistic-content-value {
-  overflow-wrap: anywhere;
-}
-
+/* 只允许横向滚动：单写 overflow-x 时浏览器会把纵向也变成 auto，表格在页面滚动条旁边再冒出一条 */
+.jx-console .ant-table-container, .jx-console .ant-descriptions-view{overflow: auto hidden;}
+.jx-console .ant-card-head-wrapper{flex-wrap: wrap; row-gap: 8px;}
+.jx-console .ant-card-head-title{min-width: 0;}
+.jx-console .ant-card-extra{max-width: 100%; margin-inline-start: auto;}
+.jx-console .ant-space-horizontal{flex-wrap: wrap;}
+.jx-console .ant-statistic-content-value{overflow-wrap: anywhere;}
 @media (max-width: 767.98px) {
-
-  /* Editors often nest a Card in the tab Card; 24px + 24px leaves little room. */
-  .jx-console .ant-card .ant-card-body {
-    padding: 16px;
-  }
-
-  .jx-console .ant-card .ant-card-head {
-    padding-inline: 16px;
-  }
+  .jx-console .ant-card .ant-card-body{padding: 16px;}
+  .jx-console .ant-card .ant-card-head{padding-inline: 16px;}
 }

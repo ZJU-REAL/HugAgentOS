@@ -1,5 +1,8 @@
 """Application lifecycle operations."""
 
+import asyncio
+import contextlib
+
 import core.chat.runtime.recovery as recovery
 import orchestration.loops.recovery as loops_recovery
 import orchestration.workers.run_recovery as _run_recovery
@@ -28,8 +31,6 @@ async def _startup_purge_desktop_bridge():
 
     if not bridge_enabled():
         return
-    import asyncio
-
     from features.desktop.bridge.identity import purge_persisted_state
 
     await asyncio.to_thread(purge_persisted_state)
@@ -71,12 +72,9 @@ async def _startup_orphan_job_reaper():
     """周期性对账失联的批量作业（驱动没了就没人管，护栏跟着一起没）。"""
     from api.app import app
     try:
-        import asyncio
-
         import core.jobs.runtime as job_runtime
 
-        task = asyncio.create_task(job_runtime.run_job_reaper_loop())
-        app.state.orphan_job_reaper_task = task
+        app.state.orphan_job_reaper_task = asyncio.create_task(job_runtime.run_job_reaper_loop())
         logger.info("[startup] job orphan reaper started")
     except Exception as exc:
         logger.warning("[startup] job orphan reaper start failed: %s", exc)
@@ -85,39 +83,25 @@ async def _startup_stale_run_reaper():
     """Start periodic lease recovery plus the slower stale-run watchdog."""
     from api.app import app
     try:
-        import asyncio
-
-        pass
-
-        task = asyncio.create_task(_run_recovery.run_stale_reaper_loop())
-        app.state.stale_run_reaper_task = task
+        app.state.stale_run_reaper_task = asyncio.create_task(_run_recovery.run_stale_reaper_loop())
         logger.info("[startup] chat_run stale reaper started")
     except Exception as exc:
         logger.warning("[startup] chat_run stale reaper start failed: %s", exc)
 
-async def _shutdown_stale_run_reaper():
-    import asyncio
-    import contextlib
-
+async def _cancel_app_task(attr: str):
     from api.app import app
 
-    task = getattr(app.state, "stale_run_reaper_task", None)
+    task = getattr(app.state, attr, None)
     if task is not None:
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
+
+async def _shutdown_stale_run_reaper():
+    await _cancel_app_task("stale_run_reaper_task")
 
 async def _shutdown_orphan_job_reaper():
-    import asyncio
-    import contextlib
-
-    from api.app import app
-
-    task = getattr(app.state, "orphan_job_reaper_task", None)
-    if task is not None:
-        task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
+    await _cancel_app_task("orphan_job_reaper_task")
 
 async def _shutdown_channel_manager():
     try:
@@ -128,10 +112,7 @@ async def _shutdown_channel_manager():
         pass
 
 async def _startup_warm_sandbox_pool():
-    """Provider-agnostic warmup hook: call provider.warmup() so providers that
-    support prewarming (opensandbox) start background pool filling. Providers
-    that don't have this method → no-op.
-    """
+    """Start background pool filling on providers that support prewarming (opensandbox)."""
     try:
         from core.sandbox import get_sandbox_provider
 
@@ -148,10 +129,8 @@ async def _startup_warm_sandbox_pool():
 async def _startup_local_sidecars():
     """Spawn and verify MCP + script_runner sidecars in local profile.
 
-    A local desktop process must not pass its health check while the MCP tools
-    promised by the default plugins are absent.  Compose deployments are a
-    no-op inside ``start_local_sidecars`` and keep their existing best-effort
-    startup behavior.
+    A local desktop process must not pass its health check while the MCP tools promised by the
+    default plugins are absent. A no-op for compose inside ``start_local_sidecars``.
     """
     try:
         from core.infra.local_runtime.startup import start_local_sidecars

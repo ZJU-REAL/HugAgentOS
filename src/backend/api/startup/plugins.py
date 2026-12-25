@@ -4,16 +4,14 @@ from core.config.settings import settings
 from core.infra.logging import get_logger
 logger = get_logger(__name__)
 
-from core.db.threads import run_db
+from core.db.threads import run_db, run_in_session
 
 def _seed_mcp_servers():
     """Seed the built-in global MCP catalog if the DB has none (idempotent).
 
-    On compose these rows come from alembic seed migrations; on the no-Docker
-    local profile the DB is built by ``create_all()`` (alembic never runs), so the
-    catalog would be empty. Only fires when no global built-in row exists, so it
-    bootstraps a fresh install without touching alembic-seeded DBs or resurrecting
-    admin-deleted rows. Missing table (CE edge) degrades to a no-op.
+    On compose these rows come from alembic seed migrations; the no-Docker local profile builds the
+    DB with ``create_all()``, so the catalog would be empty. Only fires when no global built-in row
+    exists, so it never touches alembic-seeded DBs or resurrects admin-deleted rows.
     """
     try:
         from core.db.engine import SessionLocal
@@ -22,25 +20,17 @@ def _seed_mcp_servers():
         from features.marketplace.mcp_curated import ensure_curated_market_items
         from core.capabilities.mcp.service import prune_removed_builtin_mcp_servers, seed_builtin_mcp_servers_if_empty
 
-        db = SessionLocal()
-        try:
-            pruned = prune_removed_builtin_mcp_servers(db)
-            if pruned:
+        with SessionLocal() as db:
+            if pruned := prune_removed_builtin_mcp_servers(db):
                 logger.info("[startup] unavailable built-in MCP rows pruned: %s", ", ".join(pruned))
-            seeded = seed_builtin_mcp_servers_if_empty(db)
-            if seeded:
+            if seeded := seed_builtin_mcp_servers_if_empty(db):
                 logger.info("[startup] built-in MCP catalog seeded: %s", ", ".join(seeded))
-            encrypted = encrypt_legacy_mcp_headers(db)
-            if encrypted:
+            if encrypted := encrypt_legacy_mcp_headers(db):
                 logger.info("[startup] encrypted legacy MCP header rows: %d", encrypted)
-            curated = ensure_curated_market_items(db)
-            if curated:
+            if curated := ensure_curated_market_items(db):
                 logger.info("[startup] curated MCP marketplace seeded: %s", ", ".join(curated))
-            overlap = reconcile_market_copies(db)
-            if overlap:
+            if overlap := reconcile_market_copies(db):
                 logger.info("[startup] marketplace MCPs with system and private copies: %s", ", ".join(overlap))
-        finally:
-            db.close()
     except Exception as exc:
         logger.warning("[startup] MCP catalog seed failed: %s", exc)
 
@@ -67,17 +57,9 @@ async def _shutdown_mcp_market_monitor():
 
 async def _startup_upgrade_sites_plugin():
     """Refresh installed builtin site instructions in both cloud and local editions."""
-    import asyncio
-
-    from core.db.engine import SessionLocal
     from features.sites.builtin_upgrade import upgrade_builtin_sites
 
-    def upgrade():
-        with SessionLocal() as db:
-            return upgrade_builtin_sites(db)
-
-    count = await asyncio.to_thread(upgrade)
-    if count:
+    if count := await run_in_session(upgrade_builtin_sites):
         logger.info("[startup] upgraded %d builtin sites installation(s)", count)
 
 async def _startup_migrate_local_capabilities():
@@ -96,22 +78,14 @@ async def _startup_plugin_device_assets():
     资产随安装包发布：插件本身没变时既不会重新安装、也不会重新同步，升级带来的修复
     就落不到位。这一步只覆盖"能力已经在这台机器上"的插件，不会凭空铺没人用的东西。
     """
-    import asyncio
-
     from core.config.local_mode import local_mode_enabled
 
     if not local_mode_enabled():
         return
 
-    from core.db.engine import SessionLocal
     from features.desktop.local.plugins.assets import provision_present_plugins
 
-    def provision():
-        with SessionLocal() as db:
-            return provision_present_plugins(db)
-
-    ready = await asyncio.to_thread(provision)
-    if ready:
+    if ready := await run_in_session(provision_present_plugins):
         logger.info("[startup] 本机资产已就绪：%s", ", ".join(ready))
 
 async def _startup_backfill_tool_schemas():
@@ -123,21 +97,38 @@ async def _startup_backfill_tool_schemas():
         logger.info("[startup] tool schemas captured for %d MCP server(s)", count)
 
 async def _startup_backfill_api_protocol():
-    """Record which OpenAI wire protocol each pre-existing model endpoint speaks."""
-    from core.models.api_protocol_backfill import backfill_missing_api_protocol
+    """Record each pre-existing endpoint's wire protocol, then its thinking facts."""
+    from core.models.api_protocol_backfill import (
+        backfill_missing_api_protocol,
+        backfill_missing_reasoning_field,
+        backfill_missing_thinking_off,
+    )
 
-    count = await backfill_missing_api_protocol()
+    # Order matters: the last two need the protocol recorded first (only chat-completions endpoints
+    # are probed for the reasoning field, and the off control is observed on the endpoint's own wire).
+    for fact, backfill in (
+        ("api_protocol", backfill_missing_api_protocol),
+        ("reasoning_field", backfill_missing_reasoning_field),
+        ("thinking_off", backfill_missing_thinking_off),
+    ):
+        if count := await backfill():
+            logger.info("[startup] %s recorded for %d model provider(s)", fact, count)
+
+async def _startup_backfill_embedding_facts():
+    """Record native width and ``dimensions`` support for pre-existing embedding models."""
+    from core.models.embedding_facts import backfill_missing_embedding_facts
+
+    count = await backfill_missing_embedding_facts()
     if count:
-        logger.info("[startup] api_protocol recorded for %d model provider(s)", count)
+        logger.info("[startup] embedding facts recorded for %d model provider(s)", count)
 
 def _seed_default_plugins():
     """Install edition-specific default plugins once per persistent database.
 
-    Local/desktop installs run the equivalent bootstrap in ``cli.py`` before
-    the API is imported. Compose needs a database-backed marker so a user who
-    later uninstalls one of the defaults does not have it resurrected after a
-    container restart. Edition-specific bundles are delegated through the
-    startup seam so CE never imports enterprise implementations.
+    Local/desktop installs run the equivalent bootstrap in ``cli.py`` before the API is imported.
+    Compose needs a database-backed marker, so that a default a user uninstalled is not
+    resurrected by a container restart. Enterprise bundles go through the startup seam, so CE
+    never imports their implementations.
     """
     edition = settings.edition.edition
     if edition not in {"ce", "ee"}:

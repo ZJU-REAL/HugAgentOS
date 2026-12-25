@@ -9,7 +9,6 @@ import { ensureFullMessages } from './useChatInit';
 import { newMessageUid } from '../utils/messageIdentity';
 import { processPlanGenerateStream, processPlanExecuteStream, markPlanDecision, makePlanAppender } from './usePlanMode';
 
-
 export async function sendPlanMode(
   effectiveApiUrl: string,
   abortControllersRef: React.MutableRefObject<Map<string, AbortController>>,
@@ -124,7 +123,6 @@ export async function sendPlanMode(
 
   try {
     if (isConfirm && effectivePlanId) {
-      // Phase 2: Execute confirmed plan
       markPlanDecision(currentChatId, effectivePlanId, 'confirmed');
       await updatePlanApi(effectivePlanId, { status: 'approved' }, currentChatId);
       const execResp = await executePlanStream(effectivePlanId, abortController.signal, enabledMcpIds, enabledSkillIds, enabledKbIds, currentChatId, historyMessages, undefined, projectId);
@@ -136,7 +134,6 @@ export async function sendPlanMode(
       });
 
     } else {
-      // Phase 1: Generate plan
       const modelCaps = useModelCapabilitiesStore.getState();
       const selectedModelProviderId = modelCaps.capabilities.user_model_switch_enabled
         ? modelCaps.selectedModelProviderId

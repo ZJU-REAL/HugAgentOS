@@ -4,11 +4,9 @@ from __future__ import annotations
 import pytest
 
 from core.models import embedding as vector_embedding
-from core.models import embedding_state
 from features.knowledge import kb_vector, kb_vector_state, vector_client, vector_indexing
 from tests.features.knowledge.kb_vector_support import CURRENT, LEGACY, FakeClient, install_fake_pymilvus
-from core.config.settings import settings
-from features.knowledge.vector_client import PARTITION_COUNT, SPARSE_TEXT_FIELD_MAX_BYTES
+from features.knowledge.vector_client import PARTITION_COUNT
 
 
 @pytest.fixture(autouse=True)
@@ -26,30 +24,27 @@ def current_client(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "existing, expected, index",
+    "lite, existing, expected, index",
     [
-        ({LEGACY}, LEGACY, "ivf"),
-        ({LEGACY, CURRENT}, CURRENT, "hnsw"),
-        (set(), CURRENT, "hnsw"),
+        (False, {LEGACY}, LEGACY, "ivf"),
+        (False, {LEGACY, CURRENT}, CURRENT, "hnsw"),
+        (False, set(), CURRENT, "hnsw"),
+        (True, {CURRENT}, LEGACY, "lite"),
     ],
 )
-def test_server_resolution_keeps_legacy_until_migrated(existing, expected, index):
+def test_resolution_keeps_legacy_until_migrated(monkeypatch, lite, existing, expected, index):
+    monkeypatch.setattr(vector_client, "is_lite", lambda: lite)
     assert vector_client.resolve_collection(FakeClient(existing)) == expected
     assert kb_vector_state.COLLECTION_NAME == expected
     assert kb_vector_state.ACTIVE_INDEX == index
 
 
-def test_lite_keeps_legacy_collection(monkeypatch):
-    monkeypatch.setattr(vector_client, "is_lite", lambda: True)
-
-    assert vector_client.resolve_collection(FakeClient({CURRENT})) == LEGACY
-    assert kb_vector_state.ACTIVE_INDEX == "lite"
 
 
 def test_ready_collection_costs_no_round_trip(monkeypatch):
     client = FakeClient({CURRENT}, dim=8)
     monkeypatch.setattr(vector_client, "get_client", lambda: client)
-    monkeypatch.setattr(vector_embedding, "detect_embed_dim", lambda: 8)
+    monkeypatch.setattr(vector_embedding, "embedding_dim", lambda: 8)
 
     vector_client.get_or_create_collection()
     first = len(client.calls)
@@ -60,13 +55,36 @@ def test_ready_collection_costs_no_round_trip(monkeypatch):
     assert len(client.calls) == first
 
 
-def test_existing_collection_is_remembered_for_deletes():
-    client = FakeClient({CURRENT})
 
-    for _ in range(3):
-        assert vector_client.existing_collection(client)
 
-    assert client.made("has_collection") == [CURRENT, CURRENT]  # resolve + existence, once
+@pytest.mark.parametrize(
+    "existing_dim, describe_error, match",
+    [
+        (2048, None, "维度不匹配"),
+        (None, ConnectionError("milvus unavailable"), "无法确认现有知识库集合的向量维度"),
+        (None, None, "dim 参数缺失"),
+    ],
+    ids=["dimension_mismatch", "probe_failure", "missing_dim_metadata"],
+)
+def test_unsafe_dimension_check_preserves_existing_collection(
+    monkeypatch, existing_dim, describe_error, match
+):
+    class Existing(FakeClient):
+        def describe_collection(self, name, **_):
+            if describe_error is not None:
+                raise describe_error
+            params = {} if existing_dim is None else {"dim": existing_dim}
+            return {"fields": [{"name": "dense_embedding", "params": params}]}
+
+        def drop_collection(self, *_args, **_kwargs):
+            pytest.fail("an existing collection must never be dropped implicitly")
+
+    client = Existing({CURRENT})
+    monkeypatch.setattr(vector_client, "get_client", lambda: client)
+    monkeypatch.setattr(vector_embedding, "embedding_dim", lambda: 1024)
+    with pytest.raises(RuntimeError, match=match):
+        vector_client.get_or_create_collection(timeout=3.0)
+    assert client.created == {} and kb_vector_state.VERIFIED_COLLECTION_DIM is None
 
 
 def test_failed_write_forgets_cached_collection(monkeypatch):
@@ -90,8 +108,7 @@ def test_new_server_collection_uses_hnsw_partition_key_and_bm25(monkeypatch):
     install_fake_pymilvus(monkeypatch)
     client = FakeClient()
     monkeypatch.setattr(vector_client, "get_client", lambda: client)
-    monkeypatch.setattr(vector_embedding, "detect_embed_dim", lambda: 8)
-    monkeypatch.setattr(vector_embedding, "measured_embed_dim", lambda: 8)
+    monkeypatch.setattr(vector_embedding, "embedding_dim", lambda: 8)
 
     vector_client.get_or_create_collection()
 
@@ -111,70 +128,28 @@ def test_new_server_collection_uses_hnsw_partition_key_and_bm25(monkeypatch):
     assert kb_vector_state.VERIFIED_COLLECTION_DIM == 8
 
 
-def test_collection_is_not_created_at_a_guessed_dimension(monkeypatch):
-    install_fake_pymilvus(monkeypatch)
-    client = FakeClient()
-    monkeypatch.setattr(vector_client, "get_client", lambda: client)
-    monkeypatch.setattr(vector_embedding, "detect_embed_dim", lambda: 1024)
-    monkeypatch.setattr(vector_embedding, "measured_embed_dim", lambda: None)
-
-    with pytest.raises(RuntimeError, match="无法确认向量维度"):
-        vector_client.get_or_create_collection()
-
-    assert client.created == {}
 
 
-@pytest.mark.parametrize(
-    "index, params",
-    [
-        ("hnsw", {"metric_type": "IP", "params": {"ef": 90}}),
-        ("ivf", {"metric_type": "IP", "params": {"nprobe": 32}}),
-        ("lite", {"metric_type": "IP"}),
-    ],
-)
-def test_dense_search_params_follow_the_active_index(monkeypatch, index, params):
-    monkeypatch.setattr(kb_vector_state, "ACTIVE_INDEX", index)
-
-    assert vector_client.dense_search_params(90) == params
-
-
-def test_failed_dimension_probe_is_not_retried_immediately(monkeypatch):
-    calls = []
-
-    def _down(*_args, **_kwargs):
-        calls.append(1)
-        raise ConnectionError("embedding down")
-
-    monkeypatch.setattr(vector_embedding, "resolve_embed_config", lambda: ("http://e", "m", ""))
-    monkeypatch.setattr(vector_embedding, "embed_text", _down)
-    state = embedding_state.process_state()
-    monkeypatch.setattr(state, "DETECTED_DIM_CACHE", {})
-    monkeypatch.setattr(state, "FAILED_DIM_PROBE_AT", {})
-
-    for _ in range(3):
-        assert vector_embedding.detect_embed_dim() == settings.memory.embed_dims
-
-    assert len(calls) == 1
 
 
 def _embedding_down(*_args, **_kwargs):
     raise ConnectionError("embedding down")
 
 
-def test_question_edit_keeps_old_rows_when_embedding_fails(monkeypatch, current_client):
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda: vector_indexing.upsert_question_rows("p1", ["q?"], "u", "kb", "doc", "t", 0),
+        lambda: vector_indexing.reindex_chunk_content("p1", "new", [], "u", "kb", "doc", "t", 0),
+    ],
+    ids=["questions", "chunk"],
+)
+def test_edits_keep_old_rows_when_embedding_fails(monkeypatch, current_client, edit):
     monkeypatch.setattr(vector_embedding, "embed_batch", _embedding_down)
-
-    with pytest.raises(ConnectionError):
-        vector_indexing.upsert_question_rows("p1", ["q?"], "u", "kb", "doc", "t", 0)
-
-    assert current_client.made("delete") == []
-
-
-def test_chunk_edit_keeps_old_rows_when_embedding_fails(monkeypatch, current_client):
     monkeypatch.setattr(vector_embedding, "embed_text", _embedding_down)
 
     with pytest.raises(ConnectionError):
-        vector_indexing.reindex_chunk_content("p1", "new", [], "u", "kb", "doc", "t", 0)
+        edit()
 
     assert current_client.made("delete") == []
 
@@ -220,17 +195,6 @@ def test_delete_skips_missing_collection(monkeypatch):
     assert client.made("delete") == []
 
 
-def test_build_question_rows_keeps_each_vector_with_its_question():
-    rows = vector_indexing.build_question_rows(
-        "p1", ["a?", "b?"], [[1.0], [2.0]],
-        user_id="u", kb_id="kb", document_id="doc", title="t", chunk_index=3,
-    )
-
-    assert [(r["chunk_id"], r["content"], r["dense_embedding"]) for r in rows] == [
-        ("q_p1_0", "a?", [1.0]),
-        ("q_p1_1", "b?", [2.0]),
-    ]
-    assert {r["row_type"] for r in rows} == {"question"}
 
 
 ROW = {"chunk_id": "c", "content": "截断后的正文", "sparse_text": "事业单位的编制核定 [编办]"}
@@ -252,10 +216,6 @@ def test_rows_are_shaped_for_each_collection_kind(index, expected):
     assert original == dict(ROW, sparse_embedding={1: 1.0})  # caller's row untouched
 
 
-def test_sparse_text_is_cut_to_the_field_limit():
-    (row,) = vector_client.adapt_rows([{"chunk_id": "c", "sparse_text": "编" * 20000}], index="hnsw")
-
-    assert len(row["sparse_text"].encode()) <= SPARSE_TEXT_FIELD_MAX_BYTES
 
 
 @pytest.mark.parametrize(

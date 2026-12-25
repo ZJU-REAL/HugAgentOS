@@ -1,16 +1,16 @@
 import { useState, type ReactNode } from 'react';
 import { Dropdown } from 'antd';
-import { ChevronDown, Folder, FolderOpen, Laptop, MessageCircle, Plus } from 'lucide-react';
+import { ChevronDown, Folder, FolderOpen, Laptop, MessageCircle, Plus, Cloud, LoaderCircle, Lock, Unplug } from 'lucide-react';
 import { isLocalChat, isLocalProject, isRegisteredLocalChat } from '../../api';
 import { useChatStore } from '../../stores';
 import { useProjectStore } from '../../stores/projectStore';
 import { useHybridDualMode } from '../../stores/deploymentModeStore';
-import { localPlaneBlocked, pickLocalFolder, useLocalPlane } from '../desktop/hybrid/localPlane';
+import { localPlaneBlocked, pickLocalFolder, useLocalPlane, type LocalPlane } from '../desktop/hybrid/localPlane';
 import CreateProjectModal from '../projects/CreateProjectModal';
 import { isTeamProject, projectKindIcon } from '../projects/projectKindIcon';
 import { t } from '../../i18n';
 import { Menu, MenuDivider, MenuGroup, MenuItem, MenuSearch } from './menu';
-import { ComposerLocationMenu, LocalPlaneWaitingItem, LockedCtxItem } from './ComposerLocationMenu';
+import { ThisComputerIcon } from '../desktop/hybrid/ThisComputerIcon';
 import type { ComposerState } from './useComposerState';
 
 const GROUP_LIMIT = 5;
@@ -20,10 +20,8 @@ type ProjectRow = ComposerState['projects'][number];
 const rowIcon = (kind: string | undefined) => projectKindIcon(kind, kind === 'local' ? Laptop : Folder);
 
 /**
- * 输入框上层的项目位：新对话放进哪个项目。
- *
- * 桌面双模式下分两段：左段选位置（本机 / 云端），右段只列这个位置的项目；换位置时项目回到
- * 那一侧的「本机对话 / 云端对话」。开聊之后两段都锁定（会话已经落在某一侧，中途搬家会割裂历史）。
+ * 输入框上层的项目位：新对话放进哪个项目。桌面双模式下左段选位置，右段只列这个位置的项目。
+ * 开聊之后两段都锁定（会话已经落在某一侧，中途搬家会割裂历史）。
  */
 export function ComposerProjectMenu({ state }: { state: ComposerState }) {
   const { currentChatId, boundProjectId, boundProjectName, projects, projectOpen, setProjectOpen } = state;
@@ -49,12 +47,10 @@ export function ComposerProjectMenu({ state }: { state: ComposerState }) {
   const canCreateCloud = !state.isDesktopShell || state.canCreateCloudProject;
   const canOpenFolder = state.isDesktopShell && state.canCreateLocalProject;
   const name = boundProjectId ? boundProjectName : dual ? (local ? t('本机对话') : t('云端对话')) : t('默认');
-  // 双模式里没放进项目是对话气泡。
   const icon = dual && !boundProjectId ? <MessageCircle />
     : rowIcon(local ? 'local' : projects.find((p) => p.project_id === boundProjectId)?.kind);
   const location = dual && <ComposerLocationMenu local={local} plane={plane} waiting={waiting} locked={started} onPick={pickPlain} />;
 
-  // 开聊后位置锁定：绑定的项目不能换；双模式下没放进项目的对话也不能在云端/本机之间换（请求已落在一侧）。
   if (started && (boundProjectId || dual)) return <>{location}<LockedCtxItem icon={icon} name={name} /></>;
 
   const needle = query.trim().toLowerCase();
@@ -130,4 +126,37 @@ export function ComposerProjectMenu({ state }: { state: ComposerState }) {
       state.bindChatProject(currentChatId, projectId, created?.name || t('项目'));
     }} />
   </>;
+}
+
+function LockedCtxItem({ icon, name }: { icon: ReactNode; name: ReactNode }) {
+  return <span className="jx-composerCtx-item" title={t('对话开始后不可更改')}>{icon}<span>{name}</span><Lock className="jx-chevron" /></span>;
+}
+
+/** 本机服务启动中 / 连不上时，本机一侧那一行（不可选）。 */
+function LocalPlaneWaitingItem({ plane, checked }: { plane: LocalPlane; checked?: boolean }) {
+  return <MenuItem label={plane === 'offline' ? t('连不上本机服务') : t('本机服务正在启动')} checked={checked}
+    icon={plane === 'offline' ? <Unplug /> : <LoaderCircle className="jx-spin" />} disabled onClick={() => undefined} />;
+}
+
+function ComposerLocationMenu({ local, plane, waiting, locked, onPick }: {
+  local: boolean; plane: LocalPlane; waiting: boolean; locked: boolean; onPick: (wantLocal: boolean) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const icon = local ? <ThisComputerIcon /> : <Cloud />;
+  // 壳目前没有给出电脑名，统一写「本机」。
+  const name = local ? t('本机') : t('云端');
+  if (locked) return <LockedCtxItem icon={icon} name={name} />;
+  const pick = (wantLocal: boolean) => { setOpen(false); if (wantLocal !== local) onPick(wantLocal); };
+  return <Dropdown trigger={['click']} placement="topLeft" destroyOnHidden open={open} onOpenChange={setOpen}
+    popupRender={() => <Menu label={t('选择位置')} className="jx-locationMenu">
+      {waiting
+        ? <LocalPlaneWaitingItem plane={plane} checked={local} />
+        : <MenuItem label={t('本机')} icon={<ThisComputerIcon />} checked={local} onClick={() => pick(true)} />}
+      <MenuItem label={t('云端')} icon={<Cloud />} checked={!local} onClick={() => pick(false)} />
+    </Menu>}>
+    <button type="button" className="jx-composerCtx-item is-link" aria-haspopup="menu" aria-expanded={open}
+      aria-label={t('选择位置')}>
+      {icon}<span>{name}</span><ChevronDown className="jx-chevron" />
+    </button>
+  </Dropdown>;
 }

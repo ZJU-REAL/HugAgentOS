@@ -1,22 +1,26 @@
 """Translate neutral tool decisions; arguments remain immutable after admission."""
 from agentscope.tool._response import ToolResponse
 from core.harness.events import thaw_value
-from core.harness.hooks import DecisionKind, HookRejected, HookPaused, HookStage, Invocation
+from core.harness.hooks import DecisionKind, HookRejected, HookPaused, HookStage, Invocation, Deferred
 from core.llm.runtime.context_hook_adapter import append_hook_context
 
 
 async def _tool_admission(adapter, agent, tool_call, args, plain):
     state = agent.state
+    raw_input = getattr(tool_call, "input", None)
+    ontology_runtime = getattr(state, "ontology_runtime", None)
     outcome = await adapter.bus.run(Invocation.create(
         run_id=adapter._run_id(agent), stage=HookStage.BEFORE_TOOL,
         operation_name=str(getattr(tool_call, "name", "") or "tool"),
-        data={"tool_args": args, "raw_input": plain(getattr(tool_call, "input", None)),
-              "ontology_runtime": plain(getattr(state, "ontology_runtime", None)),
+        # Built only for a hook that reads them.
+        data={"tool_args": args, "raw_input": Deferred(lambda: plain(raw_input)),
+              "ontology_runtime": Deferred(lambda: plain(ontology_runtime)),
               "identity": {"journal_owner": getattr(state, "journal_owner", ""), "user_id": getattr(state, "user_id", ""), "chat_id": getattr(state, "chat_id", "")},
               "context_items": [], "metadata": {"tool_call_id": getattr(tool_call, "id", "")}},
     ))
     updated = outcome.invocation
-    if updated.data.get("ontology_runtime") is not None:
+    # Unpatched, the state already holds the runtime the hooks saw.
+    if "ontology_runtime" in updated.patched_fields and updated.data["ontology_runtime"] is not None:
         state.ontology_runtime = thaw_value(updated.data["ontology_runtime"])
         state.ontology_enabled = bool(state.ontology_runtime.get("enabled"))
     append_hook_context(agent, updated)

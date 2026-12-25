@@ -4,6 +4,7 @@ import uuid
 from sqlalchemy import select
 from core.db.models import ChatSession, ChatMessage
 from core.db.repository.chat import ChatMessageRepository
+from core.llm.runtime.model_steps import canonical_steps
 
 def append(db, session, role, content, metadata=None, ident=None):
     row=ChatMessageRepository(db).create({"message_id":ident or "pa_msg_"+uuid.uuid4().hex,
@@ -101,7 +102,8 @@ def history(svc, ident, before=None, limit=100):
 class StreamRecord:
     """One agent run as the chat history stores it: display segments, thinking and tool calls.
 
-    Canonical model steps are stored separately from display fields."""
+    Model steps are stored separately from display fields, in the canonical shape every
+    writer stores (each call answered at its boundary), so replay reads them as is."""
     def __init__(self):
         self.text="";self.thinking=[];self.tools=[];self.segments=[];self.last_flush=0;self.model_steps=[]
 
@@ -127,7 +129,7 @@ class StreamRecord:
         return event in {"tool_call","tool_result","model_step"} or time.monotonic()-self.last_flush>1
 
     def store(self,row,content):
-        row.model_steps=list(self.model_steps)
+        row.model_steps=canonical_steps(self.model_steps)
         row.content=content;row.thinking=list(self.thinking);row.tool_calls=list(self.tools)
         row.extra_data={
             **(row.extra_data or {}), "segments":self.segments[-300:],

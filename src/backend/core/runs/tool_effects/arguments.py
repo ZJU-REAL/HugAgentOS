@@ -55,13 +55,18 @@ def sanitize_value(value: Any, *, key: str = "") -> Any:
     return value
 
 
+def redact_tool_args(args: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The stored/displayed form of tool arguments: secrets masked, bulk withheld."""
+    by_field = mask_sensitive_data(dict(args or {}), field_patterns=REDACT_FIELDS)
+    return sanitize_value(by_field)
+
+
 def canonical_tool_args(args: Mapping[str, Any]) -> tuple[str, str, Mapping[str, Any]]:
     canonical = json.dumps(
         args or {}, sort_keys=True, separators=(",", ":"), default=str
     )
     args_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-    by_field = mask_sensitive_data(dict(args or {}), field_patterns=REDACT_FIELDS)
-    return canonical, args_hash, sanitize_value(by_field)
+    return canonical, args_hash, redact_tool_args(args)
 
 
 def stable_idempotency_key(run_id: str, tool_name: str, invocation_id: str) -> str:
@@ -76,13 +81,13 @@ def resolved_idempotency_key(
     tool_name: str,
     tool_call_id: str,
     explicit_key: Optional[str],
-) -> tuple[str, bool]:
+) -> str:
     caller_key = str(explicit_key or "").strip()
     if caller_key:
         scoped = f"{principal_scope}\x00{caller_key}".encode("utf-8")
-        return "caller:" + hashlib.sha256(scoped).hexdigest(), True
+        return "caller:" + hashlib.sha256(scoped).hexdigest()
     if not tool_call_id:
         raise errors.ToolIntentCommitError(
             "tool_call_id or explicit idempotency_key is required"
         )
-    return stable_idempotency_key(run_id, tool_name, tool_call_id), False
+    return stable_idempotency_key(run_id, tool_name, tool_call_id)

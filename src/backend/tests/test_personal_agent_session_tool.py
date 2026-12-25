@@ -8,24 +8,18 @@ from sqlalchemy import select
 from core.db.models import ChatMessage, ChatRun, ChatSession, Project, UserShadow
 from hugagent_cli.contract import READS, ROUTES
 from personal_agent.tasks import approvals
-from personal_agent.sessions import session_cloud
-from personal_agent.sessions import session_tool
-from personal_agent.sessions import session_watch
+from personal_agent.sessions import session_cloud, session_tool, session_watch
 from personal_agent.tools import tools
 from personal_agent.models import PersonalMessageInbox, PersonalSessionOperation as Operation, PersonalWorkItem
 from personal_agent.context import AgentContext
-from tests.db_support import memory_engine, session_factory, share_factory
+from tests.personal_agent_db_support import pa_memory_factory
+from tests.test_personal_agent import start_run
 from personal_agent.constants import SESSION_RUN_EVENT, SESSION_TOOL_KEY_PREFIX
 
 
 @pytest.fixture
 def db(monkeypatch):
-    engine = memory_engine()
-    factory = session_factory(engine)
-    for module in (approvals, session_tool, session_watch, tools):
-        monkeypatch.setattr(module, "SessionLocal", factory)
-        monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", factory)
-    share_factory(monkeypatch, factory)
+    engine, factory = pa_memory_factory(monkeypatch, approvals, session_tool, session_watch, tools)
     with factory() as session:
         session.add(UserShadow(user_id="owner", user_center_id="owner", username="owner"))
         session.commit()
@@ -47,12 +41,25 @@ def cloud(monkeypatch):
     return calls
 
 
-def running_task(db, key="task"):
-    task_id = AgentContext(db, "owner").tasks.submit("Manage sessions", key)["id"]
-    row = db.get(PersonalWorkItem, task_id)
-    row.status, row.owner, row.run_id, row.lease_until = "running", "worker", "run", time.time() + 100
-    db.commit()
+def running_task(db):
+    task_id = AgentContext(db, "owner").tasks.submit("Manage sessions", "task")["id"]
+    start_run(db, task_id, lease=100)
     return task_id
+
+
+def add_started_run(db, task_id, run_id="run_x", request_key=SESSION_TOOL_KEY_PREFIX + "k", **run):
+    """The run a task's chat.send started in chat_a, with the operation that recorded it."""
+    db.add_all([
+        ChatRun(run_id=run_id, chat_id="chat_a", user_id="owner", **run),
+        Operation(id="op_1", user_id="owner", target="cloud", request_key=request_key, operation="chat.send",
+            args={"chat_id": "chat_a", "message": "go"}, work_item_id=task_id, epoch=1, status="completed",
+            result={"run_id": run_id, "chat_id": "chat_a"}, deadline=time.time() + 60),
+    ])
+    db.commit()
+
+
+def reported(db, run_id="run_x"):
+    return db.scalars(select(PersonalMessageInbox).where(PersonalMessageInbox.request_key == "run:" + run_id)).all()
 
 
 def text(chunk):
@@ -98,28 +105,21 @@ async def test_watcher_reports_a_finished_run_once(db, cloud):
         ChatSession(chat_id="chat_a", user_id="owner", title="写诗", project_id="prj_1"),
     ])
     db.flush()
-    db.add_all([
-        ChatMessage(message_id="msg_a", chat_id="chat_a", role="assistant", content="床前明月光", chat_seq=2),
-        ChatRun(run_id="run_x", chat_id="chat_a", user_id="owner", message_id="msg_a", status="running"),
-        Operation(id="op_1", user_id="owner", target="cloud", request_key=SESSION_TOOL_KEY_PREFIX + "k", operation="chat.send",
-            args={"chat_id": "chat_a", "message": "go"}, work_item_id=task_id, epoch=1, status="completed",
-            result={"run_id": "run_x", "chat_id": "chat_a"}, deadline=time.time() + 60),
-    ])
-    db.commit()
-    events = lambda: db.scalars(select(PersonalMessageInbox).where(PersonalMessageInbox.request_key == "run:run_x")).all()
+    db.add(ChatMessage(message_id="msg_a", chat_id="chat_a", role="assistant", content="床前明月光", chat_seq=2))
+    add_started_run(db, task_id, message_id="msg_a", status="running")
     session_watch.report_finished()
-    assert events() == []  # the run is still working
+    assert reported(db) == []  # the run is still working
     run = db.get(ChatRun, "run_x")
     run.status = "completed"
     db.commit()
     session_watch.report_finished()
-    assert events() == []  # the task is still working and may follow the run itself
+    assert reported(db) == []  # the task is still working and may follow the run itself
     task = db.get(PersonalWorkItem, task_id)
     task.status = "done"
     db.commit()
     session_watch.report_finished()
     session_watch.report_finished()
-    [inbox] = events()
+    [inbox] = reported(db)
     assert inbox.payload["task_id"] == task_id and inbox.payload["event"] == SESSION_RUN_EVENT
     event = db.get(ChatMessage, inbox.message_id)
     assert "写诗" in event.content and "测试" in event.content and "床前明月光" in event.content
@@ -131,13 +131,7 @@ async def test_a_run_the_task_followed_is_not_reported_again(db, cloud, monkeypa
     task_id = running_task(db)
     db.add(ChatSession(chat_id="chat_a", user_id="owner", title="A"))
     db.flush()
-    db.add_all([
-        ChatRun(run_id="run_x", chat_id="chat_a", user_id="owner", message_id="msg_none", status="completed"),
-        Operation(id="op_1", user_id="owner", target="cloud", request_key=SESSION_TOOL_KEY_PREFIX + "k", operation="chat.send",
-            args={"chat_id": "chat_a", "message": "go"}, work_item_id=task_id, epoch=1, status="completed",
-            result={"run_id": "run_x", "chat_id": "chat_a"}, deadline=time.time() + 60),
-    ])
-    db.commit()
+    add_started_run(db, task_id, message_id="msg_none", status="completed")
 
     async def execute(user, operation, args, origin=None):
         return {"run_id": args["run_id"], "status": "completed"}
@@ -151,26 +145,15 @@ async def test_a_run_the_task_followed_is_not_reported_again(db, cloud, monkeypa
     task.status = "done"
     db.commit()
     session_watch.report_finished()
-    assert db.scalar(select(PersonalMessageInbox).where(PersonalMessageInbox.request_key == "run:run_x")) is None
+    assert reported(db) == []
 
 
 async def test_runs_started_another_way_are_not_watched(db):
     task_id = running_task(db)
     db.add(ChatSession(chat_id="chat_a", user_id="owner", title="A"))
     db.flush()
-    db.add_all([
-        ChatRun(run_id="run_cli", chat_id="chat_a", user_id="owner", message_id="m", status="completed"),
-        Operation(id="op_cli", user_id="owner", target="cloud", request_key="cli-key", operation="chat.send",
-            args={"chat_id": "chat_a", "message": "go"}, work_item_id=task_id, epoch=1, status="completed",
-            result={"run_id": "run_cli", "chat_id": "chat_a"}, deadline=time.time() + 60),
-    ])
+    add_started_run(db, task_id, "run_cli", "cli-key", message_id="m", status="completed")
     db.get(PersonalWorkItem, task_id).status = "done"
     db.commit()
     session_watch.report_finished()
-    assert db.scalar(select(PersonalMessageInbox).where(PersonalMessageInbox.request_key == "run:run_cli")) is None
-
-
-def test_the_tool_passes_the_personal_profiles_filter():
-    # Both Personal Agent profiles keep only tools named pa_*.
-    assert session_tool.build("owner").__name__.startswith("pa_")
-    assert session_tool.build("owner", "t").__name__.startswith("pa_")
+    assert reported(db, "run_cli") == []

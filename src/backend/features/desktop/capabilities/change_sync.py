@@ -15,13 +15,8 @@ from core.capabilities import archive as archive
 from features.desktop.capabilities import registry
 from features.desktop.capabilities import store
 from core.capabilities.constants import (
-    ARCHIVE_MAX_MEMBERS,
-    ARCHIVE_MAX_MEMBER_BYTES,
-    ARCHIVE_MAX_TOTAL_BYTES,
-    BUILTIN_PROFILE,
-    INVENTORY_NAME,
-    LOCAL_PROFILE,
-    SKILL_MD_NAME,
+    ARCHIVE_MAX_MEMBERS, ARCHIVE_MAX_MEMBER_BYTES, ARCHIVE_MAX_TOTAL_BYTES, BUILTIN_PROFILE, INVENTORY_NAME,
+    LOCAL_PROFILE, SKILL_MD_NAME,
 )
 from features.desktop.capabilities.paths import assert_managed_path
 from features.desktop.capabilities.change_merge import plan, revision, validate_files, sensitive_paths
@@ -31,19 +26,13 @@ from features.desktop.capabilities.mcp_json import McpJsonError
 from sqlalchemy.exc import SQLAlchemyError
 from core.infra.crypto import encrypt_secret, decrypt_secret
 
-
 def _key(prefix, user_id, profile, iid):
-    return (
-        prefix
-        + hashlib.sha256((str(user_id) + "\0" + str(profile) + "\0" + iid).encode()).hexdigest()
-    )
-
+    return (prefix + hashlib.sha256((str(user_id) + "\0" + str(profile) + "\0" + iid).encode()).hexdigest())
 
 def _read(key):
     with registry._session() as db:
         row = db.get(ContentBlock, key)
         return json.loads(decrypt_secret(row.payload["encrypted"])) if row else None
-
 
 def _save(key, payload):
     payload = {"encrypted": encrypt_secret(json.dumps(payload))}
@@ -54,10 +43,8 @@ def _save(key, payload):
         else:
             row.payload = payload
 
-
 def cloud_request(state, method, kind, key, body=None):
     from features.desktop.bridge.identity import cloud_headers, require_current_account
-
     require_current_account(state)
     url = (
         state["cloud_base"].rstrip("/")
@@ -72,16 +59,8 @@ def cloud_request(state, method, kind, key, body=None):
         raise HTTPException(502, detail="云端暂不可用，本地修改已保留") from exc
     require_current_account(state)
     if response.status_code >= 400:
-        messages = {
-            403: "没有提交该云端能力的权限",
-            404: "云端尚未支持此同步接口，或能力不可访问",
-            409: "云端版本已变化，请重新比较",
-            422: "云端未接受该能力配置",
-        }
-        raise HTTPException(
-            response.status_code,
-            detail=messages.get(response.status_code, "云端提交失败，本地修改已保留"),
-        )
+        messages = {403: "没有提交该云端能力的权限", 404: "云端尚未支持此同步接口，或能力不可访问", 409: "云端版本已变化，请重新比较", 422: "云端未接受该能力配置"}
+        raise HTTPException(response.status_code, detail=messages.get(response.status_code, "云端提交失败，本地修改已保留"),)
     try:
         data = response.json()["data"]
         validate_files(data["files"])
@@ -91,13 +70,8 @@ def cloud_request(state, method, kind, key, body=None):
     except (KeyError, TypeError, ValueError, CapabilityError) as exc:
         raise HTTPException(502, detail="云端返回内容无法验证，本地文件已保留") from exc
 
-
 def locate(user_id, iid, rows=None):
-    """Authorize one installation: ``(kind, cloud key, connector files, package directory)``.
-
-    A connector is a few lines and comes back read; a package comes back as its
-    directory, so a listing can tell whether it changed without reading every byte.
-    """
+    """Authorize one installation: ``(kind, cloud key, connector files, package directory)``."""
     try:
         kind, profile, key = iid.split(":", 2)
     except ValueError as exc:
@@ -114,7 +88,6 @@ def locate(user_id, iid, rows=None):
         if profile == LOCAL_PROFILE:
             from core.db.models import AdminMcpServer
             from core.capabilities.mcp.management import decrypt_mcp_headers
-
             with registry._session() as db:
                 row = db.get(AdminMcpServer, key)
                 if row is None or row.owner_user_id != str(user_id):
@@ -136,7 +109,6 @@ def locate(user_id, iid, rows=None):
         elif profile == "local-json":
             from features.desktop.capabilities.mcp_json import load
             from features.desktop.capabilities.paths import mcp_json_path
-
             doc = load()
             raw = assert_managed_path(mcp_json_path()).read_bytes()
             if hashlib.sha256(raw).hexdigest() != doc.digest:
@@ -146,12 +118,7 @@ def locate(user_id, iid, rows=None):
             raise HTTPException(422, detail="请先建立本机连接器配置，再提交本地变更")
         if spec is None:
             raise HTTPException(404, detail="本机连接器不存在")
-        return (
-            kind,
-            key,
-            {"connector.json": json.dumps(spec, ensure_ascii=False, sort_keys=True, indent=2)},
-            None,
-        )
+        return (kind, key, {"connector.json": json.dumps(spec, ensure_ascii=False, sort_keys=True, indent=2)}, None,)
     if inst is None or inst.payload.get("owner_user_id") not in (None, "", str(user_id)):
         raise HTTPException(404, detail="能力不存在或不可访问")
     if inst.payload.get("discovered_path"):
@@ -162,7 +129,6 @@ def locate(user_id, iid, rows=None):
             raise HTTPException(409, detail="本机文件缺失，无法比较")
         path = comp.path
     return kind, inst.payload.get("cloud_install_id") or key, None, path
-
 
 def read_package(path):
     entries = [(name, file) for name, file in archive.iter_files(path) if name != INVENTORY_NAME]
@@ -176,11 +142,9 @@ def read_package(path):
     files = {name: encode_upload(name, file.read_bytes()) for name, file in entries}
     return validate_files(files)
 
-
 def source(user_id, iid):
     kind, key, files, path = locate(user_id, iid)
     return kind, key, read_package(path) if files is None else files, path
-
 
 def preview(user_id, iid, state):
     kind, key, files, _ = source(user_id, iid)
@@ -201,7 +165,6 @@ def preview(user_id, iid, state):
     result = plan(base_files, files, remote["files"])
     token = uuid.uuid4().hex
     from features.desktop.bridge.identity import account_scope
-
     with account_scope(state):
         _save(
             "cap-change-preview:" + token,
@@ -228,37 +191,28 @@ def preview(user_id, iid, state):
         "sensitive_paths": sorted(set(sensitive_paths(files) + sensitive_paths(remote["files"]))),
     }
 
-
 def _apply_local(user_id, iid, files, path, expected_revision):
     import os
     from features.desktop.capabilities.paths import require_root, revision_for_hash
     from core.capabilities.skills.binary_files import decode_binary, is_binary_value
     from core.capabilities.manifest_protocol import skill_content_hash, entity_content_hash
-
     kind, profile, key = iid.split(":", 2)
     if kind == "mcp":
         if profile != "local-json":
             raise HTTPException(409, detail="云端已保存，请在本机连接器编辑器确认合并配置")
         from features.desktop.capabilities.mcp_json import load, write, _validate_local_server
         from features.desktop.capabilities.paths import mcp_json_path
-
         spec = json.loads(files["connector.json"])
         _validate_local_server(key, spec)
         doc = load()
         raw = assert_managed_path(mcp_json_path()).read_bytes()
-        if (
-            hashlib.sha256(raw).hexdigest() != doc.digest
-            or revision(source(user_id, iid)[2]) != expected_revision
-        ):
+        if (hashlib.sha256(raw).hexdigest() != doc.digest or revision(source(user_id, iid)[2]) != expected_revision):
             raise HTTPException(409, detail="连接器配置已变化，请重新比较")
         doc.local = json.loads(raw)["local"]["servers"]
         doc.local[key] = spec
         write(doc, expected_generation=doc.generation)
         return
-    decoded = {
-        name: decode_binary(value) if is_binary_value(value) else value
-        for name, value in files.items()
-    }
+    decoded = {name: decode_binary(value) if is_binary_value(value) else value for name, value in files.items()}
     digest = (
         skill_content_hash(
             files.get(SKILL_MD_NAME, ""), {k: v for k, v in files.items() if k != SKILL_MD_NAME}
@@ -269,9 +223,7 @@ def _apply_local(user_id, iid, files, path, expected_revision):
     inst = registry.get(iid)
     if inst.payload.get("discovered_path"):
         stage = assert_managed_path(path.parent / ("change-stage-" + uuid.uuid4().hex))
-        backup = assert_managed_path(
-            require_root() / ".capabilities" / "change-backups" / uuid.uuid4().hex
-        )
+        backup = assert_managed_path(require_root() / ".capabilities" / "change-backups" / uuid.uuid4().hex)
         backup.parent.mkdir(parents=True, exist_ok=True)
         archive.write_files(stage, decoded)
         if os.name != "nt":
@@ -299,10 +251,8 @@ def _apply_local(user_id, iid, files, path, expected_revision):
         )
         skills.bump_view_generation()
 
-
 def commit(user_id, token, choices, state, *, acknowledge_sensitive=False, fork_key=None):
     from features.desktop.capabilities.change_merge import resolve
-
     record_key = "cap-change-preview:" + token
     record = _read(record_key)
     request_hash = revision(
@@ -355,10 +305,7 @@ def commit(user_id, token, choices, state, *, acknowledge_sensitive=False, fork_
             "create_only": bool(fork_key or not record["remote"].get("exists")),
         },
     )
-    if (
-        response.get("revision") != revision(response.get("files", {}))
-        or response.get("files") != files
-    ):
+    if (response.get("revision") != revision(response.get("files", {})) or response.get("files") != files):
         raise HTTPException(502, detail="云端提交回执无法验证，请重新比较后确认状态")
     result = {
         "uploaded": True,
@@ -370,7 +317,6 @@ def commit(user_id, token, choices, state, *, acknowledge_sensitive=False, fork_
     # A remote success is never retried as a new write merely because local
     # reconciliation failed. Keep its receipt and leave newer local edits alone.
     from features.desktop.bridge.identity import account_scope
-
     with account_scope(state):
         record["result"] = result
         record["request_hash"] = request_hash
@@ -387,9 +333,7 @@ def commit(user_id, token, choices, state, *, acknowledge_sensitive=False, fork_
             try:
                 _, _, latest, _ = source(user_id, record["install_id"])
                 if revision(latest) == revision(local):
-                    _apply_local(
-                        user_id, record["install_id"], response["files"], path, revision(local)
-                    )
+                    _apply_local(user_id, record["install_id"], response["files"], path, revision(local))
                     result["local_applied"] = True
             except (OSError, ValueError, HTTPException, CapabilityError, McpJsonError):
                 pass
@@ -397,11 +341,9 @@ def commit(user_id, token, choices, state, *, acknowledge_sensitive=False, fork_
         _save(record_key, record)
     return result
 
-
 def record_downloaded(inst):
     """Called only after package bytes match the authenticated manifest."""
     import logging
-
     try:
         user_id = skill_account.current_local_user_id()
         if not user_id:

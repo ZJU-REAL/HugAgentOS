@@ -10,6 +10,8 @@ Explicit resume requires confirmation that the previous process exited or never 
 
 Legacy detached-shell jobs have no reliable process reference and cannot safely resume directly. Cancellation revokes their callback rights and reports that process termination is unconfirmed. Create a new job explicitly after confirming that the old process ended.
 
+The sandbox probes which backend base the runner reports to. Candidates are `BACKEND_INTERNAL_URL`, `FRONTEND_INTERNAL_API_URL` and `HOST_GATEWAY_API_URL`. The first one whose `/health` answers is used; if none answers, the job is refused. `JOB_CALLBACK_URL` skips probing and is used as given. The backend process remembers the probed base per sandbox instance, so later jobs in the same sandbox skip the probe. A recreated sandbox has a new instance identity and is probed again. When a job launched through the remembered base never sends its startup acknowledgement, the entry is dropped and the next job probes again. The job's OS sandbox policy is part of the key, because it can cut network access.
+
 Internal callbacks authenticate and update the ledger within the same row-locked transaction, fencing stale tokens and preventing concurrent lost updates. The runner atomically writes a terminal receipt before sending its final callback, allowing monitoring to settle the job even if callback delivery fails.
 
 ## Derived main agents

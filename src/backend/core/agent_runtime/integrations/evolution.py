@@ -73,20 +73,10 @@ async def assemble_episode_after_turn(
         from core.db.threads import run_db
 
         evidence_agent = _runtime_evidence_agent(agent)
-        bundle = (
-            getattr(
-                evidence_agent,
-                "evidence_bundle",
-                getattr(evidence_agent, "_jx_asset_bundle", None),
-            )
-            if evidence_agent is not None
-            else None
+        bundle = getattr(
+            evidence_agent, "evidence_bundle", getattr(evidence_agent, "_jx_asset_bundle", None)
         )
-        selection = (
-            getattr(evidence_agent, "_jx_skill_selection", None)
-            if evidence_agent is not None
-            else None
-        )
+        selection = getattr(evidence_agent, "_jx_skill_selection", None)
         # The rendered memory block has already discarded ids, scores and ranks;
         # the retrieval task's recorded result is the only place they still exist.
         retrieval = get_last_retrieval(memory_task)

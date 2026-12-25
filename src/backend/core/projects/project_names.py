@@ -1,6 +1,6 @@
 """Project folder names and local workspace slugs."""
 from __future__ import annotations
-from typing import List
+from typing import List, Tuple
 
 def slugify(name: str) -> str:
     """Lowercase, ASCII-safe, hyphen-joined slug for the local sandbox mount name."""
@@ -25,3 +25,15 @@ def next_available_folder_name(base: str, existing: List) -> str:
     while f"{base} ({index})" in used:
         index += 1
     return f"{base} ({index})"
+
+
+def clean_folder_name(name: str) -> Tuple[bool, str]:
+    """``(True, cleaned name)``, or ``(False, reason)``; personal and team folders share the rule."""
+    cleaned = (name or "").strip()
+    if not cleaned:
+        return False, "文件夹名称不能为空"
+    if len(cleaned) > 255:
+        return False, "文件夹名称过长"
+    if "/" in cleaned or "\\" in cleaned or any(ord(c) < 32 for c in cleaned) or cleaned in (".", ".."):
+        return False, "文件夹名称非法（不能包含 / 或仅为 . / ..）"
+    return True, cleaned

@@ -2,18 +2,13 @@
 
 from __future__ import annotations
 
-import logging
 import re
 from typing import Any, Dict, List, Optional
 from features.workbench.constants import UI_ID_RE, UI_TOOL_RE, VIEW_KINDS
 
-logger = logging.getLogger(__name__)
-
-
 # ``tabs`` nests child views; depth is capped so a manifest cannot build an
 # unbounded render tree.
 MAX_TABS_DEPTH = 2
-
 
 ACTION_TRIGGERS = ("node", "item", "primary")
 
@@ -24,7 +19,6 @@ _POINTER_RE = re.compile(r"^\$(root|node|item)?(\.[^.\[\]]+(\[\])?)*$")
 
 MAX_CONTRIBUTIONS_PER_KIND = 200
 
-
 class _Dropper:
     """Collects per-contribution rejects so they can surface in the import report."""
 
@@ -34,20 +28,10 @@ class _Dropper:
     def drop(self, kind: str, name: str, reason: str) -> None:
         self.dropped.append({"type": f"ui.{kind}", "name": name, "reason": reason})
 
-
 def _text(value: Any, *, max_len: int = 400) -> str:
     return str(value).strip()[:max_len] if isinstance(value, (str, int, float)) else ""
 
-
 def _i18n_text(value: Any, *, max_len: int = 400) -> Any:
-    """A display string or an i18n map ``{"zh-CN": ..., "en": ...}``.
-
-    Decision 1 of the design doc: the contract accepts both, because plugin
-    manifests are authored in Chinese today while the product already ships an
-    English locale — a Chinese-only contract would render mixed-language UI.
-    Resolution order is handled on the frontend: current locale → zh-CN → first
-    available value.
-    """
     if isinstance(value, str):
         return value.strip()[:max_len]
     if isinstance(value, dict):
@@ -59,15 +43,11 @@ def _i18n_text(value: Any, *, max_len: int = 400) -> Any:
         return out or ""
     return ""
 
-
 def _pointer(value: Any) -> str:
-    """One field-mapping pointer; '' when it is not valid pointer grammar."""
     text = value.strip() if isinstance(value, str) else ""
     return text if text and len(text) <= 200 and _POINTER_RE.match(text) else ""
 
-
 def _mapping(value: Any, *, depth: int = 0) -> Dict[str, Any]:
-    """A view's ``map`` block: pointers, literals, string lists, or nested view specs."""
     if not isinstance(value, dict) or depth > MAX_TABS_DEPTH:
         return {}
     out: Dict[str, Any] = {}
@@ -77,63 +57,41 @@ def _mapping(value: Any, *, depth: int = 0) -> Dict[str, Any]:
         if isinstance(raw, str):
             # Pointers start with "$"; anything else is a literal (unit, kind, …).
             out[key] = _pointer(raw) or (raw.strip()[:200] if not raw.startswith("$") else "")
-        elif isinstance(raw, bool):
-            out[key] = raw
-        elif isinstance(raw, (int, float)):
+        elif isinstance(raw, (bool, int, float)):
             out[key] = raw
         elif isinstance(raw, list):
-            items = [
-                _child_spec(x, depth=depth + 1) if isinstance(x, dict) else _text(x)
-                for x in raw[:64]
-            ]
+            items = [_child_spec(x, depth=depth + 1) if isinstance(x, dict) else _text(x) for x in raw[:64]]
             out[key] = [x for x in items if x]
         elif isinstance(raw, dict):
-            child = _child_spec(raw, depth=depth + 1)
-            if child:
+            if child := _child_spec(raw, depth=depth + 1):
                 out[key] = child
     return {k: v for k, v in out.items() if v not in ("", [], {})}
 
-
 def _child_spec(value: Any, *, depth: int) -> Dict[str, Any]:
-    """A nested view spec inside ``tabs`` (or any composite map slot)."""
     if not isinstance(value, dict) or depth > MAX_TABS_DEPTH:
         return {}
     view = _text(value.get("view"), max_len=32)
     out: Dict[str, Any] = {}
-    label = _i18n_text(value.get("label"))
-    if label:
+    if label := _i18n_text(value.get("label")):
         out["label"] = label
     if view:
         if view not in VIEW_KINDS:
             return {}
         out["view"] = view
         out["map"] = _mapping(value.get("map"), depth=depth)
-        actions = _actions(value.get("actions"))
-        if actions:
+        if actions := _actions(value.get("actions")):
             out["actions"] = actions
     elif not out:
         return {}
     return out
 
-
 def _string_list(value: Any, *, pattern: Optional[re.Pattern] = None, limit: int = 64) -> List[str]:
     if not isinstance(value, list):
         return []
-    out = []
-    for item in value[:limit]:
-        text = _text(item, max_len=128)
-        if text and (pattern is None or pattern.match(text)):
-            out.append(text)
-    return out
-
+    texts = (_text(item, max_len=128) for item in value[:limit])
+    return [text for text in texts if text and (pattern is None or pattern.match(text))]
 
 def _actions(value: Any) -> List[Dict[str, Any]]:
-    """``actions[]``: click a thing → call a data source → render the result.
-
-    Decision 3 of the design doc: this used to be ``tree-graph``'s private
-    ``node_action`` field. It is promoted here because "drill down from an item"
-    is something ``list`` / ``ranking`` / ``gallery`` need just as much.
-    """
     if not isinstance(value, list):
         return []
     out: List[Dict[str, Any]] = []
@@ -166,16 +124,10 @@ def _actions(value: Any) -> List[Dict[str, Any]]:
             # not have to guess or translate.
             if result.get("paged"):
                 result["page_param"] = _text(result_raw.get("page_param"), max_len=64) or "page"
-                result["page_size_param"] = (
-                    _text(result_raw.get("page_size_param"), max_len=64) or "page_size"
-                )
+                result["page_size_param"] = (_text(result_raw.get("page_size_param"), max_len=64) or "page_size")
                 result["page_size"] = _clamp_int(result_raw.get("page_size"), 10, 1, 100)
-            # Drill-panel chrome the plugin words itself: column headers and
-            # state texts (pending / loading / empty / total). Purely display —
-            # the material renders its layout, the plugin supplies the words.
-            columns = [
-                c for c in (_i18n_text(x) for x in (result_raw.get("columns") or [])[:8]) if c
-            ]
+            # Drill-panel column headers and state texts (pending / loading / empty / total).
+            columns = [c for c in (_i18n_text(x) for x in (result_raw.get("columns") or [])[:8]) if c]
             if columns:
                 result["columns"] = columns
             texts: Dict[str, Any] = {}
@@ -222,9 +174,7 @@ def _actions(value: Any) -> List[Dict[str, Any]]:
         )
     return out
 
-
 def _safe_relpath(path: str) -> str:
-    """Normalize a package-relative path, rejecting absolute paths and traversal."""
     text = (path or "").strip().replace("\\", "/")
     if not text or text.startswith("/") or ":" in text:
         return ""
@@ -237,18 +187,15 @@ def _safe_relpath(path: str) -> str:
         parts.append(seg)
     return "/".join(parts)
 
-
 def _clamp_int(value: Any, default: int, low: int, high: int) -> int:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return default
     return max(low, min(high, int(value)))
 
-
 def _clamp_num(value: Any, default: float, low: float, high: float) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return default
     return max(low, min(high, float(value)))
-
 
 def _iter_entries(entries: Any) -> List[Dict[str, Any]]:
     if not isinstance(entries, list):

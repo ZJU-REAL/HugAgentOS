@@ -1,5 +1,4 @@
-// Application and tray menu templates (test/parity records the items,
-// order, ids and accelerators users know). Pure: only type imports from electron, so test/parity can import it under plain Node.
+// Application and tray menu templates. Pure: only type imports from electron, so plain Node unit tests can import it.
 import type { MenuItemConstructorOptions } from 'electron';
 import type { ShellRuntime } from '../app/types.ts';
 import type { ProvisionMode } from '../contracts/index.ts';
@@ -38,23 +37,22 @@ export function hiddenTitlebarActions(flags: MenuFlags): string[] {
   ];
 }
 
-export interface AppMenuTemplateContext extends MenuFlags {
+interface AppMenuTemplateContext extends MenuFlags {
   brand: string;
 }
 
 /** macOS application menu. `click` receives the menu action id. */
-export function appMenuTemplate(ctx: AppMenuTemplateContext, click: (id: string) => void = () => {}): MenuItemConstructorOptions[] {
+export function appMenuTemplate(ctx: AppMenuTemplateContext, click: (id: string) => void): MenuItemConstructorOptions[] {
   const name = ctx.brand;
-  const flags: MenuFlags = { hybrid: ctx.hybrid, localCapable: ctx.localCapable, website: ctx.website };
   const m = uiStrings.menu;
   const p = uiStrings.macPredefined;
   const item = (id: string, label: string, accelerator?: string): MenuItemConstructorOptions => ({ id, label, ...(accelerator ? { accelerator } : {}), click: () => click(id) });
   const sep: MenuItemConstructorOptions = { type: 'separator' };
 
   const file: MenuItemConstructorOptions[] = [item('new_window', m.newWindow, 'CmdOrCtrl+Shift+N'), item('new_chat', m.newChat)];
-  if (!flags.hybrid) file.push(item('run_mode', m.runMode));
-  if (flags.localCapable) file.push(item('open_folder', m.openFolder));
-  if (!flags.hybrid) file.push(item('local_server', m.localServer));
+  if (!ctx.hybrid) file.push(item('run_mode', m.runMode));
+  if (ctx.localCapable) file.push(item('open_folder', m.openFolder));
+  if (!ctx.hybrid) file.push(item('local_server', m.localServer));
   file.push(sep, { role: 'quit', label: fmt(p.quit, { name }) });
 
   const menus: MenuItemConstructorOptions[] = [
@@ -103,12 +101,11 @@ export function appMenuTemplate(ctx: AppMenuTemplateContext, click: (id: string)
     { label: m.window, submenu: [{ role: 'minimize', label: p.minimize }, { role: 'zoom', label: p.maximize }] },
   ];
   // Help holds only the website item: without a website there is no Help menu.
-  if (flags.website) menus.push({ label: m.help, submenu: [item('website', m.website)] });
+  if (ctx.website) menus.push({ label: m.help, submenu: [item('website', m.website)] });
   return menus;
 }
 
-
-export interface TrayActions {
+interface TrayActions {
   show(): void;
   newChat(): void;
   checkUpdate(): void;
@@ -117,14 +114,13 @@ export interface TrayActions {
 }
 
 /** Tray menu: five items with `tray_*` action ids. */
-export function trayMenuTemplate(_ctx: { brand: string }, actions?: TrayActions): MenuItemConstructorOptions[] {
+export function trayMenuTemplate(actions: TrayActions): MenuItemConstructorOptions[] {
   const t = uiStrings.tray;
-  const on = (fn?: () => void) => (fn ? { click: () => fn() } : {});
   return [
-    { id: 'show', label: t.show, ...on(actions?.show) },
-    { id: 'tray_new_chat', label: t.newChat, ...on(actions?.newChat) },
-    { id: 'tray_check_update', label: t.checkUpdate, ...on(actions?.checkUpdate) },
-    { id: 'ask_close', label: t.askClose, ...on(actions?.askClose) },
-    { id: 'quit', label: t.quit, ...on(actions?.quit) },
+    { id: 'show', label: t.show, click: () => actions.show() },
+    { id: 'tray_new_chat', label: t.newChat, click: () => actions.newChat() },
+    { id: 'tray_check_update', label: t.checkUpdate, click: () => actions.checkUpdate() },
+    { id: 'ask_close', label: t.askClose, click: () => actions.askClose() },
+    { id: 'quit', label: t.quit, click: () => actions.quit() },
   ];
 }

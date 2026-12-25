@@ -74,6 +74,7 @@
       "pin_to_workspace",
       "read_artifact",
       "read_chat",
+      "read_image",
       "view_text_file"
     ],
     "skills": [

@@ -1,17 +1,4 @@
-"""Read-only, account-scoped desktop update detection.
-
-A global cache epoch is not evidence of a change in this account. Compare the
-actual manifests with the accepted local snapshots; never reconcile or download.
-
-A check is meant to be cheap enough to run in the background:
-
-- each kind is revalidated with ``If-None-Match`` (no ``Cache-Control: no-cache``),
-  so an unchanged account costs the cloud a cached-revision compare and a 304;
-- the four manifests are fetched in parallel, and no lock is held across IO;
-- when every revision matches, nothing is copied or hashed. Only a kind whose
-  revision differs has its entries compared by content, because a revision also
-  covers enable toggles and order, which are not updates for this device.
-"""
+"""Read-only, account-scoped desktop update detection."""
 
 from __future__ import annotations
 from features.desktop.bridge import client as bridge_client
@@ -29,12 +16,7 @@ from features.desktop.bridge import skills as skills
 from core.capabilities.manifest_protocol import canonical_hash, validate_manifest, validate_skill_manifest, validate_entity_manifest
 
 KINDS = ("mcp", "skill", "agent", "plugin")
-_PATHS = {
-    "mcp": "manifest",
-    "skill": "skills/manifest",
-    "agent": "agents/manifest",
-    "plugin": "plugins/manifest",
-}
+_PATHS = {"mcp": "manifest", "skill": "skills/manifest", "agent": "agents/manifest", "plugin": "plugins/manifest"}
 
 # Guards only the in-memory caches below; never held across network IO.
 _lock = threading.Lock()
@@ -47,17 +29,13 @@ _cache_result: dict[str, Any] = {"changed": None}
 _equivalent: Dict[str, Tuple[str, str]] = {}
 CHECK_INTERVAL_SECONDS = 60.0
 
-
 def _mcp_revision() -> Optional[str]:
     with bridge_client_state.manifest_lock:
         manifest = bridge_client_state.manifest
         return None if manifest is None else str(manifest.get("revision") or "")
 
-
 def _revisions() -> Dict[str, Optional[str]]:
-    """Accepted local revisions, read without copying any manifest."""
     return {"mcp": _mcp_revision(), "skill": skills.synced_revision(), **bundles.synced_revisions()}
-
 
 def _snapshot(kind: str) -> Optional[Dict[str, Any]]:
     if kind == "mcp":
@@ -65,7 +43,6 @@ def _snapshot(kind: str) -> Optional[Dict[str, Any]]:
     if kind == "skill":
         return skills.synced_manifest()
     return bundles.synced_manifests().get(kind)
-
 
 def _content(manifest):
     # Initial cloud toggles do not override this device's choices. Only remove
@@ -76,9 +53,7 @@ def _content(manifest):
         for entry in entries
     )
 
-
 def _fetch(st, kind, etag_revision) -> Optional[Dict[str, Any]]:
-    """The cloud manifest, or None when the cloud confirms ``etag_revision`` (304)."""
     response = cloud_http.get(
         f"{st['cloud_base']}/api/v1/desktop/capability/{_PATHS[kind]}",
         headers={**bridge_identity.cloud_headers(st), "If-None-Match": f'"{etag_revision}"'},
@@ -95,7 +70,6 @@ def _fetch(st, kind, etag_revision) -> Optional[Dict[str, Any]]:
         return validate_skill_manifest(raw)
     return validate_entity_manifest(raw, kind)
 
-
 def _kind_changed(st, kind: str, local_revision: str, etag_revision: str) -> bool:
     remote = _fetch(st, kind, etag_revision)
     if remote is None or remote["revision"] == local_revision:
@@ -110,7 +84,6 @@ def _kind_changed(st, kind: str, local_revision: str, etag_revision: str) -> boo
     with _lock:
         _equivalent[kind] = (local_revision, remote["revision"])
     return False
-
 
 def check(st: dict[str, Any]) -> dict[str, Any]:
     """Return changed=None when comparison is unavailable, never a false update."""

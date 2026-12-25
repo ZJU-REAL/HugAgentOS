@@ -12,12 +12,8 @@ interface CitedTextBodyProps {
 }
 
 /**
- * 长正文详情体：把被引用的那一段找出来、高亮、只展示它附近的内容。
- *
- * 起因是引用打开卡片后「永远从头显示」——正文两万字、引用的是最后一段时，
- * 用户看到的仍是开头，等于没打开。现在改为以命中处取景（上下文续展交给
- * WindowedText），并把滚动条送到跟前；设 scrollTop 而不是 scrollIntoView，
- * 免得连带把整个页面 / 弹窗一起滚走。
+ * 长正文详情体：以被引用的那一段取景并高亮（上下文续展交给 WindowedText），再把滚动条送到跟前。
+ * 设 scrollTop 而不是 scrollIntoView，免得连带把整个页面 / 弹窗一起滚走。
  */
 export function CitedTextBody({ text, highlight, className }: CitedTextBodyProps) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -49,5 +45,3 @@ export function CitedTextBody({ text, highlight, className }: CitedTextBodyProps
     </div>
   );
 }
-
-export default CitedTextBody;

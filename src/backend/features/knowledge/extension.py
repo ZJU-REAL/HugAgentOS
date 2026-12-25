@@ -3,12 +3,10 @@ NAME = "knowledge"
 def setup():
     return True
 
-
 def register_catalog_options():
     from core.harness.registry.catalog_options import register_catalog_options as register
     from features.knowledge.catalog_options import list_options
     register("kb_spaces", list_options)
-
 
 def register_retrieval_context():
     from core.harness.registry.retrieval_context import register_retrieval_access_filter

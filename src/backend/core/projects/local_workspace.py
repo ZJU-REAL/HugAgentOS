@@ -16,21 +16,21 @@ def project_directory(scope, *, validate=True) -> str:
     return str(root)
 
 
-def validate_current_project(scope, actor, *, write=False):
-    """Reject stale scopes after deletion/rebinding; never switch an active run."""
-    from core.db.engine import SessionLocal
-    from core.projects.source import ProjectSourceService
+def local_scope_error(scope, access):
+    """Reject a stale local scope after deletion or rebinding; never switch an active run.
 
-    with SessionLocal() as db:
-        project = ProjectSourceService(db).authorized_project(
-            scope.project_id, actor or "", write=write
-        )
-        raw = ((project.extra_data or {}).get("local") or {}).get("path")
-        if project.kind != "local" or not raw:
+    ``access`` holds the stored binding; the folder itself is checked live.
+    Returns the tool error payload, or None when the scope is still current.
+    """
+    try:
+        if access.kind != "local" or not access.local_path:
             raise HTTPException(409, "本地项目绑定已失效，请重新打开项目会话")
         expected = project_directory(scope)
-        if str(Path(raw).expanduser().resolve()) != expected:
+        if str(Path(access.local_path).expanduser().resolve()) != expected:
             raise HTTPException(409, "本地项目路径已变更，请重新打开项目会话")
+    except (HTTPException, ValueError, OSError) as exc:
+        return {"error": str(getattr(exc, "detail", exc)), "status": getattr(exc, "status_code", 409)}
+    return None
 
 
 def child_project_context(runtime, *, builtin=False):

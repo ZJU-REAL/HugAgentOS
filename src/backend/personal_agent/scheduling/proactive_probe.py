@@ -23,6 +23,7 @@ from sqlalchemy import Text, and_, exists, func, or_, select
 
 from core.db.models import ChatMessage, ChatRun, ChatSession, Project
 from core.db.reserved_chats import ordinary_chat_filter
+from core.infra.time import as_utc
 from core.runs.constants import BACKGROUND_RUN_KINDS, LIVE_STATUSES
 from personal_agent.models import PersonalSessionOperation, PersonalWorkItem
 from personal_agent.constants import HEARTBEAT_KEY_PREFIX, RETELL_SEC
@@ -66,13 +67,10 @@ def _dt(epoch):
     return datetime.fromtimestamp(epoch, timezone.utc)
 
 def _epoch(moment):
-    if moment is None: return None
-    return (moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)).timestamp()
+    return as_utc(moment).timestamp() if moment is not None else None
 
 def _line(text, limit):
     return " ".join((text or "").split())[:limit]
-
-# ---------------------------------------------------------------- whose rows
 
 def own_chats(uid):
     """The owner's ordinary chats: not deleted, not a module's reserved chat (the agent's own
@@ -102,14 +100,10 @@ def _reviewable(uid):
     return and_(own_chats(uid), ChatSession.channel_id.is_(None),
         or_(ChatSession.extra_data.is_(None), ~func.cast(ChatSession.extra_data, Text).contains('"automation_run"')))
 
-def _not_proactive():
-    return ~PersonalWorkItem.request_key.like(HEARTBEAT_KEY_PREFIX + "%")
-
-# ---------------------------------------------------------------- new since the last check
-
 def failed_tasks(db, agent, since):
     rows = db.scalars(select(PersonalWorkItem).where(PersonalWorkItem.agent_id == agent.id, PersonalWorkItem.status == "failed",
-        PersonalWorkItem.updated_at > _dt(since), _not_proactive()).order_by(PersonalWorkItem.updated_at.desc()).limit(MAX_ITEMS)).all()
+        PersonalWorkItem.updated_at > _dt(since), ~PersonalWorkItem.request_key.like(HEARTBEAT_KEY_PREFIX + "%"))
+        .order_by(PersonalWorkItem.updated_at.desc()).limit(MAX_ITEMS)).all()
     return [{"ref": "task:" + row.id, "title": _line(row.label_text, TITLE_CHARS),
              "reason": _line(row.waiting_reason or row.result, ERROR_CHARS)} for row in rows]
 
@@ -168,8 +162,6 @@ def audit_chats(db, agent, now):
     rows = db.execute(_settled_chats(agent.user_id, now).where(ChatSession.last_message_at > _dt(now - AUDIT_WINDOW_SEC))
         .order_by(ChatSession.last_message_at.desc()).limit(AUDIT_CHATS)).all()
     return [_chat_item(row) for row in rows]
-
-# ---------------------------------------------------------------- still standing
 
 def _waiting(db, agent, older_than):
     return db.scalars(select(PersonalWorkItem).where(PersonalWorkItem.agent_id == agent.id, PersonalWorkItem.status == "waiting",
@@ -244,8 +236,6 @@ def _declined(item, declined):
     """Whether a lead names a chat that has no message since an action in it was refused."""
     parts = item["ref"].split(":")
     return parts[0] == "chat" and len(parts) > 1 and parts[1] in declined and (item.get("at") or 0) <= declined[parts[1]]
-
-# ---------------------------------------------------------------- mail
 
 def mail_account(db, agent):
     """The owner's IMAP account when email is on and connected, else None. Same conditions as tools/email.connection."""
@@ -343,8 +333,6 @@ def mail_counts(account, since, now, told=()):
         log.info("Proactive mail count failed (%s)", type(exc).__name__)
     return None, None
 
-# ---------------------------------------------------------------- the probe
-
 LISTS = ("tasks", "runs", "chats", "approvals", "waiting", "hollow", "open")
 
 def refs_of(found):
@@ -355,7 +343,7 @@ def probe(db, agent, hb, window, now, mail=(None, None)):
     """Leads for a proactive check: what changed since the last one, and what has been standing for a while.
     Leads are not the whole picture; only the idle check is decided by them. mail is mail_counts()'s
     result, read before the row lock."""
-    from personal_agent.scheduling.heartbeat import hidden_refs
+    from personal_agent.scheduling.proactive_told import hidden_refs
     since = (hb.get("proactive") or {}).get("last_at") or now - 86400
     skip = agent_runs(db, agent.user_id, now - RUN_KEEP_SEC - 86400)
     changed = {                                             # new since the last proactive check
@@ -390,8 +378,6 @@ def probe(db, agent, hb, window, now, mail=(None, None)):
         found["nominated"] = refs_of(found)
         found["candidates"] = [item for item in audit_chats(db, agent, now) if item["ref"] not in hide and not _declined(item, declined)]
     return found
-
-# ---------------------------------------------------------------- for the model
 
 def _when(epoch, zone):
     return datetime.fromtimestamp(epoch, zone).strftime("%m-%d %H:%M") if epoch else ""

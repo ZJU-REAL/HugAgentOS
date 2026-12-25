@@ -7,7 +7,7 @@ import type { Stats } from 'node:fs';
 import { access, copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rename as renameAsync, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { removeTree } from '../payload/index.ts';
-import { localServerStrings as S } from '../strings/index.ts';
+import { localServerStrings as S } from '../strings/local-server.ts';
 import { attemptAsync, errorText } from '../util/errors.ts';
 
 export const MAX_DATA_BACKUPS = 3;

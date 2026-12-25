@@ -10,6 +10,7 @@ def model_selection_input(agent):
     state = getattr(agent, "state", None)
     return {name: getattr(state, name, default) for name, default in (
         ("model_pinned", False), ("model_provider_id", ""), ("chat_mode", None),
+        ("enable_thinking", True),
     )}
 
 
@@ -18,9 +19,9 @@ def apply_model_selection(agent, invocation):
     if selection is None:
         return
     try:
-        provider = selection["provider_id"]
-        agent.model = (model_cache.get_provider_model(provider, mode=selection["mode"])
-                       if provider else model_cache.get_main_model(mode=selection["mode"]))
+        # Assembly resolved the same selection through the same cache, so this is
+        # the instance the agent already holds unless the configuration moved on.
+        agent.model = model_cache.model_for_selection(selection)
         if invocation.run_id:
             instrument_model_usage(agent.model)
     except Exception as exc:

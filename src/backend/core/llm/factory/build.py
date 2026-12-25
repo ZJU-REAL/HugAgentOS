@@ -9,6 +9,7 @@ from agentscope.mcp import MCPClient
 from core.llm.factory.assembly import assemble_agent
 from core.llm.factory.request import AgentRequest
 from core.llm.factory.specs import AgentSpec
+from core.llm.factory.turn_inputs import TurnInputs
 from core.llm.mcp.manager import close_factory_clients_on_error
 
 
@@ -133,6 +134,9 @@ async def create_agent_executor(
     # offloader keeps full content readable in the tool workspace .offload directory.
     tool_result_limit: Optional[int] = None,
     agent_api_scope: Optional[Dict[str, Any]] = None,
+    # The turn's already-loaded inputs, shared by every assembly of one turn
+    # (intent routing may rebuild the agent). None: this assembly loads its own.
+    turn_inputs: Optional[TurnInputs] = None,
 ) -> Tuple[Agent, List[MCPClient]]:
     request = AgentRequest(
         profile=profile,
@@ -189,4 +193,4 @@ async def create_agent_executor(
         tool_result_limit=tool_result_limit,
         agent_api_scope=agent_api_scope,
     )
-    return await assemble_agent(request)
+    return await assemble_agent(request, turn_inputs or TurnInputs())

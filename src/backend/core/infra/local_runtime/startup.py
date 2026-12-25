@@ -2,22 +2,16 @@
 
 In the compose deployment the MCP servers run in the dedicated ``mcp`` container
 and the code-execution sidecar runs in ``script-runner``. The local/quick-install
-profile has neither container — one backend process owns everything — so on
-startup we spawn both as **child subprocesses** bound to loopback, and reap them
-on shutdown. Only active when ``DEPLOY_PROFILE=local``; the compose path never
-imports this module.
+profile has neither, so on startup we spawn both as **child subprocesses** bound to
+loopback, and reap them on shutdown. Only active when ``DEPLOY_PROFILE=local``.
 
-- MCP launcher: ``python -m extensions.mcp_servers._launcher`` — already self-supervises one
-  streamable-http server per port (see ``extensions/mcp_servers/_launcher.py``); the backend
-  reaches them at ``127.0.0.1:<port>`` (``MCP_HOST=127.0.0.1``).
-- Script runner: the ``core/sandbox/runner`` FastAPI app on the
-  loopback port configured by ``SANDBOX_RUNNER_URL``. Pure host subprocess
-  executor — no container needed to run Python/bash.
+- MCP launcher: ``python -m extensions.mcp_servers._launcher``, which self-supervises one
+  streamable-http server per port, reached at ``127.0.0.1:<port>`` (``MCP_HOST=127.0.0.1``).
+- Script runner: the ``core/sandbox/runner`` FastAPI app on the loopback port
+  configured by ``SANDBOX_RUNNER_URL``, a pure host subprocess executor.
 
-These sidecars are part of the local product's readiness contract. Startup waits
-for every registered MCP port and verifies the three default-plugin tool lists;
-on failure the API lifespan aborts instead of reporting a misleading healthy
-desktop service with missing tools.
+These sidecars are part of the local product's readiness contract: on failure the API
+lifespan aborts instead of reporting a misleading healthy desktop service with missing tools.
 """
 
 from __future__ import annotations
@@ -45,19 +39,13 @@ _SPECS: dict = {}
 _WATCHDOG: "asyncio.Task | None" = None
 _SHUTTING_DOWN = False
 
-# Child interpreters are launched with ``python -m`` rather than through the
-# backend CLI file.  Python therefore searches their working directory instead
-# of automatically adding ``src/backend`` (the CLI script's directory) to
-# ``sys.path``.  Keep the packaged source root explicit so the desktop runtime
-# can import ``mcp_servers`` and ``services`` on every platform.
+# ``python -m`` children search their working directory instead of ``src/backend``
+# (which running the CLI script would add to ``sys.path``), so the source root is explicit.
 _BACKEND_DIR = str(Path(__file__).resolve().parents[3])
 
-# These are not optional conveniences in the local/desktop product: they back
-# the three plugins installed on the first zero-state boot.  Keeping this
-# contract independent from ``_ports.PORTS`` is deliberate — if a CE packaging
-# overlay accidentally drops one registration (the historical site_publish
-# failure), startup must fail visibly instead of declaring the backend ready
-# while silently omitting the tool.
+# These back the three plugins installed on the first zero-state boot. Deliberately
+# independent from ``_ports.PORTS``: if a CE packaging overlay drops one registration
+# (it happened to site_publish), startup must fail visibly instead of omitting the tool.
 _REQUIRED_PLUGIN_MCP_TOOLS = {
     "automation_task": "list_scheduled_tasks",
     "skill_manager": "list_skills",
@@ -75,10 +63,8 @@ _SIDECAR_CMD_MARKERS = (
 def _packaged_install_root() -> Optional[str]:
     """打包桌面形态的安装根指纹；开发形态返回 None（跳过清理）。
 
-    打包形态下解释器路径形如
-    ``<config_dir>/local-server/releases/<hash>/venv/bin/python``——取到
-    ``local-server`` 为止的前缀，跨 release 目录稳定，且能与同机其它产品
-    （不同 config_dir）的本机面区分开。
+    打包形态下解释器路径形如 ``<config_dir>/local-server/releases/<hash>/venv/bin/python``：
+    到 ``local-server`` 为止的前缀跨 release 稳定，且能与同机其它产品（不同 config_dir）区分开。
     """
     exe = sys.executable or ""
     seg = f"{os.sep}local-server{os.sep}"
@@ -92,9 +78,8 @@ def _find_stale_sidecar_pids(
 ) -> List[int]:
     """从 ``<pid> <command line>`` 表里挑出本安装根的遗留 sidecar 进程。
 
-    双重匹配：命令行须同时含本安装根路径 + sidecar 模块指纹，避免误杀
-    其它产品/其它安装的进程。Windows 的路径大小写不稳定，按 ``fold_case``
-    折叠比较。纯函数，便于单测。
+    命令行须同时含本安装根路径 + sidecar 模块指纹，避免误杀其它产品/其它安装的
+    进程。Windows 的路径大小写不稳定，按 ``fold_case`` 折叠比较。
     """
     pids: List[int] = []
     marker = root_marker.casefold() if fold_case else root_marker
@@ -116,18 +101,7 @@ def _find_stale_sidecar_pids(
         pids.append(pid)
     return pids
 
-async def _process_table() -> str:
-    """``<pid> <command line>`` 一行一个进程。Windows 没有 ps，走 CIM。"""
-    if os.name == "nt":
-        argv = [
-            "powershell.exe",
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            "Get-CimInstance Win32_Process | ForEach-Object { '{0} {1}' -f $_.ProcessId, $_.CommandLine }",
-        ]
-    else:
-        argv = ["/bin/ps", "-axo", "pid=,command="]
+async def _capture_stdout(*argv: str) -> str:
     proc = await asyncio.create_subprocess_exec(
         *argv,
         stdout=asyncio.subprocess.PIPE,
@@ -137,38 +111,31 @@ async def _process_table() -> str:
     out, _ = await proc.communicate()
     return out.decode("utf-8", "replace")
 
+async def _process_table() -> str:
+    """``<pid> <command line>`` 一行一个进程。Windows 没有 ps，走 CIM。"""
+    if os.name == "nt":
+        return await _capture_stdout(
+            "powershell.exe",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Get-CimInstance Win32_Process | ForEach-Object { '{0} {1}' -f $_.ProcessId, $_.CommandLine }",
+        )
+    return await _capture_stdout("/bin/ps", "-axo", "pid=,command=")
+
 async def _describe_port_owner(port: int) -> str:
     """占用 loopback 端口的进程描述（``pid name``），查不到时返回空串。"""
     try:
         if os.name == "nt":
-            proc = await asyncio.create_subprocess_exec(
-                "netstat.exe",
-                "-ano",
-                "-p",
-                "tcp",
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.DEVNULL,
-                **no_window_kwargs(),
-            )
-            out, _ = await proc.communicate()
-            pid = _listener_pid_from_netstat(out.decode("utf-8", "replace"), port)
+            output = await _capture_stdout("netstat.exe", "-ano", "-p", "tcp")
+            pid = _listener_pid_from_netstat(output, port)
         else:
-            proc = await asyncio.create_subprocess_exec(
-                "lsof",
-                "-nP",
-                "-t",
-                f"-iTCP:{port}",
-                "-sTCP:LISTEN",
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.DEVNULL,
-            )
-            out, _ = await proc.communicate()
-            first = out.decode("utf-8", "replace").split()
+            output = await _capture_stdout("lsof", "-nP", "-t", f"-iTCP:{port}", "-sTCP:LISTEN")
+            first = output.split()
             pid = int(first[0]) if first else None
         if pid is None:
             return ""
-        table = await _process_table()
-        for line in table.splitlines():
+        for line in (await _process_table()).splitlines():
             pid_text, _, cmd = line.strip().partition(" ")
             if pid_text == str(pid):
                 return f"PID {pid}：{cmd.strip()[:160]}"
@@ -222,9 +189,8 @@ async def _reap_stale_sidecars() -> None:
     两轮扫描：孤儿 MCP launcher 被 SIGTERM 时可能正好重拉子进程，第二轮兜住。
     结束后等当前品牌的 runner 端口释放，保证随后的自拉 runner 能绑定成功。
     """
-    # 壳孵化的执行面（混合模式）由壳按安装根回收整棵进程树，这里不再重复扫全表。
-    # 独立本机形态没有壳的回收，服务非正常退出后遗留的 runner / MCP 子进程只能
-    # 在这里按安装根扫一遍。
+    # 壳孵化的执行面（混合模式）由壳按安装根回收整棵进程树；独立本机形态没有壳，
+    # 服务非正常退出后遗留的子进程只能在这里扫。
     if _cloud_serves_tools():
         return
     root = _packaged_install_root()
@@ -267,7 +233,6 @@ async def _reap_stale_sidecars() -> None:
 
 def _script_runner_port() -> int:
     """Return the local runner port from the already-resolved settings URL."""
-
     raw = settings.sandbox.runner_url
     try:
         parsed = urlsplit(raw)
@@ -303,11 +268,7 @@ async def _spawn(label, argv):
 
 async def _tcp_port_ready(host: str, port: int) -> bool:
     try:
-        reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(host, port),
-            timeout=0.5,
-        )
-        del reader
+        _, writer = await asyncio.wait_for(asyncio.open_connection(host, port), timeout=0.5)
         writer.close()
         with contextlib.suppress(Exception):
             await writer.wait_closed()
@@ -381,15 +342,13 @@ async def _list_mcp_tool_names(server_id: str, port: int) -> set[str]:
         },
     )
     try:
-        tools = client.tools
-        return {str(name) for tool in tools if (name := getattr(tool, "name", None))}
+        return {str(name) for tool in client.tools if (name := getattr(tool, "name", None))}
     finally:
         try:
             await client.close()
         except asyncio.CancelledError:
-            # Some MCP transports use cancellation internally while closing.
-            # Suppress that implementation detail, but preserve cancellation of
-            # the actual application startup task.
+            # Some MCP transports use cancellation internally while closing; suppress
+            # that, but preserve cancellation of the application startup task itself.
             task = asyncio.current_task()
             if task is not None and task.cancelling():
                 raise
@@ -439,8 +398,8 @@ async def start_local_sidecars() -> None:
         return
     _SHUTTING_DOWN = False
     py = sys.executable or "python"
-    # 先清掉上次会话遗留的孤儿 sidecar，避免下面的端口就绪检查把孤儿当作
-    # 自己拉起的进程「收养」（孤儿跑旧代码 + macOS TCC 归因已断裂）。
+    # 先清孤儿，避免下面的端口就绪检查把它当作自己拉起的进程「收养」
+    # （孤儿跑旧代码 + macOS TCC 归因已断裂）。
     await _reap_stale_sidecars()
 
     if _cloud_serves_tools():
@@ -473,9 +432,8 @@ async def start_local_sidecars() -> None:
 
     await _start_script_runner(py)
 
-    # Do not let uvicorn finish its lifespan (and therefore let the desktop
-    # shell report /health as ready) until the sidecars behind the advertised
-    # default plugins are genuinely usable.
+    # Hold uvicorn's lifespan (and so the /health the desktop shell reads) until the
+    # sidecars behind the advertised default plugins are genuinely usable.
     try:
         await _wait_for_mcp_ports(
             launcher,

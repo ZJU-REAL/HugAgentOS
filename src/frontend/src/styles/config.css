@@ -1,40 +1,10 @@
-/* 可拖拽调宽列把手（见 components/common/ResizableColumns.tsx）。
-   贴在表头单元格右边缘、骑在列分隔线上；hover 时高亮一条竖线提示可拖。 */
-.jx-col-resize-handle {
-  position: absolute;
-  top: 0;
-  right: -5px;            /* 骑在右边框上，左右各留一点命中区 */
-  width: 10px;
-  height: 100%;
-  cursor: col-resize;
-  z-index: 2;
-  user-select: none;
-  touch-action: none;
-}
-.jx-col-resize-handle::after {
-  content: '';
-  position: absolute;
-  top: 25%;
-  right: 5px;
-  width: 2px;
-  height: 50%;
-  background: transparent;
-  transition: background 0.15s;
-}
-.jx-col-resize-handle:hover::after,
-.jx-col-resize-handle:active::after {
-  background: var(--color-primary);
-}
-
-/* 配置后台的操作反馈（ripple / stagger 原语见 styles/motion.css）。
-   异常告警：红色涟漪。卡片只外扩一圈，小圆点扩散更开。 */
-.jx-cfg-alert{--ripple-color:var(--color-error);--ripple-dur:2s;--ripple-scale:1.03;}
-.jx-cfg-alertDot{display:inline-block;flex:none;width:6px;height:6px;border-radius:50%;background:var(--color-error);vertical-align:middle;--ripple-color:var(--color-error);--ripple-dur:2s;--ripple-scale:2.6;}
-/* 刚完成的任务：绿色闪一下 */
-.jx-cfg-flashOk{--flash-color:var(--color-success-bg);--flash-dur:1.6s;}
-/* 授权激活后标题落定：行内元素要 inline-block 才能缩放 */
+.jx-col-resize-handle{position: absolute; top: 0; right: -5px; width: 10px; height: 100%; cursor: col-resize; z-index: 2; user-select: none; touch-action: none;}
+.jx-col-resize-handle::after{content: ''; position: absolute; top: 25%; right: 5px; width: 2px; height: 50%; background: transparent; transition: background 0.15s;}
+.jx-col-resize-handle:hover::after, .jx-col-resize-handle:active::after{background: var(--color-primary);}
+.jx-cfg-alert{--ripple-color:var(--color-error); --ripple-dur:2s; --ripple-scale:1.03;}
+.jx-cfg-alertDot{display:inline-block; flex:none; width:6px; height:6px; border-radius:50%; background:var(--color-error); vertical-align:middle; --ripple-color:var(--color-error); --ripple-dur:2s; --ripple-scale:2.6;}
+.jx-cfg-flashOk{--flash-color:var(--color-success-bg); --flash-dur:1.6s;}
 .jx-cfg-statusIn{display:inline-block;}
-/* 配合 .jx-anim-stagger：子项不能传 style 时按位置给序号，到 8 封顶 */
 .jx-cfg-stagger>:nth-child(2){--stagger-i:1;}
 .jx-cfg-stagger>:nth-child(3){--stagger-i:2;}
 .jx-cfg-stagger>:nth-child(4){--stagger-i:3;}

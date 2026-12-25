@@ -13,10 +13,8 @@ from core.db.models import ContentBlock
 from core.infra.time import utc_now
 from core.capabilities.plugins.management.package import serialized
 
-
 def owned(db, user_id, install_id):
     from features.desktop.local.plugins.service import _owned
-
     if not has_run_capabilities():
         fail(404, "plugin_upgrade_not_found")
     try:
@@ -24,10 +22,8 @@ def owned(db, user_id, install_id):
     except PermissionError:
         fail(404, "plugin_upgrade_not_found")
 
-
 def identifier(inst):
     return PLUGIN_UPGRADE_PREFIX + binding_token(inst)
-
 
 def public(inst, record):
     value = record.payload if record else {}
@@ -40,16 +36,13 @@ def public(inst, record):
         "stateSchemaChanges": value.get("stateSchemaChanges", []),
     }
 
-
 def read(db, user_id, install_id):
     inst = owned(db, user_id, install_id)
     from features.workbench.plugin_candidate_storage import summary
-
     return {
         **public(inst, db.get(ContentBlock, identifier(inst))),
         "candidateStorage": summary(db, binding_token(inst), user_id),
     }
-
 
 def prepare(db, inst, prepared, approved_revision=None):
     np, key, definition, digest, comp, children = prepared
@@ -63,7 +56,6 @@ def prepare(db, inst, prepared, approved_revision=None):
     added = sorted(permission_set(np.ui) - permission_set(old_ui))
     changes = schema_changes(old_ui, np.ui)
     from features.workbench import plugin_candidate_storage as storage
-
     record = db.get(ContentBlock, identifier(inst))
     if (added or changes) and comp.revision != approved_revision:
         value = {
@@ -116,11 +108,9 @@ def prepare(db, inst, prepared, approved_revision=None):
     storage.change(db, binding_token(inst), comp.revision, "current")
     return None
 
-
 @serialized
 def decide(user_id, install_id, expected, candidate, decision, reset_state):
     from features.desktop.local.plugins import service as service
-
     with registry._session() as db:
         inst = owned(db, user_id, install_id)
         record = db.get(ContentBlock, identifier(inst))
@@ -135,7 +125,6 @@ def decide(user_id, install_id, expected, candidate, decision, reset_state):
             fail(409, "revision_conflict")
         if decision == "reject":
             from features.workbench import plugin_candidate_storage as storage
-
             storage.change(db, binding_token(inst), candidate, "discarded")
             record.payload = {**value, "status": "rejected"}
             storage.collect(db, binding_token(inst))

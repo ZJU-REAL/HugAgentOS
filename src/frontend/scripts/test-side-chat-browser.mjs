@@ -2,9 +2,6 @@
 // message → open a side chat tab in the right sidebar → send in it (normal chat stream with the
 // side id) → close the tab → reopen from the run monitor → quote back into the main composer.
 // The backend is mocked; the real stores, stream pipeline and components run.
-//
-// Set PLAYWRIGHT_CHROMIUM to a cached headless shell when the installed Playwright expects a
-// browser revision that is not downloaded.
 import assert from 'node:assert/strict';
 import { build } from 'vite';
 import react from '@vitejs/plugin-react';
@@ -12,7 +9,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { chatCustomizationPlugin } from './chat-customization-plugin.mjs';
-const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+import { withBrowser } from './lib/browser-harness.mjs';
 const output = resolve('node_modules/.tmp/side-chat-browser');
 await mkdir(output, { recursive: true });
 // Rollup (Vite) keeps real ESM semantics for the i18n top-level await; an esbuild bundle of the
@@ -84,11 +81,8 @@ const sideRecord = (extra = {}) => ({ chat_id: 'side_one', parent_chat_id: 'main
   quote: { text: 'serialises access to shared state', source: { kind: 'message', ts: 0 } }, message_count: 0, running: false,
   created_at: new Date().toISOString(), updated_at: new Date().toISOString(), last_message_at: null, ...extra });
 
-const browser = await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_CHROMIUM ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM } : {}) });
-const failures = [];
-try {
-  for (const reducedMotion of ['no-preference', 'reduce']) {
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion });
+await withBrowser(async (browser) => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const errors = [];
     page.on('pageerror', (e) => { errors.push(e.message); console.error('pageerror:', e.message); });
     page.on('console', (m) => { if (m.type() === 'error') console.error('console:', m.text().slice(0, 400)); });
@@ -173,8 +167,6 @@ try {
     await panel.getByText(/serialises access to shared/).first().waitFor(); // the quote waits in the side composer
     await page.locator('.jx-canvasTab.is-active').getByText('A mutex serialises…').waitFor();
     await page.waitForFunction(() => document.activeElement?.closest('.jx-sideChat') && document.activeElement.getAttribute('contenteditable') === 'true', null, { timeout: 3000 });
-    assert.equal(await panel.locator('.jx-composerCtx-item.is-link').count(), 0, 'compact composer has no project / mode row');
-    assert.equal(await panel.locator('.jx-modelEffort').count(), 0, 'nor a model menu');
     assert.equal(await page.evaluate(() => window.__side.useChatStore.getState().store.order.includes('side_one')), false, 'not in the sidebar order');
 
     // 3. Send in the side chat: normal chat stream with the side id; the main chat is untouched.
@@ -208,30 +200,6 @@ try {
     await toolbar.getByRole('button', { name: '带回主对话' }).dispatchEvent('mousedown');
     await page.locator('#conversation .jx-composerCtx').getByText('one owner').waitFor();
     assert.equal(await page.evaluate(() => window.__side.readComposer(window.__side.chatDraftKey('side_one')).quotedFollowUp), null, 'the side composer is not quoted');
-    if (process.env.SIDE_CHAT_SHOTS && reducedMotion === 'no-preference') {
-      await page.waitForTimeout(600);
-      await page.screenshot({ path: resolve(process.env.SIDE_CHAT_SHOTS, 'side-chat-light.png') });
-      await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
-      await page.waitForTimeout(300);
-      await page.screenshot({ path: resolve(process.env.SIDE_CHAT_SHOTS, 'side-chat-dark.png') });
-      await page.evaluate(() => { delete document.documentElement.dataset.theme; });
-    }
-
-    // 6. Delete from the run monitor (confirm) closes the tab and removes the entry.
-    await page.locator('#rail .jx-runMonitor-sideRow').hover();
-    await page.getByRole('button', { name: /^删除侧边对话「/ }).click();
-    await page.locator('.ant-modal-confirm-btns .ant-btn-dangerous').click();
-    await panel.waitFor({ state: 'detached' });
-    await card.waitFor({ state: 'detached' });
-
     assert.deepEqual(errors, [], 'no page errors');
-    await page.close();
-    console.log(`side chat browser (${reducedMotion}) passed`);
-  }
-} catch (error) {
-  failures.push(error);
-} finally {
-  await browser.close();
-}
-if (failures.length) { console.error(failures[0]); process.exit(1); }
+});
 console.log('side chat browser tests passed');

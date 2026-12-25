@@ -54,28 +54,30 @@ export class ReleaseDecoder {
   }
 }
 
-export interface MonitorOptions {
+interface MonitorOptions {
   base: string;
   /** Prefetch — awaited; demands arriving meanwhile coalesce into one more run. */
   check: () => Promise<void>;
   fetch?: FetchFn;
-  sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+  sleep?: (ms: number, signal: AbortSignal) => Promise<unknown>;
   random?: () => number;
 }
 
-/** Resolves after `ms`, or as soon as `signal` aborts. */
-async function defaultSleep(ms: number, signal: AbortSignal): Promise<void> {
+/** Resolves after `ms`, or with false as soon as `signal` aborts. */
+export async function abortableWait(ms: number, signal: AbortSignal): Promise<boolean> {
   try {
     await delay(ms, undefined, { signal, ref: false });
+    return true;
   } catch (error) {
-    if (!signal.aborted) throw error;
+    if (signal.aborted) return false;
+    throw error;
   }
 }
 
 /** Starts both loops; returns a stop function. */
 export function startMonitor(options: MonitorOptions): () => void {
   const doFetch = options.fetch ?? fetch;
-  const sleep = options.sleep ?? defaultSleep;
+  const sleep = options.sleep ?? abortableWait;
   const random = options.random ?? Math.random;
   const stopped = new AbortController();
   const jitter = () => Math.floor(random() * 1500);

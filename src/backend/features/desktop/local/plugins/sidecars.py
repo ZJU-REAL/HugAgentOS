@@ -4,13 +4,10 @@ from __future__ import annotations
 
 from urllib.parse import urlsplit
 
-
-
 def native_bindings(configs):
     from core.config.mcp_config import mcp_http_url as _mcp_http_url
     from core.config.settings import settings
     from extensions.mcp_servers._ports import PORTS
-
     if not settings.deploy.is_local:
         return set()
     urls = {
@@ -26,7 +23,6 @@ def native_bindings(configs):
         and cfg.get("owner_user_id")
         and str(cfg.get("url") or "").rstrip("/") in urls
     }
-
 
 async def ensure_native_servers(configs):
     from core.infra.local_runtime.dynamic_servers import ensure_dynamic_servers

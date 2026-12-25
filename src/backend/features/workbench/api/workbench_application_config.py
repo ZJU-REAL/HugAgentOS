@@ -14,9 +14,7 @@ from sqlalchemy.orm import Session
 router = APIRouter(route_class=CapabilityRoute, prefix="/admin/applications",
                    tags=["workbench installed configuration"])
 
-
-async def configuration_admin(request: Request,
-                              user: UserContext | None = Depends(require_auth(False))):
+async def configuration_admin(request: Request, user: UserContext | None = Depends(require_auth(False))):
     if user is not None and user.api_key_id:
         fail(403, "configuration_session_required")
     try:
@@ -25,13 +23,11 @@ async def configuration_admin(request: Request,
         await require_config(request, request.headers.get("authorization"))
         return user.user_id if user is not None else "config_token"
 
-
 class Write(BaseModel):
     model_config = ConfigDict(extra="forbid")
     revision: str = Field(min_length=1, max_length=128)
     values: dict[str, str] = Field(default_factory=dict, max_length=32)
     clearKeys: list[str] = Field(default_factory=list, max_length=32)
-
 
 @router.get("/configurable")
 def configurable(response: Response, offset: int = Query(default=0, ge=0, le=100000),
@@ -47,16 +43,13 @@ def configurable(response: Response, offset: int = Query(default=0, ge=0, le=100
         seen.add(item["applicationKey"])
         try:
             items.append(config.view(db, item, selected))
-        except Exception as error:
-            from fastapi import HTTPException
-            if isinstance(error, HTTPException) and error.status_code in (404, 409):
-                continue
-            raise
+        except HTTPException as error:
+            if error.status_code not in (404, 409):
+                raise
     items.sort(key=lambda item: item["applicationKey"])
     return success_response(data={"items": items[offset:offset + limit],
                                   "offset": offset, "limit": limit,
                                   "hasMore": len(items) > offset + limit})
-
 
 @router.get("/{key}/config")
 def get_configuration(key: str, revision: str, response: Response,
@@ -66,7 +59,6 @@ def get_configuration(key: str, revision: str, response: Response,
     response.headers["Cache-Control"] = "no-store"
     return success_response(data=config.view(db, item, selected, with_values=True))
 
-
 @router.put("/{key}/config")
 def put_configuration(key: str, body: Write, request: Request, response: Response,
                       actor: str = Depends(configuration_admin),
@@ -74,5 +66,4 @@ def put_configuration(key: str, body: Write, request: Request, response: Respons
     if request.headers.get("content-type", "").split(";")[0] != "application/json":
         fail(415, "json_required")
     response.headers["Cache-Control"] = "no-store"
-    return success_response(data=config.write(db, actor, key, body.revision,
-                                             body.values, body.clearKeys))
+    return success_response(data=config.write(db, actor, key, body.revision, body.values, body.clearKeys))

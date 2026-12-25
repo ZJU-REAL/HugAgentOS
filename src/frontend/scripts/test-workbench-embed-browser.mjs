@@ -1,20 +1,15 @@
 // Real HTTP routes + real cross-origin sites. No production lifespan or data.
 import assert from 'node:assert/strict';
-import {build} from 'esbuild';
-import {createServer} from 'node:http';
-import {mkdir, writeFile} from 'node:fs/promises';
-import {resolve} from 'node:path';
-import {spawn} from 'node:child_process';
-import {chromium} from 'playwright';
+import { writeFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { buildFixture, withHttpServer, withPage } from './lib/browser-harness.mjs';
+import { startUvicornFixture } from './lib/workbench-http-harness.mjs';
+import { workbenchTestPython } from './workbench-test-python.mjs';
 
-const smoke=process.argv.includes('--smoke');
-const root=resolve('../..');
-const scratch=resolve(root,'.scratch/workbench-14/browser-'+Date.now());
-const output=resolve(scratch,'static');
-const host='http://127.0.0.1:5254', external='http://localhost:5255';
-await mkdir(output,{recursive:true});
-await build({
-  stdin:{contents:`
+const root = resolve('../..');
+const scratch = resolve(root, '.scratch/workbench-14/browser-' + Date.now()), output = resolve(scratch, 'static');
+const host = 'http://127.0.0.1:5254', external = 'http://localhost:5255';
+await buildFixture({ output, loader: { '.css': 'empty' }, writeHtml: { css: false }, contents: `
 import {createRoot} from 'react-dom/client';
 import {useState} from 'react';
 import {EmbeddedExternalApplication} from './src/workbench/EmbeddedExternalApplication';
@@ -30,13 +25,8 @@ function Fixture(){
  {key && <EmbeddedExternalApplication key={key} applicationKey={key}/>}</>;
 }
 createRoot(document.getElementById('root')).render(<Fixture/>);
-`,resolveDir:process.cwd(),loader:'tsx'},
-  bundle:true,format:'esm',jsx:'automatic',outfile:resolve(output,'fixture.js'),
-  define:{'import.meta.env':'{}'},loader:{'.css':'empty'},
-});
-const html='<html><body><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>';
-await writeFile(resolve(output,'index.html'),html);
-await writeFile(resolve(output,'unprotected'),html);
+` });
+await writeFile(resolve(output, 'unprotected'), '<html><body><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>');
 const destinations=[];
 const siteHandler=(req,res)=>{
   destinations.push(req.url);
@@ -66,27 +56,14 @@ window.addEventListener('message',event=>{
 });
 </script>`);
 };
-const site=createServer(siteHandler), attacker=createServer(siteHandler);
-await new Promise(r=>attacker.listen(5256,'127.0.0.1',r));
-await new Promise(r=>site.listen(5255,'127.0.0.1',r));
-const server=spawn((process.env.WB_TEST_PYTHON || resolve(root, '.venv/bin/python')),
- ['-m','uvicorn','tests.features.workbench.workbench_embed_http_fixture:app','--host','127.0.0.1','--port','5254'],
- {cwd:root,env:{...process.env,PYTHONPATH:'src/backend',AUTH_MODE:'mock',CONFIG_TOKEN:'wb14-test-config',
-  DATABASE_URL:'sqlite:///'+resolve(scratch,'http.db'),STORAGE_PATH:resolve(scratch,'storage'),
-  TMPDIR:scratch,WB14_BROWSER_OUTPUT:output},stdio:['ignore','pipe','pipe']});
-let log=''; server.stdout.on('data',b=>{log+=b;});server.stderr.on('data',b=>{log+=b;});
-let browser;
-try{
- for(let n=0;n<200;n++){
-  if(server.exitCode!==null)throw new Error(log);
-  try{if((await fetch(host+'/ready')).ok)break;}catch{}
-  if(n===199)throw new Error('WB14 fixture failed: '+log);
-  await new Promise(r=>setTimeout(r,100));
- }
- browser=await chromium.launch({headless:true});
- const context=await browser.newContext();
- const page=await context.newPage();
- const errors=[];page.on('pageerror',e=>errors.push(e.message));
+let log = '';
+await withHttpServer(siteHandler, { port: 5256 }, () => withHttpServer(siteHandler, { port: 5255 }, async () => {
+  const server = await startUvicornFixture({
+    python: workbenchTestPython(root), app: 'tests.features.workbench.workbench_embed_http_fixture:app', port: 5254, attempts: 200, onLog: (c) => { log += c; },
+    env: { ...process.env, PYTHONPATH: 'src/backend', AUTH_MODE: 'mock', CONFIG_TOKEN: 'wb14-test-config', DATABASE_URL: 'sqlite:///' + resolve(scratch, 'http.db'), STORAGE_PATH: resolve(scratch, 'storage'), TMPDIR: scratch, WB14_BROWSER_OUTPUT: output },
+  });
+  try {
+    await withPage({ contextOptions: {} }, async ({ page, context, errors }) => {
  const headers={'Authorization':'Bearer wb14-test-config','Content-Type':'application/json'};
  for(const [id,path,ready,originStorage] of [
   ['ready','/ready','integrated',true],['quiet','/quiet','unconfirmed',false],
@@ -124,7 +101,7 @@ try{
  await page.evaluate(()=>window.postMessage({type:'hugagent.external.ready',nonce:'spoof'},'*'));
  await page.getByRole('button',{name:'Close embed',exact:true}).click();
  assert.equal(await page.locator('iframe').count(),0);
- for(const id of smoke ? [] : ['quiet','wrong','wrong_origin','xfo','csp','redirect']){
+ for(const id of ['quiet','wrong','wrong_origin','xfo','csp','redirect']){
   await page.getByRole('button',{name:'external:'+id,exact:true}).click();
   await page.getByText('未确认就绪。页面可能仍在加载，或不允许嵌入。',{exact:true}).waitFor({timeout:12000});
   assert.equal(await page.getByText('外部页面已确认就绪',{exact:true}).count(),0);
@@ -150,17 +127,7 @@ try{
  assert.equal(await page.locator('iframe').count(),0);
  assert.ok(destinations.every(url=>!url.includes('must-never-leak')));
  assert.deepEqual(errors,[]);
- await writeFile(resolve(scratch,'result.json'),JSON.stringify({
-  level:'real HTTP routes and cross-origin Chromium; mock identity only',
-  status:smoke?'permission_boundary_smoke_not_acceptance':'browser_boundary_only',
-  passed:['lazy-load','ready','host-storage','popup-sandbox','safe-fallback','popup-feedback','missing-isolation',
-   ...(smoke?[]:['wrong-source/origin/nonce','timeout-unconfirmed','XFO','CSP','redirect-host-blocked'])],
- },null,2));
- console.log((smoke?'WB14 permission smoke passed; acceptance pending: ':'WB14 browser boundary passed: ')+scratch);
-}finally{
- await browser?.close();
- await new Promise(r=>site.close(r));
- await new Promise(r=>attacker.close(r));
- if(server.exitCode===null){const done=new Promise(r=>server.once('exit',r));server.kill('SIGTERM');await done;}
- await writeFile(resolve(scratch,'http.log'),log);
-}
+ console.log('Embedded application: lazy load, readiness, storage and popup isolation, wrong source/origin/nonce, XFO, CSP and redirect blocked');
+    });
+  } finally { await server.stop(); await writeFile(resolve(scratch, 'http.log'), log); }
+}));

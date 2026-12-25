@@ -2,7 +2,6 @@
 from __future__ import annotations
 from core.db.utc_datetime import UTCDateTime
 from core.infra.time import utc_now
-from datetime import datetime, timezone
 from core.db.engine import Base
 from sqlalchemy import BigInteger, CheckConstraint, Column, ForeignKey, LargeBinary, Index, Integer, String, Text
 from core.db.models.column_types import BigIntPK, JSONType
@@ -37,9 +36,7 @@ class MessageFeedback(Base):
     reasons = Column(JSONType, nullable=True)
     comment = Column(Text, nullable=True)
     created_at = Column(UTCDateTime(timezone=True), default=utc_now)
-    updated_at = Column(
-        UTCDateTime(timezone=True), default=utc_now, onupdate=utc_now
-    )
+    updated_at = Column(UTCDateTime(timezone=True), default=utc_now, onupdate=utc_now)
 
     __table_args__ = (
         CheckConstraint(
@@ -53,13 +50,11 @@ class MessageFeedback(Base):
 
 
 class ChatSandboxSnapshot(Base):
-    """Per-chat opensandbox snapshot pointer.
+    """Per-chat opensandbox snapshot pointer: at most one row (the latest) per chat.
 
-    A chat keeps at most 1 snapshot at any time (the latest one). The background
-    idle worker upserts on snapshot+kill; the next time that chat reconnects,
-    _get_or_create_session prefers this snapshot when starting a new sandbox,
-    restoring the filesystem state. The GC worker periodically scans rows with
-    expires_at < now and deletes remote + DB together. Design in
+    The idle worker upserts it on snapshot+kill; the chat's next
+    _get_or_create_session restores the filesystem from it. The GC worker deletes
+    expired rows together with the remote snapshot. Design in
     internal design docs.
     """
 
@@ -67,21 +62,11 @@ class ChatSandboxSnapshot(Base):
 
     chat_id = Column(String(64), primary_key=True)
     snapshot_id = Column(String(64), nullable=False, unique=True)
-    sandbox_id = Column(
-        String(64), nullable=False
-    )  # source sandbox id parked at the time, for debugging / reconciliation
-    created_at = Column(
-        UTCDateTime(timezone=True),
-        nullable=False,
-        default=lambda: datetime.now(timezone.utc),
-    )
-    expires_at = Column(
-        UTCDateTime(timezone=True), nullable=False
-    )  # created_at + SNAPSHOT_RETENTION_DAYS
+    sandbox_id = Column(String(64), nullable=False)  # source sandbox, for debugging / reconciliation
+    created_at = Column(UTCDateTime(timezone=True), nullable=False, default=utc_now)
+    expires_at = Column(UTCDateTime(timezone=True), nullable=False)  # created_at + retention days
     size_bytes = Column(BigInteger)  # for metrics, nullable
-    extra = Column(
-        "metadata", JSONType, default=dict
-    )  # reserved: image uri / pool kind / notes
+    extra = Column("metadata", JSONType, default=dict)  # reserved: image uri / pool kind / notes
 
     __table_args__ = (
         Index("idx_chat_sandbox_snapshots_expires", "expires_at"),
@@ -92,16 +77,15 @@ class ChatSandboxSnapshot(Base):
 class ChatSandboxSnapshotJob(Base):
     """An idle chat's snapshot attempt that the controller is creating or that failed.
 
-    A controller snapshot is an asynchronous job (Creating → Ready / Failed) that
-    outlives any backend request and any maintenance leader. This row is its
-    handle: the outcome is read from the controller, never decided by a local
-    timer. A chat has at most one row; it is removed once the snapshot becomes
-    the restore point in ``chat_sandbox_snapshots`` or is discarded.
+    A controller snapshot is an asynchronous job that outlives any backend request
+    and any maintenance leader. This row is its handle: the outcome is read from the
+    controller, never decided by a local timer. It is removed once the snapshot
+    becomes the restore point in ``chat_sandbox_snapshots`` or is discarded.
 
     ``state``: ``creating`` (the controller is working on ``snapshot_id``) or
-    ``failed`` (backing off until ``retry_after``). Snapshots that must be
-    deleted go to ``sandbox_snapshot_deletions`` instead of staying here, so a
-    delete the controller keeps refusing never blocks the next attempt.
+    ``failed`` (backing off until ``retry_after``). Snapshots to delete go to
+    ``sandbox_snapshot_deletions`` instead, so a delete the controller keeps
+    refusing never blocks the next attempt.
     """
 
     __tablename__ = "chat_sandbox_snapshot_jobs"
@@ -140,11 +124,7 @@ class SandboxSnapshotDeletion(Base):
     snapshot_id = Column(String(64), primary_key=True)
     chat_id = Column(String(64))
     reason = Column(String(200))
-    queued_at = Column(
-        UTCDateTime(timezone=True),
-        nullable=False,
-        default=lambda: datetime.now(timezone.utc),
-    )
+    queued_at = Column(UTCDateTime(timezone=True), nullable=False, default=utc_now)
     attempts = Column(Integer, nullable=False, default=0)
     last_error = Column(String(500))
 
@@ -152,19 +132,13 @@ class SandboxSnapshotDeletion(Base):
 class ToolMediaBlob(Base):
     """工具返回的媒体字节，按内容寻址，供历史回放取回原件。
 
-    ``model_steps`` 是「模型自己的历史」的唯一真源，回放它应当得到模型当时真正看过
-    的那串消息。媒体曾经是这条真源上唯一的缺口：落库时图被换成一行
-    ``[image omitted from replay history: …]``，于是图只能活一轮——下一轮重建历史时，
-    模型看到的是一句「这里原本有张图」，而它不会说自己看不见，会拿手上剩下的信息接
-    着编。
+    ``model_steps`` 回放应当得到模型当时真正看过的那串消息；若把图换成一句占位文字，模型
+    下一轮就看不见图，却会拿剩下的信息接着编。
 
-    字节单独放一张表、只在 ``model_steps`` 里留 ``sha256`` 指针，是为了不把历史列
-    撑大：拼上下文要把检查点之后每一条消息的 ``model_steps`` 整列拉出来，一页 200dpi
-    的图编码后一两兆，内联进去就意味着**每一轮**都要整份读一遍，哪怕预算马上要把那
-    一步挤掉。主键用内容哈希，所以同一张图读多少次都只存一份。
+    字节单独放一张表、``model_steps`` 里只留 ``sha256`` 指针：每一轮拼上下文都要整列读出
+    ``model_steps``，内联一两兆的图会让每轮都重读一遍。主键是内容哈希，同一张图只存一份。
 
-    与历史行同库，所以备份、迁移、恢复都把两者一起带走，不存在第二个会和它走散的
-    系统。字节先写、引用后写（引用是随那条消息落库的），所以中途崩溃最坏留下一份没人
+    与历史行同库，备份、迁移、恢复不会走散。字节先写、引用后写，中途崩溃最坏留下一份没人
     引用的字节，不会出现「引用还在、字节没了」。
     """
 
@@ -174,10 +148,6 @@ class ToolMediaBlob(Base):
     media_type = Column(String(128), nullable=False)
     data = Column(LargeBinary, nullable=False)
     size_bytes = Column(Integer, nullable=False)
-    created_at = Column(
-        UTCDateTime(timezone=True),
-        nullable=False,
-        default=lambda: datetime.now(timezone.utc),
-    )
+    created_at = Column(UTCDateTime(timezone=True), nullable=False, default=utc_now)
 
     __table_args__ = (Index("idx_tool_media_blobs_created", "created_at"),)

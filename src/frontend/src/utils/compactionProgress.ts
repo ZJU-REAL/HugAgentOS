@@ -76,5 +76,5 @@ export function compactionLabel(progress: CompactionProgress): string {
   if (progress.status === 'failed') return '上下文压缩失败';
   if (progress.reason === 'busy') return '已有上下文压缩任务正在执行';
   if (progress.reason === 'disabled') return '上下文压缩未启用';
-  return '当前上下文无需压缩';
+  return '没有新的对话需要压缩';
 }

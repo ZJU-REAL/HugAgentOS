@@ -27,11 +27,10 @@ async def manifest_binding(
             builtin_tool_names=_builtin_tool_names,
         )
         _effective_system_prompt = system_prompt
-        _skill_instructions = surface.skill_instructions
-        if _skill_instructions:
+        if surface.skill_instructions:
             generation_builder.add_prompt_section(
                 "runtime/agent_skills",
-                _skill_instructions,
+                surface.skill_instructions,
                 origin="agentscope:skill_registry",
                 trust="configured_service",
                 priority=1000,
@@ -39,7 +38,7 @@ async def manifest_binding(
                 version="1",
                 sensitive=True,
             )
-            _effective_system_prompt = system_prompt + "\n" + _skill_instructions
+            _effective_system_prompt = system_prompt + "\n" + surface.skill_instructions
         return generation_builder.build(
             final_prompt=_effective_system_prompt,
             surface_generation=surface.generation,
@@ -72,7 +71,7 @@ async def manifest_binding(
     _compaction_system_prompt = system_prompt
     try:
         _initial_surface = await toolkit.freeze_execution_surface()
-        _compaction_tool_schemas = _initial_surface.tool_schemas
+        _compaction_tool_schemas = _initial_surface.model_tool_schemas
         if _initial_surface.skill_instructions:
             _compaction_system_prompt = system_prompt + "\n" + _initial_surface.skill_instructions
         execution_manifest = _manifest_for_surface(_initial_surface)

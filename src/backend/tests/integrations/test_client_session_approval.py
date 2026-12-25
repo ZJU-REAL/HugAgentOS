@@ -64,8 +64,7 @@ def test_session_file_reference_uses_lease_mode(leased, monkeypatch, tmp_path):
     (tmp_path / "a.txt").write_text("x")
     seen = []
     monkeypatch.setattr("core.sandbox.workspace.resolution.workspace_directory", lambda chat: str(tmp_path))
-    monkeypatch.setattr("core.harness.registry.local_files.policy_for_gate", lambda mode: seen.append(mode) or mode)
-    monkeypatch.setattr("core.harness.registry.local_files.grants_for_gate", lambda: ())
+    monkeypatch.setattr("core.harness.registry.local_files.security_for_gate", lambda mode: seen.append(mode) or ((), mode))
     monkeypatch.setattr("core.sandbox.permissions.evaluator.evaluate_local_path",
                         lambda *a, **k: type("Verdict", (), {"decision": "allow"})())
     item = {"file_id": "lpf_x", "metadata": {"reference_kind": "session", "user_id": "u", "session_id": CHAT,

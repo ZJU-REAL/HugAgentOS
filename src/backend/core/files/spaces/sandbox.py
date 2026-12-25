@@ -14,9 +14,12 @@ class SpaceSandboxMixin:
     workspace_mount_names = (*workspace_mount_names, SYNC_STATE_DIR_NAME)
     del SYNC_STATE_DIR_NAME
 
-    def _session_entrypoint(self, user_id):
-        from core.files.edition import session_entrypoint
-        return session_entrypoint(super()._session_entrypoint(user_id), user_id)
+    def _workspace_layout(self, user_id):
+        from core.files.constants import SYNC_STATE_DIR
+        from core.files.edition import workspace_layout
+        # The sync baseline is root-only state the space copies own.
+        layout = super()._workspace_layout(user_id).extend(fenced=(SYNC_STATE_DIR,))
+        return workspace_layout(layout, user_id)
 
     async def _grants_match(self, session, *, newly_bound):
         """Check the sandbox against current grants before every use.

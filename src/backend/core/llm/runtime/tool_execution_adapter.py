@@ -13,6 +13,9 @@ from core.llm.runtime.tool_interrupt import interruptible
 
 logger = logging.getLogger(__name__)
 
+# Queued once the gateway task finishes; nothing a tool streams can be it.
+_END = object()
+
 
 class DurableToolDispatch:
     """Commit durable Intent before every harness-owned tool invocation.
@@ -97,7 +100,7 @@ class DurableToolDispatch:
             from core.harness.usage import (
                 UsageAttempt,
                 attempt_status_for_exception,
-                record_usage_safely,
+                record_tool_usage,
             )
             from core.harness.tool_effect_context import CURRENT_TOOL_EFFECT
 
@@ -153,7 +156,7 @@ class DurableToolDispatch:
                 CURRENT_RUN_BINDING.reset(binding_token)
                 if effect is not None:
                     try:
-                        await record_usage_safely(
+                        await record_tool_usage(
                             self._usage_ledger,
                             UsageAttempt(
                                 run_id=run_id,
@@ -186,12 +189,11 @@ class DurableToolDispatch:
                 classify_failure=_response_failed,
             )
         )
+        # Every live chunk is queued by ``_invoke`` inside this task, so the
+        # end marker its completion queues always comes after the last chunk.
+        task.add_done_callback(lambda _done: live_chunks.put_nowait(_END))
         try:
-            while not task.done() or not live_chunks.empty():
-                try:
-                    item = await asyncio.wait_for(live_chunks.get(), timeout=0.02)
-                except asyncio.TimeoutError:
-                    continue
+            while (item := await live_chunks.get()) is not _END:
                 yield item
             outcome = await task
         finally:

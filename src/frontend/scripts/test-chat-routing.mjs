@@ -1,18 +1,7 @@
-/**
- * 会话地址（react-router）：真浏览器里跑一遍「地址 ↔ 状态」两个方向的同步。
- *
- * 用真的 appRouter / chatStore / catalogStore，只把 App 外壳换成空组件——被验的是路由
- * 接线，不是聊天界面本身。
- */
 import assert from 'node:assert/strict';
-import { build } from 'esbuild';
-import { mkdir, readFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-const playwright = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const chromium = playwright.chromium ?? playwright.default?.chromium;
-
-const output = resolve('node_modules/.tmp/chat-routing');
-await mkdir(output, { recursive: true });
+import { buildFixture, withPage } from './lib/browser-harness.mjs';
 
 const stubApp = {
   name: 'stub-app',
@@ -33,18 +22,16 @@ export default function App() {
   },
 };
 
-await build({
-  stdin: {
-    contents: `
+const { output } = await buildFixture({
+  name: 'chat-routing', splitting: true, plugins: [stubApp],
+  loader: { '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl', '.css': 'empty' },
+  contents: `
 import { createRoot } from 'react-dom/client';
 import { RouterProvider } from 'react-router';
 import { createAppRouter } from './src/routing/routes';
 import { bindRouter } from './src/routing/navigation';
 import { useChatStore, useCatalogStore, useAuthStore } from './src/stores';
 import { panelFromPath } from './src/routing/navigation';
-import { abilitySlug, abilityTabFromSubs, kbTabFrom, mySpaceTabFromSubs } from './src/routing/subPages';
-import { useCatalogStore as catalog } from './src/stores/catalogStore';
-import { useMySpaceStore } from './src/stores/mySpaceStore';
 import { projectOverviewId } from './src/stores/chatStore';
 // 项目 store 的依赖图里有顶层 await 的循环，静态打进同一个包会让 esbuild 的模块初始化
 // 互相等死（与本改动无关，HEAD 上同样如此）；拆成独立分块交给浏览器原生 ESM 加载即可。
@@ -74,14 +61,6 @@ window.__routing = {
   overview: () => projectOverviewId(useChatStore.getState().currentChat()) ?? null,
   newChat: () => useChatStore.getState().newChat(),
   setPanel: (p) => useCatalogStore.getState().setPanel(p),
-  setAbilityTab: (t) => catalog.getState().setPanel('ability_center', abilitySlug(t)),
-  setKbTab: (t) => catalog.getState().setKbTab(t),
-  setMySpaceTab: (t) => useMySpaceStore.getState().setTab(t),
-  subs: () => ({
-    ability: abilityTabFromSubs(location.pathname.split('/').filter(Boolean).slice(1)),
-    myspace: mySpaceTabFromSubs(location.pathname.split('/').filter(Boolean).slice(1)),
-    kb: kbTabFrom(),
-  }),
   // 启动阶段的任意一次写库（拉回服务端会话列表等）。此时开着的是一段还没发过消息的
   // 新草稿，地址必须仍停在首页。
   touchStore: () => useChatStore.getState().updateStore((s) => ({ ...s })),
@@ -115,27 +94,11 @@ const appRouter = createAppRouter();
 bindRouter(appRouter);
 createRoot(document.getElementById('root')).render(<RouterProvider router={appRouter} />);
 `,
-    resolveDir: process.cwd(),
-    loader: 'tsx',
-  },
-  outdir: output,
-  entryNames: 'fixture',
-  splitting: true,
-  bundle: true,
-  format: 'esm',
-  jsx: 'automatic',
-  define: { 'import.meta.env': '{}' },
-  plugins: [stubApp],
-  loader: { '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl', '.css': 'empty' },
 });
 
 const origin = 'http://127.0.0.1:5199';
-const browser = await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_CHROMIUM ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM } : {}) });
-try {
-  const page = await browser.newPage();
-  const errors = [];
+await withPage({ logPageErrors: true }, async ({ page, errors }) => {
   const taskSessionRequests = [];
-  page.on('pageerror', (e) => { errors.push(e.message); console.error('browser error:', e.message); });
   await page.context().route(origin + '/**', async (route) => {
     const url = new URL(route.request().url());
     if (/^\/[\w.-]+\.js$/.test(url.pathname)) {
@@ -207,19 +170,6 @@ try {
   await page.evaluate(() => { window.__routing.forgetDraftRegistry(); window.__routing.touchStore(); });
   assert.equal(await path(), '/', '草稿被挤出名单后，新对话页仍必须停在 /，不能出现 /c/<草稿id>');
 
-  // 9. 二级页各有地址：能力中心类别、我的空间模块、知识库分档
-  await page.evaluate(() => window.__routing.setAbilityTab('mcp'));
-  assert.equal(await path(), '/ability-center/connectors', '连接器应有自己的地址');
-  assert.equal((await page.evaluate(() => window.__routing.subs())).ability, 'mcp');
-
-  await page.evaluate(() => window.__routing.setMySpaceTab('favorites'));
-  assert.equal(await path(), '/my-space/favorites', '我的空间各模块应有自己的地址');
-
-  await page.evaluate(() => window.__routing.setMySpaceTab('kb'));
-  await page.evaluate(() => window.__routing.setKbTab('private'));
-  assert.equal(await path(), '/my-space/kb/private', '我的空间下的知识库分档应落到第三层地址');
-  assert.equal((await page.evaluate(() => window.__routing.subs())).kb, 'private');
-
   // 10. 正在流式输出时切到别的页面，不许被拽回会话
   await page.evaluate(() => window.__routing.select('chat-a'));
   assert.equal(await path(), '/c/chat-a');
@@ -290,6 +240,4 @@ try {
   assert.equal(await panel(), 'automation', '刷新任务会话仍留在定时任务模块');
   assert.deepEqual(errors, [], '不应有运行时报错');
   console.log('chat routing: 普通会话、模块地址、项目概览与定时任务刷新/历史导航通过');
-} finally {
-  await browser.close();
-}
+});

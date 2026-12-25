@@ -20,6 +20,7 @@ from typing import Optional, Tuple
 
 import httpx
 
+from core.infra.background import stop_task
 from core.infra.logging import get_logger
 from hugagent_cli import contract
 from hugagent_cli.contract import validate
@@ -218,8 +219,7 @@ class Mailbox:
         for lane in self.lanes.values():
             lane.clear()
         if self._heartbeat:
-            self._heartbeat.cancel()
-            await asyncio.gather(self._heartbeat, return_exceptions=True)
+            await stop_task(self._heartbeat)
             self._heartbeat = None
         await self.http.aclose()
         self.journal.close()
@@ -490,7 +490,7 @@ class Mailbox:
 
     def note(self, operation, receipt) -> None:
         """Count and log a failed session operation, once, without its data."""
-        if contract.receipt_status(receipt) in (contract.STATUS_COMPLETED,):
+        if contract.receipt_status(receipt) == contract.STATUS_COMPLETED:
             return
         self.failures += 1
         self.last_failure = {"op": operation, "error": receipt.get("error"), "at": time.time()}
@@ -512,8 +512,6 @@ class Mailbox:
         name = operation.get("operation") if isinstance(operation, dict) else None
         try:
             receipt = await self._perform(operation, attempt)
-        except asyncio.CancelledError:
-            raise
         except Exception as exc:
             receipt = failure_receipt(name, exc, attempt["sent"])
             self.note(name, receipt)
@@ -606,13 +604,17 @@ class Runner:
         self._next.set()
         self._next = asyncio.Event()
 
+    @staticmethod
+    async def _wait_event(event: asyncio.Event, timeout: float) -> None:
+        try:
+            await asyncio.wait_for(event.wait(), timeout)
+        except asyncio.TimeoutError:
+            pass
+
     async def watch(self, seen: int, timeout: float) -> int:
         """The status version once it is past ``seen``, or after ``timeout`` seconds without a change."""
         if self.version == seen:
-            try:
-                await asyncio.wait_for(self._next.wait(), timeout)
-            except asyncio.TimeoutError:
-                pass
+            await self._wait_event(self._next, timeout)
         return self.version
 
     def snapshot(self) -> dict:
@@ -633,13 +635,9 @@ class Runner:
         }
 
     async def _pause(self, seconds: float) -> None:
-        # Every pass ends here, after it set the state it found.
         self.changed()
         if seconds > 0:
-            try:
-                await asyncio.wait_for(self._wake.wait(), seconds)
-            except asyncio.TimeoutError:
-                pass
+            await self._wait_event(self._wake, seconds)
         self._wake.clear()
 
     async def _drop(self) -> None:

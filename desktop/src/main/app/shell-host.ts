@@ -1,6 +1,6 @@
 // contracts/shell.ts ShellHost: the only way proxy/, session/, workbench/ and update/ reach the UI.
-import { app, BrowserWindow, dialog, shell as electronShell, type OpenDialogOptions, type SaveDialogOptions } from 'electron';
-import type { OpenFileOptions, ShellHost } from '../contracts/index.ts';
+import { app, BrowserWindow, dialog, shell as electronShell, type OpenDialogOptions } from 'electron';
+import type { ShellHost } from '../contracts/index.ts';
 import { openUserFile } from '../platform/common.ts';
 import { navigateWindow } from '../windows/navigate.ts';
 import { createUpdateProgress } from '../windows/update-progress.ts';
@@ -16,7 +16,6 @@ export function okLabel(): string {
 }
 
 export function createShellHost(shell: () => Shell): ShellHost {
-  const progress = createUpdateProgress(shell);
   const showBox = (options: Electron.MessageBoxOptions) => {
     const parent = focusedParent(shell());
     return parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options);
@@ -44,36 +43,22 @@ export function createShellHost(shell: () => Shell): ShellHost {
       const result = await showBox({ type: 'question', title, message, buttons: [ok, cancel], defaultId: 0, cancelId: 1 });
       return result.response === 0;
     },
-    async openFileDialog(opts: OpenFileOptions) {
-      const properties: OpenDialogOptions['properties'] = [opts.directory ? 'openDirectory' : 'openFile'];
-      if (opts.multiple) properties.push('multiSelections');
-      const options: OpenDialogOptions = { properties };
-      if (opts.title) options.title = opts.title;
-      if (opts.filters) options.filters = opts.filters;
-      if (opts.defaultPath) options.defaultPath = opts.defaultPath;
+    async openFileDialog(opts) {
+      const options: OpenDialogOptions = { ...opts, properties: ['openFile'] };
       const parent = focusedParent(shell());
       const result = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options);
       return result.canceled || result.filePaths.length === 0 ? null : result.filePaths;
     },
-    async saveFileDialog(opts: OpenFileOptions) {
-      const options: SaveDialogOptions = {};
-      if (opts.title) options.title = opts.title;
-      if (opts.filters) options.filters = opts.filters;
-      if (opts.defaultPath) options.defaultPath = opts.defaultPath;
+    async saveFileDialog(options) {
       const parent = focusedParent(shell());
       const result = parent ? await dialog.showSaveDialog(parent, options) : await dialog.showSaveDialog(options);
       return result.canceled || !result.filePath ? null : result.filePath;
     },
     openPath: (path) => openUserFile(path),
-    updateProgress: {
-      show: () => progress.show(),
-      set: (state) => progress.set(state),
-      close: () => progress.close(),
-    },
+    updateProgress: createUpdateProgress(shell),
     async openExternal(url) {
-      let parsed: URL;
-      try { parsed = new URL(url); } catch { return; }
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:' && parsed.protocol !== 'mailto:') return;
+      const parsed = URL.parse(url);
+      if (!parsed || !['http:', 'https:', 'mailto:'].includes(parsed.protocol)) return;
       await electronShell.openExternal(parsed.toString());
     },
     showMain() {

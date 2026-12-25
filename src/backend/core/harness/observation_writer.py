@@ -4,6 +4,10 @@ Hook stages and framework events are recorded on every model and tool step.
 Waiting for their database writes would put observability on the execution
 critical path, so they are queued here and written by one daemon thread.
 ``submit`` never blocks: a full queue drops the record and logs the loss.
+
+Records arrive in bursts (several hook stages around one model or tool call),
+so the process writer waits half a second after the first one and writes the
+burst in one transaction per sink and run. ``flush`` ends the wait at once.
 """
 
 from __future__ import annotations
@@ -22,16 +26,23 @@ logger = logging.getLogger(__name__)
 MAX_PENDING = 10_000
 MAX_BATCH = 500
 DROP_LOG_EVERY = 1_000
+_LINGER_S = 0.5  # also the most a killed process can lose
 
 BatchWrite = Callable[[Any, Sequence[Any]], Any]
+
+# Queued by ``flush``: whatever is being collected is written now.
+_FLUSH = object()
 
 
 class ObservationWriter:
     """Drain ``(sink, write, run_id, records)`` items in per-sink, per-run batches."""
 
-    def __init__(self, *, max_pending: int = MAX_PENDING, max_batch: int = MAX_BATCH) -> None:
+    def __init__(
+        self, *, max_pending: int = MAX_PENDING, max_batch: int = MAX_BATCH, linger_s: float = 0.0
+    ) -> None:
         self._max_pending = max(1, int(max_pending))
         self._max_batch = max(1, int(max_batch))
+        self._linger_s = max(0.0, float(linger_s))
         self._lock = threading.Lock()
         self._queue: queue.Queue | None = None
         self._pid: int | None = None
@@ -72,17 +83,25 @@ class ObservationWriter:
 
     def _run(self, pending: queue.Queue) -> None:
         while True:
-            items = [pending.get()]
-            while len(items) < self._max_batch:
-                try:
-                    items.append(pending.get_nowait())
-                except queue.Empty:
-                    break
+            items = self._collect(pending)
             try:
-                self._write(items)
+                self._write([item for item in items if item is not _FLUSH])
             finally:
                 for _ in items:
                     pending.task_done()
+
+    def _collect(self, pending: queue.Queue) -> list:
+        items = [pending.get()]
+        deadline = time.monotonic() + self._linger_s
+        flushing = items[0] is _FLUSH
+        while len(items) < self._max_batch:
+            wait = 0.0 if flushing else deadline - time.monotonic()
+            try:
+                items.append(pending.get(timeout=wait) if wait > 0 else pending.get_nowait())
+            except queue.Empty:
+                break
+            flushing = flushing or items[-1] is _FLUSH
+        return items
 
     @staticmethod
     def _write(items) -> None:
@@ -108,6 +127,10 @@ class ObservationWriter:
         if pending is None or self._pid != os.getpid():
             return True
         deadline = time.monotonic() + max(0.0, timeout)
+        try:
+            pending.put_nowait(_FLUSH)
+        except queue.Full:
+            pass  # a full queue is not lingering
         with pending.all_tasks_done:
             while pending.unfinished_tasks:
                 remaining = deadline - time.monotonic()
@@ -117,7 +140,7 @@ class ObservationWriter:
         return True
 
 
-_WRITER = ObservationWriter()
+_WRITER = ObservationWriter(linger_s=_LINGER_S)
 
 
 def observation_writer() -> ObservationWriter:

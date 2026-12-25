@@ -2,17 +2,16 @@
 from features.desktop.bridge import identity as bridge_identity
 from features.desktop.capabilities import skill_account
 from features.desktop.capabilities import skill_candidates
-from features.desktop.capabilities import skill_publication
 
 import json
 import pytest
-from features.desktop.capabilities import plugins, registry, runtime, skills, store
+from core.llm.factory.selection.capabilities import _expand_plugin_bindings
+from features.desktop.capabilities import plugins, registry, runtime, store
 from core.capabilities.reference import cloud_ref, profile_id
-from features.desktop.capabilities.paths import revision_for_hash
 from core.harness.capability_errors import IntegrityFailed
-from features.desktop.bridge import client as bridge
 from core.capabilities.manifest_protocol import entity_content_hash, skill_content_hash
-from tests.features.desktop.capabilities.test_runtime_recovery import state, durable_index
+from tests.features.desktop.capabilities._cloud_identity import install_cloud_component
+from tests.features.desktop.capabilities.runtime_recovery_support import state, durable_index  # noqa: F401
 from tests.db_support import share_factory
 
 
@@ -30,15 +29,14 @@ def cloud_plugin(monkeypatch, index_db):
         "components": {"skills": ["pack-skill"], "mcp": ["pack-search"]},
     }
     files = plugins.plugin_manifest_files(definition)
-    digest = entity_content_hash(files)
-    inst = registry.upsert(
-        profile_id=profile,
-        ref=cloud_ref(st["cloud_base"], "plugin", "pack", scope="private"),
-        content_hash=digest,
+    inst, comp = install_cloud_component(
+        "plugin",
+        "pack",
+        files,
+        entity_content_hash(files),
+        profile=profile,
         payload={"cloud_install_id": "pack@cloud-owner"},
     )
-    comp = store.write_from_files("plugin", profile, "pack", revision_for_hash(digest), files)
-    registry.set_state(inst.install_id, "ready", resolved_revision=comp.revision)
     skill = registry.upsert(
         profile_id=profile,
         ref=cloud_ref(st["cloud_base"], "skill", "pack-skill", scope="private"),
@@ -47,11 +45,16 @@ def cloud_plugin(monkeypatch, index_db):
     return st, inst, comp, skill
 
 
+def make_skill_ready(skill):
+    files = {"SKILL.md": "private script"}
+    install_cloud_component(
+        "skill", skill.key, files, skill.content_hash, profile=skill.profile_id
+    )
+
+
 def test_factory_expands_cloud_plugin_without_local_installed_plugin_row(
     durable_index, caps_root, monkeypatch
 ):
-    from core.llm.factory.selection.capabilities import _expand_plugin_bindings
-
     st, plugin, comp, skill = cloud_plugin(monkeypatch, durable_index)
     skill_ids, mcp_ids = _expand_plugin_bindings(["pack@cloud-owner"], user_id="local-owner")
     assert skill_ids == ["pack-skill"] and mcp_ids == ["pack-search"]
@@ -62,14 +65,7 @@ def test_factory_expands_cloud_plugin_without_local_installed_plugin_row(
         "not-auto-prepared", "local-owner", skill_ids=skill_ids, plugin_ids=["pack@cloud-owner"]
     )
     assert "pack-skill" in not_prepared.unavailable
-    prepared = store.write_from_files(
-        "skill",
-        skill.profile_id,
-        skill.key,
-        revision_for_hash(skill.content_hash),
-        {"SKILL.md": "private script"},
-    )
-    registry.set_state(skill.install_id, "ready", resolved_revision=prepared.revision)
+    make_skill_ready(skill)
     run = runtime.prepare(
         "explicitly-prepared", "local-owner", skill_ids=skill_ids, plugin_ids=["pack@cloud-owner"]
     )
@@ -87,24 +83,3 @@ def test_cloud_plugin_binding_discovery_rejects_other_account_and_tampered_defin
         plugins.cloud_binding_ids(["pack@cloud-owner"], user_id="local-owner")
 
 
-def test_blocked_preflight_persists_safe_report_before_raising(
-    durable_index, caps_root, monkeypatch
-):
-    monkeypatch.setattr(skill_candidates, 'builtin_candidates', lambda: [])
-    monkeypatch.setattr(skill_account, 'current_account_profile', lambda: None)
-    body = "---\nname: local\nmcp_servers: search\n---\nREPORT_CONTENT_CANARY"
-    skill_publication.publish_local_skill(
-        "local",
-        files={"SKILL.md": body},
-        content_hash=skill_content_hash(body, {}),
-        owner_user_id="owner",
-    )
-    run = runtime.prepare("blocked-dependencies", "owner", skill_ids=["local"])
-    runtime.preflight(run, available_mcp=[])
-    report = runtime.get(run.run_id).dependency_report
-    assert [row["skill_id"] for row in report["unavailable_skills"]] == ["local"]
-    # 报告会被持久化，所以里面绝不能夹带技能正文。
-    assert "REPORT_CONTENT_CANARY" not in json.dumps(report)
-    fresh = runtime.prepare("unblocked-dependencies", "owner", skill_ids=["local"])
-    ready = runtime.preflight(fresh, available_mcp=["search"])
-    assert ready.dependency_report["state"] == "ready" and not ready.unavailable

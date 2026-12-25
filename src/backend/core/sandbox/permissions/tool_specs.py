@@ -64,11 +64,8 @@ def allow_tool() -> ToolPermissionSpec:
 def _is_myspace_target(logical: str, physical: str, user_id: Optional[str]) -> bool:
     """Whether this access lands in the user's persistent My Space area.
 
-    Judged on the physical mount path used for file access.
-    Testing the raw argument for a ``/myspace`` prefix
-    would miss the equally-supported physical spelling
-    ``/workspace/myspace/<uid>/…``, letting a caller reach persistent storage
-    with no confirmation at all.
+    Judged on the physical path: checking only the raw ``/myspace`` prefix would let
+    ``/workspace/myspace/<uid>/…`` reach persistent storage with no confirmation at all.
     """
     if logical == "/myspace" or logical.startswith("/myspace/"):
         return True
@@ -109,7 +106,7 @@ def local_path_tool(
     omits the optional argument is still governed instead of resolving to zero
     intents and passing through ungoverned.
     """
-    path_specs = ((path_arg, action), *tuple(additional_paths))
+    path_specs = ((path_arg, action), *additional_paths)
     key = "path:" + ",".join(f"{arg}:{mode}" for arg, mode in path_specs)
     if myspace_op:
         key += f":myspace:{myspace_op}"
@@ -159,21 +156,23 @@ def local_path_tool(
     return ToolPermissionSpec(key, resolve)
 
 
+def _local_exec_intent(target: str, summary: str) -> PermissionIntent:
+    return PermissionIntent(
+        domain=DOMAIN_LOCAL_COMMAND,
+        action=EXECUTE,
+        target=target,
+        summary=summary,
+        op="local_exec",
+        kind="local_cmd",
+    )
+
+
 def local_command_tool() -> ToolPermissionSpec:
     def resolve(args: Mapping[str, Any], _runtime: PermissionRuntime):
         command = str(args.get("command") or "").strip()
         if not command:
             return ()
-        return (
-            PermissionIntent(
-                domain=DOMAIN_LOCAL_COMMAND,
-                action=EXECUTE,
-                target=command,
-                summary=f"在本机执行：{command[:200]}",
-                op="local_exec",
-                kind="local_cmd",
-            ),
-        )
+        return (_local_exec_intent(command, f"在本机执行：{command[:200]}"),)
 
     return ToolPermissionSpec("local-command:command", resolve)
 
@@ -189,9 +188,8 @@ def job_command(interpreter: str) -> str:
 def job_tool() -> ToolPermissionSpec:
     """``run_job``: the paths it reads and writes, plus the host process it starts.
 
-    批量作业会把 ``script_path`` 的内容读出来当脚本正文执行，``dest_path`` 是它导出
-    台账的落点：两者都是模型给的裸路径，和其它文件工具同样受管。脚本本身在本机是一个
-    普通进程，和 Bash 命令用同一套判定与沙箱；启动与续跑都会起进程，其余动作不会。
+    ``script_path`` 的内容会被当脚本执行，``dest_path`` 是导出台账的落点，都是模型给的裸路径，
+    和其它文件工具同样受管。启动与续跑会在本机起进程，按 Bash 命令同一套判定与沙箱处理。
     """
     paths = local_path_tool(
         "script_path", READ, tool_name="run_job", additional_paths=(("dest_path", WRITE),)
@@ -205,13 +203,9 @@ def job_tool() -> ToolPermissionSpec:
         what = args.get("script_path") if action == "start" else args.get("job_id")
         return (
             *intents,
-            PermissionIntent(
-                domain=DOMAIN_LOCAL_COMMAND,
-                action=EXECUTE,
-                target=job_command(str(args.get("interpreter") or "")),
-                summary=f"在本机运行批量作业：{str(what or '')[:200]}",
-                op="local_exec",
-                kind="local_cmd",
+            _local_exec_intent(
+                job_command(str(args.get("interpreter") or "")),
+                f"在本机运行批量作业：{str(what or '')[:200]}",
             ),
         )
 
@@ -249,11 +243,9 @@ def builtin_tool_permission(tool_name: str) -> Optional[ToolPermissionSpec]:
 def _too_broad_write_root(path: str) -> bool:
     """Whether granting ``path`` as a writable root would hand out far too much.
 
-    A not-yet-created target has to be widened to its parent directory for the
-    file to be creatable at all. That is fine for ``~/project/out.txt`` and very
-    much not fine for ``~/out.txt``: the home directory holds every credential
-    file and dotfile the user owns. Compare by resolved identity so a symlinked
-    home is recognised too.
+    A target that does not exist yet is widened to its parent so it can be created. That is
+    fine for ``~/project/out.txt`` but not for ``~/out.txt``: the home directory holds every
+    credential file. Compared by resolved identity, so a symlinked home counts too.
     """
     resolved = _canonical_path(path)
     if resolved == os.path.dirname(resolved):  # filesystem / drive root

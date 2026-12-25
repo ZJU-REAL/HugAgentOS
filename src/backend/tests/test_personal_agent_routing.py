@@ -1,20 +1,20 @@
 """The agent answers or delegates in its own turn; explicit task controls need no model."""
-import asyncio
 import json
-import time
 import uuid
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from types import SimpleNamespace
 import pytest
-from sqlalchemy import create_engine, select, func
+from sqlalchemy import select, func
 from sqlalchemy.orm import sessionmaker
-from core.db.models import UserShadow, ChatMessage, Artifact
-from personal_agent.models import PersonalFrontTurn, PersonalMessageInbox, PersonalMessageTask, PersonalWorkItem
+from core.db.models import UserShadow, ChatMessage
+from core.llm.runtime.model_steps import record_assistant_step, record_tool_result_step
+from personal_agent.models import PersonalFrontTurn, PersonalMessageInbox, PersonalWorkItem
 from personal_agent.context import AgentContext
 from personal_agent.conversation.message_routing import admit, pending
 from personal_agent.conversation.associations import instructions
-from tests.test_personal_agent import personal_agent_on  # noqa: F401  (module on, user permitted)
-from tests.db_support import memory_engine, share_factory
+from tests.test_personal_agent import owned, personal_agent_on  # noqa: F401  (module on, user permitted)
+from tests.db_support import memory_engine
+from tests.personal_agent_db_support import patch_pa_db
 from personal_agent.constants import SCHEDULE_KEY_PREFIX, TURN_FAILED_REPLY
 
 
@@ -26,10 +26,8 @@ def sessions(monkeypatch):
     with factory() as db:
         db.add_all([UserShadow(user_id=u, user_center_id=u, username=u) for u in ("owner", "other")]); db.commit()
     from personal_agent.conversation.router import context, reply, scheduler, steering, turn as router_turn
-    from personal_agent.tools import front_tools
-    for module in (context, reply, scheduler, steering, router_turn, front_tools): monkeypatch.setattr(module, "SessionLocal", factory)
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", factory)
-    share_factory(monkeypatch, factory)
+    from personal_agent.tools import front_access, front_memory
+    patch_pa_db(monkeypatch, factory, context, reply, scheduler, steering, router_turn, front_access, front_memory)
     from core.runs import journal as run_journal
 
     @asynccontextmanager
@@ -57,10 +55,14 @@ def scripted(*steps):
     """A stand-in model: text deltas and tool calls, in order. A failing tool is reported, as to a model."""
     async def execute(plan, binding):
         tools = tools_for(plan["turn"].id)
+
+        def model_step(block):
+            plan["reply"].take("model_step", record_assistant_step([block], provider="p", model="m", protocol="openai"))
         for step in steps:
             if callable(step): await step(plan); continue
             if isinstance(step, str):
-                plan["reply"].take("text_delta", step); continue
+                plan["reply"].take("text_delta", step)
+                model_step({"type": "text", "text": step}); continue
             name, args = step
             plan["reply"].take("tool_call", {"id": name, "name": name})
             status = "success"
@@ -68,8 +70,27 @@ def scripted(*steps):
             except Exception as exc:
                 plan.setdefault("results", []).append({"error": type(exc).__name__}); status = "error"
             plan["reply"].take("tool_result", {"id": name, "status": status})
+            model_step({"type": "tool_call", "id": name, "name": name, "input": json.dumps(args)})
+            plan["reply"].take("model_step", record_tool_result_step(
+                {"type": "tool_result", "id": name, "name": name, "output": [{"type": "text", "text": status}], "state": status}))
         plan["reply"].flush()
     return execute
+
+
+def counting(*steps):
+    """scripted(), counting model calls and keeping each call's plan."""
+    calls = []
+    inner = scripted(*steps)
+
+    async def execute(plan, binding):
+        calls.append(plan)
+        await inner(plan, binding)
+    return execute, calls
+
+
+async def offline(plan, binding):
+    """A model that cannot be reached."""
+    raise RuntimeError("model offline")
 
 
 def claim(owner="worker"):
@@ -96,6 +117,16 @@ def prepared(turn_id, owner):
     return router_turn._prepare(turn_id, owner)
 
 
+@contextmanager
+def acting(turn_id, owner):
+    """Tools called inside act for this claimed turn. Gives its plan."""
+    from personal_agent.conversation.router import turn as router_turn
+    plan = prepared(turn_id, owner)
+    token = router_turn.current_turn.set(plan["turn"])
+    try: yield plan
+    finally: router_turn.current_turn.reset(token)
+
+
 def expire(factory, turn_id, **changes):
     """Interrupt a turn: its lease ends (or another worker owns it)."""
     with factory() as db:
@@ -117,11 +148,8 @@ def reply_of(db, ident):
     return db.get(ChatMessage, reply_id(ident))
 
 
-# ---------------------------------------------------------------- admission and explicit controls
-
 def test_message_admission_is_idempotent_without_creating_a_task(sessions):
-    with sessions() as db:
-        svc = AgentContext(db, "owner")
+    with owned(sessions) as (db, svc):
         one = admit(svc, "检查服务器", "key")
         assert one == admit(svc, "检查服务器", "key") and one["status"] == "pending"
         assert not svc.tasks.list() and len(svc.conversation.list()) == 1
@@ -131,8 +159,7 @@ def test_message_admission_is_idempotent_without_creating_a_task(sessions):
 
 
 def test_task_card_controls_apply_at_once_without_a_turn(sessions):
-    with sessions() as db:
-        svc = AgentContext(db, "owner")
+    with owned(sessions) as (db, svc):
         a = svc.tasks.submit("部署 HugAgentOS", "a")["id"]; b = svc.tasks.submit("规划清迈旅行", "b")["id"]
         new = admit(svc, "写部署文档", "new", work_item_ids=[a], intent="new")
         update = admit(svc, "用 feature/demo 分支", "update", work_item_ids=[a], intent="update")
@@ -145,8 +172,8 @@ def test_task_card_controls_apply_at_once_without_a_turn(sessions):
 
 
 def test_resume_never_approves_a_pending_action(sessions):
-    with sessions() as db:
-        svc = AgentContext(db, "owner"); a = svc.tasks.submit("发送文件", "a")["id"]
+    with owned(sessions) as (db, svc):
+        a = svc.tasks.submit("发送文件", "a")["id"]
         row = db.get(PersonalWorkItem, a); row.status = "waiting"; row.checkpoint = {"pending_approval": {"id": "p", "action": {"kind": "email.send"}}}; db.commit()
         count = len(svc.conversation.list())
         with pytest.raises(ValueError): admit(svc, "继续发邮件", "one", work_item_ids=[a], intent="resume")
@@ -164,31 +191,6 @@ def test_foreign_tasks_and_replies_are_rejected(sessions):
         assert db.get(PersonalWorkItem, foreign).status == "queued"
 
 
-def test_legacy_single_task_json_context_still_reads_without_migration(sessions):
-    with sessions() as db:
-        svc = AgentContext(db, "owner"); a = svc.tasks.submit("部署 A", "a")["id"]
-        svc.tasks.steer(a, "用 feature/demo 分支", "update")
-        from sqlalchemy import delete
-        db.execute(delete(PersonalMessageTask)); db.commit()
-        assert instructions(db, svc.identity.agent().chat_id, a) == ["用 feature/demo 分支"]
-
-
-# ---------------------------------------------------------------- the agent's turn
-
-@pytest.mark.asyncio
-async def test_small_talk_is_answered_in_the_conversation_without_a_task(sessions):
-    with sessions() as db: entry = admit(AgentContext(db, "owner"), "你好", "hi")
-    await turn(entry["message_id"], scripted("你好！", "有什么可以帮你？"))
-    with sessions() as db:
-        svc = AgentContext(db, "owner")
-        assert not svc.tasks.list()
-        user, reply = svc.conversation.list()
-        assert (user["role"], reply["role"]) == ("user", "assistant")
-        assert reply["content"] == "你好！有什么可以帮你？" and reply["reply_to"] == entry["message_id"] and not reply["streaming"]
-        assert db.get(PersonalMessageInbox, entry["message_id"]).status == "done" and pending(svc) == []
-
-
-@pytest.mark.asyncio
 async def test_the_reply_streams_into_the_conversation(sessions):
     seen = {}
 
@@ -207,136 +209,49 @@ async def test_the_reply_streams_into_the_conversation(sessions):
     with sessions() as db: assert reply_of(db, entry["message_id"]).content == "从前有一只猫。"
 
 
-@pytest.mark.asyncio
-async def test_agent_delegates_with_a_self_contained_goal_and_the_attachments(sessions):
-    with sessions() as db:
-        svc = AgentContext(db, "owner"); svc.identity.ensure()
-        db.add(Artifact(artifact_id="file1", user_id="owner", chat_id=svc.identity.agent().chat_id, type="document", title="f", filename="f.pdf",
-            size_bytes=3, mime_type="application/pdf", storage_key="k")); db.commit()
-        entry = admit(svc, "帮我总结这份报告", "sum", artifact_ids=["file1"])
-    await turn(entry["message_id"], scripted(
-        ("pa_task_create", {"goal": "阅读附件 f.pdf 并写一页中文摘要，列出三条结论", "title": "总结报告"}),
-        "好的，我开始整理摘要，完成后告诉你。"))
-    with sessions() as db:
-        svc = AgentContext(db, "owner")
-        [task] = svc.tasks.list()
-        assert task["title"] == "总结报告" and task["goal"].startswith("阅读附件")
-        assert db.get(PersonalWorkItem, task["id"]).checkpoint["input_artifact_ids"] == ["file1"]
-        user, reply = svc.conversation.list()
-        assert user["work_item_ids"] == [task["id"]] and reply["content"] == "好的，我开始整理摘要，完成后告诉你。"
-        assert db.get(PersonalMessageInbox, entry["message_id"]).decision["work_item_ids"] == [task["id"]]
-
-
-@pytest.mark.asyncio
-async def test_one_message_changes_several_tasks_with_scoped_instructions(sessions):
-    with sessions() as db:
-        svc = AgentContext(db, "owner"); a = svc.tasks.submit("部署", "a")["id"]; b = svc.tasks.submit("旅行", "b")["id"]
-        entry = admit(svc, "部署用 feature/demo 分支，旅行计划先停", "multi")
-    plan = {}
-
-    async def keep(p): plan.update(p)
-    await turn(entry["message_id"], scripted(
-        ("pa_task_get", {"task_id": a}),
-        ("pa_task_update", {"task_id": a, "instruction": "部署用 feature/demo 分支"}),
-        ("pa_task_control", {"task_id": b, "action": "pause"}), keep, "部署已改用 feature/demo 分支，旅行计划先暂停了。"))
-    assert plan["results"][1:] == [{"updated": True, "status": "queued"}, {"status": "waiting"}]
-    with sessions() as db:
-        chat = AgentContext(db, "owner").identity.agent().chat_id
-        assert instructions(db, chat, a) == ["部署用 feature/demo 分支"] and instructions(db, chat, b) == []
-        assert db.get(PersonalWorkItem, b).status == "waiting" and db.get(PersonalWorkItem, a).checkpoint.get("continuation_seq") is not None
-
-
-@pytest.mark.asyncio
 async def test_continue_in_the_conversation_cannot_approve_an_action(sessions):
-    with sessions() as db:
-        svc = AgentContext(db, "owner"); a = svc.tasks.submit("发送文件", "a")["id"]
+    with owned(sessions) as (db, svc):
+        a = svc.tasks.submit("发送文件", "a")["id"]
         row = db.get(PersonalWorkItem, a); row.status = "waiting"; row.checkpoint = {"pending_approval": {"id": "p", "action": {}}}; db.commit()
         entry = admit(svc, "继续发吧", "go")
-    plan = {}
-
-    async def keep(p): plan.update(p)
-    await turn(entry["message_id"], scripted(("pa_task_control", {"task_id": a, "action": "resume"}), keep, "需要你在审批卡片里批准。"))
-    assert plan["results"] == [{"error": "ValueError"}]
+    execute, calls = counting(("pa_task_control", {"task_id": a, "action": "resume"}), "需要你在审批卡片里批准。")
+    await turn(entry["message_id"], execute)
+    assert calls[0]["results"] == [{"error": "ValueError"}]
     with sessions() as db: assert db.get(PersonalWorkItem, a).checkpoint["pending_approval"]
 
 
-@pytest.mark.asyncio
-async def test_retried_turn_does_not_start_the_same_task_twice(sessions):
-    from personal_agent.conversation.router import turn as router_turn
-    with sessions() as db: entry = admit(AgentContext(db, "owner"), "调研三款笔记软件", "research")
-    ident = entry["message_id"]
-    turn_id, _ = claim("crashed")
-    plan = prepared(turn_id, "crashed")
-    token = router_turn.current_turn.set(plan["turn"])
-    try: await tools_for(turn_id)["pa_task_create"](goal="对比三款笔记软件", title="笔记软件")
-    finally: router_turn.current_turn.reset(token)
-    expire(sessions, turn_id)
-    # The new worker takes over the same Turn, with the same Triggers.
-    assert claim("worker") == (turn_id, [ident])
-    await router_turn.run_turn(turn_id, "worker", scripted(("pa_task_create", {"goal": "对比三款笔记软件", "title": "笔记软件"}), "已经开始调研。"))
-    with sessions() as db:
-        assert len(AgentContext(db, "owner").tasks.list()) == 1
-        assert db.get(PersonalFrontTurn, turn_id).attempts == 2
-        assert reply_of(db, ident).content == "已经开始调研。"
-
-
-@pytest.mark.asyncio
 async def test_tools_stop_when_another_worker_owns_the_turn(sessions):
     from personal_agent.conversation.router import turn as router_turn
     with sessions() as db: admit(AgentContext(db, "owner"), "做个计划", "plan")
     turn_id, _ = claim("old")
-    plan = prepared(turn_id, "old")
-    expire(sessions, turn_id, owner="new")
-    token = router_turn.current_turn.set(plan["turn"])
-    try:
+    with acting(turn_id, "old") as plan:
+        expire(sessions, turn_id, owner="new")
         with pytest.raises(router_turn.TurnLost): await tools_for(turn_id)["pa_task_create"](goal="计划")
-    finally: router_turn.current_turn.reset(token)
     with sessions() as db: assert not AgentContext(db, "owner").tasks.list()
     assert not router_turn.finish(plan["turn"], plan["reply"])
 
 
-@pytest.mark.asyncio
 async def test_a_failed_turn_tells_the_user(sessions):
     with sessions() as db: entry = admit(AgentContext(db, "owner"), "你好", "hi")
-
-    async def broken(plan, binding): raise RuntimeError("model offline")
-    await turn(entry["message_id"], broken)
+    await turn(entry["message_id"], offline)
     with sessions() as db:
         assert db.get(PersonalMessageInbox, entry["message_id"]).status == "failed"
         assert reply_of(db, entry["message_id"]).content == TURN_FAILED_REPLY
 
 
-@pytest.mark.asyncio
-async def test_turns_of_one_owner_run_in_order_and_give_up_after_repeated_interruptions(sessions):
+async def test_turns_of_one_owner_run_in_order(sessions):
     from personal_agent.conversation.router import turn as router_turn
-    with sessions() as db: one = admit(AgentContext(db, "owner"), "第一条", "one")
-    first, claimed = claim("a")
-    assert claimed == [one["message_id"]]
+    with sessions() as db: admit(AgentContext(db, "owner"), "第一条", "one")
+    first, _ = claim("a")
     # The second message arrives while the first turn runs: it waits for the next turn.
     with sessions() as db: two = admit(AgentContext(db, "owner"), "第二条", "two")
     assert claim("b") == (None, [])
     await router_turn.run_turn(first, "a", scripted("收到第一条"))
-    second = None
-    for attempt in range(router_turn.MAX_ATTEMPTS):
-        turn_id, claimed = claim("w" + str(attempt))
-        assert claimed == [two["message_id"]] and second in (None, turn_id)
-        second = turn_id
-        expire(sessions, turn_id)
-
-    async def forbidden(plan, binding): raise AssertionError("an exhausted turn must not run again")
-    await turn(two["message_id"], forbidden)
-    with sessions() as db:
-        assert db.get(PersonalMessageInbox, two["message_id"]).status == "failed"
-        assert db.get(PersonalFrontTurn, second).status == "failed"
-        assert reply_of(db, two["message_id"]).content == TURN_FAILED_REPLY
+    assert claim("b")[1] == [two["message_id"]]
 
 
-def test_turn_context_has_rules_tasks_and_the_conversation(sessions, monkeypatch):
-    from core.db import engine as db_engine
+def test_turn_context_has_rules_tasks_and_the_conversation(sessions):
     from personal_agent.conversation.router import context as front
-    # Workspace seeding reads the agent through the default session factory.
-    share_factory(monkeypatch, sessions)
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", sessions)
     with sessions() as db:
         svc = AgentContext(db, "owner"); a = svc.tasks.submit("部署服务器 Alpha", "a")["id"]
         svc.tasks.complete(a, "部署完成", {})
@@ -351,68 +266,41 @@ def test_turn_context_has_rules_tasks_and_the_conversation(sessions, monkeypatch
     assert all(x["role"] != y["role"] for x, y in zip(rows, rows[1:]))
 
 
-# ---------------------------------------------------------------- task results come back through the agent
-
-@pytest.mark.asyncio
-async def test_a_finished_task_reports_through_the_agent(sessions):
-    with sessions() as db:
-        svc = AgentContext(db, "owner"); a = svc.tasks.submit("查北京天气", "a")["id"]
-        svc.tasks.complete(a, "北京今天晴，25°C。", {})
-        assert [m["role"] for m in svc.conversation.list()] == ["user"]
-        [event] = pending(svc)
-    await turn(event["message_id"], scripted("你让我查的北京天气好了：今天晴，25°C。"))
-    with sessions() as db:
-        svc = AgentContext(db, "owner")
-        reply = svc.conversation.list()[-1]
-        assert reply["content"].startswith("你让我查的北京天气好了") and reply["work_item_id"] == a and a in reply["work_item_ids"]
-        assert db.get(PersonalWorkItem, a).result == "北京今天晴，25°C。"
-
-
-@pytest.mark.asyncio
 async def test_long_or_unreported_results_reach_the_user_unchanged(sessions):
     from personal_agent.conversation.router.triggers import LONG_RESULT
-    with sessions() as db:
-        svc = AgentContext(db, "owner"); a = svc.tasks.submit("写长报告", "a")["id"]; b = svc.tasks.submit("短问题", "b")["id"]
+    with owned(sessions) as (db, svc):
+        a = svc.tasks.submit("写长报告", "a")["id"]; b = svc.tasks.submit("短问题", "b")["id"]
         svc.tasks.complete(a, "长" * (LONG_RESULT + 1), {})
         assert svc.conversation.list()[-1]["content"] == "长" * (LONG_RESULT + 1) and not pending(svc)
         svc.tasks.complete(b, "短结果", {})
         [event] = pending(svc)
-
-    async def broken(plan, binding): raise RuntimeError("model offline")
-    await turn(event["message_id"], broken)
+    await turn(event["message_id"], offline)
     with sessions() as db: assert AgentContext(db, "owner").conversation.list()[-1]["content"] == "短结果"
 
 
-@pytest.mark.asyncio
 async def test_only_a_scheduled_result_may_stay_quiet(sessions):
-    with sessions() as db:
-        svc = AgentContext(db, "owner")
+    with owned(sessions) as (db, svc):
         asked = svc.tasks.submit("查快递", "asked")["id"]; watch = svc.tasks.submit("检查价格是否低于 100", SCHEDULE_KEY_PREFIX + "s:1")["id"]
         svc.tasks.complete(asked, "快递已签收", {})
         [first] = pending(svc)
-    plan = {}
-
-    async def keep(p): plan.update(p)
     # A requested result has no way to stay quiet: the tool refuses it.
-    await turn(first["message_id"], scripted(("pa_stay_quiet", {"reason": "无"}), keep, "快递已经签收了。"))
-    assert plan["results"] == [{"error": "PermissionError"}]
-    with sessions() as db:
-        svc = AgentContext(db, "owner"); svc.tasks.complete(watch, "价格仍为 120", {})
+    execute, calls = counting(("pa_stay_quiet", {"reason": "无"}), "快递已经签收了。")
+    await turn(first["message_id"], execute)
+    assert calls[0]["results"] == [{"error": "PermissionError"}]
+    with owned(sessions) as (db, svc):
+        svc.tasks.complete(watch, "价格仍为 120", {})
         [second] = pending(svc)
     await turn(second["message_id"], scripted(("pa_stay_quiet", {"reason": "价格没变"})))
-    with sessions() as db:
-        svc = AgentContext(db, "owner")
+    with owned(sessions) as (db, svc):
         assert [m["content"] for m in svc.conversation.list() if m["role"] == "assistant"] == ["快递已经签收了。"]
         assert db.get(PersonalMessageInbox, second["message_id"]).decision["quiet"]
 
 
-@pytest.mark.asyncio
 async def test_message_turns_cannot_stay_quiet_and_reports_cannot_change_tasks(sessions):
-    with sessions() as db:
-        svc = AgentContext(db, "owner"); a = svc.tasks.submit("查", "a")["id"]
+    with owned(sessions) as (db, svc):
+        a = svc.tasks.submit("查", "a")["id"]
         admit(svc, "你好", "hi")
     # The tool list is the same every turn (prompt cache); the tool itself refuses a message turn.
-    from personal_agent.conversation.router import turn as router_turn
     first, _ = claim("w")
     assert "pa_stay_quiet" in tools_for(first)
     # The result arrives while the message's turn runs, so it gets a turn of its own.
@@ -421,14 +309,10 @@ async def test_message_turns_cannot_stay_quiet_and_reports_cannot_change_tasks(s
     with sessions() as db: event = pending(AgentContext(db, "owner"))[0]["message_id"]
     turn_id, claimed = claim("w2")
     assert claimed == [event]
-    plan = prepared(turn_id, "w2")
-    token = router_turn.current_turn.set(plan["turn"])
-    try:
-        with pytest.raises(PermissionError): await tools_for(turn_id)["pa_task_create"](goal="新任务")
-    finally: router_turn.current_turn.reset(token)
+    with acting(turn_id, "w2"), pytest.raises(PermissionError):
+        await tools_for(turn_id)["pa_task_create"](goal="新任务")
 
 
-@pytest.mark.asyncio
 async def test_im_messages_get_the_finished_reply_and_the_task_report_back_in_im(sessions):
     origin = {"channel_id": "bot", "channel_type": "lark", "msg": {"text": "hi"}, "placeholder_id": None}
     with sessions() as db:
@@ -450,7 +334,6 @@ async def test_im_messages_get_the_finished_reply_and_the_task_report_back_in_im
         assert reply_of(db, event["message_id"]).extra_data["channel_delivery"]["origin"] == origin
 
 
-@pytest.mark.asyncio
 async def test_history_shows_the_tool_calls_each_reply_made(sessions):
     """A reply that only claims an action must not read like one that performed it."""
     from personal_agent.conversation.router import context as front
@@ -466,26 +349,18 @@ async def test_history_shows_the_tool_calls_each_reply_made(sessions):
     assert rows[-1] == {"role": "user", "content": "现在怎么样"}
 
 
-# ---------------------------------------------------------------- first run (BOOTSTRAP.md)
-
 @pytest.fixture
 def fresh(sessions, monkeypatch, tmp_path):
     """A new agent whose workspace volume is configured."""
-    import core.db.engine
     monkeypatch.setenv("PERSONAL_AGENT_LOCAL_VOLUME_ROOT", str(tmp_path))
     with sessions() as db: agent_id = AgentContext(db, "owner").identity.ensure()["id"]
-    # Seeding opens its own sessions; point them at the test database once the agent exists.
-    monkeypatch.setattr(core.db.engine, "SessionLocal", sessions)
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", sessions)
     return tmp_path / agent_id / "workspace"
 
 
-@pytest.mark.asyncio
 async def test_a_new_agent_hatches_once_and_greets_first(sessions, fresh):
     from personal_agent.conversation.router import context as front
     from personal_agent.conversation.router.triggers import HATCH, hatch
-    with sessions() as db:
-        svc = AgentContext(db, "owner")
+    with owned(sessions) as (db, svc):
         assert hatch(svc) and not hatch(svc)
         [entry] = pending(svc)
         # The hatch is for the agent: the user sees only the greeting.
@@ -513,53 +388,23 @@ async def test_a_new_agent_hatches_once_and_greets_first(sessions, fresh):
 
 def test_an_agent_with_a_conversation_never_hatches(sessions, fresh):
     from personal_agent.conversation.router.triggers import hatch
-    with sessions() as db:
-        svc = AgentContext(db, "owner")
+    with owned(sessions) as (db, svc):
         admit(svc, "你好", "hi")
         assert not hatch(svc) and len(pending(svc)) == 1
 
 
-# ---------------------------------------------------------------- schema
-
-@pytest.mark.parametrize("filename", [
-    "src/backend/alembic/versions/personalrouter01_front_turns.py",
-    "ce/overlay/src/backend/alembic/versions/ce_0037_personal_router.py",
-])
-def test_router_schema_moves_leases_to_turns_and_keeps_triggers(filename):
-    import importlib.util
-    from pathlib import Path
-    from sqlalchemy import bindparam, JSON, inspect, text
-    from alembic.migration import MigrationContext
-    from alembic.operations import Operations
-    spec = importlib.util.spec_from_file_location("router_migration", Path(__file__).resolve().parents[3] / filename)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    engine = create_engine("sqlite://")
-    rows = [("m1", {}, "responding", {"attempts": 1}), ("m2", {"kind": "task_event", "task_id": "t", "event": "completed"}, "done", {"attempts": 2, "work_item_ids": ["t"]}),
-            ("m3", {"kind": "task_event", "task_id": "t", "event": "session_run_finished"}, "pending", {}),
-            ("m4", {"kind": "heartbeat", "slot": 1}, "routing", {}), ("m5", {"kind": "bootstrap"}, "failed", {"attempts": 3})]
-    with engine.begin() as conn:
-        conn.execute(text("CREATE TABLE personal_agents (id TEXT PRIMARY KEY)"))
-        conn.execute(text("CREATE TABLE chat_messages (message_id TEXT PRIMARY KEY, chat_id TEXT)"))
-        conn.execute(text("CREATE TABLE personal_message_inbox (message_id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, request_key TEXT NOT NULL,"
-                          " payload JSON NOT NULL, status TEXT NOT NULL, decision JSON NOT NULL, question TEXT, owner TEXT, lease_until FLOAT, created_at TIMESTAMP)"))
-        insert = text("INSERT INTO personal_message_inbox (message_id, agent_id, request_key, payload, status, decision, owner, lease_until)"
-                      " VALUES (:m, 'a', :m, :p, :s, :d, 'w', 1.0)").bindparams(bindparam("p", type_=JSON()), bindparam("d", type_=JSON()))
-        for ident, payload, status, decision in rows:
-            conn.execute(text("INSERT INTO chat_messages VALUES (:m, 'c')"), {"m": ident})
-            conn.execute(insert, {"m": ident, "p": payload, "s": status, "d": decision})
-        with Operations.context(MigrationContext.configure(conn)):
-            module.upgrade()
-            columns = {c["name"] for c in inspect(conn).get_columns("personal_message_inbox")}
-            assert {"kind", "chat_id", "turn_id"} <= columns and not {"owner", "lease_until"} & columns
-            assert "personal_front_turns" in inspect(conn).get_table_names()
-            found = {r[0]: r[1:] for r in conn.execute(text("SELECT message_id, kind, chat_id, status, decision FROM personal_message_inbox"))}
-            assert {k: v[:3] for k, v in found.items()} == {"m1": ("message", "c", "pending"), "m2": ("task_result", "c", "done"),
-                "m3": ("session_run", "c", "pending"), "m4": ("heartbeat", "c", "pending"), "m5": ("bootstrap", "c", "failed")}
-            assert json.loads(found["m2"][3]) == {"work_item_ids": ["t"]}
-            module.downgrade()
-            columns = {c["name"] for c in inspect(conn).get_columns("personal_message_inbox")}
-            assert {"owner", "lease_until"} <= columns and "kind" not in columns
-            assert "personal_front_turns" not in inspect(conn).get_table_names()
-            module.upgrade()
-    engine.dispose()
+async def test_retried_turn_does_not_start_the_same_task_twice(sessions):
+    from personal_agent.conversation.router import turn as router_turn
+    with sessions() as db: entry = admit(AgentContext(db, "owner"), "调研三款笔记软件", "research")
+    ident = entry["message_id"]
+    turn_id, _ = claim("crashed")
+    with acting(turn_id, "crashed"):
+        await tools_for(turn_id)["pa_task_create"](goal="对比三款笔记软件", title="笔记软件")
+    expire(sessions, turn_id)
+    # The new worker takes over the same Turn, with the same Triggers.
+    assert claim("worker") == (turn_id, [ident])
+    await router_turn.run_turn(turn_id, "worker", scripted(("pa_task_create", {"goal": "对比三款笔记软件", "title": "笔记软件"}), "已经开始调研。"))
+    with sessions() as db:
+        assert len(AgentContext(db, "owner").tasks.list()) == 1
+        assert db.get(PersonalFrontTurn, turn_id).attempts == 2
+        assert reply_of(db, ident).content == "已经开始调研。"

@@ -79,7 +79,7 @@ export default function ShareRecordsPage() {
       : !shares ? <ListSkeleton />
       : !shown.length && !shownSites.length ? (keyword
         ? <Blank inline title={t('未找到“{name}”', { name: query.trim() })} action={<Button size="small" onClick={() => setQuery('')}>{t('清除搜索')}</Button>} />
-        : <Blank inline title={t('暂无分享记录')} />) : null}
+        : <Blank icon={<Link />} title={t('暂无分享记录')} />) : null}
     {valid.length > 0 && <Section title={t('对话')}><List boxed>{valid.map(share => <Row key={share.share_id} title={share.title || t('未命名分享')}
       detail={expiry(share)} end={t('{n} 次', { n: (share.view_count ?? 0).toLocaleString() })} onClick={() => openTab(share.preview_url)}
       actions={<>{copyButton(share.preview_url)}<MoreMenu items={menu(share)} /></>} />)}</List></Section>}

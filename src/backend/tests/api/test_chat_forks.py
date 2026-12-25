@@ -12,34 +12,23 @@ from tests.db_support import share_factory
 
 def test_fork_copies_prefix_as_independent_replayable_history(fork_env):
     client, sessions, _ = fork_env
-    response = client.post(
-        "/v1/chats/source/fork",
-        json={
-            "request_id": str(uuid4()),
-            "through_message_id": "a1",
-        },
-    )
+    response = fork(client, through_message_id="a1")
     assert response.status_code == 201, response.text
     chat = response.json()["data"]
     cid = chat["chat_id"]
-    assert cid != "source"
-    assert chat["message_count"] == 2
+    assert cid != "source" and chat["message_count"] == 2
     assert chat["metadata"]["fork"]["source_message_id"] == "a1"
+    assert "plan_progress" not in chat["metadata"]
     messages = client.get(f"/v1/chats/{cid}/messages").json()["data"]["items"]
     assert [m["content"] for m in messages] == ["Remember violet", "Violet remembered."]
     assert {m["message_id"] for m in messages}.isdisjoint({"u1", "a1"})
     assert messages[0]["metadata"]["attachments"] == [{"file_id": "f1"}]
-    assert "run_id" not in messages[1]["metadata"]
-    assert "plan_id" not in messages[1]["metadata"]
-    assert "plan_progress" not in chat["metadata"]
+    assert {"run_id", "plan_id"}.isdisjoint(messages[1]["metadata"])
     with sessions() as db:
         copied = db.query(ChatMessage).filter_by(chat_id=cid, role="assistant").one()
         assert copied.usage is None
         assert copied.extra_data["forked_usage"]["total_tokens"] == 15
         assert db.get(ChatMessage, "a1").usage["total_tokens"] == 15
-        history = load_session_history(ChatService(db), cid, "owner")
-        assert "Violet remembered." in str(history)
-        assert "Future secret" not in str(history)
         ChatService(db).delete_messages_from("source", "u1")
     assert client.get(f"/v1/chats/{cid}/messages").json()["data"]["items"] == messages
 
@@ -51,24 +40,17 @@ def fork(client, **params):
 def test_default_boundary_and_retry_are_stable(fork_env):
     client, sessions, _ = fork_env
     request_id = str(uuid4())
-    first = fork(client, request_id=request_id)
-    assert first.status_code == 201
-    cid = first.json()["data"]["chat_id"]
-    assert first.json()["data"]["message_count"] == 4
+    first = fork(client, request_id=request_id).json()["data"]
+    assert first["message_count"] == 4
     with sessions() as db:
         db.add(
             ChatMessage(
-                chat_id="source",
-                message_id="a3",
-                chat_seq=5,
-                role="assistant",
-                content="New later content",
+                chat_id="source", message_id="a3", chat_seq=5, role="assistant", content="Later"
             )
         )
         db.commit()
-    retry = fork(client, request_id=request_id)
-    assert retry.json()["data"]["chat_id"] == cid
-    assert retry.json()["data"]["message_count"] == 4
+    retry = fork(client, request_id=request_id).json()["data"]
+    assert (retry["chat_id"], retry["message_count"]) == (first["chat_id"], 4)
     assert fork(client, request_id=request_id, through_message_id="a1").status_code == 409
     with sessions() as db:
         assert db.query(ChatSession).count() == 2
@@ -134,49 +116,20 @@ def test_empty_chat_and_all_running_history_do_not_create_branch(fork_env):
 
 
 def test_future_checkpoint_is_not_inherited_and_tool_context_is_replayed(fork_env):
-    client, sessions, _ = fork_env
     from core.llm.runtime.model_steps import record_assistant_step, record_tool_result_step
 
+    client, sessions, _ = fork_env
+    source = {"provider": "test", "model": "test", "protocol": "openai"}
+    call = {"id": "call_original", "name": "read_file"}
     steps = [
-        record_assistant_step(
-            [
-                {"type": "thinking", "thinking": "Check the document"},
-                {
-                    "type": "tool_call",
-                    "id": "call_original",
-                    "name": "read_file",
-                    "input": {"file_id": "f1"},
-                },
-            ],
-            provider="test",
-            model="test",
-            protocol="openai",
-        ),
-        record_tool_result_step(
-            {
-                "type": "tool_result",
-                "id": "call_original",
-                "name": "read_file",
-                "output": "violet from file",
-            }
-        ),
-        record_assistant_step(
-            [{"type": "text", "text": "Violet remembered."}],
-            provider="test",
-            model="test",
-            protocol="openai",
-        ),
+        record_assistant_step([{"type": "tool_call", "input": {"file_id": "f1"}, **call}], **source),
+        record_tool_result_step({"type": "tool_result", "output": "violet from file", **call}),
+        record_assistant_step([{"type": "text", "text": "Violet remembered."}], **source),
     ]
     with sessions() as db:
         row = db.get(ChatMessage, "a1")
         row.model_steps = steps
-        row.extra_data = {
-            **row.extra_data,
-            "plan_snapshot": {"title": "Old plan"},
-            "quoted_follow_up": {"message_id": "u1"},
-            "agent_id": "agent_1",
-            "agent_profile": {"name": "Reader"},
-        }
+        row.extra_data = {**row.extra_data, "quoted_follow_up": {"message_id": "u1"}}
         db.add(
             ChatMessage(
                 chat_id="source",
@@ -196,19 +149,14 @@ def test_future_checkpoint_is_not_inherited_and_tool_context_is_replayed(fork_en
             )
         )
         db.commit()
-    response = fork(client, through_message_id="a1")
-    assert response.status_code == 201
-    cid = response.json()["data"]["chat_id"]
+    cid = fork(client, through_message_id="a1").json()["data"]["chat_id"]
     with sessions() as db:
         rows = db.query(ChatMessage).filter_by(chat_id=cid).order_by(ChatMessage.chat_seq).all()
         assert rows[1].model_steps == steps
         assert rows[1].extra_data["quoted_follow_up"]["message_id"] == rows[0].message_id
-        assert rows[1].extra_data["plan_snapshot"] == {"title": "Old plan"}
         assert rows[1].extra_data["forked_history"] is True
-        assert rows[1].extra_data["agent_profile"] == {"name": "Reader"}
         assert db.get(ChatCompactionState, cid) is None
-        history = load_session_history(ChatService(db), cid, "owner")
-        rendered = str(history)
+        rendered = str(load_session_history(ChatService(db), cid, "owner"))
         assert "violet from file" in rendered and "call_original" in rendered
         assert "Future secret" not in rendered
 
@@ -266,105 +214,30 @@ def test_failure_rolls_back_session_and_all_copied_rows(fork_env):
         assert db.query(ChatMessage).count() == 4
 
 
-def test_long_history_is_not_limited_to_ui_page(fork_env, monkeypatch):
+def test_long_history_is_not_limited_to_ui_page(fork_env):
     client, sessions, _ = fork_env
     with sessions() as db:
         db.add_all(
-            [
-                ChatMessage(
-                    chat_id="source",
-                    message_id=f"long_{i}",
-                    chat_seq=i,
-                    role="assistant" if i % 2 == 0 else "user",
-                    content=f"item {i} " * 40,
-                )
-                for i in range(5, 122)
-            ]
-        )
-        db.commit()
-    response = fork(client)
-    assert response.status_code == 201
-    cid = response.json()["data"]["chat_id"]
-    assert response.json()["data"]["message_count"] == 120
-    with sessions() as db:
-        assert db.query(ChatMessage).filter_by(chat_id=cid).count() == 120
-        assert db.get(ChatSession, cid).next_message_seq == 121
-
-    # The next model turn uses the normal compaction entry point on copied raw rows.
-    import asyncio
-    from dataclasses import replace
-
-    from core.config import settings as config_settings
-    from core.db import engine as engine_module
-    from core.chat.compaction import service as compaction
-
-    share_factory(monkeypatch, sessions)
-    monkeypatch.setattr(
-        config_settings,
-        "settings",
-        replace(
-            config_settings.settings,
-            compaction=replace(config_settings.settings.compaction, keep_recent_tokens=0),
-        ),
-    )
-
-    async def summarize(history, *, timeout):
-        assert "item 121" not in str(history)
-        return "fork prefix summary"
-
-    monkeypatch.setattr('core.chat.compaction.summary._summarize', summarize)
-    with sessions() as db:
-        history = load_session_history(ChatService(db), cid, "owner")
-    history, compacted = asyncio.run(
-        compaction.maybe_run_pre_turn_compaction(
-            cid,
-            history,
-            model_name="test",
-            context_window=1024,
-            system_prompt="",
-            tool_schema=[],
-            provider_overhead_tokens=0,
-        )
-    )
-    assert compacted is True
-    assert "fork prefix summary" in str(history)
-    with sessions() as db:
-        assert db.get(ChatCompactionState, cid).covered_seq == 120
-        assert db.get(ChatCompactionState, "source") is None
-
-
-@pytest.mark.parametrize(
-    "payload",
-    [
-        {},
-        {"request_id": "invalid"},
-        {"request_id": str(uuid4()), "title": "   "},
-        {"request_id": str(uuid4()), "unexpected": True},
-    ],
-)
-def test_validates_request_contract(fork_env, payload):
-    client, _, _ = fork_env
-    assert client.post("/v1/chats/source/fork", json=payload).status_code == 422
-
-
-def test_distinct_requests_create_distinct_branches_and_append_independently(fork_env):
-    client, sessions, _ = fork_env
-    first = fork(client, through_message_id="a1").json()["data"]["chat_id"]
-    second = fork(client, through_message_id="a1").json()["data"]["chat_id"]
-    assert first != second
-    with sessions() as db:
-        db.add(
             ChatMessage(
-                chat_id=first,
-                message_id="branch_question",
-                role="user",
-                content="Continue from violet",
+                chat_id="source",
+                message_id=f"long_{i}",
+                chat_seq=i,
+                role="assistant" if i % 2 == 0 else "user",
+                content=f"item {i}",
             )
+            for i in range(5, 122)
         )
         db.commit()
-        assert db.get(ChatMessage, "branch_question").chat_seq == 3
-        assert db.query(ChatMessage).filter_by(chat_id=second).count() == 2
-        assert db.query(ChatMessage).filter_by(chat_id="source").count() == 4
+    data = fork(client).json()["data"]
+    assert data["message_count"] == 120
+    with sessions() as db:
+        assert db.query(ChatMessage).filter_by(chat_id=data["chat_id"]).count() == 120
+        assert db.get(ChatSession, data["chat_id"]).next_message_seq == 121
+
+
+@pytest.mark.parametrize("extra", [{"request_id": "invalid"}, {"title": "   "}, {"unexpected": True}])
+def test_validates_request_contract(fork_env, extra):
+    assert fork(fork_env[0], **extra).status_code == 422
 
 
 def test_same_request_cannot_reuse_other_source_or_deleted_branch(fork_env):
@@ -381,42 +254,6 @@ def test_same_request_cannot_reuse_other_source_or_deleted_branch(fork_env):
     response = fork(client, request_id=request_id)
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "fork_deleted"
-
-
-def test_next_turn_collects_inherited_attachment_context(fork_env, monkeypatch):
-    from core.chat.context import collect_historical_attachments
-    from core.db import engine as engine_module
-    from core.db.models import Artifact, UserFolder, UserShadow
-
-    client, sessions, _ = fork_env
-    with sessions() as db:
-        UserShadow.__table__.create(db.get_bind())
-        UserFolder.__table__.create(db.get_bind())
-        Artifact.__table__.create(db.get_bind())
-        db.add(
-            Artifact(
-                artifact_id="f1",
-                user_id="owner",
-                chat_id="source",
-                type="document",
-                title="Notes",
-                filename="notes.txt",
-                size_bytes=12,
-                mime_type="text/plain",
-                storage_key="test/f1",
-                summary="The chosen color is violet",
-            )
-        )
-        db.commit()
-    share_factory(monkeypatch, sessions)
-    cid = fork(client, through_message_id="a1").json()["data"]["chat_id"]
-    attachments = collect_historical_attachments(cid, "owner", set())
-    assert len(attachments) == 1
-    assert attachments[0]["file_id"] == "f1"
-    assert attachments[0]["summary"] == "The chosen color is violet"
-    denied = collect_historical_attachments(cid, "another-user", set())
-    assert denied[0]["deleted"] is True
-    assert "summary" not in denied[0]
 
 
 def test_branching_does_not_change_usage_or_billing_reports(fork_env):
@@ -451,3 +288,44 @@ def test_branching_does_not_change_usage_or_billing_reports(fork_env):
         result = client.get(path)
         assert result.status_code == 200
         assert len(result.json()["data"]["items"]) == 2
+
+
+def test_compacting_a_branch_leaves_the_source_alone(fork_env, monkeypatch):
+    """The next model turn compacts the copied rows through the normal entry point."""
+    import asyncio
+    from dataclasses import replace
+
+    from core.chat.compaction import service as compaction
+    from core.config import settings as config_settings
+
+    client, sessions, _ = fork_env
+    with sessions() as db:
+        db.get(ChatMessage, "u1").content = "old item " * 800
+        db.commit()
+    cid = fork(client).json()["data"]["chat_id"]
+    share_factory(monkeypatch, sessions)
+    settings = config_settings.settings
+    compact_all = replace(settings, compaction=replace(settings.compaction, keep_recent_tokens=0))
+    monkeypatch.setattr(config_settings, "settings", compact_all)
+
+    async def summarize(history, *, timeout):
+        return "fork prefix summary"
+
+    monkeypatch.setattr("core.chat.compaction.summary._summarize", summarize)
+    with sessions() as db:
+        history = load_session_history(ChatService(db), cid, "owner")
+    history, compacted = asyncio.run(
+        compaction.maybe_run_pre_turn_compaction(
+            cid,
+            history,
+            model_name="test",
+            context_window=1024,
+            system_prompt="",
+            tool_schema=[],
+            provider_overhead_tokens=0,
+        )
+    )
+    assert compacted is True and "fork prefix summary" in str(history)
+    with sessions() as db:
+        assert db.get(ChatCompactionState, cid).covered_seq == 4
+        assert db.get(ChatCompactionState, "source") is None

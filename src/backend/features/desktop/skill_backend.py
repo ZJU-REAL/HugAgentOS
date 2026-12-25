@@ -1,10 +1,4 @@
-"""Skill backend over the desktop capability store (the current cloud account's profile).
-
-Lists installations that are ready and enabled for the bridged account; each
-entry points at the immutable revision directory in the store. Nothing here
-downloads or decides between same-named skills — the resolver does that in the
-composite merge.
-"""
+"""Skill backend over the desktop capability store (the current cloud account's profile)."""
 
 from __future__ import annotations
 
@@ -14,7 +8,6 @@ from typing import Any, Dict, List, Optional, Tuple
 from core.capabilities.skills.backends.filesystem import FilesystemBackend
 from core.capabilities.skills.backends.protocol import SkillFileInfo
 from core.capabilities.constants import SKILL_MD_NAME
-
 
 class CapabilityStoreBackend:
     def __init__(self, priority: int = 150, *, local: bool = False):
@@ -31,21 +24,17 @@ class CapabilityStoreBackend:
 
     def _profile(self) -> Optional[str]:
         from features.desktop.capabilities.skill_account import current_account_profile
-
         return "local" if self._local else current_account_profile()
 
     def _scope_user(self) -> Optional[str]:
-        """The account a private local entry must belong to (shared entries: nobody)."""
         if not self._local:
             return None
         from features.desktop.capabilities.skill_account import current_local_user_id
-
         return current_local_user_id()
 
     def _installations(self):
         from features.desktop.capabilities import registry
         from core.capabilities.constants import KIND_SKILL
-
         profile = self._profile()
         if not profile:
             return []
@@ -58,14 +47,9 @@ class CapabilityStoreBackend:
                 if inst.ready and inst.enabled]
 
     def change_token(self) -> Tuple[Any, ...]:
-        """Account, viewer and registry state — the three inputs of this listing.
-
-        Read on every skill lookup, so it must not repeat the listing it guards:
-        the registry answers "did anything move" with one aggregate.
-        """
+        """Account, viewer and registry state — the three inputs of this listing."""
         from features.desktop.capabilities import registry
         from core.capabilities.constants import KIND_SKILL
-
         profile = self._profile()
         if not profile:
             return (profile, None, ())
@@ -74,7 +58,6 @@ class CapabilityStoreBackend:
     def _dir_for(self, inst) -> Optional[Path]:
         from features.desktop.capabilities import store
         from core.capabilities.constants import KIND_SKILL
-
         comp = store.get(KIND_SKILL, inst.profile_id, inst.key, inst.resolved_revision or "")
         return comp.path if comp else None
 

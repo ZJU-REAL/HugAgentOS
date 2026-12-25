@@ -11,14 +11,14 @@ import { createPathGuard } from './paths.ts';
 import { type BrowserBackend, type BrowserHostLimits } from './types.ts';
 import { BROWSER_HOST_DEFAULT_LIMITS, OP_BINARY, OP_CLOSE, OP_PING, OP_PONG, OP_TEXT } from '../constants.ts';
 
-export interface BrowserHost {
+interface BrowserHost {
   /** ws://127.0.0.1:<port>/devtools/browser/<token> */
   readonly endpoint: string;
   readonly connections: () => number;
   close(): Promise<void>;
 }
 
-export interface BrowserHostOptions {
+interface BrowserHostOptions {
   backend: BrowserBackend;
   /** Roots downloads may be written to. */
   allowedRoots: string[];

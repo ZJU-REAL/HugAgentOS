@@ -1,17 +1,14 @@
 """计划栏状态落库 —— 让"任务计划"有一份跨轮次、跨刷新、跨标签页都成立的真源。
 
-为什么需要这一份：``update_plan`` 的进度过去只活在**当前这条 SSE 流**里。同一轮对话里
-这没问题，但工作流模式把活丢给后台作业之后，一份计划要跨好几轮才走完：
+为什么需要这一份：``update_plan`` 的进度事件只活在**当前这条 SSE 流**里，而工作流模式把活
+丢给后台作业之后，一份计划要跨好几轮才走完：
 
     第 1 轮：列出 5 步 → 提交作业 → 本轮结束（计划停在 2/5）
     …作业在后台跑几十分钟，期间只有进度播报轮…
     最后一轮：作业跑完，智能体读台账、写交付 → 这时才该把清单收尾
 
-中间任何一次刷新、切标签页、或者用户压根没在看这个会话，前端那份内存态就没了；而"最后
-一轮该收尾"这件事，过去只写在提示词里，模型不照做（线上实测：日志里 update_plan 停在
-2/5，交付轮一次都没再调）计划栏就永远停在半路。
-
-落库之后有三个用处：
+中间任何一次刷新、切标签页，前端那份内存态就没了；"最后一轮该收尾"光写在提示词里，模型
+也不一定照做。落库之后：
 1. **唤醒轮能把清单原样念给模型**（见 ``core/chat/runtime/job_wakeup.py``）——让它做的是"把这份
    清单更新一下"这种机械动作，而不是凭记忆重建；
 2. **刷新后能把计划栏还原**（会话 metadata 顺带发给前端），长作业期间刷新不再丢；
@@ -104,8 +101,6 @@ def settle_plan_progress(chat_id: str) -> None:
             return False  # 没有计划、或早就收过尾 → 不写库
         plan["settled"] = True
         plan["updated_at"] = datetime.now(timezone.utc).isoformat()
-        meta[PLAN_KEY] = plan
-        return None
 
     _write(chat_id, _mutate)
 
@@ -141,8 +136,7 @@ def clear_plan_progress(chat_id: str) -> None:
     def _mutate(meta: Dict[str, Any]):
         if PLAN_KEY not in meta:
             return False
-        meta.pop(PLAN_KEY, None)
-        return None
+        del meta[PLAN_KEY]
 
     _write(chat_id, _mutate)
 
@@ -170,15 +164,12 @@ def load_plan_progress(chat_id: str, db=None) -> Optional[Dict[str, Any]]:
 
 def render_plan_checklist(plan: Dict[str, Any]) -> str:
     """把清单渲染成给模型看的几行文本（唤醒提示词里用）。"""
-    label = {
-        "completed": "completed",
-        "in_progress": "in_progress",
-        "failed": "failed",
-        "pending": "pending",
-    }
     lines = []
     for i, s in enumerate(plan.get("steps") or [], start=1):
-        lines.append(f"  {i}) {s.get('title', '')} —— {label.get(s.get('status'), 'pending')}")
+        status = s.get("status")
+        lines.append(
+            f"  {i}) {s.get('title', '')} —— {status if status in _VALID_STATUSES else 'pending'}"
+        )
     return "\n".join(lines)
 
 

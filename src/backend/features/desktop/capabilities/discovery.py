@@ -5,7 +5,6 @@ from core.harness.capability_errors import CapabilityError
 from features.desktop.capabilities.paths import capabilities_enabled, kind_root, assert_managed_path
 from core.capabilities.constants import SKILL_MD_NAME
 
-
 def scan(user_id):
     if not user_id or not capabilities_enabled():
         return []

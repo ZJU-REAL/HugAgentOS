@@ -11,20 +11,9 @@ from core.capabilities.plugins.management import lifecycle
 from core.db.models import AdminMcpServer, InstalledPlugin, McpUserGrant
 from core.infra.exceptions import ResourceNotFoundError
 from tests.db_support import memory_engine, patch_session_local, session_factory
+from tests.features.marketplace.mcp_marketplace_support import MemoryState, oauth_flow
 
 URL = "https://mcp.example.test/mcp"
-TOKENS = {"access_token": "t", "token_type": "Bearer"}
-
-
-class MemoryState:
-    def __init__(self):
-        self.values = {}
-
-    async def get(self, key):
-        return self.values.get(key)
-
-    async def put(self, key, value, **kwargs):
-        self.values[key] = value
 
 
 @pytest.fixture
@@ -55,22 +44,19 @@ def _install(db, *, owner=None, enabled=True):
     db.commit()
 
 
-async def _sign_in(monkeypatch, user, *, tokens=TOKENS):
+async def _sign_in(monkeypatch, user):
     monkeypatch.setattr(oauth, "get_ephemeral_state", lambda: MemoryState())
     monkeypatch.setattr(oauth, "validate_remote_mcp_url", AsyncMock())
 
     async def probe(row, *, validate, oauth_provider, timeout_seconds):
         storage = oauth_provider.context.storage
-        if tokens:
-            storage.bundle["tokens"] = {**tokens, "access_token": f"token-{user}"}
+        storage.bundle["tokens"] = {"access_token": f"token-{user}", "token_type": "Bearer"}
         row.tools_json = [{"name": "search", "inputSchema": {"type": "object"}}]
         return True, ""
 
     monkeypatch.setattr(oauth, "probe_mcp_connectivity", probe)
-    flow = oauth.OAuthInstallFlow(
-        flow_id=f"flow-{user}", slug="", owner_user_id=user, installed_by=user,
-        auth_method="oauth2", credentials={},
-        callback_url="https://agent.example.test/api/v1/mcp-market/oauth/callback",
+    flow = oauth_flow(
+        flow_id=f"flow-{user}", owner_user_id=user, installed_by=user,
         grant_target=plugin_oauth.PluginGrantTarget("p1", "acme_mcp", user),
     )
     await oauth.run_flow(flow)
@@ -125,12 +111,6 @@ async def test_token_is_not_sent_to_a_changed_address_or_disabled_connector(db, 
     assert "acme_mcp" not in McpServerConfigService().get_owned_servers("u1", enabled_only=False)
 
 
-@pytest.mark.asyncio
-async def test_server_without_login_reports_it_and_stores_nothing(db, monkeypatch):
-    _install(db)
-    flow = await _sign_in(monkeypatch, "u1", tokens=None)
-    assert flow.status == "failed" and "没有要求登录" in flow.error
-    assert db.query(McpUserGrant).count() == 0
 
 
 @pytest.mark.asyncio

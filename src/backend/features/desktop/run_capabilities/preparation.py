@@ -1,4 +1,4 @@
-"""Agent assembly phase: device preparation. """
+"""Agent assembly phase: device preparation."""
 
 from __future__ import annotations
 from core.capabilities.skills import loader_factory as loader_factory_module
@@ -10,7 +10,6 @@ from features.desktop.capabilities.paths import capabilities_enabled
 from core.llm.factory.models import RequiredCapabilities, StickyCapabilities
 from core.llm.factory.request import AgentRequest
 from core.llm.factory.selection import capabilities as factory_capabilities
-
 
 async def device_preparation(
     request: AgentRequest,
@@ -28,26 +27,19 @@ async def device_preparation(
     enabled_mcp_keys,
 ):
     if request.project_environment is not None:
-        _mode_plugin_ids = [
-            p for p in _mode_plugin_ids if p in request.project_environment.plugin_ids
-        ]
-    _desktop_progressive = None
-    if (
-        capabilities_enabled()
-        and not request.disable_tools
-        and _api_scope is None
-        and _eval_scope is None
-    ):
-        from features.desktop import plugin_resolution as _desktop_plugins
+        _mode_plugin_ids = [p for p in _mode_plugin_ids if p in request.project_environment.plugin_ids]
 
+    def _selected_skills():
+        if request.enabled_skill_ids is not None:
+            return request.enabled_skill_ids
+        return factory_capabilities.effective_main_available_skills()
+    _desktop_progressive = None
+    if (capabilities_enabled() and not request.disable_tools and _api_scope is None and _eval_scope is None):
+        from features.desktop import plugin_resolution as _desktop_plugins
         _desktop_progressive = await asyncio.to_thread(
             _desktop_plugins.resolve_desktop_progressive_plugins,
             user_id=str(request.current_user_id or ""),
-            enabled_skill_ids=(
-                request.enabled_skill_ids
-                if request.enabled_skill_ids is not None
-                else factory_capabilities.effective_main_available_skills()
-            ),
+            enabled_skill_ids=_selected_skills(),
             enabled_mcp_ids=[
                 key
                 for key in enabled_mcp_keys
@@ -69,42 +61,24 @@ async def device_preparation(
         if _desktop_progressive.unavailable_skill_ids:
             request.enabled_skill_ids = [
                 sid
-                for sid in (
-                    request.enabled_skill_ids
-                    if request.enabled_skill_ids is not None
-                    else factory_capabilities.effective_main_available_skills()
-                )
+                for sid in _selected_skills()
                 if sid not in _desktop_progressive.unavailable_skill_ids
             ]
-        if (
-            not _desktop_progressive.directory
-            or request.turbo_mode
-            or not progressive_plugin_loading_enabled()
-        ):
+        if (not _desktop_progressive.directory or request.turbo_mode or not progressive_plugin_loading_enabled()):
             _desktop_progressive = None
-
     from features.desktop.capabilities import runtime as capability_runtime
-
     _log.info("[factory] +%s progressive definitions resolved", _elapsed())
-
     _prepared_capabilities = None
     if capabilities_enabled() and not request.disable_tools:
         _caps_loader = loader_factory_module.get_skill_loader()
-        _caps_skill_ids = (
-            request.enabled_skill_ids
-            if request.enabled_skill_ids is not None
-            else factory_capabilities.effective_main_available_skills()
-        )
-
+        _caps_skill_ids = _selected_skills()
         def _materialize_selected_skills():
             for _sid in _caps_skill_ids or []:
                 from core.harness.capability_errors import CapabilityError
-
                 try:
                     _caps_loader.get_skill_dir(_sid)
                 except (CapabilityError, OSError, ValueError):
                     _note_unavailable(f"技能「{_sid}」的本机文件暂不可用。")
-
         await asyncio.to_thread(_materialize_selected_skills)
         _log.info("[factory] +%s selected skill files ready", _elapsed())
         _dependency_plugins = [
@@ -115,9 +89,7 @@ async def device_preparation(
         if required.plugin_id:
             _dependency_plugins.append(required.plugin_id)
         if request.project_environment is not None:
-            _dependency_plugins = [
-                p for p in _dependency_plugins if p in request.project_environment.plugin_ids
-            ]
+            _dependency_plugins = [p for p in _dependency_plugins if p in request.project_environment.plugin_ids]
         _prepared_capabilities = await asyncio.to_thread(
             capability_runtime.prepare,
             _capability_run_key,
@@ -130,9 +102,4 @@ async def device_preparation(
                 sid for sid in [required.skill_id, *required.plugin_skill_ids] if sid
             ],
         )
-
-    return (
-        _caps_skill_ids,
-        _desktop_progressive,
-        _prepared_capabilities,
-    )
+    return (_caps_skill_ids, _desktop_progressive, _prepared_capabilities,)

@@ -10,7 +10,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 from typing import Literal
 
-
 class UpgradeDecision(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expectedRevision: str = Field(min_length=1, max_length=128)
@@ -19,6 +18,13 @@ class UpgradeDecision(BaseModel):
     resetState: bool = Field(default=False, strict=True)
     secrets: dict[str, str] = Field(default_factory=dict, max_length=32)
 
+def _decide(db, install_id, owner_user_id, body):
+    return success_response(
+        data=plugin_upgrades.decide(
+            db, install_id, owner_user_id, body.expectedRevision, body.candidateRevision,
+            body.decision, body.resetState, body.secrets,
+        )
+    )
 
 def routes(route_class, require_json_write):
     router = APIRouter(route_class=route_class)
@@ -44,21 +50,9 @@ def routes(route_class, require_json_write):
         db: Session = Depends(get_db),
     ):
         from api.routes.v1.plugins import _require_plugin_manage
-
         _require_plugin_manage(user.user_id, db)
         response.headers["Cache-Control"] = "no-store"
-        return success_response(
-            data=plugin_upgrades.decide(
-                db,
-                install_id,
-                user.user_id,
-                body.expectedRevision,
-                body.candidateRevision,
-                body.decision,
-                body.resetState,
-                body.secrets,
-            )
-        )
+        return _decide(db, install_id, user.user_id, body)
 
     @router.get("/admin/plugin-upgrades/{install_id}", dependencies=[Depends(require_config)])
     def admin_read(install_id: str, response: Response, db: Session = Depends(get_db)):
@@ -69,21 +63,7 @@ def routes(route_class, require_json_write):
         "/admin/plugin-upgrades/{install_id}/decision",
         dependencies=[Depends(require_config), Depends(require_json_write)],
     )
-    def admin_decide(
-        install_id: str, body: UpgradeDecision, response: Response, db: Session = Depends(get_db)
-    ):
+    def admin_decide(install_id: str, body: UpgradeDecision, response: Response, db: Session = Depends(get_db)):
         response.headers["Cache-Control"] = "no-store"
-        return success_response(
-            data=plugin_upgrades.decide(
-                db,
-                install_id,
-                None,
-                body.expectedRevision,
-                body.candidateRevision,
-                body.decision,
-                body.resetState,
-                body.secrets,
-            )
-        )
-
+        return _decide(db, install_id, None, body)
     return router

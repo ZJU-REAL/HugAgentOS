@@ -7,15 +7,12 @@ export interface SchemaDefinition {
   properties?: Record<string, SchemaDefinition>; required?: string[]; items?: SchemaDefinition;
   anyOf?: SchemaDefinition[]; oneOf?: SchemaDefinition[]; allOf?: SchemaDefinition[];
   example?: JsonValue; default?: JsonValue; enum?: JsonValue[];
-  additionalProperties?: boolean | SchemaDefinition;
 }
 export interface ApiComponents { schemas?: Record<string, SchemaDefinition> }
 interface ApiResponse { description?: string; content?: Record<string, { schema?: SchemaDefinition }> }
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 export interface OpenApiSchema {
-  openapi: string;
-  info: { title: string; version: string };
   paths: Record<string, Record<string, OperationObject>>;
   components?: ApiComponents;
 }
@@ -27,7 +24,7 @@ interface OperationObject {
   operationId?: string;
   parameters?: ParameterObject[];
   requestBody?: { content?: Record<string, { schema?: SchemaDefinition }> };
-  responses?: Record<string, { description?: string; content?: Record<string, { schema?: SchemaDefinition }> }>;
+  responses?: Record<string, ApiResponse>;
   security?: unknown[];
 }
 
@@ -52,15 +49,12 @@ export interface Endpoint {
   responses: Record<string, ApiResponse>;
   requiresAuth: boolean;
   group: string;
-  groupOrder: number;
 }
-
-// ===== Category rules: path prefix → group =====
 
 // Order-sensitive: the first matching rule wins, so more specific prefixes (e.g. /v1/catalog/kb)
 // must come before broader prefixes (/v1/catalog). Path shapes follow the backend's real routes.
 // Group names are display labels translated at render (tCtx('apiGroup', name) in ApiDocPanel).
-// Group display order is derived from each group's first appearance in this array (see GROUP_ORDER); no manual ordinals needed.
+// Groups are displayed in the order they first appear here.
 const CATEGORY_RULES: Array<{ test: RegExp; group: string }> = [
   { test: /^\/(login|register|logout)\b/,                    group: '认证与会话' },
   { test: /^\/mock-sso(\/|$)/,                               group: '认证与会话' },
@@ -91,37 +85,14 @@ const CATEGORY_RULES: Array<{ test: RegExp; group: string }> = [
   { test: /^\/$/,                                            group: '运维监控' },
 ];
 
-// Group → display ordinal: assigned by each group's first appearance order in CATEGORY_RULES; auto-shifts when new rules are inserted.
-const GROUP_ORDER: Map<string, number> = (() => {
-  const m = new Map<string, number>();
-  for (const rule of CATEGORY_RULES) {
-    if (!m.has(rule.group)) m.set(rule.group, m.size);
-  }
-  return m;
-})();
-
-
-
-// ===== Helpers =====
-
-function classifyPath(path: string): { group: string; order: number } {
-  for (const rule of CATEGORY_RULES) {
-    if (rule.test.test(path)) return { group: rule.group, order: GROUP_ORDER.get(rule.group)! };
-  }
-  return { group: '其他', order: 999 };
-}
+const OTHER_GROUP = '其他';
+const GROUPS = [...new Set([...CATEGORY_RULES.map((rule) => rule.group), OTHER_GROUP])];
 
 function detectAuth(op: OperationObject, path: string): boolean {
   if (op.security && op.security.length > 0) return true;
   // FastAPI's Depends-based auth mostly does not land in openapi.security, so fall back to path-prefix inference:
-  // first exclude explicitly public endpoints, then mark all other /v1/* as "requires session / Token".
-  if (/^\/$/.test(path)) return false;
-  if (/^\/(health|ready|live|metrics)\b/.test(path)) return false;
-  if (/^\/(login|register)\b/.test(path)) return false;
-  if (/^\/mock-sso(\/|$)/.test(path)) return false;
-  if (/^\/v1\/auth\/(login|register|sso|callback|mock|providers)/.test(path)) return false;
-  if (/^\/v1\//.test(path)) return true;
-  return false;
+  // everything under /v1/ except the public sign-in endpoints requires a session or token.
+  return path.startsWith('/v1/') && !/^\/v1\/auth\/(login|register|sso|callback|mock|providers)/.test(path);
 }
 
 export function normalizeOpenApi(spec: OpenApiSchema): Endpoint[] {
@@ -130,7 +101,6 @@ export function normalizeOpenApi(spec: OpenApiSchema): Endpoint[] {
     for (const [methodRaw, op] of Object.entries(methods)) {
       const method = methodRaw.toUpperCase() as HttpMethod;
       if (!METHOD_OPTIONS.includes(method)) continue;
-      const cls = classifyPath(path);
       endpoints.push({
         id: `${method} ${path}`,
         method,
@@ -143,15 +113,10 @@ export function normalizeOpenApi(spec: OpenApiSchema): Endpoint[] {
         requestBody: op.requestBody,
         responses: op.responses || {},
         requiresAuth: detectAuth(op, path),
-        group: cls.group,
-        groupOrder: cls.order,
+        group: CATEGORY_RULES.find((rule) => rule.test.test(path))?.group ?? OTHER_GROUP,
       });
     }
   }
-  endpoints.sort((a, b) => {
-    if (a.groupOrder !== b.groupOrder) return a.groupOrder - b.groupOrder;
-    if (a.path !== b.path) return a.path.localeCompare(b.path);
-    return a.method.localeCompare(b.method);
-  });
-  return endpoints;
+  return endpoints.sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group)
+    || a.path.localeCompare(b.path) || a.method.localeCompare(b.method));
 }

@@ -1,10 +1,9 @@
-import type { PersonalAttention, PersonalTask } from '../api';
-import { personalApi } from '../api';
+import { type PersonalAttention, type PersonalTask, personalApi } from '../api';
 import { CHANNELS } from '../../../constants/channels';
 import { t } from '../../../i18n';
 import { attentionTasks, needsResultCheck, taskTitle } from './taskState';
 
-export interface DecisionAction { label: string; primary?: boolean; run: () => Promise<unknown> }
+interface DecisionAction { label: string; primary?: boolean; run: () => Promise<unknown> }
 /** One thing that waits for the owner. Approvals and questions carry their task; the rest is a line and what solves it. */
 export interface Decision {
   key: string;

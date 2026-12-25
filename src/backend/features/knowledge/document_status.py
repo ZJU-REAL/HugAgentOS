@@ -19,7 +19,6 @@ _PROCESSING_STATUSES = {
 }
 _FAILED_STATUSES = {"failed", "error"}
 
-
 def classify_document_status(status: Any) -> DocumentStatusCategory:
     """Map local and external-provider statuses to the three UI categories."""
     normalized = str(status or "").strip().lower()
@@ -29,10 +28,8 @@ def classify_document_status(status: Any) -> DocumentStatusCategory:
         return "failed"
     return "indexed"
 
-
 def empty_document_status_counts() -> dict[str, int]:
     return {"indexed": 0, "processing": 0, "failed": 0}
-
 
 def summarize_document_statuses(items: Iterable[Mapping[str, Any]]) -> dict[str, int]:
     """Count normalized indexing statuses from document-shaped mappings."""

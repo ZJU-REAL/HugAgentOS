@@ -122,7 +122,6 @@ export function createChatModeActions({ set, get, initializeDraftRunTarget, sync
               favorite: false,
               pinned: false,
             };
-        // Site building is mutually exclusive with plan / workflow
         const nextChat: ChatItem = { ...base, id: targetId, updatedAt: now, siteChat: true };
         delete nextChat.planChat;
         delete nextChat.planModeActive;

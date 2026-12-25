@@ -5,12 +5,17 @@
     <!-- 不放默认图标和标题：品牌以页面配置为准，下面的脚本用上次缓存的配置先落，main.tsx 拿到配置后再设。
          href="data:," 让浏览器不去请求 /favicon.ico。 -->
     <link rel="icon" href="data:," />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- viewport-fit=cover：不加这一条，样式表里所有 env(safe-area-inset-*) 在 iOS 上恒为 0,
+         刘海与 Home 条区域的避让写了也不生效。mobile.css 的「安全区」小节建立在本条之上。 -->
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
     <title></title>
     <script>
       // 防闪烁：在任何 CSS/JS 加载前同步落主题，避免深色用户首屏闪白。
       // key 与解析规则和 src/theme.ts 保持一致（非 light/dark 的值一律按 system）；
-      // 分享预览页锁定浅色。主树 src/frontend/index.html 有逐字相同的一份，三处同步改。
+      // 分享预览页锁定浅色。
       ;(function () {
         try {
           var mode = localStorage.getItem('hugagent_theme_mode')
@@ -32,7 +37,7 @@
     <script>
       // 防闪烁：用上次缓存的页面配置先落标签页标题和图标，避免刷新时先闪默认品牌。
       // key 与 src/stores/pageConfigStore.ts 的 PAGE_CONFIG_CACHE_KEY 一致；后台三页的标题由各自页面拼，
-      // 这里只换图标（优先后台专用图标）。主树 src/frontend/index.html 有逐字相同的一份，两处同步改。
+      // 这里只换图标（优先后台专用图标）。
       ;(function () {
         try {
           var cfg = JSON.parse(localStorage.getItem('hugagent_page_config_cache') || 'null')

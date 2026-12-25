@@ -108,7 +108,6 @@ function execCommandCopyNode(node: HTMLElement, content?: { html: string; plainT
   return ok;
 }
 
-/** 复制并提示结果。 */
 export async function copyWithFeedback(text: string): Promise<boolean> {
   const ok = await copyToClipboard(text);
   if (ok) message.success(t('已复制'));

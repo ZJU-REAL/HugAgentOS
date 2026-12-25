@@ -129,7 +129,8 @@ def status(db, agent):
     if agent is None: return {"available": False, "pending": 0, "retrying": 0}
     try: available = _pa_files.local_workspace(agent.id).is_dir()
     except _pa_files.WorkspaceUnavailable: available = False
-    receipts = db.scalars(select(ChatMessage.extra_data).where(
+    from personal_agent.conversation.conversations import own_chat_ids
+    receipts = db.scalars(select(ChatMessage.extra_data).where(ChatMessage.chat_id.in_(own_chat_ids(agent)),
         ChatMessage.extra_data[FILE_MEMORY_KEY]["agent_id"].as_string() == agent.id,
         ChatMessage.extra_data[FILE_MEMORY_KEY]["status"].as_string() == "pending",
     )).all()

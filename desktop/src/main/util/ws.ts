@@ -56,7 +56,7 @@ export function encodeFrame(opcode: number, payload: Buffer = EMPTY): Buffer {
   return Buffer.concat([header, payload]);
 }
 
-export interface FrameHeader {
+interface FrameHeader {
   fin: boolean;
   /** The reserved bits; non-zero only with a negotiated extension (never here). */
   rsv: number;
@@ -72,7 +72,7 @@ export interface FrameHeader {
  * The frame header at the start of `b`: the header, the number of bytes needed to read it, or
  * null when the payload is longer than `maxLength`.
  */
-export function parseFrameHeader(b: Buffer, maxLength: number): FrameHeader | number | null {
+function parseFrameHeader(b: Buffer, maxLength: number): FrameHeader | number | null {
   if (b.length < 2) return 2;
   const masked = (b[1]! & 0x80) !== 0;
   let length = b[1]! & 0x7f;

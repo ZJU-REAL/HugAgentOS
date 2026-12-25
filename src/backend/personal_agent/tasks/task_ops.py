@@ -71,7 +71,6 @@ def update_task(svc, message, task_id, instruction, *, attachments=()):
         # The update answers the task's question, if it asked one.
         state.pop("task_wait_reason", None)
         state.pop("pending_question", None)
-        task.checkpoint = state
         task.requeue()
     task.checkpoint = state
     link(svc.db, message.message_id, task.id, "update", instruction)

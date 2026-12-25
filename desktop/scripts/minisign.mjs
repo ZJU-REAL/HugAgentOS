@@ -14,27 +14,23 @@ const DEFAULT_MEMLIMIT = 33554432n;
 
 /** libsodium crypto_pwhash_scryptsalsa208sha256 pickparams(). */
 export function scryptParams(opslimit, memlimit) {
-  let ops = Number(opslimit < 32768n ? 32768n : opslimit);
+  const ops = Number(opslimit < 32768n ? 32768n : opslimit);
   const mem = Number(memlimit);
   const r = 8;
+  const cpuBound = ops < mem / 32;
+  const maxN = cpuBound ? ops / (r * 4) : mem / (r * 128);
   let logN = 1;
-  let p;
-  if (ops < mem / 32) {
-    p = 1;
-    const maxN = ops / (r * 4);
-    for (logN = 1; logN < 63; logN += 1) if (2 ** logN > maxN / 2) break;
-  } else {
-    const maxN = mem / (r * 128);
-    for (logN = 1; logN < 63; logN += 1) if (2 ** logN > maxN / 2) break;
-    const maxrp = Math.min(Math.floor(ops / 4 / 2 ** logN), 0x3fffffff);
-    p = Math.max(1, Math.floor(maxrp / r));
-  }
-  return { N: 2 ** logN, r, p };
+  while (logN < 63 && 2 ** logN <= maxN / 2) logN += 1;
+  if (cpuBound) return { N: 2 ** logN, r, p: 1 };
+  const maxrp = Math.min(Math.floor(ops / 4 / 2 ** logN), 0x3fffffff);
+  return { N: 2 ** logN, r, p: Math.max(1, Math.floor(maxrp / r)) };
 }
 
-function keystream(password, salt, opslimit, memlimit) {
+/** Encrypts or decrypts `keynum` in place. */
+function xorKeystream(keynum, password, salt, opslimit, memlimit) {
   const { N, r, p } = scryptParams(opslimit, memlimit);
-  return scryptSync(Buffer.from(password, "utf8"), salt, 104, { N, r, p, maxmem: 256 * N * r + 1024 * 1024 });
+  const stream = scryptSync(Buffer.from(password, "utf8"), salt, 104, { N, r, p, maxmem: 256 * N * r + 1024 * 1024 });
+  for (let i = 0; i < keynum.length; i += 1) keynum[i] ^= stream[i];
 }
 
 function decodeKeyFile(value) {
@@ -57,8 +53,7 @@ export function parseSecretKey(value, password = "") {
   const memlimit = bytes.readBigUInt64LE(46);
   const keynum = Buffer.from(bytes.subarray(54));
   if (kdf === "Sc") {
-    const stream = keystream(password, salt, opslimit, memlimit);
-    for (let i = 0; i < keynum.length; i += 1) keynum[i] ^= stream[i];
+    xorKeystream(keynum, password, salt, opslimit, memlimit);
   } else if (kdf !== "\0\0") {
     throw new Error("Unsupported minisign key derivation.");
   }
@@ -134,10 +129,7 @@ export function generateKeyPair(password = "", { opslimit = DEFAULT_OPSLIMIT, me
   const salt = randomBytes(32);
   const keynum = Buffer.concat([keyId, seed, raw, Buffer.alloc(32)]);
   const encrypted = password !== "";
-  if (encrypted) {
-    const stream = keystream(password, salt, opslimit, memlimit);
-    for (let i = 0; i < keynum.length; i += 1) keynum[i] ^= stream[i];
-  }
+  if (encrypted) xorKeystream(keynum, password, salt, opslimit, memlimit);
   const limits = Buffer.alloc(16);
   limits.writeBigUInt64LE(opslimit, 0);
   limits.writeBigUInt64LE(memlimit, 8);

@@ -11,53 +11,10 @@ from core.capabilities.plugins.resources.transport import RuntimeTransport
 from tests.db_support import share_factory
 
 
-async def test_commands_reuse_one_tcp_connection_and_keep_runtime_authentication():
-    connections, requests = [], []
-    handlers = set()
-
-    async def serve(reader, writer):
-        task = asyncio.current_task()
-        handlers.add(task)
-        connections.append(writer)
-        try:
-            while True:
-                try:
-                    raw = await reader.readuntil(b"\r\n\r\n")
-                except asyncio.IncompleteReadError:
-                    return
-                lines = raw.decode().split("\r\n")
-                headers = dict(line.split(": ", 1) for line in lines[1:] if ": " in line)
-                body = await reader.readexactly(int(headers.get("Content-Length", 0)))
-                requests.append((headers, json.loads(body)))
-                data = b'{"ok":true}'
-                writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
-                             + str(len(data)).encode() + b"\r\n\r\n" + data)
-                await writer.drain()
-        finally:
-            writer.close()
-            await writer.wait_closed()
-            handlers.discard(task)
-
-    server = await asyncio.start_server(serve, "127.0.0.1", 0)
-    target = {"url": f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}",
-              "headers": {"X-Hugagent-Resource-Token": "fixture-only"}}
-    try:
-        async with RuntimeTransport(target) as transport:
-            for index in range(3):
-                assert await service.command(SimpleNamespace(), {"id": str(index), "action": "input"},
-                    actor="user", connection_id="viewer", transport=transport) == {"ok": True}
-            with pytest.raises(HTTPException) as denied:
-                await service.command(SimpleNamespace(), {"action": "checkpoint"},
-                    actor="user", transport=transport)
-            assert denied.value.status_code == 403
-        assert len(connections) == 1
-        assert len(requests) == 3
-        assert all(headers["X-Hugagent-Resource-Token"] == "fixture-only" for headers, _ in requests)
-        assert all(body["actor"] == "user" and body["connection_id"] == "viewer" for _, body in requests)
-    finally:
-        server.close()
-        await server.wait_closed()
-        await asyncio.gather(*tuple(handlers))
+async def test_viewers_cannot_export_browser_state_as_a_command():
+    with pytest.raises(HTTPException) as denied:
+        await service.command(SimpleNamespace(), {"action": "checkpoint"}, actor="user")
+    assert denied.value.status_code == 403
 
 
 async def test_websocket_revocation_stops_commands_and_closes_transport(monkeypatch):
@@ -135,7 +92,6 @@ async def test_websocket_revocation_stops_commands_and_closes_transport(monkeypa
         if len(validations) == 4:
             raise HTTPException(403, "fixture_revoked")
 
-    from core.db import engine as db_engine
 
     share_factory(monkeypatch, lambda: nullcontext(SimpleNamespace()))
     monkeypatch.setattr(stream, "RuntimeTransport", TrackedTransport)

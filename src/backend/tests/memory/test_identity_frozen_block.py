@@ -31,25 +31,6 @@ def test_inject_neither_returns_unchanged():
     assert _run(inject_session_blocks(msgs)) is msgs
 
 
-def test_inject_identity_only():
-    msgs = [{"role": "user", "content": "你好"}]
-    out = _run(inject_session_blocks(msgs, identity_block="## 当前用户\n- 用户名：张三"))
-    assert len(out) == 2
-    assert out[0]["role"] == "user"
-    assert "<session_user_identity>" in out[0]["content"]
-    assert "张三" in out[0]["content"]
-    assert "<session_memory_frozen>" not in out[0]["content"]
-    assert out[1] is msgs[0]
-
-
-def test_inject_memory_only():
-    msgs = [{"role": "user", "content": "你好"}]
-    out = _run(inject_session_blocks(msgs, memory_block="用户偏好：简洁回复"))
-    assert len(out) == 2
-    assert "<session_memory_frozen>" in out[0]["content"]
-    assert "<session_user_identity>" not in out[0]["content"]
-
-
 def test_inject_both_identity_precedes_memory():
     msgs = [{"role": "user", "content": "你好"}]
     out = _run(
@@ -66,12 +47,7 @@ def test_inject_both_identity_precedes_memory():
     assert out[1]["_context_item"]["kind"] == "memory"
     assert out[0]["_context_item"]["trust"] == "system"
     assert out[2] is msgs[0]
-
-
-def test_blocks_never_reach_the_system_slot():
-    msgs = [{"role": "user", "content": "你好"}]
-    out = _run(inject_session_blocks(msgs, identity_block="## 当前用户", memory_block="偏好：简洁"))
-    assert all(m["role"] == "user" for m in out)
+    assert all(m["role"] == "user" for m in out)  # never the system slot
 
 
 # ── build_user_identity_block short-circuit branches ───────────────────────

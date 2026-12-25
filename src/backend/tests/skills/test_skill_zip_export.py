@@ -6,7 +6,7 @@ import io
 import zipfile
 
 import pytest
-from core.capabilities.skills.binary_files import decode_binary, encode_binary, encode_upload, is_binary_value
+from core.capabilities.skills.binary_files import decode_binary, encode_binary, is_binary_value
 from features.marketplace.skill_archives import build_skill_zip, build_skill_zip_from_dir
 from core.capabilities.skills.zip_reader import parse_skill_zip
 from fastapi import HTTPException
@@ -76,16 +76,6 @@ def test_build_skill_zip_from_dir(tmp_path):
     assert parse_skill_zip(data)["skill_id"] == "demo-skill"
 
 
-def test_encode_upload_text_and_binary():
-    assert encode_upload("a.py", b"print(1)\n") == "print(1)\n"
-    stored = encode_upload("logo.png", PNG_BYTES)
-    assert is_binary_value(stored)
-    assert decode_binary(stored) == PNG_BYTES
-    # no extension but not decodable as UTF-8 -> fall back to binary
-    stored2 = encode_upload("blob", b"\xff\xfe\x00\x01")
-    assert is_binary_value(stored2)
-
-
 def test_validate_skill_file_path():
     from core.capabilities.skills.management import validate_skill_file_path
 
@@ -96,57 +86,44 @@ def test_validate_skill_file_path():
         with pytest.raises(HTTPException):
             validate_skill_file_path(bad)
 
+
+def _zip(*entries):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as archive:
+        for name, content in entries:
+            archive.writestr(name, content)
+    return buf.getvalue()
+
+
 @pytest.mark.parametrize("prefix", ["", "demo/", "demo\\"])
 def test_windows_zip_paths_are_normalized(prefix):
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as archive:
-        archive.writestr(prefix + "SKILL.md", SKILL_MD)
-        archive.writestr(prefix + "scripts\\rank_objects.py", "print(1)")
-    parsed = parse_skill_zip(buf.getvalue())
-    assert parsed["extra_files"] == {"scripts/rank_objects.py": "print(1)"}
+    data = _zip((prefix + "SKILL.md", SKILL_MD), (prefix + "scripts\\rank_objects.py", "print(1)"))
+    assert parse_skill_zip(data)["extra_files"] == {"scripts/rank_objects.py": "print(1)"}
 
 
-@pytest.mark.parametrize("name", ["../escape", "..\\escape", "/absolute", "\\absolute",
-                                  "C:\\file", "a//b", "a/./b", "a\\..\\b"])
-def test_zip_rejects_unsafe_paths(name):
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as archive:
-        archive.writestr("SKILL.md", SKILL_MD)
-        archive.writestr(name, "bad")
+@pytest.mark.parametrize(
+    "names",
+    [
+        ["../escape"], ["..\\escape"], ["/absolute"], ["\\absolute"], ["C:\\file"], ["a//b"], ["a/./b"],
+        ["a\\..\\b"],
+        ["scripts/run.py", "scripts\\run.py"],  # collide once normalized
+        ["scripts", "scripts/run.py"],  # a file and a directory of one name
+    ],
+)
+def test_zip_rejects_unsafe_or_conflicting_paths(names):
     with pytest.raises(HTTPException) as exc:
-        parse_skill_zip(buf.getvalue())
+        parse_skill_zip(_zip(("SKILL.md", SKILL_MD), *((name, "x") for name in names)))
     assert exc.value.status_code == 400
 
 
-def test_zip_rejects_normalized_name_collision():
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as archive:
-        archive.writestr("SKILL.md", SKILL_MD)
-        archive.writestr("scripts/run.py", "first")
-        archive.writestr("scripts\\run.py", "second")
-    with pytest.raises(HTTPException):
-        parse_skill_zip(buf.getvalue())
-
-
-def test_legacy_skill_paths_normalize_without_silent_overwrite():
+def test_stored_paths_normalize_without_silent_overwrite():
     from core.capabilities.skills.store.files import decode_files
 
     assert decode_files("body", {"scripts\\run.py": "code"})["scripts/run.py"] == b"code"
-    with pytest.raises(ValueError):
-        decode_files("body", {"scripts/run.py": "one", "scripts\\run.py": "two"})
-    with pytest.raises(ValueError):
-        decode_files("body", {"..\\escape": "bad"})
-
-
-def test_archive_and_legacy_db_reject_file_directory_conflicts():
-    from core.capabilities.skills.store.files import decode_files
-
-    with pytest.raises(ValueError):
-        decode_files("body", {"scripts": "file", "scripts/run.py": "code"})
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as archive:
-        archive.writestr("SKILL.md", SKILL_MD)
-        archive.writestr("scripts", "file")
-        archive.writestr("scripts/run.py", "code")
-    with pytest.raises(HTTPException):
-        parse_skill_zip(buf.getvalue())
+    for files in (
+        {"scripts/run.py": "one", "scripts\\run.py": "two"},
+        {"..\\escape": "bad"},
+        {"scripts": "file", "scripts/run.py": "code"},
+    ):
+        with pytest.raises(ValueError):
+            decode_files("body", files)

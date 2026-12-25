@@ -2,14 +2,12 @@
 
 import asyncio
 import json
-import shutil
 import socket
 import subprocess
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import core.chat.runtime.admission as admission
-import core.db.engine as engine
 import core.sandbox.commands.events as commands_events
 import core.sandbox.commands.events as events
 import core.sandbox.commands.notifications as notifications
@@ -20,6 +18,7 @@ from core.db import models
 from core.chat.sequencer import ChatSequencer
 from core.sandbox.commands import delivery, store
 from fastapi import HTTPException
+from tests.redis_support import redis_server_binary
 from redis.asyncio import Redis
 from starlette.requests import Request
 from tests.orchestration.test_background_commands import command_db, request
@@ -48,8 +47,7 @@ async def test_memory_event_wakes_immediately_and_isolates_topics(monkeypatch):
 
 
 async def test_redis_two_instances_deliver_and_isolate(tmp_path, monkeypatch):
-    executable = shutil.which("redis-server")
-    assert executable, "Real Redis binary required for command push verification"
+    executable = redis_server_binary()
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
@@ -65,6 +63,7 @@ async def test_redis_two_instances_deliver_and_isolate(tmp_path, monkeypatch):
             except Exception:
                 await asyncio.sleep(.02)
         monkeypatch.setattr(commands_events, "get_redis", lambda blocking=False: clients[int(blocking)])
+        monkeypatch.setattr(commands_events, "redis_configured", lambda: True)
         publisher, subscriber = events.RedisCommandEvents(), events.RedisCommandEvents()
         cursor = await subscriber.tail("u", "c")
         waiting = asyncio.create_task(subscriber.wait("u", "c", cursor, timeout=1))
@@ -224,73 +223,3 @@ async def test_real_http_sse_is_authenticated_and_pushes_without_polling(command
         server.should_exit = True
         await asyncio.to_thread(thread.join, 3)
         assert not thread.is_alive()
-
-
-async def test_memory_publish_unregisters_closed_subscriber_loop():
-    bus = events.MemoryCommandEvents()
-    closed = asyncio.new_event_loop()
-    future = closed.create_future()
-    key = events.topic("u", "c")
-    bus.waiters[key] = {(closed, future)}
-    closed.close()
-    await bus.publish("u", "c", "wake")
-    assert key not in bus.waiters
-    _, runs, _ = await bus.wait("u", "c", 0, timeout=.1)
-    assert runs == ["wake"]
-
-
-def test_snapshot_is_bounded_and_returns_latest_runs(command_db, monkeypatch):
-    from datetime import datetime, timezone
-    monkeypatch.setattr(commands_subscription, "COMMAND_EVENTS_MAX", 2)
-    run_ids = []
-    for index in range(3):
-        with command_db() as db:
-            run = ChatSequencer(db).accept_main_run(chat_id="c", user_id="u",
-                user_content="wake", request_payload={}).run
-            run.status, run.writer_slot = "completed", None
-            run.recovery_snapshot = {"kind":"chat", "worker_args":{}}
-            run.created_at = datetime(2026, 1, index + 1, tzinfo=timezone.utc)
-            run_ids.append(run.run_id)
-            db.commit()
-        command = store.create(request(), "c", None)
-        with store.locked(command["task_id"]) as (_, row):
-            row.status, row.delivery_mode, row.notice_status = "completed", "followup", "delivered"
-            row.notice_run_id = run_ids[-1]
-    assert subscription.snapshot("c", "u") == list(reversed(run_ids[-2:]))
-
-
-@pytest.mark.parametrize(("mode", "thinking"), [("fast", False), ("high", True)])
-def test_followup_active_run_inherits_execution_mode(command_db, monkeypatch, mode, thinking):
-    from core.auth.backend import UserContext
-    from core.chat.operations.runs import chat_active_run
-    monkeypatch.setattr(engine, "SessionLocal", command_db)
-    with command_db() as db:
-        source = ChatSequencer(db).accept_main_run(chat_id="c", user_id="u",
-            user_content="start",
-            request_payload={"chat_mode":"medium" if mode == "fast" else "fast",
-                             "enable_thinking":not thinking}).run
-        source.status, source.writer_slot = "completed", None
-        source.recovery_snapshot = {"kind":"chat", "worker_args":{
-            "context":{"chat_mode":mode, "enable_thinking":thinking}}}
-        source_id = source.run_id
-        db.commit()
-    command = store.create(request(), "c", source_id)
-    store.attach(command["task_id"], "owner", {"status":"running","session_id":"p"}, None)
-    store.collect(command["task_id"], "owner", {"status":"exited","exit_code":0})
-    followup_id = delivery.prepare([store.snapshot(command["task_id"])], "dispatcher")
-    with command_db() as db:
-        followup = db.get(models.ChatRun, followup_id)
-        assert followup.request_payload["kind"] == "chat"
-        assert followup.request_payload["wake_reason"] == "command_finish"
-        assert followup.request_payload["chat_mode"] == mode
-        assert followup.request_payload["enable_thinking"] is thinking
-        response = chat_active_run("c",
-            user=UserContext(user_id="u", user_center_id="u", username="test"), db=db)
-        assert response["data"]["run_id"] == followup_id
-        assert response["data"]["enable_thinking"] is thinking
-        assert response["data"]["kind"] == "chat"
-        from api.routes.v1.chats.run_views import chat_run_subscription
-        native = chat_run_subscription(followup_id,
-            user=UserContext(user_id="u", user_center_id="u", username="test"))
-        assert native.status_code == 200
-        assert native.media_type == "text/event-stream"

@@ -47,16 +47,6 @@ def model_cache_key(name: str) -> tuple[Any, ...]:
 
 
 @serialized_model_cache
-def release_loop_models() -> None:
-    import asyncio
-
-    loop = asyncio.get_running_loop()
-    for key in list(process_state().model_cache):
-        if key[1] is loop:
-            process_state().model_cache.pop(key, None)
-
-
-@serialized_model_cache
 def get_main_model(mode: str = "medium"):
     """Get the main agent model for the given chat mode (fast/medium/high/max)."""
     from core.models.chat_models import get_default_model
@@ -108,6 +98,19 @@ def get_provider_model(provider_id: str, mode: str = "medium"):
     )
     process_state().model_cache[key] = instance
     return instance
+
+
+def model_for_selection(selection: dict):
+    """The cached model for a ``selection_hook.resolve_selection`` result.
+
+    Agent assembly and the BEFORE_RUN hook both resolve here, so an unpinned run
+    is built against — and then runs on — one cached instance per
+    (provider, mode, config version, loop).
+    """
+    provider = selection["provider_id"]
+    if provider:
+        return get_provider_model(provider, mode=selection["mode"])
+    return get_main_model(mode=selection["mode"])
 
 
 @dataclass

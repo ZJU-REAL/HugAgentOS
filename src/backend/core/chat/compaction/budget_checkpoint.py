@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-
 from core.db.models import ChatMessage
 from core.llm.context.safety import ContextBudgetExceeded
+from core.llm.runtime.model_steps import canonical_steps
 from core.runs.journal import RunJournal
 
 
@@ -37,15 +36,16 @@ class ContextBudgetJournal(RunJournal):
                 .with_for_update()
                 .one_or_none()
             )
+            stored_steps = canonical_steps(checkpoint.steps) if checkpoint is not None else None
             if message is not None and checkpoint is not None:
                 message.content = checkpoint.content
-                message.model_steps = list(checkpoint.steps) or None
+                message.model_steps = stored_steps or None
             snapshot = {
                 "manifest": stopped.manifest,
                 "model_context": stopped.context,
                 "summary": stopped.summary,
                 "model_steps": (
-                    list(checkpoint.steps)
+                    stored_steps
                     if checkpoint
                     else (list(message.model_steps or []) if message is not None else [])
                 ),
@@ -85,11 +85,27 @@ class ContextBudgetJournal(RunJournal):
         stopped.saved = True
 
 
-@dataclass
 class ContextStopCheckpoint:
-    steps: list[dict] = field(default_factory=list)
-    content: str = ""
-    message_id: str = ""
+    """What the turn has produced so far, saved if a context budget stops it.
+
+    Answer text is kept as the deltas it streamed in and joined only when read:
+    it is read once, on a stop, and appended to on every delta.
+    """
+
+    def __init__(self, steps: list[dict] | None = None, content: str = "", message_id: str = ""):
+        self.steps: list[dict] = steps if steps is not None else []
+        self.content = content
+        self.message_id = message_id
+
+    @property
+    def content(self) -> str:
+        if len(self._parts) > 1:
+            self._parts = ["".join(self._parts)]
+        return self._parts[0] if self._parts else ""
+
+    @content.setter
+    def content(self, value: str) -> None:
+        self._parts = [value] if value else []
 
     def observe(self, event: dict) -> None:
         kind = event.get("type")
@@ -98,7 +114,8 @@ class ContextStopCheckpoint:
         elif kind == "tool_result" and isinstance(event.get("model_step"), dict):
             self.steps.append(event["model_step"])
         elif kind in {"content", "ai_message"}:
-            self.content += event.get("delta") or ""
+            if event.get("delta"):
+                self._parts.append(event["delta"])
         elif kind == "content_replace":
             self.content = event.get("content") or ""
         elif kind == "steer_applied":

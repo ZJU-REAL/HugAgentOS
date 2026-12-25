@@ -45,19 +45,15 @@ CODES = {
 EVENTS = {"directory", "launch", "handshake", "resource", "release", "probe"}
 logger = get_logger(__name__)
 
-
 def opaque(value):
     return hashlib.sha256(str(value).encode()).hexdigest()[:24] if value else None
-
 
 def revision(value):
     text = str(value)
     return text if re.fullmatch(r"[a-zA-Z0-9_.-]{1,128}", text) else opaque(text)
 
-
 def code(value):
     return value if value in CODES else "launch_failed"
-
 
 def record(db, user_id, event, outcome, item=None, instance_id=None, duration_ms=0):
     """Independent transaction never commits a caller's pending business changes."""
@@ -119,7 +115,6 @@ def record(db, user_id, event, outcome, item=None, instance_id=None, duration_ms
         trace_id_var.reset(trace_token)
     return value
 
-
 def recent(db, owner=None, limit=100):
     query = db.query(ContentBlock).filter(ContentBlock.id.startswith(PREFIX, autoescape=True))
     if owner is not None:
@@ -131,19 +126,11 @@ def recent(db, owner=None, limit=100):
         .all()
     ]
 
-
 def own(db, user_id, identity):
-    if not re.fullmatch(r"[a-f0-9]{32}", identity):
-        raise HTTPException(
-            404, detail={"code": "diagnostic_not_found"}, headers={"Cache-Control": "no-store"}
-        )
-    row = db.get(ContentBlock, PREFIX + identity)
+    row = db.get(ContentBlock, PREFIX + identity) if re.fullmatch(r"[a-f0-9]{32}", identity) else None
     if row is None or row.payload.get("owner") != opaque(user_id):
-        raise HTTPException(
-            404, detail={"code": "diagnostic_not_found"}, headers={"Cache-Control": "no-store"}
-        )
+        raise HTTPException(404, detail={"code": "diagnostic_not_found"}, headers={"Cache-Control": "no-store"})
     return {k: v for k, v in row.payload.items() if k != "owner"}
-
 
 def metrics(db):
     rows = recent(db, limit=1000)
@@ -183,7 +170,6 @@ def metrics(db):
         "directoryDurationMs": [r["durationMs"] for r in rows if r["event"] == "directory"],
     }
 
-
 def optional_record(db, user_id, event, outcome, **context):
     """Telemetry has its own transaction and cannot change a business outcome."""
     try:
@@ -195,7 +181,6 @@ def optional_record(db, user_id, event, outcome, **context):
         except Exception:
             pass
         return None
-
 
 def observed(event):
     """Instrument directory/launch without replaying effects or requiring telemetry."""
@@ -210,7 +195,6 @@ def observed(event):
             item = None
             if event == "launch":
                 from features.workbench import catalog
-
                 try:
                     item = catalog.readable(db, user.user_id, kwargs["key"])
                 except HTTPException:
@@ -243,9 +227,7 @@ def observed(event):
                 detail = {"code": "launch_failed"}
                 if value is not None:
                     detail["diagnosticId"] = value["diagnosticId"]
-                raise HTTPException(
-                    500, detail=detail, headers={"Cache-Control": "no-store"},
-                ) from None
+                raise HTTPException(500, detail=detail, headers={"Cache-Control": "no-store"},) from None
             optional_record(
                 db, user.user_id, event, "ok", item=item,
                 instance_id=(
@@ -255,11 +237,8 @@ def observed(event):
                 duration_ms=(perf_counter() - started) * 1000,
             )
             return result
-
         return run
-
     return decorate
-
 
 def record_resource(db, resource, event, outcome):
     """Observe a server-resolved application-owned resource, never a plugin ID claim."""
@@ -278,7 +257,6 @@ def record_resource(db, resource, event, outcome):
         },
         instance_id=resource.instance_id,
     )
-
 
 def observe_resource(db, resource, event, outcome):
     """Optional telemetry must not change actual worker admission or teardown outcomes."""

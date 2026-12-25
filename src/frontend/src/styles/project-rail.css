@@ -25,7 +25,6 @@
 /* 文件 */
 .jx-projectFiles{position:relative;flex:1;display:flex;flex-direction:column;min-height:0;}
 .jx-projectFiles-upload{display:flex;align-items:center;gap:10px;min-height:34px;padding:0 12px;color:var(--color-text-secondary);}
-.jx-projectFiles-empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;color:var(--color-text-secondary);}
 .jx-projectFiles-drop{position:absolute;inset:0;z-index:2;display:grid;place-items:center;border:1px dashed var(--color-primary);border-radius:12px;background:var(--color-bg-container);}
 .jx-projectFiles-tree.ant-tree{background:none;}
 .jx-projectFiles-tree .ant-tree-treenode{padding:0;}

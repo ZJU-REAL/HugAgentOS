@@ -1,13 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useMemo } from 'react';
 import { Button, Form, Input, Popover, Segmented, Spin, message } from 'antd';
 import { Check } from 'lucide-react';
 import { LocationSwitch, type RunLocation } from '../desktop/hybrid/LocationSwitch';
-import { createChannelBot, prepareChannelLocalBinding, type ChannelAdapterInfo, type ChannelBot, type CreateChannelBotPayload } from '../../api';
-import { useWeixinBinding } from '../../hooks/useWeixinBinding';
+import { createChannelBot, prepareChannelLocalBinding, type ChannelAdapterInfo, type ChannelBot, getWeixinBindStatus, startWeixinBind } from '../../api';
+import { createWeixinBindingFlow, type WeixinBindingState } from './weixinBindingFlow';
+import { INITIAL_WEIXIN_BINDING, BOT_CHANNELS } from '../../constants/channels';
 import { t } from '../../i18n';
 import { useDeploymentModeStore } from '../../stores/deploymentModeStore';
 import { BrandLogo } from '../ui';
-import { BOT_CHANNELS } from '../../constants/channels';
 import { fieldLabel, isSecretField } from './channels';
 
 interface BindValues { display_name?: string; transport?: 'long_conn' | 'webhook'; [field: string]: string | undefined }
@@ -28,8 +28,37 @@ export function ChannelTiles({ adapters, value, onPick }: { adapters: ChannelAda
   </div>;
 }
 
+type BindingFlow = ReturnType<typeof createWeixinBindingFlow>;
+
 function WeixinScan({ agentId, location, localReady, onBound }: { agentId?: string; location: RunLocation; localReady: boolean; onBound: () => Promise<void> }) {
-  const { start, phase, image, tip } = useWeixinBinding(agentId, location, localReady, onBound);
+  const [snapshot, setSnapshot] = useState<{ flow: BindingFlow | null; state: WeixinBindingState }>({
+    flow: null, state: INITIAL_WEIXIN_BINDING,
+  });
+  const flow = useMemo(() => {
+    const bindingFlow: BindingFlow = createWeixinBindingFlow({
+      start: async () => {
+        const binding = location === 'local' ? await prepareChannelLocalBinding() : undefined;
+        return startWeixinBind(agentId, binding?.binding_id);
+      },
+      poll: getWeixinBindStatus,
+      onChange: state => setSnapshot({ flow: bindingFlow, state }),
+      onConfirmed: async () => {
+        message.success(t('微信已绑定'));
+        await onBound();
+      },
+    });
+    return bindingFlow;
+  }, [agentId, location, onBound]);
+  useEffect(() => () => flow.dispose(), [flow]);
+  const start = async () => {
+    if (location === 'local' && !localReady) {
+      setSnapshot({ flow, state: { open: true, phase: 'error', image: '', tip: t('本机服务尚未就绪，暂不可选择本机。') } });
+      return;
+    }
+    await flow.start();
+  };
+  // Changing agent/location invalidates the old UI immediately, before effect cleanup.
+  const { phase, image, tip } = snapshot.flow === flow ? snapshot.state : INITIAL_WEIXIN_BINDING;
   // 选了微信就直接出码；换运行位置时重新取一张
   // eslint-disable-next-line react-hooks/exhaustive-deps -- start 每次渲染都是新的，只按位置变化重取
   useEffect(() => { void start(); }, [agentId, location, localReady]);
@@ -68,13 +97,12 @@ export function ChannelBindForm({ agentId, agentName, adapters, initialChannel, 
     setProblem('');
     try {
       const binding = location === 'local' ? await prepareChannelLocalBinding() : undefined;
-      const payload: CreateChannelBotPayload = {
+      const bot = await createChannelBot({
         execution_location: location, local_binding_id: binding?.binding_id, channel_type: channel,
         app_id: app_id?.trim() ?? '', app_secret: app_secret?.trim() ?? '', display_name: display_name?.trim() || undefined,
         transport: lark ? transport ?? 'long_conn' : adapter?.supports_long_conn ? 'long_conn' : 'webhook',
         extra: Object.keys(extra).length ? extra : undefined, agent_id: agentId || undefined,
-      };
-      const bot = await createChannelBot(payload);
+      });
       message.success(t('机器人已绑定'));
       await onBound(bot);
     } catch (error) {

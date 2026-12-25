@@ -1,20 +1,8 @@
-"""Shared primitives for background queue workers (GCE ticket 02).
+"""Shared primitives for background queue workers.
 
-The skill-distillation scheduler already proved out the pattern every other
-background pipeline in this project needs: a Redis day-lock so only one instance
-fires per day, ``FOR UPDATE SKIP LOCKED`` claiming so concurrent workers never
-grab the same row, a bounded drain, and a cost budget that can hard-stop the
-whole thing.
-
-The evolution pipeline (Episode assembly, credit assignment, replay evaluation)
-needs exactly those four.  Re-implementing them would produce two independent
-cost ledgers — and then nobody could answer "what did the system spend today",
-which is precisely the question that matters when replay costs can rival the
-product's own inference bill.  So the primitives live here and both pipelines
-share one ledger.
-
-This module is deliberately storage-shaped rather than domain-shaped: it knows
-about "a table with a status column" and nothing about skills or candidates.
+A day-lock so one instance fires per day, ``FOR UPDATE SKIP LOCKED`` claiming, a
+bounded drain with a hard-stop budget, and the daily cron loop. The queue helpers
+expect a model with ``status``, ``created_at`` and ``started_at`` columns.
 """
 
 from __future__ import annotations
@@ -22,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import datetime, timedelta
-from typing import Any, Awaitable, Callable, List, Optional, Sequence, Tuple
+from typing import Any, Awaitable, Callable, List, Optional, Tuple
 
 import pytz
 from core.db.engine import SessionLocal
@@ -71,12 +59,6 @@ def claim_next(
     model: Any,
     *,
     pk_field: str,
-    status_field: str = "status",
-    queued_value: str = "queued",
-    running_value: str = "running",
-    order_field: str = "created_at",
-    started_field: Optional[str] = "started_at",
-    extra_filters: Sequence[Any] = (),
 ) -> Optional[str]:
     """Atomically flip one queued row to running and return its primary key.
 
@@ -86,19 +68,17 @@ def claim_next(
     database row.
     """
     with SessionLocal() as db:
-        query = db.query(model).filter(getattr(model, status_field) == queued_value)
-        for condition in extra_filters:
-            query = query.filter(condition)
         row = (
-            query.order_by(getattr(model, order_field).asc())
+            db.query(model)
+            .filter(model.status == "queued")
+            .order_by(model.created_at.asc())
             .with_for_update(skip_locked=True)
             .first()
         )
         if row is None:
             return None
-        setattr(row, status_field, running_value)
-        if started_field and hasattr(row, started_field):
-            setattr(row, started_field, utc_now())
+        row.status = "running"
+        row.started_at = utc_now()
         db.commit()
         return getattr(row, pk_field)
 
@@ -106,10 +86,6 @@ def claim_next(
 def recover_stale(
     model: Any,
     *,
-    status_field: str = "status",
-    running_value: str = "running",
-    queued_value: str = "queued",
-    started_field: str = "started_at",
     timeout_minutes: int = 60,
     log_tag: str = "worker",
 ) -> int:
@@ -124,15 +100,10 @@ def recover_stale(
     try:
         with SessionLocal() as db:
             stale = (
-                db.query(model)
-                .filter(
-                    getattr(model, status_field) == running_value,
-                    getattr(model, started_field) < cutoff,
-                )
-                .all()
+                db.query(model).filter(model.status == "running", model.started_at < cutoff).all()
             )
             for row in stale:
-                setattr(row, status_field, queued_value)
+                row.status = "queued"
             if stale:
                 db.commit()
                 logger.info("[%s] requeued %d stale running rows", log_tag, len(stale))
@@ -217,3 +188,50 @@ async def interruptible_sleep(seconds: float, is_running: Callable[[], bool]) ->
         chunk = min(remaining, 60.0)
         await asyncio.sleep(chunk)
         remaining -= chunk
+
+
+class DailyCronScheduler:
+    """Shared asyncio cron loop base for nightly/daily background schedulers."""
+
+    log_tag: str = "cron"
+
+    def __init__(self) -> None:
+        self._running = False
+        self._task: Optional[asyncio.Task] = None
+
+    def _schedule_config(self) -> Tuple[bool, str, str]:
+        raise NotImplementedError
+
+    async def _fire_once(self) -> None:
+        raise NotImplementedError
+
+    async def start(self) -> None:
+        enabled, expr, tz = self._schedule_config()
+        if self._running or not enabled:
+            logger.info("[%s] disabled", self.log_tag)
+            return
+        self._running = True
+        self._task = asyncio.create_task(self._loop())
+        logger.info("[%s] started (%s %s)", self.log_tag, expr, tz)
+
+    async def stop(self) -> None:
+        self._running = False
+        if self._task:
+            self._task.cancel()
+            self._task = None
+
+    async def _loop(self) -> None:
+        while self._running:
+            try:
+                _, expr, tz = self._schedule_config()
+                sleep_s = seconds_until_next_cron(expr, tz)
+                logger.info("[%s] next fire in %.0f s", self.log_tag, sleep_s)
+                await interruptible_sleep(sleep_s, lambda: self._running)
+                if not self._running:
+                    break
+                await self._fire_once()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.error("[%s] loop error: %s", self.log_tag, exc, exc_info=True)
+                await asyncio.sleep(60)

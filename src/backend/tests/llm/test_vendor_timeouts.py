@@ -1,15 +1,23 @@
-"""Vendor request and stream-read timeout contracts without paid API calls."""
+"""Vendor request and stream-read contracts without paid API calls."""
 
 import asyncio
+import sys
+from types import SimpleNamespace
+
+import httpx
 import pytest
-from core.models.providers.registry import get_spec
-from core.models.providers.vendor_models import build_native_model, build_litellm_model
+from agentscope.message import UserMsg
 from agentscope.model import (
     AnthropicChatModel,
-    GeminiChatModel,
     DashScopeChatModel,
+    GeminiChatModel,
     OllamaChatModel,
 )
+from openai.types.chat import ChatCompletionChunk
+
+from core.models import chat_models
+from core.models.providers.registry import get_spec
+from core.models.providers.vendor_models import build_litellm_model, build_native_model
 
 
 @pytest.mark.asyncio
@@ -59,15 +67,67 @@ async def test_native_vendor_honors_configured_timeout(monkeypatch, vendor, base
         assert closed == [True]
 
 
-def test_litellm_timeout_is_not_raised_to_600_seconds():
+class _VendorStream:
+    closed = False
+
+    async def __aiter__(self):
+        for delta, finish in (({"role": "assistant", "content": "vendor-ok"}, None), ({}, "stop")):
+            yield ChatCompletionChunk.model_validate(
+                {
+                    "id": "litellm-stream",
+                    "object": "chat.completion.chunk",
+                    "created": 1,
+                    "model": "vendor-probe",
+                    "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
+                }
+            )
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc_info):
+        self.closed = True
+
+
+@pytest.mark.asyncio
+async def test_litellm_streams_through_the_native_parser_with_its_own_timeout(monkeypatch):
+    calls, stream = [], _VendorStream()
+
+    async def completion(**kwargs):
+        calls.append(kwargs)
+        return stream
+
+    monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace(acompletion=completion))
     model = build_litellm_model(
         get_spec("bedrock"),
-        model="test",
+        model="vendor-probe",
         temperature=0.2,
         max_tokens=30,
         timeout=7,
         provider_extra={},
         context_size=8192,
         stream=True,
+        http_client=httpx.AsyncClient(),
     )
-    assert model._timeout == 7
+    response = await model._call_api("vendor-probe", [UserMsg(name="user", content="hello")])
+    chunks = [chunk async for chunk in response]
+    sent = calls[0]
+    assert (sent["stream"], sent["model"], sent["timeout"]) == (True, "bedrock/vendor-probe", 7)
+    assert any("vendor-ok" in str(chunk.content) for chunk in chunks)
+    assert chunks[-1].finished_reason.value == "completed"
+    assert stream.closed
+
+
+@pytest.mark.asyncio
+async def test_litellm_models_share_the_pooled_transport(monkeypatch):
+    """The OpenAI client LiteLLM models never use must not open a pool per instance."""
+    monkeypatch.setattr(
+        "core.models.context_window.resolve_model_context_window", lambda model: 8192
+    )
+    common = {"temperature": 0.2, "max_tokens": 30, "timeout": 7, "base_url": "", "api_key": ""}
+    models = [
+        chat_models.make_chat_model(model=name, provider="bedrock", stream=True, **common)
+        for name in ("a", "b")
+    ]
+    shared = chat_models._make_http_client(600)  # make_chat_model always builds with 600 s
+    assert [model.client._client for model in models] == [shared, shared]

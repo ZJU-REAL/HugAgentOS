@@ -6,6 +6,7 @@ import asyncio
 from typing import List
 
 from core.capabilities.skills import loader_factory
+from core.infra.task_lifecycle import cancel_and_join
 from core.llm.factory.defaults import _SKILL_INSTRUCTION_TEMPLATE
 from core.llm.factory.models import RequiredCapabilities
 from core.llm.factory.request import AgentRequest
@@ -106,10 +107,15 @@ async def mcp_connections(
                     await ensure_native_servers({key: cfg})
                 from core.llm.mcp.callbacks import Interactions
                 interactions = Interactions(request, key, _tool_approval_available)
+                # A chat's turns share its sessions across turns. An isolated run (sub-agent,
+                # plan step, review pass) is a unit of work under its own capability scope:
+                # it owns its sessions, so parallel children never share a stateful server
+                # with each other or with the parent, and nothing it opened outlives it.
                 scope = ((request.current_user_id, request.chat_id, request.capability_scope)
                          if request.current_user_id and request.chat_id and not request.isolated else None)
                 resource = await discover_for_run(key, cfg, user=request.current_user_id,
-                                                  interactions=interactions, scope=scope)
+                                                  interactions=interactions, scope=scope,
+                                                  revision=revision)
                 resource.client_session_lease = cfg.get("client_session_lease")
                 resource.display_name = cfg.get("display_name") or key
                 resource.tool_permissions = cfg.get("tool_permissions") or {}
@@ -130,7 +136,18 @@ async def mcp_connections(
                 return None
 
         skipped = {}
-        results = await asyncio.gather(*(load(k, c) for k, c in enabled_servers.items()))
+        from core.db.capability_revision import current_revision
+        # One read for every server of this assembly.
+        revision = await asyncio.to_thread(current_revision)
+        loads = [asyncio.create_task(load(k, c)) for k, c in enabled_servers.items()]
+        try:
+            results = await asyncio.gather(*loads)
+        except BaseException:
+            # gather leaves the other connects running; one that finished after
+            # the caller closed this assembly's clients would never be released.
+            for task in loads:
+                await cancel_and_join(task)
+            raise
         mcp_resources = [resource for resource in results if resource is not None]
         failed = [key for key, resource in zip(enabled_servers, results)
                   if resource is None and key not in skipped]

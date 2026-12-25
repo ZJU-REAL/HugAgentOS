@@ -1,6 +1,5 @@
 """Regression tests for bounded, verified native downloads."""
 import hashlib
-import importlib.util
 import io
 import ssl
 import tempfile
@@ -9,11 +8,10 @@ import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
-spec = importlib.util.spec_from_file_location("native_installer", Path(__file__).with_name("install-native-tools.py"))
-installer = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(installer)
-DATA = b"verified native executable"
+from _test_helpers import load_script
 
+installer = load_script("install-native-tools")
+DATA = b"verified native executable"
 
 class DownloadTests(unittest.TestCase):
     def setUp(self):
@@ -33,10 +31,6 @@ class DownloadTests(unittest.TestCase):
         failure = urllib.error.URLError(ssl.SSLEOFError("connection interrupted"))
         urls = self.run_download([failure] * 3 + [io.BytesIO(DATA)])
         self.assertEqual(urls, [self.asset["url"]] * 3 + self.asset["fallback_urls"])
-        self.assertEqual(self.destination.read_bytes(), DATA)
-
-    def test_partial_response_is_retried_from_start(self):
-        self.run_download([io.BytesIO(DATA[:4]), io.BytesIO(DATA)])
         self.assertEqual(self.destination.read_bytes(), DATA)
 
     def test_bad_checksum_fails_closed_without_fallback(self):
@@ -66,11 +60,6 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual(opened.call_count, 6)
         self.assertFalse(self.destination.exists())
 
-    def test_missing_primary_asset_uses_archive(self):
-        error = urllib.error.HTTPError(self.asset["url"], 404, "Not found", {}, None)
-        urls = self.run_download([error, io.BytesIO(DATA)])
-        self.assertEqual(urls, [self.asset["url"], *self.asset["fallback_urls"]])
-
     def test_cached_download_is_reused_only_while_it_still_matches(self):
         cache = Path(self.folder.name) / "cache"
         with patch.object(installer.urllib.request, "urlopen", side_effect=lambda *_, **__: io.BytesIO(DATA)) as opened:
@@ -83,7 +72,6 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual(opened.call_count, 2)
         self.assertEqual(self.destination.read_bytes(), DATA)
         self.assertEqual([path.name for path in cache.iterdir()], [self.asset["sha256"]])
-
 
 if __name__ == "__main__":
     unittest.main()

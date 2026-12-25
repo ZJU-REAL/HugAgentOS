@@ -13,8 +13,12 @@ Consumers:
 - ``core.llm.tools.skill_tool`` serves a draft file when the model reads an overridden skill;
 - ``core.llm.prompt_versions.get_active_version`` returns the draft prompt version of a kind;
 - ``core.llm.factory.runtime.middleware_stack`` registers ``tool_hooks`` (the shadow
-  replay/block policy) and skips the durable tool ledger when ``durable_tools`` is off;
-- ``core.harness.log_writer`` writes no call logs when ``record_logs`` is off.
+  tool policy), skips the durable tool ledger when ``durable_tools`` is off and answers
+  every confirmation when ``approve_all`` is on;
+- ``core.llm.tools.sandbox_tool`` runs commands to their end when ``record_logs`` is off:
+  the command records belong to a chat;
+- ``core.harness.log_writer`` writes no call logs when ``record_logs`` is off;
+- ``core.llm.subagents.tool`` starts sub-agents in ``child_context()``.
 """
 from __future__ import annotations
 
@@ -23,7 +27,7 @@ import json
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
-from contextvars import ContextVar
+from contextvars import Context, ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
@@ -40,9 +44,9 @@ class RunOverrides:
     durable_tools: bool = True
     #: False for shadow runs: no tool / skill / sub-agent call logs.
     record_logs: bool = True
-    #: True for shadow runs: offer ``ask_user_question`` without a chat; ``tool_hooks``
-    #: answer every call (from the recording), so nobody is ever asked.
-    answers_user_questions: bool = False
+    #: True for a shadow run that does the task again: nobody is there to confirm an
+    #: operation, so every one is allowed, as in a scheduled task.
+    approve_all: bool = False
     token: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
     #: Per-run state owned by consumers (e.g. the draft skill loader).
     cache: dict = field(default_factory=dict)
@@ -62,6 +66,18 @@ def use_run_overrides(overrides: RunOverrides) -> Iterator[RunOverrides]:
         yield overrides
     finally:
         _CURRENT.reset(token)
+
+
+def child_context() -> Context:
+    """An empty context for a sub-agent's task that still carries this run's overrides.
+
+    Without them a shadow run's sub-agent would use the live skills and write call logs.
+    """
+    context = Context()
+    overrides = _CURRENT.get()
+    if overrides is not None:
+        context.run(_CURRENT.set, overrides)
+    return context
 
 
 def skill_override(skill_id: str) -> Optional[Any]:
@@ -100,6 +116,11 @@ def prompt_override(kind: str) -> Optional[dict]:
 def records_logs() -> bool:
     overrides = _CURRENT.get()
     return overrides is None or overrides.record_logs
+
+
+def approves_all() -> bool:
+    overrides = _CURRENT.get()
+    return overrides is not None and overrides.approve_all
 
 
 def durable_tools() -> bool:

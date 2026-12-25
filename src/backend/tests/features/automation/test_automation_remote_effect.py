@@ -1,14 +1,12 @@
 import pytest
-from core.db.engine import Base
 from extensions.mcp_servers.automation_task_mcp import impl
-from sqlalchemy import create_engine
+from tests.db_support import file_engine, session_factory, share_factory
+from tests.orchestration.test_tool_effect_ledger import effect_env
 
 
 @pytest.fixture
 def sessions(tmp_path, monkeypatch):
-    import core.db.engine as engine_module
-    engine = create_engine(f"sqlite:///{tmp_path / 'cloud.sqlite'}")
-    Base.metadata.create_all(engine)
+    engine = file_engine(tmp_path / 'cloud.sqlite')
     factory = session_factory(engine)
     share_factory(monkeypatch, factory)
     yield factory
@@ -39,19 +37,16 @@ async def test_device_gateway_maps_local_intent_before_cloud_mcp(effect_env, tmp
 
     import core.db.engine as engine_module
     import httpx
-    import mcp.types
-    from agentscope.message import TextBlock, ToolCallBlock, ToolResultState
+    from agentscope.message import ToolCallBlock, ToolResultState
     from agentscope.tool import Toolkit
-    from agentscope.tool._response import ToolChunk
     from core.llm.tools.cloud_gateway import GatewayMCPTool
     from core.llm.runtime.state import AgentRuntimeState
-    from tests.orchestration.hook_support import make_adapter, durable_adapter
+    from tests.orchestration.hook_support import durable_adapter
     from features.desktop.capability.service import invoke_gateway_tool
 
     local, make_run = effect_env
     make_run("gateway-run")
-    cloud_engine = create_engine(f"sqlite:///{tmp_path / 'remote.sqlite'}")
-    Base.metadata.create_all(cloud_engine)
+    cloud_engine = file_engine(tmp_path / 'remote.sqlite')
     cloud = session_factory(cloud_engine)
     share_factory(monkeypatch, local)
     monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: False)
@@ -101,10 +96,6 @@ async def test_device_gateway_maps_local_intent_before_cloud_mcp(effect_env, tmp
         patch.setattr(engine_module, "SessionLocal", cloud)
         assert impl.list_tasks(user_id="user-1")["count"] == 1
     cloud_engine.dispose()
-
-
-from tests.orchestration.test_tool_effect_ledger import effect_env
-from tests.db_support import session_factory, share_factory
 
 
 @pytest.mark.asyncio

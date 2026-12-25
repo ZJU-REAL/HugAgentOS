@@ -3,7 +3,7 @@ import { Trash2 } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
 import { t } from '../../i18n';
 import { useChatStore } from '../../stores/chatStore';
-import type { SideChatPanelTarget } from '../../stores/canvasStore';
+import { type SideChatPanelTarget, useCanvasStore } from '../../stores/canvasStore';
 import { findSideChat, useSideChatStore } from '../../stores/sideChatStore';
 import { useChatStreamingActions } from '../../hooks/chatStreamingContext';
 import { useChatViewport } from '../../hooks/useChatViewport';
@@ -16,7 +16,6 @@ import { confirmDanger, IconButton } from '../ui';
 import { CanvasTabBar } from './CanvasTabBar';
 import { CanvasFrame } from './CanvasFrame';
 import { useCanvasPane } from './useCanvasPane';
-import { canvasOpenedRecently } from './canvasOpenTracker';
 import './SideChatPanel.css';
 
 const noExport = async () => { /* a side chat is exported with its parent, not on its own */ };
@@ -43,8 +42,8 @@ function SideChatBody({ target }: { target: SideChatPanelTarget }) {
   const streaming = useChatStreamingActions();
   const reducedMotion = useReducedMotion();
   // The canvas sliding open is its own animation; the content only enters on its own when
-  // the tab opens inside an already open canvas.
-  const [enters] = useState(() => !canvasOpenedRecently());
+  // the tab opens inside a canvas that has been open for a moment.
+  const [enters] = useState(() => Date.now() - openedAt >= 120);
   const quote = useSideChatStore((s) => s.byParent[parentChatId]?.items.find((item) => item.chat_id === chatId)?.quote);
   const hasMessages = useChatStore((s) => (s.store.chats[chatId]?.messages.length ?? 0) > 0);
   const onServer = useChatStore((s) => s.backendSessionIds.has(chatId));
@@ -120,3 +119,8 @@ function SideChatBody({ target }: { target: SideChatPanelTarget }) {
     </motion.div>
   );
 }
+
+let openedAt = useCanvasStore.getState().isOpen ? 0 : -Infinity;
+useCanvasStore.subscribe((state, previous) => {
+  if (state.isOpen && !previous.isOpen) openedAt = Date.now();
+});

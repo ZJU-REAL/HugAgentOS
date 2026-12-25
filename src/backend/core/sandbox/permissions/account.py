@@ -1,8 +1,9 @@
 """Account-owned policy. API, visitor and module conversations have independent authority."""
 
+from dataclasses import dataclass
+
 from core.db.models import ChatSession, UserShadow
 from core.db.reserved_chats import reserved_chat_owner
-from core.auth.users import UserService
 from core.harness.registry import client_sessions
 from core.harness.tool_call_context import CURRENT_RUN_BINDING
 from core.sandbox.permissions import approval
@@ -26,25 +27,56 @@ def resolve_work_approval_mode(user_id: str | None, chat_id: str | None = None) 
     return approval.resolve_approval_mode(None, user_id=user_id)
 
 
-def read_account_mode(user_id: str, chat_id: str | None = None) -> str | None:
+@dataclass(frozen=True)
+class AccountPolicy:
+    """The stored facts behind an account-owned chat's preset.
+
+    ``mode`` is None when the account may not answer for the chat (user or chat gone, someone
+    else's chat, a reserved surface, an API credential). These facts only change through
+    writes that move the access revision; a client-session lease is process state with its
+    own expiry and is applied live by :meth:`current_mode`.
+
+    ``settled`` is False when the user or chat row was missing. Creating one does not move the
+    access revision, so that answer holds for this dispatch only and the next one looks again.
+    """
+
+    user_id: str
+    chat_id: str | None
+    mode: str | None
+    settled: bool = True
+
+    def current_mode(self) -> str | None:
+        if self.mode is None:
+            return None
+        if self.chat_id:
+            leased = client_sessions.approval_mode(self.user_id, self.chat_id)
+            if leased is not None:
+                return leased
+        return self.mode
+
+
+def account_policy(user_id: str, chat_id: str | None = None) -> AccountPolicy:
     from core.db.engine import SessionLocal
 
     with SessionLocal() as db:
-        if db.get(UserShadow, user_id) is None:
-            return None
+        user = db.get(UserShadow, user_id)
+        if user is None:
+            return AccountPolicy(user_id, chat_id, None, settled=False)
         if chat_id:
             chat = db.get(ChatSession, chat_id)
+            if chat is None:
+                return AccountPolicy(user_id, chat_id, None, settled=False)
             if (
-                chat is None
-                or chat.user_id != user_id
+                chat.user_id != user_id
                 or chat.deleted_at is not None
                 or reserved_chat_owner(chat_id)
                 or credential_scoped(chat.extra_data)
             ):
-                return None
-            leased = client_sessions.approval_mode(user_id, chat_id)
-            if leased is not None:
-                return leased
-        return normalize_approval_mode(
-            UserService(db).get_user_settings(user_id).get("tool_approval_mode")
-        )
+                return AccountPolicy(user_id, chat_id, None)
+        # The stored preference itself; settings defaults only concern memory.
+        stored = (user.extra_data or {}).get("tool_approval_mode")
+    return AccountPolicy(user_id, chat_id, normalize_approval_mode(stored))
+
+
+def read_account_mode(user_id: str, chat_id: str | None = None) -> str | None:
+    return account_policy(user_id, chat_id).current_mode()

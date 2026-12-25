@@ -1,83 +1,91 @@
 import assert from 'node:assert/strict';
-import { authFetch, onUnauthorized, registerLocalChat, registerLocalProject, setHybridDual } from '../src/api';
+import { recordFetch } from './lib/ts-test-helpers';
+import { apiRequest, authFetch, onUnauthorized, registerLocalChat, registerLocalProject, setHybridDual } from '../src/api';
+import { useCanvasStore } from '../src/stores/canvasStore';
 import { useDeploymentModeStore } from '../src/stores/deploymentModeStore';
 import { artifactUrl, artifactOrigin, openLocalArtifact } from '../src/utils/artifactAccess';
 
-useDeploymentModeStore.setState({ isDesktop: true, provisionMode: 'dual', activeLocal: false });
-setHybridDual(true);
+const mode = (provisionMode: string) => {
+  useDeploymentModeStore.setState({ isDesktop: !!provisionMode, provisionMode, activeLocal: provisionMode === 'local_only' });
+  setHybridDual(provisionMode === 'dual');
+};
+mode('dual');
 registerLocalChat('local-chat');
 registerLocalProject('local-project');
 const file = { file_id: 'report', url: '/files/report?revision=2#page=3', chat_id: 'local-chat' };
+const remote = 'https://cloud.example/files/report';
+const projectFile = { url: '/v1/projects/local-project/local-files/raw?path=report.pdf' };
+
+// The file's own backend serves it, whatever the current chat is.
 assert.equal(artifactOrigin(file), 'local');
 assert.equal(artifactUrl(file), '/api/files/report?revision=2&hg_target=local#page=3');
 assert.equal(artifactUrl(file, { preview: true, params: { format: 'pdf' } }),
   '/api/files/report/preview?revision=2&hg_target=local&format=pdf#page=3');
-assert.equal(artifactOrigin({ ...file, origin: 'cloud' }), 'cloud');
 assert.equal(artifactUrl({ ...file, origin: 'cloud' }), '/api/files/report?revision=2#page=3');
-assert.equal(artifactOrigin({ ...file, url: 'https://cloud.example/files/report' }), 'cloud');
-assert.equal(artifactUrl({ ...file, url: 'https://cloud.example/files/report' }), 'https://cloud.example/files/report');
-assert.equal(artifactOrigin({ url: '/v1/projects/local-project/local-files/raw?path=report.pdf' }), 'local');
-const requests: string[] = [];
-globalThis.fetch = async (url) => {
-  requests.push(String(url));
-  return Response.json({ path: '/Users/test/Reports/年度 报告.pdf', folder_path: '/Users/test/Reports' });
-};
-const navigations: string[] = [];
-await openLocalArtifact(file, false, (url) => navigations.push(url));
-await openLocalArtifact(file, true, (url) => navigations.push(url));
-assert.deepEqual(requests, ['/api/files/report/local-path?hg_target=local', '/api/files/report/local-path?hg_target=local']);
-assert.equal(navigations[0], '/__desktop/open-path?path=%2FUsers%2Ftest%2FReports%2F%E5%B9%B4%E5%BA%A6%20%E6%8A%A5%E5%91%8A.pdf');
-assert.equal(navigations[1], '/__desktop/open-path?path=%2FUsers%2Ftest%2FReports');
-await assert.rejects(openLocalArtifact({ ...file, origin: 'cloud' }, false, () => assert.fail('must not navigate')));
-globalThis.fetch = async () => new Response(JSON.stringify({ detail: '文件已移动或删除' }), { status: 404 });
-await assert.rejects(openLocalArtifact(file, false, () => assert.fail('must not navigate')), /文件已移动或删除/);
-useDeploymentModeStore.setState({ isDesktop: false, provisionMode: '', activeLocal: false });
-assert.equal(artifactOrigin(file), 'cloud');
-assert.equal(artifactUrl(file), '/api/files/report?revision=2#page=3');
-useDeploymentModeStore.setState({ isDesktop: true, provisionMode: 'local_only', activeLocal: true });
-setHybridDual(false);
-assert.equal(artifactOrigin({ file_id: 'local-only' }), 'local');
-assert.equal(artifactUrl({ file_id: 'local-only' }), '/api/files/local-only');
-console.log('artifact access: local/cloud routing, query/fragment, native open/folder, missing files passed');
+assert.equal(artifactOrigin({ ...file, url: remote }), 'cloud');
+assert.equal(artifactUrl({ ...file, url: remote }), remote);
+assert.equal(artifactOrigin(projectFile), 'local');
 
-// Reject tool-provided executable URLs or direct native-action sentinels.
+// Tool-provided executable URLs and direct native-action sentinels are rejected.
 for (const url of ['https://[', '//[broken', 'javascript:alert(1)', 'file:///tmp/report', 'data:text/html,bad',
   '/__desktop/open-path?path=/private', 'http://127.0.0.1:1234/__desktop/open-path?path=/private']) {
-  assert.equal(artifactUrl({ url, origin: 'cloud' }), '');
+  assert.equal(artifactUrl({ url, origin: 'cloud' }), '', url);
 }
-const { extractArtifactOutputs } = await import('../src/utils/fileParser');
-assert.equal(extractArtifactOutputs({ metadata: { origin: 'cloud' }, files: [{ file_id: 'cloud-report', url: '/files/cloud-report' }] })[0].origin, 'cloud');
-const { useCanvasStore } = await import('../src/stores/canvasStore');
-useDeploymentModeStore.setState({ isDesktop: true, provisionMode: 'dual', activeLocal: false });
-setHybridDual(true);
-useCanvasStore.getState().openCanvas({ file_id: 'same-id', name: 'Local.pdf', url: '/files/same-id', chat_id: 'local-chat' });
-const localTab = useCanvasStore.getState().activeTabId!;
-useCanvasStore.getState().openCanvas({ file_id: 'same-id', name: 'Cloud.pdf', url: '/files/same-id', origin: 'cloud' });
-assert.equal(useCanvasStore.getState().tabs.length, 2);
-useCanvasStore.getState().activateTab(localTab);
-assert.equal(useCanvasStore.getState().artifact?.origin, 'local');
-globalThis.fetch = async (url) => {
-  assert.equal(String(url), '/api/v1/projects/local-project/local-files/location?path=report.pdf&hg_target=local');
-  return Response.json({ code: 200, data: { path: '/project/report.pdf', folder_path: '/project' } });
-};
-await openLocalArtifact({ url: '/v1/projects/local-project/local-files/raw?path=report.pdf' }, true,
-  (url) => assert.equal(url, '/__desktop/open-path?path=%2Fproject'));
-console.log('artifact source and canvas ownership survive navigation; project API envelope supported');
 
-
-// A local preview 401 must remain a local failure, not reset the cloud login.
-let loginPrompts = 0;
-onUnauthorized(() => { loginPrompts += 1; });
-globalThis.fetch = async () => Response.json({detail:'请先登录'}, {status:401});
-for (const [input, init] of [
-  ['/api/files/page?hg_target=local', undefined],
-  ['/api/files/page', {headers:{'x-hugagent-target':'local'}}],
-  ['/api/files/page', {headers:new Headers({'x-hugagent-target':'local'})}],
-  [new Request('https://example.test/api/files/page', {headers:{'x-hugagent-target':'local'}}), undefined],
-] as [RequestInfo, RequestInit | undefined][]) {
-  assert.equal((await authFetch(input, init)).status, 401);
-  assert.equal(loginPrompts, 0, 'local file authentication must not prompt for cloud login');
+{
+  // Native open resolves the path on the local backend first.
+  const navigations: string[] = [];
+  const navigate = (url: string) => { navigations.push(url); };
+  const requests = recordFetch(({ url }) => (url.includes('/projects/')
+    ? { path: '/project/report.pdf', folder_path: '/project' }
+    : Response.json({ path: '/Reports/年度 报告.pdf', folder_path: '/Reports' })));
+  await openLocalArtifact(file, false, navigate);
+  await openLocalArtifact(file, true, navigate);
+  await openLocalArtifact(projectFile, true, navigate);
+  assert.deepEqual(requests.map(({ url }) => url), [
+    '/api/files/report/local-path?hg_target=local',
+    '/api/files/report/local-path?hg_target=local',
+    '/api/v1/projects/local-project/local-files/location?path=report.pdf&hg_target=local',
+  ]);
+  assert.deepEqual(navigations, ['/Reports/年度 报告.pdf', '/Reports', '/project'].map(
+    (path) => `/__desktop/open-path?path=${encodeURIComponent(path)}`,
+  ));
+  await assert.rejects(openLocalArtifact({ ...file, origin: 'cloud' }, false, navigate));
+  recordFetch(() => Response.json({ detail: '文件已移动或删除' }, { status: 404 }));
+  await assert.rejects(openLocalArtifact(file, false, navigate), /文件已移动或删除/);
+  assert.equal(navigations.length, 3);
 }
-assert.equal((await authFetch('/api/files/cloud')).status, 401);
-assert.equal(loginPrompts, 1, 'cloud session expiry still prompts for login');
-console.log('Local preview 401 preserves cloud login; cloud 401 retains login behavior');
+
+{
+  // Same file id on two backends: two canvas tabs, each keeping its own origin.
+  const canvas = () => useCanvasStore.getState();
+  canvas().openCanvas({ file_id: 'same-id', name: 'Local.pdf', url: '/files/same-id', chat_id: 'local-chat' });
+  const localTab = canvas().activeTabId!;
+  canvas().openCanvas({ file_id: 'same-id', name: 'Cloud.pdf', url: '/files/same-id', origin: 'cloud' });
+  assert.equal(canvas().tabs.length, 2);
+  canvas().activateTab(localTab);
+  assert.equal(canvas().artifact?.origin, 'local');
+}
+
+{
+  // A local preview 401 must remain a local failure, not reset the cloud login.
+  let loginPrompts = 0;
+  onUnauthorized(() => { loginPrompts += 1; });
+  recordFetch(() => Response.json({ detail: '请先登录' }, { status: 401 }));
+  const headers = { 'x-hugagent-target': 'local' };
+  await authFetch('/api/files/page?hg_target=local');
+  await authFetch('/api/files/page', { headers });
+  await authFetch('/api/files/page', { headers: new Headers(headers) });
+  await authFetch(new Request('https://example.test/api/files/page', { headers }));
+  await assert.rejects(apiRequest('/v1/me', undefined, 'local'), /本机执行面/);
+  assert.equal(loginPrompts, 0);
+  await authFetch('/api/files/cloud');
+  assert.equal(loginPrompts, 1, 'cloud session expiry still prompts for login');
+}
+
+mode('');
+assert.equal(artifactUrl(file), '/api/files/report?revision=2#page=3');
+mode('local_only');
+assert.equal(artifactOrigin({ file_id: 'local-only' }), 'local');
+assert.equal(artifactUrl({ file_id: 'local-only' }), '/api/files/local-only');
+console.log('artifact access tests passed');

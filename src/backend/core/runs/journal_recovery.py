@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from functools import partial
+
 from core.db.models import ChatRun
 from core.runs.constants import LIVE_STATUSES, NON_CHAT_RUN_KINDS, RECOVERABLE_PRE_MODEL_PHASES, RECOVERABLE_TOOL_PHASES, SAFE_STOP_ORPHAN_KINDS
 from core.runs.journal_domain import RecoveryDecision
@@ -39,34 +41,26 @@ class RunRecovery:
                     and request_payload.get("kind") not in NON_CHAT_RUN_KINDS
                 )
                 snapshot_kind = snapshot.get("kind")
+                decision = partial(
+                    RecoveryDecision,
+                    row.run_id,
+                    row.chat_id,
+                    row.user_id,
+                    row.message_id,
+                    phase=phase,
+                    snapshot=snapshot,
+                    request_payload=request_payload,
+                )
                 if snapshot_kind in SAFE_STOP_ORPHAN_KINDS:
-                    action = "needs_attention"
-                    reason = f"{snapshot_kind} worker disappeared; owner-specific retry is required"
-                    self._append_locked(
+                    self._append_needs_attention(
                         db,
                         row,
                         owner="system:recovery",
-                        operation_type="run_needs_attention",
-                        phase="needs_attention",
-                        safety="manual_review",
-                        payload={"reason": reason},
+                        reason=f"{snapshot_kind} worker disappeared; owner-specific retry is required",
                     )
-                    row.status = "needs_attention"
-                    row.failure_reason = reason
                     row.lease_owner = None
                     row.lease_expires_at = None
-                    decisions.append(
-                        RecoveryDecision(
-                            run_id=row.run_id,
-                            chat_id=row.chat_id,
-                            user_id=row.user_id,
-                            message_id=row.message_id,
-                            action=action,
-                            phase=phase,
-                            snapshot=snapshot,
-                            request_payload=request_payload,
-                        )
-                    )
+                    decisions.append(decision("needs_attention"))
                     continue
                 if snapshot_kind != "chat" and row.writer_slot == "main" and phase == "accepted":
                     reason = "server restarted before the accepted run was prepared"
@@ -87,36 +81,14 @@ class RunRecovery:
                     row.lease_expires_at = None
                     row.writer_slot = None
                     row.updated_at = now
-                    decisions.append(
-                        RecoveryDecision(
-                            run_id=row.run_id,
-                            chat_id=row.chat_id,
-                            user_id=row.user_id,
-                            message_id=row.message_id,
-                            action="failed",
-                            phase=phase,
-                            snapshot=snapshot,
-                            request_payload=request_payload,
-                        )
-                    )
+                    decisions.append(decision("failed"))
                     continue
                 if snapshot_kind != "chat" and not legacy_unrecoverable:
                     continue
                 action = "resume"
+                attention_reason = None
                 if legacy_unrecoverable:
-                    action = "needs_attention"
-                    reason = "legacy live run has no durable recovery snapshot"
-                    self._append_locked(
-                        db,
-                        row,
-                        owner="system:recovery",
-                        operation_type="run_needs_attention",
-                        phase="needs_attention",
-                        safety="manual_review",
-                        payload={"reason": reason},
-                    )
-                    row.status = "needs_attention"
-                    row.failure_reason = reason
+                    attention_reason = "legacy live run has no durable recovery snapshot"
                 elif phase == "message_committed":
                     action = "completed"
                     self._append_locked(
@@ -134,85 +106,33 @@ class RunRecovery:
                     phase == "tool_result_unknown"
                     or row.last_operation_safety == "unknown_side_effect"
                 ):
-                    action = "needs_attention"
-                    self._append_locked(
-                        db,
-                        row,
-                        owner="system:recovery",
-                        operation_type="run_needs_attention",
-                        phase="needs_attention",
-                        safety="manual_review",
-                        payload={"reason": "unknown tool result requires recovery decision"},
-                    )
-                    row.status = "needs_attention"
-                    row.failure_reason = "unknown tool result requires recovery decision"
+                    attention_reason = "unknown tool result requires recovery decision"
                 elif phase in RECOVERABLE_TOOL_PHASES:
                     # We can recover the exact adapter call, but AgentScope's
                     # provider-neutral continuation cursor is not durable yet.
                     # Re-running the original prompt could produce a new tool
                     # call id and duplicate the side effect, so stop safely.
-                    action = "needs_attention"
-                    reason = (
+                    attention_reason = (
                         "tool effect was recovered, but exact model continuation "
                         "is unavailable; automatic prompt replay is unsafe"
                     )
-                    self._append_locked(
-                        db,
-                        row,
-                        owner="system:recovery",
-                        operation_type="run_needs_attention",
-                        phase="needs_attention",
-                        safety="manual_review",
-                        payload={"reason": reason},
-                    )
-                    row.status = "needs_attention"
-                    row.failure_reason = reason
                 elif phase == "model_completed" and snapshot:
                     action = "resume_from_snapshot"
                 elif phase == "model_inflight":
-                    action = "needs_attention"
-                    reason = "model outcome is unknown; automatic replay is unsafe"
-                    self._append_locked(
-                        db,
-                        row,
-                        owner="system:recovery",
-                        operation_type="run_needs_attention",
-                        phase="needs_attention",
-                        safety="manual_review",
-                        payload={"reason": reason},
-                    )
-                    row.status = "needs_attention"
-                    row.failure_reason = reason
+                    attention_reason = "model outcome is unknown; automatic replay is unsafe"
                 elif phase not in RECOVERABLE_PRE_MODEL_PHASES:
-                    action = "needs_attention"
-                    self._append_locked(
-                        db,
-                        row,
-                        owner="system:recovery",
-                        operation_type="run_needs_attention",
-                        phase="needs_attention",
-                        safety="manual_review",
-                        payload={"reason": f"unsupported recovery phase: {phase}"},
-                    )
-                    row.status = "needs_attention"
-                    row.failure_reason = f"unsupported recovery phase: {phase}"
+                    attention_reason = f"unsupported recovery phase: {phase}"
 
+                if attention_reason is not None:
+                    action = "needs_attention"
+                    self._append_needs_attention(
+                        db, row, owner="system:recovery", reason=attention_reason
+                    )
                 if action in {"completed", "needs_attention"}:
                     row.lease_owner = None
                     row.lease_expires_at = None
                     row.writer_slot = None
                     row.updated_at = now
-                decisions.append(
-                    RecoveryDecision(
-                        run_id=row.run_id,
-                        chat_id=row.chat_id,
-                        user_id=row.user_id,
-                        message_id=row.message_id,
-                        action=action,
-                        phase=phase,
-                        snapshot=snapshot,
-                        request_payload=request_payload,
-                    )
-                )
+                decisions.append(decision(action))
             db.commit()
         return decisions

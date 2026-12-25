@@ -2,7 +2,6 @@
 
 from features.workbench.coordination import runtime
 
-
 import time
 import logging
 from features.workbench import activity, external
@@ -14,7 +13,6 @@ MAX_PER_APP = 1
 LEASE_SECONDS = 90
 MAX_RUN_SECONDS = 900
 
-
 def resource(db, resource_id, user_id, key, instance_id):
     row = service.authorized(db, resource_id, user_id)
     if (
@@ -25,7 +23,6 @@ def resource(db, resource_id, user_id, key, instance_id):
         external.fail(403, "resource_owner_mismatch")
     return row
 
-
 def check_binding(row, expected):
     if (
         row.install_id != expected.get("installId")
@@ -34,33 +31,24 @@ def check_binding(row, expected):
     ):
         external.fail(403, "resource_binding_mismatch")
 
-
 def admission(db, user_id, key, instance_id, resource_id):
     # Module identity comes from the registered instance, never the request body.
     registered = activity.read(db, user_id)["instances"].get(instance_id, {})
-    value, instance, _ = activity.authorize(
-        db, user_id, key, instance_id, "background", registered.get("moduleId")
-    )
+    value, instance, _ = activity.authorize(db, user_id, key, instance_id, "background", registered.get("moduleId"))
     row = resource(db, resource_id, user_id, key, instance_id)
     check_binding(row, instance["binding"])
     if row.module_id != instance.get("moduleId"):
         external.fail(403, "resource_module_mismatch")
     # Recheck the capability against the exact owned resource module.
-    value, instance, _ = activity.authorize(
-        db, user_id, key, instance_id, "background", row.module_id
-    )
+    value, instance, _ = activity.authorize(db, user_id, key, instance_id, "background", row.module_id)
     return value, instance, row
-
 
 def _probe(db, user_id, key, instance_id, resource_id):
     from core.capabilities.plugins.resources.deadlines import provider_for
-
     _, _, probe = admission(db, user_id, key, instance_id, resource_id)
     provider_for(probe)
 
-
 def _reserve(db, user_id, key, instance_id, resource_id):
-    """Charge a background reservation under the owner lock; None when one exists."""
     runtime(db, user_id)
     db.expire_all()
     # Authorization and quotas are evaluated again after the probe and owner lock.
@@ -90,10 +78,8 @@ def _reserve(db, user_id, key, instance_id, resource_id):
     activity.save(db, user_id, value)
     return expires, True
 
-
 async def start(user_id, key, instance_id, resource_id):
     from core.capabilities.plugins.resources.deadlines import arm
-
     # Probe the runner without holding a database write/coordination lock.
     await run_in_session(_probe, user_id, key, instance_id, resource_id)
     await arm(resource_id, require_background=True)
@@ -102,9 +88,8 @@ async def start(user_id, key, instance_id, resource_id):
         await arm(resource_id, require_background=True)
     return {"resourceId": resource_id, "expiresAt": expires}
 
-
 def authorized_resource(db, row):
-    """WB11 must call before background lease/command. Never extends a lease."""
+    """Required before a background lease/command. Never extends a lease."""
     value = activity.read(db, row.user_id)
     record = value["background"].get(row.resource_id)
     if not record:
@@ -129,7 +114,6 @@ def authorized_resource(db, row):
         external.fail(403, "resource_owner_mismatch")
     return True
 
-
 def _extend(db, user_id, key, instance_id, resource_id):
     runtime(db, user_id)
     db.expire_all()
@@ -145,26 +129,19 @@ def _extend(db, user_id, key, instance_id, resource_id):
     activity.save(db, user_id, value)
     return expires
 
-
 async def renew(user_id, key, instance_id, resource_id):
     from core.capabilities.plugins.resources.deadlines import arm
-
     expires = await run_in_session(_extend, user_id, key, instance_id, resource_id)
     await arm(resource_id, require_background=True)
     return {"resourceId": resource_id, "expiresAt": expires}
 
-
 def _owned_row(db, user_id, key, instance_id, resource_id):
     # Ownership, not availability, gates cleanup so revoked users can still stop.
     row = store.get(db, resource_id, user_id)
-    if (
-        getattr(row, "application_key", None) != key
-        or getattr(row, "instance_id", None) != instance_id
-    ):
+    if (getattr(row, "application_key", None) != key or getattr(row, "instance_id", None) != instance_id):
         external.fail(404, "background_not_found")
     db.expunge(row)
     return row
-
 
 def _release(db, user_id, resource_id):
     runtime(db, user_id)
@@ -173,29 +150,21 @@ def _release(db, user_id, resource_id):
     value["background"].pop(resource_id, None)
     activity.save(db, user_id, value)
 
-
 async def stop(user_id, key, instance_id, resource_id):
     row = await run_in_session(_owned_row, user_id, key, instance_id, resource_id)
     await service.close(row)
     await run_in_session(_release, user_id, resource_id)
 
-
 def _records(db, user_id):
     return list(activity.read(db, user_id)["background"].items())
 
-
-async def stop_all(user_id, application_key=None, install_id=None):
+async def stop_all(user_id, application_key=None):
     for rid, record in await run_in_session(_records, user_id):
-        if (application_key is None or record["applicationKey"] == application_key) and (
-            install_id is None or record["binding"].get("installId") == install_id
-        ):
+        if application_key is None or record["applicationKey"] == application_key:
             await stop(user_id, record["applicationKey"], record["instanceId"], rid)
 
-
 def _revoked_row(db, user_id, rid, record):
-    """None while the reservation is still authorized; else the row to stop (or False if gone)."""
     from fastapi import HTTPException
-
     try:
         row = resource(db, rid, user_id, record["applicationKey"], record["instanceId"])
         authorized_resource(db, row)
@@ -209,7 +178,6 @@ def _revoked_row(db, user_id, rid, record):
     db.expunge(row)
     return row
 
-
 async def reconcile(user_id):
     for rid, record in await run_in_session(_records, user_id):
         row = await run_in_session(_revoked_row, user_id, rid, record)
@@ -219,8 +187,6 @@ async def reconcile(user_id):
             try:
                 await service.close(row)
             except Exception as error:
-                logging.getLogger(__name__).warning(
-                    "Background cleanup deferred: %s", type(error).__name__
-                )
+                logging.getLogger(__name__).warning("Background cleanup deferred: %s", type(error).__name__)
                 continue
         await run_in_session(_release, user_id, rid)

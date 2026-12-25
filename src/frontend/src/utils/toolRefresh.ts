@@ -1,18 +1,10 @@
 /**
- * 管理类插件的写操作 → 需要重拉的那个 store。
- *
- * 拆成独立纯模块有两个原因：一是它是数据不是行为，二是 chatStream.ts 依赖 antd/stores，
- * 没法在 node 测试里直接 import，而这张表恰恰是最需要被钉住的东西——
- * 它已经错过两次：edit_skill 长期漏在表外，以及 agent/plugin 的写操作刷了 catalog
- * 这个根本不包含它们的 store。
- *
- * 三份列表来自三个不同接口，刷错了不会报错，只会静默无效：
+ * 管理类插件的写操作 → 需要重拉的那个 store。三份列表来自三个接口，刷错了不会报错，只会静默无效：
  *   - 私有技能   → useCatalogStore  ← GET /v1/catalog
- *   - 智能体   → useAgentStore    ← GET /v1/agents
+ *   - 智能体     → useAgentStore    ← GET /v1/agents
  *   - 已装插件   → usePluginStore   ← GET /v1/plugins/installed
- *
- * 注意：插件带来的技能/工具**不出现在** /v1/catalog（插件是整体绑定的单元），
- * 所以装卸插件对 catalog 响应毫无影响，只有插件 store 会变。
+ * 插件带来的技能/工具不出现在 /v1/catalog，装卸插件只有插件 store 会变。
+ * 独立成纯模块是为了能在 node 测试里直接 import。
  */
 type RefreshTarget = 'catalog' | 'agents' | 'plugins';
 

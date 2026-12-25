@@ -56,8 +56,8 @@ export default function ProjectHeader({ projectId }: { projectId: string }) {
   const [editingLocal, setEditing] = useState(false);
   // 侧栏「项目设置」带着请求进来：详情加载好、且有编辑权限时直接展开名称和目标的编辑表单。
   const editRequested = useProjectStore(s => s.infoEditProjectId === projectId);
-  const permission = project?.permission;
-  const editing = editingLocal || (editRequested && (permission === 'admin' || permission === 'edit'));
+  const canEdit = project?.permission === 'admin' || project?.permission === 'edit';
+  const editing = editingLocal || (editRequested && canEdit);
   const closeEditing = () => { setEditing(false); useProjectStore.getState().setInfoEditProjectId(null); };
   const back = mobile && <IconButton label={t('所有项目')} icon={<ArrowLeft />} onClick={backToList} />;
   if (!project) return failed ? <section className="jx-projectHeader"><div className="jx-projectHeader-error" role="alert">
@@ -65,7 +65,6 @@ export default function ProjectHeader({ projectId }: { projectId: string }) {
     <Button onClick={() => void useProjectStore.getState().reloadProject(projectId)}>{t('重新加载')}</Button>
     <Button type="text" onClick={backToList}>{t('所有项目')}</Button>
   </div></section> : <ProjectHeaderSkeleton />;
-  const canEdit = project.permission === 'admin' || project.permission === 'edit';
   const favorite = () => void useProjectStore.getState().toggleFavorite(!project.favorite)
     .catch(error => message.error((error as Error)?.message || t('操作失败')));
   const items = [

@@ -1,97 +1,72 @@
 """Sub-agent sidebar events reuse the main streaming event mapper."""
-from core.llm import constants as llm_constants
 
 from types import SimpleNamespace
 
-import core.llm.runtime.streaming as streaming_mod
 import pytest
+from core.llm import constants as llm_constants
 from core.llm.runtime.streaming import StreamingAgent
 from core.llm.subagents.tool import _map_subagent_event, _sub_steps
 
 
-class TextBlockDeltaEvent:
-    def __init__(self, delta):
-        self.delta = delta
+def _event(kind, **fields):
+    """An event of the framework class ``kind``: the mapper dispatches on the class name."""
+    return type(kind, (), fields)()
 
 
-class ToolCallStartEvent:
-    def __init__(self, tid="nested-1", name="bash"):
-        self.tool_call_id = tid
-        self.tool_call_name = name
+def _text(delta):
+    return _event("TextBlockDeltaEvent", delta=delta)
 
 
-class ToolCallDeltaEvent:
-    def __init__(self, delta, tid="nested-1"):
-        self.tool_call_id = tid
-        self.delta = delta
+def _call(stage, **fields):
+    return _event(f"ToolCall{stage}Event", tool_call_id="nested-1", **fields)
 
 
-class ToolCallEndEvent:
-    def __init__(self, tid="nested-1"):
-        self.tool_call_id = tid
-
-
-async def _map(stream, event):
-    return await _map_subagent_event(stream, event)
-
-
-def _stream():
-    agent = SimpleNamespace(model=SimpleNamespace())
-    stream = StreamingAgent(agent, mcp_clients=[])
+@pytest.fixture
+def stream():
+    stream = StreamingAgent(SimpleNamespace(model=SimpleNamespace()), mcp_clients=[])
     stream._enable_thinking = True
     return stream
 
 
-@pytest.mark.asyncio
-async def test_subagent_content_streams_before_model_call_end():
-    stream = _stream()
-
-    first = await _map(stream, TextBlockDeltaEvent("hello"))
+async def test_subagent_content_streams_before_model_call_end(stream):
+    assert await _map_subagent_event(stream, _text("hello")) == [
+        {"sub_type": "content", "delta": "hello"}
+    ]
     # Within the flush interval the next delta is merged, not sent on its own.
-    second = await _map(stream, TextBlockDeltaEvent(" world"))
+    assert await _map_subagent_event(stream, _text(" world")) == []
     tail = [sub for kind, payload in stream._deltas.drain() for sub in _sub_steps(kind, payload)]
-
-    assert first == [{"sub_type": "content", "delta": "hello"}]
-    assert second == []
     assert tail == [{"sub_type": "content", "delta": " world"}]
+    # Answer text is never parsed for inline reasoning tags.
+    for kind, sub_type in (("thinking_delta", "thinking"), ("text_delta", "content")):
+        assert _sub_steps(kind, "<think>a</think>") == [
+            {"sub_type": sub_type, "delta": "<think>a</think>"}
+        ]
 
 
-@pytest.mark.asyncio
-async def test_subagent_tool_arguments_use_main_mapper(monkeypatch):
-    monkeypatch.setattr(llm_constants, 'DELTA_FLUSH_CHARS', 8)
-    monkeypatch.setattr(llm_constants, 'DELTA_FLUSH_INTERVAL_S', 999.0)
-    stream = _stream()
+async def test_subagent_tool_arguments_use_main_mapper(stream, monkeypatch):
+    """Only non-delta events run the per-event generator; deltas are merged synchronously."""
+    monkeypatch.setattr(llm_constants, "DELTA_FLUSH_CHARS", 8)
+    monkeypatch.setattr(llm_constants, "DELTA_FLUSH_INTERVAL_S", 999.0)
+    generators, original = [], StreamingAgent._map_event
 
-    output = await _map(stream, ToolCallStartEvent())
-    output += await _map(stream, ToolCallDeltaEvent('{"command"'))
-    output += await _map(stream, ToolCallDeltaEvent(':"echo ok"}'))
-    output += await _map(stream, ToolCallEndEvent())
+    def counting(self, event, **kwargs):
+        generators.append(type(event).__name__)
+        return original(self, event, **kwargs)
 
+    monkeypatch.setattr(StreamingAgent, "_map_event", counting)
+    output = []
+    for event in (
+        _call("Start", tool_call_name="bash"),
+        _call("Delta", delta='{"command"'),
+        _call("Delta", delta=':"echo ok"}'),
+        _call("End"),
+    ):
+        output += await _map_subagent_event(stream, event)
+    call = {"sub_type": "tool_call", "tool_id": "nested-1", "tool_name": "bash"}
     assert [item for item in output if item["sub_type"] == "tool_call"] == [
-        {
-            "sub_type": "tool_call",
-            "tool_id": "nested-1",
-            "tool_name": "bash",
-            "input": None,
-            "status": "running",
-        },
-        {
-            "sub_type": "tool_call",
-            "tool_id": "nested-1",
-            "tool_name": "bash",
-            "input": {"command": "echo ok"},
-            "status": "running",
-        },
+        {**call, "input": None, "status": "running"},
+        {**call, "input": {"command": "echo ok"}, "status": "running"},
     ]
     deltas = [item["arguments_delta"] for item in output if item["sub_type"] == "tool_call_delta"]
     assert "".join(deltas) == '{"command":"echo ok"}'
-
-
-def test_thinking_and_content_stay_separate():
-    assert _sub_steps("thinking_delta", "reason") == [
-        {"sub_type": "thinking", "delta": "reason"},
-    ]
-    # Answer text is never parsed for inline reasoning tags.
-    assert _sub_steps("text_delta", "<think>answer</think>") == [
-        {"sub_type": "content", "delta": "<think>answer</think>"},
-    ]
+    assert generators == ["ToolCallStartEvent", "ToolCallEndEvent"]

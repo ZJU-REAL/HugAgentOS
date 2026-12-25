@@ -5,8 +5,6 @@ turn that has memory enabled and then replayed verbatim for the rest of the
 chat. It is injected at the head of the message list, ahead of the whole
 conversation, so rebuilding it per turn moves the prefix-cache boundary to the
 very front and forces the model to re-prefill the entire context on every turn.
-Measured on a 325k-token chat: 54s to first token on each turn's first model
-call, against 17s for the second call in the same turn, which kept the prefix.
 
 Stored on ``ChatSession.extra_data`` next to the other chat-sticky runtime
 state (see ``core.llm.runtime.session_capabilities``). The snapshot records the memory
@@ -72,16 +70,13 @@ def load_session_memory_snapshot(
     if not chat_id:
         return None
     try:
-        from core.db.engine import SessionLocal
-        from core.db.models import ChatSession
+        from core.db.repository.chat import read_chat_extra_data
 
-        with SessionLocal() as db:
-            row = db.query(ChatSession.extra_data).filter(ChatSession.chat_id == chat_id).first()
+        data = read_chat_extra_data(chat_id)
     except Exception as exc:  # noqa: BLE001
         logger.warning("[memory] frozen snapshot load failed chat=%s: %s", chat_id, exc)
         return None
 
-    data = (row[0] if row else None) or {}
     snapshot = SessionMemorySnapshot.from_payload(data.get(_SNAPSHOT_KEY))
     if snapshot is None:
         return None

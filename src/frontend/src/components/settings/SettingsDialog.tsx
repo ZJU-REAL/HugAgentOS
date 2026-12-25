@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { lazy, Suspense, useMemo, useRef, useState, type RefObject } from 'react';
 import { Input, Modal, type InputRef } from 'antd';
 import { Search } from 'lucide-react';
 import { t } from '../../i18n';
@@ -59,14 +59,11 @@ function SettingsDialogBody({ searchRef }: { searchRef: RefObject<InputRef | nul
     .map(group => ({ group, items: visible.filter(section => settingsGroupOf(section.id) === group) }))
     .filter(entry => entry.items.length), [visible]);
 
-  const onSearchKey = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'Enter' && visible[0]) select(visible[0].id);
-  };
-
   return <div className="jx-settings">
     <aside className="jx-settingsNav">
       <Input ref={searchRef} className="jx-settingsSearch" allowClear prefix={<Search />} placeholder={t('搜索设置')} aria-label={t('搜索设置')}
-        value={query} onChange={event => setQuery(event.target.value)} onKeyDown={onSearchKey} />
+        value={query} onChange={event => setQuery(event.target.value)}
+        onKeyDown={event => { if (event.key === 'Enter' && visible[0]) select(visible[0].id); }} />
       <nav className="jx-settingsNavList" aria-label={t('设置')}>
         {groups.map(({ group, items }) => <div key={group} className="jx-settingsNavGroup" role="group" aria-label={settingsGroupLabel(group)}>
           <div className="jx-settingsNavLabel">{settingsGroupLabel(group)}</div>

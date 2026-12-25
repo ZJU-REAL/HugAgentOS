@@ -1,5 +1,5 @@
 """Persistent identities and work items; execution details stay in ChatRun."""
-from sqlalchemy import Column, String, Text, Integer, Float, JSON, ForeignKey, UniqueConstraint, Index, event
+from sqlalchemy import Column, String, Text, Integer, Float, JSON, ForeignKey, UniqueConstraint, Index, event, text
 from core.db.engine import Base
 from core.db.utc_datetime import UTCDateTime
 from core.infra.time import utc_now
@@ -179,7 +179,12 @@ class PersonalFrontTurn(Base):
     reply_ids = Column(JSON, nullable=False, default=list)
     created_at = Column(UTCDateTime(timezone=True), default=utc_now)
     finished_at = Column(UTCDateTime(timezone=True))
-    __table_args__ = (Index("ix_pa_front_turn_agent", "agent_id", "status"),)
+    __table_args__ = (
+        Index("ix_pa_front_turn_agent", "agent_id", "status"),
+        # Polled by the router; see core.db.polling_indexes.
+        Index("ix_pa_front_turn_live", "agent_id",
+              postgresql_where=text("status = 'running'")).ddl_if(dialect="postgresql"),
+    )
 
 class PersonalSessionOperation(Base):
     """Durable session operation receipt, independent of GUI control."""
@@ -202,7 +207,10 @@ class PersonalSessionOperation(Base):
     claimed_at = Column(Float)
     created_at = Column(UTCDateTime(timezone=True), default=utc_now)
     __table_args__ = (UniqueConstraint("user_id", "request_key", name="uq_pa_session_request"),
-                     Index("ix_pa_session_queue", "device_id", "status", "deadline"))
+                     Index("ix_pa_session_queue", "device_id", "status", "deadline"),
+                     Index("ix_pa_session_started", "created_at",
+                           postgresql_where=text("operation = 'chat.send' AND status = 'completed'"),
+                           ).ddl_if(dialect="postgresql"))
 
 
 # Schema registration imports every installed package's ``models`` module, and nothing

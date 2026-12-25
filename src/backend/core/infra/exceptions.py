@@ -81,15 +81,11 @@ class AccessDeniedError(AppException):
     """403 Access Denied."""
 
     def __init__(self, message: str = "Access denied", reason: str = None):
-        data = {}
-        if reason:
-            data["reason"] = reason
-
         super().__init__(
             code=31001,
             message=message,
             status_code=403,
-            data=data
+            data={"reason": reason} if reason else {}
         )
 
 

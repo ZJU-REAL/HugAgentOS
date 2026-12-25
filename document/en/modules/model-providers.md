@@ -51,6 +51,12 @@ A rejected credential, an unreachable endpoint, or an inconclusive second stage 
 
 An explicit choice made in the "wire protocol" field of the model form always wins and is never overwritten by probing. Azure OpenAI addresses Responses per deployment, a URL shape the shared client cannot build, so it always uses chat completions.
 
+For endpoints driven over chat completions, saving also probes which field carries thinking (`reasoning_content` or `reasoning`) and records it in `extra_config.reasoning_field`: one short request with the default thinking switch, disconnected at the first thinking chunk. A tool-calling round must hand the model's own thinking back under its own field name; the model is built with this value, so nothing is decided during a chat. An answer arriving first records an empty string (no thinking under that switch); a failed request records nothing, and pre-existing providers are filled in at startup. Without a recorded field, thinking is handed back as `reasoning_content`.
+
+Saving a chat model also settles how to turn its thinking off, recorded in `extra_config.thinking_off` (`core/models/thinking_off.py`). Endpoints disagree on the switch, so it is observed, never guessed from the model name: one short request (`max_tokens` 32) on the endpoint's own wire with no switch; a reply without thinking (no `reasoning_content` / `reasoning` text, no non-empty `<think>` block, no counted reasoning tokens) records `not_thinking`. Otherwise the candidates are tried in order and the first whose reply carries no thinking is recorded: `chat_template_kwargs` (`{"enable_thinking": false}`, what every endpoint used to receive), `enable_thinking` (top-level `false`), `reasoning_effort_none` / `reasoning_effort_minimal` (`reasoning_effort`, or `reasoning.effort` on the Responses wire), `no_think_prompt` (`/no_think` ahead of the latest user message). A 400/422 means that candidate is refused; nothing working records `unavailable`. Auth, network and 5xx failures record nothing. Only OpenAI-wire endpoints are probed (Azure's transport strips extra fields). Changing the endpoint, model, vendor or wire protocol clears the value so the next save probes again.
+
+Pre-existing chat providers are filled in at startup after the protocol and thinking field. A row still unsettled at first use is probed once then (an auxiliary call waits at most its own timeout; a model build never waits and settles in the background) and the answer is written back to the row; until then requests send what they sent before (`chat_template_kwargs` on chat completions; nothing for auxiliary calls on Responses). The value is read wherever a caller wants thinking off: "fast"/"turbo" mode and the loops and plans that run in it, title summaries, follow-up questions, compaction summaries, knowledge-base descriptions and the other single-turn auxiliary calls. Turning thinking off stays the caller's intent; only its translation to the wire comes from this value. The memory extractor reads its model's facts too: thinking is read from the recorded `reasoning_field`, and the 3000-token reasoning headroom is added only when the facts say the model thinks (or nothing has been probed yet).
+
 ### Context-window auto-detection
 
 `context_length` drives the request-assembly budget and the auto-compaction threshold. Getting it wrong makes a model compact at half its real window, so there is **no runtime fallback** — a model left with an empty value cannot serve traffic. To spare operators the manual lookup, the field is filled in from the upstream when a provider is saved with it empty, and the model form carries an "Auto-detect" button that triggers the same discovery on demand (endpoint: `POST /v1/models/providers/detect-context`).
@@ -69,6 +75,15 @@ Two safety boundaries:
 - **Only signals that unambiguously name the context length are adopted.** When an upstream reports nothing but a `max_tokens` cap — which on most vendors is far smaller than the context window — the number is recorded in the detection trail for a human to read but is **never** stored as the window; adopting it would recreate the compact-at-half-window bug.
 - **No over-long-prompt probe.** It is the most reliable signal on self-hosted vLLM, but gateways may genuinely accept and run inference over a six-figure-token prompt, which costs real money.
 - A manually entered value **always wins**: detection only ever writes into an empty field. Auto-filled values are marked with `context_length_source` and shown in the console as "not yet confirmed"; saving the provider once confirms them.
+
+### Embedding dimensions
+
+Two facts about an embedding model are recorded, never guessed: its native output width, and whether the endpoint honours the OpenAI `dimensions` parameter (matryoshka truncation; qwen3-family endpoints reject it, some others accept and ignore it). When an embedding model is saved or tested, the backend sends two tiny `/embeddings` requests: one without the parameter to measure the native width, and one with `dimensions` (the configured target, or half the native width when none is set). Support counts only when the reply is exactly the requested width. The result is stored in `extra_config` (`embedding_native_dim`, `embedding_accepts_dimensions`, `embedding_probed_for`); all reading and writing lives in `core/models/embedding_facts.py`.
+
+- The form's "Dimensions" field (`extra_config.dimensions`) is an optional target. It is sent, and used for vectors and collections, only when the endpoint supports it; otherwise it is omitted, vectors keep the native width, and a warning is logged. Leave it empty to use the native width.
+- The facts are bound to endpoint + model name + target. Changing any of them makes them stale and triggers a new probe; editing other fields does not. An inconclusive probe (unreachable upstream, rejected credentials, 5xx) writes nothing.
+- Embedding models saved before this existed are probed once by an idempotent startup backfill. If the upstream was unreachable then, the first use probes once and persists the result; afterwards the runtime only reads the record. There is no default width: if the facts still cannot be settled, knowledge-base and memory operations fail with "output width not yet probed" instead of creating a collection at a guessed width.
+- If the recorded width differs from an existing knowledge-base collection, the operation aborts and keeps the collection; re-index through the explicit rebuild flow. The pgvector memory table likewise refuses silent schema changes.
 
 ## Vision bridge: giving text-only models eyes
 
@@ -119,7 +134,7 @@ Every model configuration write commits a database revision in the same transact
 Runtime model instances are built by `make_chat_model()`, which dispatches on the provider spec (`get_spec(provider)`): the `native` engine uses the native provider implementation, the `litellm` engine goes through LiteLLM, and everything else (azure_openai and all OpenAI-compatible presets) uses `OpenAICompatChatModel`, switching to the Responses protocol when required. It always returns an AgentScope 2.0 `ChatModelBase`.
 
 1. **Request and streaming read timeout**: `make_chat_model()` pins the timeout to 600 seconds so legacy provider/agent settings cannot restore shorter streaming timeouts. It bounds an individual request/read, not the whole multi-turn task; retries and failover may still add to the total wait.
-2. **Thinking-chain switch**: OpenAI-compatible endpoints like Qwen / MiniMax control thinking via `extra_body.chat_template_kwargs` (`enable_thinking` / `thinking` / `reasoning_effort`), injected on every call.
+2. **Thinking-chain switch**: with thinking on, OpenAI-compatible endpoints like Qwen / MiniMax receive `extra_body.chat_template_kwargs` (`enable_thinking` / `thinking` / `reasoning_effort`) on every call. With thinking off (`disable_thinking`), the model sends exactly the control probed for it (`extra_config.thinking_off`, see above), including the `/no_think` prompt switch on the latest user message when that is what the endpoint honours.
 3. **Context window**: when `context_size` is not passed, the real window is resolved by model name from the admin model configuration; an unconfigured model raises an error so the configuration gets completed.
 
 Retry policy: the model layer runs with `max_retries=0`; the agent layer's `ModelConfig(max_retries=3)` owns retries exclusively, avoiding multiplicative double-retrying.
@@ -131,7 +146,7 @@ Each frontend message may carry `chat_mode` (`turbo / fast / medium / high / max
 ```
 chat_mode → hooks._resolve_chat_mode(agent.state)
           → hooks._get_main_model(mode)        # event-loop-local instance cache, invalidated by database revision
-   turbo/fast → disable_thinking=True (turbo additionally narrows the agent to retrieval-only tools at assembly time)
+   turbo/fast → disable_thinking=True, sent as the model's probed thinking-off control (turbo additionally narrows the agent to retrieval-only tools at assembly time)
    medium → thinking on (with effort=medium when supports_reasoning_effort)
    high/max → reasoning_effort=high/max (endpoint must declare support)
 ```

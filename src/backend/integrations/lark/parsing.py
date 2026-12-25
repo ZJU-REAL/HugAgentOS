@@ -1,27 +1,30 @@
-"""Lark parsing responsibilities."""
+"""lark-cli output parsing."""
+
 from __future__ import annotations
-import json
-from typing import Any, Dict, Optional
+
+from typing import Dict, Optional
+
+from integrations.cli_connection.parsing import extract_nested_fields, loads_json
 from integrations.lark.constants import AUTH_FAIL_MARKERS, PENDING_MARKERS
 
-def loads(s: str) -> Any:
-    try:
-        return json.loads((s or "").strip() or "null")
-    except (ValueError, TypeError):
-        return None
+_IDENTITY_FIELD_SPECS = {
+    "lark_open_id": (("openid", "unionid", "userid"), True),
+    "lark_name": (("name", "username", "nick", "ennname", "displayname"), False),
+    "tenant_key": (("tenantkey", "tenant"), True),
+}
 
 
 def parse_device_login(stdout: str) -> Dict[str, Optional[str]]:
-    """``auth login --no-wait --json`` → {device_code, user_code, verification_url,
-    verification_url_complete}. Field names matched leniently (Lark/OAuth device-flow conventional naming)."""
+    """``auth login --no-wait --json`` → {device_code, user_code, verification_url, verification_url_complete}."""
     out: Dict[str, Optional[str]] = {
-        "device_code": None, "user_code": None,
-        "verification_url": None, "verification_url_complete": None,
+        "device_code": None,
+        "user_code": None,
+        "verification_url": None,
+        "verification_url_complete": None,
     }
-    data = loads(stdout)
+    data = loads_json(stdout)
     if not isinstance(data, dict):
         return out
-    # Some CLIs wrap the content inside data/result
     for key in ("data", "result", "device", "deviceAuth"):
         inner = data.get(key)
         if isinstance(inner, dict):
@@ -42,53 +45,13 @@ def parse_device_login(stdout: str) -> Dict[str, Optional[str]]:
 
 
 def parse_lark_identity(stdout: str) -> Dict[str, Optional[str]]:
-    """``auth status``/``auth list`` output → {lark_open_id, lark_name, tenant_key} (searched recursively)."""
-    out: Dict[str, Optional[str]] = {"lark_open_id": None, "lark_name": None, "tenant_key": None}
-    data = loads(stdout)
-    if data is None:
-        return out
-
-    def _walk(obj: Any) -> None:
-        if isinstance(obj, dict):
-            for k, v in obj.items():
-                lk = k.lower().replace("_", "")
-                if out["lark_open_id"] is None and lk in ("openid", "unionid", "userid"):
-                    if isinstance(v, (str, int)):
-                        out["lark_open_id"] = str(v)
-                if out["lark_name"] is None and lk in ("name", "username", "nick", "ennname", "displayname"):
-                    if isinstance(v, str):
-                        out["lark_name"] = v
-                if out["tenant_key"] is None and lk in ("tenantkey", "tenant"):
-                    if isinstance(v, (str, int)):
-                        out["tenant_key"] = str(v)
-                _walk(v)
-        elif isinstance(obj, list):
-            for it in obj:
-                _walk(it)
-
-    _walk(data)
-    return out
+    """``auth status``/``auth list`` output → {lark_open_id, lark_name, tenant_key}."""
+    return extract_nested_fields(loads_json(stdout), _IDENTITY_FIELD_SPECS, strip_underscores=True)
 
 
 def parse_user_identity_state(stdout: str) -> Optional[bool]:
-    """``auth status`` → whether the **user** identity is usable right now;
-    ``None`` when the output shape is unrecognized (caller falls back to heuristics).
-
-    lark-cli reports the bot and the user identity separately::
-
-        {"identities": {"bot":  {"status": "ready",   "available": true},
-                        "user": {"status": "missing", "available": false,
-                                 "openId": "ou_…", "userName": "…",
-                                 "tokenStatus": "expired"}}}
-
-    Note that ``openId``/``userName`` **stay in the payload after the token
-    expires** — they describe who last authorized, not whether the
-    authorization still works. So "an identity field is present" must never be
-    read as "logged in"; doing so is what let a login that expired months ago
-    keep reporting 已登录 on the connection panel while the sandbox correctly
-    answered "User identity: missing".
-    """
-    data = loads(stdout)
+    """``auth status`` → whether the user identity is usable right now (None if unrecognized)."""
+    data = loads_json(stdout)
     if not isinstance(data, dict):
         return None
     identities = data.get("identities")
@@ -107,18 +70,11 @@ def parse_user_identity_state(stdout: str) -> Optional[bool]:
 
 
 def is_authenticated(stdout: str) -> bool:
-    """``auth status`` → whether the user is logged in.
-
-    Prefers the structured ``identities.user`` verdict (see
-    [[parse_user_identity_state]]); only when the CLI emits a shape we do not
-    recognize does it fall back to the old lenient heuristics — those also have
-    to serve ``auth login --device-code`` output, which carries no
-    ``identities`` block.
-    """
+    """``auth status`` → whether the user is logged in."""
     state = parse_user_identity_state(stdout)
     if state is not None:
         return state
-    data = loads(stdout)
+    data = loads_json(stdout)
     if isinstance(data, dict):
         for k, v in data.items():
             lk = k.lower().replace("_", "")
@@ -137,5 +93,4 @@ def classify_login_result(stdout: str, stderr: str, rc: int) -> str:
         return "pending"
     if any(m in blob for m in AUTH_FAIL_MARKERS):
         return "error"
-    # rc==0 but no definite identity: the caller decides whether to probe status again; here conservatively treat as pending (not yet terminal)
     return "ok" if rc == 0 else "pending"

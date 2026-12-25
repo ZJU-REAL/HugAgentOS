@@ -65,11 +65,9 @@ def is_superseded(server: AdminMcpServer, system_ids: Dict[str, str]) -> bool:
 def reconcile_market_copies(db: Session, slug: Optional[str] = None) -> Dict[str, Dict[str, List[str]]]:
     """Stamp ``market_item`` / ``credential_source`` on installed servers and report the overlap.
 
-    Idempotent. Servers linked as an installation without going through the
-    install flow (admin-published servers, rows from before these stamps)
-    are backfilled here. Returns, per slug that has an enabled system copy,
-    the users whose private copy now gives way (``replaced``) and the users
-    who keep their own-credential copy (``kept``).
+    Idempotent. Servers linked without the install flow (admin-published servers, rows from
+    before these stamps) are backfilled. Per slug with an enabled system copy, the report lists
+    users whose private copy now gives way (``replaced``) and who keep their own (``kept``).
     """
     query = (
         db.query(McpMarketInstallation, AdminMcpServer)

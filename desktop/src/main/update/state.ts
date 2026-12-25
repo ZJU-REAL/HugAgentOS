@@ -1,6 +1,7 @@
 // One process-wide update status, the busy gate, the staging lock and the
 // preemption signal a user's click sends to the background prefetch.
 import type { UpdateStatus } from '../contracts/index.ts';
+import { AsyncMutex } from '../util/async-mutex.ts';
 
 type Listener = (status: UpdateStatus) => void;
 
@@ -35,7 +36,7 @@ export function subscribe(listener: Listener): () => void {
   return () => listeners.delete(listener);
 }
 
-export interface UpdateGuard {
+interface UpdateGuard {
   release(): void;
 }
 
@@ -57,19 +58,11 @@ export function setAvailable(version: string | null): void {
   publish({ ...current, available_version: version });
 }
 
-let stageTail: Promise<void> = Promise.resolve();
+let stage = new AsyncMutex();
 
 /** Serializes the manual install and the background prefetch: both write the staging directory. */
-export async function withStage<T>(work: () => Promise<T>): Promise<T> {
-  const previous = stageTail;
-  let unlock!: () => void;
-  stageTail = new Promise<void>((resolve) => { unlock = resolve; });
-  await previous;
-  try {
-    return await work();
-  } finally {
-    unlock();
-  }
+export function withStage<T>(work: () => Promise<T>): Promise<T> {
+  return stage.run(work);
 }
 
 let preemptions = new AbortController();
@@ -89,6 +82,6 @@ export function preemption(): AbortSignal {
 export function resetForTests(): void {
   current = { current_version: '', available_version: null, busy: false };
   listeners.clear();
-  stageTail = Promise.resolve();
+  stage = new AsyncMutex();
   preemptions = new AbortController();
 }

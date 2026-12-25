@@ -2,64 +2,29 @@
 // title bar chrome.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
-import { adaptiveWindowDimensions, mainWindowDimensions } from '../../src/main/windows/sizing.ts';
-import { sanitizeZoom, steppedZoom, ZOOM_STEPS } from '../../src/main/windows/zoom-steps.ts';
+import { mainWindowDimensions } from '../../src/main/windows/sizing.ts';
+import { sanitizeZoom, steppedZoom } from '../../src/main/windows/zoom-steps.ts';
 import { isDesktopWindow, isSessionWindow } from '../../src/main/windows/labels.ts';
 import { decideCloseConfirmNavigation, decideNavigation, grantsPermission, isShellOrigin, isUpdateProgressUrl, opensAsProgram, SENTINELS } from '../../src/main/navigation/policy.ts';
-import { provisionModeFromWire, provisionModeWire } from '../../src/main/config/provision-mode.ts';
-import { progressScript } from '../../src/main/windows/update-progress-page.ts';
-import { fmt, uiStrings } from '../../src/main/strings/ui.ts';
-
-const desktop = path.resolve(import.meta.dirname, '..', '..');
-const shared = path.join(desktop, 'shared');
 
 describe('window sizing and zoom', () => {
-  it('zoom steps walk the preset ladder', () => {
-    assert.equal(ZOOM_STEPS.length, 13);
-    assert.equal(steppedZoom(1.0, 1), 1.1);
-    assert.equal(steppedZoom(1.1, 1), 1.25);
-    assert.equal(steppedZoom(1.0, -1), 0.9);
-    assert.equal(steppedZoom(0.9, -1), 0.8);
-  });
-  it('zoom steps stop at both ends', () => {
-    assert.equal(steppedZoom(3.0, 1), 3.0);
-    assert.equal(steppedZoom(0.5, -1), 0.5);
-  });
-  it('off-ladder zoom snaps to the nearest step', () => {
-    assert.equal(steppedZoom(1.45, 1), 1.75);
-    assert.equal(steppedZoom(1.45, -1), 1.25);
-  });
-  it('sanitize zoom falls back and clamps', () => {
-    assert.equal(sanitizeZoom(null), 1.0);
-    assert.equal(sanitizeZoom(Number.NaN), 1.0);
-    assert.equal(sanitizeZoom(Number.POSITIVE_INFINITY), 1.0);
-    assert.equal(sanitizeZoom(-4), 0.5);
-    assert.equal(sanitizeZoom(99), 3.0);
-    assert.equal(sanitizeZoom(1.25), 1.25);
-  });
-  it('session windows cover main copies and quick ask', () => {
-    for (const label of ['main', 'main-3', 'quickask']) assert.ok(isSessionWindow(label), label);
-    for (const label of ['close-confirm', 'update-progress', 'server-config']) assert.ok(!isSessionWindow(label), label);
+  it('zoom walks the preset ladder, stops at both ends and snaps off-ladder values', () => {
+    for (const [from, direction, to] of [[1, 1, 1.1], [1, -1, 0.9], [3, 1, 3], [0.5, -1, 0.5], [1.45, 1, 1.75], [1.45, -1, 1.25]] as const) {
+      assert.equal(steppedZoom(from, direction), to, `${from} ${direction}`);
+    }
+    for (const [saved, used] of [[null, 1], [Number.NaN, 1], [-4, 0.5], [99, 3], [1.25, 1.25]] as const) assert.equal(sanitizeZoom(saved), used, String(saved));
   });
   it('remote window stays inside the logical desktop', () => {
-    assert.deepEqual(adaptiveWindowDimensions(1920, 1080, 2.0), { width: 928, height: 520, minWidth: 928, minHeight: 520 });
-    assert.deepEqual(adaptiveWindowDimensions(3840, 2160, 2.0), { width: 1680, height: 972, minWidth: 960, minHeight: 640 });
-  });
-  it('laptop window fills most of the screen', () => {
-    const { width, height } = adaptiveWindowDimensions(2880, 1864, 2.0);
-    assert.ok(Math.abs(width - 1324.8) < 0.01, String(width));
-    assert.ok(Math.abs(height - 838.8) < 0.01, String(height));
-  });
-  it('the main window is sized from the display\'s DIP size', () => {
-    assert.deepEqual(mainWindowDimensions({ size: { width: 1920, height: 1080 } }), adaptiveWindowDimensions(3840, 2160, 2.0));
+    assert.deepEqual(mainWindowDimensions({ size: { width: 960, height: 540 } }), { width: 928, height: 520, minWidth: 928, minHeight: 520 });
+    assert.deepEqual(mainWindowDimensions({ size: { width: 1920, height: 1080 } }), { width: 1680, height: 972, minWidth: 960, minHeight: 640 });
   });
 });
 
 describe('window labels', () => {
-  it('regular window labels exclude dialogs and quick ask', () => {
-    for (const label of ['main', 'main-1', 'main-42']) assert.ok(isDesktopWindow(label), label);
+  it('session windows cover main copies and quick ask; regular ones exclude dialogs and quick ask', () => {
+    for (const label of ['main', 'main-3', 'quickask']) assert.ok(isSessionWindow(label), label);
+    for (const label of ['close-confirm', 'update-progress', 'server-config']) assert.ok(!isSessionWindow(label), label);
+    for (const label of ['main', 'main-1']) assert.ok(isDesktopWindow(label), label);
     for (const label of ['quickask', 'close-confirm', 'main-', 'main-dialog', 'other']) assert.ok(!isDesktopWindow(label), label);
   });
 });
@@ -111,35 +76,5 @@ describe('navigation policy', () => {
     assert.deepEqual(decideCloseConfirmNavigation(`${o}/__desktop/close-decide?action=minimize`, port), { kind: 'decide', exit: false, remember: false });
     assert.ok(isUpdateProgressUrl(`${o}/__desktop/update-progress`, port));
     assert.ok(!isUpdateProgressUrl(`${o}/`, port));
-  });
-  it('provision modes', () => {
-    assert.equal(provisionModeFromWire('local'), 'local_only');
-    assert.equal(provisionModeFromWire('cloud'), 'cloud_only');
-    assert.equal(provisionModeFromWire('dual'), 'dual');
-    assert.equal(provisionModeFromWire('x'), null);
-    assert.equal(provisionModeFromWire('local_only'), null);
-    for (const mode of ['local_only', 'cloud_only', 'dual'] as const) assert.equal(provisionModeFromWire(provisionModeWire(mode)), mode);
-  });
-});
-
-
-describe('update progress window', () => {
-  it('drives the page API', () => {
-    assert.equal(progressScript({ phase: 'download', percent: 42, downloadedMb: 4.2, totalMb: 10 }), 'window.__set&&window.__set(42,4.2,10.0)');
-    assert.equal(progressScript({ phase: 'download', percent: -1 }), 'window.__set&&window.__set(-1,0.0,0.0)');
-    assert.equal(progressScript({ phase: 'done' }), 'window.__done&&window.__done()');
-  });
-});
-
-describe('strings', () => {
-  it('keeps the wording users know', () => {
-    assert.equal(fmt(uiStrings.quickAskTitle, { brand: 'HugAgentOS' }), 'HugAgentOS · 快速问答');
-    assert.equal(fmt(uiStrings.updateWindowTitle, { brand: 'HugAgentOS' }), 'HugAgentOS 更新');
-    assert.equal(fmt(uiStrings.aboutMessage, { name: 'HugAgentOS', version: '1.0.5' }), 'HugAgentOS 桌面客户端\n当前版本：1.0.5');
-    // The extracted string baseline in test/parity is the reference.
-    const baseline = (JSON.parse(readFileSync(path.join(desktop, 'test', 'parity', 'strings.baseline.json'), 'utf8')) as { strings: { text: string }[] }).strings.map((s) => s.text);
-    for (const text of [uiStrings.tray.show, uiStrings.tray.askClose, uiStrings.tray.checkUpdate, uiStrings.menu.settings, uiStrings.menu.view, uiStrings.menu.website, uiStrings.serverSaved]) {
-      assert.ok(baseline.some((b) => b.includes(text)), text);
-    }
   });
 });

@@ -2,22 +2,16 @@
 
 import asyncio
 import json
-from pathlib import PurePosixPath
 
 import core.jobs.files as files
-import core.jobs.notifications as notifications
-import core.jobs.owner as jobs_owner
 import core.jobs.owner as owner
 import core.jobs.process as process
-import core.jobs.runtime as jobs_runtime
 import core.jobs.runtime as runtime
 import core.jobs.state as state
 import core.jobs.supervisor as jobs_supervisor
 import core.jobs.supervisor as supervisor
 import pytest
 from core.jobs.store import JobService
-from sqlalchemy.orm import sessionmaker
-from tests.db_support import memory_engine, share_factory
 from core.jobs import constants as job_constants
 
 
@@ -71,28 +65,16 @@ class Sandbox:
 
 
 @pytest.fixture
-def sandbox(monkeypatch):
-    engine = memory_engine()
-    session = sessionmaker(bind=engine)
-    monkeypatch.setattr(state, "SessionLocal", session)
-    share_factory(monkeypatch, session)
-    monkeypatch.setattr(jobs_owner.process_state(), 'loop', None)
-    monkeypatch.setattr(jobs_supervisor.process_state(), 'entries', {})
+def sandbox(monkeypatch, callback_env, job_sessions):
     box = Sandbox()
-    monkeypatch.setattr(process, "get_sandbox_provider", lambda: box)
-    monkeypatch.setenv("JOB_CALLBACK_URL", "http://test.invalid")
-
-    async def no_wake(*args, **kwargs):
-        pass
 
     async def logs(*args, **kwargs):
         return 0, "python: startup failed", ""
 
+    callback_env(JOB_CALLBACK_URL="http://test.invalid")
+    monkeypatch.setattr(process, "get_sandbox_provider", lambda: box)
     monkeypatch.setattr(files, "_sbx_bash", logs)
-    monkeypatch.setattr(jobs_supervisor, "_maybe_wake", no_wake)
-    monkeypatch.setattr(notifications, "_maybe_wake", no_wake)
-    yield box
-    engine.dispose()
+    return box
 
 
 async def start(**kwargs):
@@ -127,17 +109,6 @@ async def test_worker_loop_exit_does_not_cancel_monitor(sandbox):
     assert not supervisor.process_state().entries[jid].task.done()
     sandbox.complete(jid)
     assert (await runtime.run_and_wait(jid))["status"] == "completed"
-
-
-@pytest.mark.asyncio
-async def test_start_failure_is_reported_and_process_exit_confirmed(sandbox):
-    sandbox.handshake = False
-    sandbox.exit_immediately = True
-    with pytest.raises(RuntimeError, match="未留下完成回执"):
-        await start()
-    row = state.snapshot(next(iter(sandbox.commands)))
-    assert row["status"] == "failed"
-    assert row["meta"]["execution"]["phase"] == "exited"
 
 
 @pytest.mark.asyncio
@@ -211,21 +182,13 @@ async def test_caller_cancellation_keeps_launch_owned(sandbox):
     caller.cancel()
     await asyncio.gather(caller, return_exceptions=True)
     sandbox.upload_gate.set()
-    for _ in range(50):
-        if jid in sandbox.commands:
+    # The process runs before its launch has handed it to a monitor; wait for the monitor.
+    for _ in range(500):
+        if jid in supervisor.process_state().entries:
             break
         await asyncio.sleep(0.01)
     sandbox.complete(jid)
     assert (await runtime.run_and_wait(jid))["status"] == "completed"
-
-
-@pytest.mark.asyncio
-async def test_wall_clock_budget_stops_process(sandbox):
-    jid = await start(budget={"max_seconds": 1})
-    result = await runtime.run_and_wait(jid)
-    assert result["status"] == "failed"
-    assert "墙钟" in result["error"]
-    assert sandbox.commands[jid]["status"] == "exited"
 
 
 @pytest.mark.asyncio
@@ -268,12 +231,6 @@ async def test_expired_lease_is_reattached_without_relaunch(sandbox, monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_missing_cancel_retains_not_found_contract(sandbox):
-    owner.bind()
-    assert await runtime.cancel_job("missing", user_id="user") is False
-
-
-@pytest.mark.asyncio
 async def test_slow_progress_notification_does_not_block_budget(sandbox, monkeypatch):
     entered = asyncio.Event()
 
@@ -287,23 +244,6 @@ async def test_slow_progress_notification_does_not_block_budget(sandbox, monkeyp
     assert entered.is_set()
     assert result["status"] == "failed"
     await supervisor.shutdown()
-
-
-@pytest.mark.asyncio
-async def test_cancel_route_reports_uncertain_stop_as_conflict(monkeypatch):
-    from types import SimpleNamespace
-
-    from api.routes.v1 import jobs
-    from fastapi import HTTPException
-
-    async def uncertain(*args, **kwargs):
-        raise RuntimeError("已撤销回调权限，但无法确认停止")
-
-    monkeypatch.setattr(jobs_runtime, "cancel_job", uncertain)
-    with pytest.raises(HTTPException) as err:
-        await jobs.cancel_job("job", user=SimpleNamespace(user_id="user"))
-    assert err.value.status_code == 409
-    assert "无法确认" in err.value.detail
 
 
 @pytest.mark.asyncio

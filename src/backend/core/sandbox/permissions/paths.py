@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import ntpath
 import os
 import posixpath
@@ -21,11 +22,10 @@ def _norm(path: str, platform: str) -> str:
 
 
 def _canonical(path: str, platform: str) -> str:
-    """Resolve path identity before doing containment checks.
+    """Path identity for containment checks.
 
-    On the current host this resolves symlinks (including an existing symlink
-    parent of a not-yet-created file). Cross-platform unit-test inputs retain
-    their native lexical semantics instead of being interpreted by the host OS.
+    On the current host this resolves symlinks, also in the parents of a file that does not
+    exist yet. Paths of another platform (unit tests) stay lexical.
     """
     expanded = os.path.expanduser(path)
     actual_windows = os.name == "nt"
@@ -61,16 +61,19 @@ def _looks_like_path(token: str, platform: str) -> bool:
 
 def _resolve(token: str, cwd: str, platform: str) -> str:
     pm = _pathmod(platform)
-    t = token
-    if t.startswith("~"):
-        return _canonical(t, platform)
-    if pm.isabs(t):
-        return _canonical(t, platform)
-    return _canonical(pm.join(cwd, t), platform)
+    if token.startswith("~") or pm.isabs(token):
+        return _canonical(token, platform)
+    return _canonical(pm.join(cwd, token), platform)
 
 
+@functools.lru_cache(maxsize=None)
 def _system_write_roots(platform: str) -> tuple[str, ...]:
-    return (
+    """Protected directories, each also under its resolved name.
+
+    Callers compare paths that :func:`_canonical` has resolved. macOS links ``/etc`` to
+    ``/private/etc``, so the literal name alone would never match there.
+    """
+    literal = (
         (r"C:\Windows", r"C:\Program Files", r"C:\Program Files (x86)")
         if platform == "windows"
         else (
@@ -86,6 +89,7 @@ def _system_write_roots(platform: str) -> tuple[str, ...]:
             "/Library",
         )
     )
+    return tuple(dict.fromkeys((*literal, *(_canonical(root, platform) for root in literal))))
 
 
 def _is_system_write_path(path: str, platform: str) -> bool:

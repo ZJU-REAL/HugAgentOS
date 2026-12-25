@@ -1,12 +1,6 @@
-"""Safe UI snapshots in the existing durable ContentBlock store.
+"""Safe UI snapshots in the existing durable ContentBlock store."""
 
-The workbench_application_state namespace is the logical state entity. Reusing
-ContentBlock avoids DDL and preserves SQLite/CE installations. Its owner lock
-serializes CAS and aggregate quotas in one transaction on SQLite and PostgreSQL.
-"""
-
-from features.workbench.coordination import runtime
-
+from features.workbench.coordination import records, replace_revision, runtime
 
 import json
 import os
@@ -16,7 +10,6 @@ from hashlib import sha256
 from features.workbench import catalog, external
 from core.db.models import ContentBlock
 from core.infra.time import utc_now
-from sqlalchemy import update
 
 PREFIX = "workbench_application_state:"
 SECRET_KEY = re.compile(
@@ -27,13 +20,11 @@ SECRET_VALUE = re.compile(
     re.I,
 )
 
-
 def limit(name, default, maximum):
     try:
         return max(1, min(int(os.environ.get(name, default)), maximum))
     except ValueError:
         return default
-
 
 def encode(payload):
     try:
@@ -44,7 +35,6 @@ def encode(payload):
         return raw
     except (ValueError, TypeError, RecursionError):
         external.fail(422, "invalid_state")
-
 
 def visit(value, depth=0):
     if depth > 32:
@@ -60,10 +50,7 @@ def visit(value, depth=0):
     elif isinstance(value, str) and SECRET_VALUE.search(value):
         external.fail(422, "state_contains_credentials")
 
-
-def scope(
-    db, user_id, key, package_revision, install_id, workspace, origin=None, execution_scope=None
-):
+def scope(db, user_id, key, package_revision, install_id, workspace, origin=None, execution_scope=None):
     item = catalog.readable(db, user_id, key)
     if not item["availability"]["available"]:
         external.fail(409, item["availability"]["reason"] or "app_disabled")
@@ -84,11 +71,9 @@ def scope(
     if not binding and (origin is not None or execution_scope not in (None, "host")):
         external.fail(409, "origin_unavailable")
     identity = [key, expected_install, expected_origin, expected_scope, workspace]
-    owner = PREFIX
     app = sha256(json.dumps(identity[:4]).encode()).hexdigest()
-    row_id = owner + sha256((user_id + "\0" + json.dumps(identity)).encode()).hexdigest()
-    return owner, app, row_id, item
-
+    row_id = PREFIX + sha256((user_id + "\0" + json.dumps(identity)).encode()).hexdigest()
+    return app, row_id, item
 
 def read(
     db,
@@ -101,17 +86,10 @@ def read(
     origin=None,
     execution_scope=None,
 ):
-    _, _, row_id, _ = scope(
-        db, user_id, key, package_revision, install_id, workspace, origin, execution_scope
-    )
+    _, row_id, _ = scope(db, user_id, key, package_revision, install_id, workspace, origin, execution_scope)
     row = db.get(ContentBlock, row_id)
     if not row:
-        return {
-            "revision": 0,
-            "schemaVersion": schema_version,
-            "payload": None,
-            "resetRequired": False,
-        }
+        return {"revision": 0, "schemaVersion": schema_version, "payload": None, "resetRequired": False}
     value = row.payload
     mismatch = schema_version is not None and schema_version != value["schemaVersion"]
     return {
@@ -121,28 +99,16 @@ def read(
         "resetRequired": mismatch,
     }
 
-
-def save(
-    db,
-    user_id,
-    key,
-    package_revision,
-    install_id,
-    workspace,
-    body,
-    origin=None,
-    execution_scope=None,
-):
+def save(db, user_id, key, package_revision, install_id, workspace, body, origin=None, execution_scope=None):
     raw = encode(body["payload"])
     # Bootstrap the durable service identity before acquiring the write barrier.
     # origin.current may commit on first use; it must never release our CAS lock.
     from features.workbench import origin as service_origin
-
     service_origin.current(db)
     try:
         runtime(db, user_id)
         # Resolve after the transaction lock; the client-supplied binding never grants access.
-        owner, app, row_id, item = scope(
+        app, row_id, item = scope(
             db, user_id, key, package_revision, install_id, workspace, origin, execution_scope
         )
         declared = item["declaration"].get("lifecycle", {}).get("stateSchemaVersion")
@@ -154,14 +120,7 @@ def save(
             external.fail(409, "revision_conflict")
         if row and body["schemaVersion"] != current["schemaVersion"] and not body["reset"]:
             external.fail(409, "state_reset_required")
-        rows = (
-            db.query(ContentBlock)
-            .filter(
-                ContentBlock.id.startswith(owner, autoescape=True),
-                ContentBlock.updated_by == user_id,
-            )
-            .all()
-        )
+        rows = records(db, PREFIX, ContentBlock.updated_by == user_id)
         size = len(raw.encode())
         others = [r.payload for r in rows if r.id != row_id]
         total = size + sum(v["sizeBytes"] for v in others)
@@ -179,23 +138,12 @@ def save(
         }
         if row and body["reset"] and body["schemaVersion"] != current["schemaVersion"]:
             from features.workbench.state_recovery import preserve_before_reset
-
             preserve_before_reset(db, row)
         now = utc_now()
         if not row:
             db.add(ContentBlock(id=row_id, payload=value, updated_by=user_id, updated_at=now))
-        else:
-            count = db.execute(
-                update(ContentBlock)
-                .where(
-                    ContentBlock.id == row_id,
-                    ContentBlock.payload["revision"].as_integer() == current["revision"],
-                )
-                .values(payload=value, updated_by=user_id, updated_at=now)
-                .execution_options(synchronize_session=False)
-            ).rowcount
-            if count != 1:
-                external.fail(409, "revision_conflict")
+        elif not replace_revision(db, row_id, current["revision"], value, user_id, now):
+            external.fail(409, "revision_conflict")
         db.commit()
         db.expire_all()
         return {

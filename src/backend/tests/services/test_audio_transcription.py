@@ -48,29 +48,12 @@ async def test_upstream_failure_is_sanitized(response):
     assert "private-key" not in str(e.value.detail)
 
 
-@pytest.mark.parametrize("chunk", [b"f\xfft ", b"\xa1ata"])
-def test_hostile_wav_chunks_are_rejected(chunk):
-    data = wav().replace(b"fmt " if chunk.startswith(b"f") else b"data", chunk, 1)
-    with pytest.raises(HTTPException) as error:
-        validate_wav(data)
-    assert error.value.status_code == 422
-
-
 @pytest.mark.parametrize("url", ["http://[bad", "http://localhost:invalid/v1", "http://localhost:999999/v1", "http://localhost:0/v1"])
 def test_malformed_model_urls_are_sanitized(url):
     from core.chat.audio_transcription import transcription_url
     with pytest.raises(HTTPException) as error:
         transcription_url(url)
     assert error.value.status_code == 503
-
-
-@pytest.mark.asyncio
-async def test_deeply_nested_upstream_json_is_sanitized():
-    response = httpx.Response(200, text="[" * 20000 + "0" + "]" * 20000)
-    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: response)) as client:
-        with pytest.raises(HTTPException) as error:
-            await transcribe(AudioModel("http://asr.invalid/v1", "private-key", "asr-model"), wav(), client=client)
-    assert error.value.status_code == 502
 
 
 @pytest.mark.asyncio

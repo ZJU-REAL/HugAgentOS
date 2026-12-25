@@ -4,16 +4,22 @@ from typing import Any, Dict, Optional
 from core.config.settings import settings
 from core.auth.constants import CE_ONBOARDING_VERSION
 
+def completed_onboarding_version(metadata: Dict[str, Any]) -> int:
+    try:
+        return int(metadata.get("onboarding_completed_version") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def ce_onboarding_required(metadata: Optional[Dict[str, Any]]) -> bool:
     """Return whether the CE bootstrap owner must finish the current Web setup flow."""
     if settings.edition.edition != "ce":
         return False
     meta = metadata or {}
-    try:
-        completed_version = int(meta.get("onboarding_completed_version") or 0)
-    except (TypeError, ValueError):
-        completed_version = 0
-    return bool(meta.get("onboarding_required")) and completed_version < CE_ONBOARDING_VERSION
+    return (
+        bool(meta.get("onboarding_required"))
+        and completed_onboarding_version(meta) < CE_ONBOARDING_VERSION
+    )
 
 
 def signs_in_with_own_password(metadata: Optional[Dict[str, Any]]) -> bool:

@@ -58,7 +58,7 @@ export function loadToken(
 }
 
 /** Save or clear (`token === null`) the token. */
-export function saveToken(
+function saveToken(
   configDir: string, serverBase: string, token: string | null, store: CredentialStore, prefix: string,
 ): void {
   const key = accountKey(configDir, serverBase, prefix);
@@ -75,20 +75,18 @@ export function saveToken(
   } catch {
     // best effort
   }
-  let persisted = false;
   try {
     if (token !== null) store.write(key, token);
     else store.delete(key);
-    persisted = true;
   } catch (error) {
     console.error(sessionStrings.credentialSaveFailed(errorText(error)));
+    return;
   }
-  if (persisted && token !== null) {
-    try {
-      fs.rmSync(marker, { force: true });
-    } catch {
-      // best effort
-    }
+  if (token === null) return;
+  try {
+    fs.rmSync(marker, { force: true });
+  } catch {
+    // best effort
   }
 }
 

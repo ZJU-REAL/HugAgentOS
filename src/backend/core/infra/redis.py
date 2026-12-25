@@ -12,18 +12,16 @@ from core.infra.logging import get_logger
 
 logger = get_logger(__name__)
 
-# Two pools per event loop, because the two workloads have opposite shapes.
-#
-# General traffic is short request/response commands (session lookups on every
-# authenticated request, locks, ticket stores). Chat-stream followers instead
-# sit in `XREAD BLOCK 5000`, which holds its connection for the whole block and
-# immediately re-issues — so one live SSE follower occupies ~one connection
-# continuously. Sharing a single pool means N concurrent viewers starve login
-# and every other API call, and redis-py raises `MaxConnectionsError` at once
-# rather than queueing. Separate pools keep a burst of followers confined to
-# their own budget.
+# Two pools per event loop. General traffic is short request/response commands
+# (session lookups, locks, ticket stores). A chat-stream follower sits in
+# `XREAD BLOCK 5000` and immediately re-issues, so one live SSE follower occupies
+# ~one connection continuously. In a shared pool, concurrent viewers would starve
+# login and every other API call: redis-py raises `MaxConnectionsError` at once
+# rather than queueing.
 _GENERAL_MAX_CONNECTIONS = 100
 _STREAM_MAX_CONNECTIONS = 200
+# Seconds an idle connection may sit before redis-py pings it ahead of the next command.
+_HEALTH_CHECK_INTERVAL_SECONDS = 30
 
 _redis_pools: WeakKeyDictionary[asyncio.AbstractEventLoop, aioredis.Redis] = (
     WeakKeyDictionary()
@@ -44,31 +42,34 @@ def redis_configured() -> bool:
     return bool(settings.redis.url.strip())
 
 
-def _create_client(max_connections: int) -> tuple[aioredis.Redis, str]:
-    """Build one client for the configured Redis."""
-    url = settings.redis.url
+def _client_options() -> dict:
+    """URL and connection options every client of the configured Redis is built with."""
     if not redis_configured():
-        # Never substitute an imitation: a store-agnostic seam picks its
-        # in-process backend from redis_configured() long before reaching here,
-        # so arriving with no URL means a caller bypassed one.
+        # Store-agnostic seams pick their in-process backend from redis_configured()
+        # before reaching here; arriving with no URL means a caller bypassed one.
         raise RuntimeError(
             'REDIS_URL is not configured; use core.infra.ephemeral / core.runs.events.store instead of get_redis()'
         )
-    # NOTE: redis-py 8.0 changed the default socket_timeout from None -> 5s.
-    # The chat-stream follower blocks on `XREAD BLOCK 5000`; if the socket
-    # timeout equals the block (5s) it fires the moment the server returns
-    # its nil reply, raising a spurious "Timeout reading from redis" on
-    # every idle 5s window (log spam + connection churn during long runs).
-    # Pin an explicit timeout that stays well above any BLOCK we issue.
-    client = aioredis.from_url(
-        url,
-        decode_responses=True,
-        max_connections=max_connections,
-        socket_timeout=settings.redis.socket_timeout,
-        socket_keepalive=True,
-        health_check_interval=30,
-    )
-    return client, "redis"
+    # redis-py 8.0 defaults socket_timeout to 5s, which equals the chat-stream
+    # follower's `XREAD BLOCK 5000`: the timeout would fire on every idle window
+    # ("Timeout reading from redis", connection churn). Pin an explicit timeout
+    # that stays well above any BLOCK we issue.
+    return {
+        "url": settings.redis.url,
+        "decode_responses": True,
+        "socket_timeout": settings.redis.socket_timeout,
+        "socket_keepalive": True,
+        "health_check_interval": _HEALTH_CHECK_INTERVAL_SECONDS,
+    }
+
+
+def create_sync_client():
+    """A synchronous client of the configured Redis, for code that runs on its own
+    thread outside every event loop (the per-loop pools of :func:`get_redis` cannot
+    serve it). The caller owns and closes it."""
+    import redis
+
+    return redis.Redis.from_url(**_client_options())
 
 
 def _get_pooled(
@@ -82,13 +83,13 @@ def _get_pooled(
         existing = pools.get(loop)
         if existing is not None:
             return existing
-        client, backend = _create_client(max_connections)
+        client = aioredis.from_url(**_client_options(), max_connections=max_connections)
         pools[loop] = client
         logger.info(
             "redis_pool_created",
             url=settings.redis.url.split("@")[-1],  # hide password
             socket_timeout=settings.redis.socket_timeout,
-            backend=backend,
+            backend="redis",
             role=role,
             max_connections=max_connections,
             event_loop=id(loop),
@@ -100,23 +101,17 @@ def get_redis(*, blocking: bool = False) -> aioredis.Redis:
     """Get or create the Redis client owned by the current event loop.
 
     ``blocking=True`` returns the pool reserved for commands that park on the
-    connection (the chat-stream follower's ``XREAD BLOCK``). It stays one
-    function so that redirecting Redis — in a test, or behind a different
-    backend — needs exactly one seam and cannot leave the two pools pointing at
-    different servers.
+    connection (the chat-stream follower's ``XREAD BLOCK``). It stays one function
+    so that redirecting Redis (in a test, or behind a different backend) needs one
+    seam and cannot leave the two pools pointing at different servers.
 
-    redis-py async connections bind to the loop that first uses them. The
-    backend also runs sub-agents in dedicated thread-local loops, so one
-    process-wide client eventually raises ``Future attached to a different
-    loop`` in normal API requests. Keep one pool per running loop instead.
+    redis-py async connections bind to the loop that first uses them, and sub-agents
+    run in dedicated thread-local loops: one process-wide client eventually raises
+    ``Future attached to a different loop``.
 
-    Only call this where Redis is known to be configured. Deployments without
-    one (the desktop backend) leave ``REDIS_URL`` empty and reach the same
-    capabilities through :mod:`core.infra.ephemeral` and
-    :mod:`core.runs.events.store`, which pick an in-process backend.
-    There is deliberately no imitation Redis to fall back on: an imitation has
-    to track redis-py's wire protocol, and a mismatch shows up as a silent
-    stall rather than a clear failure.
+    Only call this where Redis is known to be configured. There is deliberately no
+    imitation Redis to fall back on: it would have to track redis-py's wire protocol,
+    and a mismatch shows up as a silent stall rather than a clear failure.
     """
     if blocking:
         return _get_pooled(

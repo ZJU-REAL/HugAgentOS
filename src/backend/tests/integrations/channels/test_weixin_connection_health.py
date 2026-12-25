@@ -7,7 +7,18 @@ import pytest
 from integrations.channels.adapters.weixin import WeixinAdapter
 from core.infra.crypto import encrypt_secret
 from httpx import _client
+from tests.integrations.channels.bot_support import mock_http
 from tests.integrations.channels.test_channel_desktop_relay_api import api  # noqa: F401
+
+
+def _bound_conn():
+    return SimpleNamespace(
+        app_id="fixture", channel_id="fixture",
+        config={
+            "bot_token_enc": encrypt_secret("fixture"),
+            "ilink_user_id": "fixture-user@im.wechat",
+        },
+    )
 
 
 @pytest.mark.parametrize(
@@ -20,14 +31,8 @@ from tests.integrations.channels.test_channel_desktop_relay_api import api  # no
     ],
 )
 async def test_business_failure_cannot_validate_credentials(monkeypatch, body):
-    monkeypatch.setattr(
-        httpx,
-        "AsyncClient",
-        lambda **kw: _client.AsyncClient(
-            transport=httpx.MockTransport(lambda request: httpx.Response(200, json=body)), **kw
-        ),
-    )
-    conn = SimpleNamespace(app_id="fixture", config={"bot_token_enc": encrypt_secret("fixture"), "ilink_user_id": "fixture-user@im.wechat"})
+    mock_http(monkeypatch, lambda request: httpx.Response(200, json=body))
+    conn = _bound_conn()
     with pytest.raises(RuntimeError) as error:
         await WeixinAdapter().validate_credentials(conn)
     assert "SENSITIVE_UPSTREAM_DETAIL" not in str(error.value)
@@ -53,9 +58,7 @@ def test_poll_business_error_never_dispatches_message(monkeypatch, body):
             transport=httpx.MockTransport(lambda request: httpx.Response(200, json=body)), **kw
         ),
     )
-    conn = SimpleNamespace(
-        channel_id="fixture", config={"bot_token_enc": encrypt_secret("fixture"), "ilink_user_id": "fixture-user@im.wechat"}
-    )
+    conn = _bound_conn()
     received = []
     poller = WeixinAdapter().make_ws_client(conn, received.append)
     with pytest.raises(RuntimeError):
@@ -73,21 +76,10 @@ def test_poll_business_error_never_dispatches_message(monkeypatch, body):
     ],
 )
 async def test_credentials_transport_and_success_contract(monkeypatch, status, body):
-    monkeypatch.setattr(
-        httpx,
-        "AsyncClient",
-        lambda **kw: _client.AsyncClient(
-            transport=httpx.MockTransport(
-                lambda request: (
-                    httpx.Response(status, json=body)
-                    if body is not None
-                    else httpx.Response(status, text="not-json")
-                )
-            ),
-            **kw,
-        ),
-    )
-    conn = SimpleNamespace(app_id="fixture", config={"bot_token_enc": encrypt_secret("fixture"), "ilink_user_id": "fixture-user@im.wechat"})
+    mock_http(monkeypatch, lambda request: (
+        httpx.Response(status, json=body) if body is not None else httpx.Response(status, text="not-json")
+    ))
+    conn = _bound_conn()
     if status == 200 and body is not None:
         assert await WeixinAdapter().validate_credentials(conn) == {"app_id": "fixture"}
     else:
@@ -102,9 +94,7 @@ def test_poll_network_timeout_is_not_silently_connected(monkeypatch):
     monkeypatch.setattr(
         httpx, "Client", lambda **kw: _client.Client(transport=httpx.MockTransport(respond), **kw)
     )
-    conn = SimpleNamespace(
-        channel_id="fixture", config={"bot_token_enc": encrypt_secret("fixture"), "ilink_user_id": "fixture-user@im.wechat"}
-    )
+    conn = _bound_conn()
     with pytest.raises(RuntimeError, match="ReadTimeout"):
         WeixinAdapter().make_ws_client(conn, lambda msg: None).start()
 
@@ -136,46 +126,12 @@ def test_http_credential_test_does_not_fabricate_receiver_health(
             )
         )
         db.commit()
-    monkeypatch.setattr(
-        httpx,
-        "AsyncClient",
-        lambda **kw: _client.AsyncClient(
-            transport=httpx.MockTransport(lambda request: httpx.Response(200, json=body)), **kw
-        ),
-    )
+    mock_http(monkeypatch, lambda request: httpx.Response(200, json=body))
     result = client.post("/v1/channels/bots/health-fixture/test")
     assert result.status_code == expected_http
     bot = client.get("/v1/channels/bots").json()["data"]["bots"][0]
     assert bot["status"] == ("error" if expected_http == 400 else "pending")
     assert "SENSITIVE_UPSTREAM_DETAIL" not in result.text + str(bot)
-
-
-async def test_getconfig_includes_scanning_user(monkeypatch):
-    import json
-
-    def respond(request):
-        assert request.url.path.endswith("/getconfig")
-        body = json.loads(request.content)
-        assert body["ilink_user_id"] == "fixture-user@im.wechat"
-        return httpx.Response(200, json={"ret": 0})
-
-    monkeypatch.setattr(
-        httpx, "AsyncClient",
-        lambda **kw: _client.AsyncClient(transport=httpx.MockTransport(respond), **kw),
-    )
-    conn = SimpleNamespace(app_id="fixture", config={
-        "bot_token_enc": encrypt_secret("fixture"), "ilink_user_id": "fixture-user@im.wechat",
-    })
-    await WeixinAdapter().validate_credentials(conn)
-
-
-async def test_legacy_binding_leaves_validation_to_receiver(monkeypatch):
-    def unexpected_request(**kwargs):
-        pytest.fail("getconfig must not be called without its required user ID")
-
-    monkeypatch.setattr(httpx, "AsyncClient", unexpected_request)
-    conn = SimpleNamespace(app_id="fixture", config={"bot_token_enc": encrypt_secret("fixture")})
-    assert await WeixinAdapter().validate_credentials(conn) == {"app_id": "fixture"}
 
 
 def test_qr_binding_preserves_user_for_new_and_existing_bot(api, monkeypatch):

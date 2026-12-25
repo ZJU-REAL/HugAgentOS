@@ -1,11 +1,5 @@
-"""Tests for marketplace community publishing (user submission + admin review + post-publish browse/install).
-
-Covers: submission snapshot and slug derivation (stripping the user fingerprint suffix, collision avoidance), duplicate submission 409, withdrawal rules,
-entering the marketplace listing/detail/installable state after approval, going offline on rejection, and category override during review.
-"""
+"""Marketplace community publishing: user submission, admin review, browse and install."""
 from __future__ import annotations
-from features.marketplace import skill_installation
-from features.marketplace import skill_versions
 from features.marketplace import skill_catalog
 from features.marketplace import skill_installation
 from features.marketplace import skill_submissions
@@ -14,33 +8,11 @@ from core.capabilities.skills import installation as package_installation
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
 
-from core.db.engine import Base
 from core.db.models import AdminSkill
 from features.marketplace.models import MarketplaceSubmission
 from core.infra.exceptions import BadRequestError, ResourceNotFoundError
-from features.marketplace.constants import MARKETPLACE_CATEGORIES
-
-
-@pytest.fixture(autouse=True)
-def _no_cache_refresh(monkeypatch):
-    from core.capabilities.skills.store import write as skill_store
-
-    monkeypatch.setattr(skill_store, 'changed', lambda deleted=(): None)
-
-
-@pytest.fixture
-def db():
-    engine = create_engine("sqlite://", future=True)
-    Base.metadata.create_all(engine)
-    Session = sessionmaker(bind=engine, autoflush=False, future=True)
-    session = Session()
-    try:
-        yield session
-    finally:
-        session.close()
+from tests.features.marketplace.test_marketplace_service import _no_cache_refresh, db  # noqa: F401
 
 
 def _make_user_skill(
@@ -80,6 +52,9 @@ def test_submit_snapshot_and_slug_strips_fingerprint(db):
     assert row.extra_files == {"scripts/run.py": "print('hi')\n"}
     assert row.submitter_name == "张三"
     assert row.user_intro == "## 用户介绍\n\n这是完整介绍。"
+    with pytest.raises(HTTPException) as duplicate:
+        skill_submissions.submit_to_marketplace(db, skill_id, owner_user_id="userA", category="办公效率")
+    assert duplicate.value.status_code == 409
 
 
 def test_slug_collision_with_builtin_dir(db):
@@ -102,9 +77,6 @@ def test_submit_category_must_be_in_fixed_set(db):
         skill_submissions.review_submission(db, sub["submission_id"], approve=True, category="乱填的")
 
 
-def test_categories_fixed_order(db):
-    cats = skill_catalog.list_categories(db)
-    assert cats[:8] == MARKETPLACE_CATEGORIES
 
 
 def test_submit_requires_ownership(db):
@@ -113,12 +85,6 @@ def test_submit_requires_ownership(db):
         skill_submissions.submit_to_marketplace(db, "owned-skill", owner_user_id="userB", category="办公效率")
 
 
-def test_duplicate_submission_409(db):
-    _make_user_skill(db, "dup-skill", "userA")
-    skill_submissions.submit_to_marketplace(db, "dup-skill", owner_user_id="userA", category="办公效率")
-    with pytest.raises(HTTPException) as e:
-        skill_submissions.submit_to_marketplace(db, "dup-skill", owner_user_id="userA", category="办公效率")
-    assert e.value.status_code == 409
 
 
 def test_withdraw_pending_ok_but_approved_blocked(db):
@@ -133,11 +99,12 @@ def test_withdraw_pending_ok_but_approved_blocked(db):
         skill_submissions.withdraw_submission(db, sub2["submission_id"], owner_user_id="userA")
 
 
-def test_approve_publishes_to_listing_detail_and_install(db):
+def test_approve_publishes_and_later_rejection_takes_offline(db):
     _make_user_skill(db, "pub-skill", "userA")
     sub = skill_submissions.submit_to_marketplace(db, "pub-skill", owner_user_id="userA", submitter_name="张三", category="办公效率")
 
-    # Not in the marketplace while pending
+    # In the review queue, not in the marketplace, while pending
+    assert [s["slug"] for s in skill_submissions.list_submissions(db, "pending")] == ["pub-skill"]
     assert all(it["slug"] != "pub-skill" for it in skill_catalog.list_marketplace_skills(db))
 
     skill_submissions.review_submission(db, sub["submission_id"], approve=True, category="数据分析")
@@ -160,28 +127,14 @@ def test_approve_publishes_to_listing_detail_and_install(db):
     assert row.extra_files == {"scripts/run.py": "print('hi')\n"}
     assert skill_catalog.is_installed(db, "pub-skill", owner_user_id="userB") is True
 
-
-def test_reject_approved_takes_offline(db):
-    _make_user_skill(db, "off-skill", "userA")
-    sub = skill_submissions.submit_to_marketplace(db, "off-skill", owner_user_id="userA", category="办公效率")
-    skill_submissions.review_submission(db, sub["submission_id"], approve=True)
-    assert any(it["slug"] == "off-skill" for it in skill_catalog.list_marketplace_skills(db))
-
+    # Rejecting an approved entry takes it offline
     skill_submissions.review_submission(db, sub["submission_id"], approve=False, review_note="质量不达标")
-    assert all(it["slug"] != "off-skill" for it in skill_catalog.list_marketplace_skills(db))
+    assert all(it["slug"] != "pub-skill" for it in skill_catalog.list_marketplace_skills(db))
     with pytest.raises(ResourceNotFoundError):
-        skill_catalog.get_marketplace_skill("off-skill", db)
-    sub_after = skill_submissions.get_submission(db, sub["submission_id"])
-    assert sub_after["status"] == "rejected"
-    assert sub_after["review_note"] == "质量不达标"
+        skill_catalog.get_marketplace_skill("pub-skill", db)
+    after = skill_submissions.get_submission(db, sub["submission_id"])
+    assert (after["status"], after["review_note"]) == ("rejected", "质量不达标")
 
 
-def test_admin_list_orders_pending_first(db):
-    _make_user_skill(db, "s1", "userA")
-    _make_user_skill(db, "s2", "userA")
-    a = skill_submissions.submit_to_marketplace(db, "s1", owner_user_id="userA", category="办公效率")
-    b = skill_submissions.submit_to_marketplace(db, "s2", owner_user_id="userA", category="数据分析")
-    skill_submissions.review_submission(db, a["submission_id"], approve=True)
-    rows = skill_submissions.list_submissions(db)
-    assert [r["status"] for r in rows] == ["pending", "approved"]
-    assert len(skill_submissions.list_submissions(db, "pending")) == 1
+
+

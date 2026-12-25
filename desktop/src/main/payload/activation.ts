@@ -1,7 +1,7 @@
 // Atomic state files, staging directories and pruning.
 import { readdir, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { localServerStrings as S } from '../strings/index.ts';
+import { localServerStrings as S } from '../strings/local-server.ts';
 import { attemptAsync } from '../util/errors.ts';
 import { atomicWrite, atomicWriteJson, readOptional } from '../util/fs.ts';
 import { type Layout, activePath, isDir, previousPath } from './layout.ts';
@@ -59,11 +59,9 @@ export function removeTree(target: string): Promise<void> {
   return rm(target, { recursive: true, force: true, maxRetries: 3 });
 }
 
-export async function isAbandoned(target: string, now = Date.now()): Promise<boolean> {
+async function isAbandoned(target: string): Promise<boolean> {
   const info = await statOrNull(target);
-  if (!info) return false;
-  const age = now - info.mtimeMs;
-  return age >= ABANDONED_STAGING_MS;
+  return info !== null && Date.now() - info.mtimeMs >= ABANDONED_STAGING_MS;
 }
 
 export async function pruneChildren(root: string, keep: Set<string>): Promise<void> {

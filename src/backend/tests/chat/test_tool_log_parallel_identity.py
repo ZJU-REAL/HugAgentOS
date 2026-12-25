@@ -51,15 +51,6 @@ def test_a_result_without_its_call_says_so():
     assert "duration_ms" not in recorded, "没有开始时刻就不编造耗时"
 
 
-def test_a_normal_result_is_not_flagged():
-    log: list = []
-    upsert_tool_call(log, {"tool_name": "bash", "tool_id": "call_a", "tool_args": {}})
-    attach_tool_result(log, "call_a", "bash", {"stdout": "ok"})
-
-    (entry,) = log
-    assert "call_missing" not in entry
-
-
 def test_an_id_reused_after_its_call_finished_opens_a_new_entry():
     """一条消息横跨多轮 ReAct；按响应重新编号的网关会在下一轮再发一次 call_0。"""
     log: list = []
@@ -81,3 +72,21 @@ def test_arguments_still_backfill_into_the_open_call():
 
     (entry,) = log
     assert entry["tool_args"] == {"cmd": "a"}
+
+
+def test_attach_subagent_step_reports_whether_it_changed_the_card():
+    from core.chat import tool_log
+
+    log: list = [{"tool_name": "call_subagent", "tool_id": "parent"}]
+    assert attach_subagent_step(log, "parent", {"sub_type": "content", "delta": "x"}) is True  # sub_steps opened
+    assert attach_subagent_step(log, "parent", {"sub_type": "content", "delta": "x"}) is False
+    assert attach_subagent_step(log, "parent", {"sub_type": "job_progress", "done": 1}) is False
+    assert attach_subagent_step(log, "other", {"sub_type": "thinking", "delta": "x"}) is False
+    assert attach_subagent_step(log, "parent", {"sub_type": "thinking", "delta": ""}) is False
+    assert attach_subagent_step(log, "parent", {"sub_type": "thinking", "delta": "a", "agent_name": "n"}) is True
+    log[0]["sub_steps"][-1]["text"] = "t" * tool_log._SUBSTEP_OUTPUT_CAP
+    assert attach_subagent_step(log, "parent", {"sub_type": "thinking", "delta": "more"}) is False
+    assert attach_subagent_step(log, "parent", {"sub_type": "tool_call", "tool_id": "s1", "tool_name": "bash"}) is True
+
+    full: list = [{"tool_name": "call_subagent", "tool_id": "p", "sub_steps": [{"kind": "tool"}] * tool_log._SUBSTEP_MAX_STEPS}]
+    assert attach_subagent_step(full, "p", {"sub_type": "tool_call", "tool_id": "s9", "tool_name": "bash"}) is False

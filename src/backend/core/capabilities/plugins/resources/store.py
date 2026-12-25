@@ -5,6 +5,8 @@ import json
 import secrets
 import time
 
+from fastapi import HTTPException
+
 # PluginResourceCheckpoint is read through this module by the service and the routes.
 from core.db.models.plugin_resource import (  # noqa: F401
     PluginResource,
@@ -36,8 +38,6 @@ def public(row):
 def get(db, resource_id, user_id=None):
     row = db.get(PluginResource, resource_id)
     if row is None or (user_id is not None and row.user_id != user_id):
-        from fastapi import HTTPException
-
         raise HTTPException(404, "resource_unavailable")
     return row
 
@@ -45,8 +45,6 @@ def get(db, resource_id, user_id=None):
 def descriptor(row):
     value = decrypt_secret(row.descriptor)
     if value is None:
-        from fastapi import HTTPException
-
         raise HTTPException(410, "resource_credentials_expired")
     return json.loads(value)
 
@@ -114,13 +112,9 @@ def asset_ticket(db, row, authentication=None):
 
 def resolve_asset_ticket(db, token):
     row = db.get(PluginResourceAssetTicket, hashlib.sha256(token.encode()).hexdigest())
-    if row is None or row.expires_at < time.time():
-        from fastapi import HTTPException
-
-        raise HTTPException(404, "asset_ticket_unavailable")
-    context = decrypt_secret(row.auth_enc) if row.auth_enc else None
+    context = None
+    if row is not None and row.expires_at >= time.time():
+        context = decrypt_secret(row.auth_enc)
     if context is None:
-        from fastapi import HTTPException
-
         raise HTTPException(404, "asset_ticket_unavailable")
     return row.resource_id, row.user_id, json.loads(context)

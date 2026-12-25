@@ -2,10 +2,9 @@
 from __future__ import annotations
 from core.db.utc_datetime import UTCDateTime
 from core.infra.time import utc_now
-from datetime import datetime, timezone
 from core.db.engine import Base
 from core.db.edition import ChatSessionEditionFields, chat_session_edition_table_args
-from sqlalchemy import JSON, BigInteger, Boolean, CheckConstraint, Column, Computed, ForeignKey, Index, Integer, String, Text, UniqueConstraint, event, case, func, select, update
+from sqlalchemy import JSON, BigInteger, Boolean, CheckConstraint, Column, Computed, ForeignKey, Index, Integer, String, Text, UniqueConstraint, event, case, func, select, text, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import deferred, relationship
 from core.db.models.column_types import JSONType
@@ -23,33 +22,29 @@ class ChatSession(ChatSessionEditionFields, Base):
     )
     title = Column(String(500), nullable=False, default="新对话")
     message_count = Column(Integer, default=0)
-    # Per-chat durable message allocator. ``message_count`` cannot be reused for
-    # this purpose because messages may be deleted and internal checkpoints are
-    # intentionally excluded from the visible count.
+    # Per-chat durable message allocator. ``message_count`` cannot serve: messages may be
+    # deleted and internal checkpoints are not counted.
     next_message_seq = Column(BigInteger, nullable=False, default=1, server_default="1")
     pinned = Column(Boolean, default=False)
     favorite = Column(Boolean, default=False)
     archived = Column(Boolean, default=False)
     deleted_at = Column(UTCDateTime(timezone=True))
     extra_data = Column("metadata", JSONType, default={})
-    # Project mode: the chat is mounted on a specific project (NULL = ordinary chat)
+    # The project this chat belongs to (NULL = ordinary chat).
     project_id = Column(
         String(64),
         ForeignKey("projects.project_id", ondelete="SET NULL"),
         nullable=True,
     )
-    # Inbound channel-bot origin (NULL = ordinary web chat). Channel messages upsert
-    # by (channel_id, external_conversation_id) to reuse the same session, running
-    # under the owner's identity.
-    #   p2p   → external_conversation_id = speaker's open_id (one session per DM peer)
-    #   group → external_conversation_id = group chat_id (the whole group shares one session)
+    # Inbound channel-bot origin (NULL = ordinary web chat). Channel messages reuse one
+    # session per (channel_id, external_conversation_id), run under the owner's identity:
+    #   p2p   → the speaker's open_id (one session per DM peer)
+    #   group → the group chat_id (the whole group shares one session)
     # See internal design docs.
     channel_id = Column(String(64), nullable=True)
     external_conversation_id = Column(String(128), nullable=True)
     created_at = Column(UTCDateTime(timezone=True), default=utc_now)
-    updated_at = Column(
-        UTCDateTime(timezone=True), default=utc_now, onupdate=utc_now
-    )
+    updated_at = Column(UTCDateTime(timezone=True), default=utc_now, onupdate=utc_now)
     last_message_at = Column(UTCDateTime(timezone=True))
     # Side chats (``core.chat.side_chats``): the ordinary chat this hidden child was opened
     # from. Anchor details live in ``metadata.side_of``; this column only serves listing a
@@ -59,7 +54,6 @@ class ChatSession(ChatSessionEditionFields, Base):
         ForeignKey("chat_sessions.chat_id", ondelete="CASCADE"),
         nullable=True,
     )
-    # Relationships
     user = relationship("UserShadow", back_populates="chat_sessions")
     messages = relationship(
         "ChatMessage", back_populates="session", cascade="all, delete-orphan"
@@ -70,7 +64,6 @@ class ChatSession(ChatSessionEditionFields, Base):
         *chat_session_edition_table_args(),
         CheckConstraint("length(title) >= 1", name="chat_sessions_title_length"),
         CheckConstraint("message_count >= 0", name="chat_sessions_message_count_check"),
-        Index("idx_chat_sessions_user_id", "user_id"),
         Index("idx_chat_sessions_updated_at", "updated_at"),
         Index("idx_chat_sessions_user_updated", "user_id", "updated_at"),
         Index(
@@ -92,10 +85,8 @@ class ChatSession(ChatSessionEditionFields, Base):
             "deleted_at",
             postgresql_where=Column("deleted_at").isnot(None),
         ),
-        Index("idx_chat_sessions_metadata_gin", "metadata", postgresql_using="gin"),
         Index("idx_chat_sessions_last_message_at", "last_message_at"),
         Index("idx_chat_sessions_parent_chat_id", "parent_chat_id"),
-        # Inbound channel message → locate/reuse the session: (channel_id, external_conversation_id)
         Index(
             "idx_chat_sessions_channel_conv",
             "channel_id",
@@ -116,15 +107,13 @@ class ChatMessage(Base):
         ForeignKey("chat_sessions.chat_id", ondelete="CASCADE"),
         nullable=False,
     )
-    # Stable replay order. Repository writes allocate eagerly; the before-flush
-    # fallback below covers direct ORM writes so create_all and migrated schemas
-    # enforce the same non-null invariant.
+    # ``chat_seq`` is the stable replay order. Repository writes allocate it eagerly; the
+    # before-insert hook below covers direct ORM writes.
     role = Column(String(20), nullable=False)
     chat_seq = Column(BigInteger, nullable=False)
     content = Column(Text, nullable=False)
     model = Column(String(100))
-    # 思考过程，与正文分开存：``[{"content": str}]``；NULL = 这条消息没有思考。
-    # 展示顺序不在这里——它记在 ``metadata.segments``（见下）。
+    # 思考过程 ``[{"content": str}]``，NULL = 没有思考；展示顺序记在 ``metadata.segments``（见下）。
     thinking = Column(JSONType)
     tool_calls = Column(JSONType)
     # Nullable derived preview; NULL safely falls back to the canonical result.
@@ -139,25 +128,21 @@ class ChatMessage(Base):
     model_steps = Column(JSONType)
     usage = Column(JSONType)
     error = Column(JSONType)
-    # ``metadata.segments`` 记这条消息的展示顺序，形如
+    # ``metadata.segments`` 记这条消息的展示顺序（流式当时原样记下，刷新后照着渲染）：
     # ``[{"type":"text","text":str} | {"type":"thinking","index":int}
-    #    | {"type":"tool","index":int}]``：顺序在实时流式的那一刻就已确定，原样记下，
-    # 刷新后照着渲染。正文片段内联，思考与工具卡片按下标引用上面两列，长推理不存两份。
-    # 缺失 = 段落表上线之前的老消息，展示退化成「正文 + 工具卡片」，不做顺序反推。
+    #    | {"type":"tool","index":int}]``。正文内联，思考与工具卡片按下标引用上面两列。
+    # 缺失 = 该字段上线之前的老消息，展示退化成「正文 + 工具卡片」，不做顺序反推。
     extra_data = Column("metadata", JSONType, default={})
     usage_is_history = Column(
         Boolean, Computed("coalesce(CAST(metadata ->> 'forked_history' AS BOOLEAN), false)", persisted=True)
     )
-    recorded_run_id = Column(
-        String(64), Computed("metadata ->> 'run_id'", persisted=True)
-    )
+    recorded_run_id = Column(String(64), Computed("metadata ->> 'run_id'", persisted=True))
     usage_provider_id = Column(
         String(255), Computed("nullif(trim(metadata ->> 'model_provider_id'), '')", persisted=True)
     )
 
     created_at = Column(UTCDateTime(timezone=True), default=utc_now)
 
-    # Relationships
     session = relationship("ChatSession", back_populates="messages")
 
     __table_args__ = (
@@ -168,19 +153,35 @@ class ChatMessage(Base):
         CheckConstraint(
             "length(content) <= 100000", name="chat_messages_content_length"
         ),
-        Index("idx_chat_messages_chat_id", "chat_id"),
         UniqueConstraint("chat_id", "chat_seq", name="uq_chat_messages_chat_seq"),
-        Index("idx_chat_messages_chat_seq", "chat_id", "chat_seq"),
+        # SQLite (desktop) only: chat_seq stays physically nullable there so a rollback release
+        # can still insert, and every start repairs what it left (core.db.local_schema_upgrade).
+        # The index holds just those rows, so "anything to repair?" is one lookup. PostgreSQL's
+        # chat_seq is NOT NULL (alembic harness65seq).
+        Index(
+            "ix_chat_messages_unsequenced",
+            "chat_seq",
+            sqlite_where=text("chat_seq IS NULL"),
+        ).ddl_if(dialect="sqlite"),
         Index("idx_chat_messages_chat_created", "chat_id", "created_at"),
         Index("idx_chat_messages_role", "chat_id", "role"),
         Index("idx_chat_messages_created_at", "created_at"),
         Index("idx_messages_usage", "role", "usage_is_history", "created_at", "message_id"),
+        # Work the Personal Agent loops poll for; see core.db.polling_indexes.
         Index(
-            "idx_chat_messages_tool_calls_gin",
-            "tool_calls",
-            postgresql_using="gin",
-            postgresql_where=Column("tool_calls").isnot(None),
-        ),
+            "ix_chat_messages_pa_journal", "created_at", "message_id",
+            postgresql_where=text("((metadata -> 'personal_file_memory') ->> 'status') = 'pending'"),
+        ).ddl_if(dialect="postgresql"),
+        Index(
+            "ix_chat_messages_pa_outbox", "chat_seq",
+            postgresql_where=text(
+                "((metadata -> 'channel_delivery') ->> 'status') IN ('pending', 'sending')"
+            ),
+        ).ddl_if(dialect="postgresql"),
+        Index(
+            "ix_chat_messages_pa_recall", "message_id",
+            postgresql_where=text("((metadata -> 'channel_placeholder') ->> 'status') = 'recall'"),
+        ).ddl_if(dialect="postgresql"),
     )
 
 
@@ -205,8 +206,8 @@ class ChatCompactionState(Base):
     lease_expires_at = Column(UTCDateTime(timezone=True), nullable=True)
     updated_at = Column(
         UTCDateTime(timezone=True),
-        default=lambda: datetime.now(timezone.utc),
-        onupdate=lambda: datetime.now(timezone.utc),
+        default=utc_now,
+        onupdate=utc_now,
         nullable=False,
     )
 
@@ -230,9 +231,8 @@ def reserve_chat_sequences(
 ) -> int:
     """Atomically reserve ``count`` sequence numbers and return the first one.
 
-    ``executor`` may be an ORM Session or a SQLAlchemy Connection.  Keeping the
-    primitive at the model boundary lets both the public ChatSequencer and the
-    defensive before-insert hook share exactly the same allocator.
+    ``executor`` is an ORM Session or a Connection, so the ChatSequencer and the
+    before-insert hook share this one allocator.
     """
 
     if count < 1:
@@ -264,7 +264,7 @@ def reserve_chat_sequences(
 def reserve_chat_message_sequences(
     executor, chat_id: str, count: int = 1
 ) -> int | None:
-    """Compatibility name used by repository writers; returns the first slot."""
+    """``reserve_chat_sequences`` for repository writers: None when the chat does not exist."""
     try:
         return reserve_chat_sequences(executor, chat_id, count=count)
     except ValueError:
@@ -273,12 +273,7 @@ def reserve_chat_message_sequences(
 
 @event.listens_for(ChatMessage, "before_insert")
 def assign_chat_sequence(_mapper, connection, target: ChatMessage) -> None:
-    """Compatibility guard for legacy/direct message writers.
-
-    New main-chat admission reserves its user/reply pair explicitly.  Existing
-    background jobs and tests may still construct ChatMessage directly; this
-    hook keeps the non-null/unique invariant without creating a second allocator.
-    """
-
+    """Number messages constructed directly (background jobs, tests); main-chat admission
+    reserves its user/reply pair explicitly."""
     if target.chat_seq is None:
         target.chat_seq = reserve_chat_sequences(connection, target.chat_id)

@@ -5,36 +5,27 @@ from pathlib import Path
 from typing import Callable, Tuple
 from features.desktop.capabilities import skills_state
 from core.capabilities.constants import (
-    ARCHIVE_MAX_MEMBERS,
-    ARCHIVE_MAX_MEMBER_BYTES,
-    ARCHIVE_MAX_TOTAL_BYTES,
-    INVENTORY_NAME,
-    SKILL_MD_NAME,
+    ARCHIVE_MAX_MEMBERS, ARCHIVE_MAX_MEMBER_BYTES, ARCHIVE_MAX_TOTAL_BYTES, INVENTORY_NAME, SKILL_MD_NAME,
 )
 
-def dir_signature(path: Path) -> Tuple:
+def _entries(path: Path) -> list:
     from core.capabilities.archive import iter_file_stats
+    return [item for item in iter_file_stats(path) if item[0] != INVENTORY_NAME]
 
+def _signature(entries) -> Tuple:
     # A maximum mtime misses edits to any file older than the newest file.
     return tuple(
         (rel, metadata.st_size, metadata.st_mtime_ns, metadata.st_ctime_ns, metadata.st_ino)
-        for rel, _, metadata in iter_file_stats(path)
-        if rel != INVENTORY_NAME
+        for rel, _, metadata in entries
     )
 
+def dir_signature(path: Path) -> Tuple:
+    return _signature(_entries(path))
 
-def dir_digest(path: Path, compute: Callable[[], str], *, fresh: bool = False) -> str:
-    """A package directory's content digest, cached on its file signature.
-
-    Identity is *established* with ``fresh=True``: every byte is read, so the
-    digest a binding freezes is always a true content hash. Later passes only
-    *verify* that digest, and a run re-verifies its whole closure on every
-    message — re-reading a hundred unchanged packages each time is pure cost.
-    So verification recomputes exactly when the signature moved (a file was
-    added, removed, or written), and reuses the frozen digest otherwise.
-    """
+def dir_digest(path: Path, compute: Callable[[], str], *, fresh: bool = False, entries=None) -> str:
+    """A package directory's content digest, cached on its file signature."""
     key = str(path.resolve())
-    sig = dir_signature(path)
+    sig = _signature(_entries(path) if entries is None else entries)
     with skills_state.hash_lock:
         hit = skills_state.hash_cache.get(key)
         if not fresh and hit and hit[0] == sig:
@@ -44,36 +35,18 @@ def dir_digest(path: Path, compute: Callable[[], str], *, fresh: bool = False) -
         skills_state.hash_cache[key] = (sig, digest)
     return digest
 
-
 def skill_dir_hash(path: Path, *, fresh: bool = False) -> str:
     """Hash every package file; reject links and excess sizes rather than omit bytes."""
-    from core.capabilities.archive import iter_file_stats
-
-    key = str(path.resolve())
-    entries = [item for item in iter_file_stats(path) if item[0] != INVENTORY_NAME]
-    sig = tuple(
-        (rel, metadata.st_size, metadata.st_mtime_ns, metadata.st_ctime_ns, metadata.st_ino)
-        for rel, _, metadata in entries
-    )
-    with skills_state.hash_lock:
-        hit = skills_state.hash_cache.get(key)
-        if not fresh and hit and hit[0] == sig:
-            return hit[1]
+    entries = _entries(path)
     # Reuse this traversal's metadata; fresh verification still reads every byte.
-    digest = hash_skill_package(path, entries=entries)
-    with skills_state.hash_lock:
-        skills_state.hash_cache[key] = (sig, digest)
-    return digest
-
+    return dir_digest(path, lambda: hash_skill_package(path, entries=entries), fresh=fresh, entries=entries)
 
 def hash_skill_package(path: Path, *, entries=None) -> str:
     from core.capabilities.skills.binary_files import encode_upload
     from core.capabilities.manifest_protocol import skill_content_hash
-
     from core.capabilities import archive as archive
     from core.harness.capability_errors import IntegrityFailed
     from core.infra.directory_links import native_path as _native
-
     raw_files = {}
     total = 0
     for rel, file, metadata in archive.iter_file_stats(path) if entries is None else entries:

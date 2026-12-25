@@ -1,4 +1,4 @@
-"""Toolkit visibility filter driven by a matched ontology workflow."""
+"""Toolkit visibility filter and execution-surface freezing."""
 
 from __future__ import annotations
 
@@ -6,45 +6,57 @@ import asyncio
 import inspect
 import json
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable, Optional, cast
+from types import MappingProxyType
+from typing import Any, Awaitable, Callable, Mapping, Optional, cast
 
-from agentscope.tool import Toolkit
 from agentscope.message import TextBlock, ToolResultState
+from agentscope.tool import RegisteredTool, Toolkit
 from agentscope.tool._response import ToolChunk, ToolResponse
 from jinja2 import Template
 
 from core.harness.execution_manifest import canonical_json, stable_tool_schema_order
-from core.sandbox.permissions.dispatch_models import CURRENT_PERMISSION_TICKET
 from core.llm.tool_permissions import ToolPermissionService
+from core.models.tool_schemas import FrozenToolSchemas
+from core.sandbox.permissions.dispatch_models import CURRENT_PERMISSION_TICKET
 
 
 @dataclass(frozen=True)
 class ExecutionSurfaceSnapshot:
-    """One generation shared by manifest construction and model requests."""
+    """One generation shared by manifest construction, model requests and dispatch.
+
+    Everything that depends only on the enumerated tool set is derived here, once:
+    the canonical schemas (evidence), the schema value every model request of this
+    generation receives, and the name index tool dispatch looks tools up in.
+    """
 
     generation: int
     groups: tuple[str, ...]
     _tool_schemas_json: str
     skill_instructions: Optional[str]
+    # Read-only ``name -> RegisteredTool`` for this generation's groups, ontology
+    # and ``Skill`` filtering applied: what AgentScope's availability check and
+    # ``call_tool`` would otherwise re-enumerate (tools *and* skills) per call.
+    tools: Mapping[str, RegisteredTool]
+    # Decoded once and shared by every model request of this generation; providers
+    # memoize their wire form on it. Read-only by contract (pinned by tests).
+    model_tool_schemas: FrozenToolSchemas
 
     @property
     def tool_schemas(self) -> list[dict[str, Any]]:
-        # AgentScope/provider adapters may normalize dictionaries in place.
-        # Decode a detached copy so the content-addressed snapshot cannot drift.
+        """A detached copy for evidence consumers that build their own structures."""
         return cast(list[dict[str, Any]], json.loads(self._tool_schemas_json))
 
 
 SurfaceListener = Callable[[ExecutionSurfaceSnapshot], Optional[Awaitable[None]]]
 
 
-class OntologyFilteredToolkit(Toolkit):
-    """Hide forbidden tools from both model schemas and dispatch.
+def _error_pair(call_id: str, message: str) -> tuple[ToolChunk, ToolResponse]:
+    chunk = ToolChunk(content=[TextBlock(type="text", text=message)], state=ToolResultState.ERROR)
+    return chunk, ToolResponse(id=call_id).append_chunk(chunk)
 
-    AgentScope currently exposes filtering through its private
-    ``_get_available_tools`` seam.  Keeping the override in this tiny adapter
-    localizes that compatibility dependency and gives the L-a gate a second,
-    independent line of defense.
-    """
+
+class OntologyFilteredToolkit(Toolkit):
+    """Hide forbidden tools from model schemas and enforce final dispatch guards."""
 
     def __init__(self, *args, hidden_tools: set[str] | None = None, **kwargs):
         super().__init__(*args, **kwargs)
@@ -58,15 +70,7 @@ class OntologyFilteredToolkit(Toolkit):
         self._captured_surface_skills = None
         self._tool_permission_service: Optional[ToolPermissionService] = None
 
-    def set_tool_permission_service(
-        self, service: Optional[ToolPermissionService]
-    ) -> None:
-        """Bind the run-scoped final dispatch guard.
-
-        The AgentScope middleware makes the decision before effect journaling;
-        this guard only verifies that the exact name/id/arguments reaching the
-        Toolkit still carry that decision.
-        """
+    def set_tool_permission_service(self, service: Optional[ToolPermissionService]) -> None:
         self._tool_permission_service = service
 
     async def call_tool(self, tool_call, state):  # noqa: ANN001
@@ -74,46 +78,45 @@ class OntologyFilteredToolkit(Toolkit):
             tools = await self._get_available_tools(state.tool_context.activated_groups)
             registered = tools.get(tool_call.name)
             tool = registered.tool if registered is not None else None
-            if tool is not None and tool.is_mcp:
-                allowed = await asyncio.to_thread(self.capability_guard, tool.mcp_name)
-                if not allowed:
-                    chunk = ToolChunk(content=[TextBlock(text="该连接器已停用或当前不可用，本次调用未执行。")], state=ToolResultState.ERROR)
-                    yield chunk
-                    yield ToolResponse(id=tool_call.id).append_chunk(chunk)
-                    return
+            if tool is not None and tool.is_mcp and not await asyncio.to_thread(self.capability_guard, tool.mcp_name):
+                for item in _error_pair(tool_call.id, "该连接器已停用或当前不可用，本次调用未执行。"):
+                    yield item
+                return
         service = self._tool_permission_service
         if service is not None and service.registry.contains(tool_call.name):
             ticket = CURRENT_PERMISSION_TICKET.get()
-            valid = ticket is not None and ticket.active and ticket.matches(tool_call)
-            if valid:
-                spec = service.registry.get(tool_call.name)
-                valid = spec is not None and spec.key == ticket.spec_key
+            spec = service.registry.get(tool_call.name)
+            valid = ticket is not None and ticket.active and ticket.matches(tool_call) and spec is not None and spec.key == ticket.spec_key
             if not valid:
-                message = (
-                    "PermissionEnforcementError: tool dispatch is missing a "
-                    "matching declarative permission ticket"
-                )
-                chunk = ToolChunk(
-                    content=[TextBlock(type="text", text=message)],
-                    state=ToolResultState.ERROR,
-                )
-                response = ToolResponse(id=str(getattr(tool_call, "id", "") or ""))
-                yield chunk
-                yield response.append_chunk(chunk)
+                for item in _error_pair(
+                    str(getattr(tool_call, "id", "") or ""),
+                    "PermissionEnforcementError: tool dispatch is missing a matching declarative permission ticket",
+                ):
+                    yield item
                 return
         async for item in super().call_tool(tool_call, state):
             yield item
 
     async def _get_available_tools(self, groups=None):  # noqa: ANN001
+        """Serve the frozen surface's index; enumerate only outside a live generation.
+
+        AgentScope asks this for every tool call (availability check, then
+        ``call_tool``), and enumeration lists every skill loader — on the desktop a
+        per-skill authorization read — only to decide whether the ``Skill`` viewer
+        exists, a tool this toolkit always hides. Within a generation the answer
+        is fixed; invalidation (plugin activation) drops the snapshot, and the
+        next lookups enumerate again until the next model request re-freezes.
+        """
+        surface = self._execution_surface
+        if surface is not None and surface.groups == self._surface_groups(groups):
+            return surface.tools
+        return await self._enumerate_tools(groups)
+
+    async def _enumerate_tools(self, groups) -> dict[str, RegisteredTool]:  # noqa: ANN001
         tools = await super()._get_available_tools(groups)
-        if not self._ontology_hidden_tools:
-            return tools
-        return {
-            name: tool for name, tool in tools.items() if name not in self._ontology_hidden_tools
-        }
+        return {k: v for k, v in tools.items() if k not in self._ontology_hidden_tools} if self._ontology_hidden_tools else tools
 
     async def _get_available_skills(self, groups=None):  # noqa: ANN001
-        """Keep AgentScope's appended skill prompt stable across loader order."""
         skills = await super()._get_available_skills(groups)
         ordered = {name: skills[name] for name in sorted(skills)}
         if self._capture_surface_skills:
@@ -121,44 +124,28 @@ class OntologyFilteredToolkit(Toolkit):
         return ordered
 
     async def get_tool_schemas(self, groups=None):  # noqa: ANN001
-        """Return a detached copy of the run-scoped frozen schema snapshot."""
-        snapshot = await self.freeze_execution_surface(groups)
-        return snapshot.tool_schemas
+        """Return the frozen generation's shared, read-only model schemas."""
+        return (await self.freeze_execution_surface(groups)).model_tool_schemas
 
     async def get_skill_instructions(self, activated_groups=None) -> Optional[str]:
-        """Use the same group-scoped snapshot as the model's tool schemas."""
-        snapshot = await self.freeze_execution_surface(activated_groups)
-        return snapshot.skill_instructions
+        return (await self.freeze_execution_surface(activated_groups)).skill_instructions
 
     @staticmethod
     def _surface_groups(groups) -> tuple[str, ...]:  # noqa: ANN001
-        return tuple(sorted({str(group) for group in (groups or []) if str(group)}))
+        return tuple(sorted({str(g) for g in (groups or []) if str(g)}))
 
-    async def freeze_execution_surface(
-        self, groups=None
-    ) -> ExecutionSurfaceSnapshot:  # noqa: ANN001
-        """Enumerate tools/skills once and publish an explicit generation.
-
-        ``ManifestBoundAgent`` calls this before AgentScope prepares each model
-        input. Repeated calls for the same, non-invalidated group set replay the
-        exact snapshot; progressive plugin activation explicitly invalidates it.
-        """
+    async def freeze_execution_surface(self, groups=None) -> ExecutionSurfaceSnapshot:  # noqa: ANN001
         normalized_groups = self._surface_groups(groups)
         async with self._execution_surface_lock:
-            current = self._execution_surface
-            if current is not None and current.groups == normalized_groups:
-                return current
-
-            # AgentScope's tool enumeration already calls
-            # ``_get_available_skills`` to decide whether to expose its skill
-            # viewer. Capture that exact result and render the skill prompt
-            # from it, avoiding a second loader/MCP enumeration.
+            if self._execution_surface is not None and self._execution_surface.groups == normalized_groups:
+                return self._execution_surface
             self._captured_surface_skills = None
             self._capture_surface_skills = True
             try:
-                schemas = stable_tool_schema_order(await super().get_tool_schemas(groups))
+                tools = await self._enumerate_tools(groups)
             finally:
                 self._capture_surface_skills = False
+            schemas = stable_tool_schema_order([tool.get_tool_schema() for tool in tools.values()])
             skills = self._captured_surface_skills
             if skills is None:
                 skills = await self._get_available_skills(groups)
@@ -169,22 +156,23 @@ class OntologyFilteredToolkit(Toolkit):
                     skill_viewer=self.builtin_skill_viewer.tool.name,
                 )
             self._execution_surface_generation += 1
+            schemas_json = canonical_json(schemas)
             snapshot = ExecutionSurfaceSnapshot(
                 generation=self._execution_surface_generation,
                 groups=normalized_groups,
-                _tool_schemas_json=canonical_json(schemas),
+                _tool_schemas_json=schemas_json,
                 skill_instructions=skill_instructions,
+                tools=MappingProxyType(tools),
+                model_tool_schemas=FrozenToolSchemas(json.loads(schemas_json)),
             )
             self._execution_surface = snapshot
-            listener = self._execution_surface_listener
-            if listener is not None:
-                result = listener(snapshot)
+            if self._execution_surface_listener is not None:
+                result = self._execution_surface_listener(snapshot)
                 if inspect.isawaitable(result):
                     await result
             return snapshot
 
     def invalidate_execution_surface(self) -> None:
-        """Force the next request to publish a new surface generation."""
         self._execution_surface = None
 
     def set_execution_surface_listener(self, listener: Optional[SurfaceListener]) -> None:

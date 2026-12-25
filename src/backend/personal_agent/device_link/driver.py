@@ -3,6 +3,9 @@
 Runs on the Personal Agent cloud computer and, through the desktop device link, on the
 user's own computer. ``probe`` and ``request_permissions`` are local requests only; the
 device link never accepts them from the cloud.
+
+This one file is copied to the cloud computer and started with ``python -I`` on the desktop,
+so it must import nothing from this repository.
 """
 import base64
 import ctypes
@@ -18,7 +21,14 @@ import tempfile
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
-from personal_agent.constants import DEVICE_KEYS, DEVICE_SKILLS, DEVICE_STEP_FIELDS
+
+# The driver's own copy of DEVICE_KEYS, DEVICE_STEP_FIELDS and DEVICE_SKILLS in
+# personal_agent/constants.py; tests/personal_agent/test_driver_standalone.py keeps them equal.
+_KEYS = {"enter": "enter", "tab": "tab", "escape": "esc", "backspace": "backspace", "ctrl+a": "ctrl+a", "ctrl+c": "ctrl+c", "ctrl+v": "ctrl+v", "alt+left": "alt+left",
+         "up": "up", "down": "down", "left": "left", "right": "right", "home": "home", "end": "end", "delete": "delete", "pageup": "pageup", "pagedown": "pagedown",
+         "ctrl+l": "ctrl+l", "ctrl+t": "ctrl+t", "ctrl+w": "ctrl+w", "ctrl+z": "ctrl+z", "ctrl+x": "ctrl+x", "ctrl+r": "ctrl+r", "ctrl+f": "ctrl+f"}
+_STEP_FIELDS = frozenset({"type", "element", "x", "y", "text", "key", "keys", "amount", "direction", "url", "path"})
+_SKILLS = {"elements": "pa-computer-macos", "pixels": "pa-computer-pixels"}
 
 
 # Key codes per platform. "ctrl+" combinations mean Command on a Mac, as users expect.
@@ -34,6 +44,8 @@ WINDOWS_KEYS = {"enter": [13], "tab": [9], "escape": [27], "backspace": [8], "ct
                 "pageup": [33], "pagedown": [34], "ctrl+l": [17, 76], "ctrl+t": [17, 84], "ctrl+w": [17, 87], "ctrl+z": [17, 90],
                 "ctrl+x": [17, 88], "ctrl+r": [17, 82], "ctrl+f": [17, 70]}
 WINDOWS_MODIFIERS = {"ctrl": 17, "cmd": 17, "alt": 18, "shift": 16}
+APPLICATION_SERVICES = "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices"
+CORE_FOUNDATION = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"
 
 
 def screenshot():
@@ -47,7 +59,7 @@ def screenshot():
             path = Path(folder) / "screen.png"
             subprocess.run(["/usr/sbin/screencapture", "-x", "-m", str(path)], check=True, capture_output=True)
             image = Image.open(path).copy()
-            cg = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+            cg = ctypes.CDLL(APPLICATION_SERVICES)
             class Point(ctypes.Structure): _fields_ = [("x",ctypes.c_double),("y",ctypes.c_double)]
             class Size(ctypes.Structure): _fields_ = [("width",ctypes.c_double),("height",ctypes.c_double)]
             class Rect(ctypes.Structure): _fields_ = [("origin",Point),("size",Size)]
@@ -105,7 +117,7 @@ def _web_address(url):
 
 
 def _hotkey(keys):
-    part = lambda key: isinstance(key, str) and (key in MODIFIERS or key in DEVICE_KEYS or (len(key) == 1 and key.isascii() and key.isalnum()))
+    part = lambda key: isinstance(key, str) and (key in MODIFIERS or key in _KEYS or (len(key) == 1 and key.isascii() and key.isalnum()))
     return isinstance(keys, list) and 1 <= len(keys) <= 4 and all(map(part, keys))
 
 
@@ -119,7 +131,7 @@ def chord(keys):
 def step_problem(step, elements):
     """Why one step cannot run, or None. ``elements`` is True on the accessibility path."""
     if not isinstance(step, dict) or step.get("type") not in STEP_TYPES: return "unknown step type"
-    if set(step) - DEVICE_STEP_FIELDS: return "unknown field " + sorted(set(step) - DEVICE_STEP_FIELDS)[0]
+    if set(step) - _STEP_FIELDS: return "unknown field " + sorted(set(step) - _STEP_FIELDS)[0]
     kind, has = step["type"], step.__contains__
     if not elements and (kind in ("set_value", "menu") or has("element")): return NEEDS_ELEMENTS
     checks = (
@@ -127,7 +139,7 @@ def step_problem(step, elements):
         (any(has(axis) and not _integer(step[axis], 0, 10000) for axis in "xy") or has("x") != has("y"), "x and y must both be integers from 0 to 10000"),
         (kind in ("click", "double_click", "right_click", "move") and not has("element") and not (has("x") and has("y")), kind + " needs element, or x and y"),
         (kind in ("type", "set_value") and not (isinstance(step.get("text"), str) and len(step["text"]) <= 10000), kind + " needs text of at most 10000 characters"),
-        (kind == "key" and step.get("key") not in DEVICE_KEYS, "key must be one of " + ", ".join(sorted(DEVICE_KEYS))),
+        (kind == "key" and step.get("key") not in _KEYS, "key must be one of " + ", ".join(sorted(_KEYS))),
         (kind == "hotkey" and not _hotkey(step.get("keys")), "keys must be 1 to 4 of cmd, ctrl, alt, shift, a letter or digit, or a named key"),
         (kind == "scroll" and has("amount") and not _integer(step["amount"], -100, 100), "amount must be an integer from -100 to 100"),
         (kind == "scroll" and has("direction") and step["direction"] not in ("up", "down", "left", "right"), "direction must be up, down, left or right"),
@@ -234,7 +246,6 @@ def native_action(action):
                 # The container is the isolation boundary. Never use this on a user device.
                 command += ["--no-sandbox", "--test-type", "--disable-dev-shm-usage"]
             process = subprocess.Popen([*command, action["url"]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            import time
             time.sleep(0.5)
             if process.poll() not in (None, 0): raise RuntimeError("Browser failed to start")
         else: webbrowser.open(action["url"])
@@ -248,11 +259,11 @@ def native_action(action):
             # Scroll the content under the given point, not wherever the pointer was left.
             if "x" in action and "y" in action: gui.moveTo(action["x"], action["y"])
             gui.scroll(int(action.get("amount", 1)))
-        elif kind == "key": gui.hotkey(*DEVICE_KEYS[action["key"]].split("+"))
+        elif kind == "key": gui.hotkey(*_KEYS[action["key"]].split("+"))
         elif kind == "hotkey":
             # Linux has no Command key: cmd means Ctrl, as in the single-key table.
             modifiers, name = chord(action["keys"])
-            gui.hotkey(*["ctrl" if key == "cmd" else key for key in modifiers], DEVICE_KEYS.get(name, name.lower()))
+            gui.hotkey(*["ctrl" if key == "cmd" else key for key in modifiers], _KEYS.get(name, name.lower()))
         elif kind == "type":
             text = action.get("text", "")
             if all(32 <= ord(char) < 127 or char in "\n\t" for char in text):
@@ -266,14 +277,14 @@ def native_action(action):
                 gui.hotkey("shift", "insert")
         return
     if system == "Darwin":
-        cg = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+        cg = ctypes.CDLL(APPLICATION_SERVICES)
         class Point(ctypes.Structure): _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
         cg.CGEventCreateMouseEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint32, Point, ctypes.c_uint32]
         cg.CGEventCreateMouseEvent.restype = ctypes.c_void_p
         cg.CGEventPost.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
         cg.CGEventCreateKeyboardEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint16, ctypes.c_bool]
         cg.CGEventCreateKeyboardEvent.restype = ctypes.c_void_p
-        cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+        cf = ctypes.CDLL(CORE_FOUNDATION)
         cf.CFRelease.argtypes = [ctypes.c_void_p]
         def post(event):
             if not event: raise RuntimeError("Input permission unavailable")
@@ -296,16 +307,13 @@ def native_action(action):
             event = cg.CGEventCreateKeyboardEvent(None, 0, True)
             cg.CGEventKeyboardSetUnicodeString(event, len(codes), codes); post(event)
             post(cg.CGEventCreateKeyboardEvent(None, 0, False))
-        elif kind == "key":
-            code, flags = MAC_KEYS[action["key"]]
-            cg.CGEventSetFlags.argtypes = [ctypes.c_void_p, ctypes.c_uint64]
-            for down in (True,False):
-                event = cg.CGEventCreateKeyboardEvent(None,code,down)
-                cg.CGEventSetFlags(event,flags); post(event)
-        elif kind == "hotkey":
-            modifiers, name = chord(action["keys"])
-            flags = sum(MAC_FLAGS[modifier] for modifier in set(modifiers))
-            code = MAC_CHARS[name.lower()] if len(name) == 1 else MAC_KEYS[name][0]
+        elif kind in {"key", "hotkey"}:
+            if kind == "key":
+                code, flags = MAC_KEYS[action["key"]]
+            else:
+                modifiers, name = chord(action["keys"])
+                flags = sum(MAC_FLAGS[modifier] for modifier in set(modifiers))
+                code = MAC_CHARS[name.lower()] if len(name) == 1 else MAC_KEYS[name][0]
             cg.CGEventSetFlags.argtypes = [ctypes.c_void_p, ctypes.c_uint64]
             for down in (True, False):
                 event = cg.CGEventCreateKeyboardEvent(None, code, down)
@@ -344,22 +352,17 @@ def native_action(action):
                 for flag in (4,6):
                     item=Input(type=1,u=Union(ki=Keyboard(scan=code,flags=flag)))
                     if user.SendInput(1,ctypes.byref(item),ctypes.sizeof(item)) != 1: raise RuntimeError("Input permission unavailable")
-        elif kind == "key":
-            values=WINDOWS_KEYS[action["key"]]
-            for key in values: user.keybd_event(key,0,0,0)
-            for key in reversed(values): user.keybd_event(key,0,2,0)
-        elif kind == "hotkey":
-            # Windows has no Command key: cmd means Ctrl, as in the single-key table.
-            modifiers, name = chord(action["keys"])
-            values = [WINDOWS_MODIFIERS[key] for key in modifiers] + [ord(name.upper()) if len(name) == 1 else WINDOWS_KEYS[name][0]]
+        elif kind in {"key", "hotkey"}:
+            if kind == "key":
+                values=WINDOWS_KEYS[action["key"]]
+            else:
+                # Windows has no Command key: cmd means Ctrl, as in the single-key table.
+                modifiers, name = chord(action["keys"])
+                values = [WINDOWS_MODIFIERS[key] for key in modifiers] + [ord(name.upper()) if len(name) == 1 else WINDOWS_KEYS[name][0]]
             for key in values: user.keybd_event(key,0,0,0)
             for key in reversed(values): user.keybd_event(key,0,2,0)
         return
     raise RuntimeError("Unsupported device platform")
-
-
-APPLICATION_SERVICES = "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices"
-CORE_FOUNDATION = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"
 
 
 def mac_permissions(prompt=False):
@@ -393,12 +396,10 @@ def probe():
     system = platform.system()
     if system == "Darwin":
         return {"control": True, "permissions": mac_permissions()}
-    if system == "Windows":
-        return {"control": True, "permissions": None}
     if system == "Linux":
         from importlib.util import find_spec
         return {"control": bool(os.environ.get("DISPLAY")) and find_spec("pyautogui") is not None, "permissions": None}
-    return {"control": False, "permissions": None}
+    return {"control": system == "Windows", "permissions": None}
 
 
 def request_permissions():
@@ -438,7 +439,7 @@ PLATFORMS = {"Darwin": "macos", "Windows": "windows", "Linux": "linux"}
 def as_read(observation):
     """An observation in the ``read`` receipt shape (contract A.4, pixels mode)."""
     return {**observation, "mode": "pixels", "platform": PLATFORMS.get(platform.system(), "linux"),
-            "skill": DEVICE_SKILLS["pixels"], "window": "screen", "app": None, "title": None, "windows": [],
+            "skill": _SKILLS["pixels"], "window": "screen", "app": None, "title": None, "windows": [],
             "snapshot_id": observation["observation_id"], "elements": None, "truncated": False,
             "invalidated_snapshot_ids": [], "degraded_reason": None, "media_type": "image/png"}
 

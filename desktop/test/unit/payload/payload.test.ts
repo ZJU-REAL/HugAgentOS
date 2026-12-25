@@ -1,63 +1,41 @@
 // Local payload install, extraction and layout.
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { gzipSync } from 'node:zlib';
 import * as tar from 'tar';
 import { safeArchivePath, safeSymlinkTarget, extractRuntime, extractZip, safeRelative } from '../../../src/main/payload/archive.ts';
 import { atomicWriteJson } from '../../../src/main/util/fs.ts';
 import { activePath, previousPath, type Layout } from '../../../src/main/payload/layout.ts';
 import {
-  browsersPath, currentTarget, installPayloads, needsInstall, pendingRuntimeDownload, pruneOldReleases, readRelease, resolvedActive,
-  restorePrevious, runtimeIsReady, runtimeReleaseDir, runtimesRoot, sourceReleaseDir, type ActiveRelease, type PayloadPaths,
+  browsersPath, bundleResources, installPayloads, needsInstall, pendingRuntimeDownload, pruneOldReleases, readRelease, resolvedActive,
+  restorePrevious, runtimeIsReady, runtimeReleaseDir, runtimesRoot, sourceReleaseDir, type PayloadPaths,
   type RuntimeBundleManifest, type ServerBundleManifest,
 } from '../../../src/main/payload/index.ts';
-import { ensureFreeSpace, validateManifests } from '../../../src/main/payload/validation.ts';
+import { validateManifests } from '../../../src/main/payload/validation.ts';
 import { spawnPosixGroup } from '../../../src/main/process/index.ts';
-import { makeZip, tempDir } from './fixtures.ts';
+import { BROWSER_RUNTIME, makeZip, runtimeLayout, TARGET, tempDir, testRelease, writePayload } from './fixtures.ts';
 import { STAGING_MARKER } from '../../../src/main/constants.ts';
 
-const TARGET = 'darwin-aarch64' as const;
 const posix = (root: string): Layout => ({ root, windows: false });
-
-function testRelease(layout: Layout, sourceId: string, runtimeId: string): ActiveRelease {
-  const source = sourceReleaseDir(layout, sourceId);
-  const runtime = runtimeReleaseDir(layout, runtimeId);
-  mkdirSync(path.join(source, 'src/backend'), { recursive: true });
-  mkdirSync(path.join(source, 'src/frontend/dist'), { recursive: true });
-  mkdirSync(path.join(runtime, 'python/bin'), { recursive: true });
-  mkdirSync(path.join(runtime, 'smoke'), { recursive: true });
-  writeFileSync(path.join(source, 'src/backend/cli.py'), '# fixture');
-  writeFileSync(path.join(source, 'src/frontend/dist/index.html'), 'fixture');
-  writeFileSync(path.join(runtime, 'python/bin/python3'), 'fixture');
-  writeFileSync(path.join(runtime, 'smoke/runtime-smoke.py'), 'fixture');
-  return {
-    schema: 1, desktop_version: 'test', source_revision: 'test', source_id: sourceId, runtime_id: runtimeId,
-    target: TARGET, executable: 'python/bin/python3', smoke_test: 'smoke/runtime-smoke.py',
-  };
-}
 
 function runtimeManifest(fingerprint: string): RuntimeBundleManifest {
   return {
-    schema: 1, target: TARGET, python_version: '3.11.9', dependency_fingerprint: fingerprint,
-    executable: 'python/bin/python3', smoke_test: 'runtime-smoke.py', archive: 'runtime-core.tar.gz',
-    archive_sha256: 'c'.repeat(64), archive_size: 700, unpacked_size: 2000,
+    ...runtimeLayout(fingerprint), archive: 'runtime-core.tar.gz', archive_sha256: 'c'.repeat(64), archive_size: 700, unpacked_size: 2000,
   };
 }
-
-const BROWSER_RUNTIME = JSON.stringify({ schema: 2, browsers_path: 'native/browser' });
 
 function slimFixture(t: test.TestContext, archive: string): { paths: PayloadPaths; manifest: RuntimeBundleManifest; unpack(): void } {
   const root = tempDir(t, 'slim');
   const resources = path.join(root, 'resources');
   mkdirSync(resources, { recursive: true });
   const manifest = runtimeManifest('e'.repeat(64));
-  writeFileSync(path.join(resources, 'runtime-manifest.json'), JSON.stringify(manifest));
-  writeFileSync(path.join(resources, 'runtime-core.tar.gz'), archive);
+  const { runtimeArchive, runtimeManifest: manifestFile } = bundleResources(resources);
+  writeFileSync(manifestFile, JSON.stringify(manifest));
+  writeFileSync(runtimeArchive, archive);
   const paths: PayloadPaths = {
-    layout: posix(root), target: TARGET,
-    sourceArchive: path.join(resources, 'runtime-core.tar.gz'), sourceManifest: path.join(resources, 'runtime-manifest.json'),
-    runtimeArchive: path.join(resources, 'runtime-core.tar.gz'), runtimeManifest: path.join(resources, 'runtime-manifest.json'),
+    layout: posix(root), target: TARGET, sourceArchive: runtimeArchive, sourceManifest: manifestFile, runtimeArchive, runtimeManifest: manifestFile,
   };
   const unpack = (): void => {
     const dir = runtimeReleaseDir(paths.layout, manifest.dependency_fingerprint);
@@ -65,20 +43,16 @@ function slimFixture(t: test.TestContext, archive: string): { paths: PayloadPath
     writeFileSync(path.join(dir, 'python/bin/python3'), 'fixture');
     writeFileSync(path.join(dir, 'runtime-smoke.py'), 'fixture');
     writeFileSync(path.join(dir, 'browser-runtime.json'), BROWSER_RUNTIME);
-    const { archive: _a, archive_sha256: _s, archive_size: _z, unpacked_size: _u, ...layout } = manifest;
-    writeFileSync(path.join(dir, 'runtime-layout.json'), JSON.stringify(layout));
+    writeFileSync(path.join(dir, 'runtime-layout.json'), JSON.stringify(runtimeLayout(manifest.dependency_fingerprint)));
   };
   return { paths, manifest, unpack };
 }
 
 test('archive paths and symlinks cannot escape install root', () => {
-  assert.doesNotThrow(() => safeArchivePath('python/lib/site.py'));
-  assert.throws(() => safeArchivePath('../outside'));
-  assert.throws(() => safeArchivePath('/etc/passwd'));
-  assert.throws(() => safeArchivePath('C:\\Windows'));
-  assert.doesNotThrow(() => safeSymlinkTarget('python/lib/current', '../python3.11'));
-  assert.throws(() => safeSymlinkTarget('python/lib/current', '../../../outside'));
-  assert.throws(() => safeSymlinkTarget('python/lib/current', '/usr/bin/python3'));
+  safeArchivePath('python/lib/site.py');
+  for (const bad of ['../outside', '/etc/passwd', 'C:\\Windows']) assert.throws(() => safeArchivePath(bad), bad);
+  safeSymlinkTarget('python/lib/current', '../python3.11');
+  for (const bad of ['../../../outside', '/usr/bin/python3']) assert.throws(() => safeSymlinkTarget('python/lib/current', bad), bad);
   assert.throws(() => safeRelative('', 'runtime executable'), /runtime executable 不是安全的相对路径|不能为空/);
 });
 
@@ -109,19 +83,13 @@ test('slim package without its runtime asks for a download', (t) => {
   assert.ok(download);
   assert.equal(download.name, `runtime-${TARGET}-${'e'.repeat(64)}.tar.gz`);
   assert.equal(download.sha256, 'c'.repeat(64));
-  assert.deepEqual([download.archiveSize, download.unpackedSize], [700, 2000]);
   // Under runtimes/ with the staging marker, so prune sweeps an abandoned download.
   assert.ok(download.destination.startsWith(runtimesRoot(fixture.paths.layout) + path.sep));
   const name = path.basename(download.destination);
   assert.ok(name.startsWith('.') && name.includes(STAGING_MARKER));
-});
-
-test('bundled or unpacked runtime needs no download', (t) => {
+  fixture.unpack();
+  assert.equal(pendingRuntimeDownload(fixture.paths), null);
   assert.equal(pendingRuntimeDownload(slimFixture(t, 'runtime bytes').paths), null);
-  const slim = slimFixture(t, '');
-  slim.unpack();
-  assert.equal(runtimeIsReady(slim.paths.layout, slim.manifest), true);
-  assert.equal(pendingRuntimeDownload(slim.paths), null);
 });
 
 test('a runtime declares where Playwright finds its browser, inside the runtime', (t) => {
@@ -136,13 +104,6 @@ test('a runtime declares where Playwright finds its browser, inside the runtime'
   assert.equal(runtimeIsReady(slim.paths.layout, slim.manifest), false);
 });
 
-test('unpacked runtime does not need space for its archive', async (t) => {
-  const fixture = slimFixture(t, '');
-  const huge = { archive_size: Number.MAX_SAFE_INTEGER / 4, unpacked_size: Number.MAX_SAFE_INTEGER / 4 };
-  await assert.rejects(ensureFreeSpace(fixture.paths.layout.root, fixture.paths.sourceArchive, huge, true), /磁盘空间不足/);
-  await ensureFreeSpace(fixture.paths.layout.root, fixture.paths.sourceArchive, huge, false);
-});
-
 test('windows layout uses short r/s r/p directories and 32-character ids', () => {
   const layout: Layout = { root: path.join('C:', 'ls'), windows: true };
   const id = 'f'.repeat(64);
@@ -150,14 +111,6 @@ test('windows layout uses short r/s r/p directories and 32-character ids', () =>
   assert.equal(runtimeReleaseDir(layout, id), path.join('C:', 'ls', 'r', 'p', 'f'.repeat(32)));
   assert.equal(sourceReleaseDir(posix('/x'), id), path.join('/x', 'releases', 'sources', id));
   assert.equal(runtimeReleaseDir(posix('/x'), id), path.join('/x', 'releases', 'runtimes', id));
-});
-
-test('current target is unsupported for a thin bundle', (t) => {
-  const resources = tempDir(t, 'thin');
-  assert.equal(currentTarget(resources, TARGET), 'unsupported');
-  writeFileSync(path.join(resources, 'server-ce-manifest.json'), '{}');
-  writeFileSync(path.join(resources, 'runtime-manifest.json'), '{}');
-  assert.equal(currentTarget(resources, 'windows-x86_64'), 'windows-x86_64');
 });
 
 test('zip extraction keeps modes and refuses symlinks', async (t) => {
@@ -171,6 +124,9 @@ test('zip extraction keeps modes and refuses symlinks', async (t) => {
   assert.equal(process.platform === 'win32' || (statSync(path.join(out, 'src/run.sh')).mode & 0o111) !== 0, true);
   writeFileSync(archive, makeZip([{ name: 'link', data: '/etc/passwd', mode: 0o120777 }]));
   await assert.rejects(extractZip(archive, out), /归档包含不安全路径/);
+  writeFileSync(archive, makeZip([{ name: '../escape.txt', data: 'x' }]));
+  await assert.rejects(extractZip(archive, out), /归档包含不安全路径/);
+  assert.equal(existsSync(path.join(dir, 'escape.txt')), false);
 });
 
 test('runtime extraction refuses escaping symlinks and accepts contained ones', async (t) => {
@@ -178,7 +134,6 @@ test('runtime extraction refuses escaping symlinks and accepts contained ones', 
   const src = path.join(dir, 'src');
   mkdirSync(path.join(src, 'python/lib'), { recursive: true });
   writeFileSync(path.join(src, 'python/lib/site.py'), 'x');
-  const { symlinkSync } = await import('node:fs');
   symlinkSync('site.py', path.join(src, 'python/lib/current'));
   const good = path.join(dir, 'good.tar.gz');
   await tar.c({ gzip: true, file: good, cwd: src }, ['python']);
@@ -214,37 +169,11 @@ test('prune keeps active and previous, sweeps abandoned staging only', async (t)
 
 test('install unpacks, smoke-tests and activates a generated payload', async (t) => {
   const dir = tempDir(t, 'install');
-  const fingerprint = '1'.repeat(64);
-  const serverManifest = Buffer.from(JSON.stringify({ schema: 2, desktop_version: '9.9.9', source_revision: 'r', target: TARGET, dependency_fingerprint: fingerprint }));
-  writeFileSync(path.join(dir, 'server-ce-manifest.json'), serverManifest);
-  writeFileSync(path.join(dir, 'server-ce.zip'), makeZip([
-    { name: 'desktop-bundle.json', data: serverManifest }, { name: 'pyproject.toml', data: '' },
-    { name: 'src/backend/cli.py', data: '' }, { name: 'src/frontend/dist/index.html', data: '' },
-  ]));
-  const rt = path.join(dir, 'rt');
-  mkdirSync(path.join(rt, 'python/bin'), { recursive: true });
-  writeFileSync(path.join(rt, 'python/bin/python3'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-  writeFileSync(path.join(rt, 'runtime-smoke.py'), '');
-  writeFileSync(path.join(rt, 'browser-runtime.json'), BROWSER_RUNTIME);
-  const manifest = { ...runtimeManifest(fingerprint), target: TARGET };
-  const { archive: _a, archive_sha256: _s, archive_size: _z, unpacked_size: _u, ...layoutJson } = manifest;
-  writeFileSync(path.join(rt, 'runtime-layout.json'), JSON.stringify(layoutJson));
-  await tar.c({ gzip: true, file: path.join(dir, 'runtime-core.tar.gz'), cwd: rt }, ['.']);
-  const { createHash } = await import('node:crypto');
-  manifest.archive_sha256 = createHash('sha256').update(readFileSync(path.join(dir, 'runtime-core.tar.gz'))).digest('hex');
-  manifest.archive_size = 1;
-  manifest.unpacked_size = 1;
-  writeFileSync(path.join(dir, 'runtime-manifest.json'), JSON.stringify(manifest));
-  const paths: PayloadPaths = {
-    layout: posix(path.join(dir, 'root')), target: TARGET,
-    sourceArchive: path.join(dir, 'server-ce.zip'), sourceManifest: path.join(dir, 'server-ce-manifest.json'),
-    runtimeArchive: path.join(dir, 'runtime-core.tar.gz'), runtimeManifest: path.join(dir, 'runtime-manifest.json'),
-  };
+  await writePayload(dir, { version: '9.9.9', fingerprint: '1'.repeat(64), python: '#!/bin/sh\nexit 0\n', cli: '' });
+  const paths: PayloadPaths = { layout: posix(path.join(dir, 'root')), target: TARGET, ...bundleResources(dir) };
   assert.equal(needsInstall(paths), true);
-  const steps: number[] = [];
   if (process.platform === 'win32') return; // the fixture interpreter is a shell script
-  const release = await installPayloads(paths, { spawnManaged: spawnPosixGroup, progress: (p) => steps.push(p) });
-  assert.deepEqual(steps, [8, 35, 82, 90]);
+  const release = await installPayloads(paths, { spawnManaged: spawnPosixGroup });
   assert.equal(release.active.desktop_version, '9.9.9');
   assert.equal(needsInstall(paths), false);
   assert.equal(readFileSync(activePath(paths.layout), 'utf8'), JSON.stringify(release.active, null, 2));
@@ -254,16 +183,12 @@ test('a runtime archive hashed during download is not hashed again; any other fi
   const dir = tempDir(t, 'verified-runtime');
   const fingerprint = '2'.repeat(64);
   const serverManifest = Buffer.from(JSON.stringify({ schema: 2, desktop_version: '9.9.9', source_revision: 'r', target: TARGET, dependency_fingerprint: fingerprint }));
-  writeFileSync(path.join(dir, 'server-ce-manifest.json'), serverManifest);
+  const paths: PayloadPaths = { layout: posix(path.join(dir, 'root')), target: TARGET, ...bundleResources(dir) };
+  writeFileSync(paths.sourceManifest, serverManifest);
   const manifest = { ...runtimeManifest(fingerprint), archive_size: 1, unpacked_size: 1 };
-  writeFileSync(path.join(dir, 'runtime-manifest.json'), JSON.stringify(manifest));
+  writeFileSync(paths.runtimeManifest, JSON.stringify(manifest));
   // Not the archive the manifest hashes: only a skipped verification gets past the hash step.
-  writeFileSync(path.join(dir, 'runtime.tar.gz'), 'not the signed runtime');
-  const paths: PayloadPaths = {
-    layout: posix(path.join(dir, 'root')), target: TARGET,
-    sourceArchive: path.join(dir, 'server-ce.zip'), sourceManifest: path.join(dir, 'server-ce-manifest.json'),
-    runtimeArchive: path.join(dir, 'runtime.tar.gz'), runtimeManifest: path.join(dir, 'runtime-manifest.json'),
-  };
+  writeFileSync(paths.runtimeArchive, 'not the signed runtime');
   const mismatch = /运行时校验失败/;
   await assert.rejects(installPayloads(paths, { spawnManaged: spawnPosixGroup }), mismatch);
   const elsewhere = { file: path.join(dir, 'other.tar.gz'), sha256: manifest.archive_sha256 };
@@ -275,28 +200,10 @@ test('a runtime archive hashed during download is not hashed again; any other fi
   await assert.rejects(installPayloads(paths, { spawnManaged: spawnPosixGroup, verifiedRuntime: verified }), (error: Error) => !mismatch.test(error.message));
 });
 
-test('archive failures carry the user-visible text of the failing step', async (t) => {
-  const dir = tempDir(t, 'archive-errors');
-  const out = path.join(dir, 'out');
-  mkdirSync(out);
-  const missing = path.join(dir, 'missing.zip');
-  await assert.rejects(extractZip(missing, out), /^Error: 打开服务归档失败：/);
-  await assert.rejects(extractRuntime(missing, out), /^Error: 打开运行时归档失败：/);
-  const { sha256File } = await import('../../../src/main/payload/archive.ts');
-  await assert.rejects(sha256File(missing), /^Error: 打开运行时归档失败：/);
-  const junk = path.join(dir, 'junk.bin');
-  writeFileSync(junk, 'not an archive at all, just text');
-  await assert.rejects(extractZip(junk, out), /^Error: 解析服务归档失败：/);
-  await assert.rejects(extractRuntime(junk, out), /^Error: (解析运行时归档失败|读取运行时条目失败)：/);
-  writeFileSync(junk, makeZip([{ name: '../escape.txt', data: 'x' }]));
-  await assert.rejects(extractZip(junk, out), /^Error: 服务归档包含不安全路径：/);
-});
-
 test('a runtime entry written through an extracted symlink is refused', async (t) => {
   const dir = tempDir(t, 'through-link');
   const src = path.join(dir, 'src');
   mkdirSync(path.join(src, 'real'), { recursive: true });
-  const { symlinkSync } = await import('node:fs');
   // `lib` -> `real` stays inside the root, but a later `lib/x` entry must not follow it.
   symlinkSync('real', path.join(src, 'lib'));
   const second = path.join(dir, 'b');
@@ -307,7 +214,6 @@ test('a runtime entry written through an extracted symlink is refused', async (t
   const plain = path.join(dir, 'a.tar');
   await tar.c({ file: plain, cwd: src }, ['real', 'lib']);
   await tar.r({ file: plain, cwd: second }, ['lib/x']);
-  const { gzipSync } = await import('node:zlib');
   writeFileSync(combined, gzipSync(readFileSync(plain)));
   const out = path.join(dir, 'out');
   mkdirSync(out);

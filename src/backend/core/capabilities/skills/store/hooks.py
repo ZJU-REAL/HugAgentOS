@@ -16,7 +16,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from sqlalchemy import event
 from sqlalchemy.orm import Session
 
-from core.db.capability_revision import _table_name
+from core.db.revision_commit import table_name
 
 logger = logging.getLogger(__name__)
 
@@ -117,15 +117,15 @@ def drain(timeout: float = 60.0) -> None:
 
 
 def _skill_ids(objects) -> set[str]:
-    return {str(o.skill_id) for o in objects if _table_name(o) == _TABLE and getattr(o, "skill_id", None)}
+    return {str(o.skill_id) for o in objects if table_name(o) == _TABLE and getattr(o, "skill_id", None)}
 
 
 @event.listens_for(Session, "before_flush")
 def _collect(session, _flush_context, _instances) -> None:
     touched = _skill_ids(session.new) | _skill_ids(session.deleted) | _skill_ids(
-        o for o in session.dirty if _table_name(o) == _TABLE and session.is_modified(o))
+        o for o in session.dirty if table_name(o) == _TABLE and session.is_modified(o))
     if touched:
-        session.info.setdefault(_IDS, set()).update(touched)
+        queue(session, touched)
 
 
 @event.listens_for(Session, "do_orm_execute")

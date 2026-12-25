@@ -1,114 +1,59 @@
-"""Context-scoped ordering rules and materialisation.
-
-These cover the mechanism the before/after benchmark exposed: the loop produced
-candidates but nothing reached the runtime, and once it did, transfer was
-blocked by an over-broad conflict veto.
-"""
-from core.evolution.cycle import ordering as ordering_module
-from core.evolution.cycle import promotion_types as promotion_types_module
+"""Context-scoped ordering rules: valid where observed, never guessed elsewhere."""
 
 import pytest
 
-from core.evolution.cycle import promotion as P
+from core.evolution.cycle import ordering
+from core.evolution.cycle.promotion_types import OrderingConstraint
 
 
-# ── Context-scoped ordering constraints ──────────────────────────────────────
+def _episodes(count, task_type, tools, verdict="success"):
+    return [{"verdict": verdict, "task_type": task_type, "tool_sequence": tools}] * count
 
 
-def _episodes():
-    return (
-        [
-            {
-                "verdict": "success",
-                "task_type": "industry_report",
-                "tool_sequence": ["company_verify", "db_query", "chart_render", "doc_export"],
-            }
-        ]
-        * 8
-        + [
-            {
-                "verdict": "success",
-                "task_type": "finance",
-                "tool_sequence": ["company_verify", "db_query", "risk_score"],
-            }
-        ]
-        * 6
-        + [
-            {
-                "verdict": "success",
-                "task_type": "trap",
-                "tool_sequence": ["db_query", "company_verify", "doc_export"],
-            }
-        ]
-        * 4
-    )
-
-
-def _rule(constraints, before, after):
-    return next(
-        (c for c in constraints if c.before == before and c.after == after), None
-    )
+def _rule(episodes, before, after, **kwargs):
+    constraints = ordering.extract_ordering_constraints(episodes, **kwargs)
+    return next((c for c in constraints if (c.before, c.after) == (before, after)), None)
 
 
 def test_a_rule_contradicted_elsewhere_is_scoped_rather_than_discarded():
-    """A global veto threw away rules that were valid where they were observed."""
-    rule = _rule(ordering_module.extract_ordering_constraints(_episodes()), "company_verify", "db_query")
-    assert rule is not None
+    episodes = (
+        _episodes(8, "industry_report", ["verify", "query", "chart"])
+        + _episodes(6, "finance", ["verify", "query", "risk_score"])
+        + _episodes(4, "trap", ["query", "verify", "export"])
+    )
+    rule = _rule(episodes, "verify", "query")
     assert set(rule.validated_in) == {"industry_report", "finance"}
     assert "trap" in rule.contradicted_in
-
-
-def test_a_scoped_rule_applies_only_where_it_was_validated():
-    rule = _rule(ordering_module.extract_ordering_constraints(_episodes()), "company_verify", "db_query")
-    tools = ["company_verify", "db_query", "risk_score"]
+    tools = ["verify", "query"]
     assert rule.applies_to(tools, "finance") is True
-    assert rule.applies_to(["company_verify", "db_query", "doc_export"], "trap") is False
-
-
-def test_a_rule_known_to_flip_is_not_extrapolated_to_an_unseen_context():
-    """Guessing is exactly what a rule with a known exception must not do."""
-    rule = _rule(ordering_module.extract_ordering_constraints(_episodes()), "company_verify", "db_query")
-    assert rule.applies_to(["company_verify", "db_query"], "never_seen_before") is False
+    assert rule.applies_to(tools, "trap") is False
+    # A rule with a known exception is not extrapolated.
+    assert rule.applies_to(tools, "never_seen_before") is False
 
 
 def test_an_uncontradicted_rule_does_extend_to_unseen_contexts():
-    episodes = [
-        {
-            "verdict": "success",
-            "task_type": f"type-{i % 3}",
-            "tool_sequence": ["a", "b", "c"],
-        }
-        for i in range(9)
-    ]
-    rule = _rule(ordering_module.extract_ordering_constraints(episodes, min_contexts=1), "a", "b")
-    assert rule is not None and rule.contradicted_in == ()
+    episodes = [e for i in range(3) for e in _episodes(3, f"type-{i}", ["a", "b", "c"])]
+    rule = _rule(episodes, "a", "b", min_contexts=1)
+    assert rule.contradicted_in == ()
     assert rule.applies_to(["a", "b"], "brand_new_type") is True
 
 
-def test_a_pair_that_flips_within_one_task_type_is_dropped_for_that_type():
-    """No context resolves it, so majority-voting would just break the minority."""
-    episodes = (
-        [{"verdict": "success", "task_type": "mixed", "tool_sequence": ["a", "b"]}] * 6
-        + [{"verdict": "success", "task_type": "mixed", "tool_sequence": ["b", "a"]}] * 6
-    )
-    constraints = ordering_module.extract_ordering_constraints(episodes, min_contexts=1)
-    assert _rule(constraints, "a", "b") is None
-    assert _rule(constraints, "b", "a") is None
-
-
-def test_failed_episodes_are_not_treated_as_evidence():
-    episodes = [
-        {"verdict": "failed", "task_type": "t", "tool_sequence": ["a", "b"]}
-    ] * 20
-    assert ordering_module.extract_ordering_constraints(episodes, min_contexts=1) == []
+@pytest.mark.parametrize(
+    "episodes",
+    [
+        # Majority-voting a pair that flips within one task type would break the minority.
+        pytest.param(
+            _episodes(6, "mixed", ["a", "b"]) + _episodes(6, "mixed", ["b", "a"]), id="flips"
+        ),
+        pytest.param(_episodes(20, "t", ["a", "b"], verdict="failed"), id="failed_episodes"),
+    ],
+)
+def test_unreliable_evidence_yields_no_rule(episodes):
+    assert ordering.extract_ordering_constraints(episodes, min_contexts=1) == []
 
 
 def test_constraints_reorder_only_what_they_constrain():
-    rule = promotion_types_module.OrderingConstraint(before="verify", after="query", support=9, contexts=2)
-    ordered = ordering_module.apply_ordering_constraints(["query", "chart", "verify", "export"], [rule])
+    rule = OrderingConstraint(before="verify", after="query", support=9, contexts=2)
+    ordered = ordering.apply_ordering_constraints(["query", "chart", "verify", "export"], [rule])
     assert ordered.index("verify") < ordered.index("query")
-    # Unconstrained pairs keep their relative order — applying one rule must not
-    # silently reshuffle everything else.
     assert ordered.index("chart") < ordered.index("export")
-
-

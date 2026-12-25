@@ -1,13 +1,13 @@
 """Per-model effort settings at configuration and model-request boundaries."""
-
 import json
+
 import httpx
 import pytest
 from agentscope.message import Msg, TextBlock
 from core.db.models import ModelProvider
 from core.models.chat_models import build_model_for_mode
-from core.models.providers.registry import validate_payload
 from core.models.config import ResolvedModelConfig
+from core.models.providers.registry import validate_payload
 from core.models.selection import list_user_selectable_models
 
 CONFIG = {
@@ -23,22 +23,15 @@ CONFIG = {
 
 
 def test_config_rejects_a_default_not_in_enabled_levels():
-    invalid = {**CONFIG, "default_reasoning_effort": "medium"}
-    assert validate_payload("openai_compatible", "chat", invalid) is not None
+    assert validate_payload("openai_compatible", "chat", {**CONFIG, "default_reasoning_effort": "medium"}) is not None
 
 
 def test_selectable_model_exposes_configured_levels_without_credentials(db_session):
     db_session.add(
         ModelProvider(
-            provider_id="effort-model",
-            display_name="Effort",
-            provider_type="chat",
-            provider="openai_compatible",
-            base_url="http://model.test/v1",
-            api_key="secret",
-            model_name="effort",
-            extra_config=CONFIG,
-            is_active=True,
+            provider_id="effort-model", display_name="Effort", provider_type="chat",
+            provider="openai_compatible", base_url="http://model.test/v1", api_key="secret",
+            model_name="effort", extra_config=CONFIG, is_active=True,
         )
     )
     db_session.commit()
@@ -51,33 +44,18 @@ def test_selectable_model_exposes_configured_levels_without_credentials(db_sessi
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode,wire", [("medium", "high"), ("max", 100), ("xhigh", "xhigh")])
 async def test_responses_sends_configured_mapping_and_valid_default(monkeypatch, mode, wire):
-    monkeypatch.setattr('core.models.context_window.resolve_model_context_window', lambda name: 65536)
-    cfg = ResolvedModelConfig(
-        base_url="http://model.test/v1",
-        api_key="test-key",
-        model_name="effort",
-        extra={**CONFIG, "api_protocol": "responses"},
-    )
+    monkeypatch.setattr("core.models.context_window.resolve_model_context_window", lambda name: 65536)
+    cfg = ResolvedModelConfig(base_url="http://model.test/v1", api_key="test-key", model_name="effort", extra={**CONFIG, "api_protocol": "responses"})
     captured = []
 
     def handle(request):
         captured.append(json.loads(request.content))
-        return httpx.Response(
-            200,
-            json={
-                "id": "resp_1",
-                "object": "response",
-                "created_at": 1,
-                "status": "completed",
-                "model": "effort",
-                "output": [],
-                "usage": {"input_tokens": 1, "output_tokens": 0, "total_tokens": 1},
-            },
-        )
+        return httpx.Response(200, json={"id": "resp_1", "object": "response", "created_at": 1, "status": "completed", "model": "effort", "output": [], "usage": {"input_tokens": 1, "output_tokens": 0, "total_tokens": 1}})
 
-    model = build_model_for_mode(cfg, mode=mode, stream=False)
+    # The model binds its SDK client to the shared transport at construction.
     client = httpx.AsyncClient(transport=httpx.MockTransport(handle))
-    model._http_client = client
+    monkeypatch.setattr("core.models.chat_models._make_http_client", lambda *a, **k: client)
+    model = build_model_for_mode(cfg, mode=mode, stream=False)
     try:
         await model._call_api(
             "effort", [Msg(name="user", role="user", content=[TextBlock(text="hello")])]

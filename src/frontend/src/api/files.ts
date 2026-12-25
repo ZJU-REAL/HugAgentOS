@@ -1,9 +1,7 @@
 import { createApiResponseError, readErrorMessage } from '../utils/apiError';
 import type { ResourceItem, PersonalFolderNode } from '../types';
-import { apiRequest, authFetch, chatUploadTarget, getApiUrl, throwIfSessionExpired, unwrapData } from './core';
+import { authFetch, chatUploadTarget, getApiUrl, throwIfSessionExpired, unwrapData, apiGet, withQuery } from './core';
 import { LOCAL_TARGET_HEADER } from '../constants/routes';
-
-// ── File upload API ─────────────────────────────────────────────
 
 export interface UploadedFile {
   origin?: 'local' | 'cloud';
@@ -69,101 +67,17 @@ export async function overwriteFile(fileId: string, file: File, headers: Record<
   return unwrapData<UploadedFile>(payload);
 }
 
-// ── MySpace API ─────────────────────────────────────────────────
-
-export async function getArtifacts(params?: {
-  type?: 'document' | 'image';
-  source_kind?: 'user_upload' | 'ai_generated';
-  keyword?: string;
-  scope?: 'personal' | 'all';
-  /** "__root__" = personal root directory; "<id>" = direct child files of that personal folder; omitted = all personal files */
-  folder_id?: string;
-  page?: number;
-  page_size?: number;
-}): Promise<{ items: ResourceItem[]; total: number; has_more: boolean }> {
-  const qs = new URLSearchParams();
-  if (params?.type) qs.set('type', params.type);
-  if (params?.source_kind) qs.set('source_kind', params.source_kind);
-  if (params?.keyword) qs.set('keyword', params.keyword);
-  if (params?.scope) qs.set('scope', params.scope);
-  if (params?.folder_id) qs.set('folder_id', params.folder_id);
-  if (params?.page) qs.set('page', String(params.page));
-  if (params?.page_size) qs.set('page_size', String(params.page_size));
-  const query = qs.toString();
-  const wrapped = await apiRequest<unknown>(`/v1/artifacts${query ? '?' + query : ''}`);
-  return unwrapData<{ items: ResourceItem[]; total: number; has_more: boolean }>(wrapped);
-}
+interface ArtifactPage { items: ResourceItem[]; total: number; has_more: boolean }
 
 export async function getFavoriteChats(params?: {
   keyword?: string;
   page?: number;
   page_size?: number;
-}): Promise<{ items: ResourceItem[]; total: number; has_more: boolean }> {
-  const qs = new URLSearchParams();
-  if (params?.keyword) qs.set('keyword', params.keyword);
-  if (params?.page) qs.set('page', String(params.page));
-  if (params?.page_size) qs.set('page_size', String(params.page_size));
-  const query = qs.toString();
-  const wrapped = await apiRequest<unknown>(`/v1/artifacts/favorites${query ? '?' + query : ''}`);
-  return unwrapData<{ items: ResourceItem[]; total: number; has_more: boolean }>(wrapped);
+}): Promise<ArtifactPage> {
+  return apiGet<ArtifactPage>(withQuery('/v1/artifacts/favorites', { ...params }));
 }
-
-export async function deleteArtifact(id: string): Promise<void> {
-  await apiRequest(`/v1/artifacts/${id}`, { method: 'DELETE' });
-}
-
-// ── Personal folders (MySpace) API ───────────────────────────────
 
 export async function listPersonalFolderTree(): Promise<PersonalFolderNode[]> {
-  const wrapped = await apiRequest<unknown>('/v1/myspace/folders?as=tree');
-  const data = unwrapData<{ tree: PersonalFolderNode[] }>(wrapped);
+  const data = await apiGet<{ tree: PersonalFolderNode[] }>('/v1/myspace/folders?as=tree');
   return data.tree || [];
-}
-
-export async function createPersonalFolder(
-  name: string,
-  parentFolderId: string | null,
-): Promise<{ folder_id: string }> {
-  const wrapped = await apiRequest<unknown>('/v1/myspace/folders', {
-    method: 'POST',
-    body: JSON.stringify({ name, parent_folder_id: parentFolderId }),
-  });
-  return unwrapData<{ folder_id: string }>(wrapped);
-}
-
-export async function renamePersonalFolder(folderId: string, name: string): Promise<void> {
-  await apiRequest(`/v1/myspace/folders/${encodeURIComponent(folderId)}`, {
-    method: 'PATCH',
-    body: JSON.stringify({ name }),
-  });
-}
-
-export async function deletePersonalFolder(
-  folderId: string,
-): Promise<{ folder_id: string; artifacts_affected: number }> {
-  const wrapped = await apiRequest<unknown>(
-    `/v1/myspace/folders/${encodeURIComponent(folderId)}`,
-    { method: 'DELETE' },
-  );
-  return unwrapData<{ folder_id: string; artifacts_affected: number }>(wrapped);
-}
-
-export async function moveArtifactToPersonalFolder(
-  artifactId: string,
-  folderId: string | null,
-): Promise<void> {
-  await apiRequest('/v1/myspace/folders/move-artifact', {
-    method: 'POST',
-    body: JSON.stringify({ artifact_id: artifactId, folder_id: folderId }),
-  });
-}
-
-export async function copyArtifactToPersonalFolder(
-  artifactId: string,
-  folderId: string | null,
-): Promise<void> {
-  await apiRequest('/v1/myspace/folders/copy-artifact', {
-    method: 'POST',
-    body: JSON.stringify({ artifact_id: artifactId, folder_id: folderId }),
-  });
 }

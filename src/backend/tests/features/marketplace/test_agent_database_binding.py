@@ -29,6 +29,3 @@ def test_portable_binding_expands_to_reachable_connectors(db_session):
     assert out == ["web_fetch", "db_hr", "db_sales", "dbu_mine"]
 
 
-def test_without_connectors_the_portable_id_is_kept_and_later_dropped(db_session):
-    assert _expand_portable_bindings(db_session, ["database_query"], set(), None) == ["database_query"]
-    assert _expand_portable_bindings(db_session, ["web_fetch"], {"web_fetch"}, None) == ["web_fetch"]

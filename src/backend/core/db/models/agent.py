@@ -34,47 +34,38 @@ class UserAgent(UserAgentEditionFields, Base):
     avatar = Column(Text)
     description = Column(Text, default="")
 
-    # Core config
     system_prompt = Column(Text, nullable=False, default="")
     welcome_message = Column(Text, default="")
     suggested_questions = Column(JSONType, default=list)
 
-    # Capability bindings
     mcp_server_ids = Column(JSONType, default=list)
     skill_ids = Column(JSONType, default=list)
     kb_ids = Column(JSONType, default=list)
-    # Bound plugins (install_id list): a plugin is a "skills + MCP" bundle unit, expanded
-    # at runtime into its component skills/tools. Complementary to skill_ids/mcp_server_ids —
-    # those two only store "loose" non-plugin capabilities.
+    # Bound plugins (install_id list), expanded at runtime into their component skills/tools;
+    # skill_ids/mcp_server_ids hold only "loose" non-plugin capabilities.
     plugin_ids = Column(JSONType, default=list)
 
-    # Model config
     model_provider_id = Column(
         String(64), ForeignKey("model_providers.provider_id", ondelete="SET NULL")
     )
     temperature = Column(Numeric(3, 2))
     max_tokens = Column(Integer)
 
-    # Runtime controls
     max_iters = Column(Integer, default=DEFAULT_AGENT_MAX_ITERS)
     timeout = Column(Integer, default=120)
     is_enabled = Column(Boolean, default=True)
     sort_order = Column(Integer, default=0)
 
-    # Advanced config
     extra_config = Column(JSONType, default=dict)
 
-    # Sub-agent marketplace origin: non-empty means this agent was "install-cloned" from a
-    # marketplace listing (value = marketplace slug). Used for the "installed" badge in the
-    # marketplace list and to prevent duplicate installs; user-created / export-imported agents leave this column empty.
+    # Marketplace slug this agent was install-cloned from (empty for user-created/imported):
+    # drives the "installed" badge and prevents duplicate installs.
     source_market_slug = Column(String(128))
 
-    # Metadata
     created_at = Column(UTCDateTime(timezone=True), default=utc_now)
     updated_at = Column(UTCDateTime(timezone=True), default=utc_now, onupdate=utc_now)
     created_by = Column(String(64))
 
-    # Relationships
     user = relationship("UserShadow", foreign_keys=[user_id], back_populates="user_agents")
     model_provider = relationship("ModelProvider")
 
@@ -159,11 +150,11 @@ class PlanStep(Base):
 
 
 class AgentLoop(Base):
-    """Autonomous loop main table — one long-running autonomous loop instance.
+    """One long-running autonomous loop instance.
 
-    State (filesystem-as-memory): PROGRESS.md/handoffs.md live in the persistent
-    sandbox; the DB stores lineage/budget/audit indexes. See
-    internal design docs (§3.1). CE table (not in EE_ONLY_TABLES).
+    Working state (PROGRESS.md/handoffs.md) lives in the persistent sandbox; the DB stores
+    lineage/budget/audit indexes. See internal design docs
+    (§3.1). CE table (not in EE_ONLY_TABLES).
     """
 
     __tablename__ = "agent_loops"

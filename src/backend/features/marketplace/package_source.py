@@ -9,7 +9,6 @@ from core.capabilities.plugins.packaging.importer import normalize_plugin_dir
 
 class MarketplacePackageSource:
     def normalize(self, db, slug):
-        """Fetch and normalize a plugin by slug: filesystem preset bundle first, DB-published package as fallback."""
         from features.marketplace.versions.store import active, decode
         from features.marketplace.versions.sources import normalized_plugin
         if plugin_sources.resolve_plugin_dir(slug) is None and (

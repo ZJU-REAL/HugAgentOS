@@ -1,32 +1,10 @@
-/* Shared neutral skeleton with a translated, tilted highlight band.
-   Geometry stays with the caller; the sweep never changes layout. */
-.jx-skeletonBlock{
-  position:relative;
-  overflow:hidden;
-  isolation:isolate;
-  border-radius:var(--radius-sm);
-  background:color-mix(in srgb, var(--color-text) 8%, transparent);
-}
-
+.jx-skeletonBlock{position:relative; overflow:hidden; isolation:isolate; border-radius:var(--radius-sm); background:color-mix(in srgb, var(--color-text) 8%, transparent);}
 /* motion-keep: The sweep indicates a pending load, including reduced motion. */
-.jx-skeletonBlock::after{
-  content:'';
-  position:absolute;
-  inset:0;
-  pointer-events:none;
-  background:linear-gradient(110deg,
-    transparent 20%,
-    color-mix(in srgb, var(--color-text) 12%, transparent) 50%,
-    transparent 80%);
-  animation:jx-skeletonSweep 1.6s linear infinite;
-}
-
+.jx-skeletonBlock::after{content:''; position:absolute; inset:0; pointer-events:none; background:linear-gradient(110deg, transparent 20%, color-mix(in srgb, var(--color-text) 12%, transparent) 50%, transparent 80%); animation:jx-skeletonSweep 1.6s linear infinite;}
 @keyframes jx-skeletonSweep {
-  from { transform:translateX(-100%); }
-  to { transform:translateX(100%); }
+  from{transform:translateX(-100%);}
+  to{transform:translateX(100%);}
 }
-
-/* Stacked text-line placeholders (SkeletonLines). */
-.jx-skeletonLines { display:grid; gap:8px; }
-.jx-skeletonLines-line { width:100%; height:14px; }
-.jx-skeletonLines-line:last-child:not(:first-child) { width:64%; }
+.jx-skeletonLines{display:grid; gap:8px;}
+.jx-skeletonLines-line{width:100%; height:14px;}
+.jx-skeletonLines-line:last-child:not(:first-child){width:64%;}

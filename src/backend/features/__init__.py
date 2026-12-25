@@ -1,4 +1,13 @@
-"""Host composition for product tools until their owning extensions move in P2/P3."""
+"""Host composition: registers feature implementations in the neutral core registries."""
+
+
+def _call_extensions(*hooks):
+    from importlib import import_module
+    from features.installed import INSTALLED_FEATURES
+    for package in INSTALLED_FEATURES:
+        for name in hooks:
+            if hook := getattr(import_module(f"{package}.extension"), name, None):
+                hook()
 
 
 def register_product_tools():
@@ -26,16 +35,8 @@ def register_product_tools():
     from core.llm.host_services import register
     register()
     register_marketplace_catalog()
-    register_retrieval_context()
-    from importlib import import_module
-    from features.installed import INSTALLED_FEATURES
-    for package in INSTALLED_FEATURES:
-        register = getattr(import_module(f"{package}.extension"), "register_tools", None)
-        if register:
-            register()
-        gateways = getattr(import_module(f"{package}.extension"), "register_gateway_contributions", None)
-        if gateways:
-            gateways()
+    _call_extensions("register_retrieval_context")
+    _call_extensions("register_tools", "register_gateway_contributions")
 
 
 def register_package_sources():
@@ -44,8 +45,7 @@ def register_package_sources():
     register_governance()
     register_marketplace_catalog()
     from core.harness.registry.package_views import register_package_view
-    from features.workbench.ui import contract
-    from features.workbench.ui import workspace_enabled
+    from features.workbench.ui import contract, workspace_enabled
     register_package_view(
         contract.public_contributions, normalize=contract.normalize_ui, find=contract.find_module,
         enabled=workspace_enabled.enabled, workspace_only=workspace_enabled.workspace_only,
@@ -124,9 +124,10 @@ def register_run_capabilities():
 
 
 def register_model_credentials():
-    from core.harness.registry.model_credentials import register_request_header_resolver
+    from core.harness.registry.model_credentials import (
+        register_model_credential_provider, register_request_header_resolver,
+    )
     from features.desktop.bridge import model_credentials as desktop_model_credentials
-    from core.harness.registry.model_credentials import register_model_credential_provider
     register_model_credential_provider(desktop_model_credentials)
     register_request_header_resolver(
         lambda *args: desktop_model_credentials.prepare_request_headers(*args)
@@ -134,21 +135,7 @@ def register_model_credentials():
 
 
 def register_catalog_options():
-    from importlib import import_module
-    from features.installed import INSTALLED_FEATURES
-    for package in INSTALLED_FEATURES:
-        register = getattr(import_module(f"{package}.extension"), "register_catalog_options", None)
-        if register:
-            register()
-
-
-def register_retrieval_context():
-    from importlib import import_module
-    from features.installed import INSTALLED_FEATURES
-    for package in INSTALLED_FEATURES:
-        register = getattr(import_module(f"{package}.extension"), "register_retrieval_context", None)
-        if register:
-            register()
+    _call_extensions("register_catalog_options")
 
 
 def register_marketplace_catalog():

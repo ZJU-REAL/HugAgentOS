@@ -1,10 +1,6 @@
 """Desktop token contract; synthetic memory sessions and a fixed fake signing key only."""
 
 from __future__ import annotations
-from features.desktop.bridge import client as bridge_client
-from features.desktop.bridge import identity as bridge_identity
-from features.desktop.api import desktop_capability
-from features.desktop.api import desktop_capability_state
 
 import asyncio
 import base64
@@ -12,18 +8,22 @@ import json
 import time
 from datetime import datetime, timedelta, timezone
 
+import fakeredis.aioredis
 import pytest
 from api.deps import require_config
-from features.desktop.api import desktop_capability as routes
 from core.auth import session
 from core.config.settings import settings
-from features.desktop.capability import service as cap
-from features.desktop.capability import credentials as credentials
-from features.desktop.capability import security as security
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from features.desktop.api import desktop_capability
+from features.desktop.bridge import client as bridge_client
+from features.desktop.bridge import identity as bridge_identity
+from features.desktop.capability import security
+from features.desktop.capability import service as cap
 
 ISSUER = "https://cloud.example"
+BASE = "/v1/desktop/capability"
+SHELL_SECRET = "synthetic-shell-secret"
 DEVICE = "synthetic-device-a"
 
 
@@ -76,7 +76,10 @@ def test_short_token_roundtrip_has_device_session_epoch():
     assert data["expires_in"] == 600
     assert data["device_id"] == DEVICE
     assert data["authorization_epoch"] > 0
+    entry = session.process_state().MEMORY_SESSIONS[session._hash_token(cookie)]
+    expiry = entry["expires_at"]
     assert _verify(data["token"]) == "user-a"
+    assert entry["expires_at"] == expiry
     assert cookie not in data["token"]
 
 
@@ -103,15 +106,15 @@ def test_wrong_signed_claims_are_rejected(change):
     assert _verify(_resign(token, **change)) is None
 
 
-def test_wrong_or_missing_device_and_wrong_issuer_rejected():
+
+
+
+
+def test_other_caller_old_prefix_and_tampering_rejected():
     token = _issue(_session())["token"]
     assert _verify(token, device="device-b") is None
     assert _verify(token, device="") is None
     assert _verify(token, issuer="https://other.example") is None
-
-
-def test_old_prefix_and_tampering_rejected():
-    token = _issue(_session())["token"]
     assert _verify(token.replace("dcap2.", "dcap1.", 1)) is None
     assert _verify(token + "x") is None
     assert _verify("garbage") is None
@@ -125,14 +128,6 @@ def test_token_expiry_and_long_ttl_capped(monkeypatch):
     assert _verify(token["token"]) is None
 
 
-def test_logout_immediately_revokes_derived_token():
-    cookie = _session()
-    token = _issue(cookie)["token"]
-    assert _verify(token) == "user-a"
-    assert asyncio.run(session.revoke_session(cookie))
-    assert _verify(token) is None
-    _session()  # Same subject signing in again cannot revive the previous epoch.
-    assert _verify(token) is None
 
 
 def test_expired_session_and_changed_epoch_are_rejected():
@@ -145,13 +140,6 @@ def test_expired_session_and_changed_epoch_are_rejected():
     assert _verify(token) is None
 
 
-def test_token_check_does_not_renew_session():
-    cookie = _session()
-    token = _issue(cookie)["token"]
-    entry = session.process_state().MEMORY_SESSIONS[session._hash_token(cookie)]
-    expiry = entry["expires_at"]
-    assert _verify(token) == "user-a"
-    assert entry["expires_at"] == expiry
 
 
 def _client():
@@ -160,14 +148,19 @@ def _client():
     return TestClient(app, base_url=ISSUER)
 
 
-def test_issue_requires_actual_session_and_device():
+def test_issue_requires_actual_session_with_stable_subject_and_device():
     with _client() as client:
-        missing = client.post("/v1/desktop/capability/token", json={"device_id": DEVICE})
-        assert missing.status_code == 401
+        url, body = BASE + "/token", {"device_id": DEVICE}
+        assert client.post(url, json=body).status_code == 401
+        mock = client.post(url, json=body, headers={"Authorization": "Bearer mock-user"})
+        assert mock.status_code == 401
+        legacy = asyncio.run(session.create_session({"user_id": "legacy-no-center"}))
+        client.cookies.set(settings.session.cookie_name, legacy)
+        assert client.post(url, json=body).status_code == 401
         cookie = _session()
         client.cookies.set(settings.session.cookie_name, cookie)
-        assert client.post("/v1/desktop/capability/token", json={}).status_code == 422
-        response = client.post("/v1/desktop/capability/token", json={"device_id": DEVICE})
+        assert client.post(url, json={}).status_code == 422
+        response = client.post(url, json=body)
         assert response.status_code == 200
         data = response.json()["data"]
         assert data["expires_in"] == 600
@@ -175,21 +168,6 @@ def test_issue_requires_actual_session_and_device():
         assert response.headers["cache-control"] == "no-store"
 
 
-def test_all_capability_endpoints_reject_wrong_device_before_resolver(monkeypatch):
-    cookie = _session()
-    token = _issue(cookie)["token"]
-    called = []
-    monkeypatch.setattr(cap, "build_user_capability_manifest", lambda uid: called.append(uid))
-    with _client() as client:
-        response = client.get(
-            "/v1/desktop/capability/manifest",
-            headers={
-                "Authorization": "Bearer " + token,
-                "X-Desktop-Device-Id": "other-device",
-            },
-        )
-    assert response.status_code == 401
-    assert not called
 
 
 def test_online_session_store_failure_is_closed(monkeypatch):
@@ -209,41 +187,16 @@ def test_issuer_config_supports_proxy_aliases_without_trusting_headers(monkeypat
     assert _verify(token, issuer="http://internal:3001") == "user-a"
     monkeypatch.setenv("DESKTOP_CAPABILITY_ISSUER", "https://cloud.example/tenant-b")
     assert _verify(token, issuer="http://internal:3001") is None
+    monkeypatch.delenv("DESKTOP_CAPABILITY_ISSUER")
+    assert cap.capability_issuer("https://Cloud.Example:443/a/") == "https://cloud.example/a"
+    assert cap.capability_issuer("http://cloud.example/a") == "http://cloud.example/a"
 
 
-def test_issuer_keeps_scheme_and_tenant_path_separate(monkeypatch):
-    monkeypatch.delenv("DESKTOP_CAPABILITY_ISSUER", raising=False)
-    assert (
-        cap.capability_issuer("https://Cloud.Example:443/tenant-a/")
-        == "https://cloud.example/tenant-a"
-    )
-    assert cap.capability_issuer("http://cloud.example/tenant-a") != cap.capability_issuer(
-        "https://cloud.example/tenant-a"
-    )
-    assert cap.capability_issuer("https://cloud.example/tenant-a") != cap.capability_issuer(
-        "https://cloud.example/tenant-b"
-    )
 
 
-def test_mock_bearer_and_session_without_stable_subject_cannot_issue():
-    with _client() as client:
-        response = client.post(
-            "/v1/desktop/capability/token",
-            json={"device_id": DEVICE},
-            headers={"Authorization": "Bearer mock-user"},
-        )
-        assert response.status_code == 401
-        cookie = asyncio.run(session.create_session({"user_id": "legacy-no-center"}))
-        client.cookies.set(settings.session.cookie_name, cookie)
-        assert (
-            client.post("/v1/desktop/capability/token", json={"device_id": DEVICE}).status_code
-            == 401
-        )
 
 
 async def test_redis_session_online_revocation_and_no_renewal(monkeypatch):
-    import fakeredis.aioredis
-
     fake = fakeredis.aioredis.FakeRedis(decode_responses=True)
     monkeypatch.setattr(session, "_use_memory_store", lambda: False)
     monkeypatch.setattr(session, "get_redis", lambda: fake)
@@ -269,67 +222,51 @@ async def test_redis_session_online_revocation_and_no_renewal(monkeypatch):
     await fake.aclose()
 
 
+
+
+
+
+@pytest.fixture
+def bridge_control(monkeypatch):
+    """Send a control request with config permission granted; return its status and effects."""
+    calls = []
+    monkeypatch.setenv("HUGAGENT_DESKTOP_BRIDGE_SECRET", SHELL_SECRET)
+    monkeypatch.setattr(bridge_client, "set_state", lambda *a, **kw: calls.append(kw["device_id"]))
+    monkeypatch.setattr(bridge_identity, "clear_state", lambda: calls.append("clear"))
+    app = FastAPI()
+    app.include_router(desktop_capability.router)
+    app.dependency_overrides[require_config] = lambda: None
+    body = {"cloud_base": ISSUER, "token": "synthetic-token", "device_id": DEVICE}
+
+    def send(method, headers):
+        with TestClient(app) as client:
+            response = client.request(method, BASE + "/cloud-bridge", headers=headers, json=body)
+        return response.status_code, calls
+
+    return send
+
+
 @pytest.mark.parametrize("method", ["post", "delete"])
 @pytest.mark.parametrize(
     "headers",
     [
         {},
         {"Authorization": "Bearer wrong-secret"},
-        {"Authorization": "Bearer synthetic-shell-secret", "Origin": "https://evil.example"},
+        {"Authorization": "Bearer " + SHELL_SECRET, "Origin": "https://evil.example"},
     ],
 )
 def test_bridge_control_requires_shell_secret_even_if_config_permission_is_granted(
-    monkeypatch, method, headers
+    bridge_control, method, headers
 ):
-    from features.desktop.bridge import client as bridge
-
-    monkeypatch.setenv("HUGAGENT_DESKTOP_BRIDGE_SECRET", "synthetic-shell-secret")
-    calls = []
-    monkeypatch.setattr(bridge_client, 'set_state', lambda *a, **kw: calls.append("set"))
-    monkeypatch.setattr(bridge_identity, 'clear_state', lambda: calls.append("clear"))
-    app = FastAPI()
-    app.include_router(desktop_capability.router)
-    app.dependency_overrides[require_config] = lambda: None
-    with TestClient(app) as client:
-        response = client.request(
-            method,
-            "/v1/desktop/capability/cloud-bridge",
-            headers=headers,
-            json={
-                "cloud_base": ISSUER,
-                "token": "synthetic-token",
-                "device_id": DEVICE,
-            },
-        )
-    assert response.status_code in (401, 403)
+    status, calls = bridge_control(method, headers)
+    assert status in (401, 403)
     assert calls == []
 
 
-def test_bridge_control_accepts_direct_shell_for_set_and_clear(monkeypatch):
-    from features.desktop.bridge import client as bridge
-
-    monkeypatch.setenv("HUGAGENT_DESKTOP_BRIDGE_SECRET", "synthetic-shell-secret")
-    calls = []
-    monkeypatch.setattr(
-        bridge_client, 'set_state', lambda *a, **kw: calls.append(("set", kw["device_id"]))
-    )
-    monkeypatch.setattr(bridge_identity, 'clear_state', lambda: calls.append(("clear", None)))
-    with _client() as client:
-        headers = {"Authorization": "Bearer synthetic-shell-secret"}
-        response = client.post(
-            "/v1/desktop/capability/cloud-bridge",
-            headers=headers,
-            json={
-                "cloud_base": ISSUER,
-                "token": "synthetic-token",
-                "device_id": DEVICE,
-            },
-        )
-        assert response.status_code == 200
-        assert (
-            client.delete("/v1/desktop/capability/cloud-bridge", headers=headers).status_code == 200
-        )
-    assert calls == [("set", DEVICE), ("clear", None)]
+@pytest.mark.parametrize("method, effect", [("post", DEVICE), ("delete", "clear")])
+def test_bridge_control_accepts_direct_shell(bridge_control, method, effect):
+    headers = {"Authorization": "Bearer " + SHELL_SECRET}
+    assert bridge_control(method, headers) == (200, [effect])
 
 
 @pytest.mark.parametrize(
@@ -351,21 +288,17 @@ def test_bridge_control_accepts_direct_shell_for_set_and_clear(monkeypatch):
         ("POST", "/gateway/models/example/chat/completions", {"messages": []}),
     ],
 )
-def test_every_gateway_and_download_checks_live_session(method, path, body):
+def test_every_gateway_and_download_checks_device_and_live_session(method, path, body):
     cookie = _session()
-    token = _issue(cookie)["token"]
-    asyncio.run(session.revoke_session(cookie))
+    headers = {"Authorization": "Bearer " + _issue(cookie)["token"], "X-Desktop-Device-Id": DEVICE}
+    other_device = {**headers, "X-Desktop-Device-Id": "other-device"}
     with _client() as client:
-        response = client.request(
-            method,
-            "/v1/desktop/capability" + path,
-            json=body,
-            headers={
-                "Authorization": "Bearer " + token,
-                "X-Desktop-Device-Id": DEVICE,
-            },
-        )
-    assert response.status_code == 401
+        response = client.request(method, BASE + path, json=body, headers=other_device)
+        assert response.status_code == 401
+        asyncio.run(session.revoke_session(cookie))
+        _session()  # Same subject signing in again cannot revive the previous epoch.
+        response = client.request(method, BASE + path, json=body, headers=headers)
+        assert response.status_code == 401
 
 
 def test_next_dispatch_checkpoint_stops_after_logout(monkeypatch):
@@ -380,12 +313,12 @@ def test_next_dispatch_checkpoint_stops_after_logout(monkeypatch):
     monkeypatch.setattr(cap, "build_user_capability_manifest", manifest)
     headers = {"Authorization": "Bearer " + token, "X-Desktop-Device-Id": DEVICE}
     with _client() as client:
-        assert client.get("/v1/desktop/capability/manifest", headers=headers).status_code == 200
+        assert client.get(BASE + "/manifest", headers=headers).status_code == 200
         asyncio.run(session.revoke_session(cookie))
-        assert client.get("/v1/desktop/capability/manifest", headers=headers).status_code == 401
+        assert client.get(BASE + "/manifest", headers=headers).status_code == 401
     assert resolved == ["user-a"]
 
 
 def test_non_ascii_invalid_control_header_is_a_denial(monkeypatch):
-    monkeypatch.setenv("HUGAGENT_DESKTOP_BRIDGE_SECRET", "synthetic-shell-secret")
+    monkeypatch.setenv("HUGAGENT_DESKTOP_BRIDGE_SECRET", SHELL_SECRET)
     assert not cap.is_desktop_shell_control("Bearer é", None)

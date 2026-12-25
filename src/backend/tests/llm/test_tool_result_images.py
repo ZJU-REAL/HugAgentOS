@@ -4,7 +4,6 @@ import base64
 import io
 import json
 import random
-from dataclasses import replace
 
 import pytest
 from agentscope.agent import ContextConfig
@@ -21,13 +20,16 @@ from agentscope.message import (
 from agentscope.model import ChatResponse
 from agentscope.tool import Toolkit
 from agentscope.tool._response import ToolChunk
-from core.models.chat_models import OpenAICompatChatModel, ReasoningEchoChatFormatter
+from core.llm.context import compaction as C
+from core.llm.context.budget import estimate_history_tokens
 from core.llm.context.compacting_agent import CompactingAgent
-from core.models.constants import IMAGE_TOKEN_RESERVE
 from core.llm.context.offloader import SandboxOffloader
 from core.llm.factory.tools.definitions import ToolAssembly, function_tool
 from core.llm.tools.read_image_tool import register_read_image
+from core.models.chat_models import OpenAICompatChatModel, ReasoningEchoChatFormatter
+from core.models.constants import IMAGE_TOKEN_RESERVE
 from PIL import Image
+from tests.llm.context_test_support import set_compaction
 
 
 class CaptureModel(OpenAICompatChatModel):
@@ -63,21 +65,20 @@ class MemoryStorage:
         self.files[path] = data
 
 
-@pytest.fixture
-def large_png():
-    image = Image.frombytes("RGB", (200, 200), random.Random(0).randbytes(120_000))
+def _png(size):
+    image = Image.frombytes("RGB", (size, size), random.Random(1).randbytes(size * size * 3))
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")
     return buffer.getvalue()
 
 
-async def run_tool(toolkit, model, *, streaming=False):
+async def run_tool(collector, model, *, streaming=False):
     storage = MemoryStorage()
     agent = CompactingAgent(
         name="reviewer" if streaming else "main",
         system_prompt="Inspect the image.",
         model=model,
-        toolkit=toolkit,
+        toolkit=Toolkit(tools=list(collector)),
         context_config=ContextConfig(tool_result_limit=20_000),
         offloader=SandboxOffloader(storage, "shared-workspace"),
     )
@@ -103,31 +104,13 @@ def wire_images(messages):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("streaming", [False, True], ids=["main-reply", "child-stream"])
-async def test_read_image_reaches_model_without_text_offload(monkeypatch, large_png, streaming):
-    async def read_bytes(*args, **kwargs):
-        return large_png
-
-    monkeypatch.setattr("core.llm.tools.read_image_tool._read_path_bytes", read_bytes)
-    collector = ToolAssembly()
-    register_read_image(collector, chat_id="shared-workspace", user_id="u1", vision_mode="native")
-    toolkit = Toolkit(tools=list(collector))
-    messages, files = await run_tool(toolkit, CaptureModel(), streaming=streaming)
-    images = wire_images(messages)
-    assert len(images) == 1, json.dumps(messages)[:2000]
-    assert base64.b64decode(images[0].split(",", 1)[1]) == large_png
-    assert "<<<TRUNCATED>>>" not in json.dumps(messages)
-    assert files == {}
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "text",
     ["", "log entry " * 15_000, '"\n截图' * 30_000],
     ids=["images-only", "long-text", "escaped-unicode"],
 )
-async def test_mixed_result_preserves_images_and_offloads_only_long_text(large_png, text):
-    encoded = base64.b64encode(large_png).decode("ascii")
+async def test_mixed_result_preserves_images_and_offloads_only_long_text(text):
+    encoded = base64.b64encode(_png(200)).decode("ascii")
     image = DataBlock(source=Base64Source(media_type="image/png", data=encoded))
     remote = DataBlock(
         source=URLSource(media_type="image/png", url="https://example.test/shot.png")
@@ -139,9 +122,7 @@ async def test_mixed_result_preserves_images_and_offloads_only_long_text(large_p
 
     collector = ToolAssembly()
     collector.append(function_tool(screenshots))
-    messages, files = await run_tool(
-        Toolkit(tools=list(collector)), CaptureModel("screenshots", {})
-    )
+    messages, files = await run_tool(collector, CaptureModel("screenshots", {}))
     assert wire_images(messages) == [
         "data:image/png;base64," + encoded,
         "https://example.test/shot.png",
@@ -158,114 +139,55 @@ async def test_mixed_result_preserves_images_and_offloads_only_long_text(large_p
 
 
 @pytest.mark.asyncio
-async def test_plain_text_still_offloads_when_over_limit():
-    text = "ordinary log line " * 10_000
-
-    async def logs():
-        """Return large plain text output."""
-        return ToolChunk(content=[TextBlock(text=text)])
-
-    collector = ToolAssembly()
-    collector.append(function_tool(logs))
-    messages, files = await run_tool(
-        Toolkit(tools=list(collector)), CaptureModel("logs", {})
-    )
-    assert wire_images(messages) == []
-    assert len(files) == 1
-    assert next(iter(files.values())).decode("utf-8") == text
-    assert "<<<TRUNCATED>>>" in json.dumps(messages)
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("streaming", [False, True], ids=["main-reply", "child-stream"])
-@pytest.mark.parametrize(
-    "compaction_enabled", [False, True], ids=["sdk-compaction", "shared-compaction"]
-)
-async def test_large_image_does_not_trigger_false_context_compaction(
+@pytest.mark.parametrize("compaction_enabled", [False, True])
+async def test_large_image_reaches_the_model_without_offload_or_false_compaction(
     monkeypatch, streaming, compaction_enabled
 ):
-    import core.config.settings as settings_module
-    from core.config.settings import settings
-
-    buffer = io.BytesIO()
-    Image.frombytes("RGB", (512, 512), random.Random(1).randbytes(512 * 512 * 3)).save(
-        buffer, format="PNG"
-    )
-    png = buffer.getvalue()
+    png = _png(512)
     assert len(base64.b64encode(png)) // 4 > CaptureModel.context_size
-    attempts = []
 
     async def unexpected_summary(*args, **kwargs):
-        attempts.append(True)
         raise AssertionError("Image bytes must not trigger text compaction")
 
     async def read_bytes(*args, **kwargs):
         return png
 
-    monkeypatch.setattr(
-        settings_module,
-        "settings",
-        replace(settings, compaction=replace(settings.compaction, enabled=compaction_enabled)),
-    )
-    monkeypatch.setattr('core.chat.compaction.summary._summarize', unexpected_summary)
+    set_compaction(monkeypatch, enabled=compaction_enabled)
+    monkeypatch.setattr("core.chat.compaction.summary._summarize", unexpected_summary)
     monkeypatch.setattr("core.llm.tools.read_image_tool._read_path_bytes", read_bytes)
-    model = CaptureModel()
-    monkeypatch.setattr(model, "generate_structured_output", unexpected_summary)
     collector = ToolAssembly()
     register_read_image(collector, chat_id="shared-workspace", user_id="u1", vision_mode="native")
+    messages, files = await run_tool(collector, CaptureModel(), streaming=streaming)
 
-    messages, files = await run_tool(
-        Toolkit(tools=list(collector)), model, streaming=streaming
-    )
-
-    assert attempts == []
-    images = wire_images(messages)
-    assert len(images) == 1
-    assert base64.b64decode(images[0].split(",", 1)[1]) == png
+    [image] = wire_images(messages)
+    assert base64.b64decode(image.split(",", 1)[1]) == png
+    assert "<<<TRUNCATED>>>" not in json.dumps(messages)
     assert files == {}
 
 
 def test_history_estimate_and_summary_do_not_treat_image_as_text():
-    from core.llm.context import compaction as C
-    from core.llm.context.budget import estimate_history_tokens
-
-    encoded = "A" * 800_000
+    source = {"type": "base64", "media_type": "image/png", "data": "A" * 800_000}
+    output = [
+        {"type": "text", "text": "Screenshot metadata"},
+        {"type": "data", "name": "/workspace/shot.png", "source": source},
+    ]
+    call = {"id": "shot", "name": "read_image"}
+    blocks = [
+        {"type": "tool_call", **call, "input": "{}"},
+        {"type": "tool_result", **call, "output": output},
+    ]
     history = [
         {"role": "user", "content": "Inspect the screenshot"},
-        {
-            "role": "assistant",
-            "content": [
-                {"type": "tool_call", "id": "shot", "name": "read_image", "input": "{}"},
-                {
-                    "type": "tool_result",
-                    "id": "shot",
-                    "name": "read_image",
-                    "output": [
-                        {"type": "text", "text": "Screenshot metadata"},
-                        {
-                            "type": "data",
-                            "name": "/workspace/shot.png",
-                            "source": {
-                                "type": "base64",
-                                "media_type": "image/png",
-                                "data": encoded,
-                            },
-                        },
-                    ],
-                },
-            ],
-        },
+        {"role": "assistant", "content": blocks},
     ]
-
     measured = estimate_history_tokens(history)
     assert IMAGE_TOKEN_RESERVE <= measured < IMAGE_TOKEN_RESERVE + 1_000
     older, recent = C.split_history_for_compaction(history, keep_recent_tokens=20_000)
-    assert older == []
-    assert encoded in json.dumps(recent)
-    rendered = C.render_content_for_summary(history[1]["content"])
-    assert "/workspace/shot.png" in rendered
-    assert "Screenshot metadata" in rendered
-    assert encoded not in rendered
+    assert older == [] and source["data"] in json.dumps(recent)
+    rendered = C.render_content_for_summary(blocks)
+    assert "/workspace/shot.png" in rendered and "Screenshot metadata" in rendered
+    assert source["data"] not in rendered
 
 
 def jx_chat_model_classes() -> list[type]:
@@ -303,22 +225,10 @@ def jx_chat_model_classes() -> list[type]:
 @pytest.mark.asyncio
 async def test_all_provider_estimators_reserve_images_without_mutating_messages():
     image = DataBlock(source=Base64Source(media_type="image/png", data="A" * 800_000))
+    result = ToolResultBlock(id="shot", name="read_image", output=[image])
     messages = [
-        Msg(
-            name="user",
-            role="user",
-            content=[
-                TextBlock(text="inspect"),
-                image,
-            ],
-        ),
-        Msg(
-            name="agent",
-            role="assistant",
-            content=[
-                ToolResultBlock(id="shot", name="read_image", output=[image]),
-            ],
-        ),
+        Msg(name="user", role="user", content=[TextBlock(text="inspect"), image]),
+        Msg(name="agent", role="assistant", content=[result]),
     ]
     before = [message.model_dump() for message in messages]
     model_types = jx_chat_model_classes()

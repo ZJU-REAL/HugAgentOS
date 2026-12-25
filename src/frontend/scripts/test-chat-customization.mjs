@@ -1,21 +1,15 @@
 import assert from 'node:assert/strict';
-import { chromium } from 'playwright';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { withPage } from './lib/browser-harness.mjs';
 
 const kind=process.argv[2] || 'default';
 const base=process.env.CHAT_E2E_URL || 'http://localhost:3400';
 const output=resolve('../../.scratch/chat-customization-e2e');
 await mkdir(output,{recursive:true});
-const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM || '/home/aaron/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome'});
-const context=await browser.newContext({viewport:{width:1440,height:1000}});
-const page=await context.newPage();
-const errors=[];page.on('pageerror',e=>errors.push(e.message));
-const passed=[];
-const stamp=String(Date.now());
-const attachmentName='customization-'+kind+'-'+stamp+'.txt';
-async function check(name, fn){await fn();passed.push(name);console.log('PASS',kind,name);}
-try{
+const passed = [], stamp = String(Date.now()), attachmentName = 'customization-' + kind + '-' + stamp + '.txt';
+async function check(name, fn) { await fn(); passed.push(name); console.log('PASS', kind, name); }
+await withPage({ contextOptions: { viewport: { width: 1440, height: 1000 } } }, async ({ page, errors }) => { try {
  await page.goto(base+'/mock-sso/login?auto=0&redirect=/');
  const editor=page.locator('.jx-composerEditor');await editor.waitFor({timeout:60000});
  await check('selected UI is mounted',async()=>{
@@ -25,7 +19,6 @@ try{
    await assert.doesNotReject(()=>editor.getByText('Please summarize this document.').waitFor());
   }
  });
- await page.screenshot({path:resolve(output,kind+'-welcome.png'),fullPage:true});
  await check('real admission, SSE and rendered reply',async()=>{
   await editor.fill('请简要说明本次定制界面测试结果。');
   const admitted=page.waitForResponse(r=>r.url().endsWith('/v1/agents/responses'));
@@ -37,19 +30,6 @@ try{
  await check('history survives reload',async()=>{
   await page.reload();await page.getByText('端到端测试已完成。附件内容可以在预览中核对。',{exact:true}).waitFor({timeout:60000});
  });
- await page.screenshot({path:resolve(output,kind+'-chat.png'),fullPage:true});
- await page.emulateMedia({colorScheme:'dark'});
- await page.waitForFunction(()=>document.documentElement.getAttribute('data-theme')==='dark');
- await page.screenshot({path:resolve(output,kind+'-dark.png'),fullPage:true});
- await page.emulateMedia({colorScheme:'light'});
- await page.waitForFunction(()=>document.documentElement.getAttribute('data-theme')!=='dark');
- await page.setViewportSize({width:390,height:844});
- const backdrop=page.locator('.jx-mobileSidebarBackdrop');
- if(await backdrop.isVisible()) await backdrop.click({force:true});
- await backdrop.waitFor({state:'hidden'});
- await page.waitForTimeout(250);
- assert.equal(await page.locator('.jx-composerEditor').isVisible(),true);
- await page.screenshot({path:resolve(output,kind+'-chat-mobile.png'),fullPage:true});
  await page.setViewportSize({width:1440,height:1000});
  await check('real upload and file preview',async()=>{
   const file=page.locator('input[type=file]').filter({hasNot:page.locator('[accept]')}).first();
@@ -57,9 +37,6 @@ try{
   await page.getByRole('button',{name:'预览 '+attachmentName,exact:true}).click();
   await page.getByText('Customer attachment evidence 2026',{exact:false}).last().waitFor({timeout:30000});
  });
- await page.screenshot({path:resolve(output,kind+'-desktop.png'),fullPage:true});
- await page.setViewportSize({width:390,height:844});
- await page.screenshot({path:resolve(output,kind+'-mobile.png'),fullPage:true});
  await check('SDK against real HTTP backend: send, replay, terminal subscription, upload and unauthorized access',async()=>{
   const outcome=await page.evaluate(async nonce=>{
    const {ChatClient,ChatApiError}=await import('/sdk/index.js');
@@ -109,9 +86,8 @@ try{
   await page.locator('#attachment').filter({hasText:'independent-'+stamp+'.txt'}).waitFor();
   await page.getByRole('button',{name:'New chat',exact:true}).click();
   assert.equal(await page.locator('#attachment').innerText(),'');
-  await page.screenshot({path:resolve(output,kind+'-independent.png'),fullPage:true});
  });
  assert.deepEqual(errors,[]);
  await writeFile(resolve(output,kind+'-results.json'),JSON.stringify({kind,passed,errors},null,2));
 }catch(error){await page.screenshot({path:resolve(output,kind+'-failure.png'),fullPage:true});console.error('UI', (await page.locator('body').innerText()).slice(-2000),'ERRORS',errors);throw error;}
-finally{await browser.close();}
+});

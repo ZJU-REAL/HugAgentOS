@@ -5,12 +5,11 @@ import math
 
 import pytest
 from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
 
 from core.db.engine import Base
 from core.db.models.evolution import EvolutionCandidate, EvolutionCreditDecision
 from core.evolution.cycle import candidate_records, composition_candidates, retirement
-from tests.db_support import share_factory
+from tests.db_support import patch_session_local, session_factory
 
 
 @pytest.mark.parametrize("exposure", [float("inf"), 60.0])
@@ -33,11 +32,8 @@ def test_retirement_candidate_persists_with_strict_json(monkeypatch, exposure, s
         engine,
         tables=[EvolutionCandidate.__table__, EvolutionCreditDecision.__table__],
     )
-    factory = sessionmaker(bind=engine)
-    import core.db.engine as engine_module
+    factory = patch_session_local(monkeypatch, session_factory(engine), candidate_records)
 
-    share_factory(monkeypatch, factory)
-    monkeypatch.setattr(candidate_records, "SessionLocal", factory)
     usage = {"builtin-skill": {**stats, "exposure_days": exposure, "follow_through": 0.9}}
     findings = retirement.find_retirement_candidates(usage)
     assert len(findings) == 1

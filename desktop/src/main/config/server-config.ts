@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { AppConfig, Brand, ConfigStore, ConfigView, DeploymentMode, ProvisionMode } from '../contracts/index.ts';
 import { sessionStrings } from '../strings/session.ts';
 import { errorText } from '../util/errors.ts';
-import { atomicWriteJson } from '../util/fs.ts';
+import { atomicWriteJson, readOptional } from '../util/fs.ts';
 import { trimTrailingSlashes } from '../util/url.ts';
 import { localServerBase, trimBase } from './brand.ts';
 import { isProvisionMode } from './provision-mode.ts';
@@ -14,7 +14,7 @@ type ConfigBrand = Pick<Brand, 'defaultServerBase' | 'desktopUpdateBase' | 'loca
 
 const DEPLOYMENT_MODES: readonly DeploymentMode[] = ['local', 'remote'];
 
-export function defaultConfig(brand: ConfigBrand): AppConfig {
+function defaultConfig(brand: ConfigBrand): AppConfig {
   return {
     deployment_mode: 'remote',
     provision_mode: null,
@@ -30,7 +30,7 @@ export function defaultConfig(brand: ConfigBrand): AppConfig {
  * Missing fields take their default, unknown
  * fields are ignored, any present field of the wrong type fails the whole document (null).
  */
-export function parseAppConfig(text: string, brand: ConfigBrand): AppConfig | null {
+function parseAppConfig(text: string, brand: ConfigBrand): AppConfig | null {
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -61,12 +61,12 @@ export function parseAppConfig(text: string, brand: ConfigBrand): AppConfig | nu
   return cfg;
 }
 
-export function provisionModeOf(cfg: AppConfig): ProvisionMode {
+function provisionModeOf(cfg: AppConfig): ProvisionMode {
   return cfg.provision_mode ?? (cfg.deployment_mode === 'local' ? 'local_only' : 'cloud_only');
 }
 
 /** ConfigView accessors over one in-memory AppConfig. */
-export function createConfigView(raw: AppConfig, brand: ConfigBrand, env: NodeJS.ProcessEnv = process.env): ConfigView {
+function createConfigView(raw: AppConfig, brand: ConfigBrand, env: NodeJS.ProcessEnv = process.env): ConfigView {
   const serverBaseTrimmed = () => trimTrailingSlashes(raw.server_base);
   const usesLocalServer = () => raw.deployment_mode === 'local';
   return {
@@ -74,23 +74,13 @@ export function createConfigView(raw: AppConfig, brand: ConfigBrand, env: NodeJS
     serverBaseTrimmed,
     usesLocalServer,
     provisionMode: () => provisionModeOf(raw),
-    cloudBase() {
-      const remembered = trimBase(raw.cloud_server_base);
-      if (remembered) return remembered;
-      if (raw.deployment_mode === 'remote') {
-        const base = serverBaseTrimmed();
-        if (base) return base;
-      }
-      return trimBase(brand.defaultServerBase);
-    },
+    cloudBase: () => trimBase(raw.cloud_server_base)
+      || (raw.deployment_mode === 'remote' ? serverBaseTrimmed() : '')
+      || trimBase(brand.defaultServerBase),
     updateBase() {
-      const override = env.HUGAGENT_UPDATE_SERVER_BASE;
-      if (override !== undefined && trimBase(override)) return trimBase(override);
-      if (usesLocalServer()) {
-        const configured = trimBase(brand.desktopUpdateBase);
-        if (configured) return configured;
-        return trimBase(brand.defaultServerBase);
-      }
+      const override = trimBase(env.HUGAGENT_UPDATE_SERVER_BASE ?? '');
+      if (override) return override;
+      if (usesLocalServer()) return trimBase(brand.desktopUpdateBase) || trimBase(brand.defaultServerBase);
       return serverBaseTrimmed();
     },
   };
@@ -111,14 +101,9 @@ export function createConfigStore(
 
   function loadRaw(): AppConfig {
     let cfg = defaultConfig(brand);
-    let text: string | null = null;
-    try {
-      text = fs.readFileSync(serverJson, 'utf8');
-    } catch {
-      text = null;
-    }
-    if (text !== null) {
-      const parsed = parseAppConfig(text, brand);
+    const bytes = readOptional(serverJson);
+    if (bytes) {
+      const parsed = parseAppConfig(bytes.toString('utf8'), brand);
       if (parsed) cfg = parsed;
       else console.error(sessionStrings.configParseFailed);
     }
@@ -202,13 +187,7 @@ export function createConfigStore(
       save(cfg);
     },
     pendingInstallerMode() {
-      let value: string;
-      try {
-        value = fs.readFileSync(pendingFile, 'utf8');
-      } catch {
-        return null;
-      }
-      switch (value.trim().toLowerCase()) {
+      switch (readOptional(pendingFile)?.toString('utf8').trim().toLowerCase()) {
         case 'local':
           return 'local_only';
         case 'remote':

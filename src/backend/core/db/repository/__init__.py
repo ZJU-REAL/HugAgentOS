@@ -1,9 +1,4 @@
-"""Data access layer — Repository pattern.
-
-Repositories are organised into domain submodules; this package re-exports
-every public class so existing imports (``from core.db.repository import
-XxxRepository``) keep working.
-"""
+"""Data access layer: every repository class, re-exported from its domain submodule."""
 
 from core.db.edition import UserAgentRepository
 from core.db.repository.artifact import ArtifactRepository

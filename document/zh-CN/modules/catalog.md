@@ -8,7 +8,7 @@
 
 ```
 core/config/catalog.json            系统级单一真源（admin 启停 + 展示顺序）
-        │  load_catalog()：TTL 缓存 + 动态源同步（技能/MCP 自动发现、陈旧项清除）
+        │  load_catalog()：按来源缓存 + 动态源同步（技能/MCP 自动发现、陈旧项清除）
         ▼
 core/capabilities/catalog/api.py    公共 API：get_catalog / is_enabled / get_enabled_ids
         │                                      set_enabled / reorder_items
@@ -39,7 +39,7 @@ core/capabilities/catalog/resolver.py     合并层：catalog.json 默认 ∩ �
 }
 ```
 
-`catalog_loader.py` 在加载时做**动态源同步**：从技能 loader（`core/capabilities/skills/`）与 MCP 配置服务（`core/capabilities/mcp/service.py`，DB 表 `admin_mcp_servers`）发现新 id 自动补入、名称/描述/版本随源刷新、源中已消失的陈旧项自动移除；展示详情（能力中心介绍 markdown、图标）属运行时字段，不落盘。结果带短 TTL 内存缓存，写操作调 `invalidate_catalog_cache()` 失效。
+`catalog_loader.py` 在加载时做**动态源同步**：从技能 loader（`core/capabilities/skills/`）与 MCP 配置服务（`core/capabilities/mcp/service.py`，DB 表 `admin_mcp_servers`）发现新 id 自动补入、名称/描述/版本随源刷新、源中已消失的陈旧项自动移除；展示详情（能力中心介绍 markdown、图标）属运行时字段，不落盘。结果缓存在内存中，不按时间过期：catalog.json 文件变化或能力修订号前进（任一 worker 的能力配置写入，包括这里持久化的管理员选择）时重建；仓库内置默认项只依赖代码，每个进程构建一次。写操作另调 `invalidate_catalog_cache()` 立即失效。
 
 ### 门控 API
 

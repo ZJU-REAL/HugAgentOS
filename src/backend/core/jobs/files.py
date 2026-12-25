@@ -3,6 +3,8 @@
 import base64
 from typing import Tuple
 
+from core.db.threads import run_db
+
 
 def _job_directory(session_id: str, job_row_id: str) -> str:
     from core.sandbox.workspace.resolution import workspace_directory
@@ -46,10 +48,9 @@ async def write_sandbox_file(
 ) -> Tuple[bool, str]:
     """把文本写进沙箱，**分块 + 读回校验**。返回 (是否成功, 说明)。
 
-    为什么不能一条 `echo '<b64>' | base64 -d > f` 了事：沙箱 execute 对命令体积有上限，
-    超了之后**静默失败**——exit=0、stderr 为空、文件却不存在（实测拐点在 b64 约
-    170KB；568 行台账导出正好落在这个区间，于是"导出成功"但文件从来没出现过）。
-    所以这里按块追加，并且以**沙箱里读回的真实字节数**为准，绝不用调用方的计数报成功。
+    沙箱 execute 对命令体积有上限，超了之后**静默失败**——exit=0、stderr 为空、文件却
+    不存在（实测拐点在 b64 约 170KB）。所以按块追加，并且只以**沙箱里读回的真实字节数**
+    报成功。
     """
     path = _quote_path(path)
     raw = (content or "").encode("utf-8")
@@ -97,7 +98,7 @@ async def read_runner_log(
 ) -> str:
     from .state import snapshot
 
-    row = snapshot(job_row_id)
+    row = await run_db(snapshot, job_row_id)
     if row["user_id"] != user_id or row["session_id"] != session_id:
         raise PermissionError("Job owner mismatch")
     directory = row["meta"].get("execution", {}).get("directory")

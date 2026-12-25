@@ -1,10 +1,10 @@
 """Request schemas shared by the chat endpoint modules."""
 
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from core.chat.schemas import ChatMode
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from core.llm.constants import MAX_USER_QUESTIONS
 from core.chat.constants import MESSAGE_CONTENT_MAX
 
@@ -101,10 +101,6 @@ class FileConfirmBody(BaseModel):
         ..., description="allow | allow_session | deny | choice | skip（后两者为建站设计三选一）"
     )
     option_id: Optional[str] = Field(None, description="decision=choice 时必填：选中的设计方案 id")
-
-
-from typing import Literal
-from pydantic import field_validator
 
 
 class SteerChatRunRequest(BaseModel):

@@ -15,20 +15,16 @@ from features.desktop.constants import POLL_INTERVAL
 
 router = APIRouter(prefix="/v1/auth/desktop/requests", tags=["Auth"])
 
-
 class DeviceProof(BaseModel):
     device_secret: str = Field(min_length=64, max_length=64, pattern=r"^[a-f0-9]{64}$")
-
 
 class BrowserDecision(BaseModel):
     confirm_code: str = Field(min_length=8, max_length=8)
     account_id: str = Field(min_length=1, max_length=256)
 
-
 def no_store(response: Response):
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
-
 
 def browser_origin(request: Request):
     # Host is preserved by the deployment proxy. Forwarded headers are not used
@@ -40,14 +36,12 @@ def browser_origin(request: Request):
             or request.headers.get("sec-fetch-site") == "cross-site"):
         raise HTTPException(403, "Cross-origin approval rejected")
 
-
 async def browser_session(request: Request):
     token = request.cookies.get(settings.session.cookie_name, "")
     user = await validate_session(token) if token else None
     if not user:
         raise HTTPException(401, "Please sign in before confirming desktop login")
     return token, user
-
 
 async def record_for(request_id: str, proof: DeviceProof | None = None):
     record = await store.read(request_id)
@@ -57,21 +51,17 @@ async def record_for(request_id: str, proof: DeviceProof | None = None):
         raise HTTPException(404, "Unknown desktop login")
     return record
 
-
 def public_status(record: dict):
     return {"status": record["status"], "confirm_code": record["confirm_code"],
             "expires_in": max(0, math.ceil(record["expires_at"] - time.time())),
             "interval": POLL_INTERVAL}
 
-
 @router.post("")
 async def start(body: DeviceProof, request: Request, response: Response):
     no_store(response)
     if not await store.allow_create(request.client.host if request.client else "unknown", body.device_secret):
-        raise HTTPException(429, "Too many login attempts; try again in one minute",
-                            headers={"Retry-After": "60"})
+        raise HTTPException(429, "Too many login attempts; try again in one minute", headers={"Retry-After": "60"})
     return success_response(data=await store.create(body.device_secret))
-
 
 @router.get("/{request_id}")
 async def status(request_id: str, request: Request, response: Response):
@@ -84,7 +74,6 @@ async def status(request_id: str, request: Request, response: Response):
     return success_response(data={**public_status(record), "username": user.get("username", ""),
                                   "email": user.get("email"), "account_id": str(user["user_id"])})
 
-
 async def decide(request_id: str, body: BrowserDecision, request: Request, decision: str):
     browser_origin(request)
     token, user = await browser_session(request)
@@ -95,9 +84,7 @@ async def decide(request_id: str, body: BrowserDecision, request: Request, decis
         if not secrets.compare_digest(record["confirm_code"], body.confirm_code):
             raise HTTPException(400, "Confirmation code does not match")
         if record["status"] != "pending":
-            if record.get("user_id") == user["user_id"] and record["status"] in (
-                decision, "delivered", "completed"
-            ):
+            if record.get("user_id") == user["user_id"] and record["status"] in (decision, "delivered", "completed"):
                 return public_status(record)
             raise HTTPException(409, "Login request is no longer pending")
         updated = {**record, "status": decision, "user_id": user["user_id"]}
@@ -107,18 +94,15 @@ async def decide(request_id: str, body: BrowserDecision, request: Request, decis
             return public_status(updated)
     raise HTTPException(409, "Concurrent update; retry")
 
-
 @router.post("/{request_id}/approve")
 async def approve(request_id: str, body: BrowserDecision, request: Request, response: Response):
     no_store(response)
     return success_response(data=await decide(request_id, body, request, "approved"))
 
-
 @router.post("/{request_id}/deny")
 async def deny(request_id: str, body: BrowserDecision, request: Request, response: Response):
     no_store(response)
     return success_response(data=await decide(request_id, body, request, "denied"))
-
 
 async def device_action(request_id: str, body: DeviceProof, action: str):
     for _ in range(8):
@@ -147,18 +131,15 @@ async def device_action(request_id: str, body: DeviceProof, action: str):
         return result
     raise HTTPException(409, "Concurrent update; retry")
 
-
 @router.post("/{request_id}/poll")
 async def poll(request_id: str, body: DeviceProof, response: Response):
     no_store(response)
     return success_response(data=await device_action(request_id, body, "poll"))
 
-
 @router.post("/{request_id}/ack")
 async def ack(request_id: str, body: DeviceProof, response: Response):
     no_store(response)
     return success_response(data=await device_action(request_id, body, "ack"))
-
 
 @router.post("/{request_id}/cancel")
 async def cancel(request_id: str, body: DeviceProof, response: Response):

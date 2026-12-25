@@ -17,7 +17,6 @@ class WorkcopyCommitBody(BaseModel):
     acknowledge_sensitive: bool = False
     create_only: bool = False
 
-
 @router.get("/workcopies/{kind}/{key}", summary="比较当前账号的能力文件版本")
 async def workcopy_snapshot(kind: str, key: str, response: Response,
                             user_id: str = Depends(capability_dependencies.require_capability_user)):
@@ -25,7 +24,6 @@ async def workcopy_snapshot(kind: str, key: str, response: Response,
     response.headers["Cache-Control"] = "no-store"
     result = await run_in_threadpool(snapshot, user_id, kind, key)
     return success_response(data=await run_in_threadpool(capability_dependencies.public_content, user_id, result))
-
 
 @router.post("/workcopies/{kind}/{key}", summary="显式提交能力文件版本")
 async def workcopy_commit(kind: str, key: str, body: WorkcopyCommitBody, response: Response,

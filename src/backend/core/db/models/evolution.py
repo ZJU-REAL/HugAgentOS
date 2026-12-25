@@ -1,14 +1,13 @@
 """SQLAlchemy ORM models — GCE evolution evidence plane.
 
-These tables hold *evidence*, not content.  Tool results, memory text and skill
-bodies already live in their own tables; duplicating them here would widen the
-privacy surface and make the event table unqueryable at volume.  What is stored
-is the causal skeleton of a run plus references into the existing tables.
+These tables hold the causal skeleton of a run plus references, never content: tool
+results, memory text and skill bodies stay in their own tables, so the privacy surface
+does not widen and the event table stays queryable at volume.
 
-Note the join key: ``message_id``.  Every pre-existing log table already carries
-it and the assistant message id is pre-allocated by the run executor, so history
-can be reconstructed without back-filling a new column across the whole codebase.
+The join key is ``message_id``: every log table already carries it and the run executor
+pre-allocates it, so history can be reconstructed without back-filling a new column.
 """
+
 from core.db.utc_datetime import UTCDateTime
 from core.infra.time import utc_now
 
@@ -31,9 +30,8 @@ from core.db.models.column_types import JSONType
 class EvolutionEpisode(Base):
     """One task, viewed as a single causal unit.
 
-    Assembled *after* the response closes — the response path only binds
-    versions and appends events. Everything expensive happens here, off the
-    user's latency budget.
+    Assembled *after* the response closes; the response path only binds versions and
+    appends events, so nothing expensive hits the user's latency budget.
     """
 
     __tablename__ = "evolution_episodes"
@@ -49,10 +47,8 @@ class EvolutionEpisode(Base):
     objective_hash = Column(String(64))
     objective_preview = Column(String(500), default="")
 
-    # The exact asset versions this run was pinned to. Null / partial means the
-    # episode cannot be used for counterfactual replay — replay's premise is
-    # "everything else frozen", and without a bundle we do not know what
-    # everything else was.
+    # The exact asset versions this run was pinned to. Null / partial rules the episode out
+    # for counterfactual replay, whose premise is "everything else frozen".
     asset_bundle_id = Column(String(64))
     asset_bundle = Column(JSONType)
     bundle_partial = Column(Boolean, default=False, nullable=False)
@@ -166,9 +162,7 @@ class EvolutionCandidate(Base):
     approved_at = Column(UTCDateTime(timezone=True))
 
     created_at = Column(UTCDateTime(timezone=True), default=utc_now, nullable=False)
-    updated_at = Column(
-        UTCDateTime(timezone=True), default=utc_now, onupdate=utc_now
-    )
+    updated_at = Column(UTCDateTime(timezone=True), default=utc_now, onupdate=utc_now)
 
     __table_args__ = (
         UniqueConstraint(
@@ -195,9 +189,8 @@ class EvolutionCandidate(Base):
 class EvolutionRelease(Base):
     """The release record for one candidate.
 
-    At most one release may be in flight per asset — concurrent releases on the
-    same asset would make any measured effect impossible to attribute, and would
-    leave rollback with no single target to return to.
+    At most one release may be in flight per asset: concurrent ones would make a measured
+    effect unattributable and leave rollback without a single target.
     """
 
     __tablename__ = "evolution_releases"
@@ -212,8 +205,7 @@ class EvolutionRelease(Base):
     scope_filter = Column(JSONType, default=dict)
     guardrails = Column(JSONType, default=dict)
 
-    # Recorded at promotion time, not derived at rollback time: the whole point
-    # is to know where to return to before anything goes wrong.
+    # Recorded at promotion time, so the target is known before anything goes wrong.
     rollback_version_id = Column(String(128))
     rolled_back_at = Column(UTCDateTime(timezone=True))
     rollback_reason = Column(Text)
@@ -223,9 +215,7 @@ class EvolutionRelease(Base):
 
     approved_by = Column(String(64))
     created_at = Column(UTCDateTime(timezone=True), default=utc_now, nullable=False)
-    updated_at = Column(
-        UTCDateTime(timezone=True), default=utc_now, onupdate=utc_now
-    )
+    updated_at = Column(UTCDateTime(timezone=True), default=utc_now, onupdate=utc_now)
 
     __table_args__ = (
         CheckConstraint(
@@ -278,12 +268,9 @@ class EvolutionEvaluation(Base):
 class EvolutionAgentProfile(Base):
     """A published orchestration profile — see :mod:`core.evolution.profiles.agent_profile`.
 
-    Stored as one JSON payload rather than a column per knob. The profile's
-    shape is itself under evolution (a new intervention signal, a new routing
-    dimension), and a schema migration per knob would make the asset harder to
-    change than the behaviour it governs. Resolution reads whole rows and
-    validates them in Python, so an unreadable payload is rejected rather than
-    partially applied.
+    One JSON payload rather than a column per knob: the profile's shape is itself under
+    evolution. Resolution validates whole rows in Python, so an unreadable payload is
+    rejected rather than partially applied.
     """
 
     __tablename__ = "evolution_agent_profiles"
@@ -295,8 +282,7 @@ class EvolutionAgentProfile(Base):
     scope = Column(JSONType, default=dict)
 
     payload = Column(JSONType, nullable=False)
-    # The candidate this profile was materialised from, so "why does this
-    # profile exist?" has an answer and a rollback has a target.
+    # The candidate it was materialised from: its explanation and its rollback target.
     candidate_id = Column(String(64), index=True)
     is_active = Column(Boolean, default=False, nullable=False)
 
@@ -314,11 +300,9 @@ class EvolutionAgentProfile(Base):
 class EvolutionEvidencePack(Base):
     """One immutable, content-addressed evidence pack (compiler V2, P1).
 
-    ``pack_id`` is derived from the pack's canonical content, so resolving the
-    same evidence twice yields the same row — which is what stops repeated
-    cycles from minting duplicate candidates, and what makes "which exact
-    evidence was this skill compiled from?" answerable years later. Rows are
-    never updated; a different pack is a different row.
+    ``pack_id`` derives from the canonical content, so the same evidence always yields
+    the same row: repeated cycles mint no duplicate candidates, and "which exact evidence
+    was this skill compiled from?" stays answerable. Rows are never updated.
     """
 
     __tablename__ = "evolution_evidence_packs"
@@ -338,13 +322,10 @@ class EvolutionEvidencePack(Base):
 
 
 class EvolutionCreditDecision(Base):
-    """One persisted attribution verdict.
+    """One persisted attribution verdict, for every decision that reaches the candidate builder.
 
-    ``CreditDecision`` used to be a runtime object only: the candidate stored a
-    JSON copy, but "why did this cycle blame L2 rather than L3?" could not be
-    answered for decisions that produced nothing. Persisting every decision that
-    reaches the candidate builder is what makes attribution auditable, and
-    candidates reference the decision id rather than owning the only copy.
+    Includes decisions that produced nothing, so "why did this cycle blame L2 rather than
+    L3?" stays auditable. Candidates reference the decision id.
     """
 
     __tablename__ = "evolution_credit_decisions"
@@ -368,12 +349,9 @@ class EvolutionCreditDecision(Base):
 class EvolutionPromotionLink(Base):
     """One edge of the promotion lineage graph.
 
-    First-class rather than derived, because the questions it answers span
-    tables that each know only their own side: which L2 memories a skill was
-    compiled from (``compiled_from``), which L3 relations bound it
-    (``constrained_by``), which episodes validated it (``validated_by``),
-    which profile assembled it (``assembled_into``), and where a rollback went
-    (``rolled_back_to``).
+    First-class rather than derived, because its questions span tables that each know only
+    their own side: ``compiled_from`` (L2 memories of a skill), ``constrained_by`` (L3
+    relations), ``validated_by`` (episodes), ``assembled_into`` (profile), ``rolled_back_to``.
     """
 
     __tablename__ = "evolution_promotion_links"
@@ -405,11 +383,9 @@ class EvolutionPromotionLink(Base):
 class EvolutionMemoryOp(Base):
     """One applied change to the memory store, with its undo.
 
-    Memory operations are the only part of evolution that mutates a store the
-    user thinks of as *theirs*, so every applied op keeps the previous state
-    inline. Recomputing "what it was before" from a later snapshot is not good
-    enough: by then the store may have merged or renumbered the row, and an undo
-    that cannot find its target is not an undo.
+    Users think of this store as *theirs*, so the previous state is kept inline: by the
+    time of an undo the store may have merged or renumbered the row, and recomputing "what
+    it was before" from a later snapshot would miss its target.
     """
 
     __tablename__ = "evolution_memory_ops"

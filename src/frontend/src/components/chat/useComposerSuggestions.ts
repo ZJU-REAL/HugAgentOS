@@ -2,81 +2,40 @@ import { useEffect, useMemo, useState } from 'react';
 import { listReferencableChats } from '../../api';
 import type { ReferencableChat } from '../../types';
 import { useAgentMention, type MentionAction } from './useAgentMention';
-import type { SlashEntry } from './composerTypes';
-import { useSkillSlash } from './useComposerSlash';
+import type { ComposerOptions, SlashEntry } from './composerTypes';
 import { t } from '../../i18n';
 import type { ComposerState } from './useComposerState';
-import type { ComposerOptions } from './composerTypes';
 import { PROJECT_INIT_COMMAND_ID, PROJECT_INIT_COMMAND_MESSAGE } from '../../constants/chat';
 
-export function useComposerSuggestions(state: ComposerState, {
-  disableMention,
-}: ComposerOptions) {
+export function useComposerSuggestions(state: ComposerState, { disableMention }: ComposerOptions) {
   const {
     input, installedPlugins, skills, canInitProject, referencedChats,
-    activeLocalMode, planModeAllowed, planMode,
-    workflowModeOn, showLoopEntry, loopMode, chatSummary, currentChatId, compact,
+    activeLocalMode, planModeAllowed, planMode, workflowModeOn, showLoopEntry, loopMode, chatSummary, currentChatId, compact,
   } = state;
-  // `/` 面板里的「引用会话」候选。按当前项目范围从后端取，只含标题级信息。
   const [referencableChats, setReferencableChats] = useState<ReferencableChat[]>([]);
 
-  // `/` lists every installed/access-authorized plugin and skill. A personal
-  // capability switch only controls default assembly. An off skill is attached
-  // to this turn; an explicitly loaded plugin stays expanded for this chat.
-  const slashEntries = useMemo<SlashEntry[]>(
-    () => {
-      const query = input.startsWith('/') ? input.slice(1).toLowerCase() : '';
-      const pluginEntries: SlashEntry[] = installedPlugins
-        .filter((plugin) => (
-          plugin.callable !== false
-          && (
-            !query
-            || plugin.name.toLowerCase().includes(query)
-            || plugin.description.toLowerCase().includes(query)
-          )
-        ))
-        .map((plugin) => ({
-          kind: 'plugin', id: plugin.install_id, name: plugin.name,
-          description: plugin.description.trim(),
-          extra: plugin.enabled === false ? t('未启用') : undefined,
-          plugin,
-        }));
-      const skillEntries: SlashEntry[] = (skills || [])
-        .filter((skill) => (
-          !query || skill.name.toLowerCase().includes(query) || skill.desc.toLowerCase().includes(query)
-        ))
-        .map((skill) => ({
-          kind: 'skill', id: skill.id, name: skill.name,
-          description: skill.desc.trim(),
-          extra: skill.enabled ? undefined : t('未启用'),
-        }));
-      const matches = (...aliases: string[]) => aliases.some((alias) => alias.includes(query.trim()));
-      const operations: SlashEntry[] = [
-        ...(currentChatId && !compact && matches('fork', '创建分支') ? [{
-          kind: 'chat_action' as const, action: 'fork' as const, id: 'fork', name: t('创建分支'), extra: '/fork',
-        }] : []),
-        ...(matches('compact', '压缩上下文') ? [{
-          kind: 'command' as const, id: 'context-compact', name: t('压缩上下文'), extra: '/compact',
-          command: { id: 'context-compact', label: t('压缩上下文'), message: '/compact' },
-        }] : []),
-        ...(canInitProject && matches('init', '写项目说明', '初始化指令', 'agents.md') ? [{
-          kind: 'command' as const, id: PROJECT_INIT_COMMAND_ID, name: t('写项目说明'), extra: PROJECT_INIT_COMMAND_MESSAGE,
-          command: { id: PROJECT_INIT_COMMAND_ID, label: t('写项目说明'), message: PROJECT_INIT_COMMAND_MESSAGE },
-        }] : []),
-      ];
-      // 已经引用过的不再出现在候选里，避免选两次只生效一次看着像没反应。
-      const referenced = new Set(referencedChats.map((c) => c.chat_id));
-      const chatEntries: SlashEntry[] = referencableChats
-        .filter((chat) => !referenced.has(chat.chat_id))
-        .map((chat) => ({
-          kind: 'chat', id: chat.chat_id, name: chat.title,
-          extra: chat.last_active_display,
-          chat,
-        }));
-      return [...operations, ...skillEntries, ...pluginEntries, ...chatEntries];
-    },
-    [input, installedPlugins, skills, canInitProject, referencableChats, referencedChats, currentChatId, compact],
-  );
+  const slashEntries = useMemo<SlashEntry[]>(() => {
+    const q = input.startsWith('/') ? input.slice(1).toLowerCase() : '';
+    const qt = q.trim();
+    const matchText = (...fields: string[]) => !q || fields.some((f) => f.toLowerCase().includes(q));
+    const matchAlias = (...aliases: string[]) => aliases.some((a) => a.includes(qt));
+    const pluginEntries: SlashEntry[] = installedPlugins
+      .filter((p) => p.callable !== false && matchText(p.name, p.description))
+      .map((p) => ({ kind: 'plugin', id: p.install_id, name: p.name, description: p.description.trim(), extra: p.enabled === false ? t('未启用') : undefined, plugin: p }));
+    const skillEntries: SlashEntry[] = (skills || [])
+      .filter((s) => matchText(s.name, s.desc))
+      .map((s) => ({ kind: 'skill', id: s.id, name: s.name, description: s.desc.trim(), extra: s.enabled ? undefined : t('未启用') }));
+    const operations: SlashEntry[] = [
+      ...(currentChatId && !compact && matchAlias('fork', '创建分支') ? [{ kind: 'chat_action' as const, action: 'fork' as const, id: 'fork', name: t('创建分支'), extra: '/fork' }] : []),
+      ...(matchAlias('compact', '压缩上下文') ? [{ kind: 'command' as const, id: 'context-compact', name: t('压缩上下文'), extra: '/compact', command: { id: 'context-compact', label: t('压缩上下文'), message: '/compact' } }] : []),
+      ...(canInitProject && matchAlias('init', '写项目说明', '初始化指令', 'agents.md') ? [{ kind: 'command' as const, id: PROJECT_INIT_COMMAND_ID, name: t('写项目说明'), extra: PROJECT_INIT_COMMAND_MESSAGE, command: { id: PROJECT_INIT_COMMAND_ID, label: t('写项目说明'), message: PROJECT_INIT_COMMAND_MESSAGE } }] : []),
+    ];
+    const referenced = new Set(referencedChats.map((c) => c.chat_id));
+    const chatEntries: SlashEntry[] = referencableChats
+      .filter((c) => !referenced.has(c.chat_id))
+      .map((c) => ({ kind: 'chat', id: c.chat_id, name: c.title, extra: c.last_active_display, chat: c }));
+    return [...operations, ...skillEntries, ...pluginEntries, ...chatEntries];
+  }, [input, installedPlugins, skills, canInitProject, referencableChats, referencedChats, currentChatId, compact]);
 
   const mentionActions = useMemo<MentionAction[]>(() => [
     { id: 'files', name: activeLocalMode ? t('本机文件') : t('全部文件') },
@@ -86,40 +45,41 @@ export function useComposerSuggestions(state: ComposerState, {
   ], [activeLocalMode, planModeAllowed, planMode, workflowModeOn, showLoopEntry, loopMode, compact]);
 
   const {
-    mentionVisible, setMentionVisible, mentionQuery,
-    selectedIndex: mIdx, setSelectedIndex: setMIdx,
-    handleInputChange: mentionInputChange, handleKeyDown: mentionKeyDown,
-    candidates: mentionCandidates,
+    mentionVisible, setMentionVisible, mentionQuery, selectedIndex: mIdx, setSelectedIndex: setMIdx,
+    handleInputChange: mentionInputChange, handleKeyDown: mentionKeyDown, candidates: mentionCandidates,
   } = useAgentMention(input, mentionActions, { agentsAllowed: !disableMention, filesAllowed: !activeLocalMode });
-  const {
-    slashVisible, setSlashVisible,
-    selectedIndex: sIdx, setSelectedIndex: setSIdx,
-    handleSlashInputChange: slashInputChange, handleSlashKeyDown: slashKeyDown,
-  } = useSkillSlash();
+  const [slashVisible, setSlashVisible] = useState(false);
+  const [sIdx, setSIdx] = useState(0);
 
-  // 只在 `/` 面板打开时去取可引用会话，并跟着关键词走：不打开面板就一次请求都不发。
+  const slashInputChange = (value: string, prevValue: string) => {
+    const v = value.trimEnd(), p = prevValue.trimEnd();
+    if (p === '' && /^\/[^\s]*$/.test(v)) { setSlashVisible(true); setSIdx(0); return; }
+    if (slashVisible) { if (v.startsWith('/') && !v.slice(1).includes(' ')) setSIdx(0); else setSlashVisible(false); }
+  };
+
+  const slashKeyDown = (e: React.KeyboardEvent, itemCount: number): boolean => {
+    if (!slashVisible) return false;
+    if (e.key === 'ArrowDown') { e.preventDefault(); setSIdx((i) => Math.min(i + 1, Math.max(0, itemCount - 1))); return true; }
+    if (e.key === 'ArrowUp') { e.preventDefault(); setSIdx((i) => Math.max(i - 1, 0)); return true; }
+    if (e.key === 'Escape') { e.preventDefault(); setSlashVisible(false); return true; }
+    return false;
+  };
+
   useEffect(() => {
     if (!slashVisible) return;
     const query = input.startsWith('/') ? input.slice(1).trim() : '';
     let cancelled = false;
     const timer = window.setTimeout(() => {
-      void listReferencableChats({
-        q: query,
-        projectId: chatSummary?.projectId,
-        excludeChatId: currentChatId,
-      })
-        .then((items) => { if (!cancelled) setReferencableChats(items); })
-        .catch(() => { if (!cancelled) setReferencableChats([]); });
+      void listReferencableChats({ q: query, projectId: chatSummary?.projectId, excludeChatId: currentChatId })
+        .then((items) => { if (!cancelled) setReferencableChats(items); }, () => { if (!cancelled) setReferencableChats([]); });
     }, query ? 200 : 0);
     return () => { cancelled = true; window.clearTimeout(timer); };
   }, [slashVisible, input, chatSummary?.projectId, currentChatId]);
 
-
   return {
     slashEntries, mentionVisible, setMentionVisible, mIdx, setMIdx,
     mentionInputChange, mentionKeyDown, mentionQuery, mentionCandidates,
-    slashVisible, setSlashVisible,
-    sIdx, setSIdx, slashInputChange, slashKeyDown,
+    slashVisible, setSlashVisible, sIdx, setSIdx, slashInputChange, slashKeyDown,
   };
 }
 

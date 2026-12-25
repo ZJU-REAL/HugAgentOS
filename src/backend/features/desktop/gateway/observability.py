@@ -19,10 +19,8 @@ _tasks = set()
 _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="desktop-observation")
 dropped = 0
 
-
 def health_snapshot():
     return {"gateway_pending": len(_tasks), "gateway_dropped": dropped}
-
 
 def submit(user, device, kind, oid, payload):
     global dropped
@@ -36,7 +34,6 @@ def submit(user, device, kind, oid, payload):
     async def write():
         global dropped
         try:
-
             def persist():
                 with SessionLocal() as db:
                     ingest(
@@ -55,21 +52,17 @@ def submit(user, device, kind, oid, payload):
                         },
                         observation="gateway",
                     )
-
             await asyncio.get_running_loop().run_in_executor(_executor, persist)
         except Exception:
             dropped += 1
             logger.warning("desktop gateway observation persistence failed")
-
     task = asyncio.create_task(write())
     _tasks.add(task)
     task.add_done_callback(_tasks.discard)
 
-
 async def drain():
     if _tasks:
         await asyncio.wait(list(_tasks), timeout=3)
-
 
 class UsageTap:
     """Read small complete SSE lines without retaining or delaying the response body."""
@@ -109,11 +102,9 @@ class UsageTap:
         if self.buffer and not self.discard_line:
             self.parse(self.buffer)
 
-
 class ObservedGatewayRoute(APIRoute):
     def get_route_handler(self):
         handler = super().get_route_handler()
-
         async def observed(request):
             path = request.url.path
             if "/gateway/" not in path or path.endswith(("/authorize", "/receipt")):
@@ -134,11 +125,8 @@ class ObservedGatewayRoute(APIRoute):
                 "created_at": utc_now_iso(),
                 "usage_known": False,
             }
-
             def finish(status):
-                payload.update(
-                    status=status, duration_ms=round((time.monotonic() - started) * 1000)
-                )
+                payload.update(status=status, duration_ms=round((time.monotonic() - started) * 1000))
                 if tap.usage is not None:
                     payload.update(usage=tap.usage, usage_known=True)
                 submit(
@@ -148,7 +136,6 @@ class ObservedGatewayRoute(APIRoute):
                     oid,
                     dict(payload),
                 )
-
             try:
                 response = await handler(request)
             except BaseException as exc:
@@ -160,9 +147,7 @@ class ObservedGatewayRoute(APIRoute):
                 if "application/json" in request.headers.get("content-type", ""):
                     try:
                         body = await request.json()
-                        payload.update(
-                            tool_name=body.get("tool_name"), tool_args=body.get("arguments")
-                        )
+                        payload.update(tool_name=body.get("tool_name"), tool_args=body.get("arguments"))
                     except (ValueError, RecursionError):
                         pass
                 else:
@@ -171,7 +156,6 @@ class ObservedGatewayRoute(APIRoute):
             status = "success" if response.status_code < 400 else "failed"
             if hasattr(response, "body_iterator"):
                 upstream = response.body_iterator
-
                 async def stream():
                     final_status = "cancelled"
                     try:
@@ -186,7 +170,6 @@ class ObservedGatewayRoute(APIRoute):
                         raise
                     finally:
                         finish(final_status)
-
                 response.body_iterator = stream()
             else:
                 body = getattr(response, "body", b"")
@@ -201,5 +184,4 @@ class ObservedGatewayRoute(APIRoute):
                             status = "failed"
                 finish(status)
             return response
-
         return observed

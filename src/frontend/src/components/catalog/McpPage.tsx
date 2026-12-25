@@ -1,5 +1,4 @@
-import { useState } from 'react';
-import { Button, Dropdown, Segmented, message, type MenuProps } from 'antd';
+import { Button, Dropdown, message, type MenuProps } from 'antd';
 import { CloudUpload, Link, Plus, Power, Store, Trash2 } from 'lucide-react';
 import { deleteMyMcpServer, getMyMcpMarketSubmissions, submitMcpToMarketplace, withdrawMcpMarketSubmission } from '../../api';
 import { usePanelHeader } from '../../hooks/usePageConfig';
@@ -11,15 +10,14 @@ import { stripMarkdown } from '../../utils/markdown';
 import { confirmDanger } from '../ui';
 import { CapabilityChanges } from './CapabilityChanges';
 import { CapabilityComposer } from './CapabilityComposer';
-import { CapabilityLibrary, LibraryDetail, LibraryFacts, LibraryProse, useLibrarySelection, useMarketGroups, type LibraryGroup, type LibraryRow } from './library';
+import { CapabilityLibrary, LibraryDetail, LibraryFacts, LibraryProse, type LibraryGroup, type LibraryRow } from './library';
 import { LibraryEmpty } from './LibraryEmpty';
 import { ListingCard } from './ListingCard';
 import { McpEditor } from './McpEditor';
 import { McpIcon } from './McpIcon';
 import { useDeviceCapability } from './useDeviceCapability';
-import { useLibraryPage, type LibraryTab } from './useLibraryPage';
+import { deviceRow, useLibraryPage, useLibraryView } from './useLibraryPage';
 import { useListings } from './useListings';
-import { searchGroups } from './library/selection';
 import { useMcpMarket } from './useMcpMarket';
 import { ABILITY_TAB_TITLE } from '../../constants/catalog';
 
@@ -33,12 +31,10 @@ export function McpPage() {
   const canAdd = useAuthStore(state => state.authUser?.can_add_mcp === true);
   const canInstall = useAuthStore(state => state.authUser?.can_install_market_mcp === true);
   const device = useDeviceCapability('mcp');
-  const { tab, setTab, query, setQuery } = useLibraryPage();
-  // 正在做的事：添加、申请上架、提交本机修改。换一项就结束
-  const [task, setTask] = useState<{ id: string; kind: 'add' | 'apply' | 'changes' } | null>(null);
+  const page = useLibraryPage<'add' | 'apply' | 'changes'>();
+  const { inMarket, setTab, query, needle, task, setTask } = page;
   const listings = useListings({ enabled: canAdd, load: getMyMcpMarketSubmissions, withdraw: withdrawMcpMarketSubmission, targetOf: listingTarget });
 
-  const begin = (id: string, kind: NonNullable<typeof task>['kind']) => { selection.select(id); setTask({ id, kind }); };
   const remove = (item: MCPItem) => confirmDanger({
     title: t('删除“{name}”？', { name: item.name }), content: t('用它的智能体就连不上了。'),
     onOk: async () => {
@@ -56,16 +52,12 @@ export function McpPage() {
       ...(mine ? [{ type: 'divider' as const }, { key: 'delete', icon: <Trash2 />, label: t('删除'), onClick: () => remove(item) }] : []),
     ].filter(Boolean) as MenuProps['items'];
   };
-  const rowOf = (item: MCPItem): LibraryRow => {
-    const { note, installId } = device(item.id);
-    return {
-      id: item.id, name: item.name, icon: <McpIcon id={item.id} icon={item.icon} name={item.name} />, menu: menuOf(item), note: item.superseded_by_system ? t('系统已提供') : note, ...listings.rowState(item.id),
-      action: installId ? <Button size="small" onClick={() => begin(item.id, 'changes')}>{t('提交')}</Button> : undefined,
-    };
-  };
+  const rowOf = (item: MCPItem): LibraryRow => ({
+    id: item.id, name: item.name, icon: <McpIcon id={item.id} icon={item.icon} name={item.name} />, menu: menuOf(item),
+    ...deviceRow(device(item.id), () => begin(item.id, 'changes')), ...(item.superseded_by_system && { note: t('系统已提供') }), ...listings.rowState(item.id),
+  });
 
   const items = sortCapabilitiesByCreation(catalog.mcp);
-  const needle = query.trim().toLowerCase();
   const matched = items.filter(item => !needle || `${item.id} ${item.name} ${item.desc} ${(item.tags || []).join(' ')}`.toLowerCase().includes(needle));
   const rejected = (item: MCPItem) => listings.of(item.id)?.status === 'rejected';
   const on = matched.filter(item => item.enabled && !rejected(item));
@@ -77,35 +69,27 @@ export function McpPage() {
   ];
 
   const market = useMcpMarket({
-    active: canInstall && (tab === 'market' || !!needle), canInstall, onInstalled: () => void fetchCatalog(),
+    active: canInstall && (inMarket || !!needle), canInstall, onInstalled: () => void fetchCatalog(),
     open: entry => {
       const installed = items.find(item => item.name === entry.display_name);
-      return installed && (() => { setTab('installed'); setQuery(''); selection.select(installed.id); });
+      return installed && (() => openInstalled(installed.id));
     },
   });
-  const { groups: marketGroups, filter } = useMarketGroups(market, query);
-  const inMarket = tab === 'market';
-  const shown = inMarket ? marketGroups : searchGroups(groups, marketGroups, needle);
-  const selection = useLibrarySelection(shown);
-  if (task && task.id !== selection.id) setTask(null);
+  const { selection, begin, doing, openInstalled, marketDetail, libraryProps } = useLibraryView(page, groups, catalogLoading, market, canInstall);
   const selected = items.find(item => item.id === selection.id);
-  const doing = task && task.id === selection.id ? task.kind : undefined;
   const listing = selected && listings.of(selected.id);
 
-  const add = () => { setTab('installed'); setQuery(''); begin(NEW, 'add'); };
+  const add = () => openInstalled(NEW, 'add');
   const addMenu: MenuProps['items'] = [
     ...(canAdd ? [{ key: 'url', icon: <Link />, label: t('通过地址添加'), onClick: add }] : []),
     ...(canInstall ? [{ key: 'market', icon: <Store />, label: t('从市场安装'), onClick: () => setTab('market') }] : []),
   ];
 
-  return <CapabilityLibrary title={title} groups={shown} selection={selection} loading={inMarket ? market.loading : catalogLoading} error={inMarket ? market.error : null} onRetry={() => void market.reload()}
-    search={{ value: query, onChange: setQuery }}
-    tabs={canInstall && <Segmented<LibraryTab> value={tab} onChange={next => { setTab(next); selection.close(); }} options={[{ value: 'installed', label: t('已安装') }, { value: 'market', label: t('市场') }]} />}
-    filter={inMarket && filter}
+  return <CapabilityLibrary {...libraryProps} title={title}
     actions={addMenu.length > 0 && <Dropdown trigger={['click']} placement="bottomRight" menu={{ items: addMenu }}><Button size="small" icon={<Plus />}>{t('添加')}</Button></Dropdown>}
     empty={<LibraryEmpty query={query} title={t('暂无连接器')} onMarket={canInstall && !inMarket ? () => setTab('market') : undefined} onCreate={canAdd ? add : undefined} createText={t('通过地址添加')} />}>
     {selection.id === NEW ? <McpEditor onClose={() => { setTask(null); selection.close(); }} onAdded={id => { setTask(null); void fetchCatalog().then(() => { if (id) selection.select(id); else selection.close(); }); }} />
-      : inMarket || !selected ? selection.id && market.detail(selection.id.replace(/^market:/, ''))
+      : inMarket || !selected ? marketDetail()
         : doing === 'changes' ? <CapabilityChanges key={selected.id} name={selected.name} installId={device(selected.id).installId ?? ''} onClose={() => setTask(null)} />
           : <LibraryDetail key={selected.id} icon={<McpIcon id={selected.id} icon={selected.icon} name={selected.name} size={24} />} title={selected.name} menu={menuOf(selected)}
             footer={selected.enabled && <CapabilityComposer key={selected.id} placeholder={t('输入问题，使用“{name}”', { name: selected.name })} use={{ activeConnector: { id: selected.id, name: selected.name } }} />}>

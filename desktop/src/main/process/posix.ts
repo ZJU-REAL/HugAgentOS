@@ -1,7 +1,7 @@
 // POSIX managed children: own process group, SIGTERM → 3 s → SIGKILL to the whole group.
 import { spawn, type ChildProcess } from 'node:child_process';
 import type { ManagedChild, SpawnOptions } from '../contracts/index.ts';
-import { localServerStrings as S } from '../strings/index.ts';
+import { localServerStrings as S } from '../strings/local-server.ts';
 import { errorText } from '../util/errors.ts';
 
 const STOP_GRACE_MS = 3_000;
@@ -11,7 +11,7 @@ function errno(error: unknown): string | undefined {
 }
 
 /** Signal a whole process group; a group that is already gone is not an error. */
-export function signalGroup(pid: number, signal: NodeJS.Signals, leaderExited = false): void {
+function signalGroup(pid: number, signal: NodeJS.Signals, leaderExited = false): void {
   try {
     process.kill(-pid, signal);
   } catch (error) {

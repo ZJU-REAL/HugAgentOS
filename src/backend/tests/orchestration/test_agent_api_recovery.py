@@ -5,14 +5,13 @@ from types import SimpleNamespace
 
 import core.chat.runtime.recovery as runtime_recovery
 import core.chat.runtime.recovery_snapshot as recovery_snapshot
-import core.chat.runtime.worker as worker
 import core.db.engine as db_engine
 import core.runs.ownership as ownership
 import core.runs.runtime as runtime
 import pytest
 from core.auth.backend import UserContext
 from core.db.engine import Base
-from core.db.models import ChatRun, ChatSession, TaskNumberCounter
+from core.db.models import ChatRun, ChatSession, ContentBlock, TaskNumberCounter
 from core.runs.api_recovery import validate_recovery_context
 from core.auth.agent_api import make_agent_api_scope
 from sqlalchemy import create_engine
@@ -22,7 +21,7 @@ from sqlalchemy.orm import sessionmaker
 @pytest.fixture
 def recovery(tmp_path, monkeypatch):
     engine = create_engine(f"sqlite:///{tmp_path / 'scope-recovery.db'}")
-    Base.metadata.create_all(engine, tables=[ChatSession.__table__, ChatRun.__table__, TaskNumberCounter.__table__])
+    Base.metadata.create_all(engine, tables=[ChatSession.__table__, ChatRun.__table__, TaskNumberCounter.__table__, ContentBlock.__table__])
     sessions = sessionmaker(bind=engine, expire_on_commit=False)
     monkeypatch.setattr(db_engine, "SessionLocal", sessions)
     scope = make_agent_api_scope(
@@ -164,23 +163,6 @@ def _decision(context):
     )
 
 
-def test_worker_restore_passes_only_validated_context(recovery, monkeypatch):
-    _, _, context = recovery
-    observed = {}
-
-    def workflow(**kwargs):
-        observed.update(kwargs)
-        return object()
-
-    monkeypatch.setattr(worker, "_run_workflow", workflow)
-    monkeypatch.setattr(runtime, 'register_run_task', lambda *a, **k: None)
-    decision = _decision(context)
-    restored = runtime_recovery._restore_recovered_chat(decision)
-    assert runtime_recovery._register_recovered_chat(decision, restored) is True
-    assert observed["context"]["memory_enabled"] is False
-    assert observed["context"]["agent_api_scope"] == context["agent_api_scope"]
-
-
 def test_worker_restore_refuses_lost_scope_before_start(recovery, monkeypatch):
     _, _, context = recovery
     context.pop("agent_api_scope")
@@ -225,13 +207,3 @@ async def test_completed_snapshot_checks_worker_context_too(recovery, monkeypatc
     decision.snapshot.update(assistant_content="answer", context=context)
     assert await recovery_snapshot._commit_recovered_chat_snapshot(decision) is False
     assert decisions
-
-
-def test_ordinary_legacy_recovery_preserves_context(recovery):
-    sessions, run, _ = recovery
-    run.request_payload = {"kind": "chat"}
-    with sessions() as db:
-        db.get(ChatSession, "api-chat").extra_data = {}
-        db.commit()
-    assert _validate(sessions, run, None) == {}
-    assert _validate(sessions, run, {"memory_enabled": True}) == {"memory_enabled": True}

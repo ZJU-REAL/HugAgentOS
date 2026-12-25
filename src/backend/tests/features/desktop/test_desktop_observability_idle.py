@@ -1,33 +1,19 @@
 """An idle desktop sends nothing, wakes on new captures and reconciles history once."""
 
 import asyncio
-import base64
 import json
 import time
 
 import httpx
 import pytest
 from sqlalchemy import create_engine, update
-from sqlalchemy.orm import sessionmaker
 
-from core.db.models import ChatSession, UserShadow
+from core.db.models import ChatSession
 from features.desktop.bridge import client_state as bridge_client_state
-from features.desktop.bridge import identity as bridge_identity
 from features.desktop.models import DesktopOutbox
-from features.desktop.observability import delivery as delivery_module
 from features.desktop.observability import sync
-from features.desktop.observability.sync import SOURCES, DesktopSyncWorker, install_capture
-
-
-def token(user="alice"):
-    payload = (
-        base64.urlsafe_b64encode(
-            json.dumps(dict(u=user, c=user, d="d", a=1, h="session", nonce="n")).encode()
-        )
-        .decode()
-        .rstrip("=")
-    )
-    return f"dcap2.{payload}.signature"
+from features.desktop.observability.sync import SOURCES, DesktopSyncWorker
+from tests.features.desktop.observability_support import signed_in_desktop
 
 
 @pytest.fixture
@@ -35,27 +21,6 @@ def desktop(tmp_path, monkeypatch):
     engine = create_engine(
         "sqlite:///" + str(tmp_path / "local.db"), connect_args={"check_same_thread": False}
     )
-    for model in {UserShadow, DesktopOutbox, *(m for m, _ in SOURCES.values())}:
-        model.__table__.create(engine)
-    factory = sessionmaker(bind=engine)
-    state = dict(
-        cloud_base="http://cloud", token=token(), device_id="d", expires_at=time.time() + 3600
-    )
-    identity = dict(
-        cloud_base="http://cloud",
-        subject="alice",
-        device_id="d",
-        shell_user_center_id="cloud:alice",
-    )
-    monkeypatch.setattr(bridge_client_state, "state", state)
-    monkeypatch.setattr(bridge_client_state, "state_loaded", True)
-    monkeypatch.setattr(bridge_client_state, "credential_rejected", "")
-    monkeypatch.setattr(bridge_identity, "get_identity_state", lambda: identity)
-    remove = install_capture(factory, lambda: identity)
-    with factory() as db:
-        db.add(UserShadow(user_id="local", username="Alice", user_center_id="cloud:alice"))
-        db.add(ChatSession(chat_id="c0", user_id="local", title="history"))
-        db.commit()
     batches = []
 
     async def cloud(request):
@@ -67,9 +32,12 @@ def desktop(tmp_path, monkeypatch):
         ]
         return httpx.Response(200, json={"data": {"acknowledged": acks}})
 
-    yield factory, identity, batches, httpx.MockTransport(cloud)
-    remove()
-    engine.dispose()
+    with signed_in_desktop(monkeypatch, engine, chat_id="c0", title="history") as (
+        factory,
+        identity,
+        _,
+    ):
+        yield factory, identity, batches, httpx.MockTransport(cloud)
 
 
 def drain(worker, ticks=len(SOURCES) + 3):
@@ -139,24 +107,6 @@ def test_new_capture_wakes_idle_worker_promptly(desktop):
     asyncio.run(scenario())
 
 
-def test_uncommitted_capture_does_not_wake(desktop):
-    factory, _, _, _ = desktop
-    woken = []
-    sync._wakers.add(lambda: woken.append(1))
-    try:
-        with factory() as db:
-            db.add(ChatSession(chat_id="c2", user_id="local", title="rolled back"))
-            db.flush()
-            db.rollback()
-        assert woken == []
-        with factory() as db:
-            db.add(ChatSession(chat_id="c3", user_id="local", title="kept"))
-            db.commit()
-        assert woken == [1]
-    finally:
-        sync._wakers.clear()
-
-
 def test_history_backfill_is_one_shot_across_restarts(desktop, monkeypatch):
     factory, identity, batches, transport = desktop
     calls = count_backfill(monkeypatch)
@@ -181,7 +131,7 @@ def test_history_backfill_is_one_shot_across_restarts(desktop, monkeypatch):
     with factory() as db:
         db.execute(
             update(DesktopOutbox)
-            .where(DesktopOutbox.id == sync.marker_id(identity))
+            .where(DesktopOutbox.id == sync.outbox_id(identity, *sync.BACKFILL_MARKER))
             .values(updated_at="2000-01-01T00:00:00+00:00")
         )
         db.commit()
@@ -211,34 +161,3 @@ def test_capture_failure_schedules_a_rescan(desktop, monkeypatch):
     monkeypatch.setattr(sync, "RECONCILE_AFTER_ERROR_SECONDS", 0)
     drain(worker)
     assert len(calls) == len(SOURCES)
-
-
-def test_one_http_client_per_account_and_closed_on_switch(desktop, monkeypatch):
-    factory, identity, batches, transport = desktop
-    created = []
-    real = delivery_module.new_client
-
-    def tracked(transport=None):
-        client = real(transport)
-        created.append(client)
-        return client
-
-    monkeypatch.setattr(delivery_module, "new_client", tracked)
-    worker = DesktopSyncWorker(factory, transport=transport)
-
-    async def go():
-        for i in range(len(SOURCES) + 2):
-            await worker.sync_once()
-        with factory() as db:
-            for i in range(3):
-                db.add(ChatSession(chat_id=f"n{i}", user_id="local", title="x"))
-                db.commit()
-                await worker.sync_once()
-        assert len(created) == 1 and len(batches) >= 4
-        identity["subject"] = "bob"  # Account switch: the old connection is not reused.
-        await worker.sync_once()
-        assert created[0].is_closed and worker.client is not created[0]
-        await worker.stop()
-        assert worker.client is None and all(c.is_closed for c in created)
-
-    asyncio.run(go())

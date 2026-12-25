@@ -57,8 +57,11 @@ export function disposeRichEditor(editor: Editor) {
   editors.delete(editor.view.dom);
   editor.destroy();
 }
-export function insertRichChip(editor: Editor, attrs: Record<string, string>, atStart = false) {
+export function insertRichChip(
+  editor: Editor, chip: { chip: string; chipName: string; prefix: string; value: unknown; chipId?: string; prefixIcon?: string }, atStart = false,
+) {
   const position = atStart ? 1 : editor.state.selection.from;
+  const attrs = { chipId: '', prefixIcon: '', ...chip, class: 'jx-editorChip--' + chip.chip, value: JSON.stringify(chip.value) };
   editor.chain().insertContentAt(position, { type: 'invocationChip', attrs }).focus().run();
 }
 export function removeRichChips(editor: Editor, type: string): boolean {
@@ -72,10 +75,10 @@ export function removeRichChips(editor: Editor, type: string): boolean {
   editor.view.dispatch(closeHistory(transaction));
   return true;
 }
-export function removeRichQuery(editor: Editor, trigger: string, keepTrigger = false) {
+export function removeRichQuery(editor: Editor, trigger: string) {
   const { $from, from } = editor.state.selection;
   const before = $from.parent.textBetween(0, $from.parentOffset, '', '\ufffc');
   const index = before.lastIndexOf(trigger);
   if (index < 0) return;
-  editor.commands.deleteRange({ from: from - before.length + index + (keepTrigger ? trigger.length : 0), to: from });
+  editor.commands.deleteRange({ from: from - before.length + index, to: from });
 }

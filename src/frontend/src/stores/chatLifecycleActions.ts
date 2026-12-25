@@ -1,3 +1,4 @@
+import { createChatSessionResetState } from './chatInitialState';
 import { withoutSideChatOrder } from './chatSelectionActions';
 import { saveChatStoreDebounced } from '../storage';
 import type { ChatStore as ChatStoreData } from '../types';
@@ -134,32 +135,17 @@ export function createChatLifecycleActions({ set, get, initializeDraftRunTarget,
         const currentChatId = chatIdFromPath() || newDraftChatId(userId);
         const pendingScroll = loadPendingScrollMessageTs(userId);
         set({
+          // Reset any in-flight UI state carried over from a previous user.
+          ...createChatSessionResetState(),
           currentUserId: userId,
-          projectOverviewChatId: null,
           homeDraftId: isDraftChatId(userId, currentChatId) ? currentChatId : null,
           store,
           storeRef: store,
           currentChatId,
           pendingScrollMessageTs: pendingScroll,
-          // Reset any in-flight UI state carried over from a previous user.
-          sendingChatIds: new Set(),
-          remoteRunningChatIds: new Set(),
-          backendSessionIds: new Set(),
-          loadedMsgIds: new Set(),
-          recentLoadedChats: [],
-      messagePaging: {},
-          shareSelectionMode: false,
-          selectedShareMessageUids: new Set(),
           planMode: resolvePlanModeActive(store.chats[currentChatId]),
-          loopMode: false,
-          currentPlanId: null,
-          editingMessageUid: null,
-          activeRuns: {},
           // Durable cards retain targetRunId and are reconciled, never blindly replayed.
           queuedMessages: loadQueuedMessages(userId),
-          compactionNotices: {},
-          contextCompactions: {},
-          contextUsages: {},
           ...applyDefaultChatMode(),
           // 刷新/重新进入时恢复当前对话记录上的模式与思考强度，不再一律掉回默认。
           modeSlug: resolveModeSlug(store.chats[currentChatId]),
@@ -185,31 +171,16 @@ export function createChatLifecycleActions({ set, get, initializeDraftRunTarget,
         // wipe in-memory state here so the new user (or login screen) never sees
         // the previous user's chats.
         set({
+          ...createChatSessionResetState(),
           currentUserId: null,
-          projectOverviewChatId: null,
           homeDraftId: null,
           store: { chats: {}, order: [] },
           storeRef: { chats: {}, order: [] },
           currentChatId: '',
           sending: false,
-          sendingChatIds: new Set(),
-          remoteRunningChatIds: new Set(),
-          backendSessionIds: new Set(),
-          loadedMsgIds: new Set(),
-          recentLoadedChats: [],
-      messagePaging: {},
-          shareSelectionMode: false,
-          selectedShareMessageUids: new Set(),
           pendingScrollMessageTs: null,
           planMode: false,
-          loopMode: false,
-          currentPlanId: null,
-          editingMessageUid: null,
-          activeRuns: {},
           queuedMessages: {},
-          compactionNotices: {},
-          contextCompactions: {},
-          contextUsages: {},
         });
       },
     resumeHomeChat: () => {

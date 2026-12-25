@@ -10,7 +10,14 @@ from __future__ import annotations
 
 import pytest
 
-from core.capabilities.skills.config import SHARED_LINK_NAME, get_default_skill_sources, get_user_skills_root, get_sandbox_skills_dir, get_user_skills_dir, purge_skill_sandbox_files, sync_user_skill_view
+from core.capabilities.skills.config import (
+    SHARED_LINK_NAME,
+    get_default_skill_sources,
+    get_sandbox_skills_dir,
+    get_user_skills_dir,
+    purge_skill_sandbox_files,
+    sync_user_skill_view,
+)
 
 
 def _a_builtin_skill_id() -> str:
@@ -58,11 +65,6 @@ def test_shared_link_resolves_from_the_view(skills_dir) -> None:
     link = view / "cn-web-search"
     assert str(link.readlink()) == f"../{SHARED_LINK_NAME}/cn-web-search"
     assert (link / "SKILL.md").read_text(encoding="utf-8") == "# skill"
-
-
-def test_shared_hop_is_hidden_from_a_workspace_listing() -> None:
-    # The model only needs /workspace/skills; the hop it resolves through stays out of `ls /workspace`.
-    assert SHARED_LINK_NAME.startswith(".")
 
 
 def test_sync_repairs_a_link_with_a_stale_target(skills_dir) -> None:

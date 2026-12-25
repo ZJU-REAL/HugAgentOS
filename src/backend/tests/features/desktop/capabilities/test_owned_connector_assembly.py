@@ -3,10 +3,9 @@ from features.desktop.bridge import gateway as bridge_gateway
 from features.desktop.capabilities import skill_account
 from pathlib import Path
 import pytest
-from features.desktop.capabilities import connectors, local_plugin_runtime, registry, skills, store
+from features.desktop.capabilities import connectors, local_plugin_runtime, registry, store
 from core.capabilities.catalog import resolver as catalog_resolver
 from features.desktop.local.plugins import service as service
-from features.desktop.bridge import client as bridge
 
 
 @pytest.fixture

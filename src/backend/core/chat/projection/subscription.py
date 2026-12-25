@@ -1,15 +1,28 @@
 """Native snapshot + tail subscription. Transport EOF carries no task verdict."""
 
 import asyncio
-import contextlib
 import json
 import time
 
 import core.runs.clock as clock
 import core.runs.runtime as runtime
+from core.infra.background import stop_task
 from core.runs import constants as run_constants
 from core.llm.runtime import interaction_store
 from core.runs.events.store import sort_key, get_run_event_stream
+
+
+def _continues(batch, offset):
+    """Whether *batch* starts with the event right after offset *offset*.
+
+    Offsets advance by one per appended event, so nothing can be missing
+    between the two. Gaps (unused reservations, a failed append) and a log
+    restarted by recovery (``run_started``) are not proof and get checked.
+    """
+    if not batch or not offset:
+        return False
+    first = batch[0][1]
+    return first.get("event_offset") == offset + 1 and first.get("type") != "run_started"
 
 
 async def subscribe_run(run_id):
@@ -56,6 +69,7 @@ async def subscribe_run(run_id):
         yield await snapshot_frame(state, run)
         if state["terminal"]:
             return
+        offset = state["event_offset"]
         while True:
             batch = await stream.wait(run_id, after=cursor, limit=100, timeout_ms=5000)
             if not batch:
@@ -66,16 +80,22 @@ async def subscribe_run(run_id):
                         state["terminal"] = True
                         yield await snapshot_frame(state, run)
                     return
-            first = await stream.read(run_id, limit=1)
-            if cursor != run_constants.EVENT_CURSOR_START and first and sort_key(first[0][0]) > sort_key(cursor):
-                state, cursor = await stream.capture(run_id)
-                if state is None:
-                    raise RuntimeError("run projection expired")
-                yield await snapshot_frame(state, run)
-                if state["terminal"]:
-                    return
-                continue
+            if cursor != run_constants.EVENT_CURSOR_START and not _continues(batch, offset):
+                # Events may have been trimmed (MAXLEN) or the log cleared for a
+                # recovery since this follower's cursor: if the log now starts
+                # after the cursor, the follower restarts from a snapshot.
+                first = await stream.read(run_id, limit=1)
+                if first and sort_key(first[0][0]) > sort_key(cursor):
+                    state, cursor = await stream.capture(run_id)
+                    if state is None:
+                        raise RuntimeError("run projection expired")
+                    offset = state["event_offset"]
+                    yield await snapshot_frame(state, run)
+                    if state["terminal"]:
+                        return
+                    continue
             for cursor, event in batch:
+                offset = event.get("event_offset")
                 if event.get("type") == "__terminal__":
                     yield {"type": "run_terminal", "event_offset": event["event_offset"]}
                     return
@@ -88,8 +108,6 @@ async def subscribe_run(run_id):
         try:
             async for event in frames():
                 await queue.put(event)
-        except asyncio.CancelledError:
-            raise
         except Exception as exc:
             await queue.put(exc)
         else:
@@ -110,6 +128,4 @@ async def subscribe_run(run_id):
                 return
             yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
     finally:
-        task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
+        await stop_task(task)

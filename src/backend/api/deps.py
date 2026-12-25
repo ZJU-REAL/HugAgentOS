@@ -6,7 +6,6 @@ from typing import Optional
 
 from core.auth.backend import UserContext, require_auth
 from core.config.settings import settings
-from core.db.models import UserShadow
 from core.db.repository import AuditLogRepository
 from core.db.threads import run_in_session
 from fastapi import Depends, Header, HTTPException, Request
@@ -33,16 +32,12 @@ def _require_token_or_flag(
     Either path grants access:
     1. Static token: ``Authorization: Bearer <CONFIG_TOKEN>`` matches;
     2. Session user: the current logged-in user's ``metadata`` carries ``meta_flag``
-       (or ``role==super_admin``) — this lets an admin grant console access per
-       user on the user-management page, and grantees reach it via session cookie
-       without a token.
+       (or ``role==super_admin``), so an admin can grant console access per user on the
+       user-management page without handing out a token.
 
-    When neither holds, keep the original logic: write an audit denial only if a
-    header was sent (avoids amplifying probe traffic), then raise 401.
-
-    ``action_base`` (e.g. ``"config"``) derives the paired audit
-    actions ``{base}.access_granted`` / ``{base}.access_denied``, so the two
-    action names are not string-derived from each other (fragile coupling).
+    When neither holds, write an audit denial only if a header was sent (avoids amplifying probe
+    traffic), then raise 401. ``action_base`` (e.g. ``"config"``) derives the paired audit actions
+    ``{base}.access_granted`` / ``{base}.access_denied``.
 
     Like every dependency here, it resolves the session (Redis) on the event
     loop and does all of its database work in one ``run_in_session`` call.
@@ -54,15 +49,13 @@ def _require_token_or_flag(
         db: Session, request: Request, authorization: Optional[str], user_id: Optional[str]
     ) -> None:
         token = _static_token(env_var, settings_attr)
-        # ① Static token match
         if _bearer_matches(authorization, token):
             _audit_grant(db, request, granted_action, user_id=None, via="token")
             return
-        # ② Session user carries the corresponding capability flag (or super_admin)
         if user_id and _user_has_meta_flag(db, user_id, meta_flag):
             _audit_grant(db, request, granted_action, user_id=user_id, via="session")
             return
-        # ②b Host identity (desktop bridge): the shell-injected cloud identity is
+        # Host identity (desktop bridge): the shell-injected cloud identity is
         # accepted when it carries the same flag. Deployments without a host
         # resolver, or requests it does not claim, skip this without any I/O.
         from core.harness.registry.authentication import host_user_resolver
@@ -74,13 +67,11 @@ def _require_token_or_flag(
                 db, request, granted_action, user_id=host_user.user_id, via="desktop_bridge"
             )
             return
-        # ③ Token not configured at all and no session grant → report explicitly that it is not configured
         if not token and not user_id:
             raise HTTPException(
                 status_code=503,
                 detail=f"{label} access not configured ({env_var} not set)",
             )
-        # ④ Deny: only log to DB when a header was sent (suspected attack); bare probe traffic is not logged
         if authorization:
             AuditLogRepository(db).log_denial(
                 user_id=user_id,
@@ -111,12 +102,10 @@ _AUDIT_GRANT_METHODS = ("POST", "PUT", "PATCH", "DELETE")
 def _audit_grant(
     db: Session, request: Request, granted_action: str, *, user_id: Optional[str], via: str
 ) -> None:
-    """Audit **successful use** of a console key (P0 instrumentation: answers "who did what with console privileges").
+    """Audit **successful use** of a console privilege ("who did what").
 
-    Only write operations (POST/PUT/PATCH/DELETE) are recorded — GET polling /
-    list refreshes are high-volume and low-risk, and recording them all would
-    flood audit_logs with noise. ``granted_action`` is passed in explicitly by
-    the caller. Best-effort; never blocks the request.
+    Only write operations are recorded: GET polling is high-volume and low-risk, and would flood
+    audit_logs. Best-effort; never blocks the request.
     """
     try:
         if request.method.upper() not in _AUDIT_GRANT_METHODS:
@@ -148,24 +137,8 @@ require_config = _require_token_or_flag(
 )
 
 
-def _resolve_current_user_id(request: Request) -> Optional[str]:
-    """Recover user_id from the request: prefer state.user (middleware-injected), otherwise fall back to the session cookie."""
-    user = getattr(request.state, "user", None)
-    if user:
-        return user.get("user_id") if isinstance(user, dict) else getattr(user, "user_id", None)
-    return None
-
-
 async def _resolve_session_user_id(request: Request) -> Optional[str]:
-    """Asynchronously recover the session user_id: check middleware-injected state.user first, otherwise validate the session cookie.
-
-    No middleware currently writes ``state.user``, so we must actually validate
-    the session cookie here (same source as ``/v1/auth/session/check``) so that
-    session-based console authorization can match a logged-in user.
-    """
-    uid = _resolve_current_user_id(request)
-    if uid:
-        return uid
+    """The user_id behind the session cookie (same source as ``/v1/auth/session/check``)."""
     try:
         from core.auth.session import validate_session
 
@@ -175,7 +148,7 @@ async def _resolve_session_user_id(request: Request) -> Optional[str]:
             if payload:
                 return payload.get("user_id")
     except Exception:  # noqa: BLE001 — auth failure degrades safely to anonymous
-        return None
+        pass
     return None
 
 
@@ -188,37 +161,21 @@ async def console_actor(request: Request) -> str:
     return await _resolve_session_user_id(request) or "config_token"
 
 
-def _is_super_admin(db: Session, user_id: str) -> bool:
-    shadow = db.query(UserShadow).filter(UserShadow.user_id == user_id).first()
-    return bool(shadow and (shadow.extra_data or {}).get("role") == "super_admin")
-
-
 def _user_has_meta_flag(db: Session, user_id: str, flag: str) -> bool:
-    """Whether the session user holds a page-level console capability flag (personal → role → team default → system default).
-
-    Thin wrapper over ``capabilities.user_has_capability`` (single implementation,
-    shared with the security plugin) — super_admin implies everything;
-    role-granted can_system_config also opens the console
-    through this path.
-    """
+    """Whether the user holds a page-level console flag (super_admin implies everything)."""
     from core.auth.capabilities import user_has_capability
 
     return user_has_capability(db, user_id, flag)
 
 
 def user_can_manage_system_settings(db: Session, user_id: Optional[str]) -> bool:
-    """Whether the current user may manage "personal system settings" (delegated endpoints such as model access / service config).
+    """Whether the user may manage model access, service config and other delegated settings.
 
-    Two grant paths (the token fallback is handled by ``require_system_settings``
-    itself, not here):
-
-    1. Capability flag ``can_system_config`` (implied by ``super_admin``) —
-       covers the admin created by ``hugagent onboard`` in local single-node
-       mode and EE-authorized users;
-    2. CE + mock single trust domain: when ``JX_EDITION=ce`` and
-       ``AUTH_MODE=mock``, allow any authenticated user — in mock mode every
-       request resolves to the same default user, there is no identity boundary
-       to begin with, and locking to super_admin would only lock the sole user out.
+    1. Capability flag ``can_system_config`` (implied by ``super_admin``): the admin created by
+       ``hugagent onboard`` in local mode, and EE-authorized users;
+    2. CE + ``AUTH_MODE=mock``: any authenticated user. Every mock request resolves to the same
+       default user, so there is no identity boundary and a stricter gate would only lock the
+       sole user out.
     """
     if not user_id:
         return False
@@ -271,17 +228,12 @@ async def require_system_settings(
     request: Request,
     user: Optional[UserContext] = Depends(require_auth(False)),
 ) -> str:
-    """System-settings seam (the CE delegated version of ``require_config``): any of three paths grants access.
+    """System-settings gate, the CE delegated version of ``require_config``.
 
-    1. Static CONFIG_TOKEN (script / ops fallback, equivalent to ``require_config``);
-    2. Session/mock user with the ``can_system_config`` capability flag (implied by super_admin);
-    3. CE + mock single trust domain (see ``user_can_manage_system_settings``).
-
-    Key difference from ``require_config``: the user is resolved via the full
-    ``get_current_user`` chain — the CE derived tree has no
-    ``core/auth/session.py``, so ``require_config``'s cookie-validation path
-    always fails on CE; this gate can resolve a user in mock / local-session /
-    API-Key modes alike.
+    Accepts the static CONFIG_TOKEN (scripts / ops) or a user passing
+    ``user_can_manage_system_settings``. Unlike ``require_config`` it resolves the user via the
+    full ``get_current_user`` chain: the CE tree has no ``core/auth/session.py``, so the
+    cookie-validation path always fails there.
     """
     return await run_in_session(
         _authorize_delegated,

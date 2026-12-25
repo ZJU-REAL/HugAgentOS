@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import { getHomeSuggestions } from '../api/homeSuggestions';
+import { apiRequest, unwrapData } from '../api';
+import { normalizeSuggestedQuestions } from '../utils/pageConfigDefaults';
 
 /** How long the homepage waits for the first answer before showing the configured questions. */
 const FIRST_ANSWER_WAIT_MS = 1_000;
@@ -74,3 +75,8 @@ export const useHomeSuggestionsStore = create<HomeSuggestionsState>((set, get) =
     },
   };
 });
+
+async function getHomeSuggestions(): Promise<string[]> {
+  const data = unwrapData<{ questions?: unknown } | null>(await apiRequest<unknown>('/v1/home-suggestions', undefined, 'cloud'));
+  return normalizeSuggestedQuestions(data?.questions, []);
+}

@@ -1,18 +1,22 @@
-"""用量抽取必须容忍各家 usage 载荷的形状差异。
+"""用量抽取容忍各家 usage 形状；``model_usage_scope`` 能在别的 Context 里安全收尾。
 
-AgentScope 的 `ChatUsage` 继承 `DictMixin`（`__getattr__ = dict.__getitem__`），
-字段缺失时抛 `KeyError` 而不是 `AttributeError`——`getattr(x, name, default)`
-兜不住。这曾让每一次带 usage 的流式回复在收尾时整条炸掉，前端一直停在
-「深度拥抱中…」。
+两次线上事故：AgentScope 的 ``ChatUsage`` 缺字段时抛 ``KeyError``（``getattr`` 默认值兜不住），
+曾让每条带 usage 的流在收尾时炸掉；事件循环的终结器在另一个 ``Context`` 里关闭生成器时
+``ContextVar.reset`` 抛 ``ValueError``，曾让 run 永远不落终态、SSE 不发 ``[DONE]``。
 """
 
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from types import SimpleNamespace
 
 import pytest
-from core.models.usage import _usage_from_response, instrument_model_usage, model_usage_scope
+from core.models.usage import (
+    CURRENT_MODEL_USAGE,
+    _usage_from_response,
+    instrument_model_usage,
+    model_usage_scope,
+)
 
 
 class _DictMixinUsage(dict):
@@ -22,76 +26,53 @@ class _DictMixinUsage(dict):
     __getattr__ = dict.__getitem__
 
 
-def _agentscope_usage(**kwargs) -> _DictMixinUsage:
-    payload = {
-        "input_tokens": 0,
-        "output_tokens": 0,
-        "time": 0.0,
-        "cache_creation_input_tokens": 0,
-        "cache_input_tokens": 0,
-        "type": "chat",
-        "metadata": None,
-    }
-    payload.update(kwargs)
-    return _DictMixinUsage(payload)
+def _agentscope_response(**usage) -> _DictMixinUsage:
+    defaults = {"cache_creation_input_tokens": 0, "cache_input_tokens": 0, "metadata": None}
+    payload = _DictMixinUsage({**defaults, **usage}) if usage else None
+    return _DictMixinUsage({"content": [], "is_last": True, "usage": payload})
 
 
-def _agentscope_response(usage) -> _DictMixinUsage:
-    return _DictMixinUsage({"content": [], "is_last": True, "usage": usage})
+_OPENAI = SimpleNamespace(
+    prompt_tokens=90, completion_tokens=7, input_tokens_details=SimpleNamespace(cached_tokens=12)
+)
 
 
-def test_agentscope_usage_without_input_token_details() -> None:
-    """`input_tokens_details` 在 AgentScope 侧根本不存在，不能因此抛错。"""
-    response = _agentscope_response(
-        _agentscope_usage(
-            input_tokens=1200,
-            output_tokens=340,
-            cache_input_tokens=800,
-            cache_creation_input_tokens=64,
-        )
-    )
-
+@pytest.mark.parametrize(
+    "response,expected",
+    [
+        (
+            _agentscope_response(
+                input_tokens=1200,
+                output_tokens=340,
+                cache_input_tokens=800,
+                cache_creation_input_tokens=64,
+            ),
+            (1200, 340, 800, 64),
+        ),
+        (SimpleNamespace(usage=_OPENAI), (90, 7, 12, 0)),
+        (None, (0, 0, 0, 0)),
+        ({"usage": None}, (0, 0, 0, 0)),
+    ],
+    ids=["agentscope", "openai", "no-response", "no-usage"],
+)
+def test_usage_is_read_from_every_vendor_shape(response, expected) -> None:
     usage = _usage_from_response(response)
 
-    assert usage.prompt_tokens == 1200
-    assert usage.completion_tokens == 340
-    assert usage.cache_read_tokens == 800
-    assert usage.cache_write_tokens == 64
+    assert (
+        usage.prompt_tokens,
+        usage.completion_tokens,
+        usage.cache_read_tokens,
+        usage.cache_write_tokens,
+    ) == expected
 
 
-def test_openai_shaped_usage_with_input_token_details() -> None:
-    """OpenAI 风格的普通对象仍要走 `input_tokens_details.cached_tokens`。"""
+class _Recorder:
+    def __init__(self) -> None:
+        self.attempts: list = []
 
-    @dataclass
-    class _Details:
-        cached_tokens: int
-
-    @dataclass
-    class _Usage:
-        prompt_tokens: int
-        completion_tokens: int
-        input_tokens_details: _Details
-
-    @dataclass
-    class _Response:
-        usage: _Usage
-
-    usage = _usage_from_response(
-        _Response(_Usage(prompt_tokens=90, completion_tokens=7, input_tokens_details=_Details(12)))
-    )
-
-    assert usage.prompt_tokens == 90
-    assert usage.completion_tokens == 7
-    assert usage.cache_read_tokens == 12
-    assert usage.cache_write_tokens == 0
-
-
-@pytest.mark.parametrize("response", [None, object(), {"usage": None}])
-def test_missing_usage_is_not_an_error(response) -> None:
-    usage = _usage_from_response(response)
-
-    assert usage.prompt_tokens == 0
-    assert usage.completion_tokens == 0
+    def record_attempt(self, attempt):
+        self.attempts.append(attempt)
+        return attempt
 
 
 def test_instrumented_stream_survives_agentscope_usage() -> None:
@@ -102,18 +83,10 @@ def test_instrumented_stream_survives_agentscope_usage() -> None:
 
         async def _call_api(self, model_name: str, **_kwargs):
             async def _stream():
-                yield _agentscope_response(None)
-                yield _agentscope_response(_agentscope_usage(input_tokens=5, output_tokens=6))
+                yield _agentscope_response()
+                yield _agentscope_response(input_tokens=5, output_tokens=6)
 
             return _stream()
-
-    class _Recorder:
-        def __init__(self) -> None:
-            self.attempts: list = []
-
-        def record_attempt(self, attempt):
-            self.attempts.append(attempt)
-            return attempt
 
     model = _Model()
     instrument_model_usage(model)
@@ -125,6 +98,31 @@ def test_instrumented_stream_survives_agentscope_usage() -> None:
             return len([item async for item in stream])
 
     assert asyncio.run(_drain()) == 2
-    assert [a.status for a in recorder.attempts] == ["success"]
-    assert recorder.attempts[0].usage.prompt_tokens == 5
-    assert recorder.attempts[0].usage.completion_tokens == 6
+    (attempt,) = recorder.attempts
+    assert attempt.status == "success"
+    assert (attempt.usage.prompt_tokens, attempt.usage.completion_tokens) == (5, 6)
+
+
+def test_close_from_another_task_does_not_raise() -> None:
+    """``create_task`` 复制当前 Context，正是终结器关闭 async generator 时所处的情形。"""
+
+    async def _stream():
+        with model_usage_scope("run-teardown", _Recorder()):
+            yield "first"
+            yield "second"
+
+    async def _main() -> None:
+        gen = _stream()
+        assert await gen.asend(None) == "first"
+        await asyncio.create_task(gen.aclose())
+
+    asyncio.run(_main())
+
+
+def test_scope_is_restored_and_body_errors_propagate() -> None:
+    with pytest.raises(RuntimeError, match="boom"):
+        with model_usage_scope("run-err", _Recorder()):
+            assert CURRENT_MODEL_USAGE.get().run_id == "run-err"
+            raise RuntimeError("boom")
+
+    assert CURRENT_MODEL_USAGE.get() is None

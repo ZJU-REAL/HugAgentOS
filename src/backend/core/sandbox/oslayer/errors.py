@@ -1,9 +1,7 @@
 """Errors raised by the OS sandbox layer.
 
-The layer never degrades silently. Every reason a command cannot be confined is
-an exception the caller has to handle explicitly, so "the sandbox was not
-applied" can never be the quiet outcome of a missing runner or of a policy the
-platform backend has no mechanism for.
+Every reason a command cannot be confined is an exception, so "the sandbox was not applied"
+can never be a quiet outcome.
 """
 
 from __future__ import annotations
@@ -14,20 +12,14 @@ class SandboxError(Exception):
 
 
 class SandboxUnavailableError(SandboxError):
-    """The platform backend itself cannot run here.
-
-    Raised when the host has no backend at all, or when the backend's runner
-    (``sandbox-exec``, ``bwrap``) is missing.
-    """
+    """The host has no backend, or the backend's runner (``sandbox-exec``, ``bwrap``) is missing."""
 
 
 class SandboxUnenforceableError(SandboxError):
-    """The backend exists but cannot enforce the requested policy.
+    """The backend has no mechanism for a requested restriction.
 
-    Raised when a policy asks for a restriction the platform backend has no
-    mechanism for — the Windows low-integrity backend and a blocked network, for
-    example. Refusing is the only correct answer: running anyway would report a
-    confinement that is not there.
+    Example: a blocked network on the Windows low-integrity backend. Running anyway would
+    report a confinement that is not there.
     """
 
 

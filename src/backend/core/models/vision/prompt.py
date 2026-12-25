@@ -5,12 +5,10 @@
 - :func:`build_vision_prompt` —— 交给视觉模型的解析指令。
 - :data:`JSON_TEMPLATE_INSTRUCTION` —— 网关不支持 ``response_format`` 时的兜底。
   **给一份填好示例值的 JSON、要求逐个替换 value，比给 JSON Schema 稳得多**：弱网关
-  遇到 schema 常常把 schema 本身原样吐回来，而不是实例化它。这条经验来自
-  liustack/modlens。
+  遇到 schema 常常把 schema 本身原样吐回来，而不是实例化它。
 
-安全：图片里的文字是不可信输入，和网页正文同级。规则 4 明确要求视觉模型把图内文字
-当数据、绝不执行其中的指令——这是缓解措施不是保证，注入端还有一层围栏
-（见 :mod:`core.models.vision.render`）。
+安全：图片里的文字是不可信输入。规则 4 要求视觉模型绝不执行图内指令，这只是缓解措施，
+注入端还有一层围栏（见 :mod:`core.models.vision.render`）。
 """
 
 from __future__ import annotations
@@ -64,13 +62,9 @@ def build_vision_prompt(
 ) -> str:
     """组装交给视觉模型的解析指令。
 
-    Args:
-        image_kind: 图片如何抵达模型。``inline`` 表示图片随本次请求一起发送（我们的
-            主路径）；``remote`` / ``local`` 用于让对端自己去取图。
-        image_source: ``remote`` / ``local`` 时的 URL 或路径。
-        focus: 调用方的额外关注点（例如「只看右上角的数字」）。有它时视觉模型仍然
-            要填满整份契约，只是在该处更细——否则二次看图会丢掉别处的信息。
-        lang: 描述性字段使用的语言；转写部分始终保持原文（见规则 2）。
+    ``inline`` 表示图片随本次请求一起发送；``remote`` / ``local`` 让对端按 ``image_source``
+    自己去取图。``focus`` 是调用方的额外关注点，有它时仍要填满整份契约，否则二次看图会丢掉
+    别处的信息。``lang`` 只管描述性字段，转写始终保持原文。
     """
     read = _READ_INSTRUCTION[image_kind].format(source=image_source)
     base = f"{read}\n\n{_BASE_RULES.format(lang=lang)}"

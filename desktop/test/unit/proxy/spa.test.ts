@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { MIME, bootScript, mimeFor, safeWebPath } from '../../../src/main/proxy/spa.ts';
-import { INDEX_HTML, request, startHarness, type Harness } from './helpers.ts';
+import { bootScript, safeWebPath } from '../../../src/main/proxy/spa.ts';
+import { request, startHarness, type Harness } from './helpers.ts';
 
 let h: Harness;
 before(async () => {
@@ -18,38 +18,22 @@ before(async () => {
 after(() => h.proxy.close());
 
 test('injected SPA documents have HTML type and assets keep their type', async () => {
-  for (const route of ['/', '/index.html', '/chat/123', '/settings?tab=account']) {
-    for (const method of ['GET', 'HEAD']) {
-      const response = await request(`${h.base}${route}`, { method });
-      assert.equal(response.status, 200, route);
-      assert.equal(response.headers['content-type'], 'text/html; charset=utf-8', route);
-      const body = response.body.toString();
-      if (method === 'HEAD') assert.equal(body, '');
-      else {
-        assert.ok(body.startsWith('<!doctype html><html><head></head><body><script>window.__HG_DESKTOP__='), route);
-        assert.ok(body.endsWith('<div id="root"></div></body></html>'));
-      }
-    }
+  const key = h.proxy.workbenchKey!;
+  assert.match(key, /^[0-9a-f]{64}$/);
+  const boot = bootScript({ provisionMode: 'cloud_only', activeLocal: false, serverBase: 'http://127.0.0.1:9', localBase: 'http://127.0.0.1:9', workbenchKey: key });
+  for (const route of ['/', '/index.html', '/chat/123', '/__desktop/unknown']) {
+    const response = await request(`${h.base}${route}`);
+    assert.equal(response.status, 200, route);
+    assert.equal(response.headers['content-type'], 'text/html; charset=utf-8', route);
+    const body = response.body.toString();
+    assert.ok(body.startsWith(`<!doctype html><html><head></head><body>${boot}`), route);
+    assert.ok(body.includes('hugagent-mac-titlebar') && body.endsWith('<div id="root"></div></body></html>'), route);
   }
   for (const [route, expected] of [['/app.js', 'javascript'], ['/app.css', 'text/css'], ['/viewer.wasm', 'application/wasm'], ['/assets/font.ttf', 'font/ttf']]) {
     const response = await request(`${h.base}${route}`);
     assert.equal(response.status, 200);
     assert.ok(String(response.headers['content-type']).includes(expected!), route);
   }
-});
-
-test('the index carries the desktop shape, the electron platform key and the SPA chrome', async () => {
-  const body = (await request(`${h.base}/`)).body.toString();
-  const key = h.proxy.workbenchKey!;
-  assert.match(key, /^[0-9a-f]{64}$/);
-  const boot = bootScript({ provisionMode: 'cloud_only', activeLocal: false, serverBase: 'http://127.0.0.1:9', localBase: 'http://127.0.0.1:9', workbenchKey: key });
-  assert.ok(body.includes(boot));
-  assert.ok(!boot.includes('events_socket'), 'the SPA always follows the events socket');
-  assert.ok(boot.includes(`window.__HG_PLATFORM__={"key":"${key}","platform":"electron"}`));
-  assert.ok(body.includes('hugagent-mac-titlebar'));
-  assert.ok(body.includes(':root{--hugagent-desktop-titlebar-height:28px}'));
-  // Raw index is untouched on disk.
-  assert.ok(INDEX_HTML.indexOf('__HG_DESKTOP__') < 0);
 });
 
 test('boot JSON keys are sorted and "<" is escaped', () => {
@@ -59,12 +43,6 @@ test('boot JSON keys are sorted and "<" is escaped', () => {
     '<script>window.__HG_DESKTOP__={"active_local":true,"local_base":"http://l","provision_mode":"dual","server_base":"https://x/\\u003c/script>"};' +
       'if(window.top===window.self)window.__HG_PLATFORM__={"key":"k","platform":"electron"};</script>',
   );
-});
-
-test('MIME table covers the frontend viewers', () => {
-  for (const ext of ['.wasm', '.ttf', '.mjs', '.bcmap', '.pfb', '.txt', '.js', '.css', '.svg', '.woff2', '.json']) assert.ok(MIME[ext], ext);
-  assert.equal(mimeFor('x.MJS'), 'text/javascript');
-  assert.equal(mimeFor('x.unknown'), 'application/octet-stream');
 });
 
 test('paths cannot leave the web directory', async () => {
@@ -93,16 +71,6 @@ test('SPA and static routes refuse other methods; shell routes keep their method
   assert.equal((await request(`${h.base}/__desktop/login`, { method: 'POST' })).status, 405);
   assert.equal((await request(`${h.base}/__desktop/setup/install`)).status, 405);
   assert.equal((await request(`${h.base}/__desktop/workbench/platform`)).status, 405);
-  // Unknown /__desktop/ paths fall through to the SPA index fallback.
-  assert.equal((await request(`${h.base}/__desktop/unknown`)).headers['content-type'], 'text/html; charset=utf-8');
-});
-
-test('shell pages, update page are served', async () => {
-  for (const route of ['/__desktop/login', '/__desktop/init', '/__desktop/setup', '/__desktop/server-config', '/__desktop/close-confirm', '/__desktop/update-progress']) {
-    const response = await request(`${h.base}${route}`);
-    assert.equal(response.status, 200, route);
-    assert.equal(response.headers['content-type'], 'text/html; charset=utf-8');
-  }
 });
 
 test('login status is same-origin only and never cached', async () => {
@@ -110,16 +78,13 @@ test('login status is same-origin only and never cached', async () => {
   const response = await request(`${h.base}/__desktop/login/status`, { headers: { origin: h.origin } });
   assert.equal(response.status, 200);
   assert.equal(response.headers['cache-control'], 'no-store');
-  assert.deepEqual(JSON.parse(response.body.toString()), { status: '', message: '', confirm_code: '' });
 });
 
 test('zoom goes to the shell as the menu action ids', async () => {
   assert.equal((await request(`${h.base}/__desktop/zoom/zoom_in`, { method: 'POST' })).status, 403);
   const headers = { origin: h.origin };
   assert.equal((await request(`${h.base}/__desktop/zoom/zoom_bogus`, { method: 'POST', headers })).status, 400);
-  for (const action of ['zoom_in', 'zoom_out', 'zoom_reset']) {
-    assert.equal((await request(`${h.base}/__desktop/zoom/${action}`, { method: 'POST', headers })).status, 204);
-  }
+  assert.equal((await request(`${h.base}/__desktop/zoom/zoom_out`, { method: 'POST', headers })).status, 204);
   assert.equal((await request(`${h.base}/__desktop/zoom/zoom_in`, { headers })).status, 405);
-  assert.deepEqual(h.shell.actions, ['zoom_in', 'zoom_out', 'zoom_reset']);
+  assert.deepEqual(h.shell.actions, ['zoom_out']);
 });

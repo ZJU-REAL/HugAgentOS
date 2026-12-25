@@ -27,7 +27,7 @@ export function phrasedErrors(
   };
 }
 
-export interface CloudRequestOptions extends HttpRequestOptions {
+interface CloudRequestOptions extends HttpRequestOptions {
   /** Non-2xx statuses handed back instead of thrown (e.g. 304). */
   allow?: number[];
 }
@@ -51,7 +51,7 @@ export async function cloudSend(
 }
 
 /** The `data` object of a `{ data: {…} }` envelope, or undefined for any other shape. */
-export function envelopeData(body: unknown): Record<string, unknown> | undefined {
+function envelopeData(body: unknown): Record<string, unknown> | undefined {
   if (body === null || typeof body !== 'object' || !('data' in body)) return undefined;
   const data = (body as { data: unknown }).data;
   return data !== null && typeof data === 'object' && !Array.isArray(data) ? (data as Record<string, unknown>) : undefined;

@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { Button, Dropdown, Segmented } from 'antd';
-import { ArrowUpDown, Check, ChevronRight, RefreshCw } from 'lucide-react';
+import { ArrowUpDown, Check, ChevronRight, RefreshCw, ChevronLeft, Clock, LoaderCircle } from 'lucide-react';
 import { usePanelHeader } from '../../hooks/usePageConfig';
 import { t } from '../../i18n';
 import { navigateTo, pathForPanel } from '../../routing/navigation';
@@ -10,14 +10,19 @@ import { unreadResult, useTaskNotificationStore } from '../../stores/taskNotific
 import '../../styles/automation.css';
 import type { AutomationRun, AutomationTask } from '../../types';
 import { SkeletonLines } from '../common/LoadState';
-import { Blank, IconButton, List, Page, SearchAction, Section } from '../ui';
+import { Blank, IconButton, List, Page, SearchAction, Section, Row } from '../ui';
 import { AutomationCreateModal } from './AutomationCreateModal';
-import { AutomationPresetCarousel } from './AutomationPresetCarousel';
+import { cronToHumanReadable, formatRunClock, isRunActive } from './automationUtils';
+import { AUTOMATION_PRESETS } from '../../constants/automation';
 import type { AutomationPreset } from './automationPresets';
-import { AutomationRunList } from './AutomationRunList';
-import { AutomationTaskPage } from './AutomationTaskPage';
+import { useNow } from '../../hooks/useNow';
+import { formatDateKey, formatHourMinute } from '../../utils/date';
+import { formatDayLabel } from '../../utils/listTime';
+import { stripMarkdown } from '../../utils/markdown';
+import { taskName, canRun, triggerTask, openTaskRun } from './taskActions';
+import AutomationTaskRail from './AutomationTaskRail';
+import { useAutomationTask } from './useAutomationTask';
 import { AutomationTaskRow } from './AutomationTaskRow';
-import { openTaskRun } from './taskActions';
 import { useTaskRailStore } from './taskRailStore';
 import { useAutomationRuns } from './useAutomationRuns';
 
@@ -99,8 +104,109 @@ function AutomationHome() {
     {availabilityWarning && <Blank error title={t(availabilityWarning)} action={<Button onClick={refresh}>{t('重新连接')}</Button>} />}
     {loading && !tasks.length ? <SkeletonLines rows={5} />
       : !shown.length ? word ? <Blank title={t('未找到“{name}”', { name: keyword.trim() })} action={<Button onClick={() => setKeyword('')}>{t('清除搜索')}</Button>} />
-        : !availabilityWarning && <Blank title={t('暂无定时任务')} action={<Button onClick={() => setCreating(null)}>{t('新建任务')}</Button>} />
+        : !availabilityWarning && <Blank icon={<Clock />} title={t('暂无定时任务')} action={<Button onClick={() => setCreating(null)}>{t('新建任务')}</Button>} />
       : view === 'tasks' ? list : <AutomationRunList tasks={shown} runs={runs} isUnread={isUnread} onOpen={openTaskRun} onOpenTask={open} />}
     <AutomationCreateModal open={creating !== false} preset={creating || null} onClose={() => setCreating(false)} onCreated={() => { setCreating(false); void fetchTasks(); }} />
   </Page>;
+}
+
+const DISPLAY_LIMIT = 50;
+
+interface Props {
+  tasks: AutomationTask[];
+  runs: Record<string, AutomationRun[]>;
+  isUnread: (run: AutomationRun) => boolean;
+  onOpen: (task: AutomationTask, run: AutomationRun) => void;
+  onOpenTask: (task: AutomationTask) => void;
+}
+
+/** 所有任务的执行记录，按天分组；今天还没执行的排在最前。 */
+function AutomationRunList({ tasks, runs, isUnread, onOpen, onOpenTask }: Props) {
+  const today = formatDateKey(useNow([tasks, runs]));
+  const upcoming = tasks.filter(task => task.status === 'active' && task.next_run_at && formatDateKey(task.next_run_at) === today)
+    .sort((a, b) => a.next_run_at!.localeCompare(b.next_run_at!));
+  const days = new Map<string, Array<{ task: AutomationTask; run: AutomationRun }>>();
+  tasks.flatMap(task => (runs[task.task_id] || []).map(run => ({ task, run })))
+    .sort((a, b) => (b.run.started_at || '').localeCompare(a.run.started_at || '')).slice(0, DISPLAY_LIMIT)
+    .forEach(entry => { const key = formatDateKey(entry.run.started_at); days.set(key, [...(days.get(key) || []), entry]); });
+  if (!upcoming.length && !days.size) return <Blank title={t('暂无执行记录')} />;
+  return <div className="jx-taskGroups">
+    {upcoming.length > 0 && <Section title={t('即将执行')}><List stack boxed className="jx-taskList jx-taskList--runs">{upcoming.map(task =>
+      <Row key={task.task_id} icon={formatHourMinute(task.next_run_at!)} title={taskName(task)} onClick={() => onOpenTask(task)} />)}</List></Section>}
+    {[...days].map(([day, entries]) => <Section key={day} title={day === today ? t('今天') : formatDayLabel(entries[0].run.started_at)}>
+      <List stack boxed className="jx-taskList jx-taskList--runs">{entries.map(({ task, run }) => {
+        const running = isRunActive(run);
+        const failed = run.status === 'failed';
+        const text = running ? t('执行中') : failed ? run.error_message || t('执行失败') : stripMarkdown(run.result_summary) || t('已执行');
+        return <Row key={run.run_id} icon={formatHourMinute(run.started_at)} title={taskName(task)} error={failed}
+          detail={isUnread(run) && !failed ? <span className="jx-taskList-unread">{text}</span> : text} onClick={() => onOpen(task, run)}
+          end={running ? <LoaderCircle className="jx-spin" aria-label={t('执行中')} /> : formatRunClock(run.duration_ms)}
+          actions={run.chat_id ? <Button size="small" onClick={() => onOpen(task, run)}>{t('打开对话')}</Button> : undefined} />;
+      })}</List>
+    </Section>)}
+  </div>;
+}
+
+function AutomationTaskPage({ taskId }: { taskId: string }) {
+  const { task, runs, loading, reload } = useAutomationTask(taskId);
+  const latest = runs.find(run => run.chat_id);
+  useEffect(() => {
+    if (task && latest) openTaskRun(task, latest, true);
+    // 还没有结果时，「以前」是空的
+    else if (task) useTaskRailStore.setState({ tab: 'settings' });
+  }, [task, latest]);
+  if (latest || (loading && !task)) return <div className="jx-page"><SkeletonLines rows={4} /></div>;
+  if (!task) return <div className="jx-page"><Blank title={t('该任务已删除')} action={<Button onClick={() => navigateTo(pathForPanel('automation'))}>{t('全部任务')}</Button>} /></div>;
+  const run = async () => { if (await triggerTask(task)) void reload(); };
+  return <div className="jx-taskDetail">
+    <div className="jx-taskDetail-empty"><Blank title={t('暂无结果')} action={canRun(task) && <Button onClick={() => void run()}>{t('执行一次')}</Button>} /></div>
+    <AutomationTaskRail taskId={taskId} />
+  </div>;
+}
+
+function AutomationPresetCarousel({ onPick }: { onPick: (preset: AutomationPreset) => void }) {
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const frameRef = useRef<number | null>(null);
+  const [edges, setEdges] = useState({ atStart: true, atEnd: false });
+
+  // 平滑滚动时 scroll 事件按帧连发，合并到一帧里量一次，翻到头才更新箭头
+  const syncEdges = useCallback(() => {
+    if (frameRef.current !== null) return;
+    frameRef.current = window.requestAnimationFrame(() => {
+      frameRef.current = null;
+      const el = trackRef.current;
+      if (!el) return;
+      const next = { atStart: el.scrollLeft <= 1, atEnd: el.scrollLeft + el.clientWidth >= el.scrollWidth - 1 };
+      setEdges(prev => prev.atStart === next.atStart && prev.atEnd === next.atEnd ? prev : next);
+    });
+  }, []);
+  useEffect(() => {
+    syncEdges();
+    window.addEventListener('resize', syncEdges);
+    return () => {
+      window.removeEventListener('resize', syncEdges);
+      if (frameRef.current !== null) window.cancelAnimationFrame(frameRef.current);
+    };
+  }, [syncEdges]);
+  const page = (dir: -1 | 1) => {
+    const el = trackRef.current;
+    if (el) el.scrollBy({ left: dir * Math.max(el.clientWidth - 80, 240), behavior: 'smooth' });
+  };
+
+  return <section className="jx-taskPresets" aria-label={t('推荐任务')}>
+    <div className="jx-taskPresets-head">
+      <div className="jx-taskPresets-title">{t('推荐任务')}</div>
+      <div className="jx-taskPresets-nav">
+        <button type="button" className="jx-taskPresets-arrow" aria-label={t('上一组')} disabled={edges.atStart} onClick={() => page(-1)}><ChevronLeft /></button>
+        <button type="button" className="jx-taskPresets-arrow" aria-label={t('下一组')} disabled={edges.atEnd} onClick={() => page(1)}><ChevronRight /></button>
+      </div>
+    </div>
+    <div className="jx-taskPresets-track" ref={trackRef} onScroll={syncEdges} data-at-end={edges.atEnd ? 'true' : 'false'}>
+      {AUTOMATION_PRESETS.map(preset => <button type="button" key={preset.id} className="jx-taskPresets-card" onClick={() => onPick(preset)}>
+        <span className="jx-taskPresets-cardTitle">{preset.title}</span>
+        <span className="jx-taskPresets-cardDesc">{preset.prompt}</span>
+        <span className="jx-taskPresets-cardCron"><Clock />{cronToHumanReadable(preset.cron)}</span>
+      </button>)}
+    </div>
+  </section>;
 }

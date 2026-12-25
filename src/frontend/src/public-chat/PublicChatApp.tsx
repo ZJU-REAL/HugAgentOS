@@ -1,14 +1,14 @@
-import { PublicFilePreview } from './PublicFilePreview';
+import { FilePreviewPane } from '../components/file/FilePreviewPane';
+import { useCanvasStore } from '../stores/canvasStore';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useParams } from 'react-router';
 import { useShallow } from 'zustand/react/shallow';
 import { Button, Layout } from 'antd';
-import { Menu, PanelLeft, Plus, SquarePen } from 'lucide-react';
-import { apiRequest, unwrapData } from '../api';
+import { Menu, PanelLeft, Plus, SquarePen, X } from 'lucide-react';
+import { apiRequest, getApiUrl, unwrapData } from '../api';
 import { setPublicChatCredential } from '../publicChatTransport';
 import { useChatViewport } from '../hooks/useChatViewport';
 import { useComposerFiles } from '../hooks/useComposerFiles';
-import { getApiUrl } from '../api';
 import { useModelCapabilitiesStore } from '../stores/modelCapabilitiesStore';
 import { useChatStore } from '../stores/chatStore';
 import { sessionToChatItem } from '../hooks/chatSessionMapping';
@@ -178,4 +178,18 @@ function HistoryRow({ id, active, onSelect }: { id: string; active: boolean; onS
 export default function PublicChatApp() {
   const { resourceId = '', kind = '' } = useParams();
   return <PublicAuthGate><PublicEntry key={`${kind}:${resourceId}`} token={resourceId} kind={kind} /></PublicAuthGate>;
+}
+
+function PublicFilePreview() {
+  const { isOpen, activeView, artifact, closeCanvas } = useCanvasStore(useShallow(s => ({ isOpen: s.isOpen, activeView: s.activeView, artifact: s.artifact, closeCanvas: s.closeCanvas })));
+  if (!isOpen || activeView !== 'file' || !artifact) return null;
+  return <aside className="jx-publicFile" aria-label={artifact.name}>
+    <header><span title={artifact.name}>{artifact.name}</span><IconButton label={t('关闭')} icon={<X />} onClick={closeCanvas} /></header>
+    <FilePreviewPane item={{
+      id: artifact.file_id, file_id: artifact.file_id, name: artifact.name,
+      type: artifact.mime_type?.startsWith('image/') ? 'image' : 'document',
+      download_url: artifact.url, mime_type: artifact.mime_type, size: artifact.size,
+      chat_id: artifact.chat_id, origin: artifact.origin, created_at: '',
+    }} />
+  </aside>;
 }

@@ -11,12 +11,7 @@ from core.sandbox.oslayer import SandboxLaunch
 
 @dataclass
 class ProcessRequest:
-    """A script launched as a managed process in a conversation workspace.
-
-    params._args supplies CLI arguments; remaining params are JSON stdin.
-    Omitted timeout means no command execution deadline.
-    Files remain in the workspace and are fetched through the file API.
-    """
+    """A script launched as a managed process in a conversation workspace."""
 
     script_content: str
     script_name: str
@@ -30,15 +25,8 @@ class ProcessRequest:
     session_id: Optional[str] = None
     capability_run_id: Optional[str] = None
     capability_scope: str = ""
-    # OS-level confinement for this one execution, resolved by the permission
-    # layer. ``None`` means the caller is not confining this execution — either
-    # the deployment has no OS sandbox (containers do their own isolation) or
-    # the user's permission preset asked for none. Providers apply it verbatim
-    # at the point they spawn the process; they never build or interpret one.
     sandbox_launch: Optional[SandboxLaunch] = None
-    # Explicit host cwd; session_id still owns scratch files and process handles.
     cwd: Optional[str] = None
-    # Interactive workers consume readiness output before the process exits.
     yield_on_output: bool = False
 
 
@@ -51,85 +39,41 @@ class ProcessResult:
 
 
 class SandboxAdminNotSupported(Exception):
-    """The current provider does not support this read-only admin capability
-    (e.g. ScriptRunner cannot enumerate instances).
-
-    The security admin console uses this to gray out the corresponding
-    columns/buttons; it must not be treated as a 500 error.
-    """
+    """Raised when the active provider does not support a read-only admin capability."""
 
 
 @dataclass
 class SandboxAdminCapabilities:
-    """How far a provider supports the read-only "Security Admin → Sandbox
-    Management" view.
-
-    The UI trims the interface based on these flags: unsupported
-    capabilities are hidden/grayed out directly — never pretend they work.
-    ``can_kill`` is a write operation, permanently ``False`` for this phase,
-    reserved for a later write-operation stage.
-    """
-
     provider: str
-    can_list: bool = False  # can enumerate running instances
-    can_inspect: bool = False  # can view single-instance detail (files / recent output)
-    can_pool_stats: bool = False  # can provide connection-pool statistics
-    can_snapshots: bool = False  # has a snapshot system (chat_sandbox_snapshots)
-    can_kill: bool = False  # write operation, not implemented this phase
+    can_list: bool = False
+    can_inspect: bool = False
+    can_pool_stats: bool = False
+    can_snapshots: bool = False
+    can_kill: bool = False
 
 
 @dataclass
 class SandboxInfo:
-    """Read-only snapshot of a running sandbox instance (for display in the
-    security admin console).
-
-    Note: ``idle_seconds`` is a relative value computed from
-    ``time.monotonic()``, not wall-clock time — providers track activity
-    internally with a monotonic clock, so absolute creation/activity
-    timestamps cannot be reliably reconstructed.
-    """
-
     sandbox_id: str
-    session_id: Optional[str] = None  # bound chat_id (if any)
+    session_id: Optional[str] = None
     user_id: Optional[str] = None
-    pool_kind: Optional[str] = None  # jupyter / light / user / general / warm
-    state: str = "active"  # active | idle | stale
-    idle_seconds: Optional[float] = None  # now - last_active (monotonic clock delta)
+    pool_kind: Optional[str] = None
+    state: str = "active"
+    idle_seconds: Optional[float] = None
     owner_tag: Optional[str] = None
-    backend_managed: bool = True  # belongs to this backend service (across workers)
-    # Ownership classification for detached instances (backend_managed=False),
-    # derived from owner_tag:
-    # self-orphan (our own orphan) | external (another client) | untagged (no owner tag).
+    backend_managed: bool = True
     ownership: Optional[str] = None
     extra: dict = field(default_factory=dict)
 
 
 class SandboxProvider(Protocol):
-    """Execution contract every sandbox provider satisfies, including the
-    providers a session route (``register_sandbox_route``) hands out.
-
-    Providers do not subclass this Protocol, so it gives them nothing at
-    runtime: each provider declares every member itself, and members carry no
-    defaults here, because a default would only document a value no provider
-    has. ``tests/sandbox/test_provider_contract.py`` checks the real classes.
-    """
+    """Execution contract every sandbox provider satisfies (no defaults on data members)."""
 
     name: str
-
-    # 这个 provider 是不是直接在用户宿主机上起进程。True 表示除了 OS 沙箱之外
-    # 没有别的隔离边界，命令必须带着 ``ProcessRequest.sandbox_launch`` 执行；
-    # False 表示隔离由容器提供，OS 沙箱在那里既无处施加也无意义——调用方据此
-    # 决定要不要构造 launch，避免出现"构造了但没人施加"的静默失效。
-    # 每个实现都要显式声明；调用方直接读，不用 getattr 兜底。
     runs_on_host: bool
 
-    async def run_to_completion(self, req: ProcessRequest) -> ProcessResult:
-        """Run once and await the final result; internal callers never manage handles."""
-        ...
-
-    async def start_process(self, req: ProcessRequest, yield_time_ms: int = 60000) -> dict:
-        """Start a managed command; None timeout means no execution deadline."""
-        ...
+    async def run_to_completion(self, req: ProcessRequest) -> ProcessResult: ...
+    async def start_process(self, req: ProcessRequest, yield_time_ms: int = 60000) -> dict: ...
 
     async def write_stdin(
         self,
@@ -139,45 +83,15 @@ class SandboxProvider(Protocol):
         user_id: Optional[str] = None,
         chars: str = "",
         yield_time_ms: int = 60000,
-    ) -> dict:
-        """Wait for incremental output, or send Ctrl+C to this owner's command."""
-        ...
+    ) -> dict: ...
 
     async def put_file(
-        self,
-        session_id: Optional[str],
-        path: str,
-        content: bytes,
-        user_id: Optional[str] = None,
-    ) -> None:
-        """Write bytes to the given path in the sandbox (parent directories
-        are created automatically if needed).
-
-        ``session_id``: binds the operation to the corresponding conversation
-        workspace; every provider must preserve visibility for later calls
-        carrying the same id and isolate calls carrying a different id.
-        ``user_id``: if this call would create a **new** session, used to
-        bind the sandbox to that user (mounting their myspace/credential
-        volumes). Omitting it lets a file operation that precedes execute
-        create a credential-less session; subsequent bash reuse then cannot
-        access the user's credentials (CLIs like Lark/Feishu report
-        not_configured).
-        """
-        ...
+        self, session_id: Optional[str], path: str, content: bytes, user_id: Optional[str] = None,
+    ) -> None: ...
 
     async def get_file(
-        self,
-        session_id: Optional[str],
-        path: str,
-        user_id: Optional[str] = None,
-    ) -> bytes:
-        """Read file bytes from the sandbox. Raises SandboxError if the file
-        does not exist or reading fails.
-
-        ``user_id``: see ``put_file`` — used to bind the user's credential
-        volume when a new session is created.
-        """
-        ...
+        self, session_id: Optional[str], path: str, user_id: Optional[str] = None,
+    ) -> bytes: ...
 
     async def get_file_to_path(
         self,
@@ -187,95 +101,22 @@ class SandboxProvider(Protocol):
         *,
         max_bytes: int,
         user_id: Optional[str] = None,
-    ) -> int:
-        """Stream a sandbox file into a backend-local path.
+    ) -> int: ...
 
-        Implementations must enforce ``max_bytes`` while streaming, delete a
-        partial destination on failure, and return the number of bytes written.
-        This path is used for downloadable artifacts so large binaries never
-        need to be represented as Base64 tool payloads.
-        """
-        ...
-
-    async def current_sandbox_id(self, session_id: Optional[str]) -> Optional[str]:
-        """Return the identity of the underlying sandbox currently bound to
-        ``session_id``.
-
-        Purpose: callers (e.g. the skill materializer in register_bash) need
-        to know "this is now a different sandbox" when the sandbox is
-        reclaimed / rebuilt, so they can decide whether to re-sync files.
-
-        Conventions:
-        - opensandbox-like: return a container-level UUID such as
-          ``sess.sandbox.id``; after the session is destroyed by
-          ``_destroy_session`` and a new sandbox is created, the id is
-          guaranteed to change.
-        - script_runner-like sidecars: return a stable identity derived from
-          the logical session workspace.
-        - If ``session_id`` is not bound to any sandbox (not yet created),
-          return None; callers should treat this as "sandbox identity not
-          yet determined" and query again after a real operation has created
-          the sandbox.
-
-        Implementations must not create sessions/sandboxes in this method —
-        pure query, zero side effects.
-        """
-        ...
-
-    async def close_session(self, session_id: Optional[str]) -> None:
-        """Explicitly destroy a persistent-session sandbox (for
-        conversation lifecycle cleanup or an explicit rebuild).
-
-        An unknown session_id is a no-op. Never raises.
-        """
-        ...
-
-    async def touch_session(self, session_id: str) -> bool:
-        """Mark a live session as active without executing anything in it.
-
-        Long-running workflows call this on a timer (see
-        ``core/sandbox/sessions/keepalive.py``) so the idle reaper does not destroy
-        their session during long model-streaming phases with no sandbox
-        calls. Returns False when the session does not exist (yet); providers
-        with no session lifecycle implement it as a no-op returning False.
-        Never raises.
-        """
-        ...
-
+    async def current_sandbox_id(self, session_id: Optional[str]) -> Optional[str]: ...
+    async def close_session(self, session_id: Optional[str]) -> None: ...
+    async def touch_session(self, session_id: str) -> bool: ...
     async def health(self) -> bool: ...
 
 
 class SandboxAdmin(Protocol):
-    """Read-only admin view for the security console; all pure queries with
-    zero side effects. Only the ordinary provider serves it (the console reads
-    ``get_sandbox_provider()``, whose router forwards these to the ordinary
-    provider), so session-route providers need not implement it.
+    """Read-only admin queries for the security console."""
 
-    Unsupported capabilities should raise SandboxAdminNotSupported, and the
-    caller degrades the display accordingly.
-    """
-
-    def admin_capabilities(self) -> "SandboxAdminCapabilities":
-        """Declare how far this provider supports the read-only sandbox
-        management view."""
-        ...
-
-    async def admin_list_sandboxes(self) -> list["SandboxInfo"]:
-        """Enumerate running sandbox instances.
-
-        OpenSandbox reads the controller inventory across workers and derives
-        tracking from shared bindings and live worker leases. Providers without
-        controller enumeration return their supported registry inventory.
-        """
-        ...
-
-    async def admin_get_sandbox(self, sandbox_id: str) -> Optional["SandboxInfo"]:
-        """Fetch single-instance detail by sandbox_id (``extra`` may carry a
-        file listing / recent stdout)."""
-        ...
-
+    def admin_capabilities(self) -> "SandboxAdminCapabilities": ...
+    async def admin_list_sandboxes(self) -> list["SandboxInfo"]: ...
+    async def admin_get_sandbox(self, sandbox_id: str) -> Optional["SandboxInfo"]: ...
     def admin_pool_stats(self) -> dict: ...
 
 
 class OrdinarySandboxProvider(SandboxProvider, SandboxAdmin, Protocol):
-    """What ``SANDBOX_PROVIDER`` selects: execution plus the admin view."""
+    """Execution plus admin contract for SANDBOX_PROVIDER implementations."""

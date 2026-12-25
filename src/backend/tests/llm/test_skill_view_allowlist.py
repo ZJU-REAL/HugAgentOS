@@ -1,32 +1,13 @@
 """view_text_file: the read allow-list follows the run, and denials keep the model's path."""
 
-from __future__ import annotations
-
+import os
 from types import SimpleNamespace
 
 import pytest
-
 from core.llm.tools.skill_tool import register_sandboxed_view_text_file
+from tests.llm.conftest import FakeToolkit, tool_texts
 
-
-class _Toolkit:
-    def append(self, tool):
-        self.fn = tool._func
-
-
-def _text(response) -> str:
-    return "\n".join(
-        block.get("text", "") if isinstance(block, dict) else block.text
-        for block in response.content
-    )
-
-
-def _loader(skill_dir):
-    return SimpleNamespace(
-        load_skill_full=lambda _: None,
-        get_skill_source=lambda _: "plugin",
-        get_skill_dir=lambda _: str(skill_dir),
-    )
+_REQ_PATH = "/workspace/skills/yida-yida-abc123/SKILL.md"
 
 
 @pytest.fixture
@@ -34,37 +15,43 @@ def skill(tmp_path, monkeypatch):
     skill_dir = tmp_path / "host-storage" / "yida-yida-abc123"
     skill_dir.mkdir(parents=True)
     (skill_dir / "SKILL.md").write_text("---\nname: yida\ndescription: t\n---\nbody")
-    # Map the sandbox path the model uses onto the host copy, as in a deployment.
     monkeypatch.setattr(
         "core.llm.tools.skill_tool._resolve_skill_path",
-        lambda path, loader=None: str(skill_dir / "SKILL.md")
-        if path.startswith("/workspace/skills/yida-yida-abc123/")
-        else None,
+        lambda path, loader=None: str(skill_dir / "SKILL.md") if path == _REQ_PATH else None,
     )
     return skill_dir
 
 
-@pytest.mark.asyncio
-async def test_denial_names_the_requested_path_not_the_host_path(skill):
-    tk = _Toolkit()
-    register_sandboxed_view_text_file(tk, [], _loader(skill))
+async def test_allow_list_follows_the_run_and_is_resolved_once_until_it_changes(
+    skill, tmp_path, monkeypatch
+):
+    toolkit, allowed = FakeToolkit(), []
+    loader = SimpleNamespace(
+        load_skill_full=lambda _: None,
+        get_skill_source=lambda _: "plugin",
+        get_skill_dir=lambda _: str(skill),
+    )
+    register_sandboxed_view_text_file(toolkit, allowed, loader)
 
-    denied = _text(await tk.fn("/workspace/skills/yida-yida-abc123/SKILL.md"))
+    async def view():
+        return "\n".join(tool_texts(await toolkit.fn(_REQ_PATH)))
 
-    assert "Access denied" in denied
-    assert "/workspace/skills/yida-yida-abc123/SKILL.md" in denied
-    assert str(skill) not in denied
+    denied = await view()
+    assert "Access denied" in denied and _REQ_PATH in denied and str(skill) not in denied
 
-
-@pytest.mark.asyncio
-async def test_dirs_added_after_registration_become_readable(skill):
-    allowed: list[str] = []
-    tk = _Toolkit()
-    register_sandboxed_view_text_file(tk, allowed, _loader(skill))
-    path = "/workspace/skills/yida-yida-abc123/SKILL.md"
-
-    assert "Access denied" in _text(await tk.fn(path))
-
-    allowed.append(str(skill))  # what load_plugin does on a committed activation
-
-    assert "body" in _text(await tk.fn(path))
+    link, other = tmp_path / "linked-skill", tmp_path / "other"
+    link.symlink_to(skill, target_is_directory=True)
+    other.mkdir()
+    resolved, real = [], os.path.realpath
+    monkeypatch.setattr(
+        os.path, "realpath", lambda p, *a, **k: resolved.append(p) or real(p, *a, **k)
+    )
+    allowed.append(str(link))  # added after registration; a symlink admits the file it points at
+    for _ in range(3):
+        assert "body" in await view()
+    assert resolved.count(str(link)) == 1
+    allowed.append(str(other))
+    assert "body" in await view()
+    assert resolved.count(str(link)) == 2 and resolved.count(str(other)) == 1
+    allowed.remove(str(link))  # any change is seen, not only appends
+    assert "Access denied" in await view()

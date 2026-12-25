@@ -9,7 +9,6 @@ def initial_sync_status() -> Dict[str, Any]:
     from features.desktop.bridge import skills as desktop_cloud_skills, bundles as desktop_cloud_bundles
     from features.desktop.capabilities import session_availability
     from features.desktop.capabilities.paths import revision_for_hash
-
     st = bridge_identity.get_state()
     if not st:
         return {"ready": False, "syncing": False, "partial": False, "groups": [],
@@ -52,19 +51,15 @@ def initial_sync_status() -> Dict[str, Any]:
             "totals_known": bool(complete_manifests), "pending": pending,
             "error": error, "can_continue": bool(manifest_ready and not fetching and not complete and not cached)}
 
-
 def bridge_status() -> Dict[str, Any]:
     """诊断视图（/v1/desktop/capability/cloud-bridge/status）。"""
-    from features.desktop.bridge import skills as desktop_cloud_skills
-
+    from features.desktop.bridge import bundles as desktop_cloud_bundles, skills as desktop_cloud_skills
     st = bridge_identity.get_state()
     with bridge_client_state.manifest_lock:
         servers = (bridge_client_state.manifest or {}).get("servers") or []
         err = bridge_client_state.manifest_error
         manifest_revision = str((bridge_client_state.manifest or {}).get("revision") or "")
-        schema_ready_count = sum(
-            1 for server in servers if isinstance(server, dict) and bool(server.get("tools"))
-        )
+        schema_ready_count = sum(1 for server in servers if isinstance(server, dict) and bool(server.get("tools")))
     return {
         "configured": st is not None,
         "cloud_base": (st or {}).get("cloud_base"),
@@ -85,21 +80,13 @@ def bridge_status() -> Dict[str, Any]:
         ],
         "last_error": err,
         "skills": desktop_cloud_skills.status(),
-        "bundles": bundles_status(),
+        "bundles": desktop_cloud_bundles.status(),
         "mcp_json": mcp_json_status(),
     }
-
-
-def bundles_status() -> Dict[str, Any]:
-    from features.desktop.bridge import bundles as desktop_cloud_bundles
-
-    return desktop_cloud_bundles.status()
-
 
 def mcp_json_status() -> Dict[str, Any]:
     from features.desktop.capabilities import connectors, mcp_json
     from features.desktop.capabilities.paths import capabilities_enabled
-
     if not capabilities_enabled():
         return {"enabled": False}
     try:

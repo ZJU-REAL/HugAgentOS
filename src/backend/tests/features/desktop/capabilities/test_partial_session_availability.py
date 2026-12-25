@@ -3,9 +3,12 @@ from features.desktop.bridge import identity as bridge_identity
 from features.desktop.bridge import status as bridge_status
 from features.desktop.capabilities import skill_account
 import pytest
-from features.desktop.capabilities import registry, session_availability, preparation, skills
+from features.desktop.capabilities import registry, session_availability, preparation
 from core.capabilities.reference import cloud_ref
-from features.desktop.bridge import client as bridge, skills as desktop_cloud_skills, bundles as desktop_cloud_bundles
+from features.desktop.bridge import (
+    skills as desktop_cloud_skills,
+    bundles as desktop_cloud_bundles,
+)
 from features.desktop.models import DeviceCapabilityInstallation
 
 
@@ -25,23 +28,18 @@ def test_partial_snapshot_masks_unavailable_rows_without_changing_preferences(in
     ready = installation("ready")
     missing = installation("missing")
     registry.set_state(ready.install_id, "ready", resolved_revision="revision")
-    session_availability.activate("profile", {ready.install_id: "revision"})
+    disabled = installation("disabled", enabled=False)
+    replaced = installation("replaced")
+    registry.set_state(disabled.install_id, "ready", resolved_revision="revision")
+    registry.set_state(replaced.install_id, "ready", resolved_revision="different")
+    chosen = {row.install_id: "revision" for row in (ready, disabled, replaced)}
+    session_availability.activate("profile", chosen)
     assert registry.get(ready.install_id).enabled
-    assert not registry.get(missing.install_id).enabled
+    assert not any(registry.get(row.install_id).enabled for row in (missing, disabled, replaced))
     with index_db() as db:
         assert db.get(DeviceCapabilityInstallation, missing.install_id).enabled
     session_availability.clear()
     assert registry.get(missing.install_id).enabled
-
-
-def test_partial_choice_cannot_enable_disabled_or_replaced_revision(index_db):
-    disabled = installation("disabled", enabled=False)
-    registry.set_state(disabled.install_id, "ready", resolved_revision="revision")
-    session_availability.activate("profile", {disabled.install_id: "revision"})
-    assert not registry.get(disabled.install_id).enabled
-    other = installation("other")
-    registry.set_state(other.install_id, "ready", resolved_revision="different")
-    assert not registry.get(other.install_id).enabled
 
 
 def test_another_account_does_not_inherit_the_partial_selection(index_db):

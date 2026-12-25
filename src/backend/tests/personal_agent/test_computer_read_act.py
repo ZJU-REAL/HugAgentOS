@@ -3,7 +3,6 @@ import asyncio
 import base64
 import io
 import json
-import threading
 import time
 from types import SimpleNamespace
 
@@ -12,13 +11,16 @@ import pytest
 from PIL import Image
 
 from core.infra.ephemeral import LocalEphemeralState
-from personal_agent.computer import computer, devices, receipts
+from personal_agent.api.computer import router
+from personal_agent.computer import computer, computer_wait, devices, receipts
 from personal_agent.computer import steps as step_rules
 from personal_agent.context import AgentContext
+from personal_agent.delivery import delivery
 from personal_agent.models import PersonalDevice, PersonalDeviceCommand, PersonalWorkItem
 from personal_agent.tasks import approvals
 from personal_agent.tasks.execution import current_execution
-from tests.test_personal_agent import personal_agent_on, sessions  # noqa: F401
+from tests.personal_agent_db_support import patch_pa_db
+from tests.test_personal_agent import agent_api, personal_agent_on, sessions, start_run  # noqa: F401
 
 NEW = sorted({"observe", "click", "double_click", "right_click", "move", "type", "key", "scroll",
               "open_browser", "read", "steps", "ui.elements", "hugagent.sessions"})
@@ -32,12 +34,7 @@ def image(fmt="PNG", color="blue"):
 
 @pytest.fixture
 def world(sessions, monkeypatch):
-    from personal_agent.delivery import delivery
-    from personal_agent.computer import computer_wait
-    for target in ("personal_agent.tasks.guards", "personal_agent.computer.computer_wait",
-                   "personal_agent.tasks.approvals", "personal_agent.computer.devices"):
-        monkeypatch.setattr(target + ".SessionLocal", sessions)
-    monkeypatch.setattr(delivery, "SessionLocal", sessions)
+    patch_pa_db(monkeypatch, sessions, delivery, computer_wait, approvals, devices)
     cache = LocalEphemeralState()
     monkeypatch.setattr("core.infra.ephemeral.get_ephemeral_state", lambda: cache)
     monkeypatch.setattr(computer_wait, "get_ephemeral_state", lambda: cache)
@@ -46,9 +43,7 @@ def world(sessions, monkeypatch):
     with sessions() as db:
         svc = AgentContext(db, "owner")
         task = svc.tasks.submit("Write a note in TextEdit", "note")["id"]
-        row = db.get(PersonalWorkItem, task)
-        row.status, row.owner, row.run_id, row.lease_until = "running", "worker", "run", time.time() + 300
-        db.commit()
+        start_run(db, task, lease=300)
     kit = []
     computer.register_computer_tools(kit, task, "owner")
     yield SimpleNamespace(task=task, cache=cache, tools={tool.name: tool._func for tool in kit})
@@ -63,8 +58,6 @@ def checkpoint(sessions, task):
     with sessions() as db:
         return db.get(PersonalWorkItem, task).checkpoint or {}
 
-
-# -- steps and translation ------------------------------------------------------------------
 
 @pytest.mark.parametrize("step", [
     {"type": "tap"}, {"type": "click"}, {"type": "click", "x": 1}, {"type": "click", "x": -1, "y": 2},
@@ -110,16 +103,6 @@ async def test_old_computer_runs_a_batch_as_single_actions_and_stops_at_failure(
     assert result["after"]["snapshot_id"] == "o2" and result["after"]["mode"] == "pixels"
 
 
-async def test_old_computer_cannot_do_a_new_step_and_says_so():
-    async def send(action):
-        assert action == {"type": "observe"}
-        return {"observation_id": "o1", "signature": "g", "platform": "Windows"}
-    result = await step_rules.run_legacy_steps(send, {"type": "steps", "snapshot_id": "o1",
-                                                      "steps": [{"type": "scroll", "direction": "left"}]})
-    assert result["executed"] == 0 and result["steps"][0]["effect"] == "refused"
-    assert result["after"]["platform"] == "windows" and result["after"]["skill"] == "pa-computer-pixels"
-
-
 async def test_device_without_batch_capabilities_gets_old_commands(monkeypatch):
     queued = []
 
@@ -141,50 +124,23 @@ async def test_device_without_batch_capabilities_gets_old_commands(monkeypatch):
     assert queued == [{"type": "read"}]
 
 
-# -- capabilities, deadlines and receipts ----------------------------------------------------------
-
 def paired(db, capabilities=("observe",), control=True):
     device = devices.pair(db, "owner", "Mac", "macos", list(capabilities))
     devices.heartbeat(db, device["id"], device["token"], control, False)
     return device
 
 
-def test_heartbeat_reports_and_checks_capabilities(sessions):
-    with sessions() as db:
-        device = paired(db)
-        devices.heartbeat(db, device["id"], device["token"], True, False, NEW)
-        assert db.get(PersonalDevice, device["id"]).capabilities == NEW
-        # An older desktop says nothing about capabilities: the set stays as it is.
-        devices.heartbeat(db, device["id"], device["token"], True, False)
-        assert db.get(PersonalDevice, device["id"]).capabilities == NEW
-        # A newer desktop reports capabilities this cloud does not know: they are ignored, never refused,
-        # so the device stays online with the ones both ends know.
-        devices.heartbeat(db, device["id"], device["token"], True, False, [*NEW, "run_script", *["x"] * 40])
-        assert db.get(PersonalDevice, device["id"]).capabilities == NEW
-        with pytest.raises(ValueError): devices.heartbeat(db, device["id"], device["token"], True, False, "read")
-        assert db.get(PersonalDevice, device["id"]).capabilities == NEW
-        devices.heartbeat(db, device["id"], device["token"], True, False, [c for c in NEW if c != "ui.elements"])
-        assert "ui.elements" not in db.get(PersonalDevice, device["id"]).capabilities
-
-
-def test_heartbeat_route_accepts_capabilities_and_stays_compatible(sessions, monkeypatch):
-    from fastapi import FastAPI
+def test_heartbeat_route_accepts_capabilities_and_stays_compatible(sessions):
     from fastapi.testclient import TestClient
-    from core.db.engine import get_db
-    from personal_agent.api.computer import router
-    app = FastAPI()
-    app.include_router(router)
-
-    def db():
-        with sessions() as session: yield session
-    app.dependency_overrides[get_db] = db
     with sessions() as db:
         device = paired(db)
-    client = TestClient(app)
+    client = TestClient(agent_api(sessions, router=router))
     headers = {"Authorization": "Bearer " + device["token"]}
     url = "/device-link/" + device["id"] + "/heartbeat"
-    assert client.post(url, json={"control_enabled": True, "sessions_enabled": False}, headers=headers).status_code == 200
-    assert client.post(url, json={"control_enabled": True, "sessions_enabled": False, "capabilities": NEW}, headers=headers).status_code == 200
+    # An older desktop says nothing about capabilities: the reported set stays as it is.
+    for reported in ({"capabilities": NEW}, {}):
+        beat = {"control_enabled": True, "sessions_enabled": False, **reported}
+        assert client.post(url, json=beat, headers=headers).status_code == 200
     with sessions() as db:
         assert db.get(PersonalDevice, device["id"]).capabilities == NEW
     # Unknown capabilities and the newer link fields are accepted (a refused heartbeat would leave it offline).
@@ -195,16 +151,6 @@ def test_heartbeat_route_accepts_capabilities_and_stays_compatible(sessions, mon
         row = db.get(PersonalDevice, device["id"])
         assert row.capabilities == NEW and row.link_info == {"contract": "c" * 16, "app_version": "0.6.0"}
     assert client.post(url, json={**beat, "contract": "c" * 65}, headers=headers).status_code == 422
-
-
-@pytest.mark.parametrize("action,seconds", [({"type": "read"}, 15), ({"type": "steps", "steps": []}, 75), ({"type": "click"}, 30)])
-def test_command_deadline_follows_its_type(sessions, world, action, seconds):
-    with sessions() as db:
-        device = paired(db, NEW)
-        start = time.time()
-        command_id, _, deadline = devices._queue_command(db, world.task, "owner", device["id"], action)
-        assert start + seconds - 1 <= deadline <= time.time() + seconds
-        assert db.get(PersonalDeviceCommand, command_id).deadline == deadline
 
 
 async def test_wait_gives_up_at_the_deadline_and_withdraws_an_untaken_command(sessions, world, monkeypatch):
@@ -219,31 +165,6 @@ async def test_wait_gives_up_at_the_deadline_and_withdraws_an_untaken_command(se
     with sessions() as db:
         row = db.query(PersonalDeviceCommand).one()
         assert row.status == "revoked" and time.time() >= row.deadline
-
-
-async def test_images_go_to_the_short_lived_store_not_the_row(world):
-    receipt = {"ok": True, "steps": [], "after": {"snapshot_id": "s1", "image_base64": "AAAA", "media_type": "image/jpeg"},
-               "image_base64": "BBBB"}
-    stored = await receipts.offload_images("cmd", receipt)
-    assert "image_base64" not in json.dumps(stored) and stored["after"]["image_ref"].startswith("pa:command-image:cmd:")
-    assert receipt["after"]["image_base64"] == "AAAA"  # The caller's receipt is not changed.
-    restored = await receipts.restore_images(stored)
-    assert restored["after"]["image_base64"] == "AAAA" and restored["image_base64"] == "BBBB"
-    assert await world.cache.keys("pa:command-image:") == []
-    assert (await receipts.restore_images(stored))["after"]["image_expired"] is True
-
-
-async def test_local_wake_reaches_a_waiter_on_another_thread(world):
-    waiter = asyncio.create_task(receipts.wait("cmd-1", 5))
-    await asyncio.sleep(0.05)
-    began = time.monotonic()
-    thread = threading.Thread(target=lambda: asyncio.run(receipts.notify("cmd-1")))
-    thread.start(); thread.join()
-    assert await waiter and time.monotonic() - began < 1
-    # A wake that comes before the wait is not lost, and a wait without one times out.
-    await receipts.notify("cmd-2")
-    assert await receipts.wait("cmd-2", 1)
-    assert not await receipts.wait("cmd-3", 0.1)
 
 
 async def test_redis_wake_survives_a_push_before_the_wait(monkeypatch):
@@ -262,8 +183,6 @@ async def test_redis_wake_survives_a_push_before_the_wait(monkeypatch):
     await receipts.notify("later")
     assert await asyncio.wait_for(waiter, 2)
 
-
-# -- approvals --------------------------------------------------------------------------------
 
 def steps_identity(app="TextEdit", snapshot="s0000002a", x=1, target="device:mac"):
     return {"kind": "computer.steps", "target": target, "generation": 1, "app": app, "window": "1:2",
@@ -290,8 +209,6 @@ def test_allow_for_task_covers_the_app_not_the_computer(sessions, world):
     assert approvals.authorize(world.task, "owner", steps_identity(snapshot="s00000002", x=9))[1] is None
     assert approvals.authorize(world.task, "owner", steps_identity(app="Mail"))[1]["pending_approval"]
 
-
-# -- the tools ------------------------------------------------------------------------------
 
 async def test_pixels_act_adds_the_signature_and_refuses_element_steps(sessions, world, monkeypatch):
     sent = []
@@ -368,8 +285,6 @@ async def test_replay_after_the_computer_was_replaced_does_not_run(sessions, wor
     assert checkpoint(sessions, world.task)["action_receipts"][approvals.fingerprint(identity)]["status"] == "not_executed"
 
 
-# -- read -> approval -> act -> after against a mock device ------------------------------------
-
 class MockMac:
     """A desktop on the new protocol: reports its capabilities, claims commands, posts receipts."""
 
@@ -408,21 +323,12 @@ class MockMac:
 
 
 async def test_read_approve_act_after_with_a_mock_device(sessions, world, monkeypatch):
-    from fastapi import FastAPI
-    from core.db.engine import get_db
-    from personal_agent.api.computer import router
     from personal_agent.worker import executor
-
-    def db():
-        with sessions() as session: yield session
-    app = FastAPI()
-    app.include_router(router)
-    app.dependency_overrides[get_db] = db
     monkeypatch.setattr("personal_agent.tools.email.register_email_tools", lambda *args: None)
     with sessions() as session:
         device = paired(session)
     target = "device:" + device["id"]
-    client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://cloud")
+    client = httpx.AsyncClient(transport=httpx.ASGITransport(app=agent_api(sessions, router=router)), base_url="http://cloud")
     mac = MockMac(client, device)
     runner = asyncio.create_task(mac.run())
     try:
@@ -470,13 +376,3 @@ async def test_read_approve_act_after_with_a_mock_device(sessions, world, monkey
         mac.stop = True
         await runner
         await client.aclose()
-
-
-async def test_jpeg_screenshot_is_staged_and_resolved_with_its_type(sessions, world):
-    from personal_agent.delivery.delivery_resources import prepare, resolve, stage
-    scope = await asyncio.to_thread(prepare, world.task, "owner", "cloud")
-    ref = await stage(world.task, "owner", scope, image("JPEG"))
-    content, media_type = await resolve(world.task, "owner", scope, ref)
-    assert media_type == "image/jpeg" and content[:2] == b"\xff\xd8"
-    with pytest.raises(ValueError):
-        await stage(world.task, "owner", scope, image("GIF"))

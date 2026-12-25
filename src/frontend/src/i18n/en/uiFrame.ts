@@ -1,5 +1,4 @@
 export const UI_FRAME_DICT: Record<string, string> = {
-  // ── Sidebar, search, account ──
   '内容读取失败': 'Could not read the content',
   '待处理：{reason}': 'Needs attention: {reason}',
   '描述任务目标': 'Describe the goal',
@@ -23,9 +22,7 @@ export const UI_FRAME_DICT: Record<string, string> = {
   '最近更新在前': 'Recently updated first',
   '最近活跃在前': 'Recently active first',
   '更新到 {version}': 'Update to {version}',
-  '本地文件夹': 'Folder on this computer',
   '未发送的内容已保留。': 'Anything you had not sent is still here.',
-  // ── Applications ──
   '应用加载失败': 'Apps did not load',
   '暂无应用，请联系管理员添加': 'No apps yet. Ask an administrator to add some.',
   '搜索应用': 'Search apps',
@@ -45,7 +42,6 @@ export const UI_FRAME_DICT: Record<string, string> = {
   '放弃未保存的更改？': 'Discard unsaved changes?',
   '离开后更改将丢失。': 'They cannot be recovered after you leave.',
   '留在此页': 'Stay here',
-  // ── Sites ──
   '新建站点': 'Build a site',
   '描述要创建的站点，例如：食堂满意度调查页': 'For example: a page where colleagues rate the canteen',
   '活动报名表': 'A sign-up form that collects attendees',
@@ -114,7 +110,6 @@ export const UI_FRAME_DICT: Record<string, string> = {
   '按 {fields} 筛选': 'Filter by {fields}',
   '筛选字段': 'Filterable by',
   '小写字母开头，只用小写字母、数字和下划线': 'Start with a lowercase letter; use lowercase letters, digits and underscores',
-  // ── Lab ──
   '暂无实验室权限，请联系管理员开通': 'You do not have access to the lab. Ask an administrator.',
   '新建技能蒸馏': 'Learn a skill from conversations',
   '暂无蒸馏记录': 'No skills learned yet',
@@ -146,7 +141,6 @@ export const UI_FRAME_DICT: Record<string, string> = {
   '第 {n} 轮，共 {max} 轮': 'Round {n} of {max}',
   '由 {name} 判定': 'judged by {name}',
   '创建失败：{reason}': 'Could not create it: {reason}',
-  // ── Desktop title row ──
   '后退': 'Back',
   '前进': 'Forward',
 };

@@ -7,7 +7,6 @@ import {
   getMemorySettings,
   updateMemorySettings,
   updateMemoryWriteSettings,
-  updateRerankerSettings,
   getOntologySettings,
   updateOntologySettings,
   getMemoryProfile,
@@ -15,7 +14,6 @@ import {
 } from '../api';
 import { message } from 'antd';
 import { t } from '../i18n';
-
 
 async function _safeLoad<T>(
   set: (partial: Partial<SettingsState>) => void,
@@ -31,43 +29,25 @@ async function _safeLoad<T>(
 }
 
 interface SettingsState {
-  settingsOpen: boolean;
   memoryEnabled: boolean;
   memoryWriteEnabled: boolean;
   memoryServiceAvailable: boolean;
   embeddingAvailable: boolean;
   memoryItems: MemoryItem[];
-  memoryPanelOpen: boolean;
   memoryLoading: boolean;
-  rerankerEnabled: boolean;
-  rerankerAvailable: boolean;
   ontologyEnabled: boolean;
   ontologyAvailable: boolean;
   ontologyImportValidationForced: boolean;
   ontologyActivePacks: Array<{ pack_id: string; version_id: string; version: string }>;
-  /** Hint for rolling back a failed optimistic Switch update: which switch + the failure timestamp (the UI uses it as a shake-animation trigger) */
-  lastToggleError: { key: 'memory' | 'memoryWrite' | 'ontology'; ts: number } | null;
 
-  // Layered memory
   memoryProfile: MemoryProfile | null;
   memoryGraph: MemoryGraphRelation[];
   memoryGraphEnabled: boolean;
-
-  setSettingsOpen: (v: boolean) => void;
-  setMemoryEnabled: (v: boolean) => void;
-  setMemoryWriteEnabled: (v: boolean) => void;
-  setMemoryItems: (items: MemoryItem[]) => void;
-  setMemoryPanelOpen: (v: boolean) => void;
-  setMemoryLoading: (v: boolean) => void;
-  setRerankerEnabled: (v: boolean) => void;
-  setRerankerAvailable: (v: boolean) => void;
-  setOntologyEnabled: (v: boolean) => void;
 
   loadMemorySettings: () => Promise<void>;
   loadOntologySettings: () => Promise<void>;
   toggleMemory: (enabled: boolean) => Promise<void>;
   toggleMemoryWrite: (enabled: boolean) => Promise<void>;
-  toggleReranker: (enabled: boolean) => Promise<void>;
   toggleOntology: (enabled: boolean) => Promise<void>;
 
   /** Load memory of all layers (for batch refresh of the tabbed panel) */
@@ -85,36 +65,49 @@ interface SettingsState {
 // 不做浏览器端缓存——换台机器、换个浏览器读到的值必须一致。
 let memorySettingsRequest: ReturnType<typeof getMemorySettings> | null = null;
 
+/** Optimistic memory switch: refused while the instance cannot serve it, rolled back when the save fails. */
+async function toggleMemorySwitch(
+  key: 'memoryEnabled' | 'memoryWriteEnabled',
+  enabled: boolean,
+  save: (enabled: boolean) => Promise<void>,
+  failure: string,
+): Promise<void> {
+  const { getState, setState } = useSettingsStore;
+  const { [key]: prev, memoryServiceAvailable, embeddingAvailable } = getState();
+  if (enabled && !memoryServiceAvailable) {
+    setState({ [key]: false });
+    message.error(t('当前实例未配置记忆服务'));
+    return;
+  }
+  if (enabled && !embeddingAvailable) {
+    setState({ [key]: false });
+    message.warning(t('开启记忆前请先配置并分配 embedding 模型'));
+    return;
+  }
+  setState({ [key]: enabled });
+  try {
+    await save(enabled);
+  } catch (error) {
+    setState({ [key]: prev });
+    message.error((error as Error).message || failure);
+  }
+}
+
 export const useSettingsStore = create<SettingsState>((set, get) => ({
-  settingsOpen: false,
   memoryEnabled: false,
   memoryWriteEnabled: false,
   memoryServiceAvailable: false,
   embeddingAvailable: false,
   memoryItems: [],
-  memoryPanelOpen: false,
   memoryLoading: false,
-  rerankerEnabled: false,
-  rerankerAvailable: false,
   ontologyEnabled: false,
   ontologyAvailable: false,
   ontologyImportValidationForced: false,
   ontologyActivePacks: [],
-  lastToggleError: null,
 
   memoryProfile: null,
   memoryGraph: [],
   memoryGraphEnabled: false,
-
-  setSettingsOpen: (v) => set({ settingsOpen: v }),
-  setMemoryEnabled: (v) => set({ memoryEnabled: v }),
-  setMemoryWriteEnabled: (v) => set({ memoryWriteEnabled: v }),
-  setMemoryItems: (items) => set({ memoryItems: items }),
-  setMemoryPanelOpen: (v) => set({ memoryPanelOpen: v }),
-  setMemoryLoading: (v) => set({ memoryLoading: v }),
-  setRerankerEnabled: (v) => set({ rerankerEnabled: v }),
-  setRerankerAvailable: (v) => set({ rerankerAvailable: v }),
-  setOntologyEnabled: (v) => set({ ontologyEnabled: v }),
 
   loadMemorySettings: async () => {
     try {
@@ -126,8 +119,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         memoryWriteEnabled: settings.memory_write_enabled,
         memoryServiceAvailable: settings.mem0_available,
         embeddingAvailable: settings.embedding_available,
-        rerankerEnabled: settings.reranker_enabled,
-        rerankerAvailable: settings.reranker_available,
       });
     } catch (e) {
       console.error('Failed to load memory settings:', e);
@@ -148,58 +139,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     }
   },
 
-  toggleMemory: async (enabled) => {
-    if (enabled && !get().memoryServiceAvailable) {
-      set({ memoryEnabled: false, lastToggleError: { key: 'memory', ts: Date.now() } });
-      message.error(t('当前实例未配置记忆服务'));
-      return;
-    }
-    if (enabled && !get().embeddingAvailable) {
-      set({ memoryEnabled: false, lastToggleError: { key: 'memory', ts: Date.now() } });
-      message.warning(t('开启记忆前请先配置并分配 embedding 模型'));
-      return;
-    }
-    const prev = get().memoryEnabled;
-    set({ memoryEnabled: enabled });
-    try {
-      await updateMemorySettings(enabled);
-    } catch (error) {
-      set({ memoryEnabled: prev, lastToggleError: { key: 'memory', ts: Date.now() } });
-      message.error((error as Error).message || t('记忆设置更新失败'));
-    }
-  },
-
-  toggleMemoryWrite: async (enabled) => {
-    if (enabled && !get().memoryServiceAvailable) {
-      set({ memoryWriteEnabled: false, lastToggleError: { key: 'memoryWrite', ts: Date.now() } });
-      message.error(t('当前实例未配置记忆服务'));
-      return;
-    }
-    if (enabled && !get().embeddingAvailable) {
-      set({ memoryWriteEnabled: false, lastToggleError: { key: 'memoryWrite', ts: Date.now() } });
-      message.warning(t('开启记忆前请先配置并分配 embedding 模型'));
-      return;
-    }
-    const prev = get().memoryWriteEnabled;
-    set({ memoryWriteEnabled: enabled });
-    try {
-      await updateMemoryWriteSettings(enabled);
-    } catch (error) {
-      set({ memoryWriteEnabled: prev, lastToggleError: { key: 'memoryWrite', ts: Date.now() } });
-      message.error((error as Error).message || t('写入记忆设置更新失败'));
-    }
-  },
-
-  toggleReranker: async (enabled) => {
-    const prev = get().rerankerEnabled;
-    set({ rerankerEnabled: enabled });
-    try {
-      await updateRerankerSettings(enabled);
-    } catch {
-      set({ rerankerEnabled: prev });
-      message.error(t('重排序设置更新失败'));
-    }
-  },
+  toggleMemory: (enabled) => toggleMemorySwitch('memoryEnabled', enabled, updateMemorySettings, t('记忆设置更新失败')),
+  toggleMemoryWrite: (enabled) => toggleMemorySwitch('memoryWriteEnabled', enabled, updateMemoryWriteSettings, t('写入记忆设置更新失败')),
 
   toggleOntology: async (enabled) => {
     const prev = get().ontologyEnabled;
@@ -207,7 +148,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     try {
       await updateOntologySettings(enabled);
     } catch {
-      set({ ontologyEnabled: prev, lastToggleError: { key: 'ontology', ts: Date.now() } });
+      set({ ontologyEnabled: prev });
       message.error(t('本体校验设置更新失败'));
     }
   },

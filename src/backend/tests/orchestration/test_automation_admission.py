@@ -15,52 +15,26 @@ pytest_plugins = ["tests.orchestration.test_automation_live_conversations"]
 
 
 @pytest.mark.asyncio
-async def test_failed_launch_releases_the_accepted_writer(live_env, monkeypatch):
+@pytest.mark.parametrize("error", [RuntimeError("launch unavailable"), asyncio.CancelledError()])
+async def test_interrupted_launch_releases_the_accepted_writer(live_env, monkeypatch, error):
     factory, _, task_id = live_env
-    accepted_id = None
+    accepted = []
 
-    async def fail_launch(*, accepted_run, **kwargs):
-        nonlocal accepted_id
-        accepted_id = accepted_run.run_id
-        raise RuntimeError("launch unavailable")
+    async def broken_launch(*, accepted_run, **kwargs):
+        accepted.append(accepted_run.run_id)
+        raise error
 
-    monkeypatch.setattr(admission, "start_run", fail_launch)
-    scheduler = AutomationScheduler()
-
-    async def noop(*args):
-        return None
-
-    monkeypatch.setattr("orchestration.automations.automation_delivery.deliver_result", noop)
-    await execute_queued(scheduler, task_id, "owner")
+    monkeypatch.setattr(admission, "start_run", broken_launch)
+    if isinstance(error, asyncio.CancelledError):
+        with pytest.raises(asyncio.CancelledError):
+            await execute_queued(AutomationScheduler(), task_id, "owner")
+    else:
+        await execute_queued(AutomationScheduler(), task_id, "owner")
     with factory() as db:
-        run = db.get(ChatRun, accepted_id)
+        run = db.get(ChatRun, accepted[0])
         assert run.status == "failed"
         assert run.writer_slot is None
-        scheduled = AutomationService(db).get_task_runs(task_id, "owner")[0]
-        assert scheduled.status == "failed"
-        assert scheduled.chat_id == run.chat_id
         assert runtime.get_active_run_for_chat(run.chat_id, "owner") is None
-
-
-@pytest.mark.asyncio
-async def test_cancelled_launch_releases_the_accepted_writer(live_env, monkeypatch):
-    factory, _, task_id = live_env
-    accepted_id = None
-
-    async def cancelled_launch(*, accepted_run, **kwargs):
-        nonlocal accepted_id
-        accepted_id = accepted_run.run_id
-        raise asyncio.CancelledError()
-
-    monkeypatch.setattr(admission, "start_run", cancelled_launch)
-    scheduler = AutomationScheduler()
-
-    with pytest.raises(asyncio.CancelledError):
-        await execute_queued(scheduler, task_id, "owner")
-    with factory() as db:
-        run = db.get(ChatRun, accepted_id)
-        assert run.status == "failed"
-        assert run.writer_slot is None
 
 
 @pytest.mark.asyncio
@@ -83,11 +57,6 @@ async def test_scheduler_passes_explicit_agents_through_main_runtime_context(liv
             enabled_agent_ids=["analyst"],
         )
     scheduler = AutomationScheduler()
-
-    async def noop(*args):
-        return None
-
-    monkeypatch.setattr("orchestration.automations.automation_delivery.deliver_result", noop)
     await execute_queued(scheduler, task_id, "owner")
     assert captured["enabled_agents"] == ["analyst"]
     assert captured["enabled_skills"] == ["research"]
@@ -148,11 +117,6 @@ async def test_unconfigured_task_runs_with_defaults_as_available_not_invoked(liv
     defaults = (["report-skill"], ["analyst"], ["site_publish", "web_search"])
     monkeypatch.setattr("core.chat.context.resolve_all_runtime_enabled", lambda *args: defaults)
     scheduler = AutomationScheduler()
-
-    async def noop(*args):
-        return None
-
-    monkeypatch.setattr("orchestration.automations.automation_delivery.deliver_result", noop)
     await execute_queued(scheduler, task_id, "owner")
     assert captured["enabled_mcps"] == ["site_publish", "web_search"]
     assert captured["enabled_skills"] == ["report-skill"]

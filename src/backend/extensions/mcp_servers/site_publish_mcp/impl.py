@@ -1,45 +1,43 @@
-"""Community-edition site publishing MCP implementation."""
+"""site_publish MCP —— 业务实现（转发到 backend 内部接口）。
+
+mcp 容器没有沙箱访问权，所以本工具不直接碰沙箱：把请求连同用户/会话身份一起 POST
+到 backend（backend 有沙箱），由它完成"打包沙箱目录 → 取回 → 解包 → 落库托管"。
+查询走 ``/v1/internal/sites/list``、发布走 ``/v1/internal/sites/publish``，权限校验
+统一留在后端一处。鉴权走共享密钥 ``X-Internal-Token``。
+"""
 
 from __future__ import annotations
 
-import os
 from typing import Any, Dict
 
 import httpx
 
-
-def _backend_url() -> str:
-    explicit = os.environ.get("BACKEND_INTERNAL_URL", "").strip()
-    if explicit:
-        return explicit.rstrip("/")
-    # Desktop/local mode has no nginx or compose service name.  Its MCP child
-    # inherits the backend listener through PORT (32101 by default).
-    port = (os.environ.get("BACKEND_PORT") or os.environ.get("PORT") or "3001").strip() or "3001"
-    return f"http://127.0.0.1:{port}"
-
-
-def _internal_token() -> str:
-    return os.environ.get("BACKEND_INTERNAL_TOKEN", "")
+from extensions.mcp_servers._backend import backend_url, internal_json_headers, tls_context
 
 
 async def _call_backend(path: str, payload: Dict[str, Any], *, timeout: float) -> Dict[str, Any]:
-    headers = {"Content-Type": "application/json"}
-    token = _internal_token()
-    if token:
-        headers["X-Internal-Token"] = token
-
+    headers = internal_json_headers()
+    url = f"{backend_url()}{path}"
     try:
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            response = await client.post(f"{_backend_url()}{path}", json=payload, headers=headers)
+        async with httpx.AsyncClient(timeout=timeout, verify=tls_context()) as client:
+            resp = await client.post(url, json=payload, headers=headers)
     except httpx.HTTPError as exc:
         return {"error": f"请求失败（无法连到后端）: {exc}"}
 
-    if response.status_code != 200:
-        return {"error": f"接口返回 {response.status_code}: {response.text[:300]}"}
+    if resp.status_code != 200:
+        body = ""
+        try:
+            body = resp.text[:300]
+        except Exception:  # noqa: BLE001
+            pass
+        return {"error": f"接口返回 {resp.status_code}: {body}"}
+
     try:
-        envelope = response.json()
-    except Exception as exc:
+        envelope = resp.json()
+    except Exception as exc:  # noqa: BLE001
         return {"error": f"接口返回非 JSON: {exc}"}
+
+    # 后端用统一信封 {code,message,data,...}，真实结果在 data
     data = envelope.get("data") if isinstance(envelope, dict) else None
     if isinstance(data, dict):
         return data
@@ -70,6 +68,7 @@ async def publish_site(
 ) -> Dict[str, Any]:
     if not user_id:
         return {"error": "当前会话缺少用户身份，无法发布站点"}
+    # Preserve explicit directory and site identity; backend validates local paths.
 
     payload = {
         "src_dir": src_dir,

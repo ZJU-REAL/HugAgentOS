@@ -11,14 +11,7 @@ import time
 from datetime import datetime
 
 from core.db.models import (
-    ChatMessage,
-    ChatRun,
-    ChatSession,
-    HarnessUsageAttempt,
-    SkillCallLog,
-    SubAgentCallLog,
-    ToolCallLog,
-    UserShadow,
+    ChatMessage, ChatRun, ChatSession, HarnessUsageAttempt, SkillCallLog, SubAgentCallLog, ToolCallLog, UserShadow,
 )
 from features.desktop.models import DesktopOutbox, utc_now_iso
 from features.desktop.observability.projection import insert_for, key, public_payload
@@ -36,8 +29,7 @@ SOURCES = {
     "usage": (HarnessUsageAttempt, "attempt_id"),
 }
 capture_errors = 0
-# Delivery cadence. Busy ticks keep the historical 3 s spacing; an idle worker
-# sleeps longer and is woken by committed captures instead of polling.
+# An idle worker sleeps this long unless a committed capture wakes it.
 IDLE_INTERVAL = 45.0
 # An unchanged empty status is re-sent at most this often, so the cloud device
 # list (last_seen) stays meaningful without an upload every tick.
@@ -49,12 +41,10 @@ RECONCILE_AFTER_ERROR_SECONDS = 10 * 60
 BACKFILL_MARKER = ("backfill", "complete")
 _wakers = set()
 
-
 def notify_pending():
     """Wake delivery workers after a capture commit; safe from any thread."""
     for wake in list(_wakers):
         wake()
-
 
 def scope(identity):
     return (
@@ -63,14 +53,8 @@ def scope(identity):
         DesktopOutbox.device_id == identity["device_id"],
     )
 
-
 def local_owner(db, identity):
-    return db.scalar(
-        select(UserShadow.user_id).where(
-            UserShadow.user_center_id == identity["shell_user_center_id"]
-        )
-    )
-
+    return db.scalar(select(UserShadow.user_id).where(UserShadow.user_center_id == identity["shell_user_center_id"]))
 
 def owner_of(db, row):
     owner = getattr(row, "user_id", None)
@@ -84,10 +68,19 @@ def owner_of(db, row):
         return db.scalar(select(ChatRun.user_id).where(ChatRun.run_id == run_id))
     return None
 
+def owned_by(model, user_id):
+    if hasattr(model, "user_id"):
+        return model.user_id == user_id
+    if hasattr(model, "chat_id"):
+        return model.chat_id.in_(select(ChatSession.chat_id).where(ChatSession.user_id == user_id))
+    return model.run_id.in_(select(ChatRun.run_id).where(ChatRun.user_id == user_id))
+
+def outbox_id(identity, *parts):
+    return key(identity["cloud_base"], identity["subject"], identity["device_id"], *parts)
 
 def enqueue(db, identity, local_user_id, kind, oid, *, deleted=False, initial=False):
     values = dict(
-        id=key(identity["cloud_base"], identity["subject"], identity["device_id"], kind, oid),
+        id=outbox_id(identity, kind, oid),
         cloud_base=identity["cloud_base"],
         subject=identity["subject"],
         device_id=identity["device_id"],
@@ -115,10 +108,8 @@ def enqueue(db, identity, local_user_id, kind, oid, *, deleted=False, initial=Fa
         )
     db.execute(stmt)
 
-
 def install_capture(factory, identity_provider):
     """One short reference write in the source transaction; no payload serialization or networking."""
-
     identity_key = "desktop_observability_identity"
     captured_key = "desktop_observability_captured"
 
@@ -166,14 +157,7 @@ def install_capture(factory, identity_provider):
                     return
                 for kind, row, pk in changes:
                     if owner_of(db, row) == local_id:
-                        enqueue(
-                            db,
-                            identity,
-                            local_id,
-                            kind,
-                            str(getattr(row, pk)),
-                            deleted=row in db.deleted,
-                        )
+                        enqueue(db, identity, local_id, kind, str(getattr(row, pk)), deleted=row in db.deleted,)
                         db.info[captured_key] = True
         except Exception:
             capture_errors += 1
@@ -201,21 +185,9 @@ def install_capture(factory, identity_provider):
         try:
             local_id = local_owner(db, identity)
             if local_id:
-                query = select(getattr(model, pk))
+                query = select(getattr(model, pk)).where(owned_by(model, local_id))
                 if state.statement.whereclause is not None:
                     query = query.where(state.statement.whereclause)
-                if hasattr(model, "user_id"):
-                    query = query.where(model.user_id == local_id)
-                elif hasattr(model, "chat_id"):
-                    query = query.where(
-                        model.chat_id.in_(
-                            select(ChatSession.chat_id).where(ChatSession.user_id == local_id)
-                        )
-                    )
-                else:
-                    query = query.where(
-                        model.run_id.in_(select(ChatRun.run_id).where(ChatRun.user_id == local_id))
-                    )
                 selected_ids = [str(oid) for oid in db.scalars(query.limit(257)).all()]
                 if len(selected_ids) > 256:
                     capture_errors += 1
@@ -233,7 +205,6 @@ def install_capture(factory, identity_provider):
                 capture_errors += 1
                 logger.warning("desktop bulk observation capture failed")
         return result
-
     event.listen(factory, "after_transaction_create", snapshot_identity)
     event.listen(factory, "after_transaction_end", forget_identity)
     event.listen(factory, "after_flush", capture)
@@ -246,9 +217,7 @@ def install_capture(factory, identity_provider):
         event.remove(factory, "after_flush", capture)
         event.remove(factory, "after_commit", wake_after_commit)
         event.remove(factory, "do_orm_execute", capture_statement)
-
     return remove
-
 
 def payload_for(db, item):
     model, _ = SOURCES[item.kind]
@@ -276,7 +245,6 @@ def payload_for(db, item):
             )
             or ""
         )
-
     if item.kind == "usage":
         payload["call_id"] = (row.attempt_metadata or {}).get("gateway_call_id", "")
         run = db.get(ChatRun, row.run_id)
@@ -286,7 +254,6 @@ def payload_for(db, item):
         source = str(getattr(row, "skill_source", "") or "")
         payload["capability_origin"] = "cloud" if "cloud" in source else "unknown"
     return public_payload(item.kind, payload)
-
 
 def prepare_batch(db, identity):
     q = select(DesktopOutbox).where(*scope(identity), DesktopOutbox.pending.is_(True))
@@ -301,12 +268,7 @@ def prepare_batch(db, identity):
             break
         events.append(e)
         size += n
-    return {
-        "events": events,
-        "pending": max(0, pending - len(events)),
-        "capture_errors": capture_errors,
-    }
-
+    return {"events": events, "pending": max(0, pending - len(events)), "capture_errors": capture_errors}
 
 def acknowledge(db, identity, response):
     for ack in response.get("acknowledged", []):
@@ -322,12 +284,8 @@ def acknowledge(db, identity, response):
         )
     db.commit()
 
-
 def backfill_step(db, identity, cursors):
-    """Bounded historical reconciliation, outside task execution; resume on the next worker tick.
-
-    Returns whether a step ran (False when the account has no local owner yet).
-    """
+    """Bounded historical reconciliation, outside task execution; resume on the next worker tick."""
     local_id = local_owner(db, identity)
     if not local_id:
         return False
@@ -335,24 +293,11 @@ def backfill_step(db, identity, cursors):
         if cursors.get(kind) is None and kind in cursors:
             continue
         column = getattr(model, pk)
-        q = select(model).where(column > cursors.get(kind, "")).order_by(column).limit(64)
-        if hasattr(model, "user_id"):
-            q = q.where(model.user_id == local_id)
-        elif hasattr(model, "chat_id"):
-            q = q.where(
-                model.chat_id.in_(
-                    select(ChatSession.chat_id).where(ChatSession.user_id == local_id)
-                )
-            )
-        else:
-            q = q.where(model.run_id.in_(select(ChatRun.run_id).where(ChatRun.user_id == local_id)))
+        q = select(model).where(column > cursors.get(kind, ""), owned_by(model, local_id)).order_by(column).limit(64)
         rows = db.scalars(q).all()
         for row in rows:
             oid = str(getattr(row, pk))
-            current = db.get(
-                DesktopOutbox,
-                key(identity["cloud_base"], identity["subject"], identity["device_id"], kind, oid),
-            )
+            current = db.get(DesktopOutbox, outbox_id(identity, kind, oid))
             if current is None:
                 enqueue(db, identity, local_id, kind, oid, initial=True)
             elif (
@@ -365,22 +310,12 @@ def backfill_step(db, identity, cursors):
         return True
     return False
 
-
 def backfill_done(cursors):
     return len(cursors) == len(SOURCES) and all(v is None for v in cursors.values())
 
-
-def marker_id(identity):
-    return key(identity["cloud_base"], identity["subject"], identity["device_id"], *BACKFILL_MARKER)
-
-
 def backfill_completed_at(db, identity):
-    """Wall-clock completion of the last full reconciliation for this account, or None.
-
-    The marker is a never-pending outbox row in the account's own scope, so it is
-    never uploaded and disappears with that account's outbox.
-    """
-    row = db.get(DesktopOutbox, marker_id(identity))
+    """Wall-clock completion of the last full reconciliation for this account, or None."""
+    row = db.get(DesktopOutbox, outbox_id(identity, *BACKFILL_MARKER))
     if row is None:
         return None
     try:
@@ -388,11 +323,10 @@ def backfill_completed_at(db, identity):
     except (TypeError, ValueError):
         return None
 
-
 def mark_backfill_complete(db, identity):
     now = utc_now_iso()
     values = dict(
-        id=marker_id(identity),
+        id=outbox_id(identity, *BACKFILL_MARKER),
         cloud_base=identity["cloud_base"],
         subject=identity["subject"],
         device_id=identity["device_id"],
@@ -411,7 +345,6 @@ def mark_backfill_complete(db, identity):
         .on_conflict_do_update(index_elements=["id"], set_={"updated_at": now, "pending": False})
     )
     db.commit()
-
 
 class DesktopSyncWorker:
     def __init__(self, factory, *, interval=3.0, idle_interval=IDLE_INTERVAL, transport=None):
@@ -434,11 +367,9 @@ class DesktopSyncWorker:
         self.account, self.cursors, self.delivered = account, {}, None
         self.errors_at_reconcile = capture_errors
         await self.close_client()
-
         def load():
             with self.factory() as db:
                 return backfill_completed_at(db, identity)
-
         self.reconciled_at = await asyncio.to_thread(load)
         if self.reconciled_at is not None:
             self.cursors = dict.fromkeys(SOURCES)
@@ -456,7 +387,6 @@ class DesktopSyncWorker:
 
     async def http_client(self):
         from features.desktop.observability.delivery import new_client
-
         client_key = (self.account, asyncio.get_running_loop())
         if self.client is not None and self.client_key != client_key:
             await self.close_client()
@@ -477,17 +407,15 @@ class DesktopSyncWorker:
     async def sync_once(self):
         """One delivery tick. Returns True while more work is immediately available."""
         from features.desktop.observability.delivery import deliver_batch
-
         state, identity = bridge_identity.get_state(), bridge_identity.get_identity_state()
         if not state or not identity or not identity.get("device_id"):
             return False
-        account = key(identity["cloud_base"], identity["subject"], identity["device_id"])
+        account = outbox_id(identity)
         if account != self.account:
             await self.switch_account(account, identity)
         if self.reconcile_due():
             self.cursors = {}
             self.errors_at_reconcile = capture_errors
-
         def prepare():
             with self.factory() as db:
                 progressed = False
@@ -499,7 +427,6 @@ class DesktopSyncWorker:
                 batch = prepare_batch(db, identity)
                 batch["reconciling"] = not backfill_done(self.cursors)
                 return batch, progressed
-
         batch, progressed = await asyncio.to_thread(prepare)
         status = (account, batch["pending"], batch["capture_errors"], batch["reconciling"])
         more = bool(batch["pending"]) or (batch["reconciling"] and progressed)
@@ -522,16 +449,10 @@ class DesktopSyncWorker:
             for a in result.get("acknowledged", [])
             if isinstance(a, dict)
         }
-        acks = [
-            e
-            for e in batch["events"]
-            if (e["kind"], e["object_id"], e["revision"]) in accepted & allowed
-        ]
-
+        acks = [e for e in batch["events"] if (e["kind"], e["object_id"], e["revision"]) in accepted & allowed]
         def finish():
             with self.factory() as db:
                 acknowledge(db, identity, {"acknowledged": acks})
-
         await asyncio.to_thread(finish)
         return more or bool(batch["events"])
 
@@ -547,13 +468,11 @@ class DesktopSyncWorker:
     async def run(self):
         loop = asyncio.get_running_loop()
         self.wake = asyncio.Event()
-
         def waker():
             try:
                 loop.call_soon_threadsafe(self.wake.set)
             except RuntimeError:
                 pass  # The loop is closing.
-
         _wakers.add(waker)
         failures, busy, last = 0, True, None
         try:
@@ -582,9 +501,7 @@ class DesktopSyncWorker:
                     raise
                 except Exception as exc:
                     failures += 1
-                    logger.warning(
-                        "desktop log delivery deferred error_type=%s", type(exc).__name__
-                    )
+                    logger.warning("desktop log delivery deferred error_type=%s", type(exc).__name__)
         finally:
             _wakers.discard(waker)
 

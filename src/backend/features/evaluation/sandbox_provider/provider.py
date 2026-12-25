@@ -72,7 +72,7 @@ class EvaluationSandboxProvider:
         self._cache_lock = threading.Lock()
 
     def _take_stale(self, now):
-        """Detach clients whose loop ended or that sat idle past any lease; caller holds the lock."""
+        """Detach clients whose loop ended or that sat idle past any lease; needs the lock held."""
         if now - self._swept_at < _SWEEP_INTERVAL_SECONDS:
             return []
         self._swept_at = now
@@ -175,11 +175,7 @@ class EvaluationSandboxProvider:
                     req.session_id,
                     owner,
                     handle,
-                    {
-                        "id": execution.id,
-                        "cursor": 0,
-                        "started_at": time.time(),
-                    },
+                    {"id": execution.id, "cursor": 0, "started_at": time.time()},
                 )
             except BaseException:
                 # An uncertain launch cannot be certified frozen or retried.
@@ -336,10 +332,8 @@ class EvaluationSandboxProvider:
     async def forget_connections(self, sandbox_id):
         """Close this process's cached SDK clients for one box; the remote instance is untouched."""
         with self._cache_lock:
-            cached = [
-                (key, self._connections.pop(key)[0])
-                for key in [key for key in self._connections if key[1] == sandbox_id]
-            ]
+            keys = [key for key in self._connections if key[1] == sandbox_id]
+            cached = [(key, self._connections.pop(key)[0]) for key in keys]
         await self._release(cached)
 
     @staticmethod

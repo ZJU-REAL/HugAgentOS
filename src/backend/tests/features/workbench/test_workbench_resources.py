@@ -1,24 +1,24 @@
 """Public resource lifecycle seam with isolated SQLite and a fake runtime boundary."""
 
+import importlib.util
 import time
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from core.db.models.plugin_resource import (
-    PluginResource,
-    PluginResourceAssetTicket,
-    PluginResourceTicket,
-)
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from core.db.models.plugin_resource import PluginResource
 from features.hosted_apps.resources import admission as application
-from core.capabilities.plugins.resources import service, store
+from core.capabilities.plugins.resources import owners, service, store
 from core.capabilities.plugins.resources.crypto import encrypt_secret
 from fastapi import HTTPException
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from sqlalchemy.pool import StaticPool
-from tests.db_support import share_factory
+from tests.db_support import memory_engine, share_bind
+from tests.http_support import make_api_client
 
 
 @pytest.fixture(autouse=True)
@@ -28,17 +28,9 @@ def encryption_key(monkeypatch):
 
 @pytest.fixture
 def resource_db(monkeypatch):
-    engine = create_engine(
-        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
-    )
-    # Shared owner/catalog/retained-revision checks now require their real durable tables.
-    from core.db import engine as db_engine
-    from core.db.engine import Base
-    from sqlalchemy.orm import sessionmaker
-
-    Base.metadata.create_all(engine)
+    engine = memory_engine()
     # Closing a worker opens sessions of its own (core.db.threads.run_in_session).
-    share_factory(monkeypatch, sessionmaker(bind=engine))
+    share_bind(monkeypatch, engine)
     with Session(engine) as db:
         yield db
     engine.dispose()
@@ -84,8 +76,6 @@ def authorize(monkeypatch):
         lambda *args: SimpleNamespace(revision="revision", install_id="install", slug="fixture"),
     )
     monkeypatch.setattr(installation_binding, "resolve", lambda *args: service.installation.resolve(*args))
-    from core.capabilities.plugins.resources import owners
-
     monkeypatch.setattr(owners, "execution_scope", lambda: "cloud")
 
 
@@ -164,37 +154,57 @@ async def test_janitor_cleans_expired_application_and_continues_after_failure(
     assert first.status == "active"
 
 
-def test_desktop_owner_upgrade_preserves_chat_and_is_reentrant():
-    from core.db.resource_owner_upgrade import reconcile_resource_owners
-    from sqlalchemy import inspect, text
-
+def legacy_resources():
+    """A plugin_resources table from before application owners, holding one chat resource."""
     engine = create_engine("sqlite://")
     with engine.begin() as connection:
-        connection.execute(
-            text(
-                "CREATE TABLE plugin_resources (resource_id VARCHAR(64) PRIMARY KEY, chat_id VARCHAR(128) NOT NULL)"
-            )
+        connection.exec_driver_sql(
+            "CREATE TABLE plugin_resources "
+            "(resource_id VARCHAR(64) PRIMARY KEY, chat_id VARCHAR(128) NOT NULL)"
         )
-        connection.execute(text("INSERT INTO plugin_resources VALUES ('old','chat')"))
+        connection.exec_driver_sql("INSERT INTO plugin_resources VALUES ('old','chat')")
+    return engine
+
+
+ADD_APPLICATION_ROW = (
+    "INSERT INTO plugin_resources (resource_id,application_key,instance_id) "
+    "VALUES ('app','plugin:key','instance')"
+)
+OLD_CHAT = "SELECT chat_id FROM plugin_resources WHERE resource_id='old'"
+
+
+def test_desktop_owner_upgrade_preserves_chat_and_is_reentrant():
+    from core.db.resource_owner_upgrade import reconcile_resource_owners
+
+    engine = legacy_resources()
     reconcile_resource_owners(engine)
     reconcile_resource_owners(engine)
     with engine.begin() as connection:
-        assert (
-            connection.execute(
-                text("SELECT chat_id FROM plugin_resources WHERE resource_id='old'")
-            ).scalar()
-            == "chat"
-        )
-        connection.execute(
-            text(
-                "INSERT INTO plugin_resources (resource_id,application_key,instance_id) VALUES ('app','plugin:key','instance')"
-            )
-        )
+        assert connection.exec_driver_sql(OLD_CHAT).scalar() == "chat"
+        connection.exec_driver_sql(ADD_APPLICATION_ROW)
         assert inspect(connection).get_columns("plugin_resources")[1]["nullable"]
 
 
+def test_server_migration_is_reentrant_and_refuses_lossy_downgrade():
+    path = Path(__file__).parents[3] / "alembic/versions/workbenchresources01_application_owner.py"
+    spec = importlib.util.spec_from_file_location("wb11_migration", path)
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    with legacy_resources().begin() as connection:
+        with Operations.context(MigrationContext.configure(connection)):
+            migration.upgrade()
+            migration.upgrade()
+            connection.exec_driver_sql(ADD_APPLICATION_ROW)
+            with pytest.raises(RuntimeError, match="Export application resource"):
+                migration.downgrade()
+            connection.exec_driver_sql("DELETE FROM plugin_resources WHERE resource_id='app'")
+            migration.downgrade()
+        columns = {c["name"] for c in inspect(connection).get_columns("plugin_resources")}
+        assert columns == {"resource_id", "chat_id"}
+        assert connection.exec_driver_sql(OLD_CHAT).scalar() == "chat"
+
+
 async def test_open_retries_share_worker_and_closed_request_never_replays(resource_db, monkeypatch):
-    import json
     import threading
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -205,14 +215,12 @@ async def test_open_retries_share_worker_and_closed_request_never_replays(resour
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
             self.send_response(200)
             self.end_headers()
             self.wfile.write(b'{"closed":false}')
 
-        def do_POST(self):
-            self.send_response(200)
-            self.end_headers()
-            self.wfile.write(b"{}")
+        do_POST = do_GET
 
         def log_message(self, *args):
             pass
@@ -220,43 +228,29 @@ async def test_open_retries_share_worker_and_closed_request_never_replays(resour
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
+    module = {
+        "id": "page",
+        "resource": {"entry": "runtime", "callable": "worker:run"},
+        "grants": ["resource.attach", "resource.command"],
+    }
     selected = SimpleNamespace(
         revision="revision",
         install_id="install",
         slug="fixture",
-        ui={
-            "contributes": {
-                "modules": [
-                    {
-                        "id": "page",
-                        "resource": {"entry": "runtime", "callable": "worker:run"},
-                        "grants": ["resource.attach", "resource.command"],
-                    }
-                ]
-            }
-        },
+        ui={"contributes": {"modules": [module]}},
     )
     monkeypatch.setattr(service.installation, "resolve", lambda *args: selected)
-    launch = AsyncMock(
-        return_value={
-            "url": f"http://127.0.0.1:{server.server_port}",
-            "headers": {"X-Test": "isolated"},
-            "process_id": "worker",
-            "provider": "test",
-        }
-    )
+    worker = {
+        "url": f"http://127.0.0.1:{server.server_port}",
+        "headers": {"X-Test": "isolated"},
+        "process_id": "worker",
+        "provider": "test",
+    }
+    launch = AsyncMock(return_value=worker)
     monkeypatch.setattr(interactive, "launch", launch)
     monkeypatch.setattr(factory, "get_sandbox_provider", lambda: SimpleNamespace(name="test"))
-    args = (
-        "owner",
-        "plugin:key",
-        "instance",
-        "install",
-        "revision",
-        "cloud",
-        "page",
-        "request",
-    )
+    binding = ("install", "revision", "cloud", "page")
+    args = ("owner", "plugin:key", "instance", *binding, "request")
     try:
         first = await application.create(*args)
         second = await application.create(*args)
@@ -299,91 +293,31 @@ async def test_revocation_blocks_reads_but_owner_can_still_release(resource_db, 
     assert closing.status == "closed"
 
 
-async def test_authenticated_http_lease_close_and_instance_isolation(resource_db, monkeypatch):
-    import httpx
-    from api import deps  # Compose the host before testing its feature routes.
-    from features.workbench.api.workbench import require_json_write
-    from features.workbench.api.workbench_resources import routes
-    from core.auth.backend import UserContext, get_current_user
-    from core.db.engine import get_db
-    from fastapi import FastAPI
-    from fastapi.routing import APIRoute
+def test_authenticated_http_lease_close_and_instance_isolation(resource_db, monkeypatch):
+    from features.workbench.api.workbench import router
 
     authorize(monkeypatch)
-    row = record()
-    resource_db.add(row)
+    resource_db.add(record())
     resource_db.commit()
-    app = FastAPI()
-    app.include_router(routes(APIRoute, require_json_write), prefix="/v1/workbench")
-    app.dependency_overrides[get_db] = lambda: resource_db
-    app.dependency_overrides[get_current_user] = lambda: UserContext(
-        user_id="owner", user_center_id="owner", username="Owner", email=""
+    module = {"id": "page", "grants": ["resource.command"]}
+    monkeypatch.setattr(
+        owners,
+        "resolve_installation",
+        lambda *args: SimpleNamespace(ui={"contributes": {"modules": [module]}}),
     )
-    from core.capabilities.plugins.resources import owners
-    monkeypatch.setattr(owners, "resolve_installation", lambda *args: SimpleNamespace(
-        ui={"contributes": {"modules": [{"id": "page", "grants": ["resource.command"]}]}}
-    ))
     dispatched = AsyncMock(return_value={"accepted": True})
     monkeypatch.setattr(service, "command", dispatched)
-    prefix = "/v1/workbench/applications/plugin:key/instances/instance/resources"
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
-    ) as client:
-        assert (await client.post(prefix + "/r/lease", json={})).status_code == 200
-        command = {"id": "cmd", "action": "refresh", "params": {}}
-        assert (await client.post(prefix + "/r/command", json=command)).status_code == 200
-        dispatched.assert_awaited_once()
-        assert (await client.post(prefix.replace("/instance/", "/other/") + "/r/command",
-                                  json=command)).status_code == 404
-        assert (
-            await client.post(prefix.replace("/instance/", "/other/") + "/r/lease", json={})
-        ).status_code == 404
-        assert (await client.post(prefix + "/r/lease", content="")).status_code == 415
-        assert (
-            await client.delete(prefix + "/r", headers={"Content-Type": "application/json"})
-        ).status_code == 200
-        assert (
-            await client.delete(prefix + "/r", headers={"Content-Type": "application/json"})
-        ).status_code == 200
-        assert (await client.post(prefix + "/r/lease", json={})).status_code == 410
-
-
-def test_server_migration_is_reentrant_and_refuses_lossy_downgrade():
-    import importlib.util
-    from pathlib import Path
-
-    from alembic.migration import MigrationContext
-    from alembic.operations import Operations
-    from sqlalchemy import inspect, text
-
-    path = Path(__file__).parents[3] / "alembic/versions/workbenchresources01_application_owner.py"
-    spec = importlib.util.spec_from_file_location("wb11_migration", path)
-    migration = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(migration)
-    engine = create_engine("sqlite://")
-    with engine.begin() as connection:
-        connection.execute(
-            text(
-                "CREATE TABLE plugin_resources (resource_id VARCHAR(64) PRIMARY KEY, chat_id VARCHAR(128) NOT NULL)"
-            )
-        )
-        connection.execute(text("INSERT INTO plugin_resources VALUES ('old','chat')"))
-        with Operations.context(MigrationContext.configure(connection)):
-            migration.upgrade()
-            migration.upgrade()
-            connection.execute(
-                text(
-                    "INSERT INTO plugin_resources (resource_id,application_key,instance_id) VALUES ('app','plugin:key','instance')"
-                )
-            )
-            with pytest.raises(RuntimeError, match="Export application resource"):
-                migration.downgrade()
-            connection.execute(text("DELETE FROM plugin_resources WHERE resource_id='app'"))
-            migration.downgrade()
-            assert {c["name"] for c in inspect(connection).get_columns("plugin_resources")} == {
-                "resource_id",
-                "chat_id",
-            }
-            assert (
-                connection.execute(text("SELECT chat_id FROM plugin_resources")).scalar() == "chat"
-            )
+    client = make_api_client(router, db_session=resource_db, user="owner")
+    prefix = "/v1/workbench/applications/plugin:key/instances/{}/resources/r"
+    own, foreign = prefix.format("instance"), prefix.format("other")
+    command = {"id": "cmd", "action": "refresh", "params": {}}
+    assert client.post(own + "/lease", json={}).status_code == 200
+    assert client.post(own + "/command", json=command).status_code == 200
+    assert client.post(foreign + "/command", json=command).status_code == 404
+    assert client.post(foreign + "/lease", json={}).status_code == 404
+    dispatched.assert_awaited_once()
+    assert client.post(own + "/lease", content="").status_code == 415
+    for _ in range(2):
+        closed = client.delete(own, headers={"Content-Type": "application/json"})
+        assert closed.status_code == 200
+    assert client.post(own + "/lease", json={}).status_code == 410

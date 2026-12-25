@@ -1,22 +1,23 @@
 import { isImeKey } from '../../utils/ime';
 import { Button, Dropdown, Input, message, Modal, type InputRef } from 'antd';
 import { Bot, Check, ChevronDown, Plus, Search } from 'lucide-react';
-import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import type { SearchResultItem } from '../../api';
-import { getAutomationRuns } from '../../api';
+import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode, useEffect } from 'react';
+import { type SearchResultItem, getAutomationRuns, authFetch, chatTargetHeaders } from '../../api';
 import { t } from '../../i18n';
 import { navigateTo,pathForAutomationChat } from '../../routing/navigation';
 import { useAutomationChatStore,useChatStore,useUIStore } from '../../stores';
 import { useAutomationStore } from '../../stores/automationStore';
 import type { HistoryTimeFilter } from '../../stores/uiStore';
-import type { ChatItem, ChatStore } from '../../types';
+import type { ChatItem, ChatStore, ChatMessage } from '../../types';
 import { highlightKeyword } from '../../utils/highlight';
 import {
 buildSearchChatItems,
 getHistoryGroupKey,isAutomationHistoryChat,
 matchesTimeFilter,
 } from '../../utils/history';
-import { SearchPreview } from './SearchPreview';
+import { parseHistoryMessage } from '../../hooks/chatHistoryMessage';
+import { API_BASE } from '../../utils/apiBase';
+import { MarkdownHtml } from '../common/MarkdownHtml';
 import { formatListTime } from '../../utils/listTime';
 
 interface SearchModalProps {
@@ -40,14 +41,12 @@ const TYPE_OPTIONS = [
   { value: '_mode:automation', label: t('定时任务') },
 ];
 
-const GROUP_ORDER: Array<'today' | 'yesterday' | 'week' | 'month' | 'older'> =
-  ['today', 'yesterday', 'week', 'month', 'older'];
-const GROUP_LABELS: Record<string, string> = {
-  today: t('今天'), yesterday: t('昨天'), week: t('近 7 天'), month: t('近 30 天'), older: t('更早'),
-};
+const GROUPS = [
+  { key: 'today', label: t('今天') }, { key: 'yesterday', label: t('昨天') }, { key: 'week', label: t('近 7 天') },
+  { key: 'month', label: t('近 30 天') }, { key: 'older', label: t('更早') },
+];
 
 function matchesTypeFilter(item: ChatItem, type: string): boolean {
-  if (type === 'all') return true;
   const isAuto = isAutomationHistoryChat(item);
   const isAgent = !!item.agentName;
   const isPlan = !!item.planChat;
@@ -64,7 +63,6 @@ const sourceLabel = (item: ChatItem) => item.automationRun ? t('定时任务') :
 const NO_CHATS: ChatStore['chats'] = {};
 
 export function SearchModal({ onNewChat, onSelectChat, onSelectSearchResult }: SearchModalProps) {
-  // ── Fine-grained subscriptions, to avoid useUIStore() grabbing the whole object wholesale and re-rendering on every unrelated UI state change ──
   const searchModalOpen = useUIStore((s) => s.searchModalOpen);
   const closeSearchModal = useUIStore((s) => s.closeSearchModal);
   const searchKeyword = useUIStore((s) => s.searchKeyword);
@@ -76,7 +74,6 @@ export function SearchModal({ onNewChat, onSelectChat, onSelectSearchResult }: S
   const historyTopicFilter = useUIStore((s) => s.historyTopicFilter);
   const setHistoryTopicFilter = useUIStore((s) => s.setHistoryTopicFilter);
 
-  // store is a large object, triggered on every streaming token update; narrowing to order + chats references reduces re-renders
   const storeOrder = useChatStore((s) => s.store.order);
   // Hidden modal: a stable empty map, so streaming commits don't rebuild the list behind it.
   // `shown` latches on as soon as the modal opens and keeps the data live until the exit
@@ -100,7 +97,6 @@ export function SearchModal({ onNewChat, onSelectChat, onSelectSearchResult }: S
   const timeFilterActive = historyTimeFilter !== 'all';
   const typeFilterActive = historyTopicFilter !== 'all';
 
-  // Browse list (no keyword): run filters over the local allItems
   const filteredBrowseItems = useMemo(() => {
     return allItems
       .filter((item) => matchesTimeFilter(item.updatedAt || item.createdAt, historyTimeFilter))
@@ -112,28 +108,21 @@ export function SearchModal({ onNewChat, onSelectChat, onSelectSearchResult }: S
       });
   }, [allItems, historyTimeFilter, historyTopicFilter]);
 
-  // Search results must also be filtered (the keyword comes from useChatSearch's debounced fetch)
   const filteredSearchResults = useMemo(() => {
     return searchResults
       .filter((item) => matchesTimeFilter(item.updatedAt || item.createdAt, historyTimeFilter))
       .filter((item) => matchesTypeFilter(item as ChatItem, historyTopicFilter));
   }, [searchResults, historyTimeFilter, historyTopicFilter]);
 
-  // Grouping (only used when not in flatMode)
   const groupedItems = useMemo(() => {
-    const groups: Record<string, ChatItem[]> = {
-      today: [], yesterday: [], week: [], month: [], older: [],
-    };
-    filteredBrowseItems.forEach((item) => {
-      const ts = item.updatedAt || item.createdAt || 0;
-      groups[getHistoryGroupKey(ts)].push(item);
-    });
-    return GROUP_ORDER
-      .map((key) => ({ key, label: GROUP_LABELS[key], items: groups[key] }))
-      .filter((g) => g.items.length > 0);
+    const groups = GROUPS.map((group) => ({ ...group, items: [] as ChatItem[] }));
+    for (const item of filteredBrowseItems) {
+      const key = getHistoryGroupKey(item.updatedAt || item.createdAt || 0);
+      groups.find((group) => group.key === key)!.items.push(item);
+    }
+    return groups.filter((group) => group.items.length > 0);
   }, [filteredBrowseItems]);
 
-  // Unified item click: automation items need to fetch runs first, regular items go through onSelectChat
   const handlePickItem = async (item: ChatItem) => {
     closeSearchModal();
     if (item.automationTaskId && !item.id.startsWith('automation:')) {
@@ -150,8 +139,7 @@ export function SearchModal({ onNewChat, onSelectChat, onSelectSearchResult }: S
     }
   };
 
-  // Search hit: an automation hit must go through the same entry point as handlePickItem (fetch runs + enterAutomationChat),
-  // otherwise it just materializes a chat shell (onSelectSearchResult).
+  // An automation hit must fetch its runs like handlePickItem; onSelectSearchResult only materializes a chat shell.
   const handlePickSearchResult = (item: SearchResultItem) => {
     if (item.automationRun && item.automationTaskId) {
       void handlePickItem(item);
@@ -232,4 +220,41 @@ export function SearchModal({ onNewChat, onSelectChat, onSelectSearchResult }: S
       </div>
     </Modal>
   );
+}
+
+const PAGE_SIZE = 20;
+
+/** The latest messages of the selected result, read without touching the open conversation. */
+function SearchPreview({ item, keyword, onOpen }: { item: ChatItem; keyword: string; onOpen: () => void }) {
+  const [messages, setMessages] = useState<ChatMessage[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const loaded = useChatStore.getState().store.chats[item.id]?.messages;
+    setFailed(false);
+    if (loaded?.length || item.id.startsWith('automation:')) { setMessages(loaded ?? []); return; }
+    setMessages(null);
+    const controller = new AbortController();
+    // Moving through the list with the arrow keys should not request every row it passes.
+    const timer = setTimeout(async () => {
+      try {
+        const response = await authFetch(`${API_BASE}/v1/chats/${item.id}/messages?page=1&page_size=${PAGE_SIZE}&order=desc`,
+          { signal: controller.signal, headers: { ...chatTargetHeaders(item.id) } });
+        if (!response.ok) throw new Error(String(response.status));
+        const payload = await response.json();
+        setMessages((payload?.data?.items ?? []).map(parseHistoryMessage));
+      } catch {
+        if (!controller.signal.aborted) setFailed(true);
+      }
+    }, 150);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [item.id]);
+
+  return <section className="jx-searchPreview" aria-label={t('对话预览')}>
+    <header><h2>{item.title || t('对话')}</h2><Button type="primary" size="small" onClick={onOpen}>{t('打开')}</Button></header>
+    {failed ? <p>{t('内容读取失败')}</p>
+      : !messages ? <div className="jx-searchSkeleton" aria-busy="true">{[0, 1, 2].map(i => <div key={i} className="jx-skeletonBlock" />)}</div>
+      : messages.slice(-PAGE_SIZE).map(message => message.role === 'user'
+        ? <div key={message.uid} className="jx-searchMine">{highlightKeyword(message.content, keyword)}</div>
+        : message.content && <MarkdownHtml key={message.uid} className="jx-md" markdown={message.content} />)}
+  </section>;
 }

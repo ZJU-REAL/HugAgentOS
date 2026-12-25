@@ -7,10 +7,11 @@ import asyncio
 from core.harness.registry.run_capabilities import has_run_capabilities
 from core.llm.factory.request import AgentRequest
 from core.llm.factory.selection import capabilities as factory_capabilities
+from core.llm.factory.turn_inputs import TurnInputs
 from core.db.threads import run_db
 
 
-async def progressive_bindings(request: AgentRequest, *, _eval_scope, _log):
+async def progressive_bindings(request: AgentRequest, inputs: TurnInputs, *, _eval_scope, _log):
     if has_run_capabilities() and not request.disable_tools and request.enabled_skill_ids:
         from core.harness.registry.run_capabilities import ensure_cloud_ready
 
@@ -56,15 +57,20 @@ async def progressive_bindings(request: AgentRequest, *, _eval_scope, _log):
                         request.current_user_id,
                     )
                 request.enabled_mcp_ids = await factory_capabilities.mcp_ids_or_defaults(request)
+                user = str(request.current_user_id)
+                chat = (request.capability_source_chat_id if request.derived_main else None) or request.chat_id
+                # The chat row and the visible installations are the reads the
+                # sticky restore of this turn already made.
                 _progressive = await asyncio.to_thread(
                     _plug.resolve_progressive_plugins,
-                    user_id=str(request.current_user_id),
-                    chat_id=(request.capability_source_chat_id if request.derived_main else None)
-                    or request.chat_id,
+                    user_id=user,
+                    chat_id=chat,
                     enabled_skill_ids=request.enabled_skill_ids,
                     enabled_mcp_ids=request.enabled_mcp_ids,
                     invoked_skill_ids=request.invoked_skill_ids,
                     invoked_mcp_ids=request.invoked_mcp_ids,
+                    load_extra_data=(lambda: inputs.chat_extra_data(chat)) if chat else None,
+                    load_installations=lambda: inputs.visible_plugins(user),
                 )
                 if _progressive.deferred_skill_ids:
                     request.enabled_skill_ids = [
@@ -110,12 +116,6 @@ async def progressive_bindings(request: AgentRequest, *, _eval_scope, _log):
         request.enabled_kb_ids = await run_db(factory_capabilities._filter_kb_ids_for_user,
             request.enabled_kb_ids, request.current_user_id
         )
-
-    # ── Orchestration profile (the assembly this task type calls for) ───────
-    # Resolved per run, per subject. This is the only place the profile is read,
-    # so everything it governs — which tools are visible, which skills are
-    # offered, what the retrieval budget is — is decided once, here, from one
-    # reviewed artefact rather than from constants scattered across the module.
 
     return (
         _progressive,

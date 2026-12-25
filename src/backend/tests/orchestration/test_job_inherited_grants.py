@@ -7,6 +7,7 @@ import pytest
 from core.llm.factory.models import RequiredCapabilities, StickyCapabilities
 from core.llm.factory.request import AgentRequest
 from core.llm.factory.selection.sticky_capabilities import sticky_capabilities
+from core.llm.factory.turn_inputs import TurnInputs
 
 
 @pytest.mark.asyncio
@@ -45,6 +46,7 @@ async def test_fork_reads_parent_grants_without_gaining_later_activations(monkey
     )
     (sticky,) = await sticky_capabilities(
         request,
+        TurnInputs(),
         _elapsed=lambda: "",
         _eval_scope=None,
         _log=logging.getLogger(__name__),

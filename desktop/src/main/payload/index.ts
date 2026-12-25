@@ -4,11 +4,11 @@ import { mkdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { PayloadTarget } from '../contracts/index.ts';
 import { runDiagnostic, type SpawnManaged } from '../process/index.ts';
-import { localServerStrings as S } from '../strings/index.ts';
+import { localServerStrings as S } from '../strings/local-server.ts';
 import { attemptAsync, errorText } from '../util/errors.ts';
 import { readOptional } from '../util/fs.ts';
 import { activate, commitDirectory, pruneChildren, removeTree, stagingPath, writeState, writeStateJson } from './activation.ts';
-import { extractRuntime, extractZip, safeRelative, sha256Bytes, sha256File, validateIdentifier, verifyFileHash } from './archive.ts';
+import { extractRuntime, extractZip, sha256Bytes, validateIdentifier, verifyFileHash } from './archive.ts';
 import { activePath, bundleHasPayload, type BundleResources, isDir, type Layout, previousPath, runtimeReleaseDir, runtimesRoot, sourceReleaseDir, sourcesRoot, storageId } from './layout.ts';
 import {
   type ActiveRelease, ensureFreeSpace, isFile, readRuntimeManifestSync, readServerManifestSync, resolveRelease,
@@ -21,6 +21,7 @@ export type { BundleResources, Layout } from './layout.ts';
 export { bundleResources, isWindowsTarget, releasesRoot, runtimesRoot, runtimeReleaseDir, sourceReleaseDir } from './layout.ts';
 export { availableSpace, browsersPath, gb } from './validation.ts';
 export { removeTree } from './activation.ts';
+export { sha256File } from './archive.ts';
 
 /** `platformTarget`, or 'unsupported' for thin bundles (no offline payload in the packaged resources). */
 export function currentTarget(resourceDir: string, platformTarget: PayloadTarget): PayloadTarget {
@@ -113,10 +114,6 @@ export function needsInstall(paths: PayloadPaths): boolean {
     active.active.target !== paths.target ||
     server.manifest.dependency_fingerprint !== runtime.dependency_fingerprint
   );
-}
-
-export function fileSha256(file: string): Promise<string> {
-  return sha256File(file);
 }
 
 export function runtimeIsReady(layout: Layout, runtime: RuntimeBundleManifest): boolean {
@@ -234,7 +231,7 @@ export async function installPayloads(paths: PayloadPaths, options: InstallOptio
   if (options.isCancelled?.()) throw new Error(S.installCancelled);
   activate(layout, active);
   progress(90, S.progressInstalled);
-  return resolveRelease(layout, active);
+  return resolved;
 }
 
 export function restorePrevious(layout: Layout): boolean {
@@ -264,5 +261,3 @@ export async function pruneOldReleases(layout: Layout): Promise<void> {
 export async function fileSize(file: string): Promise<number> {
   return stat(file).then((info) => info.size, () => 0);
 }
-
-export { safeRelative };

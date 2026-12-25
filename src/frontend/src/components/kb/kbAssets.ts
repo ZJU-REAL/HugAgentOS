@@ -6,13 +6,10 @@ const ASSET_LINK_RE = /!\[[^\]]*\]\(([^)\s]*\/v1\/catalog\/kb\/assets\/[^)\s]+)\
 export interface KBAssetRef {
   url: string;
   caption?: string;
-  asset_id?: string;
 }
 
 /**
- * Pull asset references out of stored chunk text.
- *
- * Used where only the text is at hand (the chunk viewer). Retrieval results carry a
+ * For the chunk viewer, where only the stored text is at hand. Retrieval results carry a
  * structured `images` array instead — prefer that, it also brings the caption.
  */
 export function extractAssetRefs(content: string): KBAssetRef[] {
@@ -25,8 +22,6 @@ export function extractAssetRefs(content: string): KBAssetRef[] {
 }
 
 /**
- * Resolve a stored asset URL against the running API base.
- *
  * Stored links carry the `/api` prefix (`KB_ASSET_URL_PREFIX`), which is also the default
  * API base — strip it before re-prefixing so a deployment serving the API elsewhere still
  * resolves.

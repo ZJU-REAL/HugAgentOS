@@ -1,10 +1,8 @@
 import type { ProjectFileItem } from '../../types';
+import { formatPreviewBytes } from '../../utils/filePreviewSafety';
 
 export function fmtBytes(n: number): string {
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
-  return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
+  return n < 1024 * 1024 * 1024 ? formatPreviewBytes(n) : `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
 }
 
 /** Display name for a file inside the project: strip the folder_path prefix, keep only the file name itself. */

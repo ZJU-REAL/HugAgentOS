@@ -1,18 +1,15 @@
 """进程内的「脱钩后台任务」的唯一归属。
 
-背景：这个后端表达「这件事放后台做」长期只有一种写法——业务代码就地
-``asyncio.create_task(...)``，也就是伸手去抓当时碰巧存在的事件循环。这个写法把调用方
-的执行环境（在事件循环上，还是在 FastAPI 的线程池里）泄漏进了业务逻辑，于是在路由从
-``async def`` 改成 ``def`` 之后成片失效；而各处又各自长出了不同的兜底（丢弃、返回
-False、改用 ``asyncio.run``），失效还不报。
+业务代码就地 ``asyncio.create_task(...)`` 会把调用方的执行环境（在事件循环上，还是在
+FastAPI 的线程池里）泄漏进业务逻辑：路由从 ``async def`` 改成 ``def`` 就成片失效，各处
+自己的兜底（丢弃、返回 False、改用 ``asyncio.run``）又让失效不报。所以这里只做两件事，
+并且**不提供任何兜底**：
 
-所以这里只做两件事，并且**不提供任何兜底**：
-
-- ``spawn`` 必须在事件循环上调用，不在就抛 ``RuntimeError``。拿不到循环意味着调用方
-  选错了机制——真正需要跨请求存活的工作属于数据库队列（见 ``_worker_base``），而不是
-  一个随请求消失的协程。悄悄降级只会把「派发就没成功」伪装成「任务跑失败了」。
-- 持有强引用直到任务结束。``asyncio.create_task`` 的返回值没人持有时，CPython 允许在
-  任务跑完前把它回收掉，表现为后台工作随机不执行。
+- ``spawn`` 必须在事件循环上调用，不在就抛 ``RuntimeError``。拿不到循环说明调用方选错了
+  机制——需要跨请求存活的工作属于数据库队列（见 ``_worker_base``）。悄悄降级只会把
+  「派发就没成功」伪装成「任务跑失败了」。
+- 持有强引用直到任务结束：返回值没人持有时，CPython 可能在任务跑完前把它回收掉，
+  表现为后台工作随机不执行。
 """
 
 from __future__ import annotations
@@ -65,3 +62,18 @@ _STATE = BackgroundState()
 
 def process_state() -> BackgroundState:
     return _STATE
+
+
+async def stop_task(task: asyncio.Task) -> None:
+    """Cancel ``task`` and return once it has ended; its outcome is not raised.
+
+    One ``cancel()`` is not enough on Python 3.11: ``asyncio.wait_for`` drops a cancellation
+    that arrives together with its result, and a task that loops would then run on forever.
+    For followers and tickers only: a task whose cleanup takes over a second is cancelled again
+    in the middle of it.
+    """
+    while not task.done():
+        task.cancel()
+        await asyncio.wait([task], timeout=1)
+    if not task.cancelled():
+        task.exception()  # retrieved, so asyncio does not log it as lost

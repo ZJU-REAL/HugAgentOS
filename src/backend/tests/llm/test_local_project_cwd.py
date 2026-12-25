@@ -1,91 +1,48 @@
 """Local project paths agree across the public tool/runner/preview boundaries."""
-from core.capabilities.skills import loader_factory as loader_factory_module
-from core.config.store import system_config
 
+import asyncio
+import io
 import json
+import shlex
+import socket
+import sys
+import zipfile
+from dataclasses import replace
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
-
-from tests.llm.local_project_test_support import local_project, pin_tool
+import uvicorn
 from core.llm.factory.tools.definitions import ToolAssembly
-from tests.llm.command_test_support import command_tool_state
-from tests.db_support import share_session
-
-
-def payload(result):
-    block = result.content[0]
-    return json.loads(block["text"] if isinstance(block, dict) else block.text)
-
-
-async def test_relative_write_lands_in_project_and_pin_keeps_original(local_project, monkeypatch):
-    from core.sandbox.providers.script_runner.provider import ScriptRunnerProvider
-
-    monkeypatch.setattr("core.sandbox.get_sandbox_provider", ScriptRunnerProvider)
-    from core.llm.tools.write_tool import register_write
-    from core.sandbox.permissions.dispatch_models import CURRENT_PERMISSION_TICKET, PermissionTicket, PermissionIntent
-
-    source, scope = local_project
-    destination = source.parent / "交付 results" / "report.html"
-    collector = ToolAssembly()
-    register_write(
-        collector,
-        chat_id="pin-chat",
-        sandbox_session_id="child-session",
-        user_id="pin-user",
-        scope=scope,
-    )
-    token = CURRENT_PERMISSION_TICKET.set(
-        PermissionTicket(
-            "Write",
-            "write",
-            "",
-            "test-write",
-            tuple(
-                PermissionIntent("local_path", mode, str(destination), "write report")
-                for mode in ("read", "write")
-            ),
-        )
-    )
-    try:
-        result = payload(
-            await next(t for t in collector if t.name == "Write")._func(
-                file_path="交付 results/report.html", content="<h1>Project original</h1>"
-            )
-        )
-    finally:
-        CURRENT_PERMISSION_TICKET.reset(token)
-    assert result.get("ok"), result
-    assert destination.read_text() == "<h1>Project original</h1>"
-    pinned = payload(
-        await pin_tool(scope, "child-session")(file_paths=["交付 results/report.html"])
-    )
-    assert pinned.get("ok"), pinned
+from core.sandbox.permissions.tool_specs import builtin_tool_permission
+from features.desktop.local.grants import remove_grant
+from tests.llm.command_test_support import command_tool_state  # noqa: F401
+from tests.llm.conftest import authorized_call
+from tests.llm.local_project_test_support import (  # noqa: F401
+    bridge_client,
+    local_project,
+    payload,
+    project_service,
+)
+from tests.sandbox.confinement_support import needs_confinement
 
 
 @pytest.fixture
 async def local_tools(local_project, command_tool_state, tmp_path, monkeypatch):
-    import asyncio
-    import socket
-    import uvicorn
-    from core.sandbox.providers.script_runner.provider import ScriptRunnerProvider
-    from core.sandbox.runner import server
-    from core.llm.tools.write_tool import register_write
-    from core.llm.tools.read_tool import register_read
     from core.llm.tools.edit_tool import register_edit
     from core.llm.tools.glob_tool import register_glob
     from core.llm.tools.grep_tool import register_grep
-    from core.llm.tools.sandbox_tool import register_bash
     from core.llm.tools.pin_tool import register_pin_to_workspace
-    from core.sandbox.permissions.tool_specs import ToolPermissionRegistry
-    from core.llm.tool_permissions import ToolPermissionService
-    from core.sandbox.permissions.dispatch_models import PermissionRuntime, CURRENT_PERMISSION_TICKET
+    from core.llm.tools.read_tool import register_read
+    from core.llm.tools.sandbox_tool import register_bash
+    from core.llm.tools.write_tool import register_write
+    from core.sandbox.providers.script_runner.provider import ScriptRunnerProvider
+    from core.sandbox.runner import server
 
     source, scope = local_project
-    scratch_root = tmp_path / "session-storage"
-    scratch_root.mkdir()
-    scratch = str(scratch_root)
-    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", scratch)
+    scratch = tmp_path / "session-storage"
+    scratch.mkdir()
+    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(scratch))
     monkeypatch.setattr(server, "_AUTH_TOKEN", "")
     monkeypatch.setenv("DEPLOY_PROFILE", "local")
     monkeypatch.setenv("SANDBOX_TOOLS_ENABLED", "true")
@@ -98,52 +55,31 @@ async def local_tools(local_project, command_tool_state, tmp_path, monkeypatch):
             break
         await asyncio.sleep(0.01)
     assert http_server.started
-    monkeypatch.setattr(
-        ScriptRunnerProvider,
-        "_base_url",
-        property(lambda self: f"http://127.0.0.1:{sock.getsockname()[1]}"),
-    )
+    url = f"http://127.0.0.1:{sock.getsockname()[1]}"
+    monkeypatch.setattr(ScriptRunnerProvider, "_base_url", property(lambda self: url))
     provider = ScriptRunnerProvider()
     monkeypatch.setattr("core.sandbox.get_sandbox_provider", lambda: provider)
-    collector = ToolAssembly()
+    tools = ToolAssembly()
     common = dict(
         chat_id="pin-chat", sandbox_session_id="cwd-child", user_id="pin-user", scope=scope
     )
-    for register in (register_read, register_write, register_edit):
-        register(collector, **common)
-    for register in (register_glob, register_grep):
-        register(collector, **common)
-    register_bash(collector, loader=None, **common)
-    register_pin_to_workspace(collector, scope=scope, sandbox_session_id="cwd-child")
-    registry = ToolPermissionRegistry()
-    for name, spec in collector.permission_specs.items():
-        registry.register(name, spec, source="integration")
-    service = ToolPermissionService(
-        registry,
-        PermissionRuntime(
-            chat_id="pin-chat",
-            sandbox_session_id="cwd-child",
-            user_id="pin-user",
-            interactive=False,
-            approval_available=False,
-            approval_mode="full",
-            project_scope=scope,
-        ),
+    for register in (register_read, register_write, register_edit, register_glob, register_grep):
+        register(tools, **common)
+    register_bash(tools, loader=None, **common)
+    register_pin_to_workspace(tools, scope=scope, sandbox_session_id="cwd-child")
+    service = project_service(
+        tools, sandbox_session_id="cwd-child", approval_mode="full", project_scope=scope
     )
 
     async def invoke(name, **args):
-        outcome = await service.authorize(SimpleNamespace(name=name, id="e2e-call", input=args))
-        if not outcome.proceed:
-            return outcome.payload
-        token = CURRENT_PERMISSION_TICKET.set(outcome.ticket)
         try:
-            return payload(await next(t for t in collector if t.name == name)._func(**args))
-        finally:
-            CURRENT_PERMISSION_TICKET.reset(token)
+            return payload(await authorized_call(service, tools, name, **args))
+        except PermissionError as refused:
+            return refused.args[0]
 
     invoke.service = service
     try:
-        yield invoke, source.parent, scope, provider
+        yield invoke, source.parent, provider
     finally:
         await server.process_sessions.close_all()
         http_server.should_exit = True
@@ -151,26 +87,7 @@ async def local_tools(local_project, command_tool_state, tmp_path, monkeypatch):
         sock.close()
 
 
-async def test_bash_files_pin_and_authenticated_preview_end_to_end(
-    local_tools, db_session, monkeypatch
-):
-    import base64
-    import io
-    import shlex
-    import sys
-    import zipfile
-    import httpx
-    from dataclasses import replace
-    from fastapi import FastAPI
-    from openpyxl import load_workbook
-    from api.routes import files
-    from core.config.settings import settings
-    from core.db.engine import get_db
-    from core.db.models import UserShadow
-
-    invoke, root, scope, provider = local_tools
-    generated = root / "交付 results"
-    script = """from pathlib import Path
+_REPORT_SCRIPT = """from pathlib import Path
 from openpyxl import Workbook
 from zipfile import ZipFile
 print(Path.cwd())
@@ -180,84 +97,57 @@ w=Workbook(); w.active.append(['L4', 'L5']); w.active.append(['材料', '高纯�
 with ZipFile(p/'delivery.zip', 'w') as z:
     z.write(p/'report.html', 'report.html'); z.write(p/'nodes.xlsx', 'nodes.xlsx')
 """
-    result = await invoke(
-        "Bash", command=shlex.quote(sys.executable) + " -c " + shlex.quote(script)
-    )
-    assert result.get("exit_code") == 0, result
-    assert result["stdout"].strip() == str(root)
-    assert not list(root.glob(".__process*"))
-    for name in ("report.html", "nodes.xlsx", "delivery.zip"):
-        assert (generated / name).is_file()
 
-    read = await invoke("Read", file_path="交付 results/report.html")
-    assert "产业链 L4-L5" in str(read), read
+
+async def test_bash_files_pin_and_authenticated_preview_end_to_end(
+    local_tools, db_session, monkeypatch
+):
+    from openpyxl import load_workbook
+
+    invoke, root, provider = local_tools
+    generated = root / "交付 results"
+    names = ("report.html", "nodes.xlsx", "delivery.zip")
+    command = shlex.quote(sys.executable) + " -c " + shlex.quote(_REPORT_SCRIPT)
+    result = await invoke("Bash", command=command)
+    assert result.get("exit_code") == 0, result
+    assert result["stdout"].strip() == str(root) and not list(root.glob(".__process*"))
+
+    report = "交付 results/report.html"
+    assert "产业链 L4-L5" in str(await invoke("Read", file_path=report))
     edited = await invoke(
-        "Edit",
-        file_path="交付 results/report.html",
-        old_string="产业链 L4-L5",
-        new_string="产业链节点最终版",
+        "Edit", file_path=report, old_string="产业链 L4-L5", new_string="产业链节点最终版"
     )
     assert edited.get("ok"), edited
     found = await invoke("Glob", pattern="*.html", path="交付 results")
     assert str(generated / "report.html") in found.get("filenames", []), found
-    searched = await invoke("Grep", pattern="最终版", path="交付 results/report.html")
-    assert "report.html" in str(searched), searched
+    assert "report.html" in str(await invoke("Grep", pattern="最终版", path=report))
     written = await invoke("Write", file_path="交付 results/说明.txt", content="项目成果")
-    assert written.get("ok"), written
-    pin = await invoke(
-        "pin_to_workspace",
-        file_paths=[
-            "交付 results/" + name for name in ("report.html", "nodes.xlsx", "delivery.zip")
-        ],
-    )
-    assert pin.get("ok"), pin
+    assert written.get("ok") and (generated / "说明.txt").read_text() == "项目成果", written
+    pin = await invoke("pin_to_workspace", file_paths=["交付 results/" + name for name in names])
     ids = {item["name"]: item["file_id"] for item in pin["pinned"]}
-    assert all(fid.startswith("lpf_") for fid in ids.values()), pin
+    assert set(ids) == set(names) and all(fid.startswith("lpf_") for fid in ids.values()), pin
 
-    monkeypatch.setattr(
-        "core.auth.backend.settings", replace(settings, auth=replace(settings.auth, mode="session"))
-    )
-    monkeypatch.setenv("HUGAGENT_DESKTOP_BRIDGE_SECRET", "cwd-e2e-bridge")
-    monkeypatch.delenv("HUGAGENT_CAPS_ROOT", raising=False)
-    db_session.query(UserShadow).filter_by(user_id="pin-user").one().user_center_id = (
-        "cwd-preview-user"
-    )
-    db_session.commit()
-    app = FastAPI()
-    app.include_router(files.router)
-    app.dependency_overrides[get_db] = lambda: db_session
-    share_session(monkeypatch, db_session)
-    headers = {
-        "x-desktop-bridge": "cwd-e2e-bridge",
-        "x-desktop-bridge-user": base64.b64encode(
-            json.dumps({"user_center_id": "cwd-preview-user", "username": "Preview"}).encode()
-        ).decode(),
-    }
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://preview"
-    ) as client:
-        for name, fid in ids.items():
-            location = await client.get(f"/files/{fid}/local-path", headers=headers)
-            assert location.status_code == 200, location.text
-            assert str(generated / name) in location.text
-            preview = await client.get(f"/files/{fid}?inline=1", headers=headers)
-            assert preview.status_code == 200, preview.text
-            if name.endswith(".html"):
-                assert "产业链节点最终版" in preview.text
-                (generated / name).write_text("<h1>Live update after pin</h1>")
-                live = await client.get(f"/files/{fid}?inline=1", headers=headers)
-                assert "Live update after pin" in live.text
-            elif name.endswith(".xlsx"):
-                book = load_workbook(io.BytesIO(preview.content))
-                assert list(book.active.values) == [("L4", "L5"), ("材料", "高纯材料")]
-                book.close()
-            else:
-                with zipfile.ZipFile(io.BytesIO(preview.content)) as archive:
-                    assert archive.testzip() is None
-                    assert set(archive.namelist()) == {"report.html", "nodes.xlsx"}
-            assert (await client.get(f"/files/{fid}?inline=1")).status_code == 401
+    client, headers = bridge_client(db_session, monkeypatch)
+
+    def preview(name):
+        response = client.get(f"/files/{ids[name]}?inline=1", headers=headers)
+        assert response.status_code == 200, response.text
+        return response
+
+    for name, fid in ids.items():
+        location = client.get(f"/files/{fid}/local-path", headers=headers)
+        assert str(generated / name) in location.text
+        assert client.get(f"/files/{fid}?inline=1").status_code == 401
+    assert "产业链节点最终版" in preview("report.html").text
+    (generated / "report.html").write_text("<h1>Live update after pin</h1>")
+    assert "Live update after pin" in preview("report.html").text
+    book = load_workbook(io.BytesIO(preview("nodes.xlsx").content))
+    assert list(book.active.values) == [("L4", "L5"), ("材料", "高纯材料")]
+    with zipfile.ZipFile(io.BytesIO(preview("delivery.zip").content)) as archive:
+        assert archive.testzip() is None
+        assert set(archive.namelist()) == {"report.html", "nodes.xlsx"}
     await provider.close_session("cwd-child")
-    assert all((generated / name).is_file() for name in ids)
+    assert all((generated / name).is_file() for name in names)
 
 
 @pytest.mark.parametrize("change", ["removed", "rebound", "deleted"])
@@ -265,9 +155,8 @@ async def test_project_changed_during_run_blocks_tools_without_fallback(
     local_tools, db_session, change
 ):
     from core.db.models import Project
-    from datetime import datetime, timezone
 
-    invoke, root, scope, provider = local_tools
+    invoke, root, _ = local_tools
     if change == "removed":
         root.rename(root.with_name("moved-project"))
     else:
@@ -290,30 +179,17 @@ async def test_project_changed_during_run_blocks_tools_without_fallback(
 async def test_relative_permissions_use_project_without_implicitly_granting_it(
     local_project, output_name
 ):
-    from core.sandbox.permissions.tool_specs import ToolPermissionRegistry, builtin_tool_permission
-    from core.llm.tool_permissions import ToolPermissionService
-    from core.sandbox.permissions.dispatch_models import PermissionRuntime
-    from features.desktop.local.grants import remove_grant
-
     source, scope = local_project
-    registry = ToolPermissionRegistry()
-    for name in ("Write", "Read", "Bash"):
-        registry.register(name, builtin_tool_permission(name), source="integration")
-    service = ToolPermissionService(
-        registry,
-        PermissionRuntime(
-            chat_id="pin-chat",
-            sandbox_session_id="permission-child",
-            user_id="pin-user",
-            interactive=False,
-            approval_available=False,
-            approval_mode="ask",
-            project_scope=scope,
-        ),
+    names = ("Write", "Read", "Bash")
+    declared = SimpleNamespace(
+        permission_specs={name: builtin_tool_permission(name) for name in names}
+    )
+    service = project_service(
+        declared, sandbox_session_id="permission-child", approval_mode="ask", project_scope=scope
     )
 
     async def check(name, **args):
-        return await service.authorize(SimpleNamespace(name=name, id="permission-call", input=args))
+        return await service.authorize(SimpleNamespace(name=name, id="call", input=args))
 
     allowed = await check("Write", file_path="result.txt", content="x")
     assert allowed.proceed, allowed.payload
@@ -332,14 +208,12 @@ async def test_relative_permissions_use_project_without_implicitly_granting_it(
         ("Bash", {"command": f"printf x > {output_name}"}),
     ):
         denied = await check(name, **args)
-        assert not denied.proceed, (name, denied)
-        assert denied.payload.get("error"), denied.payload
+        assert not denied.proceed and denied.payload.get("error"), (name, denied)
 
 
+@needs_confinement
 async def test_confined_bash_uses_project_cwd(local_tools):
-    from dataclasses import replace
-
-    invoke, root, scope, provider = local_tools
+    invoke, root, _ = local_tools
     invoke.service.runtime = replace(invoke.service.runtime, approval_mode="ask")
     result = await invoke("Bash", command="pwd; printf confined > confined.txt")
     assert result.get("exit_code") == 0, result
@@ -347,87 +221,68 @@ async def test_confined_bash_uses_project_cwd(local_tools):
     assert (root / "confined.txt").read_text() == "confined"
 
 
-async def test_real_factory_agent_uses_bound_project_for_file_and_bash(local_tools, monkeypatch):
-    from agentscope.message import UserMsg, TextBlock, ToolCallBlock
+async def test_real_factory_agent_uses_bound_project_for_file_and_bash(
+    local_tools, db_session, monkeypatch
+):
+    from agentscope.message import TextBlock, ToolCallBlock, UserMsg
     from agentscope.model import ChatResponse
-    from core.llm import factory as agent_factory
-    import core.capabilities.skills.loader as skill_loader
+    from core.auth.users import UserService
+    from core.capabilities.skills import loader_factory
+    from core.config.store import system_config
+    from core.db.engine import SessionLocal
+    from core.llm.factory import create_agent_executor
+    from core.runs.journal import RunJournal
+    from tests.llm.conftest import CaptureModel
 
-    invoke, root, scope, provider = local_tools
+    _, root, provider = local_tools
+    # The account's own mode governs a factory run; confinement has its own test above.
+    UserService(db_session).update_user_metadata("pin-user", {"tool_approval_mode": "full"})
+    empty_loader = SimpleNamespace(
+        load_all_metadata=lambda: {},
+        get_skill_dir=lambda *args: None,
+        register_skills_to_toolkit=lambda *args, **kwargs: 0,
+    )
 
-    class EmptyLoader:
-        def load_all_metadata(self):
-            return {}
+    def call(name, **args):
+        return ToolCallBlock(id="factory-" + name, name=name, input=json.dumps(args))
 
-        def get_skill_dir(self, *args):
-            return None
-
-        def register_skills_to_toolkit(self, *args, **kwargs):
-            return 0
-
-    class ScriptedModel:
-        from agentscope.formatter import OpenAIChatFormatter
-        formatter = OpenAIChatFormatter()
-        model = "cwd-e2e-scripted"
-        context_size = 32768
-        calls = 0
-
-        async def count_tokens(self, messages, tools=None):
-            return 1
+    class ScriptedModel(CaptureModel):
+        turns = [
+            call("Write", file_path="factory-write.txt", content="factory write"),
+            call("Bash", command="printf factory-bash > factory-bash.txt"),
+            TextBlock(type="text", text="done"),
+        ]
 
         async def __call__(self, messages, tools=None, **kwargs):
-            self.calls += 1
-            if self.calls == 1:
-                content = [
-                    ToolCallBlock(
-                        id="factory-write",
-                        name="Write",
-                        input=json.dumps(
-                            {"file_path": "factory-write.txt", "content": "factory write"}
-                        ),
-                    )
-                ]
-            elif self.calls == 2:
-                content = [
-                    ToolCallBlock(
-                        id="factory-bash",
-                        name="Bash",
-                        input=json.dumps({"command": "printf factory-bash > factory-bash.txt"}),
-                    )
-                ]
-            else:
-                content = [TextBlock(type="text", text="done")]
-            return ChatResponse(content=content, is_last=True)
+            return ChatResponse(content=[self.turns.pop(0)], is_last=True)
 
-    monkeypatch.setattr(loader_factory_module, 'get_skill_loader', lambda: EmptyLoader())
-    from core.db.engine import SessionLocal
-    from core.runs.journal import RunJournal
-
-    monkeypatch.setattr('core.chat.steer.SessionLocal', SessionLocal)
-    monkeypatch.setattr('core.runs.tool_effects.host.SessionLocal', SessionLocal)
-    from core.config.store import system_config
-
-    monkeypatch.setattr("core.db.system_configuration.SessionLocal", SessionLocal)
+    monkeypatch.setattr(loader_factory, "get_skill_loader", lambda: empty_loader)
+    for module in (
+        "core.chat.steer",
+        "core.runs.tool_effects.host",
+        "core.db.system_configuration",
+        "core.models.config",
+    ):
+        monkeypatch.setattr(module + ".SessionLocal", SessionLocal)
     monkeypatch.setattr(system_config.SystemConfigService, "_instance", None)
+    run = {"run_id": "cwd-factory-run", "chat_id": "pin-chat"}
     journal = RunJournal(SessionLocal)
     journal.accept(
-        run_id="cwd-factory-run",
+        **run,
         message_id="cwd-factory-message",
-        chat_id="pin-chat",
         user_id="pin-user",
         request_payload={"kind": "chat"},
         recovery_snapshot={"kind": "chat", "worker_args": {}},
     )
     assert journal.claim("cwd-factory-run", owner="cwd-test-worker", lease_seconds=300)
-    agent, clients = await agent_factory.create_agent_executor(
+    agent, clients = await create_agent_executor(
+        **run,
         enabled_skill_ids=[],
         enabled_mcp_ids=[],
         enabled_kb_ids=[],
         max_iters=4,
-        chat_id="pin-chat",
         sandbox_session_id="factory-child",
         current_user_id="pin-user",
-        run_id="cwd-factory-run",
         journal_owner="cwd-test-worker",
         approval_mode="full",
         project_ctx={

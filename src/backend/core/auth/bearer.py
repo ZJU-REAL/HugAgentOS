@@ -1,18 +1,14 @@
 """Bearer identities for AUTH_MODE=mock / remote.
 
-Resolving a Bearer token is two steps with different costs. Verifying it is a
-round trip to the user center (remote) or a pure function of the token (mock);
-binding the identity to a ``users_shadow`` row is local database work. Both used
-to run synchronously on the event loop for every request, so one slow user
-center stalled every stream the worker was serving.
+Verifying a token is a round trip to the user center (remote) or a pure function of the
+token (mock); it must stay asynchronous, or one slow user center stalls every stream the
+worker is serving.
 
-Verification is now asynchronous, and a verified token is remembered for
-``VERIFIED_TOKEN_TTL_SECONDS`` in the shared TTL keyspace, so every worker
-reuses it and the user center sees one request per token per window. That
-window is also how long a token revoked at the user center keeps working here.
-Rejections are never remembered: a token that failed may be valid a moment later.
-The cache is an optimization; when the store is unavailable the token is simply
-verified again.
+A verified token is remembered for ``VERIFIED_TOKEN_TTL_SECONDS`` in the shared TTL
+keyspace, so the user center sees one request per token per window. That window is also how
+long a token revoked at the user center keeps working here. Rejections are never
+remembered: a token that failed may be valid a moment later. When the store is unavailable
+the token is simply verified again.
 """
 
 from __future__ import annotations
@@ -22,7 +18,6 @@ import hashlib
 import json
 import os
 import ssl
-import weakref
 from typing import Any, Optional
 
 import httpx
@@ -30,6 +25,7 @@ import httpx
 from core.config.settings import settings
 from core.infra.ephemeral import get_ephemeral_state
 from core.infra.failures import record_best_effort_failure
+from core.infra.loop_local import loop_local
 from fastapi import HTTPException
 from core.auth.constants import MOCK_TOKEN
 
@@ -40,9 +36,7 @@ _CACHE_PREFIX = "auth:bearer:"
 _IDENTITY_FIELDS = ("user_center_id", "username", "email", "avatar_url")
 # Per event loop, the verification already in flight for each token: a burst of
 # requests carrying one uncached token shares a single call to the user center.
-_in_flight: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, asyncio.Task]]" = (
-    weakref.WeakKeyDictionary()
-)
+_in_flight = loop_local(dict)
 
 
 def mock_identity(token: str) -> dict[str, Any]:
@@ -128,7 +122,7 @@ async def verify_bearer(token: str) -> tuple[Optional[dict[str, Any]], bool]:
         cached = None
     if cached is not None:
         return json.loads(cached), False
-    pending = _in_flight.setdefault(asyncio.get_running_loop(), {})
+    pending = _in_flight.get()
     task = pending.get(key)
     if task is not None:
         # Shielded: a waiter whose client disconnects must not cancel the others' answer.

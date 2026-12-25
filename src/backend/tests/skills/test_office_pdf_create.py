@@ -149,35 +149,17 @@ def test_matplotlib_chart_uses_registered_cjk_font():
     assert not [warning for warning in caught if "Glyph" in str(warning.message)]
 
 
-def test_palette_normalize_hex_accepts_3_and_6_digit():
-    """Regression: ``build_tokens(accent_override='#0a5')`` used to crash
-    deep inside ``_hex_to_rgb`` with ``int('', 16)`` because the slice
-    ``h[4:6]`` is empty for a 3-digit shorthand. CSS-style 3-digit form
-    should expand to 6 digits the same way browsers do.
-    """
-    from pdf_engine._palette import (
-        _hex_to_rgb,
-        _normalize_hex,
-        build_tokens,
-    )
+@pytest.mark.parametrize("accent", ["#0a5", "0a5", "#00AA55"])
+def test_accent_accepts_css_shorthand(accent):
+    from pdf_engine._palette import build_tokens
 
-    # 3-digit shorthand (CSS) expands per-digit
-    assert _normalize_hex("#0a5") == "00aa55"
-    assert _normalize_hex("0a5") == "00aa55"
-    # 6-digit canonical lowercased
-    assert _normalize_hex("#00AA55") == "00aa55"
-    # rgb tuple matches expanded form
-    assert _hex_to_rgb("#0a5") == _hex_to_rgb("#00aa55") == (0, 170, 85)
+    tokens = build_tokens(title="Test", doc_type="report", accent_override=accent)
+    assert tokens["accent"].lower() == "#00aa55"
 
-    # malformed inputs raise ValueError instead of dying with an opaque
-    # int('', 16) error inside the cover renderer
-    for bad in ("", "#", "#0a", "#0a55", "#xyz", "rgb(0,170,85)"):
-        try:
-            _normalize_hex(bad)
-        except ValueError:
-            continue
-        raise AssertionError(f"_normalize_hex({bad!r}) should have raised ValueError")
 
-    # build_tokens with the short form stores the canonical 6-digit string
-    t = build_tokens(title="Test", doc_type="report", accent_override="#0a5")
-    assert t["accent"].lower() == "#00aa55"
+@pytest.mark.parametrize("accent", ["", "#", "#0a", "#0a55", "#xyz", "rgb(0,170,85)"])
+def test_malformed_accent_is_a_value_error(accent):
+    from pdf_engine._palette import _normalize_hex
+
+    with pytest.raises(ValueError):
+        _normalize_hex(accent)

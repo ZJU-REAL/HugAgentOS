@@ -1,4 +1,4 @@
-"""Workspace and plan reminders operate on plain context snapshots."""
+"""Workspace and plan reminders operate on plain, read-only hook payloads."""
 import logging
 import time
 from collections.abc import Mapping
@@ -11,15 +11,6 @@ from core.llm.tools.plan_update import replay_plan_calls
 from core.llm.constants import FILE_ID_RE, PIN_HINT_SKIP_TOOLS, PLAN_TOOLS
 
 logger = logging.getLogger(__name__)
-
-
-def content_blocks(context, kind):
-    for message in context:
-        if not isinstance(message, Mapping):
-            continue
-        for block in message.get("content") or ():
-            if isinstance(block, Mapping) and block.get("type") == kind:
-                yield block
 
 
 def append_reminder(invocation, text, origin):
@@ -78,13 +69,14 @@ class WorkspacePinHook:
             "harness:workspace_pin")
 
 
-def replay_plan(context):
+def replay_plan(tool_calls):
     """Replay every plan tool call (update_plan / wrap_up) in the context, in order, into the checklist.
 
-    Returns ``(plan, last_call_id)``; calls that do not resolve are skipped, exactly as the
-    tool skips them. The id of the latest plan tool call is the stale clock's fingerprint.
+    ``tool_calls`` is the stage's ``tool_calls`` payload: every tool call in the context, in
+    order. Returns ``(plan, last_call_id)``; calls that do not resolve are skipped, exactly as
+    the tool skips them. The id of the latest plan tool call is the stale clock's fingerprint.
     """
-    blocks = [b for b in content_blocks(context or (), "tool_call") if b.get("name") in PLAN_TOOLS]
+    blocks = [b for b in tool_calls or () if isinstance(b, Mapping) and b.get("name") in PLAN_TOOLS]
     plan = replay_plan_calls((b.get("name"), thaw_value(b.get("input"))) for b in blocks)
     last_id = (str(blocks[-1].get("id") or "") or f"#{len(blocks)}") if blocks else None
     return plan, last_id
@@ -99,7 +91,7 @@ class PlanStaleHook:
     def __call__(self, invocation):
         if invocation.operation_name != "agent_reasoning":
             return Decision()
-        plan, fingerprint = replay_plan(invocation.data.get("context"))
+        plan, fingerprint = replay_plan(invocation.data.get("tool_calls"))
         if not plan:
             return Decision()
         if fingerprint != self.fingerprint:
@@ -153,7 +145,7 @@ class PlanStartHook:
             return Decision()
         if len(self.tool_calls) < self.min_tools and self.clock() - self.started < self.min_seconds:
             return Decision()
-        plan, _ = replay_plan(invocation.data.get("context"))
+        plan, _ = replay_plan(invocation.data.get("tool_calls"))
         if plan_is_unfinished(plan):
             return Decision()
         self.sent = True

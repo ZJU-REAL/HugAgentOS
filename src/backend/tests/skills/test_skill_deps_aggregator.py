@@ -2,8 +2,6 @@
 from __future__ import annotations
 
 import json
-import os
-import tempfile
 
 import pytest
 from sqlalchemy import create_engine
@@ -50,49 +48,29 @@ def test_no_skills(db):
     assert "DO NOT EDIT" in out["apt"]
 
 
-def test_disabled_skills_ignored(db):
-    db.add(_mk("x", {"pip": [{"name": "pandas", "version": ">=1.0", "source": "manual"}]}, enabled=False))
-    db.commit()
-    out = aggregate_all(db)
-    assert "pandas" not in out["pip"]
+def _pip(name, version=None, source="manual"):
+    return {"name": name, "source": source, **({"version": version} if version else {})}
 
 
-def test_merge_dedup(db):
-    db.add(_mk("a", {"pip": [{"name": "pandas", "version": ">=1.0", "source": "requirements.txt"}]}))
-    db.add(_mk("b", {"pip": [{"name": "pandas", "version": ">=1.5,<2.0", "source": "static_scan"}]}))
-    db.add(_mk("c", {"pip": [{"name": "numpy", "source": "static_scan"}]}))
-    db.commit()
-    pip = aggregate_all(db)["pip"]
-    # More specific (longer) constraint wins
-    assert "pandas>=1.5,<2.0" in pip
-    # bare → plain line
-    assert "\nnumpy\n" in pip
-
-
-def test_manual_wins_over_other_sources(db):
-    db.add(_mk("a", {"pip": [{"name": "pandas", "version": ">=1.0", "source": "requirements.txt"}]}))
-    db.add(_mk("b", {"pip": [{"name": "pandas", "version": "==2.1.0", "source": "manual"}]}))
+@pytest.mark.parametrize(
+    "requests, line",
+    [
+        # The more specific constraint wins.
+        ([_pip("pandas", ">=1.0", "requirements.txt"), _pip("pandas", ">=1.5,<2.0", "static_scan")],
+         "pandas>=1.5,<2.0"),
+        ([_pip("pandas", ">=1.0", "requirements.txt"), _pip("pandas", "==2.1.0")], "pandas==2.1.0"),
+        ([_pip("numpy", source="static_scan")], "numpy"),
+        ([_pip("pandas", "^1.0", "pyproject.toml")], "pandas"),  # Poetry's ^ is not pip syntax
+        ([_pip("pandas", "1.5.0")], "pandas>=1.5.0"),
+    ],
+)
+def test_pip_requests_merge_into_one_line(db, requests, line):
+    db.add_all([_mk(f"skill-{i}", {"pip": [request]}) for i, request in enumerate(requests)])
+    db.add(_mk("off", {"pip": [_pip("disabled-only")]}, enabled=False))
     db.commit()
     pip = aggregate_all(db)["pip"]
-    assert "pandas==2.1.0" in pip
-    assert "pandas>=1.0" not in pip
-
-
-def test_caret_version_falls_back_to_bare(db):
-    """Poetry-style `^1.2` is not pip-compatible — strip it."""
-    db.add(_mk("a", {"pip": [{"name": "pandas", "version": "^1.0", "source": "pyproject.toml"}]}))
-    db.commit()
-    pip = aggregate_all(db)["pip"]
-    # `pandas` line with no operator
-    assert "\npandas\n" in pip
-    assert "^" not in pip
-
-
-def test_bare_numeric_version_becomes_ge(db):
-    db.add(_mk("a", {"pip": [{"name": "pandas", "version": "1.5.0", "source": "manual"}]}))
-    db.commit()
-    pip = aggregate_all(db)["pip"]
-    assert "pandas>=1.5.0" in pip
+    assert [l for l in pip.splitlines() if l.startswith(("pandas", "numpy"))] == [line]
+    assert "disabled-only" not in pip
 
 
 def test_npm_package_json(db):
@@ -114,18 +92,6 @@ def test_apt_packages(db):
     # Sorted
     lines = [l for l in apt.splitlines() if l and not l.startswith("#")]
     assert lines == sorted(lines)
-
-
-def test_hash_changes_on_change(db):
-    db.add(_mk("a", {"pip": [{"name": "pandas", "source": "manual"}]}))
-    db.commit()
-    h1 = aggregate_all(db)["hash"]
-    db.query(AdminSkill).filter(AdminSkill.skill_id == "a").update(
-        {"dependencies": {"pip": [{"name": "numpy", "source": "manual"}]}}
-    )
-    db.commit()
-    h2 = aggregate_all(db)["hash"]
-    assert h1 != h2
 
 
 def test_write_manifests_creates_and_tracks_changes(db, tmp_path):

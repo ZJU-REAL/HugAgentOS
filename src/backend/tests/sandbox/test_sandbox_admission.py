@@ -7,21 +7,22 @@ in-process map), because workers coordinate only through that store.
 from __future__ import annotations
 
 import asyncio
+import time
 import uuid
 from types import SimpleNamespace
 
 import fakeredis.aioredis
+import httpx
 import pytest
+from opensandbox.exceptions import SandboxApiException
 
 import core.sandbox.providers.opensandbox.admission as admission_module
 from core.infra.ephemeral import LocalEphemeralState, RedisEphemeralState
-from core.sandbox.errors import SandboxCapacityExhausted
-from core.sandbox.providers.opensandbox.admission import SandboxAdmission, background
-from core.sandbox.providers.opensandbox.ledger import (
-    bound_value,
-    orphan_value,
-)
 from core.sandbox.constants import ADMISSION_TOKEN_KEY, BOUND_TTL_S
+from core.sandbox.errors import SandboxCapacityExhausted
+from core.sandbox.providers.opensandbox.admission import SandboxAdmission, _Lease, background
+from core.sandbox.providers.opensandbox.ledger import bound_value
+from core.sandbox.providers.opensandbox.pool import SandboxPool
 
 
 @pytest.fixture(params=["local", "redis"])
@@ -31,11 +32,10 @@ def store(request, monkeypatch):
     else:
         client = fakeredis.aioredis.FakeRedis(decode_responses=True, protocol=2)
         monkeypatch.setattr("core.infra.ephemeral.get_redis", lambda **_kwargs: client)
+        monkeypatch.setattr("core.infra.ephemeral.redis_configured", lambda: True)
         state = RedisEphemeralState()
-    monkeypatch.setattr("core.sandbox.providers.opensandbox.admission.get_ephemeral_state",
-                        lambda: state)
-    monkeypatch.setattr("core.sandbox.providers.opensandbox.ledger.get_ephemeral_state",
-                        lambda: state)
+    monkeypatch.setattr("core.sandbox.providers.opensandbox.admission.get_ephemeral_state", lambda: state)
+    monkeypatch.setattr("core.sandbox.providers.opensandbox.ledger.get_ephemeral_state", lambda: state)
     monkeypatch.setattr(admission_module, "CLOCK_SKEW_S", 0)
     return state
 
@@ -43,8 +43,8 @@ def store(request, monkeypatch):
 class Controller:
     """The controller as admission sees it: an inventory and a create call."""
 
-    def __init__(self):
-        self.sandboxes: dict[str, str | None] = {}
+    def __init__(self, sandboxes=None):
+        self.sandboxes: dict[str, str | None] = dict(sandboxes or {})
         self.running = 0
         self.peak = 0
 
@@ -66,116 +66,93 @@ class Controller:
                 return SimpleNamespace(id=sandbox_id)
             finally:
                 self.running -= 1
+
         return launch
 
 
-def make(controller, *, limit=3, gates=8, wait_s=1.0, headroom=0, grace=60.0):
+def make(controller=None, *, limit=3, gates=8, wait_s=1.0, headroom=0, grace=60.0, url=None):
+    controller = controller or Controller()
     admission = SandboxAdmission(
-        controller=f"http://controller-{uuid.uuid4().hex}", limit=limit,
-        config_factory=lambda: None, create_concurrency=gates, wait_s=wait_s,
-        headroom=headroom, ambiguous_grace_s=grace,
+        controller=url or f"http://controller-{uuid.uuid4().hex}",
+        limit=limit,
+        config_factory=lambda: None,
+        create_concurrency=gates,
+        wait_s=wait_s,
+        headroom=headroom,
+        ambiguous_grace_s=grace,
     )
     admission._inventory = controller.inventory
-    return admission
+    return controller, admission
 
 
 async def occupied(admission):
-    return sorted(slot.sandbox_id or slot.state
-                  for _, slot in await admission.ledger.read_all() if slot is not None)
+    return sorted(slot.sandbox_id or slot.state for _, slot in await admission.ledger.read_all() if slot is not None)
 
 
 async def test_concurrent_creations_never_exceed_capacity_and_waiters_get_freed_slots(store):
-    controller = Controller()
-    admission = make(controller, limit=3, wait_s=5)
+    controller, admission = make(limit=3, wait_s=5)
     release = asyncio.Event()
-    first = [asyncio.create_task(admission.create(controller.launcher(gate=release)))
-             for _ in range(3)]
+    first = [asyncio.create_task(admission.create(controller.launcher(gate=release))) for _ in range(3)]
     await asyncio.sleep(0.2)
     waiter = asyncio.create_task(admission.create(controller.launcher()))
     await asyncio.sleep(0.3)
-    assert controller.peak == 3 and not waiter.done()  # waits instead of failing
+    assert controller.peak == 3 and not waiter.done()
 
     release.set()
     done = await asyncio.gather(*first)
     await admission.release(done[0].id)
     sandbox = await asyncio.wait_for(waiter, 5)
+    occ = await occupied(admission)
+    assert len(occ) == 3 and sandbox.id in occ
 
-    assert len(await occupied(admission)) == 3
-    assert sandbox.id in await occupied(admission)
 
-
-async def test_overflowing_requests_fail_only_after_waiting_with_capacity_error(store):
-    controller = Controller()
-    admission = make(controller, limit=2, wait_s=0.3)
+@pytest.mark.parametrize("limit,gates,queue_full", [(1, 8, False), (3, 1, True)])
+async def test_a_request_that_cannot_start_fails_only_after_waiting(
+    store, limit, gates, queue_full
+):
+    controller, admission = make(limit=limit, gates=gates, wait_s=0.3)
     hold = asyncio.Event()
-    running = [asyncio.create_task(admission.create(controller.launcher(gate=hold)))
-               for _ in range(2)]
+    running = asyncio.create_task(admission.create(controller.launcher(gate=hold)))
     await asyncio.sleep(0.1)
     with pytest.raises(SandboxCapacityExhausted) as failure:
         await admission.create(controller.launcher())
-    assert failure.value.limit == 2
+    assert (failure.value.limit, failure.value.queue_full) == (limit, queue_full)
     hold.set()
-    await asyncio.gather(*running)
-    assert controller.peak == 2
+    await running
+    assert controller.peak == 1 and len(await occupied(admission)) == 1
 
 
 async def test_creation_gates_queue_instead_of_refusing(store):
-    # A single gate serializes creation; requests queue behind it, none is refused.
-    controller = Controller()
-    admission = make(controller, limit=5, gates=1, wait_s=5)
-    results = await asyncio.gather(*(admission.create(controller.launcher(delay=0.05))
-                                     for _ in range(4)))
-    assert len({sandbox.id for sandbox in results}) == 4
-    assert controller.peak == 1
+    controller, admission = make(limit=5, gates=1, wait_s=5)
+    results = await asyncio.gather(*(admission.create(controller.launcher(delay=0.05)) for _ in range(4)))
+    assert len({sandbox.id for sandbox in results}) == 4 and controller.peak == 1
 
 
 async def test_prewarm_never_waits_nor_takes_user_headroom(store):
-    controller = Controller()
-    admission = make(controller, limit=3, headroom=2, wait_s=5)
+    controller, admission = make(limit=3, headroom=2, wait_s=5)
     with background():
         await admission.create(controller.launcher())
         with pytest.raises(SandboxCapacityExhausted) as failure:
             await admission.create(controller.launcher())
     assert failure.value.background is True
-    # Users still get both reserved slots.
     await admission.create(controller.launcher())
     await admission.create(controller.launcher())
     assert len(await occupied(admission)) == 3
 
 
 async def test_first_admission_accounts_existing_inventory(store):
-    controller = Controller()
-    controller.sandboxes = {"old-1": None, "old-2": None}
-    admission = make(controller, limit=3, wait_s=0.2)
+    controller, admission = make(Controller({"old-1": None, "old-2": None}), limit=3, wait_s=0.2)
     await admission.create(controller.launcher())
     with pytest.raises(SandboxCapacityExhausted):
         await admission.create(controller.launcher())
     assert {"old-1", "old-2"} <= set(await occupied(admission))
 
 
-async def test_exhaustion_reconciles_before_failing(store):
-    controller = Controller()
-    admission = make(controller, limit=2, wait_s=2)
-    ledger = admission.ledger
-    # Slots of sandboxes the controller already deleted, on a ledger that is
-    # otherwise considered ready: only a forced reconciliation can free them.
-    for index, sandbox_id in enumerate(["gone-1", "gone-2"]):
-        await store.put(ledger.slot_key(index), bound_value(sandbox_id), ttl=BOUND_TTL_S)
-    await store.put(ledger.ready_key, "1", ttl=60)
-    await asyncio.sleep(0.01)
-
-    sandbox = await admission.create(controller.launcher())
-
-    assert await occupied(admission) == [sandbox.id]
-
-
 async def test_cancelled_creation_is_held_as_orphan_until_its_outcome_is_known(store):
-    controller = Controller()
-    admission = make(controller, limit=1, grace=0)
+    controller, admission = make(limit=1, grace=0)
     started = asyncio.Event()
 
     async def launch(metadata):
-        # The controller created it, but the caller gave up before the answer.
         controller.sandboxes["late"] = metadata[ADMISSION_TOKEN_KEY]
         started.set()
         await asyncio.sleep(10)
@@ -186,33 +163,40 @@ async def test_cancelled_creation_is_held_as_orphan_until_its_outcome_is_known(s
     with pytest.raises(asyncio.CancelledError):
         await task
     assert await occupied(admission) == ["orphan"]
-
     await admission.reconcile()
-    assert await occupied(admission) == ["late"]  # bound to the sandbox it produced
+    assert await occupied(admission) == ["late"]
 
 
-async def test_failed_creation_slot_is_freed_once_the_controller_cannot_finish_it(store):
-    controller = Controller()
-    admission = make(controller, limit=1, grace=0)
-    with pytest.raises(RuntimeError):
-        await admission.create(controller.launcher(error=RuntimeError("connection reset")))
-    assert await occupied(admission) == ["orphan"]
+def _connection_refused():
+    error = SandboxApiException("connect failed", status_code=0)
+    error.__cause__ = httpx.ConnectError("connection refused")
+    return error
+
+
+@pytest.mark.parametrize(
+    "error,grace,held,held_after_reconcile",
+    [
+        pytest.param(RuntimeError("connection reset"), 0, True, False, id="grace-expired"),
+        # Transport status zero is not an answer: the controller may still finish it.
+        pytest.param(SandboxApiException("lost", status_code=0), 600, True, True, id="unknown"),
+        pytest.param(SandboxApiException("no", status_code=500), 600, True, False, id="answered"),
+        pytest.param(_connection_refused(), 600, False, False, id="never-sent"),
+    ],
+)
+async def test_failed_creation_holds_its_slot_while_the_controller_may_finish_it(
+    store, error, grace, held, held_after_reconcile
+):
+    controller, admission = make(limit=1, grace=grace)
+    with pytest.raises(type(error)):
+        await admission.create(controller.launcher(error=error))
+    assert (await occupied(admission) == ["orphan"]) is held
     await asyncio.sleep(0.01)
     await admission.reconcile()
-    assert await occupied(admission) == []
-
-
-async def test_orphan_within_grace_keeps_its_slot(store):
-    controller = Controller()
-    admission = make(controller, limit=1, grace=600)
-    await store.put(admission.ledger.slot_key(0), orphan_value("t", 600), ttl=BOUND_TTL_S)
-    await admission.reconcile()
-    assert await occupied(admission) == ["orphan"]
+    assert (await occupied(admission) == ["orphan"]) is held_after_reconcile
 
 
 async def test_cancelled_waiter_leaves_no_slot_behind(store):
-    controller = Controller()
-    admission = make(controller, limit=1, wait_s=5)
+    controller, admission = make(limit=1, wait_s=5)
     hold = asyncio.Event()
     running = asyncio.create_task(admission.create(controller.launcher(gate=hold)))
     await asyncio.sleep(0.1)
@@ -227,19 +211,17 @@ async def test_cancelled_waiter_leaves_no_slot_behind(store):
 
 
 async def test_reconcile_frees_vanished_and_keeps_live_sandboxes(store):
-    controller = Controller()
-    admission = make(controller, limit=3)
+    controller, admission = make(limit=3)
     kept = await admission.create(controller.launcher())
     gone = await admission.create(controller.launcher())
-    del controller.sandboxes[gone.id]  # e.g. the controller's expiration timer
+    del controller.sandboxes[gone.id]
     await asyncio.sleep(0.01)
     await admission.reconcile()
     assert await occupied(admission) == [kept.id]
 
 
 async def test_slot_bound_after_the_inventory_snapshot_survives_reconciliation(store):
-    controller = Controller()
-    admission = make(controller, limit=2)
+    controller, admission = make(limit=2)
     snapshot_taken = asyncio.Event()
 
     async def inventory():
@@ -258,44 +240,25 @@ async def test_slot_bound_after_the_inventory_snapshot_survives_reconciliation(s
 
 
 async def test_unaccounted_sandboxes_reduce_free_capacity(store):
-    controller = Controller()
-    controller.sandboxes = {"a": None, "b": None, "c": None}
-    admission = make(controller, limit=2, wait_s=0.2)
+    controller, admission = make(Controller({"a": None, "b": None, "c": None}), limit=2, wait_s=0.2)
     await admission.reconcile()
     assert await admission.ledger.overflow() == 1
     with pytest.raises(SandboxCapacityExhausted):
         await admission.create(controller.launcher())
 
 
-async def test_release_frees_the_slot(store):
-    controller = Controller()
-    admission = make(controller, limit=1, wait_s=0.2)
-    sandbox = await admission.create(controller.launcher())
-    await admission.release(sandbox.id)
-    assert await occupied(admission) == []
-    await admission.create(controller.launcher())
-
-
 async def test_lowered_limit_pulls_high_slots_into_range(store):
-    controller = Controller()
-    wide = make(controller, limit=4)
+    controller, wide = make(limit=4)
     for _ in range(3):
         await wide.create(controller.launcher())
-    narrow = SandboxAdmission(
-        controller=wide.controller, limit=2, config_factory=lambda: None,
-        create_concurrency=2, wait_s=0.2, headroom=0, ambiguous_grace_s=60,
-    )
-    narrow._inventory = controller.inventory
+    _, narrow = make(controller, limit=2, gates=2, wait_s=0.2, url=wide.controller)
     await narrow.reconcile()
-    low = [slot for index, slot in await narrow.ledger.read_all() if index < 2 and slot]
-    assert len(low) == 2
+    assert len([slot for index, slot in await narrow.ledger.read_all() if index < 2 and slot]) == 2
     with pytest.raises(SandboxCapacityExhausted):
         await narrow.create(controller.launcher())
 
 
 async def test_pool_refill_is_prewarm_and_stops_when_capacity_is_in_use():
-    from core.sandbox.providers.opensandbox.pool import SandboxPool
-
     calls = []
 
     async def factory():
@@ -305,74 +268,24 @@ async def test_pool_refill_is_prewarm_and_stops_when_capacity_is_in_use():
     async def destroy(_sandbox):
         return None
 
-    pool = SandboxPool(jupyter_min_idle=2, jupyter_max_idle=2,
-                       jupyter_factory=factory, destroy_fn=destroy)
+    pool = SandboxPool(jupyter_min_idle=2, jupyter_max_idle=2, jupyter_factory=factory, destroy_fn=destroy)
     await asyncio.wait_for(pool._refill("jupyter"), 1)
-    # One background attempt, no retry loop hammering a full deployment.
-    assert calls == [True]
-    assert pool.stats()["jupyter"]["in_flight"] == 0
-
-
-async def test_creation_that_never_reached_the_controller_frees_its_slot_at_once(store):
-    import httpx
-    from opensandbox.exceptions import SandboxApiException
-
-    controller = Controller()
-    admission = make(controller, limit=1, grace=600)
-    refused = SandboxApiException("connect failed", status_code=0)
-    refused.__cause__ = httpx.ConnectError("connection refused")
-    with pytest.raises(SandboxApiException):
-        await admission.create(controller.launcher(error=refused))
-    # A controller outage must not leave capacity held for the request timeout.
-    assert await occupied(admission) == []
-
-
-@pytest.mark.parametrize("status,held_after_reconcile", [(0, True), (500, False)])
-async def test_transport_status_zero_is_not_mistaken_for_an_answer(store, status,
-                                                                   held_after_reconcile):
-    from opensandbox.exceptions import SandboxApiException
-
-    controller = Controller()
-    admission = make(controller, limit=1, grace=600)
-    with pytest.raises(SandboxApiException):
-        await admission.create(controller.launcher(
-            error=SandboxApiException("failed", status_code=status)))
-    await asyncio.sleep(0.01)
-    await admission.reconcile()
-    assert (await occupied(admission) == ["orphan"]) is held_after_reconcile
+    assert calls == [True] and pool.stats()["jupyter"]["in_flight"] == 0
 
 
 async def test_exhaustion_needs_a_reconciliation_completed_after_the_request(store):
-    controller = Controller()
-    admission = make(controller, limit=1, wait_s=0.2)
+    controller, admission = make(limit=1, wait_s=0.2)
     ledger = admission.ledger
     await store.put(ledger.slot_key(0), bound_value("gone"), ttl=BOUND_TTL_S)
     await store.put(ledger.ready_key, "1", ttl=60)
-    # A pass finished a moment before this request: recent, but blind to it.
-    await store.put(ledger.fresh_key, repr(__import__("time").time() - 1), ttl=60)
+    await store.put(ledger.fresh_key, repr(time.time() - 1), ttl=60)
     await asyncio.sleep(0.01)
     sandbox = await admission.create(controller.launcher())
     assert await occupied(admission) == [sandbox.id]
 
 
-async def test_saturated_creation_gates_report_a_queue_timeout(store):
-    controller = Controller()
-    admission = make(controller, limit=3, gates=1, wait_s=0.2)
-    hold = asyncio.Event()
-    running = asyncio.create_task(admission.create(controller.launcher(gate=hold)))
-    await asyncio.sleep(0.1)
-    with pytest.raises(SandboxCapacityExhausted) as failure:
-        await admission.create(controller.launcher())
-    assert failure.value.queue_full is True
-    hold.set()
-    await running
-    assert len(await occupied(admission)) == 1  # the timed-out request freed its slot
-
-
 async def test_stopping_a_lease_does_not_swallow_the_callers_cancellation(store):
-    from core.sandbox.providers.opensandbox.admission import _Lease
-
-    admission = make(Controller())
+    _, admission = make()
 
     async def slow_to_stop(self):
         try:
@@ -385,7 +298,7 @@ async def test_stopping_a_lease_does_not_swallow_the_callers_cancellation(store)
         lease = _Lease.__new__(_Lease)
         lease._admission, lease.index, lease.raw, lease.gate = admission, 0, "x", None
         lease._task = asyncio.create_task(slow_to_stop(lease))
-        await asyncio.sleep(0)  # let the renewal start, so stopping it takes a while
+        await asyncio.sleep(0)
         await lease.stop()
         return "finished"
 
@@ -396,38 +309,17 @@ async def test_stopping_a_lease_does_not_swallow_the_callers_cancellation(store)
         await task
 
 
-@pytest.mark.parametrize("cycle,status,expected", [("self", 404, "answered"), ("pair", 0, "unknown")])
-def test_failure_classifier_terminates_on_cyclic_sdk_errors(cycle, status, expected):
-    """A corrupt SDK chain must not monopolize the service event loop."""
-    import subprocess
-    import sys
-    import textwrap
-
-    program = textwrap.dedent(f"""
-        from core.sandbox.providers.opensandbox.admission import _failure_outcome
-        from opensandbox.exceptions import SandboxApiException
-        outer = SandboxApiException("creation failed", status_code={status})
-        if {cycle!r} == "self":
-            outer.__context__ = outer
-        else:
-            inner = RuntimeError("wrapped transport failure")
-            outer.__context__ = inner
-            inner.__context__ = outer
-        print(_failure_outcome(outer))
-    """)
-    completed = subprocess.run(
-        [sys.executable, "-c", program], capture_output=True, text=True, timeout=3,
-    )
-    assert completed.returncode == 0, completed.stderr
-    assert completed.stdout.strip() == expected
-
-
-def test_failure_classifier_finds_connect_error_before_a_cycle():
-    import httpx
-    from opensandbox.exceptions import SandboxApiException
-
-    outer = SandboxApiException("connect failed", status_code=0)
-    refused = httpx.ConnectError("connection refused")
-    outer.__cause__ = refused
-    refused.__context__ = outer
-    assert admission_module._failure_outcome(outer) == "unsent"
+@pytest.mark.parametrize(
+    "status,inner,expected",
+    [
+        (404, None, "answered"),
+        (0, RuntimeError("wrapped transport failure"), "unknown"),
+        (0, httpx.ConnectError("connection refused"), "unsent"),
+    ],
+)
+def test_failure_classifier_terminates_on_cyclic_sdk_errors(status, inner, expected):
+    outer = SandboxApiException("creation failed", status_code=status)
+    outer.__context__ = inner or outer
+    if inner:
+        inner.__context__ = outer
+    assert admission_module._failure_outcome(outer) == expected

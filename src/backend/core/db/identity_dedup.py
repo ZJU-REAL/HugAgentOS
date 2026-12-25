@@ -1,16 +1,13 @@
-"""合并同一个用户中心身份下重复的影子用户。
+"""合并同一个用户中心身份下重复的影子用户，为 ``users_shadow`` 的唯一约束扫清障碍。
 
-``users_shadow`` 过去只有一条普通索引，没有唯一约束，而取用户走的是"先查后建"。
-并发下几个请求会同时查不到、各建一行——桌面壳登录后一次性打出的那批桥接请求就足以
-造出重复身份。会话、生成物、记忆等全部挂在 ``user_id`` 上，于是同一个人可能在不同
-时刻被认到不同的行，看到的历史也就跟着变，表现成"数据被清空了"。
+没有唯一约束时，"先查后建"在并发下会各建一行；会话、生成物、记忆全部挂在 ``user_id``
+上，同一个人被认到不同的行，看起来就像"数据被清空了"。
 
-这里把重复行合并掉，为唯一约束扫清障碍：保留最早建的那一行（与查询排序一致，合并
-前后认到的都是同一行），把其余行的引用整体改指过去。引用是按库里**实际存在**的
-``user_id`` 列扫出来的，不写死表名，新表自动被覆盖。
+保留最早建的那一行（与查询排序一致，合并前后认到同一行），其余行的引用整体改指过去。
+引用按库里**实际存在**的 ``user_id`` 列扫出来，不写死表名，新表自动被覆盖。
 
-**任何一行被删之前都会先落盘备份**：备份在整段合并的最后、提交之前写；写不成功就
-抛错，整个事务回滚，宁可留着重复也不无备份地动用户数据。
+**任何一行被删之前都会先落盘备份**：备份在提交之前写，写不成功就抛错回滚，宁可留着
+重复也不无备份地动用户数据。
 """
 
 from __future__ import annotations
@@ -104,10 +101,7 @@ def merge_duplicate_user_shadows(
     *,
     backup_dir: Optional[Path] = None,
 ) -> Dict[str, Any]:
-    """合并重复影子用户。唯一约束已在位、或本来就没有重复时，不写任何东西。
-
-    备份写不成功会抛错，让调用方的事务回滚——删用户数据必须有退路。
-    """
+    """合并重复影子用户；唯一约束已在位或没有重复时不写任何东西，备份写不成功会抛错回滚。"""
     report: Dict[str, Any] = {
         "groups": 0,
         "removed_user_ids": [],
@@ -160,9 +154,8 @@ def merge_duplicate_user_shadows(
                             report["repointed"].get(table_name, 0) + result.rowcount
                         )
                 except IntegrityError:
-                    # 改指撞上了唯一键——保留行已经有等价记录（每用户一行的表，
-                    # 比如本地账号、项目成员）。丢掉重复那份，保留行的才是在用的；
-                    # 删之前先把整行内容收进备份。
+                    # 改指撞上了唯一键：保留行已有等价记录（每用户一行的表，比如本地账号、
+                    # 项目成员）。先把重复那份收进备份再删。
                     doomed = _rows_for(connection, table_name, group_losers)
                     if not doomed:
                         continue
@@ -180,7 +173,11 @@ def merge_duplicate_user_shadows(
             _expanding("DELETE FROM users_shadow WHERE user_id IN :ids"), {"ids": losers}
         )
         report["removed_user_ids"] = sorted(losers)
-        # 备份放在最后写：此时才知道所有要删的行。写失败即抛错，事务整体回滚。
+        # 会话、成员、设置都换了归属：让运行中的智能体在下一次工具调用时重新核对授权。
+        from core.db import access_revision
+
+        access_revision.bump_now(connection)
+        # 备份放在最后写：此时才知道所有要删的行。
         report["backup_path"] = _write_backup(backup_dir, backup)
 
     logger.warning(

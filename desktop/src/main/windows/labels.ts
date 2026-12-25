@@ -2,10 +2,7 @@
 
 /** main, main-1, main-42 … (not quickask or dialogs). */
 export function isDesktopWindow(label: string): boolean {
-  if (label === 'main') return true;
-  if (!label.startsWith('main-')) return false;
-  const suffix = label.slice(5);
-  return suffix.length > 0 && /^[0-9]+$/.test(suffix);
+  return /^main(-[0-9]+)?$/.test(label);
 }
 
 /** Windows that follow session navigation and user zoom: desktop windows + quick ask. */

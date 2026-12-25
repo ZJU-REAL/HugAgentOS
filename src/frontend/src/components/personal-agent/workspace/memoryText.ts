@@ -6,15 +6,12 @@
 import { ApiResponseError } from '../../../utils/apiError';
 import type { MemoryLintFinding } from '../api';
 
-interface PageMeta { name?: string; description?: string; aliases: string[]; type?: string; status?: string; updated?: string }
-interface ParsedPage { meta: PageMeta; body: string; hasFrontmatter: boolean }
+interface PageMeta { name?: string; aliases: string[]; type?: string; status?: string; updated?: string }
 
-export function parsePage(text: string): ParsedPage {
-  const empty: PageMeta = { aliases: [] };
-  if (!text.startsWith('---\n')) return { meta: empty, body: text, hasFrontmatter: false };
-  const end = text.indexOf('\n---', 4);
-  if (end < 0) return { meta: empty, body: text, hasFrontmatter: false };
+export function parsePage(text: string): { meta: PageMeta; body: string } {
   const meta: PageMeta = { aliases: [] };
+  const end = text.startsWith('---\n') ? text.indexOf('\n---', 4) : -1;
+  if (end < 0) return { meta, body: text };
   for (const line of text.slice(4, end).split('\n')) {
     const at = line.indexOf(':');
     if (at < 0) continue;
@@ -23,16 +20,16 @@ export function parsePage(text: string): ParsedPage {
     if (key === 'aliases') {
       try { const list: unknown = JSON.parse(value); if (Array.isArray(list)) meta.aliases = list.filter((a): a is string => typeof a === 'string'); }
       catch { meta.aliases = []; }
-    } else if (key === 'name' || key === 'description' || key === 'type' || key === 'status' || key === 'updated') {
+    } else if (key === 'name' || key === 'type' || key === 'status' || key === 'updated') {
       meta[key] = value;
     }
   }
   const rest = text.slice(end + 4);
-  return { meta, body: rest.startsWith('\n') ? rest.slice(1) : rest, hasFrontmatter: true };
+  return { meta, body: rest.startsWith('\n') ? rest.slice(1) : rest };
 }
 
 export type Block =
-  | { kind: 'heading'; level: number; text: string }
+  | { kind: 'heading'; text: string }
   | { kind: 'fact'; text: string; conflict: boolean; depth: number }
   | { kind: 'text'; text: string }
   | { kind: 'stub'; target: string };
@@ -41,22 +38,15 @@ const STUB = /^\s*MOVED TO \[\[([a-z0-9-]+)\]\]\s*$/;
 
 export function blocks(body: string): Block[] {
   const lines = body.split('\n').filter((line) => line.trim());
-  if (lines.length === 1) {
-    const stub = STUB.exec(lines[0]);
-    if (stub) return [{ kind: 'stub', target: stub[1] }];
-  }
+  const stub = lines.length === 1 && STUB.exec(lines[0]);
+  if (stub) return [{ kind: 'stub', target: stub[1] }];
   const out: Block[] = [];
-  for (const line of body.split('\n')) {
-    if (!line.trim()) continue;
-    const heading = /^(#{1,6})\s+(.*)$/.exec(line);
-    if (heading) { out.push({ kind: 'heading', level: heading[1].length, text: heading[2] }); continue; }
+  for (const line of lines) {
+    const heading = /^#{1,6}\s+(.*)$/.exec(line);
+    if (heading) { out.push({ kind: 'heading', text: heading[1] }); continue; }
     const item = /^(\s*)[-*]\s+(.*)$/.exec(line);
-    if (item) {
-      const text = item[2];
-      out.push({ kind: 'fact', text, conflict: text.startsWith('CONFLICT:'), depth: Math.min(3, Math.floor(item[1].length / 2)) });
-      continue;
-    }
-    out.push({ kind: 'text', text: line });
+    if (item) out.push({ kind: 'fact', text: item[2], conflict: item[2].startsWith('CONFLICT:'), depth: Math.min(3, Math.floor(item[1].length / 2)) });
+    else out.push({ kind: 'text', text: line });
   }
   return out;
 }
@@ -82,8 +72,7 @@ const INLINE = new RegExp([
 ].join('|'), 'g');
 
 function sourceKind(id: string): SourceKind | null {
-  const match = /^(conv|chan|task)-/.exec(id);
-  return match ? (match[1] as SourceKind) : null;
+  return (/^(conv|chan|task)-/.exec(id)?.[1] ?? null) as SourceKind | null;
 }
 
 export function inline(text: string): Inline[] {
@@ -155,17 +144,16 @@ export function isConflict(exc: unknown): boolean {
  */
 export function latestReport(text: string): { report: string; more: boolean } {
   const lines = text.split('\n');
-  const level = lines.some((line) => /^# /.test(line)) && lines.filter((line) => /^# /.test(line)).length > 1 ? '# ' : '## ';
+  const level = lines.filter((line) => /^# /.test(line)).length > 1 ? '# ' : '## ';
   const sections: string[][] = [];
-  let head: string[] = [];
+  const head: string[] = [];
   for (const line of lines) {
     if (line.startsWith(level)) sections.push([line]);
     else if (sections.length) sections[sections.length - 1].push(line);
     else head.push(line);
   }
   if (sections.length <= 1) return { report: text, more: false };
-  const dated = sections.map((section, index) => ({ section, index, date: /\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2})?/.exec(section[0])?.[0] ?? '' }));
+  const dated = sections.map((section) => ({ section, date: /\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2})?/.exec(section[0])?.[0] ?? '' }));
   const best = dated.reduce((a, b) => (b.date > a.date ? b : a), dated[0]);
-  head = head.filter((line) => line.trim() && !/^# /.test(line));
-  return { report: [...head, ...best.section].join('\n'), more: true };
+  return { report: [...head.filter((line) => line.trim() && !/^# /.test(line)), ...best.section].join('\n'), more: true };
 }

@@ -64,12 +64,11 @@ def envelope(result):
 
 def tool_result(result):
     content = content_blocks(result.content)
-    metadata = {"mcp": envelope(result)}
     # The model needs the structured value once; skip it only when text already carries it.
     if result.structured_content is not None and not _carried_by_text(result.structured_content, content):
         content.append(TextBlock(text=json.dumps(result.structured_content, ensure_ascii=False,
                                                  separators=(",", ":"))))
-    return ToolChunk(content=content, metadata=metadata,
+    return ToolChunk(content=content, metadata={"mcp": envelope(result)},
                      state=ToolResultState.ERROR if result.is_error else ToolResultState.RUNNING)
 
 

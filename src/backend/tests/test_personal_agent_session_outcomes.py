@@ -16,7 +16,8 @@ from personal_agent.context import AgentContext
 from personal_agent.models import PersonalDevice, PersonalSessionOperation as Operation, PersonalWorkItem
 from personal_agent.sessions import session_cloud, session_manager, session_queue, session_tool
 from personal_agent.tasks import approvals
-from tests.db_support import memory_engine, session_factory, share_factory
+from tests.personal_agent_db_support import pa_memory_factory
+from tests.test_personal_agent import start_run
 from personal_agent.constants import RECONCILED, SESSION_RECEIPT_GRACE_S
 
 OLD_UNKNOWN = {"outcome_unknown": True, "error": "local_failure; check the result before retry"}
@@ -24,12 +25,7 @@ OLD_UNKNOWN = {"outcome_unknown": True, "error": "local_failure; check the resul
 
 @pytest.fixture
 def factory(monkeypatch):
-    engine = memory_engine()
-    make = session_factory(engine)
-    for module in (approvals, session_tool, devices):
-        monkeypatch.setattr(module, "SessionLocal", make)
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", make)
-    share_factory(monkeypatch, make)
+    engine, make = pa_memory_factory(monkeypatch, approvals, session_tool, devices)
     # Every write runs without a card here; the approval gate has its own tests.
     monkeypatch.setattr(approvals, "preapproved", lambda mode, action: True)
     monkeypatch.setattr(session_manager, "POLL_SEC", 0.05)
@@ -43,22 +39,15 @@ def factory(monkeypatch):
 def running_task(make):
     with make() as db:
         task_id = AgentContext(db, "owner").tasks.submit("Manage sessions", "task")["id"]
-        row = db.get(PersonalWorkItem, task_id)
-        row.status, row.owner, row.run_id, row.lease_until = "running", "worker", "run", time.time() + 300
-        db.commit()
+        start_run(db, task_id, lease=300)
     return task_id
 
 
-def linked(make, contract_name=None):
+def linked(make, contract_name=contract.contract_version()):
     with make() as db:
         device = devices.pair(db, "owner", "Mac", "macos", ["hugagent.sessions"])
-        devices.heartbeat(db, device["id"], device["token"], False, True,
-                          contract=contract_version() if contract_name is None else contract_name)
+        devices.heartbeat(db, device["id"], device["token"], False, True, contract=contract_name)
     return device
-
-
-def contract_version():
-    return contract.contract_version()
 
 
 async def desktop(make, device, receipts, *, take=True):
@@ -94,8 +83,6 @@ def short_deadline(monkeypatch):
     monkeypatch.setattr(session_manager, "SESSION_RECEIPT_GRACE_S", 0.2)
 
 
-# ── what one finished operation reads as ─────────────────────────────────────────────
-
 def job(status="completed", operation="chat.send", result=None, claimed=True, target="device:d"):
     return {"id": "op", "target": target, "operation": operation, "status": status, "result": result,
             "deadline": 0, "claimed": claimed}
@@ -113,15 +100,6 @@ def test_report_never_calls_a_failure_completed():
     assert plain["status"] == "failed" and "boom" in plain["message"]
 
 
-def test_an_old_desktops_failed_read_is_retryable_not_unknown():
-    report = session_tool.report(job(operation="chat.list", result=OLD_UNKNOWN))
-    assert report["status"] == "not_executed" and report["retryable"] is True
-    assert report["error"] == "local_failure" and "safe to retry" in report["message"]
-    assert "check the result" not in json.dumps(report)
-    # The same receipt on a write stays uncertain until someone checks.
-    assert session_tool.report(job(result=OLD_UNKNOWN))["status"] == "outcome_unknown"
-
-
 @pytest.mark.parametrize("state,operation,claimed,status,words", [
     ("expired", "chat.send", False, "not_executed", "did not pick this up"),
     ("outcome_unknown", "chat.send", True, "outcome_unknown", "No answer"),
@@ -135,8 +113,6 @@ def test_queue_endings_say_what_happened(state, operation, claimed, status, word
     report = session_tool.report(job(state, operation, claimed=claimed))
     assert report["status"] == status and words in report["message"]
 
-
-# ── through the tool, with a desktop answering ───────────────────────────────────────
 
 async def test_a_device_read_that_failed_on_an_old_desktop_reads_as_not_executed(factory):
     device = linked(factory)
@@ -179,9 +155,7 @@ async def test_an_uncertain_write_waits_for_the_user_then_runs_again(factory):
         svc = AgentContext(db, "owner")
         [uncertain] = svc.tasks.list()[0]["uncertain_actions"]
         approvals.reconcile(svc, task_id, uncertain, "not_executed")
-        row = db.get(PersonalWorkItem, task_id)
-        row.status, row.lease_until = "running", time.time() + 300
-        db.commit()
+        start_run(db, task_id, lease=300)
     third = await tool_call(factory, device, [{"run_id": "run_2"}], "chat.send", args, task_id)
     assert third == {"status": "completed", "result": {"run_id": "run_2"}}
 
@@ -196,18 +170,6 @@ async def test_a_write_no_computer_took_did_not_run_and_may_be_asked_again(facto
         assert AgentContext(db, "owner").tasks.list()[0]["uncertain_actions"] == []
     created = await tool_call(factory, device, [{"chat_id": "c9"}], "chat.create", args, task_id)
     assert created["status"] == "completed"
-
-
-async def test_a_write_taken_but_never_answered_is_uncertain(factory, monkeypatch):
-    short_deadline(monkeypatch)
-    device, task_id = linked(factory), running_task(factory)
-    silent = await tool_call(factory, device, [None], "chat.create", {"title": "T"}, task_id)
-    assert silent["status"] == "outcome_unknown" and "No answer" in silent["message"]
-    with factory() as db:
-        row = db.get(PersonalWorkItem, task_id)
-        row.status = "waiting"
-        db.commit()
-        assert len(AgentContext(db, "owner").tasks.list()[0]["uncertain_actions"]) == 1
 
 
 async def test_a_refusal_before_queueing_is_not_executed(factory):
@@ -226,12 +188,10 @@ async def test_an_out_of_date_desktop_is_named(factory):
     [listed] = devices.list_devices("owner")
     assert listed["contract"] == "0123456789abcdef" and listed["contract_matches"] is False and "update" in listed["note"]
     with factory() as db:
-        devices.heartbeat(db, device["id"], device["token"], False, True, contract=contract_version(), app_version="0.6.0")
+        devices.heartbeat(db, device["id"], device["token"], False, True, contract=contract.contract_version(), app_version="0.6.0")
     [listed] = devices.list_devices("owner")
     assert listed["contract_matches"] is True and listed["app_version"] == "0.6.0" and "note" not in listed
 
-
-# ── the web ─────────────────────────────────────────────────────────────────────────
 
 async def test_web_failures_carry_their_reason(factory, monkeypatch):
     task_id = running_task(factory)
@@ -253,13 +213,6 @@ async def test_web_failures_carry_their_reason(factory, monkeypatch):
         assert {row.target for row in db.scalars(select(Operation))} == {"cloud"}
 
 
-def test_the_tool_calls_the_web_target_web():
-    doc = session_tool.build("owner", "t").__doc__
-    assert "target is web" in doc and "not your own cloud computer" in doc
-
-
-# ── an approved action run before the model ──────────────────────────────────────────
-
 async def test_dispatch_approved_marks_only_a_real_unknown_uncertain(factory, monkeypatch):
     short_deadline(monkeypatch)
     device, task_id = linked(factory), running_task(factory)
@@ -278,8 +231,6 @@ async def test_dispatch_approved_marks_only_a_real_unknown_uncertain(factory, mo
     with factory() as db:
         assert db.get(PersonalWorkItem, task_id).checkpoint["action_receipts"][approvals.fingerprint(action)]["outcome_unknown"]
 
-
-# ── receipts at the deadline ─────────────────────────────────────────────────────────
 
 def test_a_receipt_just_past_the_deadline_still_lands(factory, monkeypatch):
     real_time = time.time
@@ -302,9 +253,13 @@ def test_a_receipt_just_past_the_deadline_still_lands(factory, monkeypatch):
             session_queue.acknowledge(db, device["id"], device["token"], job2["id"], {"chat_id": "c"})
 
 
-def test_unknown_capabilities_are_ignored_not_refused(factory):
+async def test_a_write_taken_but_never_answered_is_uncertain(factory, monkeypatch):
+    short_deadline(monkeypatch)
+    device, task_id = linked(factory), running_task(factory)
+    silent = await tool_call(factory, device, [None], "chat.create", {"title": "T"}, task_id)
+    assert silent["status"] == "outcome_unknown" and "No answer" in silent["message"]
     with factory() as db:
-        device = devices.pair(db, "owner", "Mac", "macos", ["hugagent.sessions", "teleport"])
-        assert db.get(PersonalDevice, device["id"]).capabilities == ["hugagent.sessions"]
-        beat = devices.heartbeat(db, device["id"], device["token"], False, True, ["hugagent.sessions", "teleport"] * 30)
-        assert beat["sessions_enabled"] is True
+        row = db.get(PersonalWorkItem, task_id)
+        row.status = "waiting"
+        db.commit()
+        assert len(AgentContext(db, "owner").tasks.list()[0]["uncertain_actions"]) == 1

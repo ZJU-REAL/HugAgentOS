@@ -27,34 +27,28 @@ class AdminSkill(Base):
     skill_content = Column(Text, nullable=False)  # full SKILL.md source text
     display_name = Column(String(255), nullable=False)  # denormalized field, avoids re-parsing
     description = Column(Text, nullable=False)
-    user_intro = Column(
-        Text, nullable=True
-    )  # user-facing intro shown in the capability center (Markdown)
+    user_intro = Column(Text, nullable=True)  # user-facing intro in the capability center (Markdown)
     version = Column(String(50), nullable=False, default="1.0.0")
     tags = Column(JSONType, default=list)
     allowed_tools = Column(JSONType, default=list)
     extra_files = Column(JSONType, default=dict)  # {filename: content}
-    dependencies = Column(
-        JSONType, default=dict
-    )  # {"pip":[...], "npm":[...], "apt":[...], "warnings":[...]}
+    # {"pip":[...], "npm":[...], "apt":[...], "warnings":[...]}
+    dependencies = Column(JSONType, default=dict)
     is_enabled = Column(Boolean, nullable=False, default=True)
-    # Dependency-readiness status: 'ready' = usable; 'installing' = missing packages detected,
-    # admin notified, waiting for a sandbox rebuild to install them (soft-disabled: excluded from
-    # runtime loading, but still shown in the skill list with a status label). Automatically
-    # returns to 'ready' after the admin's sandbox rebuild succeeds.
+    # 'ready' = usable; 'installing' = missing packages, admin notified: soft-disabled (not
+    # loaded at runtime, still listed with a status label) until a sandbox rebuild installs
+    # them; 'rejected' = the admin refused, stays soft-disabled.
     dep_status = Column(String(20), nullable=False, default="ready")
-    # NULL = global skill (created by admin, visible to all users); non-null = a private skill
-    # self-uploaded by a user, visible and usable only to that user.
+    # NULL = global skill (created by admin); otherwise private to the user who uploaded it.
     owner_user_id = Column(String(64), nullable=True)
-    # Non-null = this skill was installed/imported by a plugin (plugin slug); on plugin uninstall
-    # it is deleted precisely by this, without harming user-created skills.
+    # Slug of the plugin that installed it; uninstall deletes exactly these rows.
     # See internal design docs.
     source_plugin = Column(String(100), nullable=True)
     created_at = Column(UTCDateTime(timezone=True), default=utc_now)
     updated_at = Column(UTCDateTime(timezone=True), default=utc_now, onupdate=utc_now)
     created_by = Column(String(64))
-    # Classification used by the correction loop and the case library: which business
-    # module and scene the skill serves, and which department owns it. Free text, editable.
+    # For the correction loop and the case library: business module, scene and owning
+    # department. Free text, editable.
     module_name = Column(String(100), nullable=True)
     scene_name = Column(String(100), nullable=True)
     owner_department = Column(String(100), nullable=True)
@@ -74,14 +68,11 @@ class AdminSkill(Base):
 class SkillDependencyRequest(Base):
     """A "skill missing dependencies, pending admin installation" record.
 
-    If an externally imported user skill is **verified in the sandbox** to
-    actually have missing packages, a pending request is created and the
-    skill is marked ``dep_status='installing'`` (soft-disabled). The admin
-    has two paths: rebuild the sandbox (re-probe after the rebuild; only
-    dependencies that are truly installed get set to ``satisfied`` and the
-    skill restored to ``ready``); or reject (``rejected`` + reason, the
-    skill stays soft-disabled with ``dep_status='rejected'``, and the reason
-    is surfaced to the user).
+    Created when an imported user skill is **verified in the sandbox** to miss
+    packages; the skill becomes ``dep_status='installing'``. The admin either
+    rebuilds the sandbox (re-probed: only dependencies truly installed turn
+    ``satisfied`` and the skill ``ready``) or rejects it with a reason shown to the
+    user (``dep_status='rejected'``).
     """
 
     __tablename__ = "skill_dependency_requests"
@@ -135,9 +126,7 @@ class AdminMcpServer(Base):
     server_id = Column(String(100), primary_key=True)
     display_name = Column(String(255), nullable=False)
     description = Column(Text, nullable=False, default="")
-    user_intro = Column(
-        Text, nullable=True
-    )  # user-facing intro shown in the capability center (Markdown)
+    user_intro = Column(Text, nullable=True)  # user-facing intro in the capability center (Markdown)
     transport = Column(String(20), nullable=False, default="stdio")
     command = Column(String(500))
     args = Column(JSONType, default=list)
@@ -150,10 +139,9 @@ class AdminMcpServer(Base):
     extra_config = Column(JSONType, default=dict)
     tools_json = Column(JSONType, default=list)  # cached tool list from discovery
     icon = Column(String(500))  # optional icon URL (library path or uploaded asset)
-    # NULL = global MCP (created by admin, visible to all users); non-null = a private remote MCP
-    # self-added by a user, visible and usable only to that user.
+    # NULL = global MCP (created by admin); otherwise a remote MCP private to the user who added it.
     owner_user_id = Column(String(64), nullable=True)
-    # Non-null = this MCP was installed/imported by a plugin (plugin slug); deleted precisely by this on plugin uninstall.
+    # Slug of the plugin that installed it; uninstall deletes exactly these rows.
     source_plugin = Column(String(100), nullable=True)
     created_at = Column(UTCDateTime(timezone=True), default=utc_now)
     updated_at = Column(UTCDateTime(timezone=True), default=utc_now, onupdate=utc_now)
@@ -190,15 +178,11 @@ class McpUserGrant(Base):
 class InstalledPlugin(Base):
     """An installed plugin (bundle) — the single source of truth for uninstall/upgrade.
 
-    A plugin = an installable/removable unit bundling "skills + MCP (+ prompt
-    fragments)"; on install the components are unpacked into ``AdminSkill`` /
-    ``AdminMcpServer`` (each row tagged with ``source_plugin`` = this slug),
-    while this table only records one "install record" + the list of
-    component ids actually persisted, by which uninstall deletes precisely.
-
-    Three sources are supported: in-repo plugin marketplace packages
-    (``extensions/plugins/{default,marketplace}/<slug>/``), imported Claude Code
-    plugins, and imported Codex plugins. See
+    On install the bundled skills and MCPs are unpacked into ``AdminSkill`` /
+    ``AdminMcpServer`` rows tagged with ``source_plugin``; this row records the
+    component ids actually persisted, by which uninstall deletes precisely. Sources:
+    in-repo packages (``extensions/plugins/{default,marketplace}/<slug>/``) and
+    imported Claude Code / Codex plugins. See
     ``internal design docs``.
     """
 
@@ -213,7 +197,7 @@ class InstalledPlugin(Base):
     category = Column(String(64), default="")
     # Library path / URL / inline data-URI (uploaded custom icons, capped at ~200KB by the service layer)
     icon = Column(Text)
-    # NULL = global plugin (installed by admin, visible to all users); non-null = a user's private install.
+    # NULL = global plugin (installed by admin); otherwise a private install.
     owner_user_id = Column(String(64), nullable=True)
     # builtin (built-in package) / imported_claude (imported CC plugin) / imported_codex (imported Codex plugin)
     source = Column(String(24), nullable=False, default="builtin")
@@ -221,11 +205,8 @@ class InstalledPlugin(Base):
     component_ids = Column(JSONType, default=dict)
     # Import report (imported / adapted / dropped), for front-end display
     import_report = Column(JSONType, default=dict)
-    # UI contributions declared by the manifest (validated shape from
-    # ``plugin_ui_contract``): tool views, canvas tabs, homepage shortcuts,
-    # proxied data sources and self-shipped L2 modules. NULL = the plugin
-    # contributes no interface. Lives on the install record so uninstalling or
-    # disabling the plugin withdraws its UI in the same motion.
+    # UI declared by the manifest (shape validated by ``plugin_ui_contract``); NULL = none.
+    # Kept on the install record so uninstalling or disabling withdraws the UI with it.
     ui_contributions = Column(JSONType)
     created_at = Column(UTCDateTime(timezone=True), default=utc_now)
     updated_at = Column(UTCDateTime(timezone=True), default=utc_now, onupdate=utc_now)
@@ -241,7 +222,9 @@ class InstalledPlugin(Base):
     )
 
 
-# Writes to admin_mcp_servers / admin_skills bump the cross-worker capability revision.
+# Writes to admin_mcp_servers / admin_skills / evolution_agent_profiles move the
+# cross-worker capability revision; writes that can revoke a grant move the access revision.
 import core.db.capability_revision  # noqa: E402,F401
+import core.db.access_revision  # noqa: E402,F401
 # Writes to admin_skills publish the skill to object storage after commit.
 import core.capabilities.skills.store.hooks  # noqa: E402,F401

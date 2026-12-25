@@ -173,7 +173,7 @@ MEM0_GRAPH_ENABLED=false          # L3 图谱（需 Neo4j）
 MEM0_EMBED_URL=http://<embed-host>/v1
 MEM0_EMBED_MODEL=qwen3_embedding_8b
 MEM0_EMBED_API_KEY=sk-...
-MEM0_EMBED_DIMS=1024
+MEM0_EMBED_DIMS=                  # 可选目标维度；留空用模型原生维度（自动探测）
 
 # 记忆抽取用 LLM（缺省回落 MODEL_URL / API_KEY / BASE_MODEL_NAME）
 MEMORY_MODEL_NAME=...

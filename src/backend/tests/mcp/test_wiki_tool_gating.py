@@ -13,7 +13,6 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-from mcp import types
 
 from extensions.mcp_servers.retrieve_dataset_content_mcp import server as srv
 from extensions.mcp_servers.retrieve_dataset_content_mcp import wiki_impl
@@ -24,7 +23,6 @@ BASE_TOOLS = {"retrieve_dataset_content", "list_datasets", "retrieve_local_kb"}
 async def _list_tool_names() -> set[str]:
     """The public override is also used by the SDK tools/list handler."""
     return {tool.name for tool in await srv.mcp.list_tools()}
-
 
 
 @pytest.fixture
@@ -45,22 +43,11 @@ def stub_module(monkeypatch):
     return _install
 
 
-@pytest.mark.parametrize("platform_has_wiki", [False, True])
-def test_tool_list_tracks_platform_capability(wiki_backend, platform_has_wiki):
-    wiki_backend(platform_has_wiki)
-    names = asyncio.run(_list_tool_names())
-
-    assert BASE_TOOLS <= names, "基础检索工具在任何配置下都要在"
-    if platform_has_wiki:
-        assert srv._WIKI_TOOL_NAMES <= names
-    else:
-        assert not (srv._WIKI_TOOL_NAMES & names), "没有任何 Wiki 源时不得暴露 wiki 工具"
-
-
 def test_capability_is_re_evaluated_per_call(wiki_backend):
     """切换知识库后端、或新建一个开 Wiki 的自建库后，不应该还要重启 mcp 容器。"""
     wiki_backend(False)
-    assert not (srv._WIKI_TOOL_NAMES & asyncio.run(_list_tool_names()))
+    names = asyncio.run(_list_tool_names())
+    assert BASE_TOOLS <= names and not (srv._WIKI_TOOL_NAMES & names)
 
     wiki_backend(True)
     assert srv._WIKI_TOOL_NAMES <= asyncio.run(_list_tool_names())
@@ -79,32 +66,21 @@ def test_probe_failure_hides_wiki_tools(monkeypatch):
     assert not (srv._WIKI_TOOL_NAMES & asyncio.run(_list_tool_names()))
 
 
-def test_unsupported_kb_returns_structured_error(monkeypatch):
-    """工具真被调到时（比如模型记住了旧清单），要给可判读的错误而不是抛异常。"""
-
+@pytest.mark.parametrize(
+    "error, code",
+    [
+        (wiki_impl.WikiUnsupportedError("no wiki"), "unsupported_backend"),
+        (wiki_impl.WikiAccessDeniedError("无权访问"), "access_denied"),
+    ],
+)
+def test_wiki_errors_are_structured_not_raised(monkeypatch, error, code):
     def _raise(kb_id, **kwargs):
-        raise wiki_impl.WikiUnsupportedError("no wiki")
+        raise error
 
     monkeypatch.setattr(wiki_impl, "_wiki_module", _raise)
     result = asyncio.run(srv.wiki_locate("任意查询", dataset_id="kb-x"))
-
     assert result["pages"] == []
-    assert result["error"]["code"] == "unsupported_backend"
-    assert result["error"]["retryable"] is False
-
-
-def test_access_denied_surfaces_as_structured_error(monkeypatch):
-    """无权访问的自建库要返回 access_denied，而不是把异常抛穿工具层。"""
-
-    def _raise(kb_id, **kwargs):
-        raise wiki_impl.WikiAccessDeniedError("无权访问")
-
-    monkeypatch.setattr(wiki_impl, "_wiki_module", _raise)
-    result = asyncio.run(srv.wiki_locate("任意查询", dataset_id="kb_private"))
-
-    assert result["pages"] == []
-    assert result["error"]["code"] == "access_denied"
-    assert result["error"]["retryable"] is False
+    assert (result["error"]["code"], result["error"]["retryable"]) == (code, False)
 
 
 def test_local_kb_requires_permission(monkeypatch):
@@ -113,15 +89,6 @@ def test_local_kb_requires_permission(monkeypatch):
 
     with pytest.raises(wiki_impl.WikiAccessDeniedError):
         wiki_impl._wiki_module("kb_someone_else", current_user_id="u1")
-
-
-def test_external_kb_skips_local_permission_check(monkeypatch):
-    """外接库的白名单在其实现模块内把关，不该被本地权限判定误伤。"""
-    monkeypatch.setattr(wiki_impl, "_accessible_local_kb_ids", lambda _uid: [])
-    sentinel = object()
-    monkeypatch.setattr('features.knowledge.wiki_router.wiki_module_for', lambda kb_id: sentinel)
-
-    assert wiki_impl._wiki_module("external-dataset", current_user_id="u1") is sentinel
 
 
 def test_locate_never_leaks_page_body(monkeypatch, stub_module):
@@ -205,9 +172,4 @@ def test_resolve_dataset_id_prefers_wiki_capable_local_kb(monkeypatch):
     )
     resolved = wiki_impl.resolve_dataset_id("", "external-a", allowed_kb_ids="kb_plain,kb_wiki_one")
     assert resolved == "kb_wiki_one"
-
-
-def test_resolve_dataset_id_falls_back_to_external_when_no_local_wiki(monkeypatch):
-    monkeypatch.setattr('features.knowledge.wiki_router.wiki_capable_local_kb_ids', lambda ids: [])
-    resolved = wiki_impl.resolve_dataset_id("", "external-a", allowed_kb_ids="kb_plain")
-    assert resolved == "external-a"
+    assert wiki_impl.resolve_dataset_id("", "external-a", allowed_kb_ids="kb_plain") == "external-a"

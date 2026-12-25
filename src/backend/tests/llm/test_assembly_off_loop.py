@@ -9,11 +9,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.harness.registry import execution_account
-from core.harness.registry import run_capabilities
+from core.harness.registry import execution_account, run_capabilities
 from core.llm.factory.models import RequiredCapabilities, StickyCapabilities
 from core.llm.factory.request import AgentRequest
 from core.llm.factory.selection import capabilities as factory_capabilities
+from core.llm.factory.selection import sticky_capabilities as sticky_phase
+from core.llm.factory.turn_inputs import TurnInputs
 
 LOG = logging.getLogger(__name__)
 
@@ -26,21 +27,20 @@ class _Agent:
     kb_ids: list = field(default_factory=list)
 
 
-async def _run_watching_loop(coro, ticks):
-    """Run ``coro`` while a ticker counts how often the loop got to run."""
-    stop = asyncio.Event()
-
-    async def ticker():
-        while not stop.is_set():
-            ticks.append(time.perf_counter())
-            await asyncio.sleep(0.005)
-
-    task = asyncio.create_task(ticker())
-    try:
-        return await coro
-    finally:
-        stop.set()
-        await task
+async def resolve_sticky(request, inputs=None, required=None, *, manual_invoke=True):
+    """Run the sticky-capability phase; return its result and the event loop's thread."""
+    (sticky,) = await sticky_phase.sticky_capabilities(
+        request,
+        inputs or TurnInputs(),
+        _elapsed=lambda: "",
+        _eval_scope=None,
+        _log=LOG,
+        _mode_manual_invoke=manual_invoke,
+        _note_unavailable=lambda message: None,
+        required=required or RequiredCapabilities(),
+        sticky=StickyCapabilities(),
+    )
+    return sticky, threading.get_ident()
 
 
 def test_desktop_subagent_skill_download_does_not_stall_the_loop(monkeypatch):
@@ -61,27 +61,27 @@ def test_desktop_subagent_skill_download_does_not_stall_the_loop(monkeypatch):
         current_user_id="owner",
         user_agent=_Agent(skill_ids=["kept", "missing"]),
     )
-    ticks = []
 
     async def run():
-        loop_thread = threading.get_ident()
-        await _run_watching_loop(
-            phase.subagent_bindings(request, _api_scope=None, _elapsed=lambda: "", _log=LOG),
-            ticks,
+        task = asyncio.create_task(
+            phase.subagent_bindings(request, _api_scope=None, _elapsed=lambda: "", _log=LOG)
         )
-        return loop_thread
+        ticks = 0
+        while not task.done():
+            await asyncio.sleep(0.005)
+            ticks += 1
+        await task
+        return threading.get_ident(), ticks
 
-    loop_thread = asyncio.run(run())
+    loop_thread, ticks = asyncio.run(run())
     assert threads and threads[0] != loop_thread
     # The loop kept serving other work for the whole download.
-    assert len(ticks) >= 20, len(ticks)
+    assert ticks >= 20
     assert request.enabled_skill_ids == ["kept"]
     assert request.user_agent.skill_ids == ["kept"]
 
 
 def test_desktop_default_skills_resolve_off_the_loop(monkeypatch):
-    from core.llm.factory.selection import sticky_capabilities as phase
-
     threads = {}
 
     def ambient():
@@ -92,33 +92,18 @@ def test_desktop_default_skills_resolve_off_the_loop(monkeypatch):
         threads["defaults"] = threading.get_ident()
         return [s for s in skill_ids if s != "b"]
 
-    monkeypatch.setattr(phase, "has_run_capabilities", lambda: True)
+    monkeypatch.setattr(sticky_phase, "has_run_capabilities", lambda: True)
     monkeypatch.setattr(run_capabilities, "plugin_skill_defaults", defaults)
     monkeypatch.setattr(factory_capabilities, "effective_main_available_skills", ambient)
     request = AgentRequest(current_user_id="owner")
 
-    async def run():
-        await phase.sticky_capabilities(
-            request,
-            _elapsed=lambda: "",
-            _eval_scope=None,
-            _log=LOG,
-            _mode_manual_invoke=True,
-            _note_unavailable=lambda message: None,
-            required=RequiredCapabilities(),
-            sticky=StickyCapabilities(),
-        )
-        return threading.get_ident()
-
-    loop_thread = asyncio.run(run())
+    _, loop_thread = asyncio.run(resolve_sticky(request))
     assert request.enabled_skill_ids == ["a"]
     assert threads["ambient"] != loop_thread and threads["defaults"] != loop_thread
 
 
 @pytest.mark.parametrize("required_kind", ["plugin", "skill", "connector"])
 def test_ambient_defaults_for_explicit_selections_resolve_off_the_loop(monkeypatch, required_kind):
-    from core.llm.factory.selection import sticky_capabilities as phase
-
     threads = []
 
     def record(result):
@@ -128,7 +113,7 @@ def test_ambient_defaults_for_explicit_selections_resolve_off_the_loop(monkeypat
 
         return resolve
 
-    monkeypatch.setattr(phase, "has_run_capabilities", lambda: False)
+    monkeypatch.setattr(sticky_phase, "has_run_capabilities", lambda: False)
     monkeypatch.setattr(factory_capabilities, "effective_main_available_skills", record(["ambient"]))
     monkeypatch.setattr(factory_capabilities, "default_mcp_ids", record(["catalog-mcp"]))
     required = RequiredCapabilities()
@@ -140,20 +125,7 @@ def test_ambient_defaults_for_explicit_selections_resolve_off_the_loop(monkeypat
         required.connector_ids = ["picked-mcp"]
     request = AgentRequest(current_user_id="owner")
 
-    async def run():
-        await phase.sticky_capabilities(
-            request,
-            _elapsed=lambda: "",
-            _eval_scope=None,
-            _log=LOG,
-            _mode_manual_invoke=True,
-            _note_unavailable=lambda message: None,
-            required=required,
-            sticky=StickyCapabilities(),
-        )
-        return threading.get_ident()
-
-    loop_thread = asyncio.run(run())
+    _, loop_thread = asyncio.run(resolve_sticky(request, required=required))
     assert threads and loop_thread not in threads
     expected = {
         "plugin": (["ambient", "ps"], ["catalog-mcp", "pm"]),

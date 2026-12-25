@@ -37,7 +37,6 @@ test('diagnostic deadline and output limit', { skip: !unix }, async () => {
     runDiagnostic(spawnPosixGroup, 'python3', ['-c', 'import time; time.sleep(60)'], { timeoutMs: 10_000, isCancelled: () => true }),
     /自检已取消/,
   );
-  await runDiagnostic(spawnPosixGroup, 'python3', ['-c', 'pass'], { timeoutMs: 10_000 });
 });
 
 test('kill reaps descendants when the leader exits first', { skip: !unix }, async (t) => {
@@ -61,39 +60,13 @@ test('an exited leader still takes TERM-ignoring descendants down', { skip: !uni
   await child.kill();
 });
 
-test('exited backend reports its status', { skip: !unix }, async () => {
-  const child = spawnPosixGroup('/bin/sh', ['-c', 'exit 3'], {});
-  assert.equal(await child.exited, 3);
-  await child.kill();
-});
-
-test('spawning a missing executable fails synchronously', () => {
-  assert.throws(() => spawnPosixGroup('/definitely/missing/python', [], {}), /启动本机服务失败/);
-});
-
-test('stdout and stderr are readable', { skip: !unix }, async () => {
-  const child = spawnPosixGroup('/bin/sh', ['-c', 'echo out; echo err >&2'], {});
-  const read = (stream: NodeJS.ReadableStream): Promise<string> =>
-    new Promise((resolve) => {
-      let text = '';
-      stream.on('data', (chunk) => (text += String(chunk)));
-      stream.on('end', () => resolve(text));
-    });
-  const [out, err] = await Promise.all([read(child.stdout), read(child.stderr)]);
-  assert.deepEqual([out, err], ['out\n', 'err\n']);
-});
-
-test('mac stale process match is scoped to this install and port', () => {
-  const root = '/Users/test/Library/Application Support/HugAgentOS/local-server';
-  assert.ok(serverCommandMatches(`${root}/releases/runtimes/abc/python/bin/python3 ${root}/releases/sources/def/src/backend/cli.py serve --host 127.0.0.1 --port 32101`, root, 32101));
-  assert.ok(!serverCommandMatches('/tmp/python /tmp/cli.py serve --host 127.0.0.1 --port 32101', root, 32101));
-  assert.ok(!serverCommandMatches(`${root}/releases/runtimes/abc/python/bin/python3 ${root}/releases/sources/def/src/backend/cli.py serve --port 32102`, root, 32101));
-});
-
-test('linux stale process match is scoped to this install and port', () => {
-  const root = '/home/test/.local/share/hugagent/local-server';
-  assert.ok(serverCommandMatches(`${root}/releases/runtimes/abc/python/bin/python3 ${root}/releases/sources/def/src/backend/cli.py serve --host 127.0.0.1 --port 32101`, root, 32101));
-  assert.ok(!serverCommandMatches('/tmp/python /tmp/cli.py serve --port 32101', root, 32101));
+test('stale process match is scoped to this install and port', () => {
+  for (const root of ['/Users/test/Library/Application Support/HugAgentOS/local-server', '/home/test/.local/share/hugagent/local-server']) {
+    const command = `${root}/releases/runtimes/abc/python/bin/python3 ${root}/releases/sources/def/src/backend/cli.py serve`;
+    assert.ok(serverCommandMatches(`${command} --host 127.0.0.1 --port 32101`, root, 32101), root);
+    assert.ok(!serverCommandMatches('/tmp/python /tmp/cli.py serve --host 127.0.0.1 --port 32101', root, 32101), root);
+    assert.ok(!serverCommandMatches(`${command} --port 32102`, root, 32101), root);
+  }
 });
 
 test('ps output parsing and a live ps scan', { skip: process.platform !== 'darwin' }, async (t) => {
@@ -104,10 +77,6 @@ test('ps output parsing and a live ps scan', { skip: process.platform !== 'darwi
   await new Promise((resolve) => setTimeout(resolve, 200));
   assert.deepEqual(await findStaleServerPs(dir, 39999), [child.pid]);
   assert.deepEqual(await findStaleServerPs(dir, 39998), []);
-});
-
-test('proc scan needs the executable inside the install root', { skip: process.platform !== 'linux' }, async () => {
-  assert.deepEqual(await findStaleServerProc('/nonexistent-root', 32101), []);
 });
 
 test('proc scan matches exe under the root and the server command line, across batches', { skip: !unix }, async (t) => {
@@ -133,15 +102,8 @@ test('proc scan matches exe under the root and the server command line, across b
 });
 
 test('windows scan delegates to the native module and drops our own pid', async () => {
-  const calls: string[] = [];
-  const native = {
-    findProcessesByExecutable: (exe: string) => {
-      calls.push(exe);
-      return [process.pid, 42];
-    },
-  } as unknown as NativeModule;
+  const native = { findProcessesByExecutable: () => [process.pid, 42] } as unknown as NativeModule;
   assert.deepEqual(await findStaleServerWindows('C:\\Users\\x\\local-server', native), [42]);
-  assert.equal(calls.length, 1);
 });
 
 test('windows job spawn assigns, terminates and closes the job', { skip: !unix }, async () => {

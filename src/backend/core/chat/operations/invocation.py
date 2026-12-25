@@ -46,8 +46,10 @@ def resolve_explicit_capability_invocation(
         )
         if installed is None:
             from core.harness.capability_errors import CapabilityError
-            from core.harness.registry.run_capabilities import cloud_plugin_selection
-            from core.harness.registry.run_capabilities import has_run_capabilities
+            from core.harness.registry.run_capabilities import (
+                cloud_plugin_selection,
+                has_run_capabilities,
+            )
 
             try:
                 cloud_plugin = (
@@ -120,9 +122,7 @@ def resolve_explicit_capability_invocation(
         # An owned desktop installation may be missing files or temporarily
         # disabled. Retain its selection for an explanatory answer, without
         # granting anything the resolver rejected. Foreign identities still fail.
-        owned = set()
-        if has_run_capabilities():
-            owned = owned_identities(user_id)
+        owned = owned_identities(user_id) if has_run_capabilities() else set()
         rejected = [("skill", name) for name in unavailable_skills] + [
             ("mcp", name) for name in unavailable_mcps
         ]

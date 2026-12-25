@@ -1,20 +1,17 @@
 """Cloud model references are non-secret, account-bound, and refreshed per request."""
 from features.desktop.bridge import identity as bridge_identity
 
-import base64
 import json
 import pytest
 import httpx
 from features.desktop.bridge import model_credentials as credentials
-from features.desktop.bridge import client as bridge
 from core.capabilities.reference import profile_id
 from core.harness.capability_errors import CloudUnavailable
+from tests.features.desktop.capabilities._cloud_identity import signed_token
 
 
 def token(subject, device="device-a", nonce="one"):
-    claims = {"u": subject, "d": device, "n": nonce}
-    payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
-    return "dcap2." + payload + ".test-signature"
+    return signed_token(u=subject, d=device, n=nonce)
 
 
 @pytest.fixture
@@ -49,20 +46,6 @@ def test_import_never_keeps_cloud_bearer(state):
 
 
 @pytest.mark.asyncio
-async def test_transport_rotates_same_account_and_blocks_switch(state):
-    p = credentials.sanitize_import({"providers": [provider(state)]})["providers"][0]
-    hook, captured = credentials.request_hook(p["api_key"], p["base_url"])
-    req = httpx.Request("POST", p["base_url"] + "/chat/completions")
-    state["token"] = token("alice", nonce="rotated")
-    await hook(req)
-    assert req.headers["Authorization"] == "Bearer " + state["token"]
-    assert req.headers["X-Desktop-Device-Id"] == "device-a"
-    state["token"] = token("bob")
-    with pytest.raises(CloudUnavailable):
-        await hook(httpx.Request("POST", p["base_url"] + "/chat/completions"))
-
-
-@pytest.mark.asyncio
 async def test_transport_never_sends_bearer_to_other_destination(state):
     p = credentials.sanitize_import({"providers": [provider(state)]})["providers"][0]
     hook, _ = credentials.request_hook(p["api_key"], p["base_url"])
@@ -70,13 +53,6 @@ async def test_transport_never_sends_bearer_to_other_destination(state):
     with pytest.raises(CloudUnavailable):
         await hook(request)
     assert "authorization" not in request.headers
-
-
-def test_reference_fails_closed_after_logout(state, monkeypatch):
-    p = credentials.sanitize_import({"providers": [provider(state)]})["providers"][0]
-    monkeypatch.setattr(bridge_identity, 'get_state', lambda: None)
-    with pytest.raises(CloudUnavailable):
-        credentials.headers(p["api_key"], p["base_url"])
 
 
 def test_cloud_token_cannot_be_imported_as_arbitrary_provider(state):

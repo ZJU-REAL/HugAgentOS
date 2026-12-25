@@ -11,19 +11,13 @@ from core.infra.responses import generate_trace_id
 
 logger = logging.getLogger(__name__)
 
-
 def new_client(transport=None):
     """A delivery client; the worker keeps one per account so idle uploads reuse the connection."""
-    return httpx.AsyncClient(
-        timeout=httpx.Timeout(8.0, connect=3.0),
-        transport=transport,
-        follow_redirects=False,
-    )
+    return httpx.AsyncClient(timeout=httpx.Timeout(8.0, connect=3.0), transport=transport, follow_redirects=False,)
 
-
-async def deliver_batch(state, batch, *, transport=None, client=None):
+async def deliver_batch(state, batch, *, client=None):
     if client is None:
-        async with new_client(transport) as owned:
+        async with new_client() as owned:
             return await deliver_batch(state, batch, client=owned)
     # Headers and the rejection snapshot must name the same exact token, even
     # if the shell rotates credentials while a queued batch is being prepared.

@@ -14,7 +14,6 @@ from sqlalchemy.orm import Session
 
 router = APIRouter(tags=["workbench workspace"])
 
-
 @router.get("/applications/{key}/packages/{revision}/web/{asset_path:path}")
 def asset(
     key: str,

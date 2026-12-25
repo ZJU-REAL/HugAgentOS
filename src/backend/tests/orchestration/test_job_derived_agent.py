@@ -116,11 +116,14 @@ def test_derived_executor_uses_main_factory_and_independent_prompt(monkeypatch):
     assert closed == ["client"]
 
 
-def test_child_executor_inherits_full_approval(monkeypatch):
+@pytest.mark.asyncio
+async def test_child_executor_inherits_full_approval(monkeypatch):
+    import contextvars
+
     import core.capabilities.agents.builtin as builtins
     import core.llm.factory as factory
     from agentscope.message import AssistantMsg
-    from core.llm.subagents import tool as subagent_tool
+    from core.llm.subagents.execution import run_subagent
 
     captured = []
 
@@ -136,13 +139,17 @@ def test_child_executor_inherits_full_approval(monkeypatch):
 
     monkeypatch.setattr(factory, "create_agent_executor", construct)
     monkeypatch.setattr(builtins, "build_builtin_runtime_profile", lambda *_args: SimpleNamespace())
-    out = subagent_tool._run_subagent_in_thread(
-        "builtin.worker",
-        "worker",
-        "task",
-        "",
-        "user",
-        parent_runtime={"approval_mode": "full", "sandbox_session_id": "sandbox"},
+    # call_subagent starts the child as a task in an empty ContextVar context.
+    out = await asyncio.get_running_loop().create_task(
+        run_subagent(
+            "builtin.worker",
+            "worker",
+            "task",
+            "",
+            "user",
+            parent_runtime={"approval_mode": "full", "sandbox_session_id": "sandbox"},
+        ),
+        context=contextvars.Context(),
     )
     assert out[0] is True
     assert captured[0]["approval_mode"] == "full"
@@ -211,9 +218,14 @@ requests = []
 from features import register_product_tools, register_run_capabilities
 register_product_tools()
 register_run_capabilities()
+# The scripted model counts requests, so keep the first-use thinking-off probe out (as conftest does).
+from core.models import thinking_off
+async def unsettled(endpoint, key): return None
+thinking_off._settle = unsettled
 import core.llm.factory as factory
 from agentscope.message import ToolCallBlock
-from core.llm.tool_permissions import ToolPermissionSpec, PermissionIntent, DOMAIN_APPROVAL
+from core.sandbox.constants import DOMAIN_APPROVAL
+from core.sandbox.permissions.dispatch_models import PermissionIntent, ToolPermissionSpec
 original_factory = factory.create_agent_executor
 checked = []
 async def checked_factory(**kwargs):
@@ -252,6 +264,9 @@ class Handler(BaseHTTPRequestHandler):
 server = ThreadingHTTPServer(('127.0.0.1',0),Handler)
 threading.Thread(target=server.serve_forever,daemon=True).start()
 with SessionLocal() as db:
+    # Tool dispatch reads the job owner's live account policy.
+    db.add(core.db.models.UserShadow(user_id='test-user', username='test-user'))
+    db.commit()
     provider = create_provider(db, display_name='local-test', provider_type='chat',
         base_url=f'http://127.0.0.1:{server.server_port}/v1', api_key='test-only', model_name='local-test',
         extra_config={'context_length':32768,'api_protocol':'chat_completions'})

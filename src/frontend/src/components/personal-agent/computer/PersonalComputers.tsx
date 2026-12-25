@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Button, Switch, message } from 'antd';
-import type { MenuProps } from 'antd';
+import { Button, Switch, message, type MenuProps, Checkbox, Input } from 'antd';
 import { MessageSquare, Plus, Shield, Unplug } from 'lucide-react';
 import { deviceLinkApi, personalApi, type DeviceConsent, type DeviceLinkStatus, type PersonalDevice, errorText } from '../api';
 import { useCanLinkThisComputer } from './useCanLinkThisComputer';
@@ -8,9 +7,8 @@ import { t } from '../../../i18n';
 import { useCanvasStore } from '../../../stores/canvasStore';
 import { MoreMenu, Row, Section, confirmDanger } from '../../ui';
 import './ComputerCanvas';
-import { PairingCard } from './PairingCard';
-import { followLocalLink } from './localLinkFeed';
-import { subscribePersonalChanges } from '../shared/liveFeed';
+import { LOCAL_TARGET_HEADER } from '../../../constants/routes';
+import { followEvents, subscribePersonalChanges } from '../shared/liveFeed';
 import { COMPUTER_CANVAS } from '../../../constants/personalAgent';
 
 /** The change-feed topic for a changed cloud screen (personal_agent/conversation/live.py). */
@@ -20,7 +18,7 @@ interface PersonalComputersProps {
   agentName: string;
   devices: PersonalDevice[];
   /** False until the cloud's device list has loaded: an empty list then means nothing. */
-  devicesLoaded?: boolean;
+  devicesLoaded: boolean;
   status?: string;
   /** What the agent is doing right now, if anything. */
   activity?: string;
@@ -50,7 +48,7 @@ function deviceNote(device: PersonalDevice, local: DeviceLinkStatus | null): Dev
 }
 
 /** The agent's own computer with its screen, then the owner's linked computers. */
-export function PersonalComputers({ agentName, devices, devicesLoaded = true, status, activity, pairing, onPairing, onSessions, onChange }: PersonalComputersProps) {
+export function PersonalComputers({ agentName, devices, devicesLoaded, status, activity, pairing, onPairing, onSessions, onChange }: PersonalComputersProps) {
   const ready = status === 'ready';
   const title = t('{name} 的电脑', { name: agentName });
   const computerNote = status === 'degraded' ? t('连接中断，正在重连') : status === 'recovering' ? t('正在恢复') : status === 'not_provisioned' ? t('等待启动') : t('正在准备');
@@ -82,11 +80,12 @@ export function PersonalComputers({ agentName, devices, devicesLoaded = true, st
       try { const status = await deviceLinkApi.status(fresh); if (live) setLocal(status); }
       catch { if (live) setLocal(null); }
     };
-    const stop = followLocalLink(() => void load());
+    const link = new AbortController();
+    void followEvents('/v1/device-link/events', { [LOCAL_TARGET_HEADER]: 'local' }, link.signal, () => void load());
     const shown = () => { if (document.visibilityState === 'visible') void load(true); };
     document.addEventListener('visibilitychange', shown);
     window.addEventListener('focus', shown);
-    return () => { live = false; stop(); document.removeEventListener('visibilitychange', shown); window.removeEventListener('focus', shown); };
+    return () => { live = false; link.abort(); document.removeEventListener('visibilitychange', shown); window.removeEventListener('focus', shown); };
   }, [canLink]);
 
   // "Performing an action" is named once an action has run for a while: redraw at that moment, not on a timer.
@@ -180,4 +179,26 @@ export function PersonalComputers({ agentName, devices, devicesLoaded = true, st
       {!devices.length && !canPair && !signedOut && <p className="pa-muted">{t('请在桌面客户端中连接')}</p>}
     </Section>
   </>;
+}
+
+interface PairingCardProps { agentName: string; local: DeviceLinkStatus; onConnect: (name: string, consent: Required<DeviceConsent>) => Promise<void>; onClose: () => void }
+
+/** Link this computer: its name and what the agent may do on it. */
+function PairingCard({ agentName, local, onConnect, onClose }: PairingCardProps) {
+  const [name, setName] = useState(local.default_name);
+  const [consent, setConsent] = useState<Required<DeviceConsent>>({ control_enabled: false, sessions_enabled: false });
+  const [connecting, setConnecting] = useState(false);
+  async function connect() {
+    setConnecting(true);
+    try { await onConnect(name.trim(), consent); } finally { setConnecting(false); }
+  }
+  return <div className="pa-card" role="group" aria-label={t('连接这台电脑')}>
+    <header><b>{t('连接这台电脑')}</b></header>
+    <Input autoFocus aria-label={t('电脑名称')} placeholder={t('电脑名称')} value={name} maxLength={100} disabled={connecting} onChange={event => setName(event.target.value)} />
+    <Checkbox checked={consent.control_enabled} disabled={connecting || !local.control_supported} onChange={event => setConsent({ ...consent, control_enabled: event.target.checked })}>
+      {local.control_supported ? t('允许 {name} 控制屏幕、鼠标和键盘', { name: agentName }) : t('此电脑不支持屏幕控制')}</Checkbox>
+    <Checkbox checked={consent.sessions_enabled} disabled={connecting} onChange={event => setConsent({ ...consent, sessions_enabled: event.target.checked })}>{t('允许 {name} 管理本机会话', { name: agentName })}</Checkbox>
+    <div className="pa-actions"><Button type="primary" loading={connecting} disabled={!name.trim()} onClick={() => void connect()}>{connecting ? t('正在连接') : t('连接')}</Button>
+      <Button type="text" disabled={connecting} onClick={onClose}>{t('取消')}</Button></div>
+  </div>;
 }

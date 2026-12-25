@@ -1,5 +1,30 @@
-# 桌面客户端后台预下载（X-Desktop-Update-Mode: background）的全站并发与单连接限速；
-# 手动更新不带该头，不受限。说明见下方 /api/v1/desktop/download/。
+# ── 失控客户端防护（http 级指令：conf.d 文件在 http 上下文被 include）─────────
+# 实测事故：一个会话过期的旧标签页以 40+ req/s 无限重试 /api 并用 keepalive 长连接
+# 占满 worker 连接池，导致外网 /api 整体假死（本机 loopback 正常，极具迷惑性）。
+# 双保险按 IP 兜底：
+#   limit_req  —— 每 IP 30 req/s + burst 60（页面初始化十几个并发调用远够用；
+#                 人类操作不可能持续 30 req/s，只有失控脚本会撞上）→ 429
+#   limit_conn —— 每 IP 最多 60 个并发连接（多路 SSE + 并行调用足够；
+#                 风暴型 keepalive 囤积直接被掐）→ 429
+# 前置了反向代理（如生产 HTTPS 代理容器）时，直连方是代理的内网 IP，全体用户会被
+# 计进同一个限流桶（生产实测：多用户共享 60 并发额度，SSE 长连接占满后全站 429）。
+# 信任内网来源传的 X-Real-IP，把限流计数还原到真实客户端 IP；直连部署（测试机
+# 直接暴露端口）时公网直连方不在信任段、该头不生效，行为不变。
+set_real_ip_from 10.0.0.0/8;
+set_real_ip_from 172.16.0.0/12;
+set_real_ip_from 192.168.0.0/16;
+real_ip_header X-Real-IP;
+
+limit_req_zone $binary_remote_addr zone=api_perip:10m rate=30r/s;
+limit_conn_zone $binary_remote_addr zone=api_conn:10m;
+#   job_cb —— 批量作业回调专用档（见 /api/v1/internal/jobs/ location）。作业是机器对机器
+#             的高频调用，套浏览器那档 30r/s 会被自己打成 429；这档只作用于 job token
+#             鉴权的内部回调路径，不给公开接口放宽。
+limit_req_zone $binary_remote_addr zone=job_cb:10m rate=300r/s;
+#   desktop_update_bg —— 桌面客户端后台预下载（请求头 X-Desktop-Update-Mode: background）的全站并发
+#             上限。发版后所有在线客户端都会预下载，客户端已把开始时间摊到 30 分钟内；这里再给
+#             总量封顶：超出返回 503，客户端 5–15 分钟后重试。用户手动点更新不带该头，不受此限。
+#             空 key 不计数，所以只有后台请求进这个桶。
 map $http_x_desktop_update_mode $desktop_update_background {
     background  "bg";
     default     "";
@@ -16,45 +41,64 @@ server {
     root /usr/share/nginx/html;
     index index.html;
 
+    # backend 上游用「变量 + Docker 内嵌 DNS resolver」：backend 容器被重建（换 IP）时，
+    # nginx 每次按需重新解析、不再缓存死旧 IP，从而避免 502（无需每次重启前端）。
+    # 127.0.0.11 是 Docker 用户自定义网络的内嵌 DNS；valid=10s 控制解析缓存 TTL。
     resolver 127.0.0.11 valid=10s ipv6=off;
     set $backend backend;
     # 只有带 X-Desktop-Update-Mode: background 的请求被限速（其余为 0 即不限）；放在 server 级，
     # 桌面安装包下载经过的每个 location（含 X-Accel 内部跳转后）都继承它。
     limit_rate $desktop_update_rate;
 
+    # index.html 不缓存，确保每次发布后浏览器能拿到最新入口。
+    #
+    # 注意这条 exact-match 只在 URL 字面是 /index.html 时命中——而没人这么访问：
+    # 用户打开的是 `/` 或某个 SPA 路由，走的是下面 `location /` 的 try_files 回退。
+    # 回退出来的 index.html 不带任何 Cache-Control，浏览器就按启发式规则自行缓存，
+    # 于是入口 HTML 会长期指向**旧的**带哈希 bundle：前端明明发布了新版本，用户刷新
+    # 多少次都还是老代码，且老 bundle 文件还在磁盘上、能正常加载，所以完全没有报错
+    # 可循。这就是"改了没生效"反复出现的真正原因，必须两处都设。
     location = /index.html {
         try_files $uri =404;
         add_header Cache-Control "no-store, no-cache, must-revalidate" always;
+        # Block host HTML below an external ancestor, including nested frames.
+        add_header Content-Security-Policy "frame-ancestors 'self'" always;
     }
 
+    # 带内容哈希的静态资源（JS/CSS）长期缓存
     location /assets/ {
         try_files $uri =404;
         add_header Cache-Control "public, max-age=31536000, immutable" always;
     }
 
+    # 操作手册 PDF 静态文件（来自共享 volume）
     location /docs/manual/ {
         alias /usr/share/nginx/html/docs/manual/;
         try_files $uri =404;
         add_header Cache-Control "no-cache" always;
     }
 
+    # 页面配置图片资产（logo / favicon，来自共享 volume）
     location /docs/page_config/ {
         alias /usr/share/nginx/html/docs/page_config/;
         try_files $uri =404;
         add_header Cache-Control "no-cache" always;
     }
 
+    # 其余路径（SPA fallback）
     location / {
         try_files $uri $uri/ /index.html;
-        # The entry HTML reached by SPA fallback is index.html and must be just
-        # as uncacheable — the `location = /index.html` block above only matches
-        # that literal URL, which nobody requests. Without this, browsers cache
-        # the entry document heuristically and keep loading a stale hashed
-        # bundle: the deploy looks successful and the user still runs old code.
+        # The SPA entry reached by fallback (`/`, `/chat/...`, any route) must be
+        # as uncacheable as /index.html itself — it *is* index.html. Hashed
+        # assets under /assets/ keep their immutable long cache; only the
+        # document that names them is revalidated.
         add_header Cache-Control "no-store, no-cache, must-revalidate" always;
+        # Block host HTML below an external ancestor, including nested frames.
+        add_header Content-Security-Policy "frame-ancestors 'self'" always;
     }
 
-    # 用户站点托管（对话建站）：/site/<slug>/… 原样反代给后端公开托管路由
+    # 用户站点托管（对话建站）：/site/<slug>/… 原样反代给后端公开托管路由，
+    # 由后端按 slug 从存储取文件并控制可见性/缓存/CSP 头。
     location /site/ {
         proxy_pass http://$backend:${BACKEND_PORT};
         proxy_set_header Host $host;
@@ -65,6 +109,22 @@ server {
         proxy_send_timeout 60s;
     }
 
+    # Persisted application MCP; preserve protocol and authorization headers.
+    location /applications-mcp/ {
+        proxy_pass http://$backend:${BACKEND_PORT};
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffering off;
+        proxy_cache off;
+        client_max_body_size 64k;
+        proxy_read_timeout 60s;
+    }
+
+    # 管理员上传技能包（zip 可达 200MB：ppt-master 等大型多文件技能整包导入）。
+    # 单独开一条 location，避免把通用 /api/ 上传上限也抬到 200MB（普通附件仍保持 50m）。
     location = /api/v1/admin/skills/upload {
         rewrite ^/api/(.*)$ /$1 break;
         proxy_pass http://$backend:${BACKEND_PORT};
@@ -73,31 +133,100 @@ server {
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_read_timeout 300s;
-        proxy_send_timeout 300s;
+        proxy_read_timeout 600s;
+        proxy_send_timeout 600s;
     }
 
-    # 桌面安装包下载：后端只校验文件名，文件由 nginx 从只读挂载的发布目录直接发送
-    # （X-Accel-Redirect + sendfile，支持 Range 续传）。后台预下载最多 10 个并发、每个 1 MB/s，
-    # 超出返回 503，客户端稍后重试。
-    location ^~ /api/v1/desktop/download/ {
-        limit_conn desktop_update_bg 10;
-        limit_conn_status 503;
-        # 标记本请求经过了校验；内部跳转保留它，下面的回退 location 据此拒绝外部直访。
-        set $desktop_release_checked 1;
+    # 批量作业回调 —— 沙箱里的作业脚本经此回后端（派子作业 / 写台账 / 报进度）。
+    # 必须与浏览器流量分开限流：作业是**机器对机器**的高频调用，一个 concurrency=8 的
+    # 作业瞬间就能打出上千次回调，而浏览器那档是 30r/s。实测共用一档的后果是回调被 429，
+    # 连 runner 上报终态的那一发也被拒，作业永远停在 running。
+    # 这里放宽到 300r/s（burst 600）；鉴权仍是 job token，不因限流放宽而变松。
+    location /api/v1/internal/jobs/ {
+        limit_req zone=job_cb burst=600 nodelay;
+        limit_conn api_conn 200;
+        limit_req_status 429;
+        limit_conn_status 429;
+        rewrite ^/api/(.*)$ /$1 break;
+        proxy_pass http://$backend:${BACKEND_PORT};
+        client_max_body_size 0;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffering off;
+        proxy_read_timeout 600s;
+        proxy_send_timeout 600s;
+    }
+
+    # API proxy — port resolved from BACKEND_PORT env var at container startup
+    location ~ ^/api/v1/plugin-resources/[A-Za-z0-9_-]+/stream$ {
+        rewrite ^/api/(.*)$ /$1 break;
+        proxy_pass http://$backend:${BACKEND_PORT};
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 600s;
+        proxy_buffering off;
+    }
+
+    # Personal Agent live screen (WebSocket). The single-use ticket stays out of the access log.
+    location = /api/v1/personal-agent/computer/stream/ws {
+        access_log off;
+        rewrite ^/api/(.*)$ /$1 break;
+        proxy_pass http://$backend:${BACKEND_PORT};
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        proxy_buffering off;
+    }
+
+    # Package-only capability URLs must not leak their short-lived ticket to logs.
+    location ^~ /api/v1/plugin-resource-assets/ {
+        access_log off;
+        error_log /dev/null;
         rewrite ^/api/(.*)$ /$1 break;
         proxy_pass http://$backend:${BACKEND_PORT};
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_cache off;
+        limit_req zone=api_perip burst=60 nodelay;
+        limit_conn api_conn 60;
+    }
+
+    # 桌面安装包下载：后端只校验文件名，文件由 nginx 从只读挂载的发布目录直接发送
+    # （X-Accel-Redirect + sendfile，支持 Range 续传），大文件不占后端 worker。
+    # 后台预下载：全站最多 10 个并发、每个 1 MB/s，发版时总共最多占约 10 MB/s 出口带宽。
+    location ^~ /api/v1/desktop/download/ {
+        limit_req zone=api_perip burst=60 nodelay;
+        limit_conn api_conn 60;
+        limit_conn desktop_update_bg 10;
+        limit_req_status 429;
+        limit_conn_status 503;
+        # 标记本请求经过了校验；内部跳转保留它，下面的回退 location 据此拒绝外部直访。
+        set $desktop_release_checked 1;
+        rewrite ^/api/(.*)$ /$1 break;
+        proxy_pass http://$backend:${BACKEND_PORT};
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header X-Desktop-Release-Accel 1;
         proxy_buffering off;
         proxy_cache off;
-        proxy_read_timeout 300s;
+        proxy_read_timeout 600s;
     }
 
-    # 只能由上面的 X-Accel-Redirect 进入；挂载里找不到文件时回到后端直接发送。
+    # 只能由上面的 X-Accel-Redirect 进入。发布目录挂在 docker-compose 的 frontend 服务；
+    # 自定义了 DESKTOP_RELEASE_DIR 导致这里找不到文件时，回到后端直接发送。
     location ^~ /_desktop_release/ {
         internal;
         alias /srv/desktop_release/;
@@ -110,30 +239,43 @@ server {
         }
         rewrite ^/_desktop_release/(.*)$ /v1/desktop/download/$1 break;
         proxy_pass http://$backend:${BACKEND_PORT};
-        proxy_set_header Host $host;
+        proxy_set_header Host $http_host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_buffering off;
-        proxy_read_timeout 300s;
+        proxy_read_timeout 600s;
     }
 
     location /api/ {
+        # 失控客户端防护（见文件顶部 zone 定义）：超限返回 429，
+        # 正常前端会话（含多路 SSE 长连接）远达不到阈值。
+        limit_req zone=api_perip burst=60 nodelay;
+        limit_conn api_conn 60;
+        limit_req_status 429;
+        limit_conn_status 429;
+        # 变量 proxy_pass 不会做 location 前缀替换，需用 rewrite 显式剥掉 /api/
+        # （等价于原先 `proxy_pass http://backend:PORT/;` 的去前缀效果）
         rewrite ^/api/(.*)$ /$1 break;
         proxy_pass http://$backend:${BACKEND_PORT};
-        # 不设固定上传上限：由后端按权限配置校验（非上传请求仍受 MAX_REQUEST_SIZE 约束）
+        # 网关不设固定上传上限：单文件上限由后台权限配置决定，
+        # 后端按配置校验并返回带原因的 413；非上传的 JSON 请求仍受后端 MAX_REQUEST_SIZE 约束。
         client_max_body_size 0;
-        proxy_set_header Host $host;
+        proxy_set_header Host $http_host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
 
+        # 禁用缓冲，保证 SSE 流式输出实时透传
         proxy_buffering off;
         proxy_cache off;
-        proxy_read_timeout 300s;
-        proxy_send_timeout 300s;
+        proxy_read_timeout 600s;
+        proxy_send_timeout 600s;
     }
 
+    # FastAPI 内置文档：Swagger UI / ReDoc / OpenAPI schema
+    # Swagger UI 的 HTML 内硬编码 url:"/openapi.json"，必须在同源根路径下能拿到，
+    # 因此直接代理这三个路径到后端，而不是走 /api/ 前缀。
     location = /openapi.json {
         proxy_pass http://$backend:${BACKEND_PORT}/openapi.json;
         proxy_set_header Host $host;
@@ -163,6 +305,8 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 
+    # Mock SSO proxy — backend serves the login page directly
+    # 前缀映射到自身（/mock-sso/ → /mock-sso/），变量上游直接透传完整 URI 即可。
     location /mock-sso/ {
         proxy_pass http://$backend:${BACKEND_PORT};
         proxy_set_header Host $host;
@@ -171,6 +315,9 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 
+    # 统一登录页：GET /login 渲染 HTML；POST /login、POST /register 表单提交
+    # proxy_pass 上游含变量且带 URI 时 nginx 不自动透传 query，需显式拼 $is_args$args
+    # （否则 ?error= / ?tab= 等回跳参数会被丢弃，登录失败提示无法显示）
     location = /login {
         proxy_pass http://$backend:${BACKEND_PORT}/login$is_args$args;
         proxy_set_header Host $host;
@@ -186,6 +333,7 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 
+    # Security headers
     add_header X-Frame-Options "SAMEORIGIN" always;
     add_header X-Content-Type-Options "nosniff" always;
     add_header X-XSS-Protection "1; mode=block" always;

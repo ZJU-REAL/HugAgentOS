@@ -1,3 +1,4 @@
+import { createRetryIds } from '../utils/retryIds';
 import { create } from 'zustand';
 import { message } from 'antd';
 import { t } from '../i18n';
@@ -34,27 +35,7 @@ interface SideChatState {
   resetForUser: (userId: string | null) => void;
 }
 
-// Stable request ids for uncertain retries (same pattern as useChatFork): a retry after a
-// lost response returns the side chat already created instead of making a second one.
-const retryIds = new Map<string, string>();
-
-function newRequestId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  bytes[6] = (bytes[6] & 15) | 64;
-  bytes[8] = (bytes[8] & 63) | 128;
-  const hex = Array.from(bytes, (value) => value.toString(16).padStart(2, '0')).join('');
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-}
-
-function requestIdFor(key: string): string {
-  const prior = retryIds.get(key);
-  if (prior) return prior;
-  if (retryIds.size >= 100) retryIds.delete(retryIds.keys().next().value!);
-  const id = newRequestId();
-  retryIds.set(key, id);
-  return id;
-}
+const retryIds = createRetryIds();
 
 const timeOf = (value: string | null | undefined) => {
   const ms = value ? Date.parse(value) : NaN;
@@ -135,8 +116,8 @@ export const useSideChatStore = create<SideChatState>((set, get) => ({
     const key = JSON.stringify([parentId, anchorMessageId ?? '', quote ? quote.text : `blank:${Date.now()}`]);
     set((s) => ({ opening: { ...s.opening, [parentId]: true } }));
     try {
-      const side = await createSideChat(parentId, { requestId: requestIdFor(key), anchorMessageId, quote });
-      retryIds.delete(key);
+      const side = await createSideChat(parentId, { requestId: retryIds.idFor(key), anchorMessageId, quote });
+      retryIds.forget(key);
       if (get().userId !== owner) return null;
       set((s) => ({ byParent: upsert(s.byParent, side) }));
       seedChatItem(side);

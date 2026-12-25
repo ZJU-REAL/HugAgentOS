@@ -1,7 +1,5 @@
 import type { StoredSegment, ThinkingBlock } from './messages';
 
-// ── Model management types ──────────────────────────────────────────────────
-
 export type ProviderType = 'chat' | 'embedding' | 'reranker' | 'audio';
 
 export interface ProviderField {
@@ -64,8 +62,6 @@ export interface TestConnectionResult {
   error: string | null;
 }
 
-// ── Service configuration types ────────────────────────────────────────────
-
 export interface SystemConfig {
   config_key: string;
   config_value: string | null;
@@ -82,8 +78,6 @@ export interface SystemConfigGroup {
   label: string;
   items: SystemConfig[];
 }
-
-/* ───── Config platform types ───── */
 
 export interface UsageLogEntry {
   /** 混合架构：该行来自云端、本机执行面还是经 API Key 认证的调用。 */
@@ -127,6 +121,7 @@ export interface ModelPricingItem {
   pricing_id: string;
   model_name: string;
   display_name: string | null;
+  label: string;  // name to show: the pricing's own, else the model's display name
   input_price: number;
   output_price: number;
   currency: string;

@@ -1,132 +1,36 @@
-"""End-to-end service tests for the reviewed MCP marketplace lifecycle."""
-
+"""Shared database, market rows and probe stubs for the MCP marketplace tests."""
 
 from __future__ import annotations
 
-
-from features.marketplace import edition as listing
-
-
-from features.marketplace import mcp_administration
-
-
-from features.marketplace import mcp_installation
-
-
-from features.marketplace import mcp_publishing
-
-
-from features.marketplace import mcp_revalidation
-
-
-from features.marketplace import mcp_submissions
-
-
-from features.marketplace import mcp_versions
-
-
-from features.marketplace import mcp_administration
-
-
-from features.marketplace import mcp_listing
-
-
-from features.marketplace import mcp_curated
-
-
-from features.marketplace import mcp_installation
-
-
-from features.marketplace import mcp_publishing
-
-
-from features.marketplace import mcp_revalidation
-
-
-from features.marketplace import mcp_submissions
-
-
-import asyncio
-
-
-import importlib.util
-
-
-import json
-
-
-import socket
-
-
 from pathlib import Path
 
-
-from types import SimpleNamespace
-
-
-import httpx
-
-
 import pytest
-
-
-from api.routes.v1 import admin_mcp_servers as admin_mcp_routes
-
-
-from api.routes.v1 import me_capabilities as me_capability_routes
-
-
-from core.db.engine import Base
-
-
-from core.db.models import AdminMcpServer
-
-
-from features.marketplace.models import McpMarketInstallation, McpMarketItem, McpMarketSubmission, McpMarketVersion
-
-
-from core.infra.exceptions import BadRequestError, ResourceNotFoundError
-
-
-from core.llm.mcp.client import make_client
-
-
-from core.capabilities.mcp import management as management
-
-
-from core.capabilities.mcp import oauth as oauth_service
-
-
-from core.capabilities.mcp.management import decrypt_mcp_headers, encrypt_legacy_mcp_headers, encrypt_mcp_headers, mask_mcp_headers, materialize_mcp_http_connection, mcp_oauth_bundle_storage_key, mcp_query_secret_storage_key, tool_snapshot_hash, validate_remote_mcp_url
-
-
-from core.capabilities.mcp.oauth_storage import OAuthBundleStorage
-
-
-from core.capabilities.mcp.service import McpServerConfigService
-
-
-from mcp.shared.auth import OAuthToken
-
-
-from sqlalchemy import create_engine
-
-
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
-from tests.db_support import share_factory
 
+from core.capabilities.mcp import oauth
+from core.capabilities.mcp.management import encrypt_mcp_headers, tool_snapshot_hash
+from core.db.engine import Base
+from core.db.models import AdminMcpServer
+from features.marketplace import (
+    mcp_administration,
+    mcp_installation,
+    mcp_publishing,
+    mcp_revalidation,
+    mcp_submissions,
+    mcp_versions,
+)
+from features.marketplace.models import McpMarketItem, McpMarketVersion
+from tests.db_support import memory_engine, share_factory
 
 _IS_CE_TREE = not (Path(__file__).resolve().parents[3] / "edition_ee").exists()
+_PROBE_MODULES = (mcp_installation, mcp_revalidation, mcp_submissions, mcp_publishing)
+_CACHE_MODULES = (mcp_installation, mcp_administration, mcp_versions, mcp_publishing)
 
 
 @pytest.fixture
 def db(monkeypatch):
     # One connection for every thread: marketplace steps run in worker threads.
-    engine = create_engine(
-        "sqlite://", future=True, poolclass=StaticPool, connect_args={"check_same_thread": False}
-    )
-    Base.metadata.create_all(engine)
+    engine = memory_engine()
     Session = sessionmaker(bind=engine, autoflush=False, future=True)
     session = Session()
     share_factory(monkeypatch, Session)
@@ -148,13 +52,13 @@ def _tools(*names: str):
     ]
 
 
-def _private_server(db, *, owner: str = "u1", server_id: str = "umcp_source"):
+def _private_server(db, *, owner: str | None = "u1", server_id: str = "umcp_source", url: str = "https://mcp.example.test/mcp"):
     row = AdminMcpServer(
         server_id=server_id,
         display_name="Acme Search",
         description="Search Acme documents",
         transport="streamable_http",
-        url="https://mcp.example.test/mcp",
+        url=url,
         headers=encrypt_mcp_headers({"Authorization": "Bearer publisher-secret"}),
         tools_json=_tools("search_documents"),
         is_enabled=True,
@@ -165,8 +69,8 @@ def _private_server(db, *, owner: str = "u1", server_id: str = "umcp_source"):
     return row
 
 
-def _approved_market(db, *, tools=None):
-    snapshot = tools or _tools("search_documents")
+def _approved_market(db, *, source="community", url="https://mcp.example.test/mcp", auth_schema=None):
+    snapshot = _tools("search_documents")
     item = McpMarketItem(
         slug="acme-search",
         display_name="Acme Search",
@@ -174,7 +78,7 @@ def _approved_market(db, *, tools=None):
         category="信息检索",
         tags=["search"],
         publisher_name="Acme",
-        source="community",
+        source=source,
         latest_version_id="mcpver_1",
         status="active",
     )
@@ -183,15 +87,9 @@ def _approved_market(db, *, tools=None):
         slug="acme-search",
         version="1.0.0",
         transport="streamable_http",
-        url="https://mcp.example.test/mcp",
-        auth_schema=[
-            {
-                "key": "Authorization",
-                "label": "Authorization",
-                "target": "header",
-                "required": True,
-                "secret": True,
-            }
+        url=url,
+        auth_schema=auth_schema or [
+            {"key": "Authorization", "label": "Authorization", "target": "header", "required": True, "secret": True}
         ],
         tools_json=snapshot,
         tool_hash=tool_snapshot_hash(snapshot),
@@ -202,7 +100,7 @@ def _approved_market(db, *, tools=None):
     return item, version
 
 
-def _patch_probe(monkeypatch, tools=None):
+def _patch_probe(monkeypatch, tools=None, *, skip_validate: bool = False):
     async def _validate(*args, **kwargs):
         return None
 
@@ -211,68 +109,36 @@ def _patch_probe(monkeypatch, tools=None):
             row.tools_json = tools
         return True, ""
 
-    monkeypatch.setattr(mcp_installation, 'validate_remote_mcp_url', _validate)
-    monkeypatch.setattr(mcp_revalidation, 'validate_remote_mcp_url', _validate)
-    monkeypatch.setattr(mcp_submissions, 'validate_remote_mcp_url', _validate)
-    monkeypatch.setattr(mcp_publishing, 'validate_remote_mcp_url', _validate)
-    monkeypatch.setattr(mcp_installation, 'probe_mcp_connectivity', _probe)
-    monkeypatch.setattr(mcp_revalidation, 'probe_mcp_connectivity', _probe)
-    monkeypatch.setattr(mcp_submissions, 'probe_mcp_connectivity', _probe)
-    monkeypatch.setattr(mcp_publishing, 'probe_mcp_connectivity', _probe)
-    monkeypatch.setattr(mcp_installation, 'refresh_mcp_caches', lambda: None)
-    monkeypatch.setattr(mcp_administration, 'refresh_mcp_caches', lambda: None)
-    monkeypatch.setattr(mcp_versions, 'refresh_mcp_caches', lambda: None)
-    monkeypatch.setattr(mcp_publishing, 'refresh_mcp_caches', lambda: None)
+    for mod in _PROBE_MODULES:
+        if not skip_validate:
+            monkeypatch.setattr(mod, "validate_remote_mcp_url", _validate)
+        monkeypatch.setattr(mod, "probe_mcp_connectivity", _probe)
+    for mod in _CACHE_MODULES:
+        monkeypatch.setattr(mod, "refresh_mcp_caches", lambda: None)
 
 
-def _admin_private_market(db, *, auth_schema=None, url: str = "http://mcp:9102/mcp/"):
-    """An admin-published item whose endpoint lives on the deployment's own network."""
-    snapshot = _tools("search_documents")
-    item = McpMarketItem(
-        slug="builtin-search",
-        display_name="联网搜索",
-        description="Built-in search MCP",
-        category="信息检索",
-        tags=["search"],
-        publisher_name="平台",
-        source="admin",
-        latest_version_id="mcpver_builtin",
-        status="active",
+async def submit_server(source):
+    return await mcp_submissions.submit_to_marketplace(
+        source.server_id, owner_user_id="u1", submitter_name="Alice", category="信息检索", version="1.0.0"
     )
-    version = McpMarketVersion(
-        version_id="mcpver_builtin",
-        slug="builtin-search",
-        version="1.0.0",
-        transport="streamable_http",
-        url=url,
-        auth_schema=auth_schema or [],
-        tools_json=snapshot,
-        tool_hash=tool_snapshot_hash(snapshot),
+
+
+def oauth_flow(**fields):
+    """An OAuth install flow of ``u1``, waiting to run."""
+    return oauth.OAuthInstallFlow(**{
+        "flow_id": "flow-under-test", "slug": "", "owner_user_id": "u1", "installed_by": "u1",
+        "auth_method": "oauth2", "credentials": {},
+        "callback_url": "https://agent.example.test/api/v1/mcp-market/oauth/callback", **fields,
+    })
+
+
+async def _install_market(slug: str, owner: str | None = "u2", credentials: dict | None = None, *, installed_by: str | None = None):
+    return await mcp_installation.install_market_item(
+        slug,
+        owner_user_id=owner,
+        installed_by=installed_by or (owner or "admin"),
+        credentials={} if credentials is None else credentials,
     )
-    db.add_all([item, version])
-    db.commit()
-    return item, version
-
-
-def _patch_install_side_effects(monkeypatch, *, resolves_to: str = "172.27.0.4"):
-    """Keep the real URL guard in play while stubbing the network around it."""
-
-    async def _probe(row, **_options):
-        return True, ""
-
-    monkeypatch.setattr(
-        socket,
-        "getaddrinfo",
-        lambda *args, **kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (resolves_to, 9102))],
-    )
-    monkeypatch.setattr(mcp_installation, 'probe_mcp_connectivity', _probe)
-    monkeypatch.setattr(mcp_revalidation, 'probe_mcp_connectivity', _probe)
-    monkeypatch.setattr(mcp_submissions, 'probe_mcp_connectivity', _probe)
-    monkeypatch.setattr(mcp_publishing, 'probe_mcp_connectivity', _probe)
-    monkeypatch.setattr(mcp_installation, 'refresh_mcp_caches', lambda: None)
-    monkeypatch.setattr(mcp_administration, 'refresh_mcp_caches', lambda: None)
-    monkeypatch.setattr(mcp_versions, 'refresh_mcp_caches', lambda: None)
-    monkeypatch.setattr(mcp_publishing, 'refresh_mcp_caches', lambda: None)
 
 
 class MemoryState:

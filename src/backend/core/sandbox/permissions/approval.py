@@ -1,7 +1,6 @@
 """Account approval preferences and dispatch-scoped runtime resolution."""
 
 from __future__ import annotations
-import asyncio
 import logging
 from dataclasses import replace
 from typing import Any, Optional
@@ -13,17 +12,14 @@ logger = logging.getLogger(__name__)
 def normalize_approval_mode(raw: Any) -> str:
     """Coerce a stored or user-supplied preset name onto the known vocabulary."""
     mode = str(raw or "").strip().lower()
-    if mode in APPROVAL_MODES:
-        return mode
-    return APPROVAL_ASK
+    return mode if mode in APPROVAL_MODES else APPROVAL_ASK
 
 
 def resolve_approval_mode(explicit: Any, *, user_id: Optional[str]) -> str:
     """本次运行的权限档：调用方显式给了就用它，否则回落到用户自己存的那一档。
 
-    权限档是**每个用户一份**的设置，任何一个新起 agent 的入口（子智能体、
-    计划步骤、后台作业）都该拿到同一份。靠每个调用点各自透传，漏一个就等于
-    悄悄退回「逐项确认」——用户明明选了「完全放开」，换条路径照样被问。
+    子智能体、计划步骤、后台作业等入口都该走这里；靠各处自己透传，漏一个就等于
+    悄悄退回「逐项确认」。
     """
     if explicit is not None:
         return normalize_approval_mode(explicit)
@@ -47,15 +43,17 @@ def _preset_answers(mode: str, *, dangerous: bool) -> bool:
     return mode == APPROVAL_AUTO and not dangerous
 
 
-async def refresh_runtime(runtime):
-    """Resolve one immutable dispatch policy; a failed read is an error, never a prompt."""
+def resolve_runtime(runtime, current_mode):
+    """One immutable dispatch policy (blocking); a failed read is an error, never a prompt.
+
+    ``current_mode`` answers the account's live preset for the run's chat.
+    """
     if not runtime.account_approver or runtime.default_allow:
         return runtime
-    from core.sandbox.permissions.account import read_account_mode
     from core.sandbox.permissions.dispatch_models import PermissionEnforcementError
 
     try:
-        mode = await asyncio.to_thread(read_account_mode, runtime.user_id, runtime.chat_id)
+        mode = current_mode()
     except Exception as exc:
         raise PermissionEnforcementError("暂时无法读取执行权限，请稍后重试") from exc
     if mode is None:

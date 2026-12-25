@@ -71,13 +71,11 @@ __SHELL_CSS__
   function start(){
     var m = selected();
     var base = (baseEl.value || '').trim();
-    if(needsCloud(m)){
-      if(!/^https?:\/\//i.test(base)){
-        errEl.textContent = '请填写以 http:// 或 https:// 开头的地址';
-        baseEl.classList.add('bad');
-        baseEl.focus();
-        return;
-      }
+    if(needsCloud(m) && !/^https?:\/\//i.test(base)){
+      errEl.textContent = '请填写以 http:// 或 https:// 开头的地址';
+      baseEl.classList.add('bad');
+      baseEl.focus();
+      return;
     }
     if(!localSupported && needsLocal(m)){
       errEl.textContent = UNSUPPORTED;

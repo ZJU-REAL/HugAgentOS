@@ -1,15 +1,16 @@
-"""Remove the retired Batch feature from existing databases.
+"""Remove the retired Batch feature from existing databases (Alembic and SQLite startup).
 
-Used by Alembic and SQLite startup reconciliation. Stop old application
-workers and take a database backup before calling this data retirement.
-Ordinary conversations, uploaded/generated files, plans, automations and
-workflow jobs remain intact. Deleted execution data needs a backup to restore.
+Stop old application workers and back up the database first: deleted execution data
+can only be restored from a backup. Ordinary conversations, files, plans, automations
+and workflow jobs remain intact.
 """
+
 from __future__ import annotations
 
 from typing import Any
 
 import sqlalchemy as sa
+from core.db._sqlite_ddl import autoload_table_getter
 from sqlalchemy.engine import Connection
 
 _FLAGS = {"batch_chat", "batch_mode_active", "disable_batch_plan",
@@ -47,14 +48,8 @@ def _clean(value: Any) -> Any:
 
 def retire_batch_execution(bind: Connection) -> dict[str, int]:
     """Retire only Batch-owned records, in the caller's transaction."""
-    metadata = sa.MetaData()
-    names = set(sa.inspect(bind).get_table_names())
+    names, table = autoload_table_getter(bind)
     report: dict[str, int] = {}
-
-    def table(name: str):
-        if name not in names:
-            return None
-        return sa.Table(name, metadata, autoload_with=bind)
 
     def delete_where(name: str, column: str, values: tuple[str, ...]):
         target = table(name)

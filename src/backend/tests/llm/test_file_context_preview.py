@@ -1,6 +1,20 @@
-"""Regression tests for file_id-only attachment requests and bounded previews."""
-from core.llm.runtime import file_context as file_context_module
+"""Attachments enter a request as file_id handles; nothing blocks the event loop.
+
+Regression for "streaming stopped working": attaching an 8 MB PDF froze the whole backend
+for 79 seconds because the attachment hook parsed it inline.
+"""
+
+import asyncio
+import time
+from types import SimpleNamespace
+
+import pytest
 from core.files import artifact_bytes as shared_artifact_bytes
+from core.files.artifacts import reader as artifact_reader
+from core.files.content import file_parser
+from core.llm.context import attachment_hook
+from core.llm.runtime.file_context import build_file_context
+from tests.orchestration.hook_support import inject_attachments
 
 
 def test_attachment_schema_discards_legacy_content_and_download_url():
@@ -24,10 +38,6 @@ def test_attachment_schema_discards_legacy_content_and_download_url():
 
 
 def test_file_context_injects_handles_without_reading_files(monkeypatch):
-    from core.files.artifacts import reader as artifact_reader
-    from core.files.content import file_parser
-    from core.llm.runtime.file_context import build_file_context
-
     def must_not_run(*args, **kwargs):
         raise AssertionError("attachment context must not download or parse files")
 
@@ -54,16 +64,31 @@ def test_file_context_injects_handles_without_reading_files(monkeypatch):
     assert "正文尚未读取" in context
 
 
-def test_file_context_flags_attachment_without_file_id():
-    from core.llm.runtime.file_context import build_file_context
-
+def test_file_context_flags_a_missing_file_id_and_skips_images():
     context = build_file_context([{"name": "orphan.txt", "mime_type": "text/plain"}])
+    assert "orphan.txt" in context and "缺少 file_id" in context
+    assert build_file_context([{"name": "a.png", "mime_type": "image/png", "file_id": "a"}]) == ""
 
-    assert "orphan.txt" in context
-    assert "缺少 file_id" in context
 
+@pytest.mark.asyncio
+async def test_native_image_injection_does_not_block_the_event_loop(monkeypatch):
+    """On S3/OSS deployments each image is a network round trip plus base64 encoding."""
 
-def test_file_context_is_empty_for_images_only():
-    from core.llm.runtime.file_context import build_file_context
+    def slow_images(image_files, user_id):
+        time.sleep(0.5)
+        return [{"type": "text", "text": "images-injected"}]
 
-    assert build_file_context([{"name": "a.png", "mime_type": "image/png", "file_id": "ua_a"}]) == ""
+    monkeypatch.setattr(attachment_hook, "supports_native_images", lambda state: True)
+    monkeypatch.setattr(attachment_hook, "native_image_content", slow_images)
+    image = {"file_id": "ua_img", "name": "a.png", "mime_type": "image/png"}
+    state = SimpleNamespace(uploaded_files=[image], historical_files=[], user_id="u", context=[])
+
+    injection = asyncio.create_task(inject_attachments(SimpleNamespace(state=state)))
+    ticks = 0
+    while not injection.done():
+        await asyncio.sleep(0.01)
+        ticks += 1
+    await injection
+    assert "images-injected" in str([message.content for message in state.context])
+    # About 50 ticks when the loop is free; one or two when it is blocked.
+    assert ticks >= 10

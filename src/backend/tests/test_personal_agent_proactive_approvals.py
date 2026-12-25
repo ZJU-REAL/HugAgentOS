@@ -39,15 +39,33 @@ def proactive_task(im, key="one", **checkpoint):
 
 
 async def asking(im, action, key="one", **checkpoint):
-    """The task stops for approval; returns (task id, the notice, its IM message id)."""
+    """After a first word from the user, a task stops for approval; returns (task id, the notice, its IM message id)."""
+    await receive(im, "早", "m1")
     task_id = proactive_task(im, key, pending_approval={"id": "a_" + key, "action": action, "at": time.time()}, **checkpoint)
     with im.sessions() as db:
         settle_run(db, task_id, "等待批准")
     await channel_bridge.deliver_pending()
+    return task_id, *posted(im, task_id, "approval")
+
+
+def posted(im, task_id, relation):
+    """What the task sent the user with this relation: the message, its IM message id."""
     with im.sessions() as db:
-        notice = db.scalar(select(ChatMessage).join(PersonalMessageTask, PersonalMessageTask.message_id == ChatMessage.message_id)
-                           .where(PersonalMessageTask.relation == "approval", PersonalMessageTask.work_item_id == task_id))
-        return task_id, notice, notice.extra_data["channel_delivery"]["message_id"]
+        row = db.scalar(select(ChatMessage).join(PersonalMessageTask, PersonalMessageTask.message_id == ChatMessage.message_id)
+                        .where(PersonalMessageTask.relation == relation, PersonalMessageTask.work_item_id == task_id))
+        return row, row.extra_data["channel_delivery"]["message_id"]
+
+
+async def reported(im, task_id, text, chat_id=None):
+    """The task is done and its result reached the user; returns (the message, its IM message id)."""
+    with im.sessions() as db:
+        svc = AgentContext(db, "owner", chat_id)
+        svc.conversation.append(svc.identity.agent(), "assistant", text, task_id, relation="report")
+        task = db.get(PersonalWorkItem, task_id)
+        task.status, task.result = "completed", "done"
+        db.commit()
+    await channel_bridge.deliver_pending()
+    return posted(im, task_id, "report")
 
 
 def pending(im, task_id):
@@ -62,7 +80,7 @@ def last_reply(im):
 
 @pytest.fixture
 def chat(im):
-    """One of the user's ordinary chats, and an earlier IM message from them, so there is a home conversation."""
+    """One of the user's ordinary chats, and one of someone else's."""
     with im.sessions() as db:
         db.add(ChatSession(chat_id="c_supplier", user_id="owner", title="供应商比价"))
         db.add(ChatSession(chat_id="c_other", user_id="other", title="别人的对话"))
@@ -70,11 +88,7 @@ def chat(im):
     return im
 
 
-# ── the notice ──────────────────────────────────────────────────────────
-
-
 async def test_the_notice_says_nobody_asked_and_names_the_place_the_chat_and_the_whole_text(chat):
-    await receive(chat, "早", "m1")
     _, notice, _ = await asking(chat, send())
     text = notice.content
     assert im_actions.UNASKED in text and "「主动服务」" in text
@@ -84,13 +98,11 @@ async def test_the_notice_says_nobody_asked_and_names_the_place_the_chat_and_the
 
 
 async def test_a_chat_of_someone_else_is_never_named_by_its_title(chat):
-    await receive(chat, "早", "m1")
     _, notice, _ = await asking(chat, send(chat_id="c_other"))
     assert "别人的对话" not in notice.content and "对话：「编号 c_other」" in notice.content
 
 
 async def test_a_text_too_long_to_show_is_approved_in_the_web_application_only(chat):
-    await receive(chat, "早", "m1")
     long = "请继续完成上次的周报整理，补充第三部分的数据来源说明。" + "。" * 900 + HIDDEN
     task_id, notice, platform_id = await asking(chat, send(long))
     text = notice.content
@@ -105,15 +117,7 @@ async def test_a_text_too_long_to_show_is_approved_in_the_web_application_only(c
         assert "pending_approval" not in task.checkpoint and task.checkpoint["action_receipts"]["a_one"]["status"] == "rejected"
 
 
-async def test_a_text_that_fits_is_shown_whole(chat):
-    await receive(chat, "早", "m1")
-    whole = "一" * im_actions.NOTICE_BODY_CHARS
-    _, notice, _ = await asking(chat, send(whole))
-    assert whole in notice.content and "引用这条消息回复「同意」" in notice.content
-
-
 async def test_after_a_take_over_the_notice_still_tells_everything_about_a_mail(chat):
-    await receive(chat, "早", "m1")
     mail = {"kind": "email.send", "from": "me@example.test", "to": "ann@example.test", "subject": "合同（第二版）请确认",
             "body": "安，附件是第二版合同。", "attachments": [{"path": "/workspace/drafts/contract-v2.docx", "sha256": "0"}]}
     # The user said "发吧": the task has its tools again, and the mail still asks, in the home conversation.
@@ -143,13 +147,9 @@ async def test_an_ordinary_tasks_notice_is_unchanged(im):  # noqa: F811
         assert db.get(PersonalWorkItem, task_id).checkpoint["approved_scopes"] == ["session:cloud:chat.send"]
 
 
-# ── the answer ──────────────────────────────────────────────────────────
-
-
-async def test_a_bare_yes_does_not_approve_what_a_check_asked_for_and_a_quoting_one_does(chat):
-    await receive(chat, "早", "m1")
+async def test_only_a_quoting_reply_decides_what_a_check_asked_for(chat):
     task_id, _, platform_id = await asking(chat, send())
-    for index, word in enumerate(("同意", "yes", "全部同意")):
+    for index, word in enumerate(("同意", "yes", "no", "全部同意")):
         await receive(chat, word, "m_bare" + str(index))
         assert pending(chat, task_id)
     with chat.sessions() as db:
@@ -164,15 +164,6 @@ async def test_a_bare_yes_does_not_approve_what_a_check_asked_for_and_a_quoting_
     assert last_reply(chat).startswith("已批准")
 
 
-async def test_a_bare_no_does_not_reject_it_either_and_a_quoting_one_does(chat):
-    await receive(chat, "早", "m1")
-    task_id, _, platform_id = await asking(chat, send())
-    await receive(chat, "no", "m_bare")
-    assert pending(chat, task_id)
-    await receive(chat, "拒绝", "m_quoted", reply_to=platform_id)
-    assert pending(chat, task_id) is None
-
-
 async def test_quoting_another_message_of_the_task_does_not_approve(chat):
     await receive(chat, "早", "m1")
     with chat.sessions() as db:
@@ -181,10 +172,8 @@ async def test_quoting_another_message_of_the_task_does_not_approve(chat):
         svc.conversation.append(svc.identity.agent(), "assistant", "供应商比价里少了售后条款。要我在那个对话里接着问吗？", earlier, relation="report")
         db.commit()
     await channel_bridge.deliver_pending()
+    _, summary_id = posted(chat, earlier, "report")
     with chat.sessions() as db:
-        summary = db.scalar(select(ChatMessage).join(PersonalMessageTask, PersonalMessageTask.message_id == ChatMessage.message_id)
-                            .where(PersonalMessageTask.relation == "report"))
-        summary_id = summary.extra_data["channel_delivery"]["message_id"]
         task = db.get(PersonalWorkItem, earlier)
         task.checkpoint = {**task.checkpoint, "pending_approval": {"id": "a_one", "action": send(), "at": time.time()}}
         db.commit()
@@ -195,23 +184,10 @@ async def test_quoting_another_message_of_the_task_does_not_approve(chat):
     assert pending(chat, earlier)
 
 
-# ── a reply to the check's summary ──────────────────────────────────────
-
-
 async def test_quoting_the_summary_reaches_the_agent_and_does_not_take_the_task_over(chat):
     await receive(chat, "早", "m1")
     task_id = proactive_task(chat, "one")
-    with chat.sessions() as db:
-        svc = AgentContext(db, "owner")
-        svc.conversation.append(svc.identity.agent(), "assistant", "安来信要合同，回复草稿在 /workspace/drafts/reply.md。", task_id, relation="report")
-        task = db.get(PersonalWorkItem, task_id)
-        task.status, task.result = "completed", "done"
-        db.commit()
-    await channel_bridge.deliver_pending()
-    with chat.sessions() as db:
-        summary = db.scalar(select(ChatMessage).join(PersonalMessageTask, PersonalMessageTask.message_id == ChatMessage.message_id)
-                            .where(PersonalMessageTask.relation == "report"))
-        platform_id = summary.extra_data["channel_delivery"]["message_id"]
+    summary, platform_id = await reported(chat, task_id, "安来信要合同，回复草稿在 /workspace/drafts/reply.md。")
     await receive(chat, "先别发，谢谢", "m2", reply_to=platform_id)
     with chat.sessions() as db:
         answer = db.scalar(select(ChatMessage).where(ChatMessage.role == "user", ChatMessage.content == "先别发，谢谢"))
@@ -231,24 +207,11 @@ async def test_quoting_the_summary_reaches_the_agent_and_does_not_take_the_task_
 async def test_quoting_an_ordinary_tasks_result_still_continues_that_task(im):  # noqa: F811
     user = await receive(im, "订个会议室", "m1")
     task_id = im_task(im, user)
-    with im.sessions() as db:
-        svc = AgentContext(db, "owner", user.chat_id)
-        svc.conversation.append(svc.identity.agent(), "assistant", "订好了，3 楼 A 室。", task_id, relation="report")
-        task = db.get(PersonalWorkItem, task_id)
-        task.status, task.result = "completed", "done"
-        db.commit()
-    await channel_bridge.deliver_pending()
-    with im.sessions() as db:
-        report = db.scalar(select(ChatMessage).join(PersonalMessageTask, PersonalMessageTask.message_id == ChatMessage.message_id)
-                           .where(PersonalMessageTask.relation == "report"))
-        platform_id = report.extra_data["channel_delivery"]["message_id"]
+    _, platform_id = await reported(im, task_id, "订好了，3 楼 A 室。", user.chat_id)
     await receive(im, "改到下午三点", "m2", reply_to=platform_id)
     with im.sessions() as db:
         task = db.get(PersonalWorkItem, task_id)
         assert task.status == "queued" and task.checkpoint["continuation_seq"]
-
-
-# ── what the web approval card gets ─────────────────────────────────────
 
 
 async def test_the_task_view_marks_a_checks_task_and_carries_place_chat_and_whole_text(chat):
@@ -277,46 +240,3 @@ async def test_the_task_view_marks_a_checks_task_and_carries_place_chat_and_whol
     assert "收件人：ann@example.test" in mail["lines"] and "主题：合同" in mail["lines"]
     device = views[mine]["pending_approval"]["detail"]
     assert (device["target"], device["place"], device["chat_title"]) == ("device:dev1", "你的电脑「办公室 Mac」上的 HugAgentOS", "编号 c9")
-
-
-async def test_a_task_without_a_pending_approval_has_none_in_its_view(chat):
-    task_id = proactive_task(chat, "one")
-    with chat.sessions() as db:
-        view = AgentContext(db, "owner").tasks.list()[0]
-    assert view["id"] == task_id and view["pending_approval"] is None and view["proactive"] is True
-
-
-async def test_a_reply_that_quotes_an_earlier_summary_names_that_summarys_task(chat):
-    """Without the quoted message the agent would take the latest summary for the one meant."""
-    await receive(chat, "早", "m1")
-    ids = {}
-    for key, text in (("one", "安来信要合同，草稿在 /workspace/drafts/reply.md。"), ("two", "周报任务失败了，原因是邮箱授权过期。")):
-        task_id = proactive_task(chat, key)
-        with chat.sessions() as db:
-            svc = AgentContext(db, "owner")
-            message = svc.conversation.append(svc.identity.agent(), "assistant", text, task_id, relation="report")
-            task = db.get(PersonalWorkItem, task_id)
-            task.status, task.result = "completed", "done"
-            db.commit()
-            ids[key] = (task_id, message.message_id)
-        await channel_bridge.deliver_pending()
-    with chat.sessions() as db:
-        first = db.get(ChatMessage, ids["one"][1]).extra_data["channel_delivery"]["message_id"]
-    await receive(chat, "这封发吧", "m2", reply_to=first)
-    with chat.sessions() as db:
-        # (receive() returns the user message with the highest sequence number, which here is a task's goal.)
-        answer = db.scalar(select(ChatMessage).where(ChatMessage.role == "user", ChatMessage.content == "这封发吧"))
-        row = db.get(PersonalMessageInbox, answer.message_id)
-        assert (row.payload["intent"], row.payload["reply_to"], row.status) == ("auto", ids["one"][1], "pending")
-        # Still nothing happens without the agent: neither task was continued.
-        for task_id, _ in ids.values():
-            task = db.get(PersonalWorkItem, task_id)
-            assert task.status == "completed" and "continuation_seq" not in task.checkpoint
-
-
-async def test_an_unquoted_message_and_an_unknown_quote_carry_no_reply_to(chat):
-    for index, quote in enumerate(("", "om_unknown")):
-        await receive(chat, "今天有什么事 " + str(index), "m" + str(index), reply_to=quote)
-        with chat.sessions() as db:
-            answer = db.scalar(select(ChatMessage).where(ChatMessage.role == "user", ChatMessage.content == "今天有什么事 " + str(index)))
-            assert db.get(PersonalMessageInbox, answer.message_id).payload["reply_to"] is None

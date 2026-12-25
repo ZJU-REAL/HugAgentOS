@@ -2,7 +2,7 @@
 import asyncio
 from dataclasses import dataclass, field
 from core.llm.constants import MCP_MANIFEST_SOURCES
-from core.llm.mcp.client import _execution_timeout, is_http_cfg
+from core.llm.mcp.client import _execution_timeout
 
 
 @dataclass
@@ -58,22 +58,35 @@ def bind_tools(resource, cfg):
     return tools + context_tools(resource, timeout)
 
 
-async def discover(name, cfg, *, interactions=None, scope=None):
-    """Bind a run to a session. Chat-scoped STDIO servers share a pooled process;
-    HTTP and unscoped servers get a run-owned session."""
-    if cfg.get("schema_source") in MCP_MANIFEST_SOURCES:
-        from core.llm.tools.cloud_manifest import manifest_tools
-        return MCPResource(name, tools=manifest_tools(name, cfg))
-    if scope and not is_http_cfg(cfg):
-        from core.llm.mcp.chat_sessions import acquire
-        lease = await acquire(scope, name, cfg)
-        resource = MCPResource(name, session=lease.session, interactions=interactions, _lease=lease)
-    else:
-        from core.llm.mcp.session import Session
-        resource = MCPResource(name, session=await Session.open(name, cfg), interactions=interactions)
+async def _with_tools(resource, cfg):
     try:
         resource.tools = bind_tools(resource, cfg)
     except BaseException:
         await resource.close(abort=True)
         raise
     return resource
+
+
+async def reuse(name, cfg, *, scope, signature, interactions=None):
+    """Bind a run to the chat's open session for ``name`` if it still lists ``signature``."""
+    from core.llm.mcp.chat_sessions import reuse as reuse_session
+    lease = await reuse_session(scope, name, cfg, signature)
+    if lease is None:
+        return None
+    return await _with_tools(MCPResource(name, session=lease.session, interactions=interactions, _lease=lease), cfg)
+
+
+async def discover(name, cfg, *, interactions=None, scope=None):
+    """Bind a run to a live session. A chat-scoped run shares the chat's session, which
+    outlives the run; an unscoped run (probe, activation, sub-agent) owns its session."""
+    if cfg.get("schema_source") in MCP_MANIFEST_SOURCES:
+        from core.llm.tools.cloud_manifest import manifest_tools
+        return MCPResource(name, tools=manifest_tools(name, cfg))
+    if scope:
+        from core.llm.mcp.chat_sessions import acquire
+        lease = await acquire(scope, name, cfg)
+        resource = MCPResource(name, session=lease.session, interactions=interactions, _lease=lease)
+    else:
+        from core.llm.mcp.session import Session
+        resource = MCPResource(name, session=await Session.open(name, cfg), interactions=interactions)
+    return await _with_tools(resource, cfg)

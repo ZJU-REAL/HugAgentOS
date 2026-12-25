@@ -13,8 +13,8 @@ import pytest_asyncio
 from core.harness.capability_errors import CloudUnavailable
 from core.capabilities.reference import profile_id
 from core.models import chat_models
-from features.desktop.bridge import client as bridge
 from core.models.config import ModelConfigService, ResolvedModelConfig
+from tests.features.desktop.capabilities._cloud_identity import signed_token
 
 
 def state(
@@ -26,11 +26,9 @@ def state(
     nonce="one",
     cloud="https://cloud.example",
 ):
-    claims = {"u": subject, "c": subject, "a": epoch, "h": session, "d": device, "n": nonce}
-    body = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
     return {
         "cloud_base": cloud,
-        "token": "dcap2." + body + ".synthetic",
+        "token": signed_token(u=subject, c=subject, a=epoch, h=session, d=device, n=nonce),
         "expires_at": 9999999999,
         "device_id": device,
     }

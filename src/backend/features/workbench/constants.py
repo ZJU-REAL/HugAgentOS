@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 
-
 # ── Vocabularies ────────────────────────────────────────────────────────────
 
 # Used by api/plugin_ui.py, api/workbench_workspace.py.
@@ -78,7 +77,7 @@ WORKSPACE_CAPABILITIES = {
 }
 
 # Key prefix of plugin revision leases (persisted).
-# Used by plugin_candidate_storage.py, plugin_revisions.py.
+# Used by plugin_candidate_storage.py, plugin_revisions.py, revocation.py.
 PLUGIN_LEASE_PREFIX = "workbench_plugin_lease:"
 
 # ContentBlock id prefix of plugin upgrade records (persisted).
@@ -91,11 +90,7 @@ PLUGIN_REVISION_PREFIX = "workbench_plugin_revision:"
 
 # Key prefixes swept when external access is revoked (persisted).
 # Used by revocation.py, revocation_sweep.py.
-EXTERNAL_PREFIXES = (
-    "workbench_external_ticket:",
-    "workbench_external_challenge:",
-    "workbench_external_intent:",
-)
+EXTERNAL_PREFIXES = ("workbench_external_ticket:", "workbench_external_challenge:", "workbench_external_intent:",)
 
 # Plugin UI view kinds, group A (document-shaped); read through VIEW_KINDS.
 # Grouped exactly like src/frontend/src/plugin-ui/views/: A = document-shaped,
@@ -135,12 +130,10 @@ BRIDGE_METHODS = (
     "resource.command",
 )
 
-
 # ── Limits and timeouts ─────────────────────────────────────────────────────
 
 # Maximum grants per plugin UI module. Used by ui/declarations.py.
 MAX_MODULE_GRANTS = 32
-
 
 # ── Patterns ────────────────────────────────────────────────────────────────
 
@@ -154,4 +147,4 @@ UI_TOOL_RE = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 # In-process data provider reference: ``package.module:name``. Only functions a
 # host-shipped ``extensions.mcp_servers.*`` module deliberately publishes in its
 # ``DATA_PROVIDERS`` dict are callable — a manifest cannot name arbitrary code.
-UI_PROVIDER_RE = re.compile(r"^mcp_servers\.[A-Za-z0-9_.]{1,120}:[A-Za-z_][A-Za-z0-9_]{0,63}$")
+UI_PROVIDER_RE = re.compile(r"^extensions\.mcp_servers\.[A-Za-z0-9_.]{1,120}:[A-Za-z_][A-Za-z0-9_]{0,63}$")

@@ -1,19 +1,14 @@
-"""Personal system settings API (/v1/me/system) —— the service-config surface delegated in CE.
+"""Personal system settings API (/v1/me/system): service configs delegated to the instance admin.
 
-The CE derived tree has no Config system console (`service_configs.py` is EE, physically absent),
-so deployment-level service configs such as the search-engine key have no UI to write in CE. This
-route delegates a whitelist of groups **related to personal use** (internet search / file parsing /
-knowledge base / sandbox / context) to the instance admin (gate = ``require_system_settings``:
-CONFIG_TOKEN / can_system_config capability bit / CE+mock single trust domain). It is equally usable
-under EE, but the frontend only shows the entry in CE (EE uses the Config console, to avoid a double entry).
-
-Enterprise-governance groups (dingtalk / lark / auth / industry, etc.) are **not** in the whitelist,
-and remain exclusive to the EE system console.
+The CE tree has no Config console (`service_configs.py` is EE), so this route is the only UI path
+there for deployment-level keys such as the search engine's. It exposes a whitelist of groups
+**related to personal use**; enterprise groups (dingtalk / lark / auth / industry, etc.) stay
+exclusive to the EE console. Gate: ``require_system_settings``. It works under EE too, but the
+frontend shows the entry only in CE to avoid two entry points.
 """
 
 from __future__ import annotations
 
-import logging
 from typing import Dict, List, Optional
 
 from api.deps import require_system_settings, user_can_manage_system_settings
@@ -31,16 +26,14 @@ from sqlalchemy.orm import Session
 from core.config.constants import CONFIG_GROUP_LABELS
 
 router = APIRouter(prefix="/v1/me/system", tags=["My System Settings"])
-logger = logging.getLogger(__name__)
 
-# Whitelist of service-config groups related to personal use (key → display name).
-# Enterprise workbench (dingtalk/lark), login session (auth), and EE industry services (industry) are not delegated.
+# Delegated groups (key → display name).
 PERSONAL_GROUPS: Dict[str, str] = {
     key: CONFIG_GROUP_LABELS[key]
     for key in ("internet_search", "file_parser", "knowledge_base", "sandbox", "context")
 }
 
-# Whitelist groups that support connectivity testing (sandbox/context are pure switches, no external service to test)
+# sandbox/context are pure switches with no external service to test.
 _TESTABLE_GROUPS = {"internet_search", "file_parser", "knowledge_base"}
 
 
@@ -68,9 +61,6 @@ def _svc() -> SystemConfigService:
     return SystemConfigService.get_instance()
 
 
-# ── Access probe ─────────────────────────────────────────────────────────────────
-
-
 @router.get("/access", summary="个人系统设置访问探针（不抛 403）")
 def system_settings_access(
     user: Optional[UserContext] = Depends(require_auth(False)),
@@ -81,23 +71,14 @@ def system_settings_access(
     return success_response(data={"allowed": allowed, "edition": settings.edition.edition})
 
 
-# ── Service configs (whitelist groups) ───────────────────────────────────────────────────
-
-
 @router.get("/service-configs", summary="列出个人相关服务配置（白名单分组）")
-async def list_personal_configs(_: str = Depends(require_system_settings)):
+def list_personal_configs(_: str = Depends(require_system_settings)):
     """按分组返回白名单内的服务配置项；密钥类配置已脱敏。"""
-    configs = _svc().get_all_configs()
-    personal_groups = _personal_groups()
-    grouped: Dict[str, dict] = {}
-    for gk, label in personal_groups.items():
-        grouped[gk] = {
-            "group_key": gk,
-            "label": label,
-            "testable": gk in _TESTABLE_GROUPS,
-            "items": [],
-        }
-    for cfg in configs:
+    grouped: Dict[str, dict] = {
+        gk: {"group_key": gk, "label": label, "testable": gk in _TESTABLE_GROUPS, "items": []}
+        for gk, label in _personal_groups().items()
+    }
+    for cfg in _svc().get_all_configs():
         gk = cfg.get("group_key")
         if gk in grouped:
             grouped[gk]["items"].append(config_row_to_dict(cfg))
@@ -105,7 +86,7 @@ async def list_personal_configs(_: str = Depends(require_system_settings)):
 
 
 @router.put("/service-configs", summary="批量更新个人相关服务配置")
-async def update_personal_configs(
+def update_personal_configs(
     body: BulkUpdateRequest,
     _: str = Depends(require_system_settings),
 ):
@@ -120,8 +101,7 @@ async def update_personal_configs(
     personal_groups = _personal_groups()
     key_to_group = {c["config_key"]: c.get("group_key") for c in svc.get_all_configs()}
     for item in body.items:
-        group = key_to_group.get(item.key.strip())
-        if group not in personal_groups:
+        if key_to_group.get(item.key.strip()) not in personal_groups:
             raise HTTPException(
                 status_code=400,
                 detail=f"配置项 {item.key} 不在个人可配置范围内",

@@ -8,10 +8,12 @@ from core.harness.registry.run_capabilities import has_run_capabilities
 from core.llm.factory.models import RequiredCapabilities, StickyCapabilities
 from core.llm.factory.request import AgentRequest
 from core.llm.factory.selection import capabilities as factory_capabilities
+from core.llm.factory.turn_inputs import TurnInputs
 
 
 async def sticky_capabilities(
     request: AgentRequest,
+    inputs: TurnInputs,
     *,
     _elapsed,
     _eval_scope,
@@ -87,17 +89,28 @@ async def sticky_capabilities(
         from core.llm.runtime import session_capabilities as _sticky_direct
         from core.capabilities.plugins import runtime as _sticky_plugins
 
+        _user = str(request.current_user_id)
         try:
+            # Resolved once per turn: a rebuild for another mode reuses them.
             _sticky, _direct = await asyncio.gather(
                 asyncio.to_thread(
-                    _sticky_plugins.resolve_sticky_plugin_capabilities,
-                    user_id=str(request.current_user_id),
-                    chat_id=capability_chat,
+                    inputs.once,
+                    ("sticky_plugins", _user, capability_chat),
+                    lambda: _sticky_plugins.resolve_sticky_plugin_capabilities(
+                        user_id=_user,
+                        chat_id=capability_chat,
+                        load_extra_data=lambda: inputs.chat_extra_data(capability_chat),
+                        load_installations=lambda: inputs.visible_plugins(_user),
+                    ),
                 ),
                 asyncio.to_thread(
-                    _sticky_direct.resolve_session_activated_capabilities,
-                    user_id=str(request.current_user_id),
-                    chat_id=capability_chat,
+                    inputs.once,
+                    ("sticky_direct", _user, capability_chat),
+                    lambda: _sticky_direct.resolve_session_activated_capabilities(
+                        user_id=_user,
+                        chat_id=capability_chat,
+                        load_extra_data=lambda: inputs.chat_extra_data(capability_chat),
+                    ),
                 ),
             )
             sticky.plugin_ids = list(_sticky.install_ids)

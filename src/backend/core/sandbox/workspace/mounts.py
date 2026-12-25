@@ -1,16 +1,8 @@
-"""Desktop local-project workspace mounting (ticket #04).
+"""Desktop local-project workspace mounting; only called by the desktop local backend.
 
-A local project is a real folder on the user's computer. The no-Docker host
-subprocess sandbox works out of a single workspace root
-(``SCRIPT_RUNNER_WORKSPACE``, e.g. ``~/.hugagent/workspace``). To let the agent
-reach a local folder without changing the per-request cwd machinery, we expose
-it under a stable ``local/<slug>`` namespace inside that root via a symlink (or,
-on Windows, a directory junction — refined in ticket #10). The model then works
-in ``/workspace/local/<slug>/`` and every read/write/exec lands in the real
-folder.
-
-Edition-agnostic shared ``core`` module; only ever invoked for local projects on
-the desktop local backend, so it is inert on the cloud/web deployment.
+The host sandbox works out of one workspace root (``SCRIPT_RUNNER_WORKSPACE``). A local
+project, a real folder on the user's computer, is linked there as ``local/<slug>`` (a
+symlink, or a directory junction on Windows), so every access lands in the real folder.
 """
 
 from __future__ import annotations
@@ -45,12 +37,9 @@ def _is_junction(path: str) -> bool:
 def ensure_local_project_link(
     slug: str, real_path: str, *, workspace_root: Optional[str] = None
 ) -> str:
-    """Make ``<root>/local/<slug>`` point at ``real_path``. Idempotent.
+    """Make ``<root>/local/<slug>`` point at ``real_path`` (idempotent) and return the link.
 
-    Returns the link path. Raises ``ValueError`` if the target folder does not
-    exist (an authorized folder that was moved/deleted — the caller surfaces a
-    re-authorization prompt). Repoints the link if it already exists but targets
-    a different path.
+    Raises ``ValueError`` when the folder is gone; the caller then asks for re-authorization.
     """
     if not slug:
         raise ValueError("local project slug is required")
@@ -76,7 +65,7 @@ def ensure_local_project_link(
     try:
         os.symlink(real, link)
     except (OSError, NotImplementedError) as exc:  # pragma: no cover - platform
-        # Windows without symlink privilege → junction fallback (ticket #10).
+        # Windows without symlink privilege → junction fallback.
         if os.name == "nt":
             _windows_junction(link, real)
         else:
@@ -98,12 +87,10 @@ def _windows_junction(link: str, real: str) -> None:  # pragma: no cover - Windo
 
 
 def list_local_files(real_path: str, *, limit: int = 2000) -> list[dict]:
-    """Shallow-to-bounded recursive listing of a local project folder.
+    """File entries ``{name, path, size, mtime}`` of a local project folder.
 
-    Returns file entries ``{name, path, size, mtime}`` with ``path`` relative to
-    the project root (POSIX separators on every platform), skipping
-    dotfiles/VCS/dep dirs and capping at ``limit`` entries so a huge folder
-    cannot stall or flood the context.
+    ``path`` is relative with POSIX separators. Dotfiles and VCS/dependency directories are
+    skipped, and ``limit`` keeps a huge folder from stalling or flooding the context.
     """
     root = os.path.abspath(os.path.expanduser((real_path or "").strip()))
     if not root or not os.path.isdir(root):

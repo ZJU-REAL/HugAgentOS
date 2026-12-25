@@ -79,18 +79,19 @@ export function parseInput(value: unknown): WorkbenchInput | null {
   return input;
 }
 
-const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
-const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-
-/** base64 STANDARD: padded, canonical (the padding bits of the final quantum are zero). */
+/** base64 STANDARD: padded, canonical (the padding bits of the final quantum are zero). Buffer.from takes anything. */
 export function decodeBase64(content: string): Buffer | null {
-  if (!BASE64.test(content)) return null;
-  if (content.endsWith('==')) {
-    if ((BASE64_ALPHABET.indexOf(content[content.length - 3]!) & 0b1111) !== 0) return null;
-  } else if (content.endsWith('=')) {
-    if ((BASE64_ALPHABET.indexOf(content[content.length - 2]!) & 0b11) !== 0) return null;
+  const bytes = Buffer.from(content, 'base64');
+  return bytes.toString('base64') === content ? bytes : null;
+}
+
+/** A failed dialog or open: the page only learns that the bridge failed. */
+async function bridged<T>(call: () => Promise<T>): Promise<T> {
+  try {
+    return await call();
+  } catch {
+    throw new WorkbenchError('bridge_error');
   }
-  return Buffer.from(content, 'base64');
 }
 
 export function validFileName(name: string): boolean {
@@ -146,9 +147,7 @@ export function createWorkbenchPlatform(deps: WorkbenchDeps): WorkbenchPlatform 
       if (cancelled.has(input.requestId)) throw new WorkbenchError('cancelled');
     };
     check();
-    for (const [handle, grant] of grants) {
-      if (grant.epoch !== epoch || Date.now() - grant.created >= GRANT_TTL_MS) grants.delete(handle);
-    }
+    sweep();
     if (input.op === 'releaseFile') {
       grants.delete(input.handle);
       return null;
@@ -172,38 +171,19 @@ export function createWorkbenchPlatform(deps: WorkbenchDeps): WorkbenchPlatform 
   async function exclusive(input: WorkbenchInput, epoch: number, check: () => void): Promise<unknown> {
     switch (input.op) {
       case 'openExternal': {
-        let url: URL;
-        try {
-          url = new URL(input.url);
-        } catch {
+        const url = URL.parse(input.url);
+        if (!url || !['https:', 'http:'].includes(url.protocol) || url.username !== '' || url.password !== '' || url.href.length > 4096) {
           throw new WorkbenchError('invalid_url');
         }
-        if (!['https:', 'http:'].includes(url.protocol) || url.username !== '' || url.password !== '' || url.href.length > 4096) {
-          throw new WorkbenchError('invalid_url');
-        }
-        let approved: boolean;
-        try {
-          approved = await deps.shell.confirm(proxyStrings.workbenchOpenExternalTitle, url.href, 'OK', 'Cancel');
-        } catch {
-          throw new WorkbenchError('bridge_error');
-        }
+        const approved = await bridged(() => deps.shell.confirm(proxyStrings.workbenchOpenExternalTitle, url.href, 'OK', 'Cancel'));
         check();
         if (!approved) throw new WorkbenchError('cancelled');
-        try {
-          await deps.shell.openExternal(url.href);
-        } catch {
-          throw new WorkbenchError('bridge_error');
-        }
+        await bridged(() => deps.shell.openExternal(url.href));
         return null;
       }
       case 'pickFile': {
         if (grants.size >= 64) throw new WorkbenchError('resource_limit');
-        let selected: string[] | null;
-        try {
-          selected = await deps.shell.openFileDialog({ title: proxyStrings.workbenchPickFileTitle });
-        } catch {
-          throw new WorkbenchError('bridge_error');
-        }
+        const selected = await bridged(() => deps.shell.openFileDialog({ title: proxyStrings.workbenchPickFileTitle }));
         check();
         const file = selected?.[0];
         if (!file) return null;
@@ -224,12 +204,7 @@ export function createWorkbenchPlatform(deps: WorkbenchDeps): WorkbenchPlatform 
         const bytes = decodeBase64(input.content);
         if (!bytes) throw new WorkbenchError('invalid_params');
         if (bytes.length > WORKBENCH_FILE_MAX_BYTES) throw new WorkbenchError('file_too_large');
-        let destination: string | null;
-        try {
-          destination = await deps.shell.saveFileDialog({ title: proxyStrings.workbenchSaveFileTitle, defaultPath: input.name });
-        } catch {
-          throw new WorkbenchError('bridge_error');
-        }
+        const destination = await bridged(() => deps.shell.saveFileDialog({ title: proxyStrings.workbenchSaveFileTitle, defaultPath: input.name }));
         check();
         if (!destination) return null;
         await writeAtomically(destination, bytes, check);

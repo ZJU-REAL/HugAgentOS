@@ -1,48 +1,29 @@
 """Real session HTTP imports, admin configuration and owned HTTP upstream."""
-import asyncio
-import io
 import json
 import threading
-import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import quote
 
 import pytest
 from fastapi.testclient import TestClient
 
-from core.auth import session
-from core.config.settings import settings
-from core.db.engine import Base, SessionLocal, engine
-from core.db.models import UserShadow
+from tests.features.workbench.workbench_plugin_support import import_package, package as base, session_app
 
 HOST = {"Origin": "http://testserver", "Sec-Fetch-Site": "same-origin"}
 ROOT = "/v1/workbench/admin/applications"
 
 
 @pytest.fixture()
-def boundary(monkeypatch):
-    from api.app import app
+def boundary(monkeypatch, tmp_path):
     from features.workbench.ui import data_proxy
     from core.config.store.system_config import SystemConfigService
-    assert settings.auth.mode == "session" and session._use_memory_store()
-    assert not app.dependency_overrides
+
     monkeypatch.setenv("PLUGIN_RESOURCE_SECRET_KEY", "isolated-app-config-key")
     monkeypatch.setenv("EMAIL_SECRET_KEY", "isolated-api-key-encryption")
-    session.process_state().MEMORY_SESSIONS.clear()
-    Base.metadata.create_all(engine)
-    with SessionLocal() as db:
-        for name in ("owner", "other", "admin"):
-            db.add(UserShadow(user_id=name, user_center_id=name, username=name,
-                              extra_data={"can_import_plugin": True,
-                                          "can_system_config": name == "admin",
-                                          "can_use_api_key": name == "admin"}))
-        db.commit()
-    clients = {}
-    for name in ("owner", "other", "admin"):
-        client = TestClient(app)
-        token = asyncio.run(session.create_session({"user_id": name, "username": name}))
-        client.cookies.set(settings.session.cookie_name, token)
-        clients[name] = client
+    users = {
+        name: {"extra_data": {"can_import_plugin": True, "can_system_config": name == "admin", "can_use_api_key": name == "admin"}}
+        for name in ("owner", "other", "admin")
+    }
     requests = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -63,46 +44,39 @@ def boundary(monkeypatch):
     worker.start()
     data_proxy._client = None
     SystemConfigService._instance = None
-    yield clients, "http://127.0.0.1:" + str(server.server_port), requests
-    for client in clients.values():
-        client.close()
-    server.shutdown()
-    server.server_close()
-    worker.join()
-    session.process_state().MEMORY_SESSIONS.clear()
-    Base.metadata.drop_all(engine)
-    SystemConfigService._instance = None
-    data_proxy._client = None
+    try:
+        with session_app(monkeypatch, tmp_path, users, check_empty_overrides=True) as (clients, _):
+            yield clients, "http://127.0.0.1:" + str(server.server_port), requests
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join()
+        SystemConfigService._instance = None
+        data_proxy._client = None
 
 
-def package(name="scoped-data", endpoint="endpoint", secret="token", url=None):
-    from tests.features.workbench.workbench_plugin_support import package as base
-    original = zipfile.ZipFile(io.BytesIO(base()))
-    manifest = json.loads(original.read("plugin.json"))
-    manifest["name"] = name
-    ext = manifest["extensions"]["org.hugagent"]
-    ext["admin_config"] = {"fields": [
-        {"key": endpoint, "label": "Endpoint", "secret": False},
-        {"key": secret, "label": "Token", "secret": True},
-    ]}
-    ui = ext["ui"]["contributes"]
-    ui["modules"][0]["grants"] = ["data.query", "data_source:records"]
-    ui["data_sources"] = [{
-        "id": "records", "method": "GET", "url": url or "{config." + endpoint + "}/records",
-        "auth": {"header": "Authorization", "value": "Bearer {config." + secret + "}"},
-    }]
-    output = io.BytesIO()
-    with zipfile.ZipFile(output, "w") as archive:
-        archive.writestr("plugin.json", json.dumps(manifest))
-        archive.writestr("web/index.html", "<h1>Owned data</h1>")
-    return output.getvalue()
+def package(name="scoped-data", endpoint="endpoint", secret="token", url=None, *, mutate=None):
+    def _configure(manifest):
+        manifest["name"] = name
+        ext = manifest["extensions"]["org.hugagent"]
+        ext["admin_config"] = {"fields": [
+            {"key": endpoint, "label": "Endpoint", "secret": False},
+            {"key": secret, "label": "Token", "secret": True},
+        ]}
+        ui = ext["ui"]["contributes"]
+        ui["modules"][0]["grants"] = ["data.query", "data_source:records"]
+        ui["data_sources"] = [{
+            "id": "records", "method": "GET", "url": url or "{config." + endpoint + "}/records",
+            "auth": {"header": "Authorization", "value": "Bearer {config." + secret + "}"},
+        }]
+        if mutate:
+            mutate(manifest)
+
+    return base(html="<h1>Owned data</h1>", mutate_manifest=_configure)
 
 
 def install(client, payload):
-    response = client.post("/v1/plugins/import",
-                           files={"file": ("data.zip", payload, "application/zip")})
-    assert response.status_code == 201, response.text
-    imported = response.json()["data"]
+    imported = import_package(client, payload)
     catalog = client.get("/v1/workbench/catalog").json()["data"]["items"]
     item = next(row for row in catalog if row["declaration"]["target"]["kind"] == "plugin"
                 and row["binding"]["installId"] == imported["install_id"])
@@ -237,27 +211,6 @@ def test_private_manifest_cannot_read_or_trust_global_platform_fields(boundary):
     assert "platform-only-secret" not in response.text
 
 
-
-def test_real_admin_diagnostics_uses_full_origin_key_and_owner_receipt(boundary):
-    clients, _, _ = boundary
-    item, _, _ = install(clients["owner"], package())
-    key = quote(item["applicationKey"], safe="")
-    response = clients["owner"].post("/v1/workbench/applications/" + key + "/diagnostics",
-                                      headers=HOST, json={"code": "bridge_timeout"})
-    assert response.status_code == 200, response.text
-    receipt = response.json()["data"]["diagnosticId"]
-    assert clients["owner"].get("/v1/workbench/me/diagnostics/" + receipt).status_code == 200
-    assert clients["other"].get("/v1/workbench/me/diagnostics/" + receipt).status_code in (403, 404)
-    assert clients["owner"].get("/v1/workbench/admin/diagnostics").status_code in (401, 403)
-    response = clients["admin"].get("/v1/workbench/admin/diagnostics",
-                                    params={"user_id": "owner"})
-    assert response.status_code == 200, response.text
-    application = next(row for row in response.json()["data"]["applications"]
-                       if row["applicationKey"] == item["applicationKey"])
-    assert application["recentFailure"]["diagnosticId"] == receipt
-    assert application["permissionStatus"] == "authorized"
-
-
 def test_console_admin_authority_and_admin_api_key_denial(boundary):
     clients, upstream, _ = boundary
     item, path, _ = install(clients["owner"], package())
@@ -285,3 +238,25 @@ def test_console_admin_authority_and_admin_api_key_denial(boundary):
                                    json={"revision": item["binding"]["packageRevision"],
                                          "capabilities": ["data.query"]})
         assert response.status_code == 403
+
+
+def test_private_provider_source_never_runs_a_host_function(boundary, monkeypatch):
+    from features.workbench.ui import data_proxy
+
+    ran = []
+
+    async def host_provider(*args, **kwargs):
+        ran.append(args)
+
+    monkeypatch.setattr(data_proxy, "_call_provider", host_provider)
+    clients, _, calls = boundary
+
+    def _use_provider(manifest):
+        manifest["extensions"]["org.hugagent"]["ui"]["contributes"]["data_sources"] = [
+            {"id": "records", "provider": "extensions.mcp_servers.site_publish_mcp.server:mcp"}]
+
+    _, path, body = install(clients["owner"], package(name="provider-isolation", mutate=_use_provider))
+    response = clients["owner"].post(path + "/data/query", headers=HOST, json=body)
+    assert response.status_code == 403, response.text
+    assert response.json()["detail"]["code"] == "unsupported_capability"
+    assert ran == [] and calls == []

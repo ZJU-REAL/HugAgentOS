@@ -1,1 +1,0 @@
-export { CanvasFind } from './CanvasFind';

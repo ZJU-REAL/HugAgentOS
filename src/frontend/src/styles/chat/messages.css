@@ -1,351 +1,74 @@
-/* 消息行：竖向堆叠（不再是头像+内容横排） */
-
-.jx-msg{
-  /* Off-screen messages skip rendering. Applied from the start — streaming
-     included — so the browser remembers each message's real height while it
-     is on screen; switching it on only once a reply settled made the long
-     reply collapse to the 240px placeholder for a frame, clamping the scroll
-     upwards and detaching stream-following. */
-  content-visibility:auto;
-  contain-intrinsic-size:auto 240px;
-  --motion-duration-message-enter:350ms;
-  --motion-duration-user-bubble-enter:300ms;
-  --motion-ease-message-enter:ease-out;
-  display:flex;
-  flex-direction:column;
-  align-items:flex-start;
-  margin:0 0 20px;
-  gap:0;
-}
-
-/* 入场动画只给新追加的消息（MessageBubble 按消息身份门控加 --fresh）；
-   历史加载 / 切会话灌入的消息不播，避免整列同帧抖动。 */
-
-.jx-msg.assistant.jx-msg--fresh{
-  --fadeInUp-distance:10px;
-  animation:jx-kf-fadeInUp var(--motion-duration-message-enter) var(--motion-ease-message-enter) backwards;
-}
-
-/* 定位消息高亮（jx-anim-flash 原语打在消息行上时加个圆角） */
-
-.jx-msg.jx-anim-flash{
-  border-radius:12px;
-}
-
-.jx-msgInner{
-  width:100%;
-  display:flex;
-  align-items:flex-start;
-  gap:0;
-}
-
-.jx-msgInner.user{
-  justify-content:flex-end;
-}
-
-.jx-msgInner.share-selectable{
-  display:grid;
-  grid-template-columns:20px minmax(0, 1fr);
-  align-items:flex-start;
-  column-gap:10px;
-}
-
+.jx-msg{content-visibility:auto; contain-intrinsic-size:auto 240px; --motion-duration-message-enter:350ms; --motion-duration-user-bubble-enter:300ms; --motion-ease-message-enter:ease-out; display:flex; flex-direction:column; align-items:flex-start; margin:0 0 20px; gap:0;}
+.jx-msg.assistant.jx-msg--fresh{--fadeInUp-distance:10px; animation:jx-kf-fadeInUp var(--motion-duration-message-enter) var(--motion-ease-message-enter) backwards;}
+.jx-msg.jx-anim-flash{border-radius:12px;}
+.jx-msgInner{width:100%; display:flex; align-items:flex-start; gap:0;}
+.jx-msgInner.user{justify-content:flex-end;}
+.jx-msgInner.share-selectable{display:grid; grid-template-columns:20px minmax(0, 1fr); align-items:flex-start; column-gap:10px;}
 .jx-shareCheckboxWrap{padding-top:8px;}
 .jx-msgInner.is-unselected>.jx-msgContent{opacity:.45;}
-
-/* 用户消息：右对齐 */
-
-.jx-msg.user{
-  align-items:flex-end;
-  /* content-visibility 带 paint containment，会把气泡投影裁在行框内。
-     用等量 padding / 负 margin 给投影留出绘制空间，布局位置不变；
-     横向留白不超过聊天栏左右 gutter（手机上为 0），避免出现横向滚动。 */
-  --jx-bubble-shadow-x:min(16px, var(--jx-chat-panel-inline-gutter, 24px));
-  padding:12px var(--jx-bubble-shadow-x) 20px;
-  margin:-12px calc(-1 * var(--jx-bubble-shadow-x)) 0;
-}
-
-/* msgContent：Assistant 占满全宽，User 最宽 80% */
-
-.jx-msgContent{
-  width:100%;
-  display:flex;
-  flex-direction:column;
-  gap:8px;
-  -webkit-user-select:text !important;
-  user-select:text !important;
-  cursor:text;
-}
-
-.jx-msg.assistant .jx-msgContent{
-  max-width:min(calc(100vw - 136px), 820px);
-}
-
-.jx-msg.user .jx-msgContent{
-  width:auto;
-  max-width:min(calc(100vw - 100px), 680px);
-}
-
-/* ── 基础气泡（仅 user 使用，assistant 无气泡） ── */
-
-.jx-bubble{
-  position:relative;
-  box-sizing:border-box;
-  padding:9px 16px;
-  border:1px solid var(--color-border);
-  border-radius:20px;
-  background:var(--color-bubble);
-  color:var(--color-text);
-  font-size:14px;
-  line-height:22px;
-  white-space:pre-wrap;
-  word-break:break-word;
-  overflow:hidden;
-  -webkit-user-select:text !important;
-  user-select:text !important;
-  cursor:text;
-}
-
-/* markdown 气泡：HTML 元素间的 \n 不应被 pre-wrap 渲染为换行 */
-
-.jx-bubble.jx-md{
-  white-space:normal;
-  display:block;
-}
-
-.jx-userQuote{display:flex;flex-direction:column;margin-bottom:4px;color:var(--color-text-tertiary);}
-.jx-userQuoteText{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
-
-/* 长用户消息默认折叠：显示 8 行（段落行高 1.76em），末行渐隐，"查看更多"展开；
-   超过 12 行才折叠（CollapsibleUserText.tsx）。mask 只取透明度，渐变色值与主题无关。 */
-.jx-userCollapse.is-collapsed{
-  max-height:calc(1.76em * 8);
-  overflow:hidden;
-  -webkit-mask-image:linear-gradient(to bottom, var(--color-text) calc(100% - 3.5em), transparent);
-  mask-image:linear-gradient(to bottom, var(--color-text) calc(100% - 3.5em), transparent);
-}
-.jx-userCollapse-toggle{
-  display:block;
-  margin:6px 0 2px;
-  padding:0;
-  border:0;
-  background:none;
-  color:var(--color-text);
-  font:inherit;
-  font-weight:500;
-  cursor:pointer;
-  -webkit-user-select:none;
-  user-select:none;
-}
+.jx-msg.user{align-items:flex-end; --jx-bubble-shadow-x:min(16px, var(--jx-chat-panel-inline-gutter, 24px)); padding:12px var(--jx-bubble-shadow-x) 20px; margin:-12px calc(-1 * var(--jx-bubble-shadow-x)) 0;}
+.jx-msgContent{width:100%; display:flex; flex-direction:column; gap:8px; -webkit-user-select:text !important; user-select:text !important; cursor:text;}
+.jx-msg.assistant .jx-msgContent{max-width:min(calc(100vw - 136px), 820px);}
+.jx-msg.user .jx-msgContent{width:auto; max-width:min(calc(100vw - 100px), 680px);}
+.jx-bubble{position:relative; box-sizing:border-box; padding:9px 16px; border:1px solid var(--color-border); border-radius:20px; background:var(--color-bubble); color:var(--color-text); font-size:14px; line-height:22px; white-space:pre-wrap; word-break:break-word; overflow:hidden; -webkit-user-select:text !important; user-select:text !important; cursor:text;}
+.jx-bubble.jx-md{white-space:normal; display:block;}
+.jx-userQuote{display:flex; flex-direction:column; margin-bottom:4px; color:var(--color-text-tertiary);}
+.jx-userQuoteText{display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;}
+.jx-userCollapse.is-collapsed{max-height:calc(1.76em * 8); overflow:hidden; -webkit-mask-image:linear-gradient(to bottom, var(--color-text) calc(100% - 3.5em), transparent); mask-image:linear-gradient(to bottom, var(--color-text) calc(100% - 3.5em), transparent);}
+.jx-userCollapse-toggle{display:block; margin:6px 0 2px; padding:0; border:0; background:none; color:var(--color-text); font:inherit; font-weight:500; cursor:pointer; -webkit-user-select:none; user-select:none;}
 .jx-userCollapse-toggle:hover{color:var(--color-text-secondary);}
-.jx-userCollapse-toggle:focus-visible{outline:2px solid var(--color-primary);outline-offset:2px;border-radius:4px;}
-
-/* ── Assistant 消息：无气泡，直接渲染文字 ── */
-
-.jx-msg.assistant .jx-bubble{
-  background:transparent;
-  border-color:transparent;
-  box-shadow:none;
-  padding:2px 0 4px;
-  border-radius:0;
-  overflow:visible;
-  display:block;
-  font-family:var(--font-family);
-  font-size:15.5px;
-  line-height:1.82;
-  letter-spacing:.004em;
-  color:color-mix(in srgb, var(--color-text) 88%, transparent);
-  font-weight:400;
-  text-rendering:optimizeLegibility;
-  -webkit-font-smoothing:antialiased;
-  -moz-osx-font-smoothing:grayscale;
-  font-feature-settings:"kern" 1;
-}
-
-.jx-msg.assistant .jx-bubble > :first-child{
-  margin-top:0 !important;
-}
-
-.jx-msg.assistant .jx-bubble > :last-child{
-  margin-bottom:0 !important;
-}
-
-.jx-msg.assistant .jx-bubble::before{
-  display:none;
-}
-
-.jx-msg.assistant .jx-bubble p{
-  margin:0 0 13px;
-  line-height:1.84;
-  letter-spacing:.004em;
-}
-
-.jx-msg.assistant .jx-bubble p:last-child{
-  margin-bottom:0;
-}
-
-.jx-msg.assistant .jx-bubble h1,
-.jx-msg.assistant .jx-bubble h2,
-.jx-msg.assistant .jx-bubble h3,
-.jx-msg.assistant .jx-bubble h4{
-  margin:22px 0 11px;
-  line-height:1.46;
-  letter-spacing:0;
-  font-weight:600;
-  color:color-mix(in srgb, var(--color-text) 94%, transparent);
-}
-
-.jx-msg.assistant .jx-bubble h1:first-child,
-.jx-msg.assistant .jx-bubble h2:first-child,
-.jx-msg.assistant .jx-bubble h3:first-child,
-.jx-msg.assistant .jx-bubble h4:first-child{
-  margin-top:0;
-}
-
-.jx-msg.assistant .jx-bubble h1{ font-size:21px; }
-
-.jx-msg.assistant .jx-bubble h2{ font-size:18px; }
-
-.jx-msg.assistant .jx-bubble h3{ font-size:16px; }
-
-.jx-msg.assistant .jx-bubble h4{
-  font-size:14.5px;
-  font-weight:600;
-  color:color-mix(in srgb, var(--color-text) 74%, transparent);
-}
-
-.jx-msg.assistant .jx-bubble ul,
-.jx-msg.assistant .jx-bubble ol{
-  margin:10px 0 15px;
-  padding-left:1.55em;
-}
-
-.jx-msg.assistant .jx-bubble li{
-  margin:0;
-  line-height:1.8;
-  color:color-mix(in srgb, var(--color-text) 84%, transparent);
-}
-
-.jx-msg.assistant .jx-bubble ul > li + li,
-.jx-msg.assistant .jx-bubble ol > li + li{
-  margin-top:5px;
-}
-
-.jx-msg.assistant .jx-bubble strong{
-  font-weight:600;
-  color:color-mix(in srgb, var(--color-text) 94%, transparent);
-}
-
-.jx-msg.assistant .jx-bubble blockquote{
-  margin:14px 0;
-  padding:10px 14px 10px 15px;
-  border-left-width:2px;
-  border-radius:10px;
-  font-style:normal;
-  color:color-mix(in srgb, var(--color-text-secondary) 80%, transparent);
-}
-
-.jx-msg.assistant .jx-bubble code{
-  font-size:12.5px;
-  font-weight:500;
-}
-
-.jx-msg.assistant .jx-bubble pre{
-  margin:14px 0;
-  border-radius:12px;
-  border-color:color-mix(in srgb, var(--color-text) 7%, transparent);
-  box-shadow:none;
-  background:var(--color-bg-layout);
-}
-
-.jx-msg.assistant .jx-bubble table{
-  margin:14px 0;
-}
-
-.jx-msg.assistant .jx-bubble a{
-  color:color-mix(in srgb, var(--color-text) 86%, transparent);
-  border-bottom-color:color-mix(in srgb, var(--color-text) 18%, transparent);
-}
-
-/* 流式占位：保留三点动画，无外框 */
-
-.jx-msg.assistant .jx-bubble.streaming{
-  padding:2px 0;
-}
-
-.jx-msg.assistant .jx-bubble.streaming::after{
-  display:none;
-}
-
-/* User 气泡：柔和投影，带一点立体感 */
-
-.jx-bubble.user{
-  border-color:color-mix(in srgb, var(--color-border) 70%, transparent);
-  box-shadow:var(--shadow-bubble);
-}
-
-/* User 气泡流式状态 */
-
-.jx-bubble.user.streaming{
-  border-color:color-mix(in srgb, var(--color-text) 14%, transparent);
-}
-
-.jx-msgContent::selection,
-.jx-msgContent *::selection{
-  background:rgba(148,163,184,.30);
-  color:var(--color-text);
-}
-
-.jx-streamingIndicator{
-  display:inline-flex;
-  align-items:center;
-  gap:4px;
-  margin-left:8px;
-  vertical-align:middle;
-}
-
+.jx-userCollapse-toggle:focus-visible{outline:2px solid var(--color-primary); outline-offset:2px; border-radius:4px;}
+.jx-msg.assistant .jx-bubble{background:transparent; border-color:transparent; box-shadow:none; padding:2px 0 4px; border-radius:0; overflow:visible; display:block; font-family:var(--font-family); font-size:15.5px; line-height:1.82; letter-spacing:.004em; color:color-mix(in srgb, var(--color-text) 88%, transparent); font-weight:400; text-rendering:optimizeLegibility; -webkit-font-smoothing:antialiased; -moz-osx-font-smoothing:grayscale; font-feature-settings:"kern" 1;}
+.jx-msg.assistant .jx-bubble > :first-child{margin-top:0 !important;}
+.jx-msg.assistant .jx-bubble > :last-child{margin-bottom:0 !important;}
+.jx-msg.assistant .jx-bubble::before{display:none;}
+.jx-msg.assistant .jx-bubble p{margin:0 0 13px; line-height:1.84; letter-spacing:.004em;}
+.jx-msg.assistant .jx-bubble p:last-child{margin-bottom:0;}
+.jx-msg.assistant .jx-bubble h1, .jx-msg.assistant .jx-bubble h2, .jx-msg.assistant .jx-bubble h3, .jx-msg.assistant .jx-bubble h4{margin:22px 0 11px; line-height:1.46; letter-spacing:0; font-weight:600; color:color-mix(in srgb, var(--color-text) 94%, transparent);}
+.jx-msg.assistant .jx-bubble h1:first-child, .jx-msg.assistant .jx-bubble h2:first-child, .jx-msg.assistant .jx-bubble h3:first-child, .jx-msg.assistant .jx-bubble h4:first-child{margin-top:0;}
+.jx-msg.assistant .jx-bubble h1{font-size:21px;}
+.jx-msg.assistant .jx-bubble h2{font-size:18px;}
+.jx-msg.assistant .jx-bubble h3{font-size:16px;}
+.jx-msg.assistant .jx-bubble h4{font-size:14.5px; font-weight:600; color:color-mix(in srgb, var(--color-text) 74%, transparent);}
+.jx-msg.assistant .jx-bubble ul, .jx-msg.assistant .jx-bubble ol{margin:10px 0 15px; padding-left:1.55em;}
+.jx-msg.assistant .jx-bubble li{margin:0; line-height:1.8; color:color-mix(in srgb, var(--color-text) 84%, transparent);}
+.jx-msg.assistant .jx-bubble ul > li + li, .jx-msg.assistant .jx-bubble ol > li + li{margin-top:5px;}
+.jx-msg.assistant .jx-bubble strong{font-weight:600; color:color-mix(in srgb, var(--color-text) 94%, transparent);}
+.jx-msg.assistant .jx-bubble blockquote{margin:14px 0; padding:10px 14px 10px 15px; border-left-width:2px; border-radius:10px; font-style:normal; color:color-mix(in srgb, var(--color-text-secondary) 80%, transparent);}
+.jx-msg.assistant .jx-bubble code{font-size:12.5px; font-weight:500;}
+.jx-msg.assistant .jx-bubble pre{margin:14px 0; border-radius:12px; border-color:color-mix(in srgb, var(--color-text) 7%, transparent); box-shadow:none; background:var(--color-bg-layout);}
+.jx-msg.assistant .jx-bubble table{margin:14px 0;}
+.jx-msg.assistant .jx-bubble a{color:color-mix(in srgb, var(--color-text) 86%, transparent); border-bottom-color:color-mix(in srgb, var(--color-text) 18%, transparent);}
+.jx-msg.assistant .jx-bubble.streaming{padding:2px 0;}
+.jx-msg.assistant .jx-bubble.streaming::after{display:none;}
+.jx-bubble.user{border-color:color-mix(in srgb, var(--color-border) 70%, transparent); box-shadow:var(--shadow-bubble);}
+.jx-bubble.user.streaming{border-color:color-mix(in srgb, var(--color-text) 14%, transparent);}
+.jx-msgContent::selection, .jx-msgContent *::selection{background:rgba(148,163,184,.30); color:var(--color-text);}
+.jx-streamingIndicator{display:inline-flex; align-items:center; gap:4px; margin-left:8px; vertical-align:middle;}
 /* motion-keep: 流式输出中的三点，停下就分不清还在生成还是断流 */
-
-.jx-streamingDot{
-  width:5px;
-  height:5px;
-  border-radius:999px;
-  background:rgba(100,116,139,.55);
-  opacity:1;
-  animation:jxStreamingDot 1.2s ease-in-out infinite;
-}
-
+.jx-streamingDot{width:5px; height:5px; border-radius:999px; background:rgba(100,116,139,.55); opacity:1; animation:jxStreamingDot 1.2s ease-in-out infinite;}
 .jx-streamingDot:nth-child(2){animation-delay:.16s;}
-
 .jx-streamingDot:nth-child(3){animation-delay:.32s;}
-
 @keyframes jxStreamingDot {
-  0%, 80%, 100% { transform:translateY(0); opacity:.35; }
-  40% { transform:translateY(-2px); opacity:1; }
+  0%, 80%, 100%{transform:translateY(0); opacity:.35;}
+  40%{transform:translateY(-2px); opacity:1;}
 }
-
-/* Fresh user messages enter once; history and streaming text keep their layout. */
-.jx-msg.user.jx-msg--fresh .jx-bubble.user {
-  animation:jx-userBubbleEnter var(--motion-duration-user-bubble-enter) var(--motion-ease-message-enter) backwards;
-  transform-origin:right bottom;
-}
+.jx-msg.user.jx-msg--fresh .jx-bubble.user{animation:jx-userBubbleEnter var(--motion-duration-user-bubble-enter) var(--motion-ease-message-enter) backwards; transform-origin:right bottom;}
 @keyframes jx-userBubbleEnter {
-  from { opacity:0; transform:scale(.92) translateY(6px); }
-  to { opacity:1; transform:none; }
+  from{opacity:0; transform:scale(.92) translateY(6px);}
+  to{opacity:1; transform:none;}
 }
 @media (prefers-reduced-motion: reduce) {
-  @keyframes jx-userBubbleEnter { from, to { opacity:1; transform:none; } }
+  @keyframes jx-userBubbleEnter {
+    from, to{opacity:1; transform:none;}
+  }
 }
-
 .jx-msgInner.user.share-selectable>.jx-msgContent{justify-self:end;}
-/* 用户消息中文件卡片靠右对齐 */
-
-.jx-userAttachments{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;align-self:flex-end;max-width:100%;margin-bottom:8px;}
-/* 已发送的附件：细边框卡片，左侧文件类型图块，名称下面一行类型 */
-.jx-row.jx-sentFile{width:260px;max-width:100%;min-height:56px;gap:10px;padding:8px 10px 8px 8px;border:1px solid var(--color-border);border-radius:12px;background:var(--color-bg-container);}
-.jx-row.jx-sentFile.is-link:hover,.jx-row.jx-sentFile:focus-within{background:var(--color-fill-hover);}
-.jx-sentFile-tile{display:grid;place-items:center;width:38px;height:38px;border-radius:9px;background:var(--color-fill);color:var(--color-text-secondary);}
-.jx-sentFile-tile svg.lucide{width:20px;height:20px;}
-.jx-sentFile-text{display:flex;flex-direction:column;min-width:0;}
-.jx-sentFile-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;line-height:20px;color:var(--color-text);}
-.jx-sentFile-meta{font-size:12px;line-height:16px;color:var(--color-text-tertiary);}
+.jx-userAttachments{display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; align-self:flex-end; max-width:100%; margin-bottom:8px;}
+.jx-row.jx-sentFile{width:260px; max-width:100%; min-height:56px; gap:10px; padding:8px 10px 8px 8px; border:1px solid var(--color-border); border-radius:12px; background:var(--color-bg-container);}
+.jx-row.jx-sentFile.is-link:hover, .jx-row.jx-sentFile:focus-within{background:var(--color-fill-hover);}
+.jx-sentFile-tile{display:grid; place-items:center; width:38px; height:38px; border-radius:9px; background:var(--color-fill); color:var(--color-text-secondary);}
+.jx-sentFile-tile svg.lucide{width:20px; height:20px;}
+.jx-sentFile-text{display:flex; flex-direction:column; min-width:0;}
+.jx-sentFile-name{min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:14px; line-height:20px; color:var(--color-text);}
+.jx-sentFile-meta{font-size:12px; line-height:16px; color:var(--color-text-tertiary);}

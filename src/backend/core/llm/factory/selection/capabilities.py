@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import logging
+from typing import Optional
 
 from core.capabilities.skills import loader_factory
 from core.harness.registry import execution_account as skill_account
-from core.harness.registry import run_capabilities as skills
-
-from typing import Optional
+from core.harness.registry import run_capabilities
 
 import core.capabilities.catalog.api as catalog
 from core.db.threads import run_db
+
+logger = logging.getLogger(__name__)
 
 
 def _device_available_skill_ids(
@@ -23,30 +25,21 @@ def _device_available_skill_ids(
     账号的云端条目，再只保留解析器能选出的（已就绪、无冲突）名字。拿不到的绑定技能被丢弃，
     智能体用可用技能照常运行，而不是整轮硬失败。非能力层部署原样返回。
     """
-    if not skill_ids:
+    if not skill_ids or not run_capabilities.has_run_capabilities():
         return skill_ids
-    import logging as _logging
-
-    _log = _logging.getLogger(__name__)
-    from core.harness.registry.run_capabilities import has_run_capabilities
-
-    if not has_run_capabilities():
-        return skill_ids
-    from core.harness.registry.run_capabilities import ensure_cloud_ready
-
     try:
-        ensure_cloud_ready(user_id, skill_keys=skill_ids, plugin_keys=plugin_ids)
+        run_capabilities.ensure_cloud_ready(user_id, skill_keys=skill_ids, plugin_keys=plugin_ids)
         available = set(
-            skills.filter_available_names(
+            run_capabilities.filter_available_names(
                 skill_ids, user_id=skill_account.current_local_user_id()
             )
         )
     except Exception as exc:  # noqa: BLE001 — 解析失败时不放大成整轮失败，退回原始集合
-        _log.warning("[factory] device skill availability filter failed: %s", exc)
+        logger.warning("[factory] device skill availability filter failed: %s", exc)
         return skill_ids
     dropped = [sid for sid in skill_ids if sid not in available]
     if dropped:
-        _log.info("[factory] agent bound skills unavailable on this device, skipped: %s", dropped)
+        logger.info("[factory] agent bound skills unavailable on this device, skipped: %s", dropped)
     return [sid for sid in skill_ids if sid in available]
 
 
@@ -132,6 +125,7 @@ def _expand_plugin_bindings(
     skills: list[str] = []
     mcp: list[str] = []
     try:
+        from core.capabilities.plugins.packaging.sources import component_keys
         from core.db.engine import SessionLocal
         from core.db.models import InstalledPlugin
 
@@ -141,18 +135,12 @@ def _expand_plugin_bindings(
             )
             for r in rows:
                 cids = r.component_ids or {}
-                from core.capabilities.plugins.packaging.sources import component_keys as _component_keys
-
-                skills.extend(_component_keys(cids, "skills"))
-                mcp.extend(_component_keys(cids, "mcp"))
+                skills.extend(component_keys(cids, "skills"))
+                mcp.extend(component_keys(cids, "mcp"))
     except Exception:  # noqa: BLE001
         skills, mcp = [], []
-    from core.harness.registry.run_capabilities import has_run_capabilities
-
-    if has_run_capabilities():
-        from core.harness.registry.run_capabilities import cloud_binding_ids
-
-        cloud_skills, cloud_mcp = cloud_binding_ids(plugin_ids, user_id=user_id)
+    if run_capabilities.has_run_capabilities():
+        cloud_skills, cloud_mcp = run_capabilities.cloud_binding_ids(plugin_ids, user_id=user_id)
         skills.extend(cloud_skills)
         mcp.extend(cloud_mcp)
     return list(dict.fromkeys(skills)), list(dict.fromkeys(mcp))
@@ -161,14 +149,14 @@ def _expand_plugin_bindings(
 def effective_main_available_skills() -> list[str]:
     """Resolve main-agent skills from currently enabled catalog skills."""
 
+    has_device = run_capabilities.has_run_capabilities()
+
     def available(names):
-        from core.harness.registry.run_capabilities import has_run_capabilities
-
-        if has_run_capabilities():
-            from core.harness.registry import run_capabilities as skills
-
-            return skills.filter_available_names(names, user_id=skill_account.current_local_user_id())
-        return names
+        if not has_device:
+            return names
+        return run_capabilities.filter_available_names(
+            names, user_id=skill_account.current_local_user_id()
+        )
 
     enabled_ids = [
         sid for sid in catalog.get_enabled_ids("skills") if isinstance(sid, str) and sid.strip()
@@ -178,9 +166,7 @@ def effective_main_available_skills() -> list[str]:
 
     # On the server, an empty default catalog means no ambient skills. The
     # loader also knows installed-but-disabled skills for explicit selection.
-    from core.harness.registry.run_capabilities import has_run_capabilities
-
-    if not has_run_capabilities():
+    if not has_device:
         return []
 
     try:

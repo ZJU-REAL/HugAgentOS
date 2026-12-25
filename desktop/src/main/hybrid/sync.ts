@@ -21,11 +21,11 @@ export interface BridgeContext {
   notifyChanged(): void;
 }
 
-export async function pushCapabilityOnce(
+async function pushCapabilityOnce(
   ctx: BridgeContext,
   capabilityToken: string,
   expiresIn: number,
-): Promise<string> {
+): Promise<void> {
   await cloudSend(
     ctx.http,
     `${ctx.localBase}/api/v1/desktop/capability/cloud-bridge`,
@@ -36,7 +36,6 @@ export async function pushCapabilityOnce(
     },
     phrasedErrors(sessionStrings.hybridPushFailed, sessionStrings.hybridPushHttp),
   );
-  return `expires_in=${expiresIn}s`;
 }
 
 export interface RevisionSlot {

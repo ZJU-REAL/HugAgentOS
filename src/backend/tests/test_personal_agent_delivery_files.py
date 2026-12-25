@@ -1,6 +1,6 @@
 """Exercise the real non-root workspace reader against symlinks, FIFOs and size limits."""
 import asyncio
-import base64
+import os
 import shlex
 import sys
 from types import SimpleNamespace
@@ -11,7 +11,6 @@ from core.sandbox.errors import SandboxError
 from personal_agent.computer.sandbox import PersonalSandboxProvider
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["regular", "symlink", "directory_symlink", "fifo", "oversized", "outside"])
 async def test_delivery_workspace_reader_does_not_escape_or_block(tmp_path, kind):
     root = tmp_path / "workspace"
@@ -21,7 +20,6 @@ async def test_delivery_workspace_reader_does_not_escape_or_block(tmp_path, kind
     (root / "good.txt").write_bytes(b"public task file")
     (root / "link").symlink_to(secret)
     (root / "linked-dir").symlink_to(tmp_path, target_is_directory=True)
-    import os
     os.mkfifo(root / "fifo")
     if kind == "oversized": (root / "big").write_bytes(b"x" * (20 * 1024 * 1024 + 1))
 

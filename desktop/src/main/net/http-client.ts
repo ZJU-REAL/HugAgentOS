@@ -10,9 +10,9 @@ import { sessionStrings } from '../strings/session.ts';
 
 /** TCP + TLS establishment. */
 const CONNECT_TIMEOUT_MS = 10_000;
-const DEFAULT_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 
-export type HttpErrorKind = 'connect-timeout' | 'timeout' | 'network' | 'too-large' | 'aborted';
+type HttpErrorKind = 'connect-timeout' | 'timeout' | 'network' | 'too-large';
 
 export class HttpError extends Error {
   readonly kind: HttpErrorKind;
@@ -26,21 +26,16 @@ export class HttpError extends Error {
 export interface HttpRequestOptions {
   method?: string;
   headers?: Record<string, string>;
-  body?: string | Buffer | null;
   /** Serialized as the body with content-type application/json. */
   json?: unknown;
   /** Total budget; omitted = unbounded after connect. */
   timeoutMs?: number;
-  signal?: AbortSignal;
-  maxResponseBytes?: number;
 }
 
 export interface HttpResponse {
   readonly status: number;
   readonly ok: boolean;
   readonly headers: http.IncomingHttpHeaders;
-  readonly body: Buffer;
-  text(): string;
   /** Throws on invalid JSON. */
   json<T = unknown>(): T;
 }
@@ -48,7 +43,7 @@ export interface HttpResponse {
 export interface HttpClient {
   request(url: string, options?: HttpRequestOptions): Promise<HttpResponse>;
   /** The keep-alive agent with the connect timeout, for streaming callers (proxy/). */
-  agentFor(url: string | URL): http.Agent;
+  agentFor(url: URL): http.Agent;
   destroy(): void;
 }
 
@@ -95,7 +90,7 @@ class TimedHttpsAgent extends https.Agent {
   }
 }
 
-export interface HttpClientOptions {
+interface HttpClientOptions {
   insecureTls?: boolean;
   connectTimeoutMs?: number;
 }
@@ -105,8 +100,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
   const connectTimeoutMs = options.connectTimeoutMs ?? CONNECT_TIMEOUT_MS;
   const httpAgent = new TimedHttpAgent({ keepAlive: true }, connectTimeoutMs);
   const httpsAgent = new TimedHttpsAgent({ keepAlive: true, rejectUnauthorized: !insecureTls }, connectTimeoutMs);
-  const agentFor = (url: string | URL): http.Agent =>
-    (typeof url === 'string' ? new URL(url) : url).protocol === 'https:' ? httpsAgent : httpAgent;
+  const agentFor = (url: URL): http.Agent => (url.protocol === 'https:' ? httpsAgent : httpAgent);
 
   function request(url: string, opts: HttpRequestOptions = {}): Promise<HttpResponse> {
     const parsed = new URL(url);
@@ -116,11 +110,8 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     if (opts.json !== undefined) {
       body = Buffer.from(JSON.stringify(opts.json));
       if (!Object.keys(headers).some((k) => k.toLowerCase() === 'content-type')) headers['content-type'] = 'application/json';
-    } else if (opts.body !== undefined && opts.body !== null) {
-      body = Buffer.isBuffer(opts.body) ? opts.body : Buffer.from(opts.body);
+      headers['content-length'] = body.length;
     }
-    if (body) headers['content-length'] = body.length;
-    const maxBytes = opts.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
 
     return new Promise<HttpResponse>((resolve, reject) => {
       let settled = false;
@@ -134,7 +125,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
       };
       const req = transport.request(
         parsed,
-        { method: opts.method ?? 'GET', headers, agent: agentFor(parsed), signal: opts.signal },
+        { method: opts.method ?? 'GET', headers, agent: agentFor(parsed) },
         (res) => {
           const chunks: Buffer[] = [];
           let received = 0;
@@ -148,13 +139,13 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
           res.on('close', () => {
             if (!res.complete) fail(new HttpError('network', 'HTTP response closed before completion'));
           });
-          if (Number(res.headers['content-length']) > maxBytes) {
+          if (Number(res.headers['content-length']) > MAX_RESPONSE_BYTES) {
             fail(new HttpError('too-large', 'HTTP response exceeds size limit'));
             return;
           }
           res.on('data', (chunk: Buffer) => {
             received += chunk.length;
-            if (received > maxBytes) fail(new HttpError('too-large', 'HTTP response exceeds size limit'));
+            if (received > MAX_RESPONSE_BYTES) fail(new HttpError('too-large', 'HTTP response exceeds size limit'));
             else chunks.push(chunk);
           });
           res.on('end', () => {
@@ -164,8 +155,6 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
               status,
               ok: status >= 200 && status < 300,
               headers: res.headers,
-              body: buffer,
-              text: () => buffer.toString('utf8'),
               json: <T>() => JSON.parse(buffer.toString('utf8')) as T,
             });
           });
@@ -173,7 +162,6 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
       );
       req.on('error', (error) => {
         if (error instanceof HttpError) finish(error);
-        else if (error.name === 'AbortError') finish(new HttpError('aborted', error.message));
         else finish(new HttpError('network', error.message));
       });
       if (opts.timeoutMs !== undefined) {

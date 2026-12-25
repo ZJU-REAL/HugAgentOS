@@ -1,9 +1,9 @@
 """Community repository for personal and administrator sub-agents."""
 
-from core.infra.time import utc_now
 from typing import Any, Dict, List, Optional
 
 from core.db.models import UserAgent
+from core.db.repository._crud import create_record, update_record
 from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
 
@@ -45,22 +45,11 @@ class UserAgentRepository:
         )
 
     def create(self, data: Dict[str, Any]) -> UserAgent:
-        agent = UserAgent(**data)
-        self.db.add(agent)
-        self.db.commit()
-        self.db.refresh(agent)
-        return agent
+        return create_record(self.db, UserAgent, data)
 
     def update(self, agent_id: str, data: Dict[str, Any]) -> Optional[UserAgent]:
-        agent = self.get_by_id(agent_id)
-        if not agent:
-            return None
-        for key, value in data.items():
-            setattr(agent, key, value)
-        agent.updated_at = utc_now()
-        self.db.commit()
-        self.db.refresh(agent)
-        return agent
+
+        return update_record(self.db, self.get_by_id(agent_id), data)
 
     def delete(self, agent_id: str) -> bool:
         agent = self.get_by_id(agent_id)

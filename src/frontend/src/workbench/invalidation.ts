@@ -1,17 +1,16 @@
-import {randomUUID} from './uuid';
+import {randomUUID} from '../utils/uuid';
 import { useAuthStore } from '../stores/authStore';
 import { useDeploymentModeStore } from '../stores/deploymentModeStore';
 import { getApiUrl } from '../api';
 
-type RevocationReason = 'identity' | 'logout' | 'directory' | 'mutation' | 'unauthorized';
 interface WorkbenchSession {
   identity: string;
   applicationKey: string;
   revision: string | number;
-  revoke: (reason: RevocationReason) => void;
+  revoke: () => void;
 }
 const sessions = new Set<WorkbenchSession>();
-const listeners = new Set<(reason: RevocationReason) => void>();
+const listeners = new Set<() => void>();
 let watched = false;
 let previousIdentity = '';
 let channel: BroadcastChannel | undefined;
@@ -40,34 +39,33 @@ function watchIdentity() {
     const next = identityKey();
     if (next === previousIdentity) return;
     previousIdentity = next;
-    revokeWorkbenchSessions(useAuthStore.getState().loggingOut ? 'logout' : 'identity');
-    emit('identity');
+    revokeWorkbenchSessions(() => true);
+    emit();
   };
   useAuthStore.subscribe(changed);
   useDeploymentModeStore.subscribe(changed);
 }
-function emit(reason: RevocationReason) {
-  for (const listener of [...listeners]) listener(reason);
+function emit() {
+  for (const listener of [...listeners]) listener();
 }
 export function registerWorkbenchSession(session: WorkbenchSession): () => void {
   watchIdentity();
   if (session.identity !== identityKey() || !useAuthStore.getState().authUser || useAuthStore.getState().loggingOut) {
-    session.revoke('identity');
+    session.revoke();
     return () => {};
   }
   sessions.add(session);
   return () => { sessions.delete(session); };
 }
-function revokeWorkbenchSessions(reason: RevocationReason, applicationKey?: string) {
-  const failures: unknown[] = [];
+function revokeWorkbenchSessions(revoked: (session: WorkbenchSession) => boolean) {
+  let failures = 0;
   for (const session of [...sessions]) {
-    if (applicationKey && session.applicationKey !== applicationKey) continue;
+    if (!revoked(session)) continue;
     sessions.delete(session);
-    try { session.revoke(reason); } catch (error) { failures.push(error); }
+    try { session.revoke(); } catch { failures++; }
   }
   // A faulty application's cleanup must not keep other applications alive.
-  if (failures.length) window.dispatchEvent(new CustomEvent('workbench:cleanup-failed',
-    { detail: { count: failures.length } }));
+  if (failures) window.dispatchEvent(new CustomEvent('workbench:cleanup-failed', { detail: { count: failures } }));
 }
 export function reconcileWorkbenchSessions(items: {
   applicationKey: string; revision: number | string;
@@ -75,25 +73,18 @@ export function reconcileWorkbenchSessions(items: {
 }[]) {
   const available = new Map(items.filter(item => item.availability.available)
     .map(item => [item.applicationKey, String(item.revision)]));
-  for (const session of [...sessions]) {
-    if (session.identity !== identityKey()
-      || !available.has(session.applicationKey)
-      || (!session.applicationKey.startsWith('plugin:') && available.get(session.applicationKey)!==String(session.revision))) {
-      sessions.delete(session);
-      try { session.revoke('directory'); } catch {
-        window.dispatchEvent(new CustomEvent('workbench:cleanup-failed', { detail: { count: 1 } }));
-      }
-    }
-  }
+  revokeWorkbenchSessions(session => session.identity !== identityKey()
+    || !available.has(session.applicationKey)
+    || (!session.applicationKey.startsWith('plugin:') && available.get(session.applicationKey)!==String(session.revision)));
 }
-export function subscribeDirectoryInvalidation(listener: (reason: RevocationReason) => void) {
+export function subscribeDirectoryInvalidation(listener: () => void) {
   watchIdentity();
   listeners.add(listener);
   if (!channel && typeof BroadcastChannel !== 'undefined') {
     channel = new BroadcastChannel('hugagent-workbench-directory-v1');
     channel.onmessage = event => {
       // Shared-browser hints only trigger an authenticated refetch; never grant/revoke from payload.
-      if (event.data?.identity === identityKey() && event.data?.type === 'invalidate') emit('mutation');
+      if (event.data?.identity === identityKey() && event.data?.type === 'invalidate') emit();
     };
   }
   return () => {
@@ -101,9 +92,9 @@ export function subscribeDirectoryInvalidation(listener: (reason: RevocationReas
     if (!listeners.size) { channel?.close(); channel = undefined; }
   };
 }
-export function invalidateWorkbenchDirectory(reason: RevocationReason = 'mutation') {
+export function invalidateWorkbenchDirectory() {
   watchIdentity();
-  emit(reason);
+  emit();
   // Do not send application names, auth tokens or projected directory contents.
   if (channel) channel.postMessage({ type: 'invalidate', identity: identityKey() });
   else if (typeof BroadcastChannel !== 'undefined') {

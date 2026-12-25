@@ -5,48 +5,65 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import timedelta
-from pathlib import PurePosixPath
-from shlex import quote as shell_escape
 from typing import Any
 
-from core.sandbox.constants import SANDBOX_RUN_GID, SANDBOX_RUN_UID
-from core.sandbox.workspace.paths import WORKSPACE
+from core.sandbox.errors import SandboxError, SandboxNotFoundError
 
 logger = logging.getLogger(__name__)
 
 
-async def write_file(sbx: Any, path: str, content: Any) -> None:
-    """把文件写进沙箱，并把新建的路径归还给运行用户。
+def raise_sandbox_http_error(
+    resp: Any,
+    sandbox_id: str,
+    action: str,
+    *,
+    include_body: bool = True,
+) -> None:
+    """Raise SandboxNotFoundError on missing container 404 or SandboxError on >=400."""
+    if resp.status_code == 404:
+        try:
+            code = resp.json().get("code")
+        except (ValueError, AttributeError):
+            code = None
+        if code == "DOCKER::SANDBOX_NOT_FOUND":
+            raise SandboxNotFoundError(f"sandbox {sandbox_id} no longer exists")
+    if resp.status_code >= 400:
+        detail = f" {resp.text[:300]}" if include_body else ""
+        raise SandboxError(f"{action}: HTTP {resp.status_code}{detail}")
 
-    execd 的 files API 固定以 root 身份写入，途中新建的父目录是 root:root 755；
-    而用户代码以 uid 1000 执行，之后往同一个目录写相对路径的输出文件就会 EACCES
-    （典型现象：上传的 xlsx 落到 /workspace/dialog/ 后，脚本 cd 过去写 rows.json 报
-    PermissionError）。所有进沙箱的写入都必须走这里，不要直接调 files.write_file。
+
+async def run_as_root(sbx: Any, cmd: str, timeout_s: int) -> Any:
+    """Run a bounded maintenance command under execd's own identity, which is root."""
+    from opensandbox.models.execd import RunCommandOpts
+
+    return await asyncio.wait_for(
+        sbx.commands.run(cmd, opts=RunCommandOpts(timeout=timedelta(seconds=timeout_s))),
+        timeout=timeout_s + 5,
+    )
+
+
+async def write_file(sbx: Any, path: str, content: Any, layout: Any) -> None:
+    """Write a file into the sandbox, then hand the paths it created back to the run user.
+
+    execd's files API always writes as root, so new parent dirs come out root:root 755
+    and user code later fails with EACCES writing next to them. Every write into the
+    sandbox goes through here. Which paths are handed back is decided by
+    core/sandbox/ownership.py from the session layout; a miss is fixed at the next delivery.
     """
+    from core.sandbox.ownership import claim_command
+
     await sbx.files.write_file(path, content)
-
-    prefix = WORKSPACE.rstrip("/") + "/"
-    cur = PurePosixPath(path)
-    targets = []
-    while cur.as_posix().startswith(prefix):
-        targets.append(shell_escape(cur.as_posix()))
-        cur = cur.parent
-    if not targets:
+    cmd = claim_command(path, layout)
+    if not cmd:
         return
-    cmd = f"chown {SANDBOX_RUN_UID}:{SANDBOX_RUN_GID} -- {' '.join(targets)}"
     try:
-        from opensandbox.models.execd import RunCommandOpts
-
-        await asyncio.wait_for(
-            sbx.commands.run(cmd, opts=RunCommandOpts(timeout=timedelta(seconds=5))),
-            timeout=10,
-        )
+        await run_as_root(sbx, cmd, 5)
     except Exception as exc:  # noqa: BLE001
-        logger.warning("[opensandbox] chown %s 失败（继续）: %r", path, exc)
+        logger.warning("[opensandbox] 归还 %s 的属主失败（继续，下次交付时修正）: %r", path, exc)
 
 
 def sandbox_lock(sandbox: Any, attr: str) -> asyncio.Lock:
-    """A lock stored on the SDK sandbox object, serializing one kind of staging per sandbox."""
+    """Per-sandbox asyncio lock stored on the SDK sandbox object."""
     lock = getattr(sandbox, attr, None)
     if lock is None:
         lock = asyncio.Lock()
@@ -55,24 +72,7 @@ def sandbox_lock(sandbox: Any, attr: str) -> asyncio.Lock:
 
 
 def _join_logs(parts: list) -> str:
-    """The SDK's result.logs.stdout/stderr is list[StreamItem]; StreamItem.text is a string.
-
-    Each item is one output line **without** its trailing newline, so a plain
-    ``"".join`` glues every line together — ``find``/``ls``/``md5sum`` output
-    comes back as one unbroken string and any caller that parses it line by line
-    (Glob, Grep, the bash → My Space write-back) reads the whole listing as a
-    single bogus entry. Restore the boundary, leaving items that already carry
-    their own newline untouched.
-
-    "一项 = 完整一行" 是 execd 侧的行为，实测成立：20 万字符的单行也没有被缓冲
-    区切开，所以补换行不会把一行拦腰截断。
-
-    空行由 execd 单独发一条内容为 ``"\n"`` 的事件（v1.0.17 起，上游 c1d19b7c）。
-    "自带换行的不再补" 这一条正是为它留的：两者合起来逐字节还原
-    （``A``、``\n``、``\n``、``B`` → ``A\n\n\nB\n``），补重了空行会翻倍。
-    execd 早于 v1.0.17 时根本不为空行发事件，那种情况下空行在到达后端之前就没了，
-    这里补不回来——版本钉在 ``docker/opensandbox-server/opensandbox-config.toml.tpl``。
-    """
+    """Join execd StreamItem lines, restoring newline boundaries without doubling blank lines."""
     if not parts:
         return ""
     out = []

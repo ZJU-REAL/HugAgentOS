@@ -1,7 +1,6 @@
-"""Versioned content-v1 adapter after WB-20 cutover; canonical rows are the only source."""
+"""Versioned content-v1 adapter after the migration cutover; canonical rows are the only source."""
 
-from features.workbench.coordination import configuration
-
+from features.workbench.coordination import configuration, records
 
 from copy import deepcopy
 
@@ -10,19 +9,20 @@ from core.db.models import ContentBlock
 from core.infra.time import utc_now
 from features.workbench.constants import EXTERNAL_PREFIX, RECEIPT
 
-
 def active(db):
     row = db.get(ContentBlock, RECEIPT)
     return bool(row and row.payload.get("status") == "applied")
 
+def legacy_app_config(db):
+    """The stored content-v1 block; the source of legacy applications until the cutover."""
+    from core.files.content.content_blocks_constants import DEFAULT_APP_CONFIG
+    from core.files.content.branding import normalize_app_config
+    row = db.get(ContentBlock, "app_config")
+    return normalize_app_config(row.payload if row else DEFAULT_APP_CONFIG)
 
 def app_config(db):
     if not active(db):
-        from core.files.content.content_blocks_constants import DEFAULT_APP_CONFIG
-        from core.files.content.branding import normalize_app_config
-
-        row = db.get(ContentBlock, "app_config")
-        return normalize_app_config(row.payload if row else DEFAULT_APP_CONFIG)
+        return legacy_app_config(db)
     values = []
     for item in external.items(db):
         if not item.get("legacy"):
@@ -40,35 +40,23 @@ def app_config(db):
         )
     return {"apps": values}
 
-
 def version(db):
     if not active(db):
         row = db.get(ContentBlock, "app_config")
         return row.updated_at.isoformat() if row and row.updated_at else None
-    rows = (
-        db.query(ContentBlock)
-        .filter(ContentBlock.id.startswith(EXTERNAL_PREFIX, autoescape=True))
-        .all()
-    )
+    rows = records(db, EXTERNAL_PREFIX)
     return max((row.updated_at.isoformat() for row in rows if row.updated_at), default=None)
-
 
 def page_config(db, payload):
     result = deepcopy(payload)
     if not active(db):
         return result
     from features.workbench import policy
-
     layout = policy.read(db)
     nav = result.setdefault("navigation", {})
-    nav["sidebar_items"] = [
-        key[8:] for key in layout["defaultPinned"] if key.startswith("builtin:")
-    ]
-    nav["menu_items"] = [
-        key[8:] for key in layout.get("legacyMenu", []) if key.startswith("builtin:")
-    ]
+    nav["sidebar_items"] = [key[8:] for key in layout["defaultPinned"] if key.startswith("builtin:")]
+    nav["menu_items"] = [key[8:] for key in layout.get("legacyMenu", []) if key.startswith("builtin:")]
     return result
-
 
 def stage_write(db, alias, payload):
     """Return True for fully-handled app writes; all writes remain in caller transaction."""
@@ -80,7 +68,6 @@ def stage_write(db, alias, payload):
         if isinstance(navigation, dict) and ({"sidebar_items", "menu_items"} & set(navigation)):
             from features.workbench import policy
             from features.workbench.constants import BUILTINS
-
             layout = policy.read(db)
             for field in ("sidebar_items", "menu_items"):
                 values = navigation.get(field)
@@ -106,12 +93,7 @@ def stage_write(db, alias, payload):
     if alias != "app_config":
         return False
     from features.workbench.migration_plan import plan
-
-    if (
-        not isinstance(payload, dict)
-        or set(payload) != {"apps"}
-        or not isinstance(payload["apps"], list)
-    ):
+    if (not isinstance(payload, dict) or set(payload) != {"apps"} or not isinstance(payload["apps"], list)):
         external.fail(422, "invalid_legacy_app_config")
     source = {"blocks": {"app_config": payload}, "users": {}, "plugins": {}, "permissions": {}}
     # All IDs are checked before mutation. Existing independent external IDs cannot be claimed.
@@ -131,7 +113,6 @@ def stage_write(db, alias, payload):
         _put(db, key, item)
     return True
 
-
 def _put(db, key, value):
     row = db.get(ContentBlock, key)
     if row:
@@ -140,25 +121,19 @@ def _put(db, key, value):
     else:
         db.add(ContentBlock(id=key, payload=deepcopy(value), updated_at=utc_now()))
 
-
 def build_docs_snapshot(db):
     from core.files.content.content_blocks import build_docs_snapshot as original
-
     result = original(db)
     if active(db):
         result["blocks"]["app_config"]["payload"] = app_config(db)
         result["blocks"]["app_config"]["updated_at"] = version(db)
-        result["blocks"]["page_config"]["payload"] = page_config(
-            db, result["blocks"]["page_config"]["payload"]
-        )
+        result["blocks"]["page_config"]["payload"] = page_config(db, result["blocks"]["page_config"]["payload"])
     return result
-
 
 def import_docs_snapshot(db, snapshot, *, overwrite=True, default_updated_by=None):
     from core.files.constants import DOCS_BLOCK_MAP
     from core.files.content.content_blocks import import_docs_snapshot as original
     from core.files.content.content_blocks import normalize_docs_snapshot
-
     if not active(db):
         return original(db, snapshot, overwrite=overwrite, default_updated_by=default_updated_by)
     normalized = normalize_docs_snapshot(snapshot)

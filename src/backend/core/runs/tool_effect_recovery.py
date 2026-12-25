@@ -53,10 +53,8 @@ async def replay_tool_intent(intent: ToolIntent) -> dict[str, Any]:
             raise ToolEffectError("desktop channel tool recovery requires a new channel request")
         snapshot = dict(run.recovery_snapshot or {})
         worker_args = dict(snapshot.get("worker_args") or {})
-        context = dict(worker_args.get("context") or {})
-        user_id = run.user_id
-        chat_id = run.chat_id
-        return context, user_id, chat_id
+        return dict(worker_args.get("context") or {}), run.user_id, run.chat_id
+
     context, user_id, chat_id = await run_in_session(_replay_context)
 
     from core.harness.registry.run_capabilities import has_run_capabilities
@@ -72,18 +70,15 @@ async def replay_tool_intent(intent: ToolIntent) -> dict[str, Any]:
                 "tool recovery cannot reconstruct its original capability scope"
             ) from exc
 
-    # enabled_* is the run's whole surface; skill_ids/mcp_ids are only this
-    # turn's explicit invocations, already merged into it at request time.
-    enabled_skill_ids = context.get("enabled_skills")
-    enabled_mcp_ids = context.get("enabled_mcps")
-    enabled_kb_ids = context.get("enabled_kbs")
     agent = None
     clients = []
     try:
         agent, clients = await create_agent_executor(
-            enabled_skill_ids=list(enabled_skill_ids or []),
-            enabled_mcp_ids=list(enabled_mcp_ids or []),
-            enabled_kb_ids=list(enabled_kb_ids or []),
+            # enabled_* is the run's whole surface; skill_ids/mcp_ids are only this
+            # turn's explicit invocations, already merged into it at request time.
+            enabled_skill_ids=list(context.get("enabled_skills") or []),
+            enabled_mcp_ids=list(context.get("enabled_mcps") or []),
+            enabled_kb_ids=list(context.get("enabled_kbs") or []),
             current_user_id=user_id,
             reranker_enabled=bool(context.get("reranker_enabled", False)),
             model_name=context.get("model_name"),

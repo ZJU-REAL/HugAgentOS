@@ -10,8 +10,7 @@ import subprocess
 import sys
 
 from core.infra.proc import no_window_kwargs
-from features.desktop.local.native_app_icons import desktop_icon, windows_icon
-
+from features.desktop.local.native_app_icons import desktop_icon, windows_icon, xdg_data_roots
 
 def _run(arguments: list[str], *, input_text: str | None = None, timeout: int = 10) -> str:
     result = subprocess.run(
@@ -21,7 +20,6 @@ def _run(arguments: list[str], *, input_text: str | None = None, timeout: int = 
     if result.returncode:
         raise RuntimeError("无法查询或打开关联应用")
     return result.stdout.strip()
-
 
 def file_applications(path: str, *, include_icons: bool = True) -> dict:
     if sys.platform == "darwin":
@@ -78,13 +76,10 @@ function run(args) {
             applications.append({"id": identifier, "name": entry[1], "icon": desktop_icon(str(entry[0])) if include_icons else None})
     return {"applications": applications, "default_id": identifiers[0] if identifiers else None}
 
-
 def _desktop_entry(identifier: str) -> tuple[Path, str] | None:
     if Path(identifier).name != identifier:
         return None
-    roots = [Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local/share")))]
-    roots.extend(Path(root) for root in os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":"))
-    for root in roots:
+    for root in xdg_data_roots():
         entry = root / "applications" / identifier
         if not entry.is_file():
             continue
@@ -95,24 +90,20 @@ def _desktop_entry(identifier: str) -> tuple[Path, str] | None:
         return entry, parser.get("Desktop Entry", "Name", fallback=identifier)
     return None
 
-
 def _registry_value(root, key: str, name: str = "") -> str | None:
     if sys.platform != "win32":  # Also tells type checkers which stubs apply below.
         raise OSError("Windows only")
     import winreg
-
     try:
         with winreg.OpenKey(root, key) as handle:
             return str(winreg.QueryValueEx(handle, name)[0])
     except OSError:
         return None
 
-
 def _windows_applications(path: str, *, include_icons: bool = True) -> dict:
     if sys.platform != "win32":  # Also tells type checkers which stubs apply below.
         raise OSError("Windows only")
     import winreg
-
     extension = Path(path).suffix
     file_key = rf"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{extension}"
     preferred = _registry_value(winreg.HKEY_CURRENT_USER, file_key + r"\UserChoice", "ProgId")
@@ -152,13 +143,11 @@ def _windows_applications(path: str, *, include_icons: bool = True) -> dict:
         preferred = "system-default"
     return {"applications": applications, "default_id": preferred}
 
-
 def _windows_default_name(extension: str) -> str | None:
     if sys.platform != "win32":  # Also tells type checkers which stubs apply below.
         raise OSError("Windows only")
     import ctypes
     from ctypes import wintypes
-
     length = wintypes.DWORD(1024)
     buffer = ctypes.create_unicode_buffer(length.value)
     query = ctypes.windll.shlwapi.AssocQueryStringW
@@ -170,13 +159,11 @@ def _windows_default_name(extension: str) -> str | None:
     result = query(0, 4, extension, "open", buffer, ctypes.byref(length))
     return buffer.value if result == 0 else None
 
-
 def _windows_command(command: str, path: str) -> list[str]:
     if sys.platform != "win32":  # Also tells type checkers which stubs apply below.
         raise OSError("Windows only")
     import ctypes
     from ctypes import wintypes
-
     argument_count = ctypes.c_int()
     parse = ctypes.windll.shell32.CommandLineToArgvW
     parse.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_int)]
@@ -201,7 +188,6 @@ def _windows_command(command: str, path: str) -> list[str]:
         result.append(path)
     return result
 
-
 def open_file(path: str, *, action: str, application: str | None = None) -> None:
     if action not in ("open", "reveal"):
         raise ValueError("无效的文件操作")
@@ -218,7 +204,6 @@ def open_file(path: str, *, action: str, application: str | None = None) -> None
             arguments = ["explorer.exe", "/select,", path]
         elif application and application != "system-default":
             import winreg
-
             command = _registry_value(winreg.HKEY_CLASSES_ROOT, application + r"\shell\open\command")
             if not command:
                 raise ValueError("关联应用已不可用，请重试")

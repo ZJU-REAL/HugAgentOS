@@ -4,8 +4,9 @@ import { useMySpaceTab } from '../../routing/subPages';
 import { useCatalogStore, useChatStore, useEditionStore } from '../../stores';
 import { useMySpaceStore } from '../../stores/mySpaceStore';
 import { KnowledgePage } from '../kb/KnowledgePage';
-import { AgentWorkspaceSkeleton } from '../personal-agent/workspace/AgentWorkspaceSkeleton';
-import { ShareRecordsPage } from '../share';
+import { SkeletonLines } from '../common/LoadState';
+import { Split } from '../ui';
+import ShareRecordsPage from '../share/ShareRecordsPage';
 import { MySpaceSearchModal } from './MySpaceSearchModal';
 import { SpaceFavorites } from './SpaceFavorites';
 import { SpaceFileBrowser } from './SpaceFileBrowser';
@@ -27,4 +28,8 @@ export function MySpacePanel() {
       : <Suspense fallback={<AgentWorkspaceSkeleton />}><AgentWorkspaceView /></Suspense>}
     <MySpaceSearchModal onOpenChat={id => { useChatStore.getState().setCurrentChatId(id); useCatalogStore.getState().setPanel('chat'); }} onPreviewFile={openFile} />
   </>;
+}
+
+function AgentWorkspaceSkeleton() {
+  return <Split width={244} list={<SkeletonLines rows={6} />}><SkeletonLines rows={8} /></Split>;
 }

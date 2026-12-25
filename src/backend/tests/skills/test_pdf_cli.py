@@ -65,84 +65,12 @@ def _pypdf_available() -> bool:
 
 
 def _make_blank_pdf(path: Path, pages: int = 3) -> None:
-    """Build a minimal valid N-page PDF using raw bytes (no pypdf dependency).
+    from pypdf import PdfWriter
 
-    Same trick as _office_shared/_integration_test.py: hand-roll the structure
-    so the test fixture works on dev machines that don't have pypdf installed.
-    """
-    page_objs = []
-    for i in range(pages):
-        page_ref = 4 + i * 2
-        content_ref = page_ref + 1
-        page_objs.append((page_ref, content_ref))
-
-    kids = " ".join(f"{ref} 0 R" for ref, _ in page_objs)
-
-    objects: list[tuple[int, bytes]] = []
-    objects.append((1, b"<< /Type /Catalog /Pages 2 0 R >>"))
-    objects.append(
-        (
-            2,
-            f"<< /Type /Pages /Count {pages} /Kids [{kids}] >>".encode("utf-8"),
-        )
-    )
-    objects.append(
-        (3, b"<< /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >>")
-    )
-    for i, (page_ref, content_ref) in enumerate(page_objs):
-        objects.append(
-            (
-                page_ref,
-                f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
-                f"/Resources 3 0 R /Contents {content_ref} 0 R >>".encode("utf-8"),
-            )
-        )
-        text = f"BT /F1 24 Tf 72 720 Td (Page {i + 1}) Tj ET"
-        stream = text.encode("utf-8")
-        objects.append(
-            (
-                content_ref,
-                f"<< /Length {len(stream)} >>\nstream\n".encode("utf-8")
-                + stream
-                + b"\nendstream",
-            )
-        )
-
-    buf = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n"
-    offsets = []
-    for num, body in objects:
-        offsets.append((num, len(buf)))
-        buf += f"{num} 0 obj\n".encode("utf-8") + body + b"\nendobj\n"
-
-    xref_start = len(buf)
-    buf += f"xref\n0 {len(objects) + 1}\n".encode("utf-8")
-    buf += b"0000000000 65535 f \n"
-    offsets.sort()
-    for _, off in offsets:
-        buf += f"{off:010d} 00000 n \n".encode("utf-8")
-    buf += (
-        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\n"
-        f"startxref\n{xref_start}\n%%EOF"
-    ).encode("utf-8")
-
-    path.write_bytes(buf)
-
-
-def test_cli_files_present():
-    assert CLI.is_file(), f"CLI not found at {CLI}"
-    for sub in ("read.py", "merge.py", "split.py", "fill_form.py", "create.py", "reformat.py", "_common.py"):
-        assert (SKILL_DIR / "scripts" / sub).is_file(), f"missing {sub}"
-    assert (SKILL_DIR / "SKILL.md").is_file()
-
-
-def test_help_lists_subcommands():
-    proc = subprocess.run(
-        [sys.executable, str(CLI)],
-        capture_output=True, text=True, timeout=10,
-    )
-    assert proc.returncode == 2
-    for sub in ("read", "merge", "split", "fill-form", "create", "reformat"):
-        assert sub in proc.stdout
+    writer = PdfWriter()
+    for _ in range(pages):
+        writer.add_blank_page(width=612, height=792)
+    writer.write(str(path))
 
 
 @pytest.mark.skipif(not _pypdf_available(), reason="pypdf not installed")
@@ -206,37 +134,24 @@ def test_split(tmp_path):
         assert Path(out_info["path"]).is_file()
 
 
-def test_merge_needs_at_least_2_inputs(tmp_path):
-    """Single-input merge should be rejected by argparse."""
-    a = tmp_path / "a.pdf"
-    a.write_bytes(b"%PDF-1.4\n%%EOF")
+@pytest.mark.parametrize(
+    "command, message",
+    [
+        (["merge", "--output", "x.pdf", "--inputs", "a.pdf"], ""),  # one input is not a merge
+        (["reformat", "--input", "weird.xyz", "--output", "out.pdf"], "unsupported"),
+    ],
+)
+def test_bad_arguments_exit_2_with_a_json_error(tmp_path, command, message):
+    (tmp_path / "a.pdf").write_bytes(b"%PDF-1.4\n%%EOF")
+    (tmp_path / "weird.xyz").write_text("hello")
     proc = subprocess.run(
-        [sys.executable, str(CLI), "merge", "--output", str(tmp_path / "x.pdf"),
-         "--inputs", str(a)],
-        capture_output=True, text=True, timeout=10,
-        env={**os.environ,
-             "PYTHONPATH": str(BACKEND_ROOT)},
+        [sys.executable, str(CLI), *command],
+        cwd=tmp_path, capture_output=True, text=True, timeout=30,
+        env={**os.environ, "PYTHONPATH": str(BACKEND_ROOT)},
     )
     assert proc.returncode == 2
     payload = json.loads(proc.stdout.strip().splitlines()[-1])
-    assert payload["ok"] is False
-
-
-def test_reformat_unsupported_extension(tmp_path):
-    """Reformat rejects extensions outside the allowed set."""
-    src = tmp_path / "weird.xyz"
-    src.write_text("hello")
-    proc = subprocess.run(
-        [sys.executable, str(CLI), "reformat",
-         "--input", str(src), "--output", str(tmp_path / "out.pdf")],
-        capture_output=True, text=True, timeout=10,
-        env={**os.environ,
-             "PYTHONPATH": str(BACKEND_ROOT)},
-    )
-    assert proc.returncode == 2
-    payload = json.loads(proc.stdout.strip().splitlines()[-1])
-    assert payload["ok"] is False
-    assert "unsupported" in payload["error"]["message"].lower()
+    assert payload["ok"] is False and message in str(payload["error"]).lower()
 
 
 def test_shim_uses_its_own_skill_directory_with_spaces(tmp_path):

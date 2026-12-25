@@ -5,7 +5,7 @@ import { useChatStore, useModelCapabilitiesStore } from '../../stores';
 import {
   combineContextUsage,
   computeContextBreakdown,
-  getContextWindow,
+  resolveContextWindow,
 } from '../../utils/contextUsage';
 
 type ContextLevel = 'ok' | 'warn' | 'high';
@@ -55,9 +55,13 @@ export function useContextUsageView(draftKey?: string) {
   const snapshotMatchesModel = (!model || !contextUsage?.modelProviderId
     || model.provider_id === contextUsage.modelProviderId)
     && (!configuredWindow || !contextUsage?.contextWindow || configuredWindow === contextUsage.contextWindow);
-  const window = snapshotMatchesModel && contextUsage?.contextWindow
-    ? contextUsage.contextWindow
-    : getContextWindow(model, model ? 0 : mainContextLength);
+  // null when neither the snapshot nor the model config carries a real window:
+  // the views then show the token count only, never a guessed percentage.
+  const window = resolveContextWindow({
+    configuredWindow,
+    snapshotWindow: contextUsage?.contextWindow,
+    snapshotMatchesModel,
+  });
 
   const breakdown = useMemo(
     () => contextUsage
@@ -74,11 +78,13 @@ export function useContextUsageView(draftKey?: string) {
   const hasContent = (messages?.length || 0) > 0 || !!draft.trim() || uploadedFiles.length > 0 || importedSpaceFiles.length > 0;
   if (!currentChatId || !hasContent) return null;
 
-  const ratio = breakdown.total / window;
-  const level = levelOf(ratio);
-  const pct = Math.round(ratio * 100);
+  const ratio = window ? breakdown.total / window : null;
+  const level = ratio === null ? null : levelOf(ratio);
+  const pct = ratio === null ? null : Math.round(ratio * 100);
   const hasPendingInput = !!draft.trim() || stagedFiles.length > 0;
-  const note = contextUsage && !snapshotMatchesModel
+  const note = window === null
+    ? '当前模型未配置上下文窗口，仅显示已用 token；请在模型管理中填写上下文长度'
+    : contextUsage && !snapshotMatchesModel
     ? '已切换模型；占用沿用上一模型快照，下一次调用后重新校准'
     : contextUsage?.exact
     ? hasPendingInput
@@ -90,5 +96,5 @@ export function useContextUsageView(draftKey?: string) {
         ? '供应商未返回 usage，当前为后端最终请求估算'
         : '暂无上游实测快照，仅估算当前可见内容；下一次模型调用后校准';
 
-  return { breakdown, window, ratio, level, pct, note, modelName: model?.display_name || contextUsage?.modelName };
+  return { breakdown, window, level, pct, note, modelName: model?.display_name };
 }

@@ -1,9 +1,4 @@
-"""Sandbox provider singleton factory.
-
-Selects and caches a provider instance based on ``settings.sandbox.provider``.
-Test cases can call ``reset_provider_cache()`` to force the next
-``get_sandbox_provider()`` to rebuild.
-"""
+"""Process-wide sandbox provider selected by ``settings.sandbox.provider``."""
 
 from __future__ import annotations
 

@@ -1,31 +1,61 @@
-"""Grep tool — sandbox content search. Prefers ripgrep, falls back to grep -r when absent.
-
-Three output_modes (aligned with Claude Code):
-- ``files_with_matches`` (default): returns only the list of matching file paths (-l)
-- ``content``: returns ``path:lineno:line`` format (supports -A/-B context)
-- ``count``: match count per file (-c)
-"""
+"""Grep tool — sandbox content search. Prefers ripgrep, falls back to grep -r when absent."""
 
 from __future__ import annotations
-from core.llm.factory.tools.definitions import function_tool
 
 import logging
+import shlex
+from functools import partial
 from typing import Optional
 
 from agentscope.tool import Toolkit, ToolResponse
-
+from core.llm.factory.tools.definitions import function_tool
 from core.projects.edition import ProjectScope
 
-from ._common import resolve_sandbox_session, resp_json, sandbox_exec_bash, shell_quote
-from core.sandbox.workspace.resolution import to_physical_path, validate_project_scope_path, validate_workspace_path
+from ._common import (
+    resolve_authorized_path,
+    resolve_sandbox_session,
+    resp_json,
+    sandbox_exec_bash,
+)
 
 logger = logging.getLogger(__name__)
 
+_OUTPUT_MODES = {"files_with_matches", "content", "count"}
 DEFAULT_HEAD_LIMIT = 250
 MAX_HEAD_LIMIT = 1000
 
 
-_OUTPUT_MODES = {"files_with_matches", "content", "count"}
+def _build_grep_command(
+    binary: str,
+    *,
+    pattern: str,
+    path: str,
+    glob: Optional[str],
+    output_mode: str,
+    case_insensitive: bool,
+    line_numbers: bool,
+    context_before: int,
+    context_after: int,
+    head: int,
+) -> str:
+    args = ["rg", "--no-heading"] if binary == "rg" else ["grep", "-rE"]
+    if case_insensitive:
+        args.append("-i")
+    if glob:
+        args += ["--glob" if binary == "rg" else "--include", shlex.quote(glob)]
+    if output_mode == "files_with_matches":
+        args.append("-l")
+    elif output_mode == "count":
+        args.append("-c")
+    else:
+        if line_numbers:
+            args.append("-n")
+        if context_before > 0:
+            args += ["-B", str(int(context_before))]
+        if context_after > 0:
+            args += ["-A", str(int(context_after))]
+    args += ["-e", shlex.quote(pattern), shlex.quote(path)]
+    return " ".join(args) + f" 2>/dev/null | head -{head + 1}"
 
 
 def register_grep(
@@ -37,13 +67,12 @@ def register_grep(
     project_folder_name: Optional[str] = None,
     scope: Optional[ProjectScope] = None,
 ) -> None:
-
     _sess = resolve_sandbox_session(sandbox_session_id, chat_id)
 
     async def Grep(
         pattern: str,
         path: str = ".",
-        glob: str = "",
+        glob: Optional[str] = None,
         output_mode: str = "files_with_matches",
         case_insensitive: bool = False,
         line_numbers: bool = True,
@@ -54,110 +83,67 @@ def register_grep(
         if not pattern or not isinstance(pattern, str):
             return resp_json({"error": "pattern 必须为非空字符串"})
 
-        from .project_source_access import current_scope_error
-        scope_error = current_scope_error(scope, user_id)
-        if scope_error:
-            return resp_json(scope_error)
-        path_err = validate_workspace_path(path)
-        if path_err:
-            return resp_json({"error": path_err})
-        scope_err = validate_project_scope_path(path, project_folder_name)
-        if scope_err:
-            return resp_json({"error": scope_err})
-
-        # /myspace → /workspace/myspace/<uid>
-        path = to_physical_path(path, user_id, session_id=_sess, scope=scope)
+        physical, err_resp = await resolve_authorized_path(
+            path,
+            project_folder_name=project_folder_name,
+            scope=scope,
+            user_id=user_id,
+            session_id=_sess,
+        )
+        if err_resp is not None or physical is None:
+            return err_resp
 
         if output_mode not in _OUTPUT_MODES:
-            return resp_json({
-                "error": (
-                    f"不支持的 output_mode: {output_mode}。"
-                    f"可选: {', '.join(sorted(_OUTPUT_MODES))}"
-                ),
-            })
+            return resp_json(
+                {
+                    "error": (
+                        f"不支持的 output_mode: {output_mode}。"
+                        f"可选: {', '.join(sorted(_OUTPUT_MODES))}"
+                    ),
+                }
+            )
 
-        head = head_limit if head_limit > 0 else DEFAULT_HEAD_LIMIT
-        head = min(head, MAX_HEAD_LIMIT)
-
-        # Probe for rg
-        probe_exit, probe_out, _ = await sandbox_exec_bash(
-            "command -v rg >/dev/null 2>&1 && echo rg || echo grep",
-            chat_id=_sess, user_id=user_id, timeout=5,
+        head = min(head_limit if head_limit > 0 else DEFAULT_HEAD_LIMIT, MAX_HEAD_LIMIT)
+        search = partial(
+            _build_grep_command,
+            pattern=pattern,
+            path=physical,
+            glob=glob,
+            output_mode=output_mode,
+            case_insensitive=case_insensitive,
+            line_numbers=line_numbers,
+            context_before=context_before,
+            context_after=context_after,
+            head=head,
         )
-        binary = (probe_out or "").strip() or "grep"
-        if probe_exit != 0:
-            binary = "grep"
-
-        # ── Assemble command ────────────────────────────────────────────
-        quoted_pattern = shell_quote(pattern)
-        quoted_path = shell_quote(path)
-
-        if binary == "rg":
-            args = ["rg", "--no-heading"]
-            if case_insensitive:
-                args.append("-i")
-            if glob:
-                args += ["--glob", shell_quote(glob)]
-            if output_mode == "files_with_matches":
-                args.append("-l")
-            elif output_mode == "count":
-                args.append("-c")
-            else:  # content
-                if line_numbers:
-                    args.append("-n")
-                if context_before > 0:
-                    args += ["-B", str(int(context_before))]
-                if context_after > 0:
-                    args += ["-A", str(int(context_after))]
-            args += ["-e", quoted_pattern, quoted_path]
-        else:
-            # grep fallback
-            args = ["grep", "-rE"]
-            if case_insensitive:
-                args.append("-i")
-            if output_mode == "files_with_matches":
-                args.append("-l")
-            elif output_mode == "count":
-                args.append("-c")
-            else:
-                if line_numbers:
-                    args.append("-n")
-                if context_before > 0:
-                    args += ["-B", str(int(context_before))]
-                if context_after > 0:
-                    args += ["-A", str(int(context_after))]
-            # glob uses --include pattern
-            if glob:
-                args += ["--include", shell_quote(glob)]
-            args += ["-e", quoted_pattern, quoted_path]
-
-        # Use head to cap output lines to prevent explosion; count mode also allows head (limits file count)
-        cmd = " ".join(args) + f" 2>/dev/null | head -{head + 1}"
-
+        # One sandbox round trip: the first output line names the engine it picked.
+        cmd = (
+            f"if command -v rg >/dev/null 2>&1; then echo rg; {search('rg')}; "
+            f"else echo grep; {search('grep')}; fi"
+        )
         exit_code, stdout, stderr = await sandbox_exec_bash(
-            cmd, chat_id=_sess, user_id=user_id, timeout=30,
+            cmd, chat_id=_sess, user_id=user_id, timeout=30
         )
-        # grep/rg exits 1 when there are no matches, which is not an error
+        engine, _, stdout = stdout.partition("\n")
+        binary = engine.strip() or "grep"
         if exit_code not in (0, 1):
-            return resp_json({
-                "error": f"搜索失败（{binary}）: {stderr or 'unknown'}",
-            })
+            return resp_json({"error": f"搜索失败（{binary}）: {stderr or 'unknown'}"})
 
         raw_lines = [ln for ln in stdout.splitlines() if ln]
         truncated = len(raw_lines) > head
-        if truncated:
-            raw_lines = raw_lines[:head]
-
-        return resp_json({
-            "ok": True,
-            "engine": binary,
-            "pattern": pattern,
-            "path": path,
-            "output_mode": output_mode,
-            "matches": raw_lines,
-            "num_matches": len(raw_lines),
-            "truncated": truncated,
-        })
+        raw_lines = raw_lines[:head]
+        return resp_json(
+            {
+                "ok": True,
+                "engine": binary,
+                "pattern": pattern,
+                "path": physical,
+                "output_mode": output_mode,
+                "matches": raw_lines,
+                "num_matches": len(raw_lines),
+                "truncated": truncated,
+            }
+        )
 
     Grep.__doc__ = (
         "按正则搜索文件内容。优先用 ripgrep，缺失则 fallback grep。\n\n"

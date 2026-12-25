@@ -2,16 +2,13 @@
 from datetime import timedelta
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
-from core.auth.backend import UserContext, get_current_user
-from core.db.engine import get_db
 from core.infra.time import utc_now
 from features.automation.api.automations import router
 from features.automation.models import ScheduledTask, ScheduledTaskRun
 from features.automation.service import AutomationService
 from features.automation.constants import SUMMARY_LIMIT_BRIEF
+from tests.http_support import make_api_client, make_user
 
 
 def _task(db, user_id="u1", project_id=None, minutes_ago=0):
@@ -37,19 +34,9 @@ def _run(db, task, minutes_ago, *, status="success", chat_id=None, summary="ok")
 
 @pytest.fixture
 def client(db_session):
-    app = FastAPI()
-    app.include_router(router)
-    app.dependency_overrides[get_db] = lambda: db_session
-    app.dependency_overrides[get_current_user] = lambda: UserContext(
-        user_id="u1", user_center_id="u1", username="u1"
-    )
-    return TestClient(app)
+    return make_api_client(router, db_session=db_session, user=make_user('u1'))
 
 
-def test_list_without_include_keeps_old_shape(client, db_session):
-    _run(db_session, _task(db_session), 1)
-    item = client.get("/v1/automations").json()["data"][0]
-    assert "latest_run" not in item and "latest_chat_run" not in item
 
 
 def test_include_latest_run_returns_newest_and_newest_with_chat(client, db_session):

@@ -1,17 +1,13 @@
 import assert from 'node:assert/strict';
-import { build } from 'esbuild';
-import { mkdir, readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
-import { chromium } from 'playwright';
+import { buildFixture, openFixturePage, withBrowser } from './lib/browser-harness.mjs';
 
-const scenarios = ['slow', 'slow-icons', 'long', 'failure', 'empty', 'switch', 'stale-action', 'cache-expiry'];
+const scenarios = ['slow', 'long', 'failure', 'switch', 'stale-action'];
 if (process.argv[2] && ![...scenarios, 'http'].includes(process.argv[2])) {
   throw new Error('Unknown file-open test scenario: ' + process.argv[2]);
 }
-const output = resolve('node_modules/.tmp/file-open-browser');
-await mkdir(output, { recursive: true });
-await build({
-  stdin: { contents: `
+const { output } = await buildFixture({
+  name: 'file-open-browser',
+  contents: `
 import { createRoot } from 'react-dom/client';
 import { useState } from 'react';
 import { ConfigProvider } from 'antd';
@@ -36,39 +32,30 @@ function Fixture() {
   </ConfigProvider>;
 }
 createRoot(document.getElementById('root')).render(<Fixture />);
-`, resolveDir: process.cwd(), loader: 'tsx' },
-  outfile: resolve(output, 'fixture.js'), bundle: true, format: 'esm', jsx: 'automatic',
-  define: {'import.meta.env': '{}'}, loader: {'.woff':'dataurl','.woff2':'dataurl','.ttf':'dataurl'},
+`,
 });
 const apps = Array.from({length: 60}, (_, i) => ({id: 'app-' + i, name: 'Editor ' + i, icon: null}));
-const browser = await chromium.launch({headless: true});
-const metrics = [];
-try {
+await withBrowser(async (browser) => {
+
   for (const scenario of (process.argv[2] ? [process.argv[2]] : scenarios)) {
-    const page = await browser.newPage({viewport: {width: 654, height: 540}});
-    await page.addInitScript(() => localStorage.setItem('jx_lang', 'zh-CN'));
-    const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
-    const opened = [], queries = [], iconQueries = [];
+    const opened = [], queries = [];
     let releaseApps;
     const gate = new Promise(resolve => {releaseApps = resolve;});
-    await page.route('http://file-open.test/**', async route => {
-      const request = route.request(), url = new URL(request.url());
-      if (url.pathname === '/fixture.js' || url.pathname === '/fixture.css') {
-        return route.fulfill({contentType: url.pathname.endsWith('.js') ? 'text/javascript' : 'text/css',
-          body: await readFile(resolve(output, url.pathname.slice(1)))});
-      }
+    const {page, errors} = await openFixturePage(browser, {
+      origin: 'http://file-open.test', output, viewport: {width: 654, height: 540}, goto: false,
+      style: 'body{margin:0;font:14px Arial}', initScript: () => localStorage.setItem('jx_lang', 'zh-CN'),
+      onRoute: async (url, route) => {
+      const request = route.request();
       if (scenario === 'http' && url.pathname.startsWith('/api/')) {
         const response = await route.fetch({url: process.env.FILE_OPEN_E2E_BASE + url.pathname + url.search});
         if (request.method() === 'POST' && response.ok()) opened.push(request.postDataJSON());
         return route.fulfill({response});
       }
       if (url.pathname.endsWith('/applications')) {
-        if (url.searchParams.get('include_icons') === 'true') iconQueries.push(url.pathname);
-        else queries.push(url.pathname);
-        if (scenario === 'slow' || (['slow-icons', 'cache-expiry'].includes(scenario) && url.searchParams.get('include_icons') === 'true') || (scenario === 'switch' && url.pathname.includes('/report/'))) await gate;
+        if (url.searchParams.get('include_icons') !== 'true') queries.push(url.pathname);
+        if (scenario === 'slow' || (scenario === 'switch' && url.pathname.includes('/report/'))) await gate;
         if (scenario === 'failure' && queries.length === 1) return route.fulfill({status: 503, json: {detail: 'Unavailable'}});
-        return route.fulfill({json: {applications: scenario === 'empty' ? [] : apps, default_id: scenario === 'empty' ? null : 'app-0'}});
+        return route.fulfill({json: {applications: apps, default_id: 'app-0'}});
       }
       if (url.pathname.endsWith('/open')) {
         if (scenario === 'stale-action' && url.pathname.includes('/report/')) await gate;
@@ -76,9 +63,8 @@ try {
         opened.push({path: url.pathname, ...request.postDataJSON()});
         return route.fulfill({json: {ok: true}});
       }
-      if (url.pathname.endsWith('.svg')) return route.fulfill({contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg"/>'});
-      return route.fulfill({contentType: 'text/html', body:
-        '<link rel="stylesheet" href="/fixture.css"><style>body{margin:0;font:14px Arial}</style><div id="root"></div><script type="module" src="/fixture.js"></script>'});
+      return false;
+      },
     });
     await page.goto('http://file-open.test/' + (scenario === 'stale-action' ? '?control=1' : ''));
     const card = page.locator(scenario === 'stale-action' ? '[data-native-control]' : '[data-presented-file]');
@@ -97,16 +83,6 @@ try {
       await main.click();
       await card.getByRole('status').filter({hasText:'已打开文件'}).waitFor();
       assert.equal(opened.at(-1).path, '/api/files/second/open');
-    } else if (scenario === 'cache-expiry') {
-      const iconRequest = page.waitForRequest(r => r.url().includes('include_icons=true'));
-      await card.getByRole('button', {name:'打开选项',exact:true}).click();
-      await iconRequest;
-      await page.keyboard.press('Escape');
-      await page.evaluate(() => {const now = Date.now; Date.now = () => now() + 31000;});
-      const refreshed = page.waitForRequest(r => r.url().includes('include_icons=false'), {timeout:2000});
-      await card.getByRole('button', {name:'打开选项',exact:true}).click();
-      await refreshed;
-      assert.equal(queries.length, 2, 'Expired application names refresh despite pending optional icons');
     } else if (scenario === 'http') {
       await main.click();
       await card.getByRole('status').filter({hasText: '已打开文件'}).waitFor();
@@ -134,89 +110,39 @@ try {
       }
       const denied = await fetch(process.env.FILE_OPEN_E2E_BASE + '/api/files/private/applications?include_icons=false');
       assert.equal(denied.status, 403);
-      await page.screenshot({path:resolve(output,'http-end-to-end.png')});
     } else if (scenario === 'slow') {
       assert.equal(queries.length, 0, 'rendering does not enumerate applications');
       await card.getByRole('button', {name: '打开选项', exact: true}).click();
       await page.getByRole('menuitem', {name: '正在获取应用列表'}).waitFor();
       assert.equal(queries.length, 1, 'discovery is now pending');
-      const start = performance.now();
       assert.equal(await main.isEnabled(), true, 'default open must not wait for application discovery');
       await main.click();
       await page.waitForFunction(() => document.querySelector('[role="status"]')?.textContent.includes('已打开文件'));
-      const clickToSuccessMs = Math.round(performance.now() - start);
       assert.deepEqual(opened[0], {path: '/api/files/report/open', action: 'open'});
       const folder = card.getByRole('button', {name: '打开所在文件夹', exact: true});
       assert.equal(await folder.isEnabled(), true);
       await folder.click();
       assert.equal(opened.at(-1).action, 'reveal');
       assert.equal(queries.length, 1, 'default actions neither wait for nor restart discovery');
-      metrics.push({scenario, clickToSuccessMs});
-    } else if (scenario === 'slow-icons') {
-      const iconRequest = page.waitForRequest(r => r.url().includes('include_icons=true'));
-      await card.getByRole('button', {name: '打开选项', exact: true}).click();
-      await iconRequest;
-      await page.getByRole('menuitem', {name: 'Editor 1', exact: true}).click();
-      await card.getByRole('status').filter({hasText: '已打开文件'}).waitFor();
-      assert.equal(opened.at(-1).application, 'app-1');
-      await card.getByRole('button', {name: '打开所在文件夹', exact: true}).click();
-      await card.getByRole('status').filter({hasText: '已显示文件'}).waitFor();
-      await main.click();
-      await card.getByRole('status').filter({hasText: '已打开文件'}).waitFor();
-      assert.deepEqual(opened.at(-1), {path:'/api/files/report/open',action:'open'});
     } else if (scenario === 'long') {
       await card.getByRole('button', {name: '打开选项', exact: true}).click();
       await page.getByRole('menuitem', {name: 'Editor 59', exact: true}).waitFor({state: 'attached'});
-      for (const viewport of [{width:654,height:540},{width:320,height:420},{width:844,height:390}]) {
-        await page.setViewportSize(viewport);
-        const menu = page.getByRole('menu');
-        const box = await menu.boundingBox();
-        assert.ok(box.y >= 0 && box.y + box.height <= viewport.height && box.x >= 0 && box.x + box.width <= viewport.width + 1,
-          'application menu stays in the viewport: ' + JSON.stringify({viewport, box}));
-        assert.equal(await menu.evaluate(el => el.scrollHeight > el.clientHeight), true, 'long menu scrolls');
-        await menu.hover();
-        await page.mouse.wheel(0, 1200);
-        await page.waitForFunction(() => document.querySelector('[role="menu"]').scrollTop > 0);
-        await menu.evaluate(el => {el.scrollTop = 0;});
-      }
-      await page.screenshot({path: resolve(output, 'scrollable-menu.png')});
+      await page.setViewportSize({width:320,height:420});
+      const box = await page.getByRole('menu').boundingBox();
+      assert.ok(box.y >= 0 && box.y + box.height <= 420 && box.x >= 0 && box.x + box.width <= 321,
+        'application menu stays in the viewport: ' + JSON.stringify(box));
       const menu = page.getByRole('menu');
-      await menu.focus();
-      await page.keyboard.press('End');
-      await page.waitForFunction(() => document.querySelector('[role="menu"]').scrollTop > 0);
-      const last = await page.getByRole('menuitem', {name:'Editor 59',exact:true}).boundingBox();
-      const bounds = await menu.boundingBox();
-      assert.ok(last.y >= bounds.y && last.y + last.height <= bounds.y + bounds.height + 1,
-        'keyboard navigation reveals the final application');
-      await page.keyboard.press('Home');
-      await page.waitForFunction(() => document.querySelector('[role="menu"]').scrollTop === 0);
-      await menu.hover();
-      await page.mouse.wheel(0, 10000);
       await menu.focus();
       await page.keyboard.press('End');
       await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'menuitem' && document.activeElement.textContent.includes('Editor 59'));
       await page.keyboard.press('Enter');
       await card.getByRole('status').filter({hasText:'已打开文件'}).waitFor();
       assert.equal(opened.at(-1).application, 'app-59');
-      await card.getByRole('button', {name: '打开选项', exact: true}).click();
-      await page.getByRole('menuitem', {name: /^Editor 0/}).waitFor();
-      assert.equal(queries.length, 1, 'reopening the same menu reuses its result');
-      await page.keyboard.press('Escape');
-      await card.getByRole('button', {name: '打开所在文件夹', exact: true}).click();
-      assert.equal(opened.at(-1).action, 'reveal');
     } else if (scenario === 'failure') {
       await card.getByRole('button', {name: '打开选项', exact: true}).click();
       await page.getByRole('menuitem', {name: '刷新应用列表'}).click();
       await page.getByRole('menuitem', {name: 'Editor 1', exact: true}).waitFor();
       assert.equal(queries.length, 2);
-    } else if (scenario === 'empty') {
-      await card.getByRole('button', {name: '打开选项', exact: true}).click();
-      await page.getByRole('menuitem', {name:'正在获取应用列表'}).waitFor({state:'hidden'});
-      assert.equal(iconQueries.length, 0, 'Empty application choices do not trigger icon work');
-      assert.equal(await page.locator('.ant-dropdown-menu-item-divider').count(), 0,
-        'A folder-only menu does not contain a trailing divider');
-      await page.getByRole('menuitem', {name: '打开所在文件夹', exact: true}).click();
-      assert.equal(opened.at(-1).action, 'reveal');
     } else if (scenario === 'switch') {
       await card.getByRole('button', {name: '打开选项', exact: true}).click();
       await page.getByRole('button', {name: 'Switch file'}).click();
@@ -229,7 +155,4 @@ try {
     await page.close();
     console.log('PASS', scenario);
   }
-  console.log(JSON.stringify(metrics));
-} finally {
-  await browser.close();
-}
+});

@@ -36,3 +36,11 @@ def redact(value):
 
 def holds_secret(value):
     return redact(value) != value
+
+
+def spans(value):
+    """Where the secrets stand: ``(start, end)`` of the value alone where a key or an address names it."""
+    for pattern, group in ((_PRIVATE_KEY, 0), (_TOKEN, 0), (_JWT, 0), (_URL_CREDENTIALS, 2), (_QUOTED, 3),
+                           (_SPOKEN, 2), (_BARE, 2)):
+        for match in pattern.finditer(value):
+            yield match.span(group)

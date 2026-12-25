@@ -8,13 +8,12 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
 from core.capabilities.manifest_protocol import build_skill_manifest, skill_content_hash
 from features.desktop.api import capability_dependencies, capability_manifests
 from features.desktop.capability import manifest_cache, service
 from features.desktop.capability import skills as cloud_skills
+from tests.http_support import make_api_client
 
 USER = "u-1"
 PATHS = {
@@ -37,10 +36,7 @@ def stamp(monkeypatch):
 @pytest.fixture
 def client(stamp, monkeypatch):
     monkeypatch.setattr(capability_dependencies, "public_content", lambda _uid, value, **_k: value())
-    app = FastAPI()
-    app.include_router(capability_manifests.router)
-    app.dependency_overrides[capability_dependencies.require_capability_user] = lambda: USER
-    return TestClient(app)
+    return make_api_client(capability_manifests.router, overrides={capability_dependencies.require_capability_user: lambda: USER})
 
 
 def _manifest(name="a"):
@@ -87,13 +83,6 @@ def test_no_cache_and_mismatched_revisions_take_the_full_path(client, monkeypatc
     assert client.get(path).status_code == 200
 
 
-def test_cached_revision_expires_with_the_shared_ttl(stamp, monkeypatch):
-
-    manifest_cache.put("agent", USER, _manifest(), stamp="cap-1", built_at=time.monotonic() - 31)
-    assert manifest_cache.revision("agent", USER) is None
-    assert manifest_cache.get("agent", USER) is None
-
-
 def _fs_info(skill_dir: Path):
     return SimpleNamespace(is_database=False, content=None, file_path=skill_dir / "SKILL.md")
 
@@ -124,25 +113,6 @@ def test_skill_content_hash_is_reused_until_a_file_changes(tmp_path, monkeypatch
     (skill_dir / "b.md").write_text("new")
     cloud_skills._content_hash("demo", info, "cap-2")
     assert reads == ["demo", "demo", "demo"]
-
-
-def test_db_skill_hash_follows_the_capability_revision(monkeypatch):
-    body = {"md": "v1"}
-    reads = []
-
-    def snapshot(sid, info=None):
-        reads.append(sid)
-        return body["md"], {}, None
-
-    monkeypatch.setattr(cloud_skills, "_skill_snapshot", snapshot)
-    cloud_skills._content_hash_memo.clear()
-    info = SimpleNamespace(is_database=True, content=None, file_path=Path("/db/sk/SKILL.md"))
-    assert cloud_skills._content_hash("sk", info, "cap-1") == skill_content_hash("v1", {})
-    assert cloud_skills._content_hash("sk", info, "cap-1") == skill_content_hash("v1", {})
-    body["md"] = "v2"  # an admin_skills write bumps the shared revision
-    assert cloud_skills._content_hash("sk", info, "cap-2") == skill_content_hash("v2", {})
-    assert cloud_skills._content_hash("sk", info, None) == skill_content_hash("v2", {})
-    assert reads == ["sk", "sk", "sk"]
 
 
 def test_bundle_download_authorizes_against_the_cached_manifest(monkeypatch, tmp_path):

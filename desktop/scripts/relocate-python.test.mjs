@@ -1,21 +1,15 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 
 import { relocatePython } from "./relocate-python.mjs";
+import { tempDir, writeFixtureFile } from "./test-helpers.mjs";
 
 function fixture(t) {
-  const root = mkdtempSync(join(tmpdir(), "relocate python-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const write = (name, text, mode = 0o644) => {
-    mkdirSync(join(root, name, ".."), { recursive: true });
-    writeFileSync(join(root, name), text);
-    chmodSync(join(root, name), mode);
-  };
-  return { root, write };
+  const root = tempDir(t, "relocate python-");
+  return { root, write: (name, text, mode = 0o644) => writeFixtureFile(root, name, text, mode) };
 }
 
 test("console scripts start the Python beside them after the runtime moves", { skip: process.platform === "win32" }, (t) => {

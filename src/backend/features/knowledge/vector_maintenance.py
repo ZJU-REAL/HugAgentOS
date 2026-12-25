@@ -1,31 +1,4 @@
-"""Operator maintenance for the private-KB Milvus collection.
-
-Run inside the backend container (``PYTHONPATH`` already points at ``src/backend``)::
-
-    python -m features.knowledge.vector_maintenance stats
-    python -m features.knowledge.vector_maintenance purge-orphans            # dry run
-    python -m features.knowledge.vector_maintenance purge-orphans --apply
-    python -m features.knowledge.vector_maintenance migrate                  # dry run
-    python -m features.knowledge.vector_maintenance migrate --apply
-
-``purge-orphans`` removes rows nothing in PostgreSQL points at any more: rows of
-deleted / missing spaces and documents, chunk and question rows whose parent chunk
-is gone (left behind by a re-index whose cleanup failed), and image rows whose
-asset is gone. Documents still indexing are skipped for the chunk/asset checks.
-
-``migrate`` copies the legacy IVF_FLAT collection into the current HNSW +
-``kb_id`` partition-key collection, leaving orphans behind. Keyword vectors are
-rebuilt there by Milvus's BM25 function with a jieba analyzer, which fixes
-keyword matching for Chinese (the legacy hashed vectors kept a whole run of
-Chinese characters as one token). It builds a staging
-collection and renames it only after the row counts match, so the backend never
-sees a half-filled collection. Writes made during the copy would be lost: stop
-the backend and index workers first and start them again afterwards (a running
-process keeps using the collection it resolved at startup). The legacy
-collection is kept for rollback unless ``--drop-legacy`` is given.
-
-Every command is a dry run unless ``--apply`` is passed.
-"""
+"""Operator maintenance for the private-KB Milvus collection."""
 from __future__ import annotations
 
 import argparse
@@ -56,19 +29,13 @@ SCAN_BATCH = 1000
 DELETE_BATCH = 500
 STAGING_SUFFIX = "_migrating"
 
-
 def row_count(client, name: str) -> int:
-    rows = client.query(
-        collection_name=name, filter="", output_fields=["count(*)"], consistency_level="Strong"
-    )
+    rows = client.query(collection_name=name, filter="", output_fields=["count(*)"], consistency_level="Strong")
     return int(rows[0]["count(*)"]) if rows else 0
-
 
 def iter_rows(client, name: str, fields: list[str], batch_size: int = SCAN_BATCH) -> Iterator[list[dict]]:
     """Page through a whole collection in primary-key order."""
-    it = client.query_iterator(
-        collection_name=name, filter="", output_fields=fields, batch_size=batch_size
-    )
+    it = client.query_iterator(collection_name=name, filter="", output_fields=fields, batch_size=batch_size)
     try:
         while True:
             page = it.next()
@@ -78,14 +45,11 @@ def iter_rows(client, name: str, fields: list[str], batch_size: int = SCAN_BATCH
     finally:
         it.close()
 
-
 def _asset_id(row: dict) -> str | None:
-    """The KBAsset id behind an image row (``a_<asset_id>``), else None."""
     cid = str(row.get("chunk_id") or "")
     if row.get("row_type") == ROW_TYPE_IMAGE and cid.startswith(ASSET_ROW_PREFIX):
         return cid[len(ASSET_ROW_PREFIX):]
     return None
-
 
 class OrphanClassifier:
     """Decide, a page of Milvus rows at a time, which rows PostgreSQL no longer backs."""
@@ -96,7 +60,6 @@ class OrphanClassifier:
     def classify(self, rows: list[dict]) -> dict[str, str]:
         """Map chunk_id -> reason for every orphan row in ``rows``."""
         from features.knowledge.models import KBAsset, KBChunk, KBDocument, KBSpace
-
         kb_ids = {r.get("kb_id") for r in rows if r.get("kb_id")}
         doc_ids = {r.get("document_id") for r in rows if r.get("document_id")}
         parent_ids = {
@@ -123,7 +86,6 @@ class OrphanClassifier:
             live_assets = {
                 a for (a,) in db.query(KBAsset.asset_id).filter(KBAsset.asset_id.in_(asset_ids))
             } if asset_ids else set()
-
         orphans: dict[str, str] = {}
         for r in rows:
             cid = r.get("chunk_id")
@@ -140,21 +102,15 @@ class OrphanClassifier:
                 orphans[cid] = "stale_asset"
         return orphans
 
-
 def to_current_row(row: dict) -> dict:
-    """A legacy row in the current schema: the hashed sparse vector is dropped and
-    the text it was built from (chunk text + tags) goes to Milvus's BM25 function,
-    which re-derives the keyword vector with Chinese word segmentation. Legacy rows
-    only kept the 4096-byte ``content``, so that is the text BM25 gets."""
+    """A legacy row in the current schema: ``sparse_text`` replaces the hashed sparse vector."""
     text = " ".join(part for part in (row.get("content") or "", row.get("tags_text") or "") if part)
     return vector_client.adapt_rows([{**row, "sparse_text": text}], index="hnsw")[0]
-
 
 def orphan_pages(client, name: str, classifier: OrphanClassifier, fields: list[str] = SCAN_FIELDS):
     """Yield (page, {chunk_id: reason}) over the whole collection, one page at a time."""
     for page in iter_rows(client, name, fields):
         yield page, classifier.classify(page)
-
 
 def purge_orphans(client, name: str, classifier: OrphanClassifier, *, apply: bool) -> dict:
     """Delete each page's orphans as they are found; only counters are kept."""
@@ -175,7 +131,6 @@ def purge_orphans(client, name: str, classifier: OrphanClassifier, *, apply: boo
         "dry_run": not apply,
     }
 
-
 def migrate(client, classifier: OrphanClassifier, *, apply: bool, drop_legacy: bool, keep_orphans: bool) -> dict:
     legacy = LEGACY_COLLECTION_NAME
     current = CURRENT_COLLECTION_NAME
@@ -186,7 +141,6 @@ def migrate(client, classifier: OrphanClassifier, *, apply: bool, drop_legacy: b
         raise SystemExit(f"{current} already exists; the KB is already migrated.")
     if not client.has_collection(legacy):
         raise SystemExit(f"{legacy} does not exist; nothing to migrate.")
-
     dim = vector_client.collection_dense_dim(client, name=legacy)
     if not dim:
         raise SystemExit(f"Cannot read the dense_embedding dimension of {legacy}.")
@@ -200,7 +154,6 @@ def migrate(client, classifier: OrphanClassifier, *, apply: bool, drop_legacy: b
         skipped = sum(reasons.values())
         report.update(orphans_skipped=skipped, orphans_by_reason=dict(reasons), rows_to_copy=legacy_rows - skipped)
         return report
-
     if client.has_collection(staging):
         client.drop_collection(staging)  # left by an earlier interrupted run; only ever ours
     vector_client.create_collection(client, staging, dim, lite=False)
@@ -230,7 +183,6 @@ def migrate(client, classifier: OrphanClassifier, *, apply: bool, drop_legacy: b
     vector_client.invalidate_collection_cache()
     return report
 
-
 def stats(client) -> dict:
     out: dict[str, Any] = {"lite": vector_client.is_lite()}
     for name in (LEGACY_COLLECTION_NAME, CURRENT_COLLECTION_NAME):
@@ -239,7 +191,6 @@ def stats(client) -> dict:
     vector_client.invalidate_collection_cache()
     out["active"] = vector_client.resolve_collection(client)
     return out
-
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
@@ -256,9 +207,7 @@ def main(argv: list[str] | None = None) -> int:
     p_mig.add_argument("--drop-legacy", action="store_true", help="Drop the legacy collection afterwards")
     p_mig.add_argument("--keep-orphans", action="store_true", help="Copy orphan rows too")
     args = parser.parse_args(argv)
-
     from core.db.engine import SessionLocal
-
     client = vector_client.get_client()
     classifier = OrphanClassifier(SessionLocal)
     if args.command == "stats":
@@ -279,7 +228,6 @@ def main(argv: list[str] | None = None) -> int:
         )
     print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

@@ -1,8 +1,4 @@
-"""SQLAlchemy ORM models.
-
-Split into submodules by domain; this __init__ re-exports all model classes verbatim (plus Base/JSONType/INETType),
-so `from core.db.models import X` and `from core.db.models import *` both stay unchanged.
-"""
+"""SQLAlchemy ORM models, split by domain; every model class is re-exported here."""
 
 from core.db.engine import Base
 from core.db.models.column_types import INETType, JSONType

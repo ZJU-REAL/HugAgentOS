@@ -12,6 +12,7 @@ from core.db.models import UserShadow
 from core.infra.ephemeral import LocalEphemeralState
 from httpx import _client
 from sqlalchemy import create_engine
+from tests.integrations.channels.bot_support import mock_http
 from tests.integrations.channels.test_channel_desktop_relay_api import api, headers  # noqa: F401
 from tests.db_support import share_factory
 
@@ -82,11 +83,7 @@ async def test_binding_on_non_owner_is_received_and_claimed_on_desktop(api, monk
                 threading.Event().wait(0.02)
         return httpx.Response(200, json=data)
 
-    monkeypatch.setattr(
-        httpx,
-        "AsyncClient",
-        lambda **kw: _client.AsyncClient(transport=httpx.MockTransport(respond), **kw),
-    )
+    mock_http(monkeypatch, respond)
     monkeypatch.setattr(
         httpx, "Client", lambda **kw: _client.Client(transport=httpx.MockTransport(respond), **kw)
     )

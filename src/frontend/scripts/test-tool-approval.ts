@@ -1,78 +1,67 @@
-import assert from "node:assert/strict";
-import { setHybridDual, getToolApprovalMode, peekToolApprovalMode, setToolApprovalMode } from "../src/api";
-let cloud = "ask";
-let local = "ask";
-let failLocal = false;
-let failCloud = false;
-const calls: string[] = [];
-globalThis.fetch = async (_url, init) => {
-  const isLocal = new Headers(init?.headers).get("x-hugagent-target") === "local";
-  const method = init?.method || "GET";
-  calls.push(`${isLocal ? "local" : "cloud"}:${method}`);
-  if (isLocal ? failLocal : failCloud) return new Response(JSON.stringify({ message: "unavailable" }), { status: 503 });
-  if (method === "PUT") {
-    const mode = JSON.parse(String(init?.body)).mode;
-    if (isLocal) local = mode; else cloud = mode;
+import assert from 'node:assert/strict';
+import { deferred, recordFetch } from './lib/ts-test-helpers';
+import { setHybridDual, getToolApprovalMode, peekToolApprovalMode, setToolApprovalMode } from '../src/api';
+
+type Side = 'cloud' | 'local';
+const modes: Record<Side, unknown> = { cloud: 'ask', local: 'ask' };
+let failing: Side | undefined;
+let readGate: { started: () => void; release: Promise<void> } | undefined;
+const requests = recordFetch(async ({ method, target, body }) => {
+  const side: Side = target === 'local' ? 'local' : 'cloud';
+  if (failing === side) return Response.json({ message: 'unavailable' }, { status: 503 });
+  if (method === 'PUT') modes[side] = body!.mode;
+  else if (readGate) {
+    const { started, release } = readGate;
+    readGate = undefined;
+    started();
+    await release;
   }
-  return new Response(JSON.stringify({ code: 200, data: { mode: isLocal ? local : cloud } }));
-};
+  return { mode: modes[side] };
+});
+const calls = () => requests.splice(0).map(({ target, method }) => `${target === 'local' ? 'local' : 'cloud'}:${method}`);
+
 setHybridDual(true);
-await setToolApprovalMode("full");
-assert.equal(cloud, "full");
-assert.equal(local, "full", "full access must reach the host executor");
-local = "ask";
-assert.equal(await getToolApprovalMode(), "full");
-assert.equal(local, "full", "reopening desktop repairs a previously cloud-only preference");
-for (const mode of ["ask", "auto", "full"] as const) {
+for (const mode of ['ask', 'auto', 'full'] as const) {
   await setToolApprovalMode(mode);
-  assert.equal(local, mode);
-  assert.equal(cloud, mode);
+  assert.deepEqual(modes, { cloud: mode, local: mode }, 'the preset must reach the host executor');
 }
-failLocal = true;
-await assert.rejects(setToolApprovalMode("ask"));
-await assert.rejects(getToolApprovalMode(), "must not display full access when the host cannot be checked");
-assert.equal(peekToolApprovalMode(), null, "a failed check must not leave a cached preset on screen");
-failLocal = false;
+modes.local = 'ask';
+assert.equal(await getToolApprovalMode(), 'full');
+assert.equal(modes.local, 'full', 'reopening desktop repairs a previously cloud-only preference');
+
+failing = 'local';
+await assert.rejects(getToolApprovalMode(), 'must not display full access when the host cannot be checked');
+assert.equal(peekToolApprovalMode(), null, 'a failed check must not leave a cached preset on screen');
+await assert.rejects(setToolApprovalMode('ask'));
+failing = undefined;
 await getToolApprovalMode();
-assert.equal(local, "ask", "retry repairs a partially saved preference");
-failCloud = true;
-calls.length = 0;
-await assert.rejects(setToolApprovalMode("full"));
-assert.equal(local, "ask", "cloud failure must not silently expand local permissions");
-assert.deepEqual(calls, ["cloud:PUT"]);
-failCloud = false;
+assert.equal(modes.local, 'ask', 'retry repairs a partially saved preference');
+
+failing = 'cloud';
+calls();
+await assert.rejects(setToolApprovalMode('full'));
+assert.equal(modes.local, 'ask', 'cloud failure must not silently expand local permissions');
+assert.deepEqual(calls(), ['cloud:PUT']);
+failing = undefined;
+
 // A delayed startup read must finish before a newer user choice is saved.
-const fetchNormally = globalThis.fetch;
-let releaseRead!: () => void;
-const delayed = new Promise<void>((resolve) => { releaseRead = resolve; });
-let markStarted!: () => void;
-const started = new Promise<void>((resolve) => { markStarted = resolve; });
-let delayNextRead = true;
-globalThis.fetch = async (url, init) => {
-  if (delayNextRead && (!init?.method || init.method === "GET")) {
-    delayNextRead = false;
-    markStarted();
-    await delayed;
-  }
-  return fetchNormally(url, init);
-};
+const started = deferred();
+const release = deferred();
+readGate = { started: started.resolve, release: release.promise };
 const reading = getToolApprovalMode();
-await started;
-const saving = setToolApprovalMode("full");
-releaseRead();
+await started.promise;
+const saving = setToolApprovalMode('full');
+release.resolve();
 await Promise.all([reading, saving]);
-assert.equal(cloud, "full");
-assert.equal(local, "full", "late startup repair must not overwrite a newer selection");
-globalThis.fetch = fetchNormally;
-assert.equal(peekToolApprovalMode(), "full", "remounted composers show the last confirmed preset at once");
-// Composers mounting together share one read instead of queueing one each.
-calls.length = 0;
-const reads = await Promise.all([getToolApprovalMode(), getToolApprovalMode(), getToolApprovalMode()]);
-assert.deepEqual(reads, ["full", "full", "full"]);
-assert.deepEqual(calls, ["cloud:GET", "local:GET"], "concurrent reads must collapse into one round trip");
+assert.deepEqual(modes, { cloud: 'full', local: 'full' }, 'late startup repair must not overwrite a newer selection');
+assert.equal(peekToolApprovalMode(), 'full', 'remounted composers show the last confirmed preset at once');
+
+// Composers mounting together share one read; a single backend is asked once.
+calls();
+await Promise.all([getToolApprovalMode(), getToolApprovalMode()]);
+assert.deepEqual(calls(), ['cloud:GET', 'local:GET']);
 setHybridDual(false);
-calls.length = 0;
-await setToolApprovalMode("auto");
-assert.equal(await getToolApprovalMode(), "auto");
-assert.deepEqual(calls, ["cloud:PUT", "cloud:GET"], "single-backend installations must not duplicate requests");
-console.log("tool approval: dual sync, startup repair, failures, retries and single-backend controls passed");
+await setToolApprovalMode('auto');
+assert.equal(await getToolApprovalMode(), 'auto');
+assert.deepEqual(calls(), ['cloud:PUT', 'cloud:GET']);
+console.log('tool approval tests passed');

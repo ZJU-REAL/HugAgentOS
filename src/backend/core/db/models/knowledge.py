@@ -34,7 +34,6 @@ class CatalogOverride(Base):
     created_at = Column(UTCDateTime(timezone=True), default=utc_now)
     updated_at = Column(UTCDateTime(timezone=True), default=utc_now, onupdate=utc_now)
 
-    # Relationships
     user = relationship("UserShadow", back_populates="catalog_overrides")
 
     __table_args__ = (

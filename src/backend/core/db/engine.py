@@ -37,15 +37,12 @@ def _resolve_database_url() -> str:
 class ThreadBudget:
     """How many threads of one process can hold a database connection at once.
 
-    Database work runs on threads, never on the event loop, and a process has two
-    pools of them: anyio's default limiter (sync routes and dependencies, and
-    ``core.db.threads.run_db``) and the event loop's default executor
-    (``asyncio.to_thread``). The connection pool is one connection per thread of
-    both, plus a little overflow for the few dedicated threads outside them
-    (sub-agent runs, index workers, schedulers), which otherwise queue on
-    ``DB_POOL_TIMEOUT``. A pool larger than this only reserves Postgres
-    connections no thread can use; a smaller one makes threads wait for each
-    other inside a request.
+    Database work runs on two thread pools, never on the event loop: anyio's default
+    limiter (sync routes and dependencies, ``core.db.threads.run_db``) and the loop's
+    default executor (``asyncio.to_thread``). The connection pool has one connection per
+    thread of both, plus a little overflow for the few dedicated threads outside them
+    (sub-agent runs, index workers, schedulers). A larger pool reserves Postgres
+    connections no thread can use; a smaller one makes threads wait inside a request.
     """
 
     request_threads: int
@@ -67,7 +64,6 @@ def thread_budget() -> ThreadBudget:
     )
 
 
-# Database URL from environment variable
 DATABASE_URL = _resolve_database_url()
 
 engine_kwargs = {
@@ -76,27 +72,21 @@ engine_kwargs = {
 }
 
 if DATABASE_URL.startswith("sqlite://"):
-    # SQLite-specific options for local development/testing.
     engine_kwargs["connect_args"] = {"check_same_thread": False}
-    # Streaming requests can hold connections for a long time. NullPool avoids
-    # exhausting a small QueuePool in local SQLite dev mode.
     if settings.deploy.is_local and make_url(DATABASE_URL).database not in (None, "", ":memory:"):
-        # Retain a few SQLite page/schema caches instead of reopening the file
-        # for every capability lookup. Unlimited overflow keeps the old NullPool
-        # behavior for long streams: no request waits for a free connection.
-        # A fresh connection re-parses the whole schema (hundreds of tables) and
-        # re-applies the WAL pragma before its first statement, which on a real
-        # desktop database costs several milliseconds per request on every OS.
+        # A fresh connection re-parses the whole schema (hundreds of tables) and re-applies
+        # the WAL pragma, several milliseconds per request on a real desktop database, so a
+        # few are kept. Unlimited overflow: long streams never wait for a free connection.
         engine_kwargs.update(poolclass=QueuePool, pool_size=8, max_overflow=-1, pool_use_lifo=True)
     else:
+        # Long streaming requests would exhaust a small QueuePool in local SQLite dev mode.
         engine_kwargs["poolclass"] = NullPool
 else:
     engine_kwargs["pool_size"] = thread_budget().pool_size
     engine_kwargs["max_overflow"] = thread_budget().overflow
     engine_kwargs["pool_timeout"] = settings.db.pool_timeout
-    # 等锁必须有上界：无上界的行锁等待会把持有它的工作线程（或误写成 async 的路由的
-    # 事件循环）无限期占住，另一侧又要等这条请求收尾才能释放锁，形成互相干等的死结。
-    # 等锁与等连接同属「等数据库资源」，共用 DB_POOL_TIMEOUT 一个阈值。
+    # 等锁必须有上界：否则等行锁的工作线程（或误写成 async 的路由的事件循环）会被无限期占住，
+    # 而持锁的一侧又要等这条请求收尾，互相干等成死结。与等连接共用 DB_POOL_TIMEOUT 一个阈值。
     if make_url(DATABASE_URL).get_backend_name() == "postgresql":
         engine_kwargs["connect_args"] = utc_connect_args(DATABASE_URL)
         engine_kwargs["connect_args"]["options"] += (
@@ -107,16 +97,13 @@ else:
 def apply_sqlite_concurrency_pragmas(target, busy_timeout_seconds: int) -> None:
     """让 SQLite 能承受多线程并发访问。
 
-    * ``journal_mode=WAL``：缺省的回滚日志模式下读写互斥——**一个还开着的读事务就
-      能把写请求逼到** ``database is locked``。本机后端里能力准备在多个线程写库，
-      同时启动 seeding、能力视图重建、记忆初始化还在读同一个文件，于是首次能力
-      同步 123 项里有 4 项直接失败。WAL 下读不再挡写，只有写与写需要排队。
-    * ``busy_timeout``：排队要等多久。pysqlite 自带 5 秒，对上面这种成批写入偏紧。
-      等锁与等连接同属「等数据库资源」，沿用 ``DB_POOL_TIMEOUT`` 这一个阈值——与
-      Postgres 分支拿它做 ``lock_timeout`` 是同一套口径，不新增开关。
+    * ``journal_mode=WAL``：回滚日志模式下一个还开着的读事务就能把写请求逼到
+      ``database is locked``（启动时多线程写库与各类读并行，首次能力同步曾因此失败）；
+      WAL 下读不挡写，只有写与写排队。
+    * ``busy_timeout``：排队等多久。pysqlite 自带的 5 秒对成批写入偏紧，沿用
+      ``DB_POOL_TIMEOUT``，与 Postgres 分支的 ``lock_timeout`` 同一口径。
 
-    内存库不落盘，``journal_mode`` 对它无意义（SQLite 保持 ``memory``），设置无害，
-    因此不为它分叉。
+    内存库上 ``journal_mode`` 无效但无害，因此不为它分叉。
     """
 
     @event.listens_for(target, "connect")
@@ -129,28 +116,18 @@ def apply_sqlite_concurrency_pragmas(target, busy_timeout_seconds: int) -> None:
             cursor.close()
 
 
-# Create engine
 engine = create_engine(DATABASE_URL, **engine_kwargs)
 
 if DATABASE_URL.startswith("sqlite://"):
     apply_sqlite_concurrency_pragmas(engine, settings.db.pool_timeout)
 
-# Session factory
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
-# Base class for models
 Base = declarative_base()
 
 
 def get_db() -> Generator[Session, None, None]:
-    """
-    Dependency function to get database session.
-
-    Usage:
-        @app.get("/items")
-        def get_items(db: Session = Depends(get_db)):
-            return db.query(Item).all()
-    """
+    """FastAPI dependency: a session closed after the request."""
     db = SessionLocal()
     try:
         yield db
@@ -161,10 +138,9 @@ def get_db() -> Generator[Session, None, None]:
 def _merge_duplicate_identities() -> None:
     """合并历史遗留的重复影子用户。
 
-    桌面本机库没有 alembic，数据修复只能挂在启动上；必须跑在调和器建索引之前，因为
-    ``users_shadow.user_center_id`` 的唯一索引在库里还有重复行时建不起来。装了唯一
-    索引之后就直接返回，稳态下不再扫表。这一步永远不能拦住启动——合并失败就带着重复
-    继续跑，索引随后也会被跳过，下次启动再试。
+    桌面本机库没有 alembic，只能挂在启动上；必须跑在调和器建索引之前，因为还有重复行时
+    ``users_shadow.user_center_id`` 的唯一索引建不起来。这一步永远不能拦住启动：合并失败就
+    带着重复继续跑，索引随后被跳过，下次启动再试。
     """
     try:
         from core.db.identity_dedup import merge_duplicate_user_shadows
@@ -176,9 +152,8 @@ def _merge_duplicate_identities() -> None:
         logger.error("Duplicate user shadow merge failed, leaving rows untouched: %s", error)
 
 
-# What ``init_db`` last reconciled in this process on behalf of the CLI launcher.
-# ``hugagent serve`` reconciles the schema before importing the app, and the app's
-# lifespan would otherwise reconcile the very same schema again a second later.
+# What ``init_db`` last reconciled in this process: ``hugagent serve`` reconciles before
+# importing the app, whose lifespan would otherwise do the very same schema again.
 _reconciled_schema: tuple | None = None
 
 
@@ -224,11 +199,11 @@ def _init_schema():
     _init_schema_tables()
     if engine.dialect.name == "sqlite":
         # SQLite skips alembic, so data copies that ship as migrations run here once.
-        from core.db.data_repair import copy_market_permissions_once
+        from core.db.data_repair import run_data_repairs_once
 
         with engine.begin() as connection:
-            if copy_market_permissions_once(connection):
-                logger.info("Market install permissions split from self-add permissions")
+            if run_data_repairs_once(connection):
+                logger.info("One-time data repairs applied")
         from core.db.prompt_pool_upgrade import move_prompt_pool_to_rows
 
         with engine.begin() as connection:
@@ -298,23 +273,17 @@ def _init_schema_tables():
         report = ce_reconcile_schema(engine)
         if any(report.values()):
             logger.info("CE database schema reconciled: %s", report)
-        if settings.deploy.is_local:
-            from core.db.local_personal_inbox_upgrade import reconcile_local_personal_inbox
+        if not settings.deploy.is_local:
+            return
+        from core.db.local_personal_inbox_upgrade import reconcile_local_personal_inbox
 
-            # Needs the router columns the reconciler just added (ce_0037's data half).
-            inbox_report = reconcile_local_personal_inbox(engine)
-            if any(inbox_report.values()):
-                logger.info("Local personal inbox reconciled: %s", inbox_report)
-            # 桌面本机单机库：再补一次全量 create_all，把共享树 metadata 里的全部表
-            # 建齐。EE 风格树（如 HugAgentOS）在 CE 运行时下仍会触达团队等 EE 查询
-            # 路径——空表让其自然返回空结果，而不是 sqlite "no such table" 500。
-            # 完整版的 core.db.models 门面会注册 EE 模型；CE overlay 则只导出
-            # 社区模型。共享引擎无需、也不得直接依赖 edition_ee 包。
-            from core.db import models  # noqa: F401
-
-            Base.metadata.create_all(bind=engine)
-        return
-    # Import models so SQLAlchemy metadata is populated before create_all().
+        # Needs the router columns the reconciler just added (ce_0037's data half).
+        inbox_report = reconcile_local_personal_inbox(engine)
+        if any(inbox_report.values()):
+            logger.info("Local personal inbox reconciled: %s", inbox_report)
+        # 本机库再补一次全量 create_all：EE 风格树（如 HugAgentOS）在 CE 运行时下仍会触达团队等
+        # EE 查询，空表让其返回空结果而不是 "no such table"。表集合由 core.db.models 门面决定
+        # （CE overlay 只导出社区模型），共享引擎不得直接依赖 edition_ee 包。
     from core.db import models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)

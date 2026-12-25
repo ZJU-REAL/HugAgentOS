@@ -1,9 +1,8 @@
-import type { ReactNode } from 'react';
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Input } from 'antd';
 import { ArrowLeft, Search, X } from 'lucide-react';
 import { t } from '../../i18n';
-import { IconButton } from './controls';
+import { IconButton } from './primitives';
 
 interface PageProps {
   title?: ReactNode;

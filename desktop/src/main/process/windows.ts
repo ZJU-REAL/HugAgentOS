@@ -1,7 +1,7 @@
 // Windows managed children: hidden console, the whole tree in a KILL_ON_JOB_CLOSE Job Object.
 import { execFile, spawn } from 'node:child_process';
 import type { ManagedChild, NativeModule, SpawnOptions } from '../contracts/index.ts';
-import { localServerStrings as S } from '../strings/index.ts';
+import { localServerStrings as S } from '../strings/local-server.ts';
 import { spawnFailed, watchExit } from './posix.ts';
 
 export function spawnWindowsJob(cmd: string, args: string[], opts: SpawnOptions, native: NativeModule): ManagedChild {

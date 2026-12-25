@@ -16,20 +16,14 @@ from core.capabilities.plugins.management.package import serialized
 from extensions.paths import PLUGINS_DIR
 from core.capabilities.constants import SKILL_MD_NAME
 
-
 def _backup(db, row, children, servers):
     from core.infra.crypto import encrypt_secret
 
     def values(obj):
         return {c.name: getattr(obj, c.name) for c in obj.__table__.columns}
-
     key = "local-plugin-v1:" + hashlib.sha256(row.install_id.encode()).hexdigest()
     if db.get(ContentBlock, key) is None:
-        data = {
-            "plugin": values(row),
-            "skills": [values(x) for x in children],
-            "mcp": [values(x) for x in servers],
-        }
+        data = {"plugin": values(row), "skills": [values(x) for x in children], "mcp": [values(x) for x in servers]}
         db.add(
             ContentBlock(
                 id=key,
@@ -37,32 +31,22 @@ def _backup(db, row, children, servers):
             )
         )
 
-
 def _package(root, row, children, servers):
     from core.capabilities.constants import EXECUTOR_MANAGERS
-
     skill_ids, server_ids = {}, {}
     official = row.source == "builtin" and row.slug in EXECUTOR_MANAGERS
     if official:
         from core.config.settings import settings
         from extensions.mcp_servers._ports import PORTS
-
         expected = f"http://{settings.server.mcp_host}:{PORTS[row.slug.replace('-', '_')]}/mcp/"
         official = bool(servers) and all(s.url == expected for s in servers)
     if official:
         package = PLUGINS_DIR / "marketplace" / row.slug
         archive.write_files(root, {n: p.read_bytes() for n, p in archive.iter_files(package)})
         from core.capabilities.plugins.packaging.importer import normalize_plugin_dir
-
         np = normalize_plugin_dir(root)
-        skill_ids = {
-            s.name: plugin_sources.make_skill_id(row.slug, s.name, row.owner_user_id)
-            for s in np.skills
-        }
-        server_ids = {
-            s.name: plugin_sources.make_server_id(row.slug, s.name, row.owner_user_id)
-            for s in np.mcp
-        }
+        skill_ids = {s.name: plugin_sources.make_skill_id(row.slug, s.name, row.owner_user_id) for s in np.skills}
+        server_ids = {s.name: plugin_sources.make_server_id(row.slug, s.name, row.owner_user_id) for s in np.mcp}
         return skill_ids, server_ids
     for child in children:
         skill_ids[child.skill_id] = child.skill_id
@@ -79,9 +63,7 @@ def _package(root, row, children, servers):
         # Credentials already belong to the local installation. Do not copy them
         # into immutable package bytes; retain the encrypted legacy backup first.
         if server.headers:
-            raise ValueError(
-                "legacy plugin with credentials requires explicit secure reconfiguration"
-            )
+            raise ValueError("legacy plugin with credentials requires explicit secure reconfiguration")
         server_ids[server.server_id] = server.server_id
         mcp[server.server_id] = {
             "transport": server.transport,
@@ -105,13 +87,11 @@ def _package(root, row, children, servers):
     (root / "plugin.json").write_text(json.dumps(definition), encoding="utf-8")
     return skill_ids, server_ids
 
-
 @serialized
 def migrate():
     from core.harness.registry import device_catalog
     from core.harness.registry.run_capabilities import has_run_capabilities
     from sqlalchemy import inspect
-
     if not has_run_capabilities():
         return 0
     count = 0
@@ -122,29 +102,17 @@ def migrate():
             # Hybrid shared defaults are replaced by the authenticated cloud manifest.
             if row.owner_user_id is None and device_catalog.active():
                 continue
-            children = (
-                db.query(AdminSkill)
-                .filter(
-                    AdminSkill.source_plugin == row.slug,
-                    AdminSkill.owner_user_id == row.owner_user_id,
-                )
+            children, servers = (
+                db.query(model)
+                .filter(model.source_plugin == row.slug, model.owner_user_id == row.owner_user_id)
                 .all()
-            )
-            servers = (
-                db.query(AdminMcpServer)
-                .filter(
-                    AdminMcpServer.source_plugin == row.slug,
-                    AdminMcpServer.owner_user_id == row.owner_user_id,
-                )
-                .all()
+                for model in (AdminSkill, AdminMcpServer)
             )
             _backup(db, row, children, servers)
             with tempfile.TemporaryDirectory(prefix="legacy-plugin-") as tmp:
                 root = Path(tmp) / "plugin"
                 skill_ids, server_ids = _package(root, row, children, servers)
-                prepared = lifecycle._prepare(
-                    row.owner_user_id, root, skill_ids=skill_ids, server_ids=server_ids
-                )
+                prepared = lifecycle._prepare(row.owner_user_id, root, skill_ids=skill_ids, server_ids=server_ids)
             iid = registry.install_id("plugin", "local", prepared[1])
             current = registry.get(iid, db=db)
             if current and current.payload.get("owner_user_id") != row.owner_user_id:

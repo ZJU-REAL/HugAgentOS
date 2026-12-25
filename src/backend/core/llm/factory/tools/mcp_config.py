@@ -18,27 +18,20 @@ def effective_mcp_server_keys(
     bridge_servers: Optional[dict] = None,
 ) -> list[str]:
     all_servers = _merged_servers(enabled_mcp_ids is None, owned_servers, bridge_servers)
-    all_keys = list(all_servers.keys())
-    allow: Set[str] = set(all_keys)
+    allow: Set[str] = set(all_servers)
 
-    # NOTE: Prompt config mcp_servers.enabled whitelist is intentionally
-    # skipped here. All MCP servers are now DB-managed via admin panel,
-    # and the catalog + user override + runtime filters provide sufficient
-    # gating. The legacy prompt config whitelist would block newly added
-    # admin MCP servers that aren't in the static config.
+    # The prompt config's mcp_servers.enabled whitelist is deliberately not applied:
+    # it would block admin MCP servers missing from the static config.
 
     if isinstance(enabled_mcp_ids, list):
-        runtime_set = set([x for x in enabled_mcp_ids if isinstance(x, str) and x.strip()])
-        allow &= runtime_set
+        allow &= {x for x in enabled_mcp_ids if isinstance(x, str) and x.strip()}
     else:
-        catalog_set = set(catalog.get_enabled_ids("mcp"))
-        allow &= catalog_set
+        allow &= set(catalog.get_enabled_ids("mcp"))
 
     if agent_spec is not None:
         spec_enabled = getattr(getattr(agent_spec, "mcp_servers", None), "enabled", None) or []
         if spec_enabled:
-            spec_set = set([x for x in spec_enabled if isinstance(x, str) and x.strip()])
-            allow &= spec_set
+            allow &= {x for x in spec_enabled if isinstance(x, str) and x.strip()}
 
     # Note: empty enabled_kb_ids [] means no KBs selected in frontend (e.g. catalog
     # KB list was empty because an external provider was unreachable). We do NOT remove the tool
@@ -54,7 +47,7 @@ def effective_mcp_server_keys(
                 enabled_global = set(McpServerConfigService.get_instance().get_all_servers(enabled_only=True))
             allow -= set(selected) - {_preferred_market_copy(selected, all_servers, enabled_global)}
 
-    return [k for k in all_keys if k in allow]
+    return [k for k in all_servers if k in allow]
 
 
 def _merged_servers(enabled_only: bool, owned_servers: Optional[dict], bridge_servers: Optional[dict]) -> dict:

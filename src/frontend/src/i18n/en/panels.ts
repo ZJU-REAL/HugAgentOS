@@ -1,14 +1,11 @@
-/** 英文字典（panels 域）：key 为中文原文，value 为英文译文。 */
 export const PANELS_DICT: Record<string, string> = {
   '全部任务': 'All tasks',
   '设备': "Device",
   '会话 ID': "Chat ID",
   '用量': "Usage",
-  '接收': "Received",
   '模型调用': "Model calls",
   '当前项目只读': "This project is read-only",
   '转换失败': "Transfer failed",
-  '领域约束': 'domain constraints',
   '已替换': 'Replaced',
   '待确认': 'Ready to review',
   '需人工复核': 'Human review required',
@@ -24,9 +21,7 @@ export const PANELS_DICT: Record<string, string> = {
   '全屏': 'Full screen',
   '退出全屏': 'Exit full screen',
   '右侧面板': 'Right panel',
-  // ── Sidebar / items ──────────────────────────────────────────────────
   '新建本地项目失败': 'Could not create local project',
-  '下载更新': 'Download update',
   '同步云端能力': 'Sync cloud capabilities',
   '新建对话': 'New Chat',
   '暂无对话记录': 'No chats yet',
@@ -51,12 +46,9 @@ export const PANELS_DICT: Record<string, string> = {
   '历史对话更多操作': 'More chat list actions',
   '全部展开': 'Expand all',
   '全部收起': 'Collapse all',
-  '排序方式': 'Sort chats by',
-  '手动拖拽': 'Manual (drag)',
   '拖拽对话即可调整顺序': 'Drag a chat to reorder',
   '显示': 'Show',
   '项目列表更多操作': 'More project list actions',
-  '最近活跃': 'Recent activity',
   '移除失败': 'Failed to remove',
   '下载客户端': 'Download desktop app',
   '当前系统暂无已发布的客户端': 'No desktop app has been published for this system yet',
@@ -102,7 +94,6 @@ export const PANELS_DICT: Record<string, string> = {
   '更多操作': 'More actions',
   '恢复默认排序': 'Reset to default order',
   '已恢复默认排序': 'Default order restored',
-  // sidebar nav items
   '知识库': 'Knowledge Base',
   '应用中心': 'App Center',
   '我的空间': 'My Space',
@@ -110,7 +101,6 @@ export const PANELS_DICT: Record<string, string> = {
   '能力中心': 'Ability Center',
   '实验室': 'Lab',
 
-  // ── SitesPanel（站点托管）─────────────────────────────────────────────
   '站点': 'Sites',
   '首次创建站点需要安装插件，请先在能力中心 → 插件里安装后再创建':
     'Creating your first site requires a plugin — install it under Ability Center → Plugins first, then create',
@@ -123,13 +113,11 @@ export const PANELS_DICT: Record<string, string> = {
   '编辑站点：{name}': 'Edit site: {name}',
   '返回站点列表': 'Back to sites',
   '公开': 'Public',
-  '个文件': 'files',
   '链接已复制': 'Link copied',
   '站点标题': 'Site title',
   '请输入站点标题': 'Please enter a site title',
   '访问地址': 'Site address',
   '请输入访问地址': 'Please enter a site address',
-  '格式不正确': 'Invalid format',
   '保存失败：': 'Failed to save: ',
   '访问密码': 'Access password',
   '至少 4 位': 'At least 4 characters',
@@ -138,20 +126,12 @@ export const PANELS_DICT: Record<string, string> = {
   '密码': 'Password',
   '删除站点': 'Delete site',
   '删除失败：': 'Failed to delete: ',
-  '管理': 'Manage',
-  '站点管理': 'Site management',
-  '次访问': 'views',
-  '当前线上': 'Live',
-  '发布时间': 'Published at',
-  '文件数': 'Files',
   '回滚': 'Roll back',
   '回滚失败：': 'Rollback failed: ',
   '内容': 'Content',
-  '已发布站点': 'Published sites',
   '我的站点': 'My sites',
   '创建新站点': 'Create a site',
 
-  // ── SearchModal ──────────────────────────────────────────────────────
   '全部时间': 'All time',
   '今天': 'Today',
   '近 7 天': 'Last 7 days',
@@ -164,7 +144,6 @@ export const PANELS_DICT: Record<string, string> = {
   '更早': 'Older',
   '无匹配结果': 'No results',
 
-  // ── ShareRecordsPage ─────────────────────────────────────────────────
   '生效中': 'Active',
   '已失效': 'Expired',
   '长期有效': 'No expiry',
@@ -178,15 +157,11 @@ export const PANELS_DICT: Record<string, string> = {
   '复制链接': 'Copy link',
   '确认': 'Confirm',
   '终止访问': 'Terminate access',
-  '确认删除': 'Confirm Delete',
 
-  // ── CanvasPanel ──────────────────────────────────────────────────────
   '正在加载…': 'Loading…',
   '文件超过 {limit} 的安全预览上限，请下载后在本地打开': 'This file exceeds the {limit} safe preview limit. Download it and open it locally.',
   '电子表格内容过多，在线预览最多支持 {n} 个有效单元格，请下载后在本地打开': 'This spreadsheet contains too much data. Online preview supports up to {n} populated cells; download it and open it locally.',
   '电子表格有效范围过大，无法安全在线预览，请下载后在本地打开': 'This spreadsheet covers too large a range for safe online preview. Download it and open it locally.',
-  '开始下载': 'Download started',
-  '保存成功': 'Saved',
   '保存失败': 'Save failed',
   '有未保存的修改': 'Unsaved changes',
   '离开后编辑内容将丢失，确定继续？': 'Unsaved edits will be lost. Continue anyway?',
@@ -208,7 +183,6 @@ export const PANELS_DICT: Record<string, string> = {
   '该节点暂无关联企业': 'No related companies for this node',
   '暂无工商摘要': 'No registration summary',
 
-  // ── UniverSpreadsheet ────────────────────────────────────────────────
   '电子表格加载失败': 'Failed to load spreadsheet',
 
   '等待确认': 'Awaiting confirmation',
@@ -220,25 +194,18 @@ export const PANELS_DICT: Record<string, string> = {
   '取消失败：{msg}': 'Cancel failed: {msg}',
   '错误：{msg}': 'Error: {msg}',
 
-  // ── AppCenterPanel ───────────────────────────────────────────────────
   '可用': 'Available',
 
-  // ── FactsList ────────────────────────────────────────────────────────
   '清空全部记忆': 'Clear all memories',
 
-  // ── Loading ──────────────────────────────────────────────────────────
   '加载中': 'Loading',
 
-  // ── ImagePreview ─────────────────────────────────────────────────────
   '缩小': 'Zoom out',
   '放大': 'Zoom in',
   '重置': 'Reset',
 
-  // ── AuthExpiredModal ─────────────────────────────────────────────────
-  '登录已失效': 'Session expired',
   '重新登录': 'Sign in again',
 
-  // ── 侧边栏导航改版：定时任务 / 站点 一级入口，能力中心四 Tab ──
   '连接器': 'Connectors',
 
   // 技能图标分类标签，与侧边栏的「定时任务」无关

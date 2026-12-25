@@ -1,8 +1,4 @@
-"""Object storage backend abstraction layer.
-
-Re-exports all public symbols from the split modules for backwards compatibility
-with ``from core.files.storage import get_storage, generate_storage_key`` etc.
-"""
+"""Object storage backends and the public names the rest of the backend imports."""
 
 from core.files.storage.protocol import StorageBackend
 from core.files.storage.local import LocalStorageBackend

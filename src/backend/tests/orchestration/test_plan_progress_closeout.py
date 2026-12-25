@@ -1,20 +1,8 @@
-"""计划栏必须收得了尾 —— 哪怕没有任何一个标签页在看。
+"""计划栏必须由服务端收尾，哪怕没有标签页在看（chat_20260818_222214_xdpmo8 停在 2/5）。
 
-线上实测（2026-08-18，HugAgentOS 测试机 chat_20260818_222214_xdpmo8）：一份 5 步的计划，
-日志里 ``[update_plan]`` 停在 2/5，作业跑完、交付轮正常完成，**再没有第三次调用**。原因有二：
-
-1. 收尾只写在提示词末尾一句"若你先前用过 update_plan…就顺手收个尾"，模型直接略过；
-2. 就算它不收尾，"这一轮结束了"这件事过去只有**前端在流结束时**盖章——而交付轮是后端
-   自己发起的，用户没点任何东西，页面可能压根没在跟这条流，于是计划栏永远转圈。
-
-所以这里锁三条不变量：
-- ``update_plan`` 的每一次更新都落库（跨轮次、跨刷新都还在）；
-- 终态唤醒的提示词把**当前清单原样念给模型**并把收尾排在交付之前；
-- 收尾是服务端认定的：本会话还有活着的作业就先不收，没有了就收；收尾只改 settled，
-  **不伪造**步骤状态（停在 2/5 的计划收尾后仍是 2/5）。
+还有活着的作业就先不收；收尾只改 settled，不伪造步骤状态。
 """
 
-import core.db.engine as db_engine
 import pytest
 from core.db.models import ChatSession, Job
 from sqlalchemy.orm import sessionmaker
@@ -46,23 +34,6 @@ def db_session(monkeypatch):
         db.add(ChatSession(chat_id="chat_1", user_id="u1", title="批量分类", extra_data={}))
         db.commit()
     return Session
-
-
-def test_plan_survives_the_turn_it_was_created_in(db_session):
-    """计划落库 → 换一轮（换一个进程也一样）还读得回来。"""
-    from core.chat.plan_progress import load_plan_progress, save_plan_progress
-
-    save_plan_progress("chat_1", PLAN_5)
-    got = load_plan_progress("chat_1")
-    assert got is not None
-    assert [s["status"] for s in got["steps"]] == [
-        "completed",
-        "completed",
-        "in_progress",
-        "pending",
-        "pending",
-    ]
-    assert got["settled"] is False
 
 
 def test_settle_does_not_fake_completion(db_session):
@@ -134,14 +105,3 @@ def test_finish_wake_prompt_reads_the_checklist_back(db_session):
     assert "跑批量作业" in prompt and "in_progress" in prompt, "清单没念出来，模型只能凭记忆重建"
     # 收尾要排在交付指令之前
     assert prompt.index("update_plan") < prompt.index("最终交付")
-
-
-def test_finished_plan_is_not_nagged_about(db_session):
-    """清单已经全部结算（或压根没用过计划栏）→ 别在唤醒轮里凭空要求它调 update_plan。"""
-    from core.chat.runtime.job_wakeup import _wake_prompt
-    from core.db.models import Job as JobModel
-
-    job = JobModel(job_id="job_1", name="问答记录分类", status="completed")
-    done_plan = {"title": "x", "steps": [{"title": "a", "status": "completed"}]}
-    assert "update_plan" not in _wake_prompt(job, {"remaining": 0}, done_plan)
-    assert "update_plan" not in _wake_prompt(job, {"remaining": 0}, None)

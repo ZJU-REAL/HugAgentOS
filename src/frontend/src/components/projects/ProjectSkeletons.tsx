@@ -19,7 +19,6 @@ export function ProjectHeaderSkeleton() {
   </section>;
 }
 
-/** 资料栏代码加载时的占位。 */
 export function ProjectWorkspaceRailSkeleton() {
   return <aside className="jx-projectRail" aria-label={t('项目资料')}><div className="jx-projectRail-pane"><SkeletonLines rows={5} /></div></aside>;
 }

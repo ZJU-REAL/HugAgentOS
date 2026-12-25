@@ -1,16 +1,9 @@
-"""Cycle metrics (GCE ticket 26).
+"""Cycle metrics: skill reuse, memory coverage, orchestration efficiency and
+human-intervention rate, as rolling series.
 
-Four rolling series: skill reuse, memory coverage, orchestration efficiency and
-human-intervention rate.  One rule dominates the design — **no back-filling.**
-
-Before this shipped there were no cycle metrics, so there is no honest way to
-show a trend for that period.  An invented curve is worse than a missing one
-precisely because it is believed: everyone downstream reasons from a shape that
-never happened, and the error is nearly impossible to spot later.  So a period
-without data reports "collecting data" and draws nothing.
-
-The console reads this module directly; do not compute these series anywhere
-else, or two numbers for the same period will drift apart.
+**No back-filling.** A period without enough data is reported as missing; an invented
+curve is worse than a gap because it is believed. The console reads this module
+directly; computing these series elsewhere would let two numbers drift apart.
 """
 
 from __future__ import annotations
@@ -20,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from core.evolution.constants import EV_MEMORY_RETRIEVED, EV_SKILL_SELECTED
+from sqlalchemy import case, func
 
 logger = logging.getLogger(__name__)
 
@@ -27,84 +21,67 @@ CYCLE_DAYS = 7
 MIN_EPISODES_PER_CYCLE = 5
 
 
-def _cycle_bounds(index: int, *, now: Optional[datetime] = None):
-    end = (now or datetime.now(timezone.utc)) - timedelta(days=CYCLE_DAYS * index)
+def _rate(part: int, whole: int) -> Optional[float]:
+    return round(part / whole, 4) if whole else None
+
+
+def _cycle_bounds(index: int):
+    end = datetime.now(timezone.utc) - timedelta(days=CYCLE_DAYS * index)
     return end - timedelta(days=CYCLE_DAYS), end
 
 
-def compute_cycle(db, *, index: int, now: Optional[datetime] = None) -> Optional[Dict[str, Any]]:
+def compute_cycle(db, *, index: int) -> Optional[Dict[str, Any]]:
     """Metrics for one cycle, or ``None`` when there is too little data.
 
-    Returning ``None`` rather than zeros is deliberate: zero is a measurement,
-    "we do not know" is not, and rendering the latter as the former turns a data
-    gap into a visible decline that never happened.
+    Not zeros: zero is a measurement, "we do not know" is not.
     """
     from core.db.models.evolution import EvolutionCandidate, EvolutionEpisode, EvolutionTraceEvent
 
-    start, end = _cycle_bounds(index, now=now)
-    episodes = (
-        db.query(EvolutionEpisode)
-        .filter(
-            EvolutionEpisode.created_at >= start,
-            EvolutionEpisode.created_at < end,
-        )
-        .all()
-    )
-    if len(episodes) < MIN_EPISODES_PER_CYCLE:
-        return None
+    start, end = _cycle_bounds(index)
+    def created_within(model):
+        return (model.created_at >= start, model.created_at < end)
 
-    episode_ids = [e.episode_id for e in episodes]
-    events = (
-        db.query(EvolutionTraceEvent)
-        .filter(EvolutionTraceEvent.episode_id.in_(episode_ids))
-        .all()
-    )
+    score = EvolutionEpisode.quality_score
+    episodes, graded, succeeded = db.query(
+        func.count(), func.count(score), func.count(case((score >= 0.65, 1))),
+    ).filter(*created_within(EvolutionEpisode)).one()
+    if episodes < MIN_EPISODES_PER_CYCLE:
+        return None
 
     skill_selected = 0
     skill_considered = 0
     memory_hits = 0
-    for event in events:
-        payload = event.payload or {}
-        if event.event_type == EV_SKILL_SELECTED:
+    for event_type, payload in (
+        db.query(EvolutionTraceEvent.event_type, EvolutionTraceEvent.payload)
+        .join(EvolutionEpisode, EvolutionEpisode.episode_id == EvolutionTraceEvent.episode_id)
+        .filter(EvolutionTraceEvent.event_type.in_((EV_SKILL_SELECTED, EV_MEMORY_RETRIEVED)),
+                *created_within(EvolutionEpisode))
+    ):
+        payload = payload or {}
+        if event_type == EV_SKILL_SELECTED:
             selected = payload.get("selected") or []
-            rejected = payload.get("rejected") or []
             skill_selected += len(selected)
-            skill_considered += len(selected) + len(rejected)
-        elif event.event_type == EV_MEMORY_RETRIEVED:
+            skill_considered += len(selected) + len(payload.get("rejected") or [])
+        else:
             memory_hits += int(payload.get("injected") or 0)
 
-    graded = [e for e in episodes if e.quality_score is not None]
-    succeeded = [e for e in graded if (e.quality_score or 0) >= 0.65]
-
-    candidates = (
-        db.query(EvolutionCandidate)
-        .filter(
-            EvolutionCandidate.created_at >= start,
-            EvolutionCandidate.created_at < end,
-        )
-        .all()
-    )
-    manual = [c for c in candidates if c.approved_by]
+    candidates, manual = db.query(
+        func.count(), func.count(func.nullif(EvolutionCandidate.approved_by, "")),
+    ).filter(*created_within(EvolutionCandidate)).one()
 
     return {
         "cycle": index,
         "start": start.isoformat(),
         "end": end.isoformat(),
-        "episodes": len(episodes),
-        "skill_reuse_rate": round(skill_selected / skill_considered, 4)
-        if skill_considered
-        else None,
-        "memory_coverage": round(memory_hits / len(episodes), 4) if episodes else None,
-        "orchestration_efficiency": round(len(succeeded) / len(graded), 4)
-        if graded
-        else None,
-        "human_intervention_rate": round(len(manual) / len(candidates), 4)
-        if candidates
-        else None,
+        "episodes": episodes,
+        "skill_reuse_rate": _rate(skill_selected, skill_considered),
+        "memory_coverage": _rate(memory_hits, episodes),
+        "orchestration_efficiency": _rate(succeeded, graded),
+        "human_intervention_rate": _rate(manual, candidates),
     }
 
 
-def recent_cycles(db, *, limit: int = 12, now: Optional[datetime] = None) -> List[Dict[str, Any]]:
+def recent_cycles(db, *, limit: int = 12) -> List[Dict[str, Any]]:
     """Most recent cycles that actually have data, oldest first.
 
     Cycles without enough data are omitted rather than emitted as zeros — the
@@ -113,10 +90,10 @@ def recent_cycles(db, *, limit: int = 12, now: Optional[datetime] = None) -> Lis
     out: List[Dict[str, Any]] = []
     for index in range(limit):
         try:
-            cycle = compute_cycle(db, index=index, now=now)
+            cycle = compute_cycle(db, index=index)
         except Exception as exc:
             logger.debug("[metrics] cycle %d failed: %s", index, exc)
             continue
         if cycle is not None:
             out.append(cycle)
-    return list(reversed(out))
+    return out[::-1]

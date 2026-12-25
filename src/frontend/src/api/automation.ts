@@ -1,8 +1,6 @@
 import type { AutomationTask, AutomationRun } from '../types';
 import { ApiResponseError } from '../utils/apiError';
-import { apiRequest, isHybridDual, registerLocalChat, unwrapData } from './core';
-
-// ── Automation API ──────────────────────────────────────────────
+import { apiRequest, isHybridDual, registerLocalChat, unwrapData, apiDelete, apiGet, apiPost } from './core';
 
 interface CreateAutomationRequest {
   execution_location?: 'local' | 'cloud';
@@ -37,8 +35,7 @@ export interface ChannelConversation {
 }
 
 export async function listChannelConversations(target?: 'local'): Promise<ChannelConversation[]> {
-  const wrapped = await apiRequest<unknown>('/v1/channels/conversations', undefined, target);
-  const data = unwrapData<{ conversations?: ChannelConversation[] }>(wrapped);
+  const data = await apiGet<{ conversations?: ChannelConversation[] }>('/v1/channels/conversations', target);
   return data?.conversations ?? [];
 }
 
@@ -162,16 +159,16 @@ export async function updateAutomation(taskId: string, data: UpdateAutomationReq
   return locatedTask(unwrapData<AutomationTask>(res), target === 'local');
 }
 export async function deleteAutomation(taskId: string): Promise<void> {
-  await apiRequest(automationPath(taskId), { method: 'DELETE' }, automationTarget(taskId));
+  await apiDelete(automationPath(taskId), automationTarget(taskId));
 }
 export async function pauseAutomation(taskId: string): Promise<void> {
-  await apiRequest(automationPath(taskId, '/pause'), { method: 'POST' }, automationTarget(taskId));
+  await apiPost(automationPath(taskId, '/pause'), undefined, automationTarget(taskId));
 }
 export async function resumeAutomation(taskId: string): Promise<void> {
-  await apiRequest(automationPath(taskId, '/resume'), { method: 'POST' }, automationTarget(taskId));
+  await apiPost(automationPath(taskId, '/resume'), undefined, automationTarget(taskId));
 }
 export async function triggerAutomation(taskId: string): Promise<void> {
-  await apiRequest(automationPath(taskId, '/trigger'), { method: 'POST' }, automationTarget(taskId));
+  await apiPost(automationPath(taskId, '/trigger'), undefined, automationTarget(taskId));
 }
 export async function getAutomationRuns(taskId: string, limit?: number): Promise<AutomationRun[]> {
   const target = automationTarget(taskId);

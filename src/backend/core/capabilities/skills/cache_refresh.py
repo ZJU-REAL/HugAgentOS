@@ -1,15 +1,22 @@
-"""Shared cache invalidation after admin skill mutations.
-
-Why centralize: skill changes ripple through 4 caches (loader metadata,
-catalog JSON, per-user capability cache, system prompt). Keeping them in
-one place prevents drift between admin_skills and admin_skill_drafts routes.
-"""
+"""The one place that invalidates every cache a skill change affects."""
 
 from __future__ import annotations
 
 import logging
 
 logger = logging.getLogger(__name__)
+
+
+def _invalidate_capabilities() -> None:
+    from core.capabilities.catalog.resolver import invalidate_capability_cache
+
+    invalidate_capability_cache()
+
+
+def _invalidate_runtime_catalog() -> None:
+    from core.capabilities.catalog.runtime import invalidate_runtime_catalog_cache
+
+    invalidate_runtime_catalog_cache()
 
 
 def refresh_skill_caches() -> None:
@@ -20,27 +27,16 @@ def refresh_skill_caches() -> None:
     get_skill_loader(reset=True)
     invalidate_catalog_cache()
 
-    try:
-        from core.capabilities.catalog.resolver import invalidate_capability_cache
-
-        invalidate_capability_cache()
-    except Exception as fallback_error:
-        from core.infra.failures import record_best_effort_failure
-        record_best_effort_failure('core.capabilities.skills.cache_refresh:refresh_skill_caches', fallback_error)
-
-    try:
-        from core.capabilities.catalog.runtime import invalidate_runtime_catalog_cache
-
-        invalidate_runtime_catalog_cache()
-    except Exception as fallback_error:
-        from core.infra.failures import record_best_effort_failure
-        record_best_effort_failure('core.capabilities.skills.cache_refresh:refresh_skill_caches', fallback_error)
-
-    try:
-        cache_invalidators().run("after_skill_refresh")
-    except Exception as fallback_error:
-        from core.infra.failures import record_best_effort_failure
-        record_best_effort_failure('core.capabilities.skills.cache_refresh:refresh_skill_caches', fallback_error)
+    for refresh in (
+        _invalidate_capabilities,
+        _invalidate_runtime_catalog,
+        lambda: cache_invalidators().run("after_skill_refresh"),
+    ):
+        try:
+            refresh()
+        except Exception as fallback_error:
+            from core.infra.failures import record_best_effort_failure
+            record_best_effort_failure('core.capabilities.skills.cache_refresh:refresh_skill_caches', fallback_error)
 
     try:
         from core.capabilities.catalog.loader import load_catalog

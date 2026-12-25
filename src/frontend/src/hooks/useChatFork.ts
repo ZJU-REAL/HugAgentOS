@@ -1,3 +1,4 @@
+import { createRetryIds } from '../utils/retryIds';
 import { chatDraftKey, readComposer } from '../stores/composerStore';
 import { useCallback, useSyncExternalStore } from 'react';
 import { message } from 'antd';
@@ -11,7 +12,7 @@ import { mergeHistoryPage } from '../utils/historyMerge';
 
 const PAGE_SIZE = 30;
 const active = new Map<string, Promise<boolean>>();
-const retryIds = new Map<string, string>();
+const retryIds = createRetryIds();
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 const changed = () => listeners.forEach((listener) => listener());
@@ -24,20 +25,6 @@ useChatStore.subscribe((state, previous) => {
   }
   if (state.currentChatId !== previous.currentChatId) navigationEpoch += 1;
 });
-
-function requestIdFor(key: string): string {
-  const prior = retryIds.get(key);
-  if (prior) return prior;
-  // Bound uncertain network retries without keeping an unbounded per-account history.
-  if (retryIds.size >= 100) retryIds.delete(retryIds.keys().next().value!);
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  bytes[6] = (bytes[6] & 15) | 64;
-  bytes[8] = (bytes[8] & 63) | 128;
-  const hex = Array.from(bytes, (value) => value.toString(16).padStart(2, '0')).join('');
-  const id = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-  retryIds.set(key, id);
-  return id;
-}
 
 function sessionItem(session: ChatForkSession, source: ChatItem | undefined, local: boolean): ChatItem {
   const metadata = session.metadata;
@@ -123,7 +110,7 @@ export function forkConversation(chatId: string, throughMessageId?: string, opti
   if (active.has(lockKey)) return active.get(lockKey)!;
   const local = isLocalChat(chatId);
   const retryKey = JSON.stringify([actor, local, chatId, throughMessageId ?? null]);
-  const requestId = requestIdFor(retryKey);
+  const requestId = retryIds.idFor(retryKey);
   const epoch = accountEpoch;
   const navEpoch = navigationEpoch;
   const startPath = typeof window === 'undefined' ? '' : window.location.pathname;
@@ -135,7 +122,7 @@ export function forkConversation(chatId: string, throughMessageId?: string, opti
     try {
       const session = await createChatFork(chatId, requestId, throughMessageId);
       if (!valid()) return false;
-      retryIds.delete(retryKey);
+      retryIds.forget(retryKey);
       if (local) registerLocalChat(session.chat_id);
       const state = useChatStore.getState();
       state.updateStore((store) => ({
@@ -162,7 +149,7 @@ export function forkConversation(chatId: string, throughMessageId?: string, opti
       return true;
     } catch (error) {
       // Explicit rejection is safe to retry as a new operation; uncertain failures retain the key.
-      if (error instanceof ChatForkError && error.status >= 400 && error.status < 500) retryIds.delete(retryKey);
+      if (error instanceof ChatForkError && error.status >= 400 && error.status < 500) retryIds.forget(retryKey);
       if (valid()) void message.error(error instanceof Error ? error.message : t('创建聊天分支失败，请重试'));
       return false;
     }

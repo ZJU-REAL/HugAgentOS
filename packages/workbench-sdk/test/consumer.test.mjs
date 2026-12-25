@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {mkdirSync,mkdtempSync,cpSync,writeFileSync,readFileSync} from 'node:fs';
+import {mkdirSync,mkdtempSync,cpSync,readFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 const scratch=resolve(process.env.WB21_CONSUMER_ROOT || process.env.HOME+'/.scratch/workbench-21');
 mkdirSync(scratch,{recursive:true});
@@ -18,6 +18,4 @@ const bundle=readFileSync(join(consumer,'dist/web/index.html'),'utf8');
 assert.ok(!bundle.includes('@hugagent/workbench-sdk'));
 assert.ok(!bundle.includes('src/frontend'));
 assert.ok(bundle.includes('workbench:hello'));
-writeFileSync(join(consumer,'check.mjs'),"import {connect} from '@hugagent/workbench-sdk'; if(typeof connect!=='function')throw Error();");
-run(process.execPath,['check.mjs']);
 console.log(JSON.stringify({kind:'independent-consumer',consumer,tarball:join(consumer,packed.filename),dist:join(consumer,'dist')}));

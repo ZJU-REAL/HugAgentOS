@@ -1,21 +1,10 @@
-"""知识库索引模式与 Wiki 生成配置。
-
-索引模式存在 ``kb_spaces.metadata.index_modes``，取值是 ``rag`` / ``wiki`` 的组合：
-
-    ["rag"]            仅向量检索（历史库缺省即此）
-    ["wiki"]           仅 Wiki 图谱
-    ["rag", "wiki"]    LLM-Wiki 知识库
-
-三种模式都会分块写 ``kb_chunks``——Wiki 的引文标注要 chunk id、回溯原文要按
-chunk 直取，脱离分块无从谈起。``wiki`` 模式省掉的是 embedding 与 Milvus 写入。
-"""
+"""知识库索引模式与 Wiki 生成配置。"""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence
 from features.knowledge.constants import INDEX_MODE_RAG, INDEX_MODE_WIKI, VALID_INDEX_MODES
-
 
 # 抽取粒度：直接决定候选条目数量，进而决定下游引文与写页的调用量
 GRANULARITY_FOCUSED = "focused"
@@ -27,13 +16,8 @@ VALID_GRANULARITIES = (GRANULARITY_FOCUSED, GRANULARITY_STANDARD, GRANULARITY_EX
 # 证据的上下文预算，也更容易和系统规则打架。
 MAX_CUSTOM_INSTRUCTIONS_LENGTH = 4000
 
-
 def normalize_index_modes(raw: Any) -> List[str]:
-    """把任意输入归一成合法的索引模式列表；无法识别时回落 ``["rag"]``。
-
-    历史知识库的 metadata 里没有这个键，落到这里就是缺省的仅 RAG——与它们
-    实际已建好的索引一致，不会因为读出空值就误判成「什么都没建」。
-    """
+    """把任意输入归一成合法的索引模式列表；无法识别时回落 ``["rag"]``。"""
     if isinstance(raw, str):
         raw = [raw]
     if not isinstance(raw, (list, tuple, set)):
@@ -45,20 +29,13 @@ def normalize_index_modes(raw: Any) -> List[str]:
             modes.append(value)
     return modes or [INDEX_MODE_RAG]
 
-
 def normalize_granularity(raw: Any) -> str:
     value = str(raw or "").strip().lower()
     return value if value in VALID_GRANULARITIES else GRANULARITY_STANDARD
 
-
 @dataclass
 class WikiConfig:
-    """单个知识库的 Wiki 生成参数。
-
-    并发缺省值比「能跑多快」更保守：这些调用全部打在同一个模型网关上，和在线
-    对话抢配额，跑满并发会直接拖慢用户正在进行的会话。
-    """
-
+    """单个知识库的 Wiki 生成参数。"""
     granularity: str = GRANULARITY_STANDARD
     language: str = "中文"
     # 单个作业最多合并处理多少篇文档（上传是一篇一个作业，处理时合批）
@@ -81,22 +58,17 @@ class WikiConfig:
 
     @classmethod
     def from_metadata(cls, metadata: Optional[Dict[str, Any]]) -> "WikiConfig":
-        raw = {}
-        if isinstance(metadata, dict):
-            candidate = metadata.get("wiki_config")
-            if isinstance(candidate, dict):
-                raw = candidate
-
+        raw = metadata.get("wiki_config") if isinstance(metadata, dict) else None
+        if not isinstance(raw, dict):
+            raw = {}
         def _text(key: str) -> str:
             return str(raw.get(key) or "").strip()[:MAX_CUSTOM_INSTRUCTIONS_LENGTH]
-
         def _int(key: str, default: int, low: int, high: int) -> int:
             try:
                 value = int(raw.get(key, default))
             except (TypeError, ValueError):
                 return default
             return max(low, min(high, value))
-
         return cls(
             granularity=normalize_granularity(raw.get("granularity")),
             language=str(raw.get("language") or "中文").strip() or "中文",
@@ -110,7 +82,6 @@ class WikiConfig:
             content_instructions=_text("content_instructions"),
         )
 
-
 def index_modes_of(space: Any) -> List[str]:
     """读某个 KBSpace 行的索引模式。"""
     metadata = getattr(space, "extra_data", None)
@@ -118,29 +89,20 @@ def index_modes_of(space: Any) -> List[str]:
         return [INDEX_MODE_RAG]
     return normalize_index_modes(metadata.get("index_modes"))
 
-
 def wiki_enabled(space: Any) -> bool:
     return INDEX_MODE_WIKI in index_modes_of(space)
-
 
 def rag_enabled(space: Any) -> bool:
     return INDEX_MODE_RAG in index_modes_of(space)
 
-
 def resolve_wiki_config(space: Any) -> WikiConfig:
     return WikiConfig.from_metadata(getattr(space, "extra_data", None))
 
-
 def index_modes_for_kb(db: Any, kb_id: str) -> List[str]:
-    """按 kb_id 查索引模式。查不到或出错一律按仅 RAG——历史库就是这个语义。
-
-    这是「某个库开了哪些索引」的唯一查询入口：软删谓词、缺省语义都只在这里定义
-    一次，免得新增一个过滤条件时漏改某个副本。
-    """
+    """按 kb_id 查索引模式。查不到或出错一律按仅 RAG——历史库就是这个语义。"""
     if not kb_id:
         return [INDEX_MODE_RAG]
     return wiki_enabled_kb_ids_map(db, [kb_id]).get(kb_id, [INDEX_MODE_RAG])
-
 
 def wiki_enabled_kb_ids_map(db: Any, kb_ids: Sequence[str]) -> Dict[str, List[str]]:
     """批量取 ``{kb_id: index_modes}``；查不到的 id 不出现在结果里。"""
@@ -149,7 +111,6 @@ def wiki_enabled_kb_ids_map(db: Any, kb_ids: Sequence[str]) -> Dict[str, List[st
         return {}
     try:
         from features.knowledge.models import KBSpace
-
         rows = (
             db.query(KBSpace.kb_id, KBSpace.extra_data)
             .filter(KBSpace.kb_id.in_(ids), KBSpace.deleted_at.is_(None))
@@ -157,11 +118,7 @@ def wiki_enabled_kb_ids_map(db: Any, kb_ids: Sequence[str]) -> Dict[str, List[st
         )
     except Exception:
         return {}
-    return {
-        kb_id: normalize_index_modes((metadata or {}).get("index_modes"))
-        for kb_id, metadata in rows
-    }
-
+    return {kb_id: normalize_index_modes((metadata or {}).get("index_modes")) for kb_id, metadata in rows}
 
 def wiki_enabled_for_kb(db: Any, kb_id: str) -> bool:
     return INDEX_MODE_WIKI in index_modes_for_kb(db, kb_id)

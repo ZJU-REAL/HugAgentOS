@@ -11,12 +11,12 @@ import { updateStrings as t } from '../strings/update.ts';
 import { errorText } from '../util/errors.ts';
 import { parseManifest, updateEndpoint, type UpdateOffer } from './manifest.ts';
 import { packageHash, verifyDigest } from './minisign.ts';
-import { type FetchFn } from './staging.ts';
+import type { FetchFn } from './staging.ts';
 import { MINISIGN_MAX_BYTES, UPDATE_USER_AGENT } from '../constants.ts';
 
 const MANIFEST_TIMEOUT_MS = 30_000;
 
-export interface FindUpdateOptions {
+interface FindUpdateOptions {
   updateBase: string;
   target: PayloadTarget;
   currentVersion: string;

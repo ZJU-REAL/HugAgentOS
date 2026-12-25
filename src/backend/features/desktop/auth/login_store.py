@@ -1,8 +1,4 @@
-"""Short-lived device approvals. Redis CAS protects every cross-worker transition.
-
-The browser sees only request_id; only the initiating desktop knows device_secret.
-A delivery can be retried by that device until ack; ack erases the session token.
-"""
+"""Short-lived device approvals. Redis CAS protects every cross-worker transition."""
 import hashlib
 import json
 import secrets
@@ -21,14 +17,11 @@ _memory: dict[str, dict] = {}
 _rates: dict[str, tuple[int, float]] = {}
 _lock = threading.Lock()
 
-
 def digest(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
 
-
 def _memory_mode():
     return settings.session.store_type == "memory"
-
 
 async def _limit(key: str, limit: int) -> bool:
     key = _PREFIX + "rate:" + digest(key)
@@ -47,12 +40,10 @@ async def _limit(key: str, limit: int) -> bool:
         1, key,
     )) <= limit
 
-
 async def allow_create(address: str, secret: str) -> bool:
     # Nginx may be the peer for many users. The tighter quota is device-bound;
     # a separate generous peer cap bounds abuse without trusting arbitrary XFF.
     return await _limit("device:" + secret, 10) and await _limit("peer:" + address, 600)
-
 
 async def create(device_secret: str) -> dict:
     request_id = secrets.token_urlsafe(32)
@@ -74,7 +65,6 @@ async def create(device_secret: str) -> dict:
     return {"request_id": request_id, "confirm_code": record["confirm_code"],
             "expires_in": TTL_SECONDS, "interval": POLL_INTERVAL}
 
-
 async def read(request_id: str) -> dict | None:
     if _memory_mode():
         with _lock:
@@ -85,15 +75,13 @@ async def read(request_id: str) -> dict | None:
         record = json.loads(raw) if raw else None
     return record if record and record["expires_at"] > time.time() else None
 
-
 async def compare_set(request_id: str, previous: dict, updated: dict) -> bool:
     """CAS retains the original deadline, never extending an approval by polling."""
     updated = {**updated, "revision": previous["revision"] + 1}
     if _memory_mode():
         with _lock:
             current = _memory.get(request_id)
-            if (not current or current["revision"] != previous["revision"]
-                    or current["expires_at"] <= time.time()):
+            if (not current or current["revision"] != previous["revision"] or current["expires_at"] <= time.time()):
                 return False
             _memory[request_id] = updated
             return True
@@ -103,8 +91,7 @@ async def compare_set(request_id: str, previous: dict, updated: dict) -> bool:
             await pipe.watch(key)
             raw = await pipe.get(key)
             current = json.loads(raw) if raw else None
-            if (not current or current["revision"] != previous["revision"]
-                    or current["expires_at"] <= time.time()):
+            if (not current or current["revision"] != previous["revision"] or current["expires_at"] <= time.time()):
                 return False
             pipe.multi()
             pipe.set(key, json.dumps(updated), keepttl=True)

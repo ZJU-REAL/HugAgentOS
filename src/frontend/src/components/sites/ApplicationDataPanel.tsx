@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react';
-import { Button, Dropdown, Modal, Table, message, type MenuProps } from 'antd';
+import { useRef, useState, useEffect } from 'react';
+import { Button, Dropdown, Modal, Table, message, type MenuProps, Radio } from 'antd';
 import { Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Columns3, Download, History, Plug, Plus, RefreshCw, Trash2, Upload } from 'lucide-react';
 import { authFetch, getApiUrl } from '../../api';
 import { t } from '../../i18n';
@@ -10,8 +10,8 @@ import { IconButton, MoreMenu, confirmDanger } from '../ui';
 import { applicationRequest, type RecordRow, type Target } from './applicationApi';
 import { ImportRecordsModal, NewTableModal } from './DataTableModals';
 import { MCPManagementPanel } from './MCPManagementPanel';
-import { RestoreHistoryModal } from './RestoreHistoryModal';
-import { useApplicationData } from './useApplicationData';
+import { formatMonthDayTime } from '../../utils/date';
+import { useApplications } from './useApplications';
 import { FIELD_TYPES } from '../../constants/workbench';
 import { LOCAL_TARGET_HEADER } from '../../constants/routes';
 
@@ -128,4 +128,76 @@ export function ApplicationDataPanel({ siteId, applicationId, target = 'cloud', 
     {dialog === 'restore' && <RestoreHistoryModal root={tableRoot} target={target} total={total} busy={busy} onCancel={() => setDialog(null)}
       onRestore={(id, revision) => post(`${tableRoot}/history/${id}/restore`, { revision })} />}
   </div>;
+}
+
+interface Snapshot { id: string; created_at: string }
+
+function RestoreHistoryModal({ root, target, total, busy, onCancel, onRestore }: {
+  root: string; target: Target; total: number; busy: boolean; onCancel: () => void; onRestore: (id: string, revision: string) => Promise<void>;
+}) {
+  const [history, setHistory] = useState<Snapshot[]>();
+  const [revision, setRevision] = useState('');
+  const [picked, setPicked] = useState('');
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let live = true;
+    // The revision proves nobody changed the table between choosing and restoring.
+    Promise.all([
+      applicationRequest<{ items: Snapshot[] }>(root + '/history', {}, target),
+      applicationRequest<{ revision: string }>(root + '/collection', {}, target),
+    ]).then(([data, current]) => { if (live) { setHistory(data.items); setRevision(current.revision); } })
+      .catch((failure: Error) => { if (live) setError(failure.message); });
+    return () => { live = false; };
+  }, [root, target]);
+  return <Modal open centered width={400} closable={false} title={t('恢复历史版本')} okText={t('恢复')} cancelText={t('取消')} cancelButtonProps={{ type: 'text' }}
+    okButtonProps={{ disabled: !picked }} confirmLoading={busy} onCancel={onCancel} onOk={() => void onRestore(picked, revision).catch(() => undefined)}>
+    {error ? <p className="jx-sites-note is-error" role="alert">{error}</p> : !history ? <SkeletonLines />
+      : !history.length ? <p className="jx-sites-note">{t('暂无历史版本')}</p>
+      : <><Radio.Group className="jx-sites-history" value={picked} onChange={event => setPicked(event.target.value)}
+          options={history.map(item => ({ value: item.id, label: formatMonthDayTime(item.created_at) }))} />
+        <p className="jx-sites-hint">{t('当前 {n} 条记录将被替换并重新编号，当前版本保留在历史中。', { n: total })}</p></>}
+  </Modal>;
+}
+
+function useApplicationData(siteId: string | undefined, target: Target, applicationId?: string) {
+  const source = useApplications(target);
+  const apps = source.apps.filter((app) =>
+    (!siteId || app.site_id === siteId) && (!applicationId || app.id === applicationId),
+  );
+  const [requestedAppId, setAppId] = useState('');
+  const [requestedTable, setTableName] = useState('');
+  const [pagination, setPagination] = useState({ key: '', page: 1 });
+  const [result, setResult] = useState<{ key: string; records: RecordRow[]; total: number; error: string }>({
+    key: '', records: [], total: 0, error: '',
+  });
+  const selected = apps.find((app) => app.id === requestedAppId) || apps[0];
+  const appId = selected?.id || '';
+  const tableKeys = Object.keys(selected?.tables || {});
+  const tableName = tableKeys.includes(requestedTable) ? requestedTable : tableKeys[0] || '';
+  const table = selected?.tables[tableName];
+  const selection = `${target}:${appId}:${tableName}`;
+  const page = pagination.key === selection ? pagination.page : 1;
+  const setPage = (next: number) => setPagination({ key: selection, page: next });
+  const queryKey = `${selection}:${page}:${source.revision}`;
+
+  useEffect(() => {
+    if (!appId || !tableName) return;
+    const controller = new AbortController();
+    applicationRequest<{ items: RecordRow[]; total: number }>(
+      `/v1/applications/${appId}/tables/${tableName}/records?limit=20&offset=${(page - 1) * 20}`,
+      { signal: controller.signal }, target,
+    ).then((response) => {
+      if (!controller.signal.aborted) setResult({ key: queryKey, records: response.items, total: response.total, error: '' });
+    }).catch((failure: unknown) => {
+      if (!controller.signal.aborted) setResult({ key: queryKey, records: [], total: 0,
+        error: failure instanceof Error ? failure.message : String(failure) });
+    });
+    return () => controller.abort();
+  }, [appId, tableName, page, queryKey, target]);
+
+  const current = result.key === queryKey;
+  return { available: source.available, apps, appId, setAppId, tableName, setTableName, selected, table,
+    records: current ? result.records : [], total: current ? result.total : 0, page, setPage,
+    loading: source.loading || (!!appId && !!tableName && !current),
+    error: source.error || (current ? result.error : ''), reload: source.reload };
 }

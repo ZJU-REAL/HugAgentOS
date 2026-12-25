@@ -9,17 +9,9 @@ from core.harness.capability_errors import CapabilityError, IntegrityFailed, Per
 from core.capabilities.constants import BUILTIN_PROFILE, LOCAL_PROFILE
 from features.desktop.capabilities.runtime import state as runtime
 
-
 def validate_activation(run: runtime.PreparedRun, nodes, *, available_mcp=()) -> None:
-    """激活一个此前被推迟的插件之前，复查它自己。
-
-    延迟加载把插件的定义留到模型真正要用时才展开，这中间用户可能已经把它停用、
-    卸载，或者定义文件被改过；它声明的版本 / 平台约束也要拿这一轮**冻结的那个**
-    技能版本去对，而不是拿当前安装的版本。``nodes`` 是推迟那一刻记下的身份。
-    只查这一个插件及其定义闭包，不牵连整轮。
-    """
+    """激活一个此前被推迟的插件之前，复查它自己。"""
     from features.desktop.capabilities.dependency import Context, Inspector, _identifier, component_hash, require_report
-
     nodes = list(nodes or [])
     if not nodes:
         return
@@ -34,10 +26,7 @@ def validate_activation(run: runtime.PreparedRun, nodes, *, available_mcp=()) ->
                 raise PermissionDenied("capability belongs to another user", runtime_name=key)
         comp = store.get(kind, profile, key, node["revision"])
         if comp is None or component_hash(comp) != node["content_hash"]:
-            raise IntegrityFailed(
-                "prepared dependency revision is missing or changed", runtime_name=key
-            )
-
+            raise IntegrityFailed("prepared dependency revision is missing or changed", runtime_name=key)
     # 这一轮没选中的组件跳过；选中的那些，约束必须在冻结版本上依然成立。
     selected_mcp = set(available_mcp or ())
 
@@ -48,7 +37,6 @@ def validate_activation(run: runtime.PreparedRun, nodes, *, available_mcp=()) ->
         if entry.get("kind") == "mcp":
             return key in selected_mcp
         return True
-
     inspector = Inspector(
         Context(
             user_id=run.user_id,
@@ -67,23 +55,9 @@ def validate_activation(run: runtime.PreparedRun, nodes, *, available_mcp=()) ->
     )
     require_report(inspector.report())
 
-
-def preflight(
-    run,
-    *,
-    available_mcp=(),
-    available_kb=(),
-    available_models=None,
-    plugin_ids=(),
-):
-    """走一遍依赖闭包，把这一轮真正能跑的能力定下来。
-
-    某个技能的依赖在本机不成立，就只把这个技能摘掉并记进 ``unavailable_skills``，
-    绝不因此让整个助手不可用。连接器与插件的从属关系记进 ``connector_parents``，
-    供「加载插件」一类的工具反查。
-    """
+def preflight(run, *, available_mcp=(), available_kb=(), available_models=None, plugin_ids=()):
+    """走一遍依赖闭包，把这一轮真正能跑的能力定下来。"""
     from features.desktop.capabilities.dependency import Context, Inspector
-
     runtime.validate(run)
     run = runtime.get(run.run_id, scope_id=run.scope_id) or run
     if run.dependency_report.get("ready"):
@@ -114,7 +88,6 @@ def preflight(
                     parent for parent in chain[:-1] if parent.startswith("plugin:")
                 )
             return super().external(entry, chain, required)
-
     for name, binding in run.bindings.items():
         if name in unavailable:
             continue
@@ -140,11 +113,7 @@ def preflight(
                 unavailable["plugin:" + plugin] = "dependency_missing"
             else:
                 nodes.update(inspector.nodes)
-            parents = [
-                node["install_id"]
-                for node in inspector.nodes.values()
-                if node["kind"] in ("plugin", "agent")
-            ]
+            parents = [node["install_id"] for node in inspector.nodes.values() if node["kind"] in ("plugin", "agent")]
             for node in inspector.nodes.values():
                 name = node["install_id"].split(":", 2)[2]
                 if node["kind"] == "skill" and name in run.bindings:

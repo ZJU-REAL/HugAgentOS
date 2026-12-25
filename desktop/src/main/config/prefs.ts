@@ -1,12 +1,11 @@
 // prefs.json (close_action, ui_zoom). Read once, kept in memory; changes are written in the
 // background after a short quiet period (a Ctrl+wheel zoom is many saves) and flushed on exit.
-import fs from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import type { Prefs } from '../contracts/index.ts';
 import { sessionStrings } from '../strings/session.ts';
 import { errorText } from '../util/errors.ts';
-import { atomicWriteAsync } from '../util/fs.ts';
+import { atomicWriteAsync, readOptional } from '../util/fs.ts';
 
 type CloseAction = 'minimize' | 'exit';
 
@@ -18,7 +17,7 @@ interface StoredPrefs {
 /** Quiet period before a change is written. */
 const PREFS_WRITE_DELAY_MS = 500;
 
-/** An invalid field type discards the whole file (all defaults). */
+/** A missing file (''), damaged JSON or an invalid field type gives all defaults. */
 function parsePrefs(text: string): StoredPrefs {
   const empty: StoredPrefs = { close_action: null, ui_zoom: null };
   let value: unknown;
@@ -51,13 +50,7 @@ export function createPrefs(paths: { configDir: string }, options: { writeDelayM
   let writing: Promise<void> = Promise.resolve();
 
   function current(): StoredPrefs {
-    if (!cached) {
-      try {
-        cached = parsePrefs(fs.readFileSync(file, 'utf8'));
-      } catch {
-        cached = { close_action: null, ui_zoom: null };
-      }
-    }
+    cached ??= parsePrefs(readOptional(file)?.toString('utf8') ?? '');
     return cached;
   }
 

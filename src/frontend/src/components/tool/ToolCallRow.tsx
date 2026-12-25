@@ -1,201 +1,178 @@
+import { useMemo, useState, type ComponentType } from 'react';
+import { Button, message } from 'antd';
+import { LoadingOutlined, PauseCircleOutlined } from '@ant-design/icons';
 import { useToolCapability } from '../../hooks/useToolCapability';
 import { ToolCapabilityIcon } from './ToolCapabilityIcon';
-import { useMemo, useState } from 'react';
 import { SubagentCallRow } from './SubagentCallRow';
-import { ForkedToolCallRow } from './ForkedToolCallRow';
-import type { ComponentType } from 'react';
-import { PauseCircleOutlined } from '@ant-design/icons';
 import type { ToolCall } from '../../types';
-import { useChatStore, useUIStore } from '../../stores';
+import { useAuthStore, useChatModeStore, useChatStore, useUIStore } from '../../stores';
 import { ShimmerText } from '../common';
 import { renderToolOutputBody } from './ToolOutputRenderer';
-import { ThinkingStepRow } from './ThinkingStepRow';
+import { StepRowShell, ThinkingStepRow } from './ThinkingStepRow';
 import { extractCodeFromInput, extractCodeFromStreamingArgs } from '../../utils/codeExecParser';
-import { CodeView } from './renderers/CodeView';
+import { useSyntaxHighlighting } from '../../utils/syntaxHighlighting';
+import { highlightCode } from '../../utils/codeExecUtils';
+import { INTENT_RECOGNITION_TOOL, LANG_LABELS } from '../../constants/tools';
 import { renderInternetSearchInline } from './renderers/SearchRenderer';
 import { computeEffectiveStatus } from './renderers/utils';
 import { coerceToolOutput } from '../../utils/mcpResult';
-import { message } from 'antd';
 import { getToolCallResult } from '../../api';
-import { useToolMessageIdentity } from './ToolMessageContext';
+import { useToolMessageIdentity, type ToolMessageIdentity } from './ToolMessageContext';
 import { t } from '../../i18n';
-import { useCollapseHeight } from '../../hooks/useCollapseHeight';
 import { EDITION_STEP_ICONS, getEditionToolRowLabel } from '../../toolEdition';
 import { ToolIcon } from './toolIcons';
 import { toolIconKind } from '../../utils/toolActionLabel';
 import { databaseToolLabels, databaseToolSuffix } from '../../utils/databaseTools';
-import { parseIntentRoute } from '../../utils/intentRoute';
+import { alternativeModes, intentQuestion, parseIntentRoute, previousModeName, type IntentRouteResult } from '../../utils/intentRoute';
 import { skillRowName } from '../../utils/skillToolLabel';
-import { IntentRecognitionBody } from './IntentRecognitionBody';
+import { resolvePluginToolLabel, resolvePluginToolStepText, resolveToolDisplayName } from '../../utils/toolMeta';
+import { DataView } from './renderers/DataView';
 
-import {
-  resolvePluginToolLabel,
-  resolvePluginToolStepText,
-  resolveToolDisplayName,
-} from '../../utils/toolMeta';
-import { INTENT_RECOGNITION_TOOL } from '../../constants/tools';
+const STREAM_CODE_TOOLS = new Set(['Bash', 'bash', 'Write', 'Edit']);
+const EDITION_ICONS: Record<string, ComponentType<{ className?: string }>> = EDITION_STEP_ICONS;
+const STATIC_LABELS: Record<string, () => string> = {
+  word_create_from_markdown: () => t('生成 Word 文档'),
+  export_report_to_docx: () => t('导出 Word 报告'),
+  export_table_to_excel: () => t('导出 Excel 表格'),
+  get_skills: () => t('获取技能列表'),
+  get_agents: () => t('获取智能体列表'),
+  get_mcp_tools: () => t('获取连接器'),
+};
 
-/**
- * Returns a `{ prefix, value, count }` label descriptor for the header row.
- * `value` is rendered as a subtle chip; omitted when empty.
- */
-function getRowLabel(
-  tool: ToolCall,
-  parsed: unknown,
-  displayName: string,
-): { prefix: string; value: string; count?: number } {
-  // 智能路由合成的那一步：标题固定，结果（进入的模式）跟在后面；运行中只有标题。
+function getRowLabel(tool: ToolCall, parsed: unknown, displayName: string): { prefix: string; value: string; count?: number } {
   if (tool.name === INTENT_RECOGNITION_TOOL) {
     const route = tool.status === 'running' ? null : parseIntentRoute(parsed);
     return { prefix: t('用户意图识别'), value: route?.mode_name || '' };
   }
   if (!tool.output || tool.status === 'running') return { prefix: displayName, value: '' };
-
   try {
-    const out = parsed as {
-      query?: string; url?: string; results?: unknown[]; items?: unknown[];
-      public_datasets?: unknown[]; private_datasets?: unknown[];
-      result?: { query?: string; results?: unknown[] };
-    } | null;
+    const out = parsed as { query?: string; url?: string; results?: unknown[]; items?: unknown[]; public_datasets?: unknown[]; private_datasets?: unknown[]; result?: { query?: string; results?: unknown[] } } | null;
     const editionLabel = getEditionToolRowLabel(tool);
     if (editionLabel) return editionLabel;
-
-    // A plugin that declared `tool_meta` names its own row; the host's switch
-    // below covers only tools the product itself owns.
-    const contributed = resolvePluginToolStepText(tool.name, tool.input)
-      || resolvePluginToolLabel(tool.name);
+    const contributed = resolvePluginToolStepText(tool.name, tool.input) || resolvePluginToolLabel(tool.name);
     if (contributed) {
-      const items = Array.isArray(out?.items) ? out.items.length : undefined;
-      return { prefix: contributed, value: '', ...(items !== undefined ? { count: items } : {}) };
+      return { prefix: contributed, value: '', count: Array.isArray(out?.items) ? out.items.length : undefined };
     }
-
     const dbSuffix = databaseToolSuffix(tool.name);
     if (dbSuffix) {
       const input = (tool.input ?? {}) as Record<string, unknown>;
       const target = [input.table, input.index].find((v): v is string => typeof v === 'string' && !!v) || '';
       const rowCount = (out as { row_count?: unknown } | null)?.row_count;
-      return {
-        prefix: databaseToolLabels(dbSuffix).step,
-        value: target,
-        ...(typeof rowCount === 'number' ? { count: rowCount } : {}),
-      };
+      return { prefix: databaseToolLabels(dbSuffix).step, value: target, ...(typeof rowCount === 'number' ? { count: rowCount } : {}) };
     }
-
+    const inp = (tool.input ?? {}) as Record<string, string>;
+    if (STATIC_LABELS[tool.name]) return { prefix: STATIC_LABELS[tool.name](), value: '' };
     switch (tool.name) {
       case 'internet_search': {
         const sr = out?.result ?? out;
         const rawQuery = String(sr?.query ?? out?.query ?? '').trim();
-        const query = rawQuery.length > 60 ? rawQuery.slice(0, 60) + '…' : rawQuery;
-        const count = Array.isArray(sr?.results) ? sr.results.length : undefined;
-        return { prefix: t('搜索页面：'), value: query || displayName, count };
+        return { prefix: t('搜索页面：'), value: (rawQuery.length > 60 ? rawQuery.slice(0, 60) + '…' : rawQuery) || displayName, count: Array.isArray(sr?.results) ? sr.results.length : undefined };
       }
-      case 'retrieve_dataset_content': {
-        const items = out?.items;
-        return { prefix: t('知识库检索'), value: '', count: Array.isArray(items) ? items.length : undefined };
-      }
-      case 'retrieve_local_kb': {
-        const items = Array.isArray(out) ? out : out?.items;
-        return { prefix: t('本地知识库'), value: '', count: Array.isArray(items) ? items.length : undefined };
-      }
-      case 'list_datasets': {
-        const n =
-          (Array.isArray(out?.public_datasets) ? out.public_datasets.length : 0) +
-          (Array.isArray(out?.private_datasets) ? out.private_datasets.length : 0);
-        return { prefix: t('知识库列表'), value: '', count: n };
-      }
-      case 'load_skill':
-        return { prefix: t('激活技能：'), value: skillRowName(tool.input, parsed) };
-      case 'load_plugin': {
-        const pn = (tool.input as Record<string, string> | undefined)?.plugin || '';
-        return { prefix: t('加载插件：'), value: String(pn) };
-      }
-      case 'view_text_file': {
-        const fp = (tool.input as Record<string, string> | undefined)?.file_name || (tool.input as Record<string, string> | undefined)?.path || '';
-        const fn = fp ? String(fp).split('/').pop() || '' : '';
-        return { prefix: t('读取文件：'), value: fn };
-      }
-      case 'word_create_from_markdown': return { prefix: t('生成 Word 文档'), value: '' };
-      case 'export_report_to_docx': return { prefix: t('导出 Word 报告'), value: '' };
-      case 'export_table_to_excel': return { prefix: t('导出 Excel 表格'), value: '' };
-      case 'web_fetch': {
-        let domain = '';
-        try { domain = new URL(out?.url || '').hostname; } catch { /* noop */ }
-        return { prefix: t('获取网页：'), value: domain };
-      }
-      case 'call_subagent': {
-        const an = tool.displayName?.split('：')[1]?.trim() || '';
-        return { prefix: t('调用智能体：'), value: an };
-      }
-      case 'Bash':
-    case 'bash': {
-        const cmd = (tool.input as Record<string, string> | undefined)?.command || '';
-        // Truncate long commands so the chip doesn't blow out the row
-        const display = cmd.length > 80 ? cmd.slice(0, 77) + '…' : cmd;
-        return { prefix: t('执行命令'), value: display };
-      }
-      case 'sandbox_put_artifact': {
-        const dst = (tool.input as Record<string, string> | undefined)?.dest_path || '';
-        return { prefix: t('写入沙盒文件'), value: dst };
-      }
-      case 'sandbox_get_artifact': {
-        const src = (tool.input as Record<string, string> | undefined)?.src_path || '';
-        return { prefix: t('保存沙盒文件'), value: src };
-      }
-      case 'get_skills': return { prefix: t('获取技能列表'), value: '' };
-      case 'get_agents': return { prefix: t('获取智能体列表'), value: '' };
-      case 'get_mcp_tools': return { prefix: t('获取连接器'), value: '' };
+      case 'retrieve_dataset_content': return { prefix: t('知识库检索'), value: '', count: Array.isArray(out?.items) ? out.items.length : undefined };
+      case 'retrieve_local_kb': { const items = Array.isArray(out) ? out : out?.items; return { prefix: t('本地知识库'), value: '', count: Array.isArray(items) ? items.length : undefined }; }
+      case 'list_datasets': return { prefix: t('知识库列表'), value: '', count: (Array.isArray(out?.public_datasets) ? out.public_datasets.length : 0) + (Array.isArray(out?.private_datasets) ? out.private_datasets.length : 0) };
+      case 'load_skill': return { prefix: t('激活技能：'), value: skillRowName(tool.input, parsed) };
+      case 'load_plugin': return { prefix: t('加载插件：'), value: String(inp.plugin || '') };
+      case 'view_text_file': return { prefix: t('读取文件：'), value: String(inp.file_name || inp.path || '').split('/').pop() || '' };
+      case 'web_fetch': { let domain = ''; try { domain = new URL(out?.url || '').hostname; } catch { /* noop */ } return { prefix: t('获取网页：'), value: domain }; }
+      case 'call_subagent': return { prefix: t('调用智能体：'), value: tool.displayName?.split('：')[1]?.trim() || '' };
+      case 'Bash': case 'bash': { const cmd = inp.command || ''; return { prefix: t('执行命令'), value: cmd.length > 80 ? cmd.slice(0, 77) + '…' : cmd }; }
+      case 'sandbox_put_artifact': return { prefix: t('写入沙盒文件'), value: inp.dest_path || '' };
+      case 'sandbox_get_artifact': return { prefix: t('保存沙盒文件'), value: inp.src_path || '' };
       default: return { prefix: displayName, value: '' };
     }
-  } catch {
-    return { prefix: displayName, value: '' };
-  }
+  } catch { return { prefix: displayName, value: '' }; }
 }
 
-/**
- * Code-writing tools whose input `extractCodeFromInput` can render as a
- * code/command view. While running the card shows that view (collapsed by
- * default; click to open) so the user can see what is executing. Keep in
- * sync with the tool branches in `utils/codeExecParser.ts`.
- */
-const STREAM_CODE_TOOLS = new Set([
-  'Bash', 'bash', 'Write', 'Edit',
-]);
-
-/** Header label for a code tool while it is running. */
 function getRunningCodeLabel(tool: ToolCall): { prefix: string; value: string } {
-  const input = (tool.input ?? {}) as Record<string, unknown>;
-  const basename = (p: unknown) => String(p ?? '').split('/').pop() || '';
-  switch (tool.name) {
-    case 'Bash':
-    case 'bash':
-      return { prefix: t('执行命令'), value: '' };
-    case 'Write':
-      return { prefix: t('写入文件：'), value: basename(input.file_path) };
-    case 'Edit':
-      return { prefix: t('编辑文件：'), value: basename(input.file_path) };
-    default:
-      return { prefix: t('执行命令'), value: '' };
-  }
+  const fn = String(((tool.input ?? {}) as Record<string, unknown>).file_path ?? '').split('/').pop() || '';
+  if (tool.name === 'Write') return { prefix: t('写入文件：'), value: fn };
+  if (tool.name === 'Edit') return { prefix: t('编辑文件：'), value: fn };
+  return { prefix: t('执行命令'), value: '' };
 }
-
-/**
- * Step marker: the line icon for this kind of action (see `toolIcons.tsx`),
- * grey once done and brand blue while running — the row's state reads from
- * colour plus the label's scan, with no separate spinner.
- */
-const EDITION_ICONS: Record<string, ComponentType<{ className?: string }>> = EDITION_STEP_ICONS;
 
 function StepIcon({ name, running }: { name: string; running: boolean }) {
   const className = `jx-tcr-kind${running ? ' jx-tcr-kind--running' : ''}`;
   const Edition = EDITION_ICONS[name];
-  if (Edition) return <Edition className={className} />;
-  return <ToolIcon kind={toolIconKind(name)} className={className} />;
+  return Edition ? <Edition className={className} /> : <ToolIcon kind={toolIconKind(name)} className={className} />;
 }
 
-interface ToolCallRowProps {
-  tool: ToolCall;
-  isStreaming?: boolean;
+function ForkedToolCallRow({ tool, identity }: { tool: ToolCall; identity: ToolMessageIdentity }) {
+  const [expanded, setExpanded] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(false);
+  const displayName = resolveToolDisplayName(tool, useChatStore((s) => s.toolDisplayNames));
+  const needsFullOutput = tool.outputTruncated && !tool.outputLoaded && tool.id && identity.messageId;
+
+  const loadOutput = async () => {
+    if (!needsFullOutput || loading || !identity.messageId || !tool.id) return;
+    const userId = useAuthStore.getState().authUser?.user_id;
+    setLoading(true); setError(false);
+    try {
+      const result = await getToolCallResult(identity.chatId, identity.messageId, tool.id);
+      if (useAuthStore.getState().authUser?.user_id !== userId) return;
+      useChatStore.getState().applyToolCallOutput(identity.chatId, identity.messageId, tool.id, result.result);
+    } catch { setError(true); } finally { setLoading(false); }
+  };
+
+  return (
+    <details className="jx-tcr" onToggle={(e) => { const open = e.currentTarget.open; setExpanded(open); if (open) void loadOutput(); }}>
+      <summary className="jx-tcr-header" title={t('历史工具结果（只读）')}>
+        <span className="jx-tcr-label">{displayName}</span>
+        {loading && <LoadingOutlined spin />}
+      </summary>
+      {expanded && (
+        <div className="jx-tcr-body">
+          {error && <Button type="link" size="small" onClick={() => void loadOutput()}>{t('加载完整结果失败，请重试')}</Button>}
+          {tool.input !== undefined && <DataView value={tool.input} maxHeight={260} />}
+          {tool.output !== undefined && <DataView value={tool.output} maxHeight={520} />}
+          {tool.subSteps?.length ? <DataView value={tool.subSteps} maxHeight={520} /> : null}
+        </div>
+      )}
+    </details>
+  );
 }
+
+function IntentRecognitionBody({ route, input }: { route: IntentRouteResult | null; input: unknown }) {
+  const identity = useToolMessageIdentity();
+  const sending = useChatStore((s) => s.sending);
+  const canSwitch = useChatModeStore((st) => st.canSwitch);
+  const question = intentQuestion(input);
+  if (!route) return <div className="jx-tr-empty">{t('未获取到识别结果')}</div>;
+  const fallback = route.source === 'fallback' || !!route.fallback_cause;
+  const previous = route.switched ? previousModeName(route) : '';
+  const result = fallback ? t('识别未完成，已使用「{mode}」', { mode: route.mode_name })
+    : previous ? t('进入「{mode}」（从「{from}」切换）', { mode: route.mode_name, from: previous })
+    : t('进入「{mode}」', { mode: route.mode_name });
+  const alternatives = alternativeModes(route);
+  const rerun = canSwitch ? identity?.rerunWithMode : undefined;
+  const rows = [
+    question ? [t('问题'), question] : null,
+    [t('结果'), result],
+    route.reason ? [t('理由'), route.reason] : null,
+  ].filter(Boolean) as Array<[string, string]>;
+  return (
+    <div className="jx-intentRoute">
+      {rows.map(([k, v]) => <div key={k} className="jx-intentRoute-row"><span className="jx-intentRoute-key">{k}</span><span className="jx-intentRoute-val">{v}</span></div>)}
+      {rerun && alternatives.length > 0 && (
+        <div className="jx-intentRoute-row jx-intentRoute-switch">
+          <span className="jx-intentRoute-key">{t('换成')}</span>
+          <span className="jx-intentRoute-options">
+            {alternatives.map((mode, i) => (
+              <span key={mode.slug} className="jx-intentRoute-option">
+                {i > 0 && <span className="jx-intentRoute-sep" aria-hidden="true">/</span>}
+                <Button type="link" size="small" className="jx-intentRoute-optionBtn" disabled={sending}
+                  title={t('用「{mode}」重新回答这一轮', { mode: mode.name })} onClick={() => rerun(mode.slug)}>{mode.name}</Button>
+              </span>
+            ))}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface ToolCallRowProps { tool: ToolCall; isStreaming?: boolean; }
 
 export function ToolCallRow(props: ToolCallRowProps) {
   const identity = useToolMessageIdentity();
@@ -207,227 +184,119 @@ export function ToolCallRow(props: ToolCallRowProps) {
 }
 
 function StandardToolCallRow({ tool, isStreaming }: ToolCallRowProps) {
-  // null follows the automatic streaming default; the first user toggle turns
-  // this into an explicit preference so later deltas cannot force the row open.
-  const [expandedOverride, setExpandedOverride] = useState<boolean | null>(null);
-  // 开过一次就把内容留在 DOM 里，收起时高度才有得动——随开随卸的话折叠是瞬间的。
+  const [expanded, setExpanded] = useState(false);
   const [everExpanded, setEverExpanded] = useState(false);
-  const collapseRef = useCollapseHeight(expandedOverride ?? false);
+  const [loadingFullOutput, setLoadingFullOutput] = useState(false);
   const capability = useToolCapability(tool);
   const toolDisplayNames = useChatStore((s) => s.toolDisplayNames);
+  const applyToolCallOutput = useChatStore((s) => s.applyToolCallOutput);
   const setDetailModal = useUIStore((s) => s.setDetailModal);
+  const messageIdentity = useToolMessageIdentity();
 
   const effectiveStatus = computeEffectiveStatus(tool, isStreaming);
   const running = effectiveStatus === 'running';
   const parsed = useMemo(() => coerceToolOutput(tool.output), [tool.output]);
-
   const displayName = resolveToolDisplayName(tool, toolDisplayNames);
-
-  const isLiveCode =
-    effectiveStatus === 'running' && STREAM_CODE_TOOLS.has(tool.name);
-
-  const liveCode = useMemo(
-    () => (isLiveCode ? extractCodeFromInput(tool.name, tool.input) : null),
-    [isLiveCode, tool.name, tool.input],
-  );
-  const liveArgumentText = running && typeof tool.inputText === 'string'
-    ? tool.inputText
-    : '';
-  const streamedCode = useMemo(
-    () => (liveArgumentText
-      ? extractCodeFromStreamingArgs(tool.name, liveArgumentText)
-      : null),
-    [liveArgumentText, tool.name],
-  );
-
+  const isLiveCode = running && STREAM_CODE_TOOLS.has(tool.name);
+  const liveCode = useMemo(() => (isLiveCode ? extractCodeFromInput(tool.name, tool.input) : null), [isLiveCode, tool.name, tool.input]);
+  const liveArgumentText = running && typeof tool.inputText === 'string' ? tool.inputText : '';
+  const streamedCode = useMemo(() => (liveArgumentText ? extractCodeFromStreamingArgs(tool.name, liveArgumentText) : null), [liveArgumentText, tool.name]);
   const { prefix, value, count } = useMemo(
-    () => (isLiveCode
-      ? { ...getRunningCodeLabel(tool), count: undefined }
-      : getRowLabel(tool, parsed, displayName)),
+    () => (isLiveCode ? { ...getRunningCodeLabel(tool), count: undefined } : getRowLabel(tool, parsed, displayName)),
     [isLiveCode, tool, parsed, displayName],
   );
 
   const hasOutput = !!tool.output;
   const isIntent = tool.name === INTENT_RECOGNITION_TOOL;
   const intentRoute = useMemo(() => (isIntent ? parseIntentRoute(parsed) : null), [isIntent, parsed]);
-  // 意图识别行尾：运行中写「识别中」，完成后写耗时
-  const intentNote = !isIntent ? ''
-    : running ? t('识别中')
-    : intentRoute?.latency_ms != null ? t('{s} 秒', { s: (intentRoute.latency_ms / 1000).toFixed(1) })
-    : '';
-  // Command/code is viewable while running for code tools.
+  const intentNote = !isIntent ? '' : running ? t('识别中') : intentRoute?.latency_ms != null ? t('{s} 秒', { s: (intentRoute.latency_ms / 1000).toFixed(1) }) : '';
   const liveInputView = isLiveCode && !!liveCode?.code;
-  // Sub-agent card: its internal thinking/tool/content sub-steps hang under this card and should be collapsible.
   const hasSubSteps = Array.isArray(tool.subSteps) && tool.subSteps.length > 0;
-  // 与外层执行卡一致：一切默认收起，包括子智能体的内部过程（展开是好几屏）。
-  const expanded = expandedOverride ?? false;
   const canExpand = (hasOutput && !running) || liveInputView || !!liveArgumentText || hasSubSteps;
-
-  // ── 展开时才取完整结果 ────────────────────────────────────────────────
-  // 历史列表只下发梗概（后端 `_tool_calls_for_history`）：一页 30 条消息、每条挂着
-  // 好几张工具卡，把完整结果一起搬进浏览器正是"打开长对话就卡死"的来源。用户真正
-  // 展开哪张卡，才去取哪一张；取回来写进 store，收起再展开不会重复请求。
-  const messageIdentity = useToolMessageIdentity();
-  const applyToolCallOutput = useChatStore((s) => s.applyToolCallOutput);
-  const [loadingFullOutput, setLoadingFullOutput] = useState(false);
-  const needsFullOutput = !!tool.outputTruncated
-    && !tool.outputLoaded
-    && !!tool.id
-    && !!messageIdentity?.messageId;
+  const needsFullOutput = !!tool.outputTruncated && !tool.outputLoaded && !!tool.id && !!messageIdentity?.messageId;
 
   const fetchFullOutput = async () => {
     if (!messageIdentity?.messageId || !tool.id || loadingFullOutput) return;
     setLoadingFullOutput(true);
     try {
-      const detail = await getToolCallResult(
-        messageIdentity.chatId,
-        messageIdentity.messageId,
-        tool.id,
-      );
-      applyToolCallOutput(
-        messageIdentity.chatId,
-        messageIdentity.messageId,
-        tool.id,
-        detail.result,
-      );
-    } catch {
-      message.error(t('加载完整结果失败，请重试'));
-    } finally {
-      setLoadingFullOutput(false);
-    }
+      const detail = await getToolCallResult(messageIdentity.chatId, messageIdentity.messageId, tool.id);
+      applyToolCallOutput(messageIdentity.chatId, messageIdentity.messageId, tool.id, detail.result);
+    } catch { message.error(t('加载完整结果失败，请重试')); } finally { setLoadingFullOutput(false); }
   };
 
   const toggle = () => {
     if (!canExpand) return;
     setEverExpanded(true);
     const next = !expanded;
-    setExpandedOverride(next);
+    setExpanded(next);
     if (next && needsFullOutput) void fetchFullOutput();
   };
 
-  const renderBody = () => {
-    if (!tool.output) return null;
-    switch (tool.name) {
-      case 'internet_search':
-        return renderInternetSearchInline(parsed);
-      case INTENT_RECOGNITION_TOOL:
-        return <IntentRecognitionBody route={intentRoute} input={tool.input} />;
-      default:
-        return renderToolOutputBody(tool.name, parsed, setDetailModal);
-    }
-  };
-
-  const expandedBody = liveInputView && liveCode
-    ? <CodeView code={liveCode.code} language={liveCode.language} className="jx-tcr-liveCode" />
-    : streamedCode?.code
-      ? <CodeView code={streamedCode.code} language={streamedCode.language} className="jx-tcr-liveCode" />
-      : liveArgumentText
-        ? <CodeView code={liveArgumentText} language="json" className="jx-tcr-liveCode" />
-        : hasOutput ? renderBody() : null;
+  const expandedBody = liveInputView && liveCode ? <CodeView {...liveCode} />
+    : streamedCode?.code ? <CodeView {...streamedCode} />
+    : liveArgumentText ? <CodeView code={liveArgumentText} language="json" />
+    : !hasOutput ? null
+    : tool.name === 'internet_search' ? renderInternetSearchInline(parsed)
+    : isIntent ? <IntentRecognitionBody route={intentRoute} input={tool.input} />
+    : renderToolOutputBody(tool.name, parsed, setDetailModal);
 
   return (
-    <div className="jx-tcr">
-      <div
-        className={`jx-tcr-header${expanded ? ' jx-tcr-header--open' : ''}`}
-        role={canExpand ? 'button' : undefined}
-        tabIndex={canExpand ? 0 : undefined}
-        onClick={toggle}
-        onKeyDown={(e) => {
-          if (canExpand && (e.key === 'Enter' || e.key === ' ')) {
-            e.preventDefault();
-            toggle();
-          }
-        }}
-      >
-        {/* Streaming: key on status remounts the span so running→done settles
-            with a scale-in. Non-streaming (history) renders unkeyed + without
-            the animation class, so reloads stay static. */}
-        <span
-          key={isStreaming ? `st-${effectiveStatus}` : 'st'}
-          className={`jx-tcr-status${isStreaming ? ' jx-anim-statusIn' : ''}`}
-        >
-          {/* 结果始终没到的调用（被中止，或结果带着一个对不上任何卡片的 id 回来）挂
-              暂停标而不是工具图标——否则它和一次正常完成的调用长得一模一样。 */}
-          {effectiveStatus === 'interrupted'
-            ? <PauseCircleOutlined className="jx-tcr-icon" aria-label={t('未取得结果')} />
-            : capability
-              ? <ToolCapabilityIcon capability={capability} size={16} />
-              : <StepIcon name={tool.name} running={running} />}
+    <StepRowShell
+      expanded={expanded}
+      canExpand={canExpand}
+      onToggle={toggle}
+      header={<>
+        <span key={isStreaming ? `st-${effectiveStatus}` : 'st'} className={`jx-tcr-status${isStreaming ? ' jx-anim-statusIn' : ''}`}>
+          {effectiveStatus === 'interrupted' ? <PauseCircleOutlined className="jx-tcr-icon" aria-label={t('未取得结果')} />
+            : capability ? <ToolCapabilityIcon capability={capability} size={16} />
+            : <StepIcon name={tool.name} running={running} />}
         </span>
         <span className="jx-tcr-label">
           <ShimmerText text={prefix} active={running} className="jx-tcr-prefix" activeClassName="jx-tcr-prefix--shimmer" />
           {value && <span className="jx-tcr-value">{value}</span>}
           {count != null && <span className="jx-tcr-count">&nbsp;({count})</span>}
         </span>
-        {/* 长工具的实时进度（批量作业 n/m）：run_job 会把这一轮阻塞几十分钟，
-            没有这行，卡片上就只有一个转不完的菊花，用户判断不出是在跑还是已僵死 */}
-        {running && tool.progressNote ? (
-          <span className="jx-tcr-progress">{tool.progressNote}</span>
-        ) : intentNote ? (
-          <span className="jx-tcr-progress">{intentNote}</span>
-        ) : null}
-        {canExpand && (
-          <span className={`jx-tcr-arrow${expanded ? ' jx-tcr-arrow--open' : ''}`} />
-        )}
-      </div>
-
-      {/* Sub-agent internal streaming process: thinking (reuses the "Thinking" module) / tool calls / generated content,
-          mounted live under this card; thinking + tool steps are persisted with call_subagent and can be replayed after refresh.
-          Collapses with the card header (controlled by expanded), auto-expanded once so the streaming process can be viewed. */}
-      {expanded && Array.isArray(tool.subSteps) && tool.subSteps.length > 0 && (
+        {running && tool.progressNote ? <span className="jx-tcr-progress">{tool.progressNote}</span>
+          : intentNote ? <span className="jx-tcr-progress">{intentNote}</span> : null}
+      </>}
+      subContent={expanded && hasSubSteps ? (
         <div className="jx-tcr-subagent">
-          {tool.subSteps.map((s, i) => {
-            if (s.kind === 'tool') {
-              return (
-                <ToolCallRow
-                  key={`sub-t-${s.toolId || i}`}
-                  tool={{
-                    id: s.toolId,
-                    name: s.name || 'tool',
-                    displayName: s.displayName,
-                    input: s.input,
-                    inputText: s.inputText,
-                    output: s.output,
-                    status: s.status,
-                  }}
-                  isStreaming={isStreaming}
-                />
-              );
-            }
-            if (s.kind === 'thinking') {
-              // Same "Thinking" module as the main agent (collapsible, lightbulb icon). While streaming and on the last step,
-              // shows a "Thinking…" spinner.
-              return (
-                <ThinkingStepRow
-                  key={`sub-think-${i}`}
-                  content={s.text || ''}
-                  active={!!isStreaming && i === tool.subSteps!.length - 1}
-                />
-              );
-            }
-            // content: streaming preview of the sub-agent's answer (the final answer is in this card's result)
-            return (
-              <div key={`sub-x-${i}`} className="jx-tcr-subtext jx-tcr-subtext--content">
-                {s.text}
-              </div>
-            );
-          })}
+          {tool.subSteps!.map((s, i) => s.kind === 'tool' ? (
+            <ToolCallRow key={`sub-t-${s.toolId || i}`} tool={{ id: s.toolId, name: s.name || 'tool', displayName: s.displayName, input: s.input, inputText: s.inputText, output: s.output, status: s.status }} isStreaming={isStreaming} />
+          ) : s.kind === 'thinking' ? (
+            <ThinkingStepRow key={`sub-think-${i}`} content={s.text || ''} active={!!isStreaming && i === tool.subSteps!.length - 1} />
+          ) : (
+            <div key={`sub-x-${i}`} className="jx-tcr-subtext jx-tcr-subtext--content">{s.text}</div>
+          ))}
         </div>
-      )}
+      ) : null}
+      hasBody={!!(liveInputView || liveArgumentText || hasOutput)}
+      body={<>
+        {expanded && loadingFullOutput && <div className="jx-tcr-loadingFull" role="status">{t('正在加载完整结果…')}</div>}
+        {(expanded || everExpanded) && expandedBody}
+      </>}
+    />
+  );
+}
 
-      {(liveInputView || liveArgumentText || hasOutput) && (
-        <div
-          ref={collapseRef}
-            className={`jx-collapse${expanded ? ' jx-collapse--open' : ''}`}
-        >
-          <div className="jx-tcr-body">
-            {expanded && loadingFullOutput && (
-              <div className="jx-tcr-loadingFull" role="status">{t('正在加载完整结果…')}</div>
-            )}
-            {(expanded || everExpanded) && expandedBody}
-          </div>
+function CodeView({ code, language }: { code: string; language: string }) {
+  const highlightRevision = useSyntaxHighlighting();
+  const highlighted = useMemo(() => ({ html: highlightCode(code, language), revision: highlightRevision }), [code, language, highlightRevision]).html;
+  const lineCount = useMemo(() => code.split('\n').length, [code]);
+  if (!code) return null;
+  return (
+    <div className="jx-ce-codeSection jx-tcr-liveCode">
+      <div className="jx-ce-codeBar">
+        <div className="jx-ce-codeBarLeft">
+          <span className="jx-ce-langDot" data-lang={language} />
+          <span className="jx-ce-langLabel">{LANG_LABELS[language] || language}</span>
+          <span className="jx-ce-lineCount">{t('{n} 行', { n: lineCount })}</span>
         </div>
-      )}
+      </div>
+      <div className="jx-ce-codeWrap">
+        <div className="jx-ce-lineNums" aria-hidden="true">{Array.from({ length: lineCount }, (_, i) => <span key={i}>{i + 1}</span>)}</div>
+        <pre className="jx-ce-code"><code className={`hljs language-${language}`} dangerouslySetInnerHTML={{ __html: highlighted }} /></pre>
+      </div>
     </div>
   );
 }

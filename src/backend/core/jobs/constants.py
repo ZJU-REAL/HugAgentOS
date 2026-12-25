@@ -20,3 +20,5 @@ TERMINAL = ("completed", "failed", "cancelled", "interrupted", "paused")
 LEASE_SECONDS = 90
 # How long a job may stay pending before the supervisor gives up on its start (supervisor, runtime).
 STARTUP_SECONDS = 30.0
+# Sandboxes whose probed job-callback base stays cached; least recently used drop first (callback).
+CALLBACK_BASE_CACHE_MAX = 1024

@@ -5,7 +5,8 @@ import type { CitationItem,ToolCall } from '../../types';
 import { reduceControls } from './controls';
 import { appendLateThinkContent,appendTextSeg,claimPersistedBubble,finalizeRunningTools } from './messageReducer';
 import { appendOrUpdate,cancelStreamingUpdate } from './messageStore';
-import { installRunControls } from './snapshotControls';
+import { useUIStore } from '../../stores';
+import { reduceToolResultsAndMeta } from './toolResultsAndMeta';
 import type { ChatStreamState } from './state';
 
 interface RunProjection {
@@ -76,4 +77,29 @@ export function installRunSnapshot(state: ChatStreamState, value: unknown) {
     runId: state.runId, messageId: state.metaMessageId, lastOffset: state.eventOffset,
   });
   appendOrUpdate(state, !state.streamEnded, undefined, state.metaMessageId);
+}
+
+function installRunControls(
+  state: ChatStreamState,
+  controls: Record<string, Record<string, unknown>>,
+) {
+  const ui = useUIStore.getState();
+  ui.clearPendingConfirm(state.chatId);
+  ui.setPendingDesignPick(state.chatId, null);
+  ui.hydratePendingUserQuestionQueue(state.chatId, []);
+  state.ontologyGovernance = undefined;
+  state.evolutionSummary = undefined;
+  state.metaFollowUps = [];
+  state.metaDurationMs = null;
+  state.metaWorkspaceFiles = null;
+  state.compactionPending = false;
+  state.queuedRun = undefined;
+  for (const control of Object.values(controls)) {
+    const type = String(control.type ?? '');
+    // An error is a task verdict only in the terminal path; its text is
+    // installed after the message state, through the ordinary error reducer.
+    if (reduceLifecycleAndTools(state, control, control, type, control.scope === 'ontology_revision')) continue;
+    if (reduceToolResultsAndMeta(state, control, control, type)) continue;
+    reduceControls(state, control, control, type);
+  }
 }

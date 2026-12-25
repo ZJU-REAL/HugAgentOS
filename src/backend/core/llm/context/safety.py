@@ -58,7 +58,7 @@ async def enforce_context_budget(agent: Any, assembly: Any = None) -> None:
         raise previous
     if assembly is None:
         return
-    details = assembly.manifest.get("budget_details") or {}
+    details = assembly.budget_details
     schemas_over_budget = details.get("tool_reserve_tokens", 0) > usable_context_window(
         details.get("context_window", 0)
     )
@@ -66,7 +66,7 @@ async def enforce_context_budget(agent: Any, assembly: Any = None) -> None:
         return
     state = agent.state
     stopped = ContextBudgetExceeded(
-        manifest=dict(assembly.manifest),
+        manifest=assembly.manifest,
         context=[message.model_dump(mode="json") for message in state.context],
         summary=str(state.summary or ""),
     )

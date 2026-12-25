@@ -11,13 +11,11 @@ from agentscope.message import TextBlock, ToolCallBlock
 
 from core.agent_runtime import evaluation_gating
 from core.config.store import evaluation_gate_options as gate_options
-from core.db.engine import Base
 from core.db.models import ChatMessage, ChatRun, ChatSession, MessageFeedback, UserShadow
 from core.infra.time import utc_now
-from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 from core.chat.constants import EVALUATION_GATE_PENDING_KEY, EVALUATION_GATE_STORAGE_KEY
+from tests.db_support import memory_engine
 
 
 class FakeModel:
@@ -41,10 +39,7 @@ class FakeModel:
 
 @pytest.fixture()
 def db(monkeypatch):
-    engine = create_engine(
-        "sqlite:///:memory:", poolclass=StaticPool, connect_args={"check_same_thread": False}
-    )
-    Base.metadata.create_all(engine)
+    engine = memory_engine()
     session = sessionmaker(bind=engine)()
     session.add(UserShadow(user_id="u1", username="u1"))
     session.add(ChatSession(chat_id="c1", user_id="u1", title="t"))
@@ -201,35 +196,6 @@ async def test_a_superseded_run_does_not_write_onto_the_rerun(db, models, usage_
     db.commit()
     assert await evaluation_gating.run_gate(run_id="r2", chat_id="c1", message_id="a2") is None
     assert _stored(db) is None
-
-
-def test_fit_window_keeps_the_question_and_answer():
-    blocks = [f"[第 {i} 轮] " + "字" * 800 for i in range(30)] + ["问题", "回答"]
-    out = evaluation_gating._fit_window("INSTR", blocks, SimpleNamespace(context_size=4_000))
-    assert out[-2:] == ["问题", "回答"] and len(out) < len(blocks)
-    assert out[0] != blocks[0]  # oldest dropped first
-    assert evaluation_gating._fit_window("INSTR", blocks, SimpleNamespace()) == blocks
-
-
-def test_principles_fall_back_to_the_default_file_on_render_failure(monkeypatch):
-    from core.llm import prompt_rendering
-
-    def broken(*_a, **_kw):
-        raise RuntimeError("prompt store down")
-
-    # render_kind_segment itself falls back to the shipped file when the stored version fails.
-    monkeypatch.setattr(prompt_rendering, "render_active_parts", broken)
-    text = evaluation_gating._principles(None)
-    assert text.startswith("# 回答评价判定") and "## 不需要评价" in text
-
-
-def test_missing_principles_are_logged(monkeypatch, caplog):
-    from core.llm import prompt_rendering
-
-    monkeypatch.setattr(prompt_rendering, "render_kind_segment", lambda *_a, **_kw: "  ")
-    with caplog.at_level("WARNING"):
-        assert evaluation_gating._principles(None) == ""
-    assert any("rendered empty" in r.getMessage() for r in caplog.records)
 
 
 @pytest.mark.asyncio

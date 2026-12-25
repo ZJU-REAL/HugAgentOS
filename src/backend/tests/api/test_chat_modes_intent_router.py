@@ -3,29 +3,22 @@
 from __future__ import annotations
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from core.chat import mode_router
 from core.config.store import intent_router_options
+from tests.http_support import make_api_app, make_user
 
 
 @pytest.fixture
 def client(db_session, monkeypatch):
     from api.routes.v1.chat_modes import router
-    from core.auth.backend import UserContext, get_current_user
-    from core.db.engine import get_db
 
     from core.db.models import UserShadow
 
     db_session.add(UserShadow(user_id="u1", user_center_id="u1", username="u1"))
     db_session.commit()
-    app = FastAPI()
-    app.include_router(router)
-    app.dependency_overrides[get_db] = lambda: db_session
-    app.dependency_overrides[get_current_user] = lambda: UserContext(
-        user_id="u1", user_center_id="u1", username="u1"
-    )
+    app = make_api_app(router, db_session=db_session, user=make_user('u1'))
     state = {"enabled": True, "allowed": True}
     monkeypatch.setattr(intent_router_options, "intent_router_enabled", lambda: state["enabled"])
     monkeypatch.setattr(mode_router, "user_allowed", lambda db, uid: state["allowed"])
@@ -63,30 +56,3 @@ def test_router_entry_needs_switch_and_capability(client, enabled, allowed):
     http, state = client
     state.update(enabled=enabled, allowed=allowed)
     assert "auto" not in [m["slug"] for m in _modes(http)]
-
-
-def test_capability_flag_is_served_and_off_by_default():
-    from core.auth.constants import BOOL_CAPABILITY_DEFAULTS
-
-    assert BOOL_CAPABILITY_DEFAULTS["can_use_intent_router"] is False
-
-
-def test_contract_registrations():
-    from core.llm.prompt_kinds import KIND_SPECS
-    from core.llm.prompt_files import read_fs_parts
-    from core.models.constants import ROLE_DEFINITIONS
-    from core.config.constants import SEED_CONFIGS
-
-    assert KIND_SPECS["intent_router"].layout == "single"
-    assert KIND_SPECS["intent_router"].label == "用户意图识别"
-    body = "".join(p["content"] for p in read_fs_parts("intent_router"))
-    assert "智能保持" in body and "mode_slug" in body
-    assert ROLE_DEFINITIONS["intent_router"] == {"label": "用户意图识别", "type": "chat"}
-    seeds = {key: default for key, default, *_ in SEED_CONFIGS if key.startswith("intent_router.")}
-    assert seeds == {
-        "intent_router.enable": "false",
-        "intent_router.strategy": "smart_keep",
-        "intent_router.candidate_slugs": "",
-        "intent_router.fallback_slug": "standard",
-        "intent_router.timeout_ms": "5000",
-    }

@@ -1,8 +1,3 @@
-/* ══════════════════════════════════════════════════════
-   Run monitor rail — 上下文 / 子智能体 / 产出与输入文件 / 后台任务
-   A column of separate cards inside the conversation pane, right of the messages.
-   ══════════════════════════════════════════════════════ */
-
 /* The rail floats over the chat scroller's right side, so the scroller — and
    its scrollbar and message navigation — still reach the column's right edge.
    The message column and composer shift left by --jx-runMonitor-shift.

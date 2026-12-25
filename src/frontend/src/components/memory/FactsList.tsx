@@ -22,7 +22,6 @@ interface FactsListProps {
 
 /** 置顶的「最近记下」放几条；总数不多时不单列。 */
 const RECENT = 2;
-/** 每页放几条记忆。 */
 const PAGE_SIZE = 20;
 const SECRECY: Record<string, string> = { internal: '内部', sensitive: '敏感，只有你的对话会用' };
 

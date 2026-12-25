@@ -1,5 +1,4 @@
 """AgentScope tool boundary over a live native MCP session."""
-import asyncio
 import hashlib
 import json
 import math
@@ -64,8 +63,6 @@ class SessionTool(ToolBase):
         if not session.ready:
             try:
                 await session.connect()
-            except asyncio.CancelledError:
-                raise
             except Exception as exc:
                 return self._unreachable(exc)
         if session.surface_changed and (refusal := self._superseded()) is not None:

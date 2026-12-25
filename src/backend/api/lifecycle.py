@@ -64,6 +64,7 @@ from api.startup.plugins import (
     _startup_migrate_local_capabilities,
     _startup_backfill_tool_schemas,
     _startup_backfill_api_protocol,
+    _startup_backfill_embedding_facts,
     _startup_seed_default_plugins,
 )
 from api.startup.memory import (
@@ -91,22 +92,14 @@ def _runtime_role() -> str:
 
 # Where a startup step belongs when the backend runs several uvicorn workers.
 #
-# ``_PER_WORKER`` is for work that either belongs to this process (in-process
-# caches, capability watchers, observability drains) **or already claims each
-# unit of work it takes**. The second kind matters more than it looks: the KB
-# index and wiki workers and the memory outbox each claim a row before working
-# it, and the daily schedulers take a day lock, so they are built to be run by
-# every worker and get faster for it. Marking those singleton would put a
-# coarser lock on top of a finer one and collapse a queue that N workers could
-# drain back down to one.
+# ``_PER_WORKER``: work that belongs to this process (caches, watchers, observability drains) **or
+# already claims each unit it takes** (a queued row, a day lock). A singleton lock on the latter
+# would collapse a queue that N workers drain back down to one.
 #
-# ``_SINGLETON`` is for work with no such per-unit claim: outbound channel
-# connections, host sidecars, sweep loops over shared rows, one-shot recovery
-# passes and the seeding of default rows. There a second copy is not slower,
-# it is wrong — two seeders race on the same unique key, two recovery passes
-# fight over the same orphan rows. Gate-phase singletons run behind a boot
-# barrier so no worker starts serving against half-seeded state; deferred ones
-# run only in the worker currently holding the leader lease.
+# ``_SINGLETON``: work with no such per-unit claim (channel connections, host sidecars, sweep loops,
+# recovery passes, seeding). A second copy is not slower but wrong: seeders race on the same unique
+# key, recovery passes fight over the same orphan rows. Gate-phase singletons run behind a boot
+# barrier so no worker serves half-seeded state; deferred ones run only in the leader.
 _PER_WORKER = "per_worker"
 _SINGLETON = "singleton"
 
@@ -121,11 +114,8 @@ def _startup_steps():
     responsibility: the hybrid-desktop local backend is only a local execution
     plane and never runs cloud-side workers.
 
-    ``stop`` is the handler that shuts the step down, or ``None`` for the
-    one-shot steps that leave nothing running. Keeping it in the row rather
-    than in a separate list is what stops the two from drifting: a singleton
-    added later cannot be started by the leader and then forgotten when that
-    leader loses the role.
+    ``stop`` shuts the step down, or is ``None`` for one-shot steps. It lives in the row so that a
+    singleton the leader started cannot be forgotten when that leader loses the role.
     """
     return (
         # (step, stop, gate, roles, scope)
@@ -135,8 +125,6 @@ def _startup_steps():
         (_startup_purge_desktop_bridge, None, True, _ALL_ROLES, _PER_WORKER),
         (_startup_desktop_observability, None, True, _ALL_ROLES, _PER_WORKER),
         (_startup_seed_ce_admin, None, True, _ALL_ROLES, _SINGLETON),
-        # One-time and idempotent: every worker rewriting the artifact index
-        # would duplicate the work and race on the same records.
         (_startup_prepare_artifact_records, None, False, _ALL_ROLES, _SINGLETON),
         (_startup_seed_page_config, None, True, _ALL_ROLES, _SINGLETON),
         (_startup_seed_prompt_versions, None, True, _ALL_ROLES, _SINGLETON),
@@ -146,10 +134,11 @@ def _startup_steps():
         (_startup_upgrade_sites_plugin, None, True, _ALL_ROLES, _SINGLETON),
         (_startup_migrate_local_capabilities, None, True, _ALL_ROLES, _SINGLETON),
         (_startup_plugin_device_assets, None, False, _ALL_ROLES, _SINGLETON),
-        # Runs after the plugin seeding/upgrade steps above, which rewrite manifests
-        # and are exactly what can leave a server with display-only tool entries.
+        # After the plugin seeding/upgrade steps above: they rewrite manifests and can leave a
+        # server with display-only tool entries.
         (_startup_backfill_tool_schemas, None, False, _ALL_ROLES, _SINGLETON),
         (_startup_backfill_api_protocol, None, False, _ALL_ROLES, _SINGLETON),
+        (_startup_backfill_embedding_facts, None, False, _ALL_ROLES, _SINGLETON),
         (_startup_reconcile_datasource_catalog, None, True, _ALL_ROLES, _SINGLETON),
         (_startup_local_sidecars, _shutdown_local_sidecars, True, _ALL_ROLES, _SINGLETON),
         (_startup_recover_chat_runs, None, True, _ALL_ROLES, _SINGLETON),
@@ -183,16 +172,11 @@ def _startup_steps():
             _ALL_ROLES,
             _SINGLETON,
         ),
-        # Singleton, not per-worker: one wiki ingest job may spend thousands of
-        # LLM calls behind two inner thread pools and batches five jobs at a
-        # time, so a second copy doubles both its resident set and the gateway
-        # quota it takes from live chats — and two of them on one KB lose
-        # writes (see claim_next_job). This is the only cross-process guarantee
-        # there is; claim_next_job only narrows the window.
+        # Singleton: one wiki ingest job may spend thousands of LLM calls behind two inner thread
+        # pools, so a second copy doubles its memory and the gateway quota it takes from live
+        # chats, and two of them on one KB lose writes (claim_next_job only narrows the window).
         (_startup_kb_wiki_worker, _shutdown_kb_wiki_worker, False, _SERVICE_ONLY, _SINGLETON),
-        # The next five claim each unit of work before doing it — a queued
-        # document, an outbox row, a day — so every worker may run them and the
-        # queue-shaped ones drain faster for it. See ``_PER_WORKER`` above.
+        # The per-worker steps below claim each unit of work before doing it; see ``_PER_WORKER`` above.
         (_startup_kb_index_worker, _shutdown_kb_index_worker, False, _SERVICE_ONLY, _PER_WORKER),
         (_startup_distillation_scheduler, None, False, _SERVICE_ONLY, _PER_WORKER),
         (_startup_evolution_scheduler, None, False, _SERVICE_ONLY, _PER_WORKER),
@@ -215,10 +199,8 @@ def _startup_steps():
 async def _stop_singleton_work() -> None:
     """Stop the singleton loops this worker started while it held the lease.
 
-    Only reached when a worker that *was* the leader failed to renew for a
-    whole lease — it stalled for tens of seconds and another worker has taken
-    the role. The handlers come from the registry, so this cannot stop a
-    different set than the one the leader started.
+    Only reached when the leader failed to renew for a whole lease (it stalled for tens of
+    seconds) and another worker has taken the role.
     """
     failures = []
     for _step, stop, _gate, _roles, scope in reversed(_startup_steps()):
@@ -236,9 +218,8 @@ async def _stop_singleton_work() -> None:
 async def _run_startup_steps(steps) -> None:
     """依次跑这些启动步骤。
 
-    出错要喊出来：这些步骤跑在一个没人 await 的任务里，异常默默逃走之后，后面的步骤
-    也一起不跑了，而日志里一个字都没有 —— 曾经因此让一个必须常驻的后台 worker 没起来，
-    却看不出任何异常。喊完照旧中断：半跑起来的启动比不跑更难排查。
+    出错要喊出来：它跑在一个没人 await 的任务里，异常会默默逃走，后面的步骤也跟着不跑。
+    喊完照旧中断：半跑起来的启动比不跑更难排查。
     """
     for step in steps:
         try:
@@ -282,10 +263,8 @@ async def lifespan(app: FastAPI):
         _run_startup_steps([step for step, scope in deferred if scope is _PER_WORKER])
     )
 
-    # Deferred singletons belong to whichever worker holds the lease. With one
-    # worker that is decided without touching any store, so this path is what
-    # it always was; with several, exactly one gets them, and if that worker
-    # dies the lease lapses and the next one picks them up.
+    # Deferred singletons belong to whichever worker holds the lease; if it dies, the lease lapses
+    # and the next one picks them up. A single worker decides this without touching any store.
     singleton_steps = [step for step, scope in deferred if scope is _SINGLETON]
     leadership = Leadership("backend")
     leadership.start(

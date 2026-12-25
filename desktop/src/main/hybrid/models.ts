@@ -2,22 +2,17 @@
 // capability gateway. Real model credentials and cloud-only addresses never reach the client.
 import { cloudSend, phrasedErrors, responseData, type HttpClient } from '../net/index.ts';
 import { sessionStrings } from '../strings/session.ts';
-import { errorText } from '../util/errors.ts';
 import { trimTrailingSlashes } from '../util/url.ts';
+import { parseCloudBase } from './identity.ts';
 
 /** `<cloud>/api/v1/desktop/capability/gateway/models/<provider_id>`. */
 function modelGatewayUrl(cloudBase: string, providerId: string): string {
-  let url: URL;
-  try {
-    url = new URL(cloudBase);
-  } catch (error) {
-    throw new Error(sessionStrings.hybridCloudBaseInvalid(errorText(error)));
-  }
+  const url = parseCloudBase(cloudBase);
   if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error(sessionStrings.hybridCloudBaseNotBase);
   return `${trimTrailingSlashes(url.href)}/api/v1/desktop/capability/gateway/models/${encodeURIComponent(providerId)}`;
 }
 
-export interface ModelImportPayload {
+interface ModelImportPayload {
   providers: Record<string, unknown>[];
   role_assignments: unknown[];
   overwrite: true;
@@ -46,7 +41,7 @@ export function modelImportPayload(
   return { payload: { providers: rewritten, role_assignments: roleAssignments, overwrite: true }, count: rewritten.length };
 }
 
-export interface ModelTopology {
+interface ModelTopology {
   payload: ModelImportPayload;
   count: number;
   revision: string;

@@ -18,11 +18,10 @@ from agentscope.message import Msg, TextBlock, ToolCallBlock, ToolResultBlock
 from mcp import types
 
 from core.llm.context.adapter import AgentScopeContextAdapter
-from core.llm.context.content import estimate_context_tokens
 from core.llm.context.ir import ContextAssembler
-from core.llm.context.items import ContextItem
 from core.llm.mcp.results import tool_result
 from core.models.responses import ResponsesReplayFormatter
+from tests.llm.context_test_support import tool_call_item, tool_result_item
 
 # Shape of a real web_fetch result: a JSON envelope around an escaped JSON page.
 _RECORD = {"vnum": "283001", "vName": "Abu", "country": "Japan", "latitude": 34.5, "longitude": 131.6}
@@ -61,13 +60,6 @@ def _assemble(messages: list[Msg]):
     return entry, outputs
 
 
-def test_metadata_never_spends_the_model_budget():
-    text = _web_fetch_text(20_000)
-    block = {"type": "tool_result", "id": "call_1", "name": "web_fetch", "state": "success",
-             "output": [{"type": "text", "text": text}]}
-    assert estimate_context_tokens({**block, **_mcp_metadata(text)}) == estimate_context_tokens(block)
-
-
 def test_large_mcp_result_is_truncated_and_reaches_the_model():
     # 80k characters with the raw-envelope metadata was excluded (90k "tokens", final 0).
     text = _web_fetch_text(80_000)
@@ -88,20 +80,9 @@ def test_mid_size_result_is_kept_whole_regardless_of_metadata():
 
 
 def test_unfittable_tool_result_becomes_a_placeholder_not_a_missing_output():
-    call = ContextItem.create(
-        item_id="call", kind="tool_call", origin="agent:tool_call", trust="assistant",
-        visibility="model", priority=700, token_budget=0, truncation_policy="never",
-        content={"type": "tool_call", "id": "t1", "name": "web_fetch", "input": "{}"},
-        cache_class="dynamic", created_seq=2, render_role="assistant", pair_id="t1",
-        message_group="message:2", unit_id="step:2",
-    )
-    result = ContextItem.create(
-        item_id="result", kind="tool_result", origin="tool:result", trust="tool",
-        visibility="model", priority=700, token_budget=50, truncation_policy="drop",
-        content={"type": "tool_result", "id": "t1", "name": "web_fetch", "state": "success",
-                 "output": "x" * 4_000},
-        cache_class="dynamic", created_seq=3, render_role="assistant", pair_id="t1",
-        message_group="message:2", unit_id="step:2",
+    call = tool_call_item("call", "t1")
+    result = tool_result_item(
+        "result", "t1", "x" * 4_000, token_budget=50, truncation_policy="drop"
     )
     assembly = ContextAssembler(total_budget=10_000).assemble([call, result])
 

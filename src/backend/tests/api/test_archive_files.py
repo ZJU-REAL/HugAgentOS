@@ -4,17 +4,13 @@ import io
 import zipfile
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from api.routes.files import router
-from core.auth.backend import UserContext, get_current_user
-from core.db.engine import get_db
 from core.db.models import Artifact
 from core.files.storage.local import LocalStorageBackend
-from tests.db_support import share_session
 from tests.db_support import memory_engine
+from tests.http_support import make_api_client, make_user
 
 
 @pytest.fixture
@@ -25,14 +21,7 @@ def archive_client(tmp_path, monkeypatch):
     storage = LocalStorageBackend()
     monkeypatch.setattr('core.files.storage.get_storage', lambda: storage)
     monkeypatch.setattr("api.routes.file_archive.get_storage", lambda: storage)
-    app = FastAPI()
-    app.include_router(router)
-    app.dependency_overrides[get_db] = lambda: db
-    share_session(monkeypatch, db)
-    app.dependency_overrides[get_current_user] = lambda: UserContext(
-        user_id="owner", user_center_id="owner", username="Owner"
-    )
-    client = TestClient(app)
+    client = make_api_client(router, db_session=db, user=make_user('owner', 'Owner'), monkeypatch=monkeypatch)
 
     def upload(data, name="sample.zip", owner="owner", deleted_at=None):
         key = f"archives/{len(db.query(Artifact).all())}/{name}"

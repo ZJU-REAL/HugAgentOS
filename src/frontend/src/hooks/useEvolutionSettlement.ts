@@ -5,25 +5,16 @@ import { useChatStore } from '../stores';
 import type { EvolutionSummary } from '../types';
 
 /**
- * Watches for a turn's settlement and reveals the card once it lands.
+ * Watches for a turn's settlement and reveals the card once it lands. Memory writes run after the
+ * stream closes, so the closing frame only carries a `pending` marker; this hook polls the durable
+ * endpoint until a terminal state. Nothing renders meanwhile.
  *
- * Settlement cannot complete while the stream is open — memory writes are
- * scheduled after it closes and their extractors call an LLM — so the closing
- * frame only carries a `pending` marker. This hook polls the durable endpoint
- * until the turn reports a terminal state. Nothing is rendered while it does:
- * the card appears only if the settlement has something to report.
- *
- * Running out of attempts settles the card to `empty`, not `failed`. A poll
- * that outran the backend says nothing about whether the turn evolved anything
- * — and the overwhelming majority of turns evolve nothing — so treating the
- * timeout as a failure turned a silent non-event into "本轮进化结算未完成" on
- * ordinary conversations. Only the backend declares a real failure.
+ * Running out of attempts settles to `empty`, not `failed`: most turns evolve nothing, and only the
+ * backend declares a real failure.
  */
 const POLL_INTERVAL_MS = 3000;
-// ~90s: the memory pipeline's extractors have their own 30s timeout, and the
-// settlement runner waits up to another 45s (its watchdog) for their real write
-// count before reporting — a 60s budget quietly outran slow-but-successful
-// settlements, so this sits beyond the backend's worst case.
+// ~90s, beyond the backend's worst case: extractors time out at 30s and the settlement runner
+// waits up to another 45s for their write count.
 const MAX_ATTEMPTS = 30;
 
 const TERMINAL_STATES: EvolutionSummary['state'][] = ['settled', 'failed', 'empty'];

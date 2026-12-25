@@ -1,9 +1,26 @@
 """Best-effort conversation progress and wake notifications."""
 
 import logging
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 logger = logging.getLogger(__name__)
+
+_PROGRESS_COUNTS = ("total", "settled", "done", "failed", "not_found", "running", "pending")
+
+
+def _push(chat_id: Optional[str], site: str, build: Callable[[], Dict[str, Any]]) -> None:
+    """把 ``build()`` 的事件推到主对话的 subagent_event 旁路；没有监听者就什么都不推。"""
+    if not chat_id:
+        return
+    try:
+        from core.llm.subagents import stream as _subagent_stream
+
+        if _subagent_stream.is_active(chat_id):
+            _subagent_stream.push(chat_id, build())
+    except Exception as fallback_error:  # noqa: BLE001 —— 进度是尽力而为，永远不该拖垮作业
+        from core.infra.failures import record_best_effort_failure
+
+        record_best_effort_failure(f"core.jobs.notifications:{site}", fallback_error)
 
 
 def emit_progress(chat_id: Optional[str], note: str) -> None:
@@ -14,20 +31,13 @@ def emit_progress(chat_id: Optional[str], note: str) -> None:
     ⚠️ 它**只喂看门狗**：``sub_type="progress"`` 在 workflow 里被折叠成 model_progress，
     而 model_progress 不写流。要让用户看见进度得走下面的 ``_emit_ui_progress``。
     """
-    if not chat_id:
-        return
-    try:
-        from core.llm.subagents import stream as _subagent_stream
-
-        if not _subagent_stream.is_active(chat_id):
-            return
-        _subagent_stream.push(
-            chat_id,
-            {"sub_type": "progress", "agent_id": "job", "agent_name": "批量作业", "note": note},
-        )
-    except Exception as fallback_error:  # noqa: BLE001 —— 活性信号是尽力而为，永远不该拖垮作业
-        from core.infra.failures import record_best_effort_failure
-        record_best_effort_failure('core.jobs.notifications:_emit_progress', fallback_error)
+    _push(
+        chat_id,
+        "_emit_progress",
+        lambda: {
+            "sub_type": "progress", "agent_id": "job", "agent_name": "批量作业", "note": note,
+        },
+    )
 
 
 def _emit_ui_progress(
@@ -35,57 +45,37 @@ def _emit_ui_progress(
 ) -> None:
     """把作业台账的实时数字打到主对话的 run_job 工具卡上。
 
-    为什么必须单独有这条：``wait=True`` 的作业会把主对话在 run_job 里阻塞几十分钟，
-    这期间模型没有任何输出、工具也没有新调用——前端于是停在「run_job 运行中」转圈，
-    步骤条一个数都不动，用户只能靠刷新页面才发现其实早跑完了（实测 54 分钟一轮）。
-    活性信号解决的是「后端别把它当卡死杀掉」，这条解决的是「用户看得见它在动」。
+    ``wait=True`` 的作业会把主对话在 run_job 里阻塞很久，期间没有任何模型输出或新工具
+    调用；没有这条，前端只会一直转圈，用户要刷新页面才知道作业早跑完了。
 
-    走 subagent_event 旁路：``sub_type`` 不是 ``progress`` 就会被 workflow 原样下发、
-    被 run 事件写入器（core.runs.events.writer）写进 run 的 Redis 流（断线续播也能重放）；``attach_subagent_step``
-    不认这个 sub_type，所以**不落**持久化工具日志——刷新后由 tool_result 说明结局，
-    不留一行过期的中途进度。
+    ``sub_type`` 不是 ``progress`` 就会被 workflow 原样下发，并被 run 事件写入器
+    （core.runs.events.writer）写进 run 的 Redis 流（断线续播也能重放）；``attach_subagent_step``
+    不认这个 sub_type，所以**不落**持久化工具日志——刷新后由 tool_result 说明结局。
 
     ``parent_tool_id`` 取自 ActingToolCallIdMiddleware 写好的 ContextVar：驱动跑在
     run_job 这次工具调用的同一条任务链上（``wait=False`` 的后台 task 也继承了这份
-    上下文副本），所以拿到的就是该工具卡的 id，前端据此把进度贴到正确的卡片上。
+    上下文副本），前端据此把进度贴到正确的卡片上。
     """
-    if not chat_id:
-        return
-    try:
-        from core.llm.subagents import stream as _subagent_stream
 
-        if not _subagent_stream.is_active(chat_id):
-            return
+    def event() -> Dict[str, Any]:
         try:
             from core.harness.tool_call_context import CURRENT_TOOL_CALL_ID
 
             parent_tool_id = CURRENT_TOOL_CALL_ID.get("") or ""
         except Exception:  # noqa: BLE001
             parent_tool_id = ""
-        total = int(stats.get("total", 0) or 0)
-        settled = int(stats.get("settled", 0) or 0)
-        _subagent_stream.push(
-            chat_id,
-            {
-                "sub_type": "job_progress",
-                "parent_tool_id": parent_tool_id,
-                "parent_tool_name": "run_job",
-                "agent_id": "job",
-                "agent_name": "批量作业",
-                "job_id": job_row_id,
-                "job_name": name or "",
-                "total": total,
-                "settled": settled,
-                "done": int(stats.get("done", 0) or 0),
-                "failed": int(stats.get("failed", 0) or 0),
-                "not_found": int(stats.get("not_found", 0) or 0),
-                "running": int(stats.get("running", 0) or 0),
-                "pending": int(stats.get("pending", 0) or 0),
-            },
-        )
-    except Exception as fallback_error:  # noqa: BLE001 —— 进度是尽力而为，永远不该拖垮作业
-        from core.infra.failures import record_best_effort_failure
-        record_best_effort_failure('core.jobs.notifications:_emit_ui_progress', fallback_error)
+        return {
+            "sub_type": "job_progress",
+            "parent_tool_id": parent_tool_id,
+            "parent_tool_name": "run_job",
+            "agent_id": "job",
+            "agent_name": "批量作业",
+            "job_id": job_row_id,
+            "job_name": name or "",
+            **{key: int(stats.get(key, 0) or 0) for key in _PROGRESS_COUNTS},
+        }
+
+    _push(chat_id, "_emit_ui_progress", event)
 
 
 async def _maybe_wake(job_row_id: str) -> None:

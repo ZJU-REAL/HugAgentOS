@@ -1,8 +1,7 @@
-import { useCanvasPane } from './useCanvasPane';
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { useCanvasStore } from '../../stores/canvasStore';
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { clampPanelWidth, useCanvasStore } from '../../stores/canvasStore';
 import { CanvasPaneContext } from './CanvasPaneContext';
-import { useCanvasPaneId } from './useCanvasPane';
+import { useCanvasPane, useCanvasPaneId } from './useCanvasPane';
 import { CanvasLauncher } from './CanvasLauncher';
 import { useCanvasLauncherStore } from './canvasLauncherStore';
 
@@ -12,7 +11,7 @@ import { ContentErrorBoundary } from '../common';
 import { SubagentSidebarPanel } from './SubagentSidebarPanel';
 import { CanvasPanel } from './CanvasPanel';
 import { CanvasFrame } from './CanvasFrame';
-import { CanvasResizeHandle } from './CanvasResizeHandle';
+import { createPortal } from 'react-dom';
 import { ViewerMessage } from '../file/viewer';
 import { PluginCanvasPanel } from './PluginCanvasPanel';
 import { SideChatPanel } from './SideChatPanel';
@@ -83,13 +82,12 @@ export function RightSidebarPanel() {
 function CanvasPane() {
   const pane = useCanvasPaneId();
   const explicitLauncher = useCanvasLauncherStore(s => s.open && s.pane === pane);
-  const dismiss = useCanvasLauncherStore(s => s.dismiss);
   const activeTabId = useCanvasPane(s => s.activeTabId);
   const launcherOpen = explicitLauncher || activeTabId === null;
   useEffect(() => {
     const launcher = useCanvasLauncherStore.getState();
-    if (launcher.pane === pane) dismiss();
-  }, [activeTabId, dismiss, pane]);
+    if (launcher.pane === pane) launcher.dismiss();
+  }, [activeTabId, pane]);
 
   return <div className={'jx-canvasWorkspace' + (launcherOpen ? ' is-launching' : '')}>
     <div className="jx-canvasWorkspace-current" inert={launcherOpen || undefined}><SidebarContent /></div>
@@ -114,8 +112,6 @@ function SidebarContent() {
   if (activeView === 'plugin') return <PluginCanvasPanel key={activeTabId} />;
   if (activeView === 'sideChat') return guarded(t('侧边对话'), t('侧边对话加载失败'), <SideChatPanel key={activeTabId} />);
   if (activeView === 'custom') return <CustomCanvasPanel key={activeTabId} />;
-  // No evolution view: what a turn learned is now shown, and edited, inline on
-  // the card itself. A side panel could only restate it one click further away.
   // 没有页签（activeView === 'empty'）时 CanvasPane 一定盖着启动页，这里无需兜底内容
   return null;
 }
@@ -129,4 +125,49 @@ function CustomCanvasPanel() {
       {View ? <ContentErrorBoundary resetKey={target?.renderer || ''} fallback={missing}><View /></ContentErrorBoundary> : missing}
     </div>
   </CanvasFrame>;
+}
+
+function CanvasResizeHandle() {
+  const handleRef = useRef<HTMLDivElement>(null);
+  const cleanupRef = useRef<(() => void) | null>(null);
+  const [dragging, setDragging] = useState(false);
+  useEffect(() => () => cleanupRef.current?.(), []);
+
+  const currentWidth = () => handleRef.current?.parentElement?.clientWidth || 700;
+  const resize = useCallback((width: number) => {
+    const available = handleRef.current?.closest('.jx-appMainLayout')?.clientWidth ?? window.innerWidth;
+    useCanvasStore.getState().setPanelWidth(clampPanelWidth(width, available));
+  }, []);
+
+  const startDrag = (event: React.MouseEvent) => {
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = currentWidth();
+    const onMove = (move: MouseEvent) => resize(startWidth + startX - move.clientX);
+    const onUp = () => {
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+      document.body.style.userSelect = '';
+      setDragging(false);
+      cleanupRef.current = null;
+    };
+    cleanupRef.current?.();
+    cleanupRef.current = onUp;
+    document.body.style.userSelect = 'none';
+    setDragging(true);
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  };
+
+  return <>
+    <div ref={handleRef} className="jx-canvas-dragHandle" role="separator" aria-orientation="vertical"
+      aria-label={t('右侧面板')} tabIndex={0} onMouseDown={startDrag}
+      onKeyDown={event => {
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+        event.preventDefault();
+        resize(currentWidth() + (event.key === 'ArrowLeft' ? 32 : -32));
+      }} />
+    {/* iframes inside the canvas would otherwise swallow mousemove mid-drag */}
+    {dragging && createPortal(<div className="jx-canvas-dragMask" />, document.body)}
+  </>;
 }

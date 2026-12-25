@@ -1,28 +1,18 @@
-"""``read_image`` —— 让智能体主动看一张图。
-
-同一个工具名，按主模型能力注册两个版本之一（``core.models.vision.resolve_vision_mode``）：
-
-- **native**：把图原样送进上下文，模型自己看像素（对应 Codex 的 ``view_image``）。
-- **bridge**：交给视觉桥转成结构化文字证据，可带 ``focus`` 针对某处细节追问。
-
-支持两种定位方式：``file_id``（上传附件 / 历史生成物，走 artifact 归属校验）和
-``file_path``（沙箱或「我的空间」里的路径，含智能体自己刚生成的截图 / 图表）。
-``Read`` 读到图片时复用这里的 :func:`transcribe_image`，两条路的转写口径一致。
-"""
+"""``read_image`` tool — native pixel view or vision-bridge transcription."""
 
 from __future__ import annotations
-from core.llm.factory.tools.definitions import function_tool
 
 import asyncio
 import logging
 from typing import Optional
 
 from agentscope.tool import Toolkit
-from core.projects.edition import ProjectScope
-from core.models.vision import VisionMode
 
-from ._common import ToolChunk, read_local_bytes, resolve_sandbox_session, resp_image, resp_json
+from core.llm.factory.tools.definitions import function_tool
+from core.models.vision import VisionMode
+from core.projects.edition import ProjectScope
 from core.sandbox.workspace.resolution import to_physical_path, validate_project_scope_path, validate_workspace_path
+from ._common import ToolChunk, read_local_bytes, resolve_sandbox_session, resp_image, resp_json
 
 logger = logging.getLogger(__name__)
 
@@ -58,41 +48,25 @@ _EVIDENCE_HINT = (
 
 
 class ImageLoadError(Exception):
-    """图片取不到或不是图片；消息直接作为工具错误返回给模型。"""
+    """Image could not be read or decoded; message is surfaced to the model."""
 
 
 async def load_image(
-    file_path: str,
-    file_id: str,
-    *,
-    session: Optional[str],
-    user_id: Optional[str],
-    project_folder_name: Optional[str],
-    scope: Optional[ProjectScope],
+    file_path: str, file_id: str, *, session: Optional[str], user_id: Optional[str],
+    project_folder_name: Optional[str], scope: Optional[ProjectScope],
 ) -> tuple[bytes, str, str]:
-    """按 file_path / file_id 取回图片字节并校验格式，返回 ``(bytes, mime, label)``。"""
+    """Load and validate an image by file_path or file_id, returning ``(bytes, mime, label)``."""
     if not file_path.strip() and not file_id.strip():
         raise ImageLoadError("必须提供 file_path 或 file_id 之一")
-
     label = file_path or file_id
-    if file_id.strip():
+    if fid := file_id.strip():
         from core.files.artifact_bytes import download_artifact_bytes as _download_artifact_bytes
 
-        # Storage download (S3/OSS in some deployments) — off the event loop.
-        image_bytes = await asyncio.to_thread(
-            _download_artifact_bytes,
-            file_id.strip(),
-            file_id.strip(),
-            "read_image",
-            user_id=user_id,
-        )
+        image_bytes = await asyncio.to_thread(_download_artifact_bytes, fid, fid, "read_image", user_id=user_id)
         if image_bytes is None:
             raise ImageLoadError(f"读取失败：找不到或无权访问 file_id={file_id}")
     else:
-        err = validate_workspace_path(file_path) or validate_project_scope_path(
-            file_path, project_folder_name
-        )
-        if err:
+        if err := (validate_workspace_path(file_path) or validate_project_scope_path(file_path, project_folder_name)):
             raise ImageLoadError(err)
         image_bytes = await _read_path_bytes(file_path, session, user_id, scope)
         if image_bytes is None:
@@ -100,43 +74,30 @@ async def load_image(
 
     from core.models.vision import sniff_mime
 
-    mime = sniff_mime(image_bytes)
-    if mime is None:
+    if (mime := sniff_mime(image_bytes)) is None:
         raise ImageLoadError(f"不是可识别的图片格式（png/jpg/gif/webp）：{label}")
     return image_bytes, mime, label
 
 
 async def transcribe_image(image_bytes: bytes, *, label: str, focus: str = "") -> Optional[dict]:
-    """视觉桥：图片 → ``image_evidence`` 载荷。未配视觉模型或识别失败返回 ``None``。"""
+    """Transcribe image bytes via VisionBridge, or return None if unavailable/failed."""
     from core.models.vision import get_vision_bridge, is_available, render_evidence
 
-    if not is_available():
-        return None
-    result = await get_vision_bridge().describe(image_bytes, focus=focus or None)
-    if result is None:
+    if not is_available() or (result := await get_vision_bridge().describe(image_bytes, focus=focus or None)) is None:
         return None
     return {
-        "type": "image_evidence",
-        "source": label,
-        "focus": focus or None,
-        "vision_model": result.model,
-        "cached": result.cached,
+        "type": "image_evidence", "source": label, "focus": focus or None,
+        "vision_model": result.model, "cached": result.cached,
         "evidence": render_evidence(result.evidence, name=label, model=result.model),
         "hint": _EVIDENCE_HINT,
     }
 
 
 def register_read_image(
-    toolkit: Toolkit,
-    *,
-    chat_id: Optional[str] = None,
-    sandbox_session_id: Optional[str] = None,
-    user_id: Optional[str] = None,
-    project_folder_name: Optional[str] = None,
-    scope: Optional[ProjectScope] = None,
-    vision_mode: VisionMode,
+    toolkit: Toolkit, *, chat_id: Optional[str] = None, sandbox_session_id: Optional[str] = None,
+    user_id: Optional[str] = None, project_folder_name: Optional[str] = None,
+    scope: Optional[ProjectScope] = None, vision_mode: VisionMode,
 ) -> None:
-    """注册 ``read_image``。``vision_mode`` 为 ``"none"`` 时不注册（模型没法看图）。"""
     if vision_mode == "none":
         return
     _sess = resolve_sandbox_session(sandbox_session_id, chat_id)
@@ -144,12 +105,8 @@ def register_read_image(
     async def _run(file_path: str, file_id: str, focus: str) -> ToolChunk:
         try:
             image_bytes, mime, label = await load_image(
-                file_path,
-                file_id,
-                session=_sess,
-                user_id=user_id,
-                project_folder_name=project_folder_name,
-                scope=scope,
+                file_path, file_id, session=_sess, user_id=user_id,
+                project_folder_name=project_folder_name, scope=scope,
             )
         except ImageLoadError as exc:
             return resp_json({"error": str(exc)})
@@ -158,42 +115,23 @@ def register_read_image(
             from core.models.vision.service import MAX_IMAGE_BYTES
 
             if len(image_bytes) > MAX_IMAGE_BYTES:
-                return resp_json(
-                    {
-                        "error": f"图片过大（{len(image_bytes)} 字节，上限 {MAX_IMAGE_BYTES}）：{label}。"
-                        "先在沙箱里缩小或裁剪再看。"
-                    }
-                )
+                return resp_json({"error": f"图片过大（{len(image_bytes)} 字节，上限 {MAX_IMAGE_BYTES}）：{label}。先在沙箱里缩小或裁剪再看。"})
             return await resp_image(image_bytes, mime, name=label, meta={"source": label})
 
         from core.models.vision import is_available
 
         if not is_available():
-            return resp_json(
-                {
-                    "error": "未配置视觉模型。请在「模型管理」中为「图像理解（视觉桥）」角色指派一个多模态模型。"
-                }
-            )
+            return resp_json({"error": "未配置视觉模型。请在「模型管理」中为「图像理解（视觉桥）」角色指派一个多模态模型。"})
         payload = await transcribe_image(image_bytes, label=label, focus=focus.strip())
-        if payload is None:
-            return resp_json({"error": f"视觉模型识别失败：{label}"})
-        return resp_json(payload)
+        return resp_json(payload) if payload is not None else resp_json({"error": f"视觉模型识别失败：{label}"})
 
-    # Two thin signatures: the schema the model sees must match what it gets back,
-    # and only the bridge variant can act on ``focus``.
     if vision_mode == "native":
-
         async def read_image(file_path: str = "", file_id: str = "") -> ToolChunk:
             return await _run(file_path, file_id, "")
-
         read_image.__doc__ = _NATIVE_DOC
     else:
-
-        async def read_image(
-            file_path: str = "", file_id: str = "", focus: str = ""
-        ) -> ToolChunk:
+        async def read_image(file_path: str = "", file_id: str = "", focus: str = "") -> ToolChunk:
             return await _run(file_path, file_id, focus)
-
         read_image.__doc__ = _BRIDGE_DOC
 
     toolkit.append(function_tool(read_image))
@@ -201,13 +139,13 @@ def register_read_image(
 
 
 async def _read_path_bytes(
-    file_path: str,
-    session: Optional[str],
-    user_id: Optional[str],
-    scope: Optional[ProjectScope] = None,
+    file_path: str, session: Optional[str], user_id: Optional[str], scope: Optional[ProjectScope] = None,
 ) -> Optional[bytes]:
     """从沙箱 / 「我的空间」 / 本机（桌面本地模式）取回文件字节。"""
-    physical = to_physical_path(file_path, user_id, session_id=session, scope=scope)
+    if scope:  # a team project's folder is a database read: keep it off the event loop
+        physical = await asyncio.to_thread(to_physical_path, file_path, user_id, session_id=session, scope=scope)
+    else:
+        physical = to_physical_path(file_path, user_id, session_id=session)
 
     from core.config.local_mode import local_mode_enabled
 
@@ -226,9 +164,8 @@ async def _read_path_bytes(
 
     from core.sandbox import SandboxError, get_sandbox_provider
 
-    provider = get_sandbox_provider()
     try:
-        return await provider.get_file(session, physical, user_id=user_id)
+        return await get_sandbox_provider().get_file(session, physical, user_id=user_id)
     except SandboxError:
         return None
     except Exception as exc:  # noqa: BLE001

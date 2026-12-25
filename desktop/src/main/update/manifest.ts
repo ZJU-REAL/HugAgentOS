@@ -13,15 +13,9 @@ export interface UpdateOffer {
   signature: string;
 }
 
-/** `{target}` / `{arch}` query values the release server expects. */
-export function updaterTarget(target: PayloadTarget): { os: string; arch: string } {
-  if (target === 'unsupported') throw new Error('unsupported platform');
-  const [os, arch] = target.split('-') as [string, string];
-  return { os, arch };
-}
-
 export function updateEndpoint(updateBase: string, target: PayloadTarget): URL {
-  const { os, arch } = updaterTarget(target);
+  if (target === 'unsupported') throw new Error('unsupported platform');
+  const [os, arch] = target.split('-');
   const base = trimTrailingSlashes(updateBase);
   return new URL(`${base}/api/v1/desktop/latest.json?target=${os}&arch=${arch}`);
 }
@@ -76,10 +70,8 @@ export function parseManifest(
   const release = record(json);
   const version = text(release?.version);
   if (!release || !version) throw new Error(updateStrings.manifestFieldMissing('version'));
-  const { os, arch } = updaterTarget(target);
-  const key = `${os}-${arch}`;
-  const spec = record(record(release.platforms)?.[key]);
-  if (!spec) throw new Error(updateStrings.manifestPlatformMissing(key));
+  const spec = record(record(release.platforms)?.[target]);
+  if (!spec) throw new Error(updateStrings.manifestPlatformMissing(target));
   const url = text(spec.url);
   const signature = text(spec.minisign_signature) ?? text(spec.signature);
   if (!url) throw new Error(updateStrings.manifestFieldMissing('url'));

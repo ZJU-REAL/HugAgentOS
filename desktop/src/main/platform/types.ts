@@ -32,7 +32,7 @@ export interface ShellPlatform extends LocalServerPlatform {
   pathInputs(app: App): { localAppData: string | null; cache: string };
   /** Build targets with their own directory layout (UOS) rewrite the resolved paths here. */
   adjustPaths?(paths: AppPaths): AppPaths;
-  /** The resource and config directories, known once bootstrap starts. */
+  /** The resource directories, known once bootstrap starts. */
   attach?(deps: PlatformAttach): void;
   /** Offscreen browser pages render with GPU frames (browser-host backend). */
   readonly offscreenFramesOnGpu: boolean;
@@ -62,11 +62,10 @@ export interface ShellPlatform extends LocalServerPlatform {
 export interface PlatformAttach {
   resourceDir: string;
   appRoot: string;
-  configDir: string;
   sharedDir: string;
 }
 
-export interface CredentialStoreInputs {
+interface CredentialStoreInputs {
   configDir: string;
   /** Brand.keychainService: the macOS Keychain service of the session entries. */
   keychainService: string;

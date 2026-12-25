@@ -76,14 +76,23 @@ def _owned(db, user, kind, iid):
     return row
 
 
+def _locked_at_revision(db, user, kind, iid, expected_revision):
+    """The owned row and its snapshot, write-locked and still at ``expected_revision``."""
+    _write_lock(db)
+    row = _owned(db, user, kind, iid)
+    before = capability_revisions().snapshot_in_session(db, user, kind, iid)[0]
+    if not expected_revision or _revision(db, kind, row, before) != expected_revision:
+        raise ValueError("revision_conflict")
+    return row, before
+
+
 def _view(db, user, kind, row):
     iid = row.skill_id if kind == "skill" else row.install_id
     snap = capability_revisions().snapshot_in_session(db, user, kind, iid)[0]
-    revision = _revision(db, kind, row, snap)
     return {
         "ok": True,
         "install_id": iid,
-        "revision": revision,
+        "revision": _revision(db, kind, row, snap),
         "source": "cloud",
         "name": row.display_name if kind == "skill" else row.name,
         "version": row.version,
@@ -111,14 +120,14 @@ def list_installed(user_id, kind):
 
 def _skill_files(root, user_id, key=None):
     from core.capabilities.skills.registry import split_frontmatter, load_skill_metadata_from_str
-    from core.capabilities.skills.installation import compute_install_id as compute_install_id, rewrite_frontmatter_name as _rewrite_frontmatter_name
+    from core.capabilities.skills.installation import compute_install_id, rewrite_frontmatter_name
 
     files = {n: encode_upload(n, p.read_bytes()) for n, p in archive.iter_files(root)}
     md = files.get(SKILL_MD_NAME, "")
     fm, _ = split_frontmatter(md)
     load_skill_metadata_from_str(md, str(fm.get("name") or ""))
     key = key or compute_install_id(str(fm["name"]), user_id)
-    files[SKILL_MD_NAME] = _rewrite_frontmatter_name(md, key)
+    files[SKILL_MD_NAME] = rewrite_frontmatter_name(md, key)
     return key, files
 
 
@@ -166,11 +175,7 @@ def _permission(db, user_id, flags):
 def update(user_id, kind, install_id, source, expected_revision):
     with artifact_package(user_id, source) as root:
         with SessionLocal() as db:
-            _write_lock(db)
-            row = _owned(db, user_id, kind, install_id)
-            before = capability_revisions().snapshot_in_session(db, user_id, kind, install_id)[0]
-            if not expected_revision or _revision(db, kind, row, before) != expected_revision:
-                raise ValueError("revision_conflict")
+            row, before = _locked_at_revision(db, user_id, kind, install_id, expected_revision)
             if kind == "plugin":
                 from core.capabilities.plugins import management as ps
                 from core.capabilities.plugins.packaging.importer import normalize_plugin_dir
@@ -200,11 +205,7 @@ def update(user_id, kind, install_id, source, expected_revision):
 
 def uninstall(user_id, kind, install_id, expected_revision):
     with SessionLocal() as db:
-        _write_lock(db)
-        row = _owned(db, user_id, kind, install_id)
-        before = capability_revisions().snapshot_in_session(db, user_id, kind, install_id)[0]
-        if not expected_revision or _revision(db, kind, row, before) != expected_revision:
-            raise ValueError("revision_conflict")
+        row, _ = _locked_at_revision(db, user_id, kind, install_id, expected_revision)
         # Removing something you own: either its self-add or its market bit is enough, like REST delete.
         from core.auth.constants import MARKET_INSTALL_FLAG, OWN_FLAG
 

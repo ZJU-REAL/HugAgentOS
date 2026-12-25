@@ -1,8 +1,7 @@
-import { useState } from 'react';
+import { useState, type ComponentProps } from 'react';
 import { Input, Segmented } from 'antd';
 import { RotateCw } from 'lucide-react';
-import { getApiUrl, isLocalProject } from '../../api';
-import { createProjectApiKey, listProjectApiKeys, revealProjectApiKey, revokeProjectApiKey, toggleProjectApiKey } from '../../api/projectApi';
+import { getApiUrl, isLocalProject, apiRequest, projectTargetHeaders, unwrapData, type ApiKeyItem } from '../../api';
 import { useAuthStore } from '../../stores/authStore';
 import { useDeploymentModeStore } from '../../stores/deploymentModeStore';
 import type { ProjectDetail } from '../../types';
@@ -15,7 +14,17 @@ import { Blank, IconButton } from '../ui';
 import { t } from '../../i18n';
 import '../../styles/api-access.css';
 
-const projectKeys = { list: listProjectApiKeys, create: createProjectApiKey, toggle: toggleProjectApiKey, revoke: revokeProjectApiKey, reveal: revealProjectApiKey };
+const keysPath = (projectId: string, keyId?: string) => `/v1/projects/${encodeURIComponent(projectId)}/api-keys${keyId ? '/' + encodeURIComponent(keyId) : ''}`;
+async function keyRequest<T>(projectId: string, path: string, init: RequestInit): Promise<T> {
+  return unwrapData<T>(await apiRequest(path, { headers: projectTargetHeaders(projectId), ...init }));
+}
+const projectKeys: ComponentProps<typeof ApiKeyManager>['api'] = {
+  list: async (id, signal) => (await keyRequest<{ items: ApiKeyItem[] }>(id, keysPath(id), { signal })).items,
+  create: (id, name, expiresInDays, signal) => keyRequest(id, keysPath(id), { signal, method: 'POST', body: JSON.stringify({ name, expires_in_days: expiresInDays }) }),
+  toggle: (id, keyId, enabled, signal) => keyRequest(id, keysPath(id, keyId), { signal, method: 'PATCH', body: JSON.stringify({ enabled }) }),
+  revoke: async (id, keyId, signal) => { await apiRequest(keysPath(id, keyId), { headers: projectTargetHeaders(id), signal, method: 'DELETE' }); },
+  reveal: async (id, keyId, signal) => (await keyRequest<ApiKeyItem>(id, keysPath(id, keyId) + '/reveal', { signal })).api_key || '',
+};
 const newChatId = () => `project-api-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
 function CallExample({ projectId }: { projectId: string }) {

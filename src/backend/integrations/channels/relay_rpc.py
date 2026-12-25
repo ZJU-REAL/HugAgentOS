@@ -7,6 +7,7 @@ from core.db.threads import run_in_session
 import base64
 from dataclasses import asdict
 
+from integrations.channels.constants import MAX_INBOUND_FILE_BYTES
 from integrations.channels.protocol import InboundMsg, SendResult
 from integrations.channels.registry import get_adapter
 from integrations.channels.models import ChannelRelayOperation
@@ -14,7 +15,6 @@ from core.infra.exceptions import BadRequestError
 from integrations.channels.relay import ChannelRelayService
 from sqlalchemy.exc import IntegrityError
 
-MAX_FILE = 50 * 1024 * 1024
 READ_OPS = {"resolve_addressed", "fetch_history", "download_resource"}
 SEND_OPS = {
     "send_text",
@@ -29,19 +29,19 @@ SEND_OPS = {
 def pack_bytes(data):
     if data is None:
         return None
-    if len(data) > MAX_FILE:
+    if len(data) > MAX_INBOUND_FILE_BYTES:
         raise BadRequestError("文件超过 50 MB 限制")
     return base64.b64encode(data).decode("ascii")
 
 
 def unpack_bytes(data):
-    if not isinstance(data, str) or len(data) > MAX_FILE * 4 // 3 + 8:
+    if not isinstance(data, str) or len(data) > MAX_INBOUND_FILE_BYTES * 4 // 3 + 8:
         raise BadRequestError("文件超过 50 MB 限制")
     try:
         out = base64.b64decode(data, validate=True)
     except ValueError as exc:
         raise BadRequestError("文件编码无效") from exc
-    if len(out) > MAX_FILE:
+    if len(out) > MAX_INBOUND_FILE_BYTES:
         raise BadRequestError("文件超过 50 MB 限制")
     return out
 
@@ -122,7 +122,6 @@ async def channel_operation(owner, device, delivery_id, lease, op_id, method, ar
     msg = InboundMsg(**task_payload["message"])
     adapter = get_adapter(conn.channel_type)
     callback = getattr(adapter, method, None)
-    result = None
     if method == "resolve_addressed":
         result = await callback(conn, msg) if callback else True
     elif method == "fetch_history":

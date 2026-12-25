@@ -49,6 +49,6 @@
 .ant-badge .ant-badge-count{background:var(--color-primary);box-shadow:none;}
 .ant-alert{border-color:var(--color-border);background:var(--color-bg-container);border-radius:12px;}
 .ant-alert .ant-alert-icon{color:var(--color-text-secondary);}
-.ant-alert-error .ant-alert-title,.ant-alert-error .ant-alert-message{color:var(--color-error-text);}
+.ant-alert-error .ant-alert-title{color:var(--color-error-text);}
 .ant-empty .ant-empty-image{display:none;}
 .ant-empty .ant-empty-description{color:var(--color-text-tertiary);}

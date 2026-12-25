@@ -1,13 +1,4 @@
-"""Recent chat trajectory support for memory extraction.
-
-Most memories can be judged from the current user/assistant pair.  A verified
-correction cannot: its evidence is spread across at least three messages — an
-assistant failure, a user-provided change of method, and a later successful
-result.  This module loads a small bounded window after the response has been
-persisted and detects that high-confidence shape without putting database I/O
-back on the SSE hot path.
-"""
-
+"""Recent chat trajectory loading and verified-correction detection for memory extraction."""
 from __future__ import annotations
 
 import asyncio
@@ -54,141 +45,81 @@ _ASSISTANT_SUCCESS_CUES = re.compile(
 
 @dataclass(frozen=True)
 class RecentTrajectory:
-    """Bounded text sent to the memory judge plus a deterministic quality signal."""
+    """Bounded transcript plus deterministic verified-correction signal."""
 
     transcript: str
     verified_correction: bool = False
 
 
 def is_verified_correction(messages: Sequence[Mapping[str, str]]) -> bool:
-    """Return true for a user-corrected attempt followed by a successful retry.
-
-    Two evidence paths qualify:
-
-    * an earlier assistant message explicitly reports failure, then the user
-      changes the method and the retry succeeds;
-    * the assistant gave an earlier result without admitting failure, but the
-      user explicitly corrects that method and the retry succeeds.
-
-    A bare retry is deliberately insufficient.  That keeps transient outages
-    and ordinary follow-up turns out of long-term procedural memory.
-    """
-
-    for correction_index, correction in enumerate(messages):
-        if correction.get("role") != "user":
+    """Return true for a user-corrected attempt followed by a successful retry."""
+    for idx, msg in enumerate(messages):
+        if msg.get("role") != "user":
             continue
-        correction_text = correction.get("content") or ""
-        if not _USER_METHOD_CHANGE_CUES.search(correction_text):
+        text = msg.get("content") or ""
+        if not _USER_METHOD_CHANGE_CUES.search(text):
             continue
-
-        prior_assistant_messages = [
-            message for message in messages[:correction_index] if message.get("role") == "assistant"
-        ]
-        if not prior_assistant_messages:
+        prior = [m for m in messages[:idx] if m.get("role") == "assistant"]
+        if not prior:
             continue
-        prior_explicit_failure = any(
-            _ASSISTANT_FAILURE_CUES.search(message.get("content") or "")
-            for message in prior_assistant_messages
-        )
-        user_explicitly_corrected = bool(_USER_EXPLICIT_CORRECTION_CUES.search(correction_text))
-        if not (prior_explicit_failure or user_explicitly_corrected):
+        prior_failed = any(_ASSISTANT_FAILURE_CUES.search(m.get("content") or "") for m in prior)
+        if not (prior_failed or _USER_EXPLICIT_CORRECTION_CUES.search(text)):
             continue
-
-        for outcome in messages[correction_index + 1 :]:
-            if outcome.get("role") != "assistant":
-                continue
-            if _ASSISTANT_SUCCESS_CUES.search(outcome.get("content") or ""):
-                return True
+        if any(
+            m.get("role") == "assistant" and _ASSISTANT_SUCCESS_CUES.search(m.get("content") or "")
+            for m in messages[idx + 1 :]
+        ):
+            return True
     return False
 
 
 def _load_messages_sync(ctx: MemoryContext) -> list[dict[str, str]]:
     if not ctx.chat_id:
         return []
-
     from core.db.engine import SessionLocal
     from core.db.repository import ChatMessageRepository
 
     with SessionLocal() as session:
-        repository = ChatMessageRepository(session)
+        repo = ChatMessageRepository(session)
         before_seq = None
         if ctx.message_id:
-            current = repository.get_by_id(ctx.message_id)
-            if (
-                current is not None
-                and current.chat_id == ctx.chat_id
-                and current.role == "assistant"
-            ):
+            current = repo.get_by_id(ctx.message_id)
+            if current is not None and current.chat_id == ctx.chat_id and current.role == "assistant":
                 before_seq = current.chat_seq
-
-        rows = repository.list_recent_by_chat(
-            ctx.chat_id,
-            limit=_MAX_MESSAGES,
-            before_seq=before_seq,
-        )
-        return [
-            {
-                "role": str(row.role),
-                "content": str(row.content or "")[:_MAX_MESSAGE_CHARS],
-            }
-            for row in rows
-        ]
+        rows = repo.list_recent_by_chat(ctx.chat_id, limit=_MAX_MESSAGES, before_seq=before_seq)
+        return [{"role": str(r.role), "content": str(r.content or "")[:_MAX_MESSAGE_CHARS]} for r in rows]
 
 
 def _ensure_current_pair(
-    messages: list[dict[str, str]],
-    user_message: str,
-    assistant_message: str,
+    messages: list[dict[str, str]], user_message: str, assistant_message: str
 ) -> list[dict[str, str]]:
-    """Include the just-finished pair when persistence races or DB reads fail."""
-
     result = list(messages)
-    if (
-        result
-        and result[-1].get("role") == "assistant"
-        and result[-1].get("content") == (assistant_message[:_MAX_MESSAGE_CHARS])
-    ):
+    cur_asst = assistant_message[:_MAX_MESSAGE_CHARS]
+    if result and result[-1].get("role") == "assistant" and result[-1].get("content") == cur_asst:
         return result
-
-    current_user = user_message[:_MAX_MESSAGE_CHARS]
-    if not (
-        result and result[-1].get("role") == "user" and result[-1].get("content") == current_user
-    ):
-        result.append({"role": "user", "content": current_user})
-    result.append(
-        {
-            "role": "assistant",
-            "content": assistant_message[:_MAX_MESSAGE_CHARS],
-        }
-    )
+    cur_user = user_message[:_MAX_MESSAGE_CHARS]
+    if not (result and result[-1].get("role") == "user" and result[-1].get("content") == cur_user):
+        result.append({"role": "user", "content": cur_user})
+    result.append({"role": "assistant", "content": cur_asst})
     return result[-_MAX_MESSAGES:]
 
 
 def _render(messages: Sequence[Mapping[str, str]]) -> str:
     rendered = "\n\n".join(
-        f"[{str(message.get('role') or '').upper()}]\n{message.get('content') or ''}"
-        for message in messages
+        f"[{str(m.get('role') or '').upper()}]\n{m.get('content') or ''}" for m in messages
     )
     return rendered[-_MAX_TRANSCRIPT_CHARS:]
 
 
 async def load_recent_trajectory(
-    ctx: MemoryContext,
-    user_message: str,
-    assistant_message: str,
+    ctx: MemoryContext, user_message: str, assistant_message: str
 ) -> RecentTrajectory:
     """Load and classify a bounded recent trajectory off the response path."""
-
     messages: list[dict[str, str]] = []
     if ctx.chat_id:
         try:
-            loop = asyncio.get_running_loop()
-            messages = await loop.run_in_executor(None, _load_messages_sync, ctx)
-        except Exception as exc:  # noqa: BLE001 - current pair remains a safe fallback
+            messages = await asyncio.get_running_loop().run_in_executor(None, _load_messages_sync, ctx)
+        except Exception as exc:  # noqa: BLE001
             logger.debug("[memory_trajectory] recent chat load failed: %s", exc)
-
     messages = _ensure_current_pair(messages, user_message, assistant_message)
-    return RecentTrajectory(
-        transcript=_render(messages),
-        verified_correction=is_verified_correction(messages),
-    )
+    return RecentTrajectory(transcript=_render(messages), verified_correction=is_verified_correction(messages))

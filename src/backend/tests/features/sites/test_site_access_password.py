@@ -1,18 +1,18 @@
 """站点访问密码：凭据签发/校验 + 托管路由上的密码闸。"""
 
 import time
+from types import SimpleNamespace
 
 import pytest
 from features.sites.api import sites_serve
 from features.sites.rate_limit import UNLOCK_LIMIT
-from core.db.engine import get_db
 from core.db.models import UserShadow
 from features.sites import password as site_password
 from features.sites.service import SiteService
-from fastapi import FastAPI
+from core.infra.exceptions import BadRequestError, ResourceNotFoundError
 from fastapi.testclient import TestClient
-from tests.db_support import share_session
 from features.sites.constants import ACCESS_COOKIE_NAME
+from tests.http_support import make_api_app, make_api_client, make_user
 
 FILES = [("index.html", b"<h1>secret</h1>"), ("app.js", b"console.log(1)")]
 
@@ -35,12 +35,8 @@ def svc(db_session, tmp_path, monkeypatch):
 @pytest.fixture()
 def client(db_session, monkeypatch):
     monkeypatch.setattr('features.sites.rate_limit.redis_configured', lambda: False)
-    from types import SimpleNamespace
     monkeypatch.setattr('features.sites.rate_limit.settings', SimpleNamespace(deploy=SimpleNamespace(is_local=True)))
-    app = FastAPI()
-    app.include_router(sites_serve.router)
-    app.dependency_overrides[get_db] = lambda: db_session
-    share_session(monkeypatch, db_session)
+    app = make_api_app(sites_serve.router, db_session=db_session, monkeypatch=monkeypatch)
     from features.sites import rate_limit as site_rate_limit
     site_rate_limit._rate_buckets.clear()
     site_rate_limit._unlock_buckets.clear()
@@ -51,123 +47,86 @@ def _site(svc, owner, **kwargs):
     return svc.publish(user_id=owner.user_id, files=FILES, title="Secret", **kwargs)
 
 
-# ── 密码存储 ────────────────────────────────────────────────────
+def _locked_site(svc, owner, password="open-sesame"):
+    return svc.set_access_password(_site(svc, owner).site_id, owner.user_id, password)
 
-def test_password_is_stored_hashed_and_can_be_cleared(svc, owner):
+
+def test_only_the_owner_sets_a_password_and_it_is_stored_hashed(svc, owner):
     site = _site(svc, owner)
+    with pytest.raises(BadRequestError):
+        svc.set_access_password(site.site_id, owner.user_id, "ab")
+    with pytest.raises(ResourceNotFoundError):
+        svc.set_access_password(site.site_id, "stranger", "open-sesame")
     assert site.access_password_hash is None
 
     site = svc.set_access_password(site.site_id, owner.user_id, "open-sesame")
-    assert site.access_password_hash
     assert "open-sesame" not in site.access_password_hash
     assert site_password.check_access_password(site, "open-sesame")
     assert not site_password.check_access_password(site, "wrong")
 
-    site = svc.clear_access_password(site.site_id, owner.user_id)
-    assert site.access_password_hash is None
 
-
-def test_short_password_is_rejected(svc, owner):
-    from core.infra.exceptions import BadRequestError
-
-    site = _site(svc, owner)
-    with pytest.raises(BadRequestError):
-        svc.set_access_password(site.site_id, owner.user_id, "ab")
-
-
-def test_non_owner_cannot_touch_the_password(svc, owner, db_session):
-    db_session.add(UserShadow(user_id="stranger", username="stranger"))
-    db_session.commit()
-    site = _site(svc, owner)
-    from core.infra.exceptions import ResourceNotFoundError
-
-    with pytest.raises(ResourceNotFoundError):
-        svc.set_access_password(site.site_id, "stranger", "open-sesame")
-
-
-# ── 访问凭据 ────────────────────────────────────────────────────
-
-def test_token_round_trip_and_rejections(svc, owner):
-    site = svc.set_access_password(
-        _site(svc, owner).site_id, owner.user_id, "open-sesame"
-    )
+def test_token_is_bound_to_site_password_and_expiry(svc, owner, monkeypatch):
+    site = _locked_site(svc, owner)
     token = site_password.issue_access_token(site)
     assert site_password.verify_access_token(site, token)
-    assert not site_password.verify_access_token(site, "garbage")
-    assert not site_password.verify_access_token(site, token + "x")
-    assert not site_password.verify_access_token(site, None)
+    extended = f"{int(time.time()) + 10**6}.{token.split('.')[1]}"
+    for invalid in ("garbage", token + "x", None, extended):
+        assert not site_password.verify_access_token(site, invalid)
+    later = time.time() + site_password.ACCESS_TTL_SECONDS + 1
+    with monkeypatch.context() as clock:
+        clock.setattr(site_password, "time", SimpleNamespace(time=lambda: later))
+        assert not site_password.verify_access_token(site, token)
 
-    expired = f"{int(time.time()) - 1}.{token.split('.')[1]}"
-    assert not site_password.verify_access_token(site, expired)
+    # 两个站点密码相同也不能互相解锁：签名把 site_id 一起算进去了。
+    other = _site(svc, owner)
+    other.access_password_hash = site.access_password_hash
+    assert not site_password.verify_access_token(other, token)
 
-
-def test_changing_the_password_invalidates_issued_tokens(svc, owner):
-    site = svc.set_access_password(
-        _site(svc, owner).site_id, owner.user_id, "open-sesame"
-    )
-    token = site_password.issue_access_token(site)
     rotated = svc.set_access_password(site.site_id, owner.user_id, "another-one")
     assert not site_password.verify_access_token(rotated, token)
 
 
-def test_token_is_bound_to_its_own_site(svc, owner):
-    first = svc.set_access_password(_site(svc, owner).site_id, owner.user_id, "same-pass")
-    second = _site(svc, owner)
-    # 两个站点密码相同也不能互相解锁：签名把 site_id 一起算进去了。
-    second.access_password_hash = first.access_password_hash
-    assert not site_password.verify_access_token(
-        second, site_password.issue_access_token(first)
-    )
+def test_visitor_gets_the_gate_page_until_the_password_unlocks_the_site(svc, owner, client):
+    site = _locked_site(svc, owner)
+    page, script = f"/site/{site.slug}/", f"/site/{site.slug}/app.js"
 
-
-# ── 托管路由上的闸门 ────────────────────────────────────────────
-
-def test_visitor_gets_the_gate_page_then_the_site(svc, owner, client):
-    site = svc.set_access_password(
-        _site(svc, owner).site_id, owner.user_id, "open-sesame"
-    )
-
-    locked = client.get(f"/site/{site.slug}/", headers={"accept-language": "zh-CN,zh;q=0.9"})
+    locked = client.get(page, headers={"accept-language": "zh-CN,zh;q=0.9"})
     assert locked.status_code == 401
     assert "需要访问密码" in locked.text
     assert f"/site/{site.slug}/__api/access" in locked.text
     assert b"secret" not in locked.content
-    # 英文访客拿到同一个页面的英文版
-    assert "Password required" in client.get(
-        f"/site/{site.slug}/", headers={"accept-language": "en-US,en;q=0.9"}
-    ).text
     # 验证页自己不能被 sandbox，否则拿不到解锁 cookie
     assert "Content-Security-Policy" not in locked.headers
+    english = client.get(page, headers={"accept-language": "en-US,en;q=0.9"})
+    assert "Password required" in english.text
+    # 图片/脚本拿到一整页 HTML 只会被丢掉，回空 401 就够。
+    asset = client.get(script, headers={"sec-fetch-dest": "script"})
+    assert asset.status_code == 401 and asset.content == b""
 
-    assert client.post(f"/site/{site.slug}/__api/access", json={"password": "nope"}).status_code == 401
-    unlocked = client.post(f"/site/{site.slug}/__api/access", json={"password": "open-sesame"})
-    assert unlocked.status_code == 200
-    assert ACCESS_COOKIE_NAME in unlocked.cookies
+    def unlock(password):
+        return client.post(f"/site/{site.slug}/__api/access", json={"password": password})
 
-    opened = client.get(f"/site/{site.slug}/")
-    assert opened.status_code == 200
-    assert "secret" in opened.text
-    # 资源文件同样跟着解锁
-    assert client.get(f"/site/{site.slug}/app.js").status_code == 200
+    assert unlock("nope").status_code == 401
+    unlocked = unlock("open-sesame")
+    assert unlocked.status_code == 200 and ACCESS_COOKIE_NAME in unlocked.cookies
+    # 沙箱文档在不透明源上，子资源不再带 SameSite cookie：解锁后若仍套 sandbox，
+    # 脚本样式会全部 401、页面白屏。
+    opened = client.get(page)
+    assert opened.status_code == 200 and "secret" in opened.text
+    asset = client.get(script, headers={"sec-fetch-dest": "script"})
+    assert asset.status_code == 200
+    for response in (opened, asset):
+        assert "Content-Security-Policy" not in response.headers
 
-
-def test_subresources_get_an_empty_401_not_the_whole_page(svc, owner, client):
-    """图片/脚本拿到一整页 HTML 只会被丢掉，回空 401 就够。"""
-    site = svc.set_access_password(
-        _site(svc, owner).site_id, owner.user_id, "open-sesame"
-    )
-    asset = client.get(f"/site/{site.slug}/app.js", headers={"sec-fetch-dest": "script"})
-    assert asset.status_code == 401
-    assert asset.content == b""
-    document = client.get(f"/site/{site.slug}/", headers={"sec-fetch-dest": "document"})
-    assert document.status_code == 401
-    assert "Password required" in document.text
+    svc.clear_access_password(site.site_id, owner.user_id)
+    client.cookies.clear()
+    public = client.get(page)
+    assert public.status_code == 200
+    assert "sandbox" in public.headers["Content-Security-Policy"]
 
 
 def test_unlock_attempts_are_rate_limited(svc, owner, client):
-    site = svc.set_access_password(
-        _site(svc, owner).site_id, owner.user_id, "open-sesame"
-    )
+    site = _locked_site(svc, owner)
     codes = [
         client.post(f"/site/{site.slug}/__api/access", json={"password": "nope"}).status_code
         for _ in range(UNLOCK_LIMIT + 2)
@@ -180,9 +139,7 @@ def test_manager_is_handed_a_credential_so_assets_skip_the_lookup(
     svc, owner, client, monkeypatch
 ):
     """管理者免密进入后要拿到凭据，否则同一页的每个资源都要重查一次会话 + 权限。"""
-    site = svc.set_access_password(
-        _site(svc, owner).site_id, owner.user_id, "open-sesame"
-    )
+    site = _locked_site(svc, owner)
 
     async def _as_owner(_request):
         return owner.user_id
@@ -197,9 +154,7 @@ def test_manager_is_handed_a_credential_so_assets_skip_the_lookup(
 def test_manager_skips_the_gate_but_visitors_do_not(svc, owner, db_session):
     db_session.add(UserShadow(user_id="pw_stranger", username="pw_stranger"))
     db_session.commit()
-    site = svc.set_access_password(
-        _site(svc, owner).site_id, owner.user_id, "open-sesame"
-    )
+    site = _locked_site(svc, owner)
     assert svc.authorize_access(site, owner.user_id, None)
     assert not svc.authorize_access(site, "pw_stranger", None)
     assert not svc.authorize_access(site, None, None)
@@ -209,16 +164,8 @@ def test_manager_skips_the_gate_but_visitors_do_not(svc, owner, db_session):
 def test_management_endpoints_set_and_clear_the_password(svc, owner, db_session, monkeypatch):
     """站点管理面板走的就是这两个接口——顺带确认 DELETE 没被 /{site_id} 抢走路由。"""
     from features.sites.api import sites as sites_routes
-    from core.auth.backend import UserContext, get_current_user
 
-    app = FastAPI()
-    app.include_router(sites_routes.router)
-    app.dependency_overrides[get_db] = lambda: db_session
-    share_session(monkeypatch, db_session)
-    app.dependency_overrides[get_current_user] = lambda: UserContext(
-        user_id=owner.user_id, user_center_id=owner.user_id, username=owner.user_id
-    )
-    api = TestClient(app)
+    api = make_api_client(sites_routes.router, db_session=db_session, user=make_user(owner.user_id), monkeypatch=monkeypatch)
     site = _site(svc, owner)
 
     assert api.get(f"/v1/sites/{site.site_id}").json()["data"]["has_password"] is False
@@ -233,36 +180,3 @@ def test_management_endpoints_set_and_clear_the_password(svc, owner, db_session,
     assert cleared.json()["data"]["has_password"] is False
     # 站点本身还在，没被当成删除站点
     assert api.get(f"/v1/sites/{site.site_id}").status_code == 200
-
-
-def test_site_without_password_is_untouched(svc, owner, client):
-    site = _site(svc, owner)
-    response = client.get(f"/site/{site.slug}/")
-    assert response.status_code == 200
-    assert "secret" in response.text
-    assert "sandbox" in response.headers.get("Content-Security-Policy", "")
-
-
-def test_unlocked_site_drops_the_sandbox_so_assets_keep_the_cookie(svc, owner, client):
-    """沙箱把文档放到不透明源上，浏览器就不再给它的子资源带 SameSite cookie——
-    密码站点若还套 sandbox，解锁后脚本样式会全部 401、页面白屏。
-    """
-    site = svc.set_access_password(
-        _site(svc, owner).site_id, owner.user_id, "open-sesame"
-    )
-    unlocked = client.post(
-        f"/site/{site.slug}/__api/access", json={"password": "open-sesame"}
-    )
-    assert unlocked.status_code == 200
-
-    page = client.get(f"/site/{site.slug}/")
-    assert page.status_code == 200
-    assert "Content-Security-Policy" not in page.headers
-    asset = client.get(f"/site/{site.slug}/app.js", headers={"sec-fetch-dest": "script"})
-    assert asset.status_code == 200
-    assert "Content-Security-Policy" not in asset.headers
-
-    svc.clear_access_password(site.site_id, owner.user_id)
-    assert "sandbox" in client.get(f"/site/{site.slug}/").headers.get(
-        "Content-Security-Policy", ""
-    )

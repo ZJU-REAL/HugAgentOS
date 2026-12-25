@@ -7,26 +7,53 @@ import os
 import shutil
 import tempfile
 
-# Every pytest session gets its own SQLite files. A fixed name in the system
-# temp dir is shared by concurrent runs (other checkouts, other sessions), which
-# drop each other's tables mid-test. Set before core.config reads the env;
-# explicit DATABASE_URL / SQLITE_FALLBACK_URL / TEST_DATABASE_URL still win.
+# macOS links its temp dir (/var -> /private/var) while the product returns resolved paths:
+# start from the resolved one, so tests can compare paths directly.
+tempfile.tempdir = os.environ["TMPDIR"] = os.path.realpath(tempfile.gettempdir())
+
+# Every pytest process gets its own SQLite files. A fixed name in the system temp dir is
+# shared by concurrent runs (other checkouts, other sessions), which drop each other's
+# tables mid-test. Set before core.config reads the env; values given explicitly
+# (DATABASE_URL, TEST_DATABASE_URL, ...) still win.
 SESSION_DB_DIR = tempfile.mkdtemp(prefix=f"hugagent-tests-{os.getpid()}-")
-DATABASE_URL_PRESET = "DATABASE_URL" in os.environ
-os.environ.setdefault("DATABASE_URL", f"sqlite:///{SESSION_DB_DIR}/hugagent.db")
-os.environ.setdefault("SQLITE_FALLBACK_URL", f"sqlite:///{SESSION_DB_DIR}/hugagent_dev.db")
-# Committed skill writes are published to object storage (local storage in tests):
-# keep that inside the session's temp dir, never the checkout's ./storage.
-os.environ.setdefault("STORAGE_PATH", f"{SESSION_DB_DIR}/storage")
+_DEFAULTED_KEY = "HUGAGENT_TEST_DEFAULTED_ENV"
+_TEST_ENV = {
+    "DATABASE_URL": f"sqlite:///{SESSION_DB_DIR}/hugagent.db",
+    "SQLITE_FALLBACK_URL": f"sqlite:///{SESSION_DB_DIR}/hugagent_dev.db",
+    # Committed skill writes are published to object storage (local storage in tests):
+    # keep that inside the session's temp dir, never the checkout's ./storage.
+    "STORAGE_PATH": f"{SESSION_DB_DIR}/storage",
+    # Unpacked plugin pages: the default is one directory in the system temp dir for every run.
+    "PLUGIN_ASSET_CACHE_DIR": f"{SESSION_DB_DIR}/plugin-assets",
+    # The suite reads no .env / .env.dev: results must not depend on whose checkout this is.
+    "PYTHON_DOTENV_DISABLED": "1",
+    "AUTH_MODE": "mock",
+    # No Redis: the built-in default (redis://redis:6379) names a server the suite must not
+    # depend on. Tests of the Redis paths install fakeredis or start their own redis-server.
+    "REDIS_URL": "",
+}
+# An xdist worker inherits the controller's environment. What the controller only defaulted
+# is not an explicit value: each worker replaces it with its own.
+_inherited_defaults = os.environ.get(_DEFAULTED_KEY, "").split(",")
+_defaulted = [key for key in _TEST_ENV if key not in os.environ or key in _inherited_defaults]
+DATABASE_URL_PRESET = "DATABASE_URL" not in _defaulted
+os.environ.update({key: _TEST_ENV[key] for key in _defaulted})
+os.environ[_DEFAULTED_KEY] = ",".join(_defaulted)
 
 import core.capabilities.skills.store.hooks as _skill_store_hooks  # noqa: E402
 
 # Background skill publication is off unless a test turns it on (tests/skills/test_skill_store.py).
 _skill_store_hooks.RUNNING = False
 
+import core.infra.change_signal as _change_signal  # noqa: E402
+
+# The cross-process change-signal bridge is off unless a test turns it on (tests/orchestration/
+# test_change_signal.py): the test settings name a REDIS_URL nothing listens on, and a
+# started bridge would retry it on its daemon threads for the rest of the run.
+_change_signal.redis_configured = lambda: False
+
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from fastapi.testclient import TestClient
 
 from core.db.engine import Base
 
@@ -63,23 +90,6 @@ def db_engine():
     engine.dispose()
 
 
-def _empty_all_tables(engine):
-    """Delete every row, children first. Commits stay real, so the code under test sees an
-    ordinary Engine-bound session (``db.get_bind()`` is the engine, as in production)."""
-    tables = list(reversed(Base.metadata.sorted_tables))
-    with engine.begin() as connection:
-        if engine.dialect.name == "postgresql":
-            connection.exec_driver_sql(
-                "TRUNCATE " + ", ".join(f'"{t.name}"' for t in tables) + " RESTART IDENTITY CASCADE")
-        else:
-            for table in tables:
-                connection.execute(table.delete())
-            # AUTOINCREMENT counters restart too, as they did when each test rebuilt the schema.
-            if connection.exec_driver_sql(
-                    "SELECT 1 FROM sqlite_master WHERE name = 'sqlite_sequence'").first():
-                connection.exec_driver_sql("DELETE FROM sqlite_sequence")
-
-
 @pytest.fixture(scope="function")
 def db_session(request, test_database_url):
     """A session on the shared test database; every table is emptied when the test ends.
@@ -98,11 +108,13 @@ def db_session(request, test_database_url):
     yield session
 
     session.close()
+    from tests.db_support import empty_all_tables
+
     if private:
         Base.metadata.drop_all(engine)
         engine.dispose()
     else:
-        _empty_all_tables(engine)
+        empty_all_tables(engine)
 
 
 @pytest.fixture
@@ -119,32 +131,6 @@ def memory_sessions(monkeypatch):
     share_factory(monkeypatch, factory)
     yield factory
     engine.dispose()
-
-
-@pytest.fixture(scope="module")
-def test_client():
-    """Create FastAPI test client."""
-    from api.app import app
-
-    return TestClient(app)
-
-
-@pytest.fixture(scope="function")
-def test_user():
-    """Mock test user."""
-    return {
-        "user_id": "test_user_123",
-        "user_center_id": "test_center_001",
-        "username": "Test User",
-        "email": "test@example.com"
-    }
-
-
-@pytest.fixture(scope="function")
-def auth_headers(test_user):
-    """Mock authentication headers."""
-    # In real tests, generate actual JWT token
-    return {"Authorization": "Bearer test_token_123"}
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -164,3 +150,32 @@ def product_tool_contributions():
     load_models(INSTALLED_FEATURES)
     from integrations import register_credentials
     register_credentials()
+    # Code under test that opens its own session reaches the application engine. Give it the
+    # whole schema once, so no test depends on an earlier one having created the tables.
+    from core.db.engine import engine
+    Base.metadata.create_all(engine)
+
+
+@pytest.fixture(autouse=True)
+def _no_first_use_thinking_off_probe(monkeypatch):
+    """Model endpoints in tests are fakes that count requests; a first-use probe of how to
+    turn thinking off would land among them. Tests that exercise the first-use settle
+    restore the real ``_settle`` themselves (tests/llm/test_thinking_off.py)."""
+    from core.models import thinking_off
+
+    async def _unsettled(endpoint, key):
+        return None
+
+    monkeypatch.setattr(thinking_off, "_settle", _unsettled)
+
+
+@pytest.fixture(autouse=True)
+def _one_settings_object():
+    """Undo a test's reload of ``core.config.settings``. Modules imported earlier keep the first
+    ``settings`` object, so with a second one left in place later tests configure an object
+    that the code under test never reads."""
+    from core.config import settings as module
+
+    original = module.settings
+    yield
+    module.settings = original

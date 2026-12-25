@@ -15,11 +15,8 @@ class ProjectScope:
     kind: str
     root_folder_id: str
     folder_name: str
-    # ── Desktop local-mode fields (ticket #02 prefactor) ──────────────────────
-    # Defaults preserve the existing cloud/personal behavior exactly: a project
-    # created before local mode, or on the cloud/web deployment, is never local.
-    # A local project points ``local_path`` at a real host folder and is surfaced
-    # in the sandbox under the ``local/<local_slug>`` workspace namespace.
+    # Desktop local mode: the project points at a real host folder (``local_path``), surfaced
+    # in the sandbox under ``local/<local_slug>``.
     is_local: bool = False
     local_slug: Optional[str] = None
     local_path: Optional[str] = None
@@ -31,6 +28,37 @@ class ProjectScope:
     @property
     def is_team(self) -> bool:
         return False
+
+
+def _live_chat(db: "Session", chat_id: str):
+    from core.db.models import ChatSession
+
+    return (
+        db.query(ChatSession)
+        .filter(ChatSession.chat_id == chat_id, ChatSession.deleted_at.is_(None))
+        .first()
+    )
+
+
+def _live_project(db: "Session", project_id: str, *kinds: str):
+    from core.db.models import Project
+
+    return (
+        db.query(Project)
+        .filter(
+            Project.project_id == project_id,
+            Project.kind.in_(kinds),
+            Project.deleted_at.is_(None),
+        )
+        .first()
+    )
+
+
+def _folder_name(db: "Session", folder_id: str) -> Optional[str]:
+    from core.db.models import UserFolder
+
+    row = db.query(UserFolder.name).filter(UserFolder.folder_id == folder_id).first()
+    return row[0] if row else None
 
 
 def project_scope_from_context(ctx: dict[str, Any]) -> Optional[ProjectScope]:
@@ -64,63 +92,32 @@ def project_scope_from_context(ctx: dict[str, Any]) -> Optional[ProjectScope]:
 def project_scope_from_chat_id(db: "Session", chat_id: Optional[str]) -> Optional[ProjectScope]:
     if not chat_id:
         return None
-    from core.db.models import ChatSession, Project, UserFolder
-
-    chat = (
-        db.query(ChatSession)
-        .filter(ChatSession.chat_id == chat_id, ChatSession.deleted_at.is_(None))
-        .first()
-    )
+    chat = _live_chat(db, chat_id)
     if chat is None or not chat.project_id:
         return None
-    project = (
-        db.query(Project)
-        .filter(
-            Project.project_id == chat.project_id,
-            Project.kind == "personal",
-            Project.deleted_at.is_(None),
-        )
-        .first()
-    )
+    project = _live_project(db, chat.project_id, "personal")
     if project is None or not project.linked_folder_id:
         return None
-    row = db.query(UserFolder.name).filter(UserFolder.folder_id == project.linked_folder_id).first()
     return ProjectScope(
         project_id=project.project_id,
         kind="personal",
         root_folder_id=project.linked_folder_id,
-        folder_name=row[0] if row else "",
+        folder_name=_folder_name(db, project.linked_folder_id) or "",
     )
 
 
 def build_project_ctx(db: "Session", project_id: Optional[str]) -> Optional[dict]:
     if not project_id:
         return None
-    from core.db.models import Project, UserFolder
     from core.projects.instructions import ProjectInstructionsService
 
-    project = (
-        db.query(Project)
-        .filter(
-            Project.project_id == project_id,
-            Project.kind.in_(["personal", "local"]),
-            Project.deleted_at.is_(None),
-        )
-        .first()
-    )
+    project = _live_project(db, project_id, "personal", "local")
     if project is None:
         return None
     project_kind = getattr(project, "kind", "personal")
     is_local = project_kind == "local"
     local = (project.extra_data or {}).get("local") or {}
-    folder_name = None
-    if project.linked_folder_id:
-        row = (
-            db.query(UserFolder.name)
-            .filter(UserFolder.folder_id == project.linked_folder_id)
-            .first()
-        )
-        folder_name = row[0] if row else None
+    folder_name = _folder_name(db, project.linked_folder_id) if project.linked_folder_id else None
     if is_local:
         # Preserve the host-directory mount; discover its contents through tools.
         from core.sandbox.workspace.mounts import ensure_local_project_link
@@ -155,30 +152,14 @@ def build_project_ctx(db: "Session", project_id: Optional[str]) -> Optional[dict
 def build_project_ctx_from_chat_id(db: "Session", chat_id: Optional[str]) -> Optional[dict]:
     if not chat_id:
         return None
-    from core.db.models import ChatSession
-
-    chat = (
-        db.query(ChatSession)
-        .filter(ChatSession.chat_id == chat_id, ChatSession.deleted_at.is_(None))
-        .first()
-    )
+    chat = _live_chat(db, chat_id)
     return build_project_ctx(db, chat.project_id) if chat and chat.project_id else None
 
 
 def project_memory_policy(
     db: "Session", project_id: str, user_id: str
 ) -> Optional[tuple[bool, str]]:
-    from core.db.models import Project
-
-    project = (
-        db.query(Project)
-        .filter(
-            Project.project_id == project_id,
-            Project.kind == "personal",
-            Project.deleted_at.is_(None),
-        )
-        .first()
-    )
+    project = _live_project(db, project_id, "personal")
     if project is None:
         return None
     return bool((project.extra_data or {}).get("memory_enabled", True)), user_id

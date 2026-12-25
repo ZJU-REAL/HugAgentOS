@@ -8,7 +8,7 @@ import { dirname, join, resolve } from 'node:path';
 import { run } from './run.ts';
 
 /** `<bundle>.app/Contents/MacOS/<exe>` → `<bundle>.app`. */
-export function bundlePath(execPath: string): string {
+function bundlePath(execPath: string): string {
   const bundle = resolve(execPath, '..', '..', '..');
   if (!bundle.endsWith('.app')) throw new Error(`not running from an application bundle: ${execPath}`);
   return bundle;
@@ -41,7 +41,7 @@ async function designatedRequirement(bundle: string): Promise<string | null> {
   }
 }
 
-export async function verifyReplacement(current: string, next: string): Promise<void> {
+async function verifyReplacement(current: string, next: string): Promise<void> {
   const requirement = await designatedRequirement(current);
   if (!requirement) return;
   await run('/usr/bin/codesign', ['--verify', '--deep', '--strict', `-R=${requirement}`, next]);

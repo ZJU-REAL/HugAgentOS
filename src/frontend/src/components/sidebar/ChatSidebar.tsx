@@ -80,11 +80,11 @@ const ChatSidebarBody = memo(function ChatSidebarBody({ actions, children, navig
     ? [...projectGroups].sort((a, b) => (Number(b.pinned) - Number(a.pinned)) || a.name.localeCompare(b.name))
     : projectGroups, [projectGroups, projectSort]);
 
-  const attention = (item: ChatItem) => needsAttention(chatStatus([item.id]));
+  const attention = (item: ChatItem) => needsAttention(chatStatus(item.id));
   // Without project groups (the phone drawer, or turned off here) conversations are grouped by day,
   // with the ones waiting for the user first.
   const byDay = mobile || !showProjects;
-  const groups = useMemo(() => byDay ? dayGroups(allItems, item => chatStatus([item.id]).status === 'waiting')
+  const groups = useMemo(() => byDay ? dayGroups(allItems, item => chatStatus(item.id).status === 'waiting')
     : [{ key: 'history', label: t('历史对话'), items: historyItems }], [byDay, allItems, historyItems, chatStatus]);
   const collapse = useCallback((keys: string[], value: boolean) =>
     setCollapsed(previous => ({ ...previous, ...Object.fromEntries(keys.map(key => [key, value])) })), []);

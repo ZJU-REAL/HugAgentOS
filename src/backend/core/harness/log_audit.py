@@ -1,6 +1,5 @@
 """Write sandbox tool calls as security audit events."""
 from __future__ import annotations
-from datetime import datetime
 from typing import Any, Dict, Optional
 from sqlalchemy.orm import Session
 from core.db.engine import SessionLocal
@@ -24,38 +23,26 @@ async def resolve_sandbox_id(session_id: Optional[str]) -> Optional[str]:
         return None
 
 
-def audit_status(raw: Optional[str]) -> str:
-    return AUDIT_STATUS_MAP.get(raw or "success", "failure")
-
-
-def insert_sandbox_audit(
-    *,
-    action: str,
-    sandbox_id: Any,
-    user_id: Optional[str],
-    trace_id: Optional[str],
-    details: Dict[str, Any],
-    status: str,
-    created_at: Optional[datetime],
-) -> None:
+def insert_sandbox_audit(record: Dict[str, Any], *, action: str, details: Dict[str, Any]) -> None:
     """Write one resource=sandbox security audit row. Best-effort: failure only degrades to a log entry, never affects the main path."""
     from core.db.repository import AuditLogRepository
 
+    sandbox_id = record["sandbox_id"]
     db: Session = SessionLocal()
     try:
         # Reuse the audit repository's write (has its own add/commit/rollback; audit failure doesn't block the main path).
         AuditLogRepository(db).create(
             {
-                "user_id": user_id
+                "user_id": record.get("user_id")
                 or None,  # empty string would trip the FK constraint; normalize to NULL
                 "action": action,
                 "resource_type": "sandbox",
                 "resource_id": str(sandbox_id)[:64],
                 "sandbox_id": str(sandbox_id)[:128],
                 "details": details,
-                "trace_id": trace_id,
-                "status": status,
-                "created_at": created_at or log_context.now_utc(),
+                "trace_id": record.get("trace_id"),
+                "status": AUDIT_STATUS_MAP.get(record.get("status") or "success", "failure"),
+                "created_at": record.get("created_at") or log_context.now_utc(),
             }
         )
     except Exception as exc:  # noqa: BLE001
@@ -71,8 +58,7 @@ def write_sandbox_audit_sync(record: Dict[str, Any]) -> None:
     Logs" distinguish and filter by sandbox instance. details only summarizes
     the input args (redacted + truncated), never dumps full results.
     """
-    sandbox_id = record.get("sandbox_id")
-    if not sandbox_id:
+    if not record.get("sandbox_id"):
         return
     tool_name = record.get("tool_name")
     action = SANDBOX_AUDIT_ACTIONS.get(tool_name, "sandbox.tool.call")
@@ -90,15 +76,7 @@ def write_sandbox_audit_sync(record: Dict[str, Any]) -> None:
     if record.get("error_message"):
         details["error"], _ = log_context.truncate_log_text(str(record["error_message"]), 500)
 
-    insert_sandbox_audit(
-        action=action,
-        sandbox_id=sandbox_id,
-        user_id=record.get("user_id"),
-        trace_id=record.get("trace_id"),
-        details=details,
-        status=audit_status(record.get("status")),
-        created_at=record.get("created_at"),
-    )
+    insert_sandbox_audit(record, action=action, details=details)
 
 
 def write_skill_sandbox_audit_sync(record: Dict[str, Any]) -> None:
@@ -107,8 +85,7 @@ def write_skill_sandbox_audit_sync(record: Dict[str, Any]) -> None:
     Triggered only by run_script (view / auto_load do not execute code in the
     sandbox); skipped when there is no sandbox instance.
     """
-    sandbox_id = record.get("sandbox_id")
-    if not sandbox_id:
+    if not record.get("sandbox_id"):
         return
     details: Dict[str, Any] = {
         "skill_id": record.get("skill_id"),
@@ -119,15 +96,7 @@ def write_skill_sandbox_audit_sync(record: Dict[str, Any]) -> None:
     if record.get("error_message"):
         details["error"], _ = log_context.truncate_log_text(str(record["error_message"]), 500)
 
-    insert_sandbox_audit(
-        action="sandbox.skill.run",
-        sandbox_id=sandbox_id,
-        user_id=record.get("user_id"),
-        trace_id=record.get("trace_id"),
-        details=details,
-        status=audit_status(record.get("status")),
-        created_at=record.get("created_at"),
-    )
+    insert_sandbox_audit(record, action="sandbox.skill.run", details=details)
 
 
 AUDIT_STATUS_MAP = {"success": "success", "error": "error"}

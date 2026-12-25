@@ -1,359 +1,185 @@
-"""Local bash permission integration.
+"""Local bash permission integration: what runs, under which confinement."""
 
-Covers the seam between the permission layer and the execution boundary: what
-scope a command is granted, that an unconfinable command is refused rather than
-run, and that the sandbox the boundary applies is the one the permission layer
-decided on.
-"""
-
-from __future__ import annotations
-
-import json
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from agentscope.message import ToolCallBlock
-from core.sandbox.constants import (
-    APPROVAL_ASK,
-    FAIL_CLOSED_MODE,
-)
-from core.sandbox.permissions.dispatch_models import CURRENT_PERMISSION_TICKET, PermissionRuntime
-from core.sandbox.permissions.tool_specs import ToolPermissionRegistry, builtin_tool_permission
-from core.llm.tool_permissions import ToolPermissionService
 from core.llm.tools.sandbox_tool import register_bash
-from tests.llm.command_test_support import command_tool_state
+from core.sandbox.constants import APPROVAL_ASK, APPROVAL_FULL, FAIL_CLOSED_MODE
+from core.sandbox.oslayer import (
+    AccessMode,
+    NetworkPolicy,
+    SandboxUnavailableError,
+    SandboxUnenforceableError,
+)
+from core.sandbox.permissions.dispatch_models import (
+    LocalCommandAuthorization,
+    LocalConfinementUnavailableError,
+)
+from core.sandbox.permissions.models import Grant, Policy
+from core.sandbox.permissions.os_gate import LocalAccessDecision
+from tests.llm.command_test_support import command_tool_state  # noqa: F401
+from tests.llm.conftest import (
+    FakeToolkit,
+    bound_ticket,
+    local_gate_context,
+    make_permission_service,
+    make_tool_call,
+    tool_payload,
+)
 
 pytestmark = pytest.mark.usefixtures("command_tool_state")
-from core.sandbox.permissions.models import Grant
-from core.sandbox.permissions.models import Policy
-from core.sandbox.oslayer import AccessMode, NetworkPolicy, SandboxUnavailableError
-
 _CONFINE = "core.sandbox.permissions.os_gate.confine"
 
 
-def _host_provider(execute=None):
-    """A provider that runs commands on the host, so the OS sandbox applies."""
-
-    async def _unreachable(_req):
-        raise AssertionError("execution should not have been reached")
+@pytest.fixture
+def host(monkeypatch):
+    """A host provider recording what it was asked to run."""
+    executed = []
 
     async def start(req, yield_time_ms=10000):
-        result = await (execute or _unreachable)(req)
-        return {
-            "stdout": result.stdout,
-            "stderr": result.stderr,
-            "exit_code": result.exit_code,
-            "execution_time_ms": result.execution_time_ms,
-            "status": "exited",
-            "session_id": None,
-        }
+        executed.append(req)
+        output = {"stdout": "ok", "stderr": "", "execution_time_ms": 1}
+        return {**output, "exit_code": 0, "status": "exited", "session_id": None}
 
-    return SimpleNamespace(runs_on_host=True, start_process=start)
+    provider = SimpleNamespace(runs_on_host=True, start_process=start)
+    monkeypatch.setattr("core.sandbox.get_sandbox_provider", lambda: provider)
+    return executed
 
 
-def _patch_host_provider(execute=None):
-    return patch("core.sandbox.get_sandbox_provider", return_value=_host_provider(execute))
+async def _authorize(command: str, *, interactive=True, approval_mode=APPROVAL_ASK, **runtime):
+    service = make_permission_service(
+        "Bash", interactive=interactive, approval_mode=approval_mode, **runtime
+    )
+    return await service.authorize(make_tool_call("Bash", {"command": command}))
 
 
-def _capture_policy(captured: dict):
-    """Patch target that records the policy and stops before the real backend."""
+async def _bash(command: str, ticket=None) -> dict:
+    toolkit = FakeToolkit()
+    register_bash(toolkit, loader=None, chat_id="chat-1", user_id="user-1")
+    with bound_ticket(ticket):
+        return tool_payload(await toolkit.fn(command))
 
-    def _capture(policy, context):
-        captured["policy"] = policy
-        captured["resolved"] = policy.filesystem.resolve(context)
-        captured["writable"] = [
-            root.root for root in captured["resolved"].roots_for(AccessMode.WRITE)
-        ]
+
+async def _run(command: str, *, policy=None, grants=(), **runtime):
+    """Authorize and run ``command``; the policy handed to the OS sandbox stops it there."""
+    captured = SimpleNamespace(policy=None, writable=[])
+
+    def capture(sandbox, context):
+        captured.policy = sandbox
+        roots = sandbox.filesystem.resolve(context).roots_for(AccessMode.WRITE)
+        captured.writable = [root.root for root in roots]
         raise SandboxUnavailableError("stop after capture")
 
-    return _capture
-
-
-class _Toolkit:
-    fn = None
-
-    def append(self, tool):
-        fn = tool._func
-        _kwargs = {"func_description": tool.description, "permission": getattr(tool, "dispatch_spec", None)}
-        self.fn = fn
-
-
-def _bash():
-    toolkit = _Toolkit()
-    register_bash(
-        toolkit,
-        loader=None,
-        chat_id="chat-1", user_id="user-1",
-    )
-    assert toolkit.fn is not None
-    return toolkit.fn
-
-
-def _payload(response) -> dict:
-    block = response.content[0]
-    text = block["text"] if isinstance(block, dict) else block.text
-    return json.loads(text)
-
-
-async def _authorize(command: str, *, interactive: bool, approval_mode: str = APPROVAL_ASK):
-    registry = ToolPermissionRegistry()
-    spec = builtin_tool_permission("Bash")
-    assert spec is not None
-    registry.register("Bash", spec, source="test")
-    service = ToolPermissionService(
-        registry,
-        PermissionRuntime(
-            chat_id="chat-1",
-            user_id="user-1",
-            interactive=interactive,
-            approval_available=interactive,
-            approval_mode=approval_mode,
-        ),
-    )
-    return await service.authorize(
-        ToolCallBlock(
-            id="bash-1",
-            name="Bash",
-            input=json.dumps({"command": command}),
-        )
-    )
-
-
-async def _run_authorized(command: str, *, interactive: bool, approval_mode: str = APPROVAL_ASK):
-    outcome = await _authorize(command, interactive=interactive, approval_mode=approval_mode)
-    assert outcome.proceed is True
-    assert outcome.ticket is not None
-    token = CURRENT_PERMISSION_TICKET.set(outcome.ticket)
-    try:
-        return await _bash()(command)
-    finally:
-        CURRENT_PERMISSION_TICKET.reset(token)
+    with local_gate_context(grants, policy, sandbox_env=True), patch(_CONFINE, new=capture):
+        outcome = await _authorize(command, **runtime)
+        assert outcome.proceed is True and outcome.ticket.local_command.confined is True
+        payload = await _bash(command, outcome.ticket)
+    # A command that cannot be confined is refused, whatever the preset.
+    assert payload["blocked"] is True and payload["sandbox_unavailable"] is True
+    return captured
 
 
 async def test_noninteractive_confirm_is_rejected_before_execution():
-    with (
-        patch.dict("os.environ", {"SANDBOX_TOOLS_ENABLED": "true"}),
-        patch("core.config.local_mode.local_mode_enabled", return_value=True),
-        patch('features.desktop.local.grants.grants_for_gate', return_value=[]),
-        patch(
-            'features.desktop.local.grants.policy_for_gate',
-            return_value=Policy(),
-        ),
-    ):
+    with local_gate_context(sandbox_env=True):
         outcome = await _authorize("curl https://example.com", interactive=False)
-    assert outcome.proceed is False
-    assert outcome.payload["status"] == "blocked_non_interactive"
+    assert outcome.proceed is False and outcome.payload["status"] == "blocked_non_interactive"
 
 
-async def test_local_bash_execution_boundary_rejects_missing_ticket():
-    with (
-        patch.dict("os.environ", {"SANDBOX_TOOLS_ENABLED": "true"}),
-        patch("core.config.local_mode.local_mode_enabled", return_value=True),
-    ):
-        response = await _bash()("ls")
-    payload = _payload(response)
-    assert payload["blocked"] is True
-    assert "授权票据" in payload["error"]
+async def test_local_bash_execution_boundary_rejects_missing_ticket(host):
+    with local_gate_context(sandbox_env=True):
+        payload = await _bash("ls")
+    assert payload["blocked"] is True and "授权票据" in payload["error"] and host == []
 
 
-@pytest.mark.parametrize("approval_mode", [APPROVAL_ASK, FAIL_CLOSED_MODE])
-async def test_a_command_that_cannot_be_confined_is_refused(approval_mode):
-    """没有可用后端就拒跑，绝不裸跑——这是本模块要守住的核心行为。"""
-    with (
-        patch.dict("os.environ", {"SANDBOX_TOOLS_ENABLED": "true"}),
-        patch("core.config.local_mode.local_mode_enabled", return_value=True),
-        patch('features.desktop.local.grants.grants_for_gate', return_value=[]),
-        patch(
-            'features.desktop.local.grants.policy_for_gate',
-            return_value=Policy(),
-        ),
-        patch(_CONFINE, side_effect=SandboxUnavailableError("sandbox unavailable")),
-        _patch_host_provider(),
-    ):
-        response = await _run_authorized("ls -la", interactive=True, approval_mode=approval_mode)
-    payload = _payload(response)
-    assert payload["blocked"] is True
-    assert payload["sandbox_unavailable"] is True
+async def test_the_execution_boundary_forwards_the_launch_and_the_command_verbatim(host):
+    with local_gate_context(sandbox_env=True):
+        payload = await _bash("ls -la", (await _authorize("ls -la")).ticket)
+    assert payload.get("blocked") is None and payload["exit_code"] == 0
+    [request] = host
+    assert request.script_content == "ls -la" and request.sandbox_launch.argv_prefix
 
 
-async def test_the_execution_boundary_forwards_the_launch_and_the_command_verbatim():
-    """The command text is untouched; confinement travels beside it, not inside it."""
-    executed = {}
-
-    class _Result:
-        stdout, stderr, exit_code, execution_time_ms = "ok", "", 0, 1
-
-    async def _execute(req):
-        executed["script"] = req.script_content
-        executed["launch"] = req.sandbox_launch
-        return _Result()
-
-    with (
-        patch.dict("os.environ", {"SANDBOX_TOOLS_ENABLED": "true"}),
-        patch("core.config.local_mode.local_mode_enabled", return_value=True),
-        patch('features.desktop.local.grants.grants_for_gate', return_value=[]),
-        patch(
-            'features.desktop.local.grants.policy_for_gate',
-            return_value=Policy(),
-        ),
-        _patch_host_provider(_execute),
-    ):
-        response = await _run_authorized("ls -la", interactive=True)
-
-    payload = _payload(response)
-    assert payload.get("blocked") is None
-    assert payload["exit_code"] == 0
-    assert executed["script"] == "ls -la"
-    assert executed["launch"] is not None
-    assert executed["launch"].argv_prefix
+@pytest.mark.parametrize(
+    "policy,runtime,network",
+    [
+        (Policy(danger={"network": "block"}), {}, NetworkPolicy.RESTRICTED),
+        (Policy(), {}, NetworkPolicy.ENABLED),
+        (Policy(), {"approval_mode": FAIL_CLOSED_MODE}, NetworkPolicy.ENABLED),
+        # An unattended run is confined like an interactive one.
+        (Policy(), {"interactive": False, "default_allow": True}, NetworkPolicy.ENABLED),
+    ],
+)
+async def test_every_confined_preset_runs_under_the_os_policy(host, policy, runtime, network):
+    captured = await _run("ls -la", policy=policy, **runtime)
+    assert captured.policy.network is network and host == []
 
 
-async def test_blocking_the_network_category_restricts_the_sandbox_network():
-    """用户在本地权限里把网络设成 block，沙箱这一维就真的关掉。"""
-    captured: dict = {}
-    with (
-        patch.dict("os.environ", {"SANDBOX_TOOLS_ENABLED": "true"}),
-        patch("core.config.local_mode.local_mode_enabled", return_value=True),
-        patch('features.desktop.local.grants.grants_for_gate', return_value=[]),
-        patch(
-            'features.desktop.local.grants.policy_for_gate',
-            return_value=Policy(danger={"network": "block"}),
-        ),
-        patch(_CONFINE, new=_capture_policy(captured)),
-        _patch_host_provider(),
-    ):
-        await _run_authorized("ls -la", interactive=True)
-
-    assert captured["policy"].network is NetworkPolicy.RESTRICTED
-
-
-async def test_leaving_the_network_category_alone_keeps_the_sandbox_network_open():
-    captured: dict = {}
-    with (
-        patch.dict("os.environ", {"SANDBOX_TOOLS_ENABLED": "true"}),
-        patch("core.config.local_mode.local_mode_enabled", return_value=True),
-        patch('features.desktop.local.grants.grants_for_gate', return_value=[]),
-        patch(
-            'features.desktop.local.grants.policy_for_gate',
-            return_value=Policy(),
-        ),
-        patch(_CONFINE, new=_capture_policy(captured)),
-        _patch_host_provider(),
-    ):
-        await _run_authorized("ls -la", interactive=True)
-
-    assert captured["policy"].network is NetworkPolicy.ENABLED
-
-
-async def test_approved_copy_only_adds_destination_to_one_shot_write_set():
-    captured: dict = {}
-
-    with TemporaryDirectory() as tmp:
-        source_dir = Path(tmp) / "source"
-        destination_dir = Path(tmp) / "destination"
-        source_dir.mkdir()
-        destination_dir.mkdir()
-        source = source_dir / "input.txt"
-        source.write_text("x", encoding="utf-8")
-        destination = destination_dir / "output.txt"
-
-        with (
-            patch.dict("os.environ", {"SANDBOX_TOOLS_ENABLED": "true"}),
-            patch("core.config.local_mode.local_mode_enabled", return_value=True),
-            patch(
-                'features.desktop.local.grants.grants_for_gate',
-                return_value=[Grant(str(source_dir), "read")],
-            ),
-            patch(
-                'features.desktop.local.grants.policy_for_gate',
-                return_value=Policy(),
-            ),
-            patch(
-                "core.llm.tools.confirmation.gate",
-                new=AsyncMock(return_value=None),
-            ),
-            patch(_CONFINE, new=_capture_policy(captured)),
-            _patch_host_provider(),
-            _patch_host_provider(),
-        ):
-            response = await _run_authorized(
-                f"cp {source} {destination}", interactive=True, approval_mode=FAIL_CLOSED_MODE
-            )
-
-    payload = _payload(response)
-    assert payload["sandbox_unavailable"] is True
-    assert str(destination_dir) in captured["writable"]
-    assert str(source) not in captured["writable"]
-    assert str(source_dir) not in captured["writable"]
-
-
-async def test_system_overlapping_grant_is_not_a_standing_os_write_bind():
-    captured: dict = {}
-
-    with (
-        patch.dict("os.environ", {"SANDBOX_TOOLS_ENABLED": "true"}),
-        patch("core.config.local_mode.local_mode_enabled", return_value=True),
-        patch(
-            'features.desktop.local.grants.grants_for_gate',
-            return_value=[Grant("/", "readwrite")],
-        ),
-        patch(
-            'features.desktop.local.grants.policy_for_gate',
-            return_value=Policy(),
-        ),
-        patch(_CONFINE, new=_capture_policy(captured)),
-        _patch_host_provider(),
-    ):
-        response = await _run_authorized("ls", interactive=True, approval_mode=FAIL_CLOSED_MODE)
-
-    assert _payload(response)["sandbox_unavailable"] is True
-    assert "/" not in captured["writable"]
-
-
-async def test_an_unattended_run_is_confined_like_an_interactive_one():
-    """自动化/子智能体只是跳过「问一句」，不跳过沙箱。"""
-    captured: dict = {}
-    registry = ToolPermissionRegistry()
-    spec = builtin_tool_permission("Bash")
-    assert spec is not None
-    registry.register("Bash", spec, source="test")
-    service = ToolPermissionService(
-        registry,
-        PermissionRuntime(
-            chat_id="chat-1",
-            user_id="user-1",
-            interactive=False,
-            approval_available=False,
-            default_allow=True,
-            approval_mode=APPROVAL_ASK,
-        ),
-    )
-
-    with (
-        patch.dict("os.environ", {"SANDBOX_TOOLS_ENABLED": "true"}),
-        patch("core.config.local_mode.local_mode_enabled", return_value=True),
-        patch('features.desktop.local.grants.grants_for_gate', return_value=[]),
-        patch(
-            'features.desktop.local.grants.policy_for_gate',
-            return_value=Policy(),
-        ),
-        patch(_CONFINE, new=_capture_policy(captured)),
-        _patch_host_provider(),
-    ):
-        outcome = await service.authorize(
-            ToolCallBlock(id="bash-1", name="Bash", input=json.dumps({"command": "ls -la"}))
+async def test_approved_copy_only_adds_destination_to_one_shot_write_set(host, tmp_path):
+    source_dir, destination_dir = tmp_path / "source", tmp_path / "destination"
+    source_dir.mkdir()
+    destination_dir.mkdir()
+    source = source_dir / "input.txt"
+    source.write_text("x", encoding="utf-8")
+    with patch("core.llm.tools.confirmation.gate", new=AsyncMock(return_value=None)):
+        captured = await _run(
+            f"cp {source} {destination_dir / 'output.txt'}",
+            grants=[Grant(str(source_dir), "read")],
+            approval_mode=FAIL_CLOSED_MODE,
         )
-        assert outcome.ticket is not None
-        assert outcome.ticket.local_command is not None
-        assert outcome.ticket.local_command.confined is True
-        token = CURRENT_PERMISSION_TICKET.set(outcome.ticket)
-        try:
-            response = await _bash()("ls -la")
-        finally:
-            CURRENT_PERMISSION_TICKET.reset(token)
+    assert str(destination_dir) in captured.writable
+    assert not {str(source), str(source_dir)} & set(captured.writable)
 
-    assert _payload(response)["sandbox_unavailable"] is True
-    assert captured["policy"] is not None
+
+async def test_system_overlapping_grant_is_not_a_standing_os_write_bind(host):
+    captured = await _run("ls", grants=[Grant("/", "readwrite")], approval_mode=FAIL_CLOSED_MODE)
+    assert "/" not in captured.writable
+
+
+# The preset the user picked either waives confinement, or the command runs under the
+# OS sandbox. "The host has no backend, so run it anyway" is not an outcome.
+
+
+def _authorization(mode: str, workspace, *, writable=None, **access):
+    decision = LocalAccessDecision(
+        approval_mode=mode,
+        unconfined=mode == APPROVAL_FULL,
+        writable_roots=(str(workspace),) if writable is None else writable,
+        **access,
+    )
+    return LocalCommandAuthorization("touch x", mode, decision, str(workspace))
+
+
+@pytest.mark.parametrize("mode,confined", [(APPROVAL_FULL, False), ("something-new", True)])
+async def test_only_the_unrestricted_preset_waives_confinement(mode, confined):
+    with local_gate_context(sandbox_env=True):
+        outcome = await _authorize("ls", approval_mode=mode)
+    assert outcome.ticket.local_command.confined is confined
+
+
+@pytest.mark.parametrize("error", [SandboxUnavailableError, SandboxUnenforceableError])
+def test_a_host_that_cannot_enforce_the_policy_refuses_the_command(error, tmp_path):
+    with patch(_CONFINE, side_effect=error("本机缺少沙箱运行器")):
+        with pytest.raises(LocalConfinementUnavailableError) as refused:
+            _authorization(APPROVAL_ASK, tmp_path).confine()
+    # The refusal also tells the user which choice would let this run.
+    assert "本机缺少沙箱运行器" in str(refused.value) and "权限档" in str(refused.value)
+
+
+@pytest.mark.parametrize("may_write", [True, False])
+def test_a_command_can_write_its_own_session_directory_when_the_preset_lets_it(may_write, tmp_path):
+    """The session directory lies inside the writable workspace, and narrower wins.
+
+    Naming it as readable on its own took writing away from every command.
+    """
+    session = tmp_path / "workspace" / ".sessions" / "one"
+    session.mkdir(parents=True)
+    writable = (str(tmp_path / "workspace"),) if may_write else ()
+    with patch(_CONFINE) as confine:
+        _authorization(
+            APPROVAL_ASK, session, writable=writable, denied_paths=(str(tmp_path),)
+        ).confine()
+    [policy, context] = confine.call_args.args
+    entries = policy.filesystem.resolve(context).entries
+    around = [entry for entry in entries if session.is_relative_to(entry.path)]
+    assert around[-1].access is (AccessMode.WRITE if may_write else AccessMode.READ)

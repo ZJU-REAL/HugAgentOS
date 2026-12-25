@@ -1,8 +1,4 @@
-"""User-facing chat model selection helpers.
-
-The frontend may only send a model provider id.  This module owns the server
-side allowlist so callers never trust a raw model name from the browser.
-"""
+"""User-facing chat model selection helpers."""
 
 from __future__ import annotations
 
@@ -15,71 +11,43 @@ from core.models.config import ModelConfigService
 from core.models.reasoning_effort import reasoning_capabilities
 
 
-
-
-
-
-
-
 def resolve_effective_chat_model_name(
     provider_id: Optional[str] = None,
     *,
     role_key: str = "main_agent",
     fallback_model_name: Optional[str] = None,
 ) -> Optional[str]:
-    """Return the actual upstream model name used by the chat runtime.
-
-    ``ChatRequest.model_name`` is a legacy frontend mode/alias field and often
-    defaults to ``qwen``.  Runtime model selection is DB-driven, so logs and
-    billing should persist the resolved provider/role model name instead.
-    """
+    """Return the actual upstream model name used by the chat runtime."""
     svc = ModelConfigService.get_instance()
-    pid = (provider_id or "").strip()
-    if pid:
-        selected = svc.resolve_provider(pid)
-        if selected:
-            return selected.model_name
-
+    if (pid := (provider_id or "").strip()) and (selected := svc.resolve_provider(pid)):
+        return selected.model_name
     role = (role_key or "main_agent").strip() or "main_agent"
-    resolved = svc.resolve(role)
-    if resolved:
+    if resolved := svc.resolve(role):
         return resolved.model_name
-    if role != "main_agent":
-        main = svc.resolve("main_agent")
-        if main:
-            return main.model_name
-
-    fallback = (fallback_model_name or "").strip()
-    return fallback or None
+    if role != "main_agent" and (main := svc.resolve("main_agent")):
+        return main.model_name
+    return (fallback_model_name or "").strip() or None
 
 
 def list_user_selectable_models(db: Session) -> list[dict]:
     """List non-secret active chat model providers for the user dropdown."""
-    main_assignment = (
-        db.query(ModelRoleAssignment).filter(ModelRoleAssignment.role_key == "main_agent").first()
-    )
-    default_provider_id = main_assignment.provider_id if main_assignment else None
+    main = db.query(ModelRoleAssignment).filter(ModelRoleAssignment.role_key == "main_agent").first()
+    default_pid = main.provider_id if main else None
     rows = (
         db.query(ModelProvider)
-        .filter(
-            ModelProvider.provider_type == "chat",
-            ModelProvider.is_active == True,  # noqa: E712
-        )
+        .filter(ModelProvider.provider_type == "chat", ModelProvider.is_active == True)  # noqa: E712
         .order_by(ModelProvider.display_name.asc(), ModelProvider.created_at.desc())
         .all()
     )
     return [
         {
-            "provider_id": row.provider_id,
-            "display_name": row.display_name,
-            "model_name": row.model_name,
-            "provider": getattr(row, "provider", None) or "openai_compatible",
-            "is_default": row.provider_id == default_provider_id,
-            **reasoning_capabilities(row.extra_config),
-            # Real context window (tokens) so the frontend can show accurate
-            # context-usage instead of guessing from the model name. May be 0 /
-            # missing when an admin has not filled it in — the caller falls back.
-            "context_length": int((row.extra_config or {}).get("context_length") or 0),
+            "provider_id": r.provider_id,
+            "display_name": r.display_name,
+            "model_name": r.model_name,
+            "provider": getattr(r, "provider", None) or "openai_compatible",
+            "is_default": r.provider_id == default_pid,
+            **reasoning_capabilities(r.extra_config),
+            "context_length": int((r.extra_config or {}).get("context_length") or 0),
         }
-        for row in rows
+        for r in rows
     ]

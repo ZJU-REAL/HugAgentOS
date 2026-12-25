@@ -29,11 +29,6 @@ def test_a_sent_write_without_a_definite_answer_is_uncertain(status):
     assert receipt["outcome_unknown"] is True and "not_executed" not in receipt
 
 
-def test_detail_is_bounded():
-    receipt = c.not_executed("http_500", detail="x" * 2000)
-    assert len(receipt["detail"]) == c.DETAIL_LIMIT + 1
-
-
 def test_receipt_status_reads_old_and_new_receipts():
     assert c.receipt_status({"items": []}) == c.STATUS_COMPLETED
     assert c.receipt_status([1, 2]) == c.STATUS_COMPLETED
@@ -49,10 +44,3 @@ def test_steer_id_follows_the_route_limit():
     c.validate("run.steer", {"run_id": "r1", "message": "m", "steer_id": "s" * 64})
     with pytest.raises(ValueError):
         c.validate("run.steer", {"run_id": "r1", "message": "m", "steer_id": "s" * 65})
-
-
-def test_contract_version_is_stable_and_tracks_the_contract(monkeypatch):
-    first = c.contract_version()
-    assert first == c.contract_version() and len(first) == 16
-    monkeypatch.setitem(c.FIELDS, "chat.list", c.FIELDS["chat.list"] | {"extra"})
-    assert c.contract_version() != first

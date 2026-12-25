@@ -5,8 +5,9 @@ from dataclasses import dataclass
 from typing import Any
 from core.harness.events import thaw_value
 from core.harness.hooks import Decision, DecisionKind, HookSpec, HookStage
-from core.sandbox.permissions.dispatch_models import CURRENT_PERMISSION_TICKET, PermissionEnforcementError
-from core.sandbox.permissions.approval import refresh_runtime
+from core.sandbox.permissions.dispatch_models import CURRENT_PERMISSION_TICKET, PermissionEnforcementError, _call_args
+from core.db.threads import run_db
+from core.sandbox.permissions.revision import RunAuthorization
 from .service import ToolPermissionService
 
 
@@ -21,17 +22,30 @@ class ToolPermissionHook:
     def __init__(self, service):
         self.service = service
         self.pending = {}
+        # Stored authorization facts of this run, reused until a grant write
+        # moves their revision.
+        self.authorization = RunAuthorization()
 
     async def __call__(self, invocation):
         call = PermissionCall(str(invocation.metadata.get("tool_call_id") or
                                   invocation.data.get("metadata", {}).get("tool_call_id") or ""),
                               invocation.operation_name, thaw_value(invocation.data.get("tool_args", {})))
-        try:
-            runtime = await refresh_runtime(self.service.runtime)
-        except PermissionEnforcementError as exc:
-            return self.block(call.id, {"error": str(exc), "blocked": True},
-                              {"decision": "deny", "reason": "policy_unavailable"})
-        outcome = await ToolPermissionService(self.service.registry, runtime).authorize(call)
+        # One worker-thread step reads everything this call is decided on: the
+        # account preset and project scope (reused while no grant write moved
+        # their revision) and the tool's resolved intents. Decisions stay here.
+        runtime = self.service.runtime
+        facts = None
+        if self.authorization.needs_facts(runtime):
+            spec = self.service.registry.get(call.name)
+            facts = await run_db(self.authorization.prepare, runtime, spec, _call_args(call))
+            try:
+                runtime = facts.checked_runtime()
+            except PermissionEnforcementError as exc:
+                return self.block(call.id, {"error": str(exc), "blocked": True},
+                                  {"decision": "deny", "reason": "policy_unavailable"})
+        outcome = await ToolPermissionService(
+            self.service.registry, runtime, authorization=self.authorization,
+        ).authorize(call, facts=facts)
         if not outcome.proceed:
             return self.block(call.id, outcome.payload or {"error": "工具权限判定拒绝执行", "blocked": True}, outcome.audit)
         self.pending[call.id] = outcome

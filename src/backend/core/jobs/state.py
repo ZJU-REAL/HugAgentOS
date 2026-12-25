@@ -5,7 +5,8 @@ from datetime import datetime, timedelta, timezone
 
 from core.db.engine import SessionLocal
 from core.db.models import Job
-from core.jobs.store import JobService, mint_token
+from core.infra.time import as_utc
+from core.jobs.store import JobService, announce_ledger_change, mint_token
 from sqlalchemy.orm.attributes import flag_modified
 from core.jobs.constants import LEASE_SECONDS, LIVE
 
@@ -14,6 +15,16 @@ OWNER = uuid.uuid4().hex
 
 def now():
     return datetime.now(timezone.utc)
+
+
+def _lease_until(seconds=LEASE_SECONDS):
+    return (now() + timedelta(seconds=seconds)).isoformat()
+
+
+def _store_execution(row, meta, execution):
+    meta["execution"] = execution
+    row.extra_data = meta
+    flag_modified(row, "extra_data")
 
 
 def locked(db, jid):
@@ -40,11 +51,11 @@ def snapshot(jid):
             created_at=job.created_at,
             error=job.error_message,
             stats=svc.stats(jid),
-            budget_left=svc.budget_left(jid),
+            budget_left=svc.budget_left_of(job),
         )
 
 
-def save_execution(jid, attempt, *, require_owner=True, **changes):
+def save_execution(jid, attempt, *, require_owner=True, renew_lease=False, **changes):
     with SessionLocal() as db:
         row = locked(db, jid)
         if row is None:
@@ -56,9 +67,9 @@ def save_execution(jid, attempt, *, require_owner=True, **changes):
         ):
             return False
         execution.update(changes)
-        meta["execution"] = execution
-        row.extra_data = meta
-        flag_modified(row, "extra_data")
+        if renew_lease:  # counted from here: waiting for the row lock must not shorten it
+            execution["lease_until"] = _lease_until()
+        _store_execution(row, meta, execution)
         db.commit()
         return True
 
@@ -82,15 +93,16 @@ def begin_attempt(jid, user_id, *, resume=False):
             meta["token"] = mint_token()
             meta.pop("woken_at", None)
         attempt = uuid.uuid4().hex
-        meta["execution"] = {
+        execution = {
             "attempt_id": attempt,
             "phase": "preparing",
             "owner": OWNER,
-            "lease_until": (now() + timedelta(seconds=180)).isoformat(),
+            "lease_until": _lease_until(180),
             "started_at": now().isoformat(),
         }
-        row.extra_data = meta
-        flag_modified(row, "extra_data")
+        _store_execution(row, meta, execution)
+        if resume:  # back to pending: a ledger found settled is not any more
+            announce_ledger_change(db, row)
         db.commit()
         return attempt
 
@@ -106,20 +118,7 @@ def finish(jid, attempt, status, error="", *, require_owner=True):
 
 
 def renew(jid, attempt):
-    with SessionLocal() as db:
-        row = locked(db, jid)
-        if row is None:
-            return False
-        meta = dict(row.extra_data or {})
-        execution = dict(meta.get("execution") or {})
-        if execution.get("attempt_id") != attempt or execution.get("owner") != OWNER:
-            return False
-        execution["lease_until"] = (now() + timedelta(seconds=LEASE_SECONDS)).isoformat()
-        meta["execution"] = execution
-        row.extra_data = meta
-        flag_modified(row, "extra_data")
-        db.commit()
-        return True
+    return save_execution(jid, attempt, renew_lease=True)
 
 
 def claim_expired():
@@ -135,19 +134,14 @@ def claim_expired():
                 continue
             last = row.updated_at or row.created_at
             if not execution and last:
-                if last.tzinfo is None:
-                    last = last.replace(tzinfo=timezone.utc)
-                if (now() - last).total_seconds() < (300 if row.status == "pending" else 900):
+                grace = 300 if row.status == "pending" else 900
+                if (now() - as_utc(last)).total_seconds() < grace:
                     continue
             # No process handle is ever fabricated for legacy detached jobs.
             if not execution:
                 execution = {"attempt_id": uuid.uuid4().hex, "phase": "unknown"}
-            execution.update(
-                owner=OWNER, lease_until=(now() + timedelta(seconds=LEASE_SECONDS)).isoformat()
-            )
-            meta["execution"] = execution
-            row.extra_data = meta
-            flag_modified(row, "extra_data")
+            execution.update(owner=OWNER, lease_until=_lease_until())
+            _store_execution(row, meta, execution)
             claimed.append(row.job_id)
         db.commit()
     return claimed
@@ -156,9 +150,5 @@ def claim_expired():
 def take_control(jid, attempt):
     """Cancellation explicitly transfers control after callback rights are revoked."""
     return save_execution(
-        jid,
-        attempt,
-        require_owner=False,
-        owner=OWNER,
-        lease_until=(now() + timedelta(seconds=LEASE_SECONDS)).isoformat(),
+        jid, attempt, require_owner=False, owner=OWNER, lease_until=_lease_until()
     )

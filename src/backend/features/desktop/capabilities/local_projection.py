@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
-from sqlalchemy import inspect as inspect_model
+from sqlalchemy import inspect
 from features.desktop.capabilities import skill_publication
 from features.desktop.capabilities import skill_views
 
@@ -14,29 +14,24 @@ from core.capabilities.constants import SKILL_MD_NAME
 
 _lock = threading.RLock()
 
-
 def sync_local_skills() -> None:
     if not capabilities_enabled():
         return
     from core.db.models import AdminSkill
     from core.capabilities.skills.binary_files import decode_binary, is_binary_value
     from core.capabilities.manifest_protocol import skill_content_hash
-
     from features.desktop.local.management_migration import migrate
     migrate()
     owners = set()
     with _lock:
         with registry._session() as db:
-            from sqlalchemy import inspect
-
-            if not inspect(db.get_bind()).has_table(inspect_model(AdminSkill).local_table.name):
+            if not inspect(db.get_bind()).has_table(inspect(AdminSkill).local_table.name):
                 return
             rows = db.query(AdminSkill).order_by(AdminSkill.skill_id).all()
             # 混合模式：本机业务库里的插件整体不参与（见 plugin_service.list_installed），
             # 它们的技能同样不投影——否则会和云端同步下来的同名技能抢运行名。用户自建的
             # 技能没有归属插件，照常投影：那是他自己的东西，只有这台机器上有。
             from features.desktop.capabilities import device_catalog
-
             hybrid = device_catalog.active()
             definitions: list[dict[str, Any]] = [
                 {
@@ -60,10 +55,7 @@ def sync_local_skills() -> None:
             existing = registry.get(registry.install_id("skill", "local", sid))
             if existing is not None and not existing.payload.get("from_db"):
                 from core.harness.capability_errors import NameConflict
-
-                raise NameConflict(
-                    "local upload key collides with an independent installation", runtime_name=sid
-                )
+                raise NameConflict("local upload key collides with an independent installation", runtime_name=sid)
             live[sid] = owner
             if owner:
                 owners.add(owner)
@@ -95,9 +87,8 @@ def sync_local_skills() -> None:
                 payload_update={"runtime_dependencies": definition["runtime_dependencies"]},
             )
         for inst in registry.list_installations(kind="skill", profile_id="local"):
-            if inst.payload.get("from_db") and inst.key not in live:
-                if inst.payload.get("owner_user_id"):
-                    owners.add(inst.payload["owner_user_id"])
+            if inst.payload.get("from_db") and inst.key not in live and inst.payload.get("owner_user_id"):
+                owners.add(inst.payload["owner_user_id"])
         skill_publication.prune_local(live)
     # Views depend on identity; do not hold the projection lock while resolving it.
     skill_views.rebuild_views(None)

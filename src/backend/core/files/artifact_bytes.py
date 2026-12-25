@@ -13,27 +13,17 @@ def download_artifact_bytes(
     log_prefix: str,
     user_id: Optional[str] = None,
 ) -> Optional[bytes]:
-    """Resolve an artifact's storage key and download its raw bytes.
+    """An artifact's raw bytes, or None on any failure (logged at WARNING).
 
-    Returns None on any failure (missing artifact, storage error, etc.) and
-    logs at WARNING. Used by the image and xlsx-preview hook branches that
-    both need raw bytes (not parsed text).
+    Used by the image and xlsx-preview hook branches, which need bytes, not parsed text.
 
-    When ``user_id`` is supplied, the artifact's owner is verified via
-    :func:`load_artifact_meta` before any storage round-trip. This is the
-    defense-in-depth gate for hook-level reads: the agent context is built
-    from ``request.attachments[].file_id`` (client-supplied), and the
-    backend boundary doesn't re-verify ownership before reaching the
-    hook. Without this check, a forged ``file_id`` belonging to another
-    user would have its raw bytes downloaded and silently materialized
-    into the agent's memory (image base64 or xlsx preview block). The
-    matching ``fetch_parsed_text`` already does the same check for parsed
-    text — this brings the binary paths to parity.
+    With ``user_id``, ownership is checked before any storage round-trip: hooks take
+    ``file_id`` from the client-supplied ``request.attachments[]``, and no earlier boundary
+    re-verifies it, so a forged id would otherwise put another user's file into the agent's
+    context. (``fetch_parsed_text`` does the same check for parsed text.)
 
-    ``user_id=None`` preserves the legacy "trust the caller" behavior
-    used by ``core.llm.tools.read_artifact_tool._probe_xlsx_sheet_names`` /
-    ``_probe_pptx_slide_count`` where ``fetch_parsed_text(user_id=...)``
-    is the authoritative gate downstream.
+    ``user_id=None`` trusts the caller; only for probes in
+    ``core.llm.tools.read_artifact_tool`` gated downstream by ``fetch_parsed_text(user_id=...)``.
     """
     from core.files.artifacts.reader import load_artifact_meta, resolve_artifact_storage
     from core.infra.exceptions import StorageError

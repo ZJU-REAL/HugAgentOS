@@ -5,13 +5,13 @@ from __future__ import annotations
 import asyncio
 import inspect
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from types import MappingProxyType
 from typing import Any
 
-from core.harness.events import Event, EventSink, freeze_value, thaw_value
+from core.harness.events import Event, EventSink, freeze_value
 from core.harness.observation_writer import observation_writer
 from core.harness.usage import AttemptUsage, UsageAttempt, UsageRecorder, record_attempt_batch
 
@@ -66,6 +66,63 @@ STAGE_MUTABLE_FIELDS: Mapping[HookStage, frozenset[str]] = MappingProxyType(
 )
 
 
+class Deferred:
+    """A payload field the bus builds only when a hook reads it.
+
+    The builder runs at most once; its result is frozen and shared by every
+    invocation derived from the one that carries it.
+    """
+
+    __slots__ = ("_build", "_value")
+
+    def __init__(self, build: Callable[[], Any]) -> None:
+        self._build: Callable[[], Any] | None = build
+        self._value: Any = None
+
+    def value(self) -> Any:
+        if self._build is not None:
+            self._value = freeze_value(self._build())
+            self._build = None
+        return self._value
+
+
+class InvocationData(Mapping[str, Any]):
+    """Read-only stage payload whose deferred fields resolve on first read."""
+
+    __slots__ = ("_fields",)
+
+    def __init__(self, data: Mapping[str, Any]) -> None:
+        self._fields = {
+            str(key): value if isinstance(value, Deferred) else freeze_value(value)
+            for key, value in data.items()
+        }
+
+    def __getitem__(self, key: str) -> Any:
+        value = self._fields[key]
+        return value.value() if isinstance(value, Deferred) else value
+
+    def __contains__(self, key: object) -> bool:
+        return key in self._fields
+
+    def __iter__(self):
+        return iter(self._fields)
+
+    def __len__(self) -> int:
+        return len(self._fields)
+
+    def __repr__(self) -> str:
+        return f"InvocationData({sorted(self._fields)})"
+
+    def overlay(self, patch: Mapping[str, Any]) -> InvocationData:
+        """Replace only the patched fields; every other field is shared as-is.
+
+        ``patch`` values must already be frozen (a ``Decision`` freezes its patch).
+        """
+        merged = InvocationData({})
+        merged._fields = {**self._fields, **{str(key): value for key, value in patch.items()}}
+        return merged
+
+
 @dataclass(frozen=True)
 class Invocation:
     run_id: str
@@ -73,6 +130,12 @@ class Invocation:
     operation_name: str
     data: Mapping[str, Any] = field(default_factory=dict)
     metadata: Mapping[str, Any] = field(default_factory=dict)
+    # Fields some hook replaced; the adapter writes back exactly these.
+    patched_fields: frozenset[str] = frozenset()
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.data, InvocationData):
+            object.__setattr__(self, "data", InvocationData(self.data or {}))
 
     @classmethod
     def create(
@@ -88,14 +151,20 @@ class Invocation:
             run_id=run_id,
             stage=stage,
             operation_name=operation_name,
-            data=freeze_value(data or {}),
+            data=InvocationData(data or {}),
             metadata=freeze_value(metadata or {}),
         )
 
     def patched(self, patch: Mapping[str, Any]) -> Invocation:
-        merged = thaw_value(self.data)
-        merged.update(thaw_value(patch))
-        return replace(self, data=freeze_value(merged))
+        """A successor with ``patch`` applied; only the patched fields are frozen."""
+        return self._with_frozen_patch(freeze_value(patch))
+
+    def _with_frozen_patch(self, patch: Mapping[str, Any]) -> Invocation:
+        return replace(
+            self,
+            data=self.data.overlay(patch),
+            patched_fields=self.patched_fields | frozenset(str(key) for key in patch),
+        )
 
 
 @dataclass(frozen=True)
@@ -105,6 +174,11 @@ class Decision:
     reason: str = ""
     usage: AttemptUsage = field(default_factory=AttemptUsage)
 
+    def __post_init__(self) -> None:
+        # Frozen once here; the bus applies it to the invocation without copying again.
+        if self.patch:
+            object.__setattr__(self, "patch", freeze_value(self.patch))
+
     @classmethod
     def modify(
         cls,
@@ -112,9 +186,7 @@ class Decision:
         *,
         usage: AttemptUsage | None = None,
     ) -> Decision:
-        return cls(
-            DecisionKind.MODIFY, freeze_value(patch), usage=usage or AttemptUsage()
-        )
+        return cls(DecisionKind.MODIFY, patch, usage=usage or AttemptUsage())
 
     @classmethod
     def reject(cls, reason: str) -> Decision:
@@ -180,10 +252,14 @@ class HookBus:
     ) -> None:
         self.event_sink = event_sink or EventSink()
         self.usage_recorder = usage_recorder
-        self._hooks: dict[HookStage, list[tuple[int, int, HookSpec]]] = {}
+        # Sorted buckets while assembling; immutable tuples once sealed.
+        self._hooks: Mapping[HookStage, Sequence[tuple[int, int, HookSpec]]] = {}
         self._registration_seq = 0
+        self._sealed = False
 
     def register(self, spec: HookSpec) -> None:
+        if self._sealed:
+            raise HookContractError(f"hook {spec.name} registered after the bus was sealed")
         allowed = STAGE_MUTABLE_FIELDS[spec.stage]
         if not spec.mutable_fields.issubset(allowed):
             invalid = sorted(spec.mutable_fields - allowed)
@@ -192,9 +268,21 @@ class HookBus:
                 f"{spec.stage.value}: {invalid}"
             )
         self._registration_seq += 1
-        bucket = self._hooks.setdefault(spec.stage, [])
+        bucket = self._hooks.setdefault(spec.stage, [])  # type: ignore[attr-defined]
         bucket.append((spec.priority, self._registration_seq, spec))
         bucket.sort(key=lambda item: (item[0], item[1]))
+
+    def seal(self) -> None:
+        """Freeze the stage inventory once assembly has registered every hook.
+
+        Stages are then answered from immutable tuples, and adapters may rely on
+        ``has_hooks`` to skip building payloads for stages nobody observes.
+        """
+        self._hooks = MappingProxyType({stage: tuple(bucket) for stage, bucket in self._hooks.items()})
+        self._sealed = True
+
+    def has_hooks(self, stage: HookStage) -> bool:
+        return stage in self._hooks
 
     def registered_specs(self) -> tuple[HookSpec, ...]:
         """Expose the ordered policy inventory without mutable registry internals."""
@@ -243,7 +331,7 @@ class HookBus:
                         )
                     if "tool_result" in decision.patch and current.data.get("result_exposed"):
                         raise HookContractError("cannot rewrite an exposed tool result")
-                    current = current.patched(decision.patch)
+                    current = current._with_frozen_patch(decision.patch)
                 if decision.kind in {DecisionKind.REJECT, DecisionKind.PAUSE}:
                     terminal = decision
             except asyncio.CancelledError as exc:

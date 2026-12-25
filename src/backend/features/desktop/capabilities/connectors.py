@@ -1,14 +1,4 @@
-"""Connector (MCP) kind: candidates keyed by ``server_id``, explicit binding choice.
-
-A connector's identity is the namespaced ``server_id`` the platform registered
-for it (``{plugin-slug}-{server}`` for plugin-provided servers). That id is the
-only name in play here: the resolver decides, per ``server_id``, which binding
-this device uses — the cloud gateway (the bridged account's manifest), a device
-catalog row, or a ``mcp.json`` local declaration. The cloud binding is the
-account-level candidate and wins a same-id clash unless the user chose otherwise
-(name preference). Nothing is silently replaced: the losing binding
-is reported as shadowed.
-"""
+"""Connector (MCP) kind: candidates keyed by ``server_id``, explicit binding choice."""
 
 from __future__ import annotations
 
@@ -26,19 +16,12 @@ _DB_PATH = Path("<db>")
 _lock = threading.Lock()
 _last: Optional[Resolution] = None
 
-
 def db_candidates(
     server_ids: Iterable[str], enabled_ids: Set[str], *, user_id: Optional[str] = None
 ) -> List[Candidate]:
-    """Device catalog and retained owned packages, keyed by registered server ID.
-
-    Modern packages retain their MCP declarations without creating admin rows.
-    Include those authorized declarations in every device binding resolution;
-    the caller's enabled-ID allowlist still controls their ambient availability.
-    """
+    """Device catalog and retained owned packages, keyed by registered server ID."""
     from features.desktop.capabilities.local_plugin_runtime import configs
     from features.desktop.capabilities.skill_account import current_local_user_id
-
     selected_user = user_id if user_id is not None else current_local_user_id()
     ids = set(server_ids) | set(configs(selected_user))
     out: List[Candidate] = []
@@ -59,10 +42,7 @@ def db_candidates(
         )
     return out
 
-
-def cloud_candidates(
-    profile: str, servers: Iterable[Dict[str, Any]], enabled: Dict[str, bool]
-) -> List[Candidate]:
+def cloud_candidates(profile: str, servers: Iterable[Dict[str, Any]], enabled: Dict[str, bool]) -> List[Candidate]:
     out: List[Candidate] = []
     for s in servers:
         sid = str(s["server_id"])
@@ -86,7 +66,6 @@ def cloud_candidates(
         )
     return out
 
-
 def json_candidates(local_servers: Dict[str, Dict[str, Any]]) -> List[Candidate]:
     out: List[Candidate] = []
     for sid, entry in local_servers.items():
@@ -108,24 +87,18 @@ def json_candidates(local_servers: Dict[str, Dict[str, Any]]) -> List[Candidate]
         )
     return out
 
-
 def server_id_of(candidate: Candidate) -> str:
     return candidate.install_id.split(":", 2)[2]
-
 
 def resolve_bindings(candidates: List[Candidate], *, user_id: Optional[str] = None) -> Resolution:
     """Resolve exact source bindings without deployment-specific tool filters."""
     from features.desktop.capabilities.skill_account import current_local_user_id
-
     selected_user_id = user_id if user_id is not None else current_local_user_id()
-    res = resolve(
-        KIND_MCP, candidates, preferences=registry.preferences(KIND_MCP, user_id=selected_user_id)
-    )
+    res = resolve(KIND_MCP, candidates, preferences=registry.preferences(KIND_MCP, user_id=selected_user_id))
     with _lock:
         global _last
         _last = res
     return res
-
 
 def last_resolution() -> Optional[Resolution]:
     with _lock:

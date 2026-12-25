@@ -34,18 +34,7 @@ def success_response(
     code: int = 10000,
     trace_id: Optional[str] = None
 ) -> Dict[str, Any]:
-    """
-    Create a success response.
-
-    Args:
-        data: Response data
-        message: Success message
-        code: Business status code (default 10000 for success)
-        trace_id: Optional trace ID
-
-    Returns:
-        Standard API response dict
-    """
+    """Standard API success envelope; ``code`` is the business status code."""
     return {
         "code": code,
         "message": message,
@@ -71,30 +60,10 @@ def error_response(
     status_code: int = 500,
     trace_id: Optional[str] = None
 ) -> JSONResponse:
-    """
-    Create an error response.
-
-    Args:
-        code: Business error code
-        message: Error message
-        data: Additional error data
-        status_code: HTTP status code
-        trace_id: Optional trace ID
-
-    Returns:
-        JSONResponse with error details
-    """
-    response_data = {
-        "code": code,
-        "message": message,
-        "data": data or {},
-        "trace_id": trace_id or generate_trace_id(),
-        "timestamp": int(utc_now().timestamp() * 1000)
-    }
-
+    """Standard API error envelope; ``code`` is the business code, ``status_code`` the HTTP one."""
     return JSONResponse(
         status_code=status_code,
-        content=response_data
+        content=success_response(data or {}, message, code, trace_id),
     )
 
 
@@ -110,20 +79,7 @@ def paginated_response(
     message: str = "Success",
     trace_id: Optional[str] = None
 ) -> Dict[str, Any]:
-    """
-    Create a paginated response.
-
-    Args:
-        items: List of items for current page
-        page: Current page number (1-indexed)
-        page_size: Items per page
-        total_items: Total number of items
-        message: Success message
-        trace_id: Optional trace ID
-
-    Returns:
-        Standard API response with pagination metadata
-    """
+    """Success envelope with ``items`` and pagination metadata (``page`` is 1-indexed)."""
     total_pages = (total_items + page_size - 1) // page_size
 
     data = {

@@ -76,46 +76,30 @@ def skill_layer_state(db) -> Tuple[Optional[datetime], int]:
     return last, int(in_flight or 0)
 
 
-def check_pace(db, *, tenant_id: str, layer: str = "skill") -> None:
-    """Enforce the multi-timescale gate the design declares.
+def check_pace(db) -> None:
+    """Refuse a skill activation that breaks the ``timescales`` cadence.
 
-    Skills sit on an hours-to-days cadence so the system does not become
-    non-stationary. That was a documented number with no enforcement: nothing
-    consulted ``timescales`` before writing a live asset, so ten activations
-    could land in one minute and no metric movement afterwards would be
-    attributable to any of them.
+    Without it several activations could land together and no later metric movement
+    would be attributable to any of them.
     """
+    from core.evolution.constants import ASSET_SKILL
     from core.evolution.cycle.timescales import RateLimiter
 
     last, in_flight = skill_layer_state(db)
     limiter = RateLimiter(frozen=is_frozen(db))
     if last is not None:
-        limiter.last_activation[layer] = last
-    allowed, reason = limiter.may_activate(
-        layer, tenant=tenant_id or "default", concurrent_activations=in_flight
-    )
+        limiter.last_activation[ASSET_SKILL] = last
+    allowed, reason = limiter.may_activate(ASSET_SKILL, concurrent_activations=in_flight)
     if not allowed:
         raise activation_types.ActivationError("pace_limited", f"节奏闸门拒绝本次激活：{reason}")
 
 
-def entry_stage(
-    candidate,
-    *,
-    approver: str,
-    force: bool,
-    owner_user_id: Optional[str],
-) -> Tuple[str, int]:
+def entry_stage(candidate, *, force: bool, owner_user_id: Optional[str]) -> Tuple[str, int]:
     """The stage this candidate has actually earned, and its traffic share.
 
-    Previously every activation wrote ``active`` at 100%, whatever the risk tier
-    said. ``ir.MIN_VERIFICATION`` declares that a high-risk change owes replay,
-    shadow, canary *and* human approval before going live, and a brand-new
-    skill is exactly that tier — so the old behaviour skipped two of the four
-    stages its own IR demanded.
-
-    A personal activation is the one case that legitimately goes straight live:
-    its blast radius is one consenting user, and the ramp exists to bound blast
-    radius. It is recorded as scoped rather than as full traffic.
+    ``ir.MIN_VERIFICATION`` decides which stages a risk tier owes before going live.
+    A personal activation is the one case that goes straight live: its blast radius
+    is one consenting user. It is recorded as scoped rather than as full traffic.
     """
     from core.evolution.ir import required_verification
     from core.evolution.constants import ACTIVE, REPLAY_PASSED, RISK_LOW, SHADOW

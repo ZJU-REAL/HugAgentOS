@@ -10,15 +10,7 @@
 
 pub const UNSUPPORTED: &str = "The native credential store is only available on Windows and macOS";
 
-pub fn read(service: &str, key: &str) -> Result<Option<String>, String> {
-    platform::read(service, key)
-}
-pub fn write(service: &str, key: &str, token: &str) -> Result<(), String> {
-    platform::write(service, key, token)
-}
-pub fn delete(service: &str, key: &str) -> Result<(), String> {
-    platform::delete(service, key)
-}
+pub use platform::{delete, read, write};
 
 #[cfg(target_os = "windows")]
 mod platform {

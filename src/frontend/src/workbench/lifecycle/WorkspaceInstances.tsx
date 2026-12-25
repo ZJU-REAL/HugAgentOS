@@ -1,5 +1,4 @@
 import {DiagnosticFailure} from '../DiagnosticFailure';
-import {workspaceFailureCode} from '../workspaceFailureCode';
 import {Component,useEffect,useMemo,type ReactNode} from 'react';
 import {t} from '../../i18n';
 import {HostNotice} from '../ui';
@@ -18,9 +17,7 @@ interface Props<T> {
  ownerScope:string;
  load:(identity:InstanceIdentity,signal:AbortSignal,instanceId:string,moduleId?:string)=>Promise<T>;
  render:(instance:ApplicationInstance<T>,extension:StateExtension,actions:InstanceActions)=>ReactNode;
- onDispose:(instance:ApplicationInstance<T>)=>void;
  onBlocked:(current:InstanceIdentity|undefined)=>void;
- confirmDiscard?:(instance:ApplicationInstance<T>)=>boolean|Promise<boolean>;
  /** Loading is not revocation. Validate only against authoritative catalog evidence. */
  validate:(instance:ApplicationInstance<T>)=>boolean;
  register?:(instance:ApplicationInstance<T>,revoke:()=>void)=>()=>void;
@@ -39,10 +36,7 @@ class OwnedWorkspaceInstances<T> extends Component<Props<T>,{entries:readonly Ap
  private schemas=new Map<string,string|undefined>();
  private mounted=false;
  private unsubscribe:(()=>void)|undefined;
- private pool=new InstancePool<T>({
-  confirmDiscard:entry=>this.props.confirmDiscard?.(entry)??confirmDiscard(),
-  dispose:entry=>this.props.onDispose(entry),
- });
+ private pool=new InstancePool<T>(confirmDiscard);
  private beforeUnload=(event:BeforeUnloadEvent)=>{
   if(this.pool.snapshot().some(entry=>entry.dirty)){event.preventDefault();event.returnValue='';}
  };
@@ -100,4 +94,10 @@ function RetainedInstance<T>({entry,pool,schemaVersion,render,register}:{
   {entry.error===undefined && entry.value===undefined && <HostNotice tone="loading" placement="page">{t('正在加载插件模块…')}</HostNotice>}
   {entry.value!==undefined && entry.error===undefined && render(entry,extension,actions)}
  </section>;
+}
+
+function workspaceFailureCode(value:unknown):'bridge_timeout'|'page_failed'|undefined {
+ if(value==='bridge_timeout')return 'bridge_timeout';
+ if(value==='page_failed'||value==='host_incompatible'||value==='invalid_message')return 'page_failed';
+ return undefined;
 }

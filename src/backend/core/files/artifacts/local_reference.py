@@ -1,5 +1,4 @@
 """Live references to local project and session files."""
-
 from __future__ import annotations
 
 import mimetypes
@@ -31,26 +30,24 @@ def project_file_path(path: str, scope, user_id: str | None, session_id: str | N
     return to_physical_path(path, user_id, session_id=session_id, scope=scope)
 
 
-def _allows_live_access(
-    path: str, user_id: str, action: str = "read", chat_id: str | None = None
-) -> bool:
-    from core.sandbox.permissions.dispatch_models import CURRENT_PERMISSION_TICKET
-    from core.sandbox.permissions.account import resolve_work_approval_mode
-    from core.sandbox.workspace.paths import WORKSPACE
-    from core.sandbox.permissions.evaluator import evaluate_local_path
-    from core.harness.registry.local_files import grants_for_gate, policy_for_gate
+def _allows_live_access(path: str, user_id: str, action: str = "read", chat_id: str | None = None) -> bool:
     import os
+    from core.harness.registry.local_files import security_for_gate
+    from core.sandbox.permissions.account import resolve_work_approval_mode
+    from core.sandbox.permissions.dispatch_models import CURRENT_PERMISSION_TICKET
+    from core.sandbox.permissions.evaluator import evaluate_local_path
+    from core.sandbox.workspace.paths import WORKSPACE
 
     try:
-        # Session files belong to their chat; project files to the running tool's lease.
         mode = resolve_work_approval_mode(user_id, chat_id)
     except ValueError:
         return False  # A revoked client-session lease never falls back to the account.
+    grants, policy = security_for_gate(mode)
     verdict = evaluate_local_path(
         path,
         intent=action,
-        grants=grants_for_gate(),
-        policy=policy_for_gate(mode),
+        grants=grants,
+        policy=policy,
         workspace_root=WORKSPACE,
         platform="windows" if os.name == "nt" else "posix",
     )
@@ -58,52 +55,68 @@ def _allows_live_access(
     return verdict.decision == "allow" or bool(ticket and ticket.active and ticket.authorizes_path(path, action))
 
 
+def _build_reference_item(identity: str, source: Path, size: int, name: str, metadata: dict) -> dict:
+    from core.files.artifacts.store import _now_iso
+
+    return {
+        "file_id": PREFIX + uuid5(NAMESPACE_URL, identity).hex,
+        "name": name.strip() or source.name,
+        "mime_type": mimetypes.guess_type(source.name)[0] or "application/octet-stream",
+        "size": size,
+        "path": str(source),
+        "created_at": _now_iso(),
+        "metadata": metadata,
+    }
+
+
+def _resolve_under_root(
+    item: dict, root: Path, expected_root: str, relative_path: str, user_id: str, *, chat_id: str | None = None
+) -> dict | None:
+    if str(root) != expected_root:
+        return None
+    source = (root / relative_path).resolve()
+    if not source.is_relative_to(root) or not source.is_file():
+        return None
+    if not _allows_live_access(str(source), user_id, chat_id=chat_id):
+        return None
+    return {**item, "path": str(source), "size": source.stat().st_size}
+
+
 def reference_project_file(path: str, *, scope, user_id: str, name: str = "") -> dict:
     from core.config.local_mode import local_mode_enabled
     from core.db.engine import SessionLocal
+    from core.files.artifacts.store import _record_artifact
     from core.projects.source import ProjectSourceService
-    from core.files.artifacts.store import _record_artifact, _now_iso
+    from core.sandbox.permissions.dispatch_models import require_local_path_permission
 
     if not local_mode_enabled() or not scope or not scope.is_local or not user_id:
         raise HTTPException(400, "仅本机项目支持按文件路径交付")
     with SessionLocal() as db:
-        project = ProjectSourceService(db).authorized_project(
-            scope.project_id, user_id, write=False
-        )
+        project = ProjectSourceService(db).authorized_project(scope.project_id, user_id, write=False)
         root = _project_root(project)
         if not scope.local_path or root != Path(scope.local_path).expanduser().resolve():
             raise HTTPException(409, "项目目录已变更，请重新打开会话")
         source = Path(path).expanduser()
-        if not source.is_absolute():
-            source = root / source
-        source = source.resolve()
+        source = (source if source.is_absolute() else root / source).resolve()
         if not source.is_relative_to(root):
             raise HTTPException(403, "文件必须位于当前本机项目目录内")
         if not source.is_file():
             raise HTTPException(404, "文件已移动或删除")
-        from core.sandbox.permissions.dispatch_models import require_local_path_permission
-
         require_local_path_permission(str(source), "read")
         relative = source.relative_to(root).as_posix()
-        # Identity includes the bound root: rebinding cannot redirect historical cards.
-        fid = (
-            PREFIX + uuid5(NAMESPACE_URL, f"{user_id}\0{scope.project_id}\0{root}\0{relative}").hex
-        )
-        item = {
-            "file_id": fid,
-            "name": name.strip() or source.name,
-            "mime_type": mimetypes.guess_type(source.name)[0] or "application/octet-stream",
-            "size": source.stat().st_size,
-            "path": str(source),
-            "created_at": _now_iso(),
-            "metadata": {
+        item = _build_reference_item(
+            f"{user_id}\0{scope.project_id}\0{root}\0{relative}",
+            source,
+            source.stat().st_size,
+            name,
+            {
                 "user_id": user_id,
                 "source": "local_project_reference",
                 "project_id": scope.project_id,
                 "project_root": str(root),
                 "relative_path": relative,
             },
-        }
+        )
     _record_artifact(item)
     return item
 
@@ -121,18 +134,10 @@ def resolve_project_reference(item: dict) -> dict | None:
         return resolve_session_reference(item)
     try:
         with SessionLocal() as db:
-            project = ProjectSourceService(db).authorized_project(
-                meta["project_id"], meta["user_id"], write=False
+            project = ProjectSourceService(db).authorized_project(meta["project_id"], meta["user_id"], write=False)
+            return _resolve_under_root(
+                item, _project_root(project), meta["project_root"], meta["relative_path"], meta["user_id"]
             )
-            root = _project_root(project)
-            if str(root) != meta["project_root"]:
-                return None
-            source = (root / meta["relative_path"]).resolve()
-            if not source.is_relative_to(root) or not source.is_file():
-                return None
-            if not _allows_live_access(str(source), meta["user_id"]):
-                return None
-            return {**item, "path": str(source), "size": source.stat().st_size}
     except (HTTPException, KeyError, OSError, ValueError):
         return None
 
@@ -142,7 +147,6 @@ def is_project_file_path(path: str, scope) -> bool:
         return False
     root = Path(scope.local_path).expanduser().resolve()
     source = Path(path).expanduser()
-    # Retain lexical membership so an escaping link is rejected, not exported.
     return source.absolute().is_relative_to(root) or source.resolve().is_relative_to(root)
 
 
@@ -152,16 +156,14 @@ def authorized_reference(file_id: str, user_id: str | None) -> dict | None:
     if not user_id or not is_local_file_ref(file_id):
         return None
     item = get_artifact(file_id)
-    if not item or item["metadata"].get("user_id") != user_id:
-        return None
-    return item
+    return item if item and item["metadata"].get("user_id") == user_id else None
 
 
 def overwrite_reference(file_id: str, user_id: str, content: bytes, db) -> dict:
     import os
     import tempfile
-    from core.projects.source import ProjectSourceService
     from core.harness.registry.local_files import snapshot
+    from core.projects.source import ProjectSourceService
 
     item = authorized_reference(file_id, user_id)
     if not item:
@@ -169,15 +171,11 @@ def overwrite_reference(file_id: str, user_id: str, content: bytes, db) -> dict:
     if item["metadata"].get("reference_kind") != "session":
         ProjectSourceService(db).authorized_project(item["metadata"]["project_id"], user_id, write=True)
     source = Path(item["path"])
-    if not _allows_live_access(
-        str(source), user_id, "write", item["metadata"].get("session_id")
-    ):
+    if not _allows_live_access(str(source), user_id, "write", item["metadata"].get("session_id")):
         raise HTTPException(403, "项目文件夹未授权写入，请在本地权限中调整")
     temporary = None
     try:
-        with tempfile.NamedTemporaryFile(
-            dir=source.parent, prefix=".canvas-save-", delete=False
-        ) as stream:
+        with tempfile.NamedTemporaryFile(dir=source.parent, prefix=".canvas-save-", delete=False) as stream:
             temporary = Path(stream.name)
             stream.write(content)
             stream.flush()
@@ -203,9 +201,9 @@ def overwrite_reference(file_id: str, user_id: str, content: bytes, db) -> dict:
 def reference_local_file(path: str, *, scope, user_id: str, session_id: str | None, name: str = "") -> dict:
     from core.config.local_mode import local_mode_enabled
     from core.config.settings import settings
-    from core.sandbox.workspace.resolution import workspace_directory
+    from core.files.artifacts.store import _write_record_local
     from core.sandbox.permissions.dispatch_models import require_local_path_permission
-    from core.files.artifacts.store import _write_record_local, _now_iso
+    from core.sandbox.workspace.resolution import workspace_directory
 
     if not local_mode_enabled():
         raise HTTPException(400, "仅本机模式支持按文件路径交付")
@@ -224,15 +222,12 @@ def reference_local_file(path: str, *, scope, user_id: str, session_id: str | No
     if size > settings.sandbox.artifact_max_bytes:
         raise HTTPException(413, "文件超过交付大小限制")
     relative = source.relative_to(root).as_posix()
-    identity = f"{user_id}\0session\0{session_id}\0{root}\0{relative}"
-    item = {
-        "file_id": PREFIX + uuid5(NAMESPACE_URL, identity).hex,
-        "name": name.strip() or source.name,
-        "mime_type": mimetypes.guess_type(source.name)[0] or "application/octet-stream",
-        "size": size,
-        "path": str(source),
-        "created_at": _now_iso(),
-        "metadata": {
+    item = _build_reference_item(
+        f"{user_id}\0session\0{session_id}\0{root}\0{relative}",
+        source,
+        size,
+        name,
+        {
             "source": "local_project_reference",
             "reference_kind": "session",
             "user_id": user_id,
@@ -240,7 +235,7 @@ def reference_local_file(path: str, *, scope, user_id: str, session_id: str | No
             "session_root": str(root),
             "relative_path": relative,
         },
-    }
+    )
     _write_record_local(item)
     return item
 
@@ -251,13 +246,8 @@ def resolve_session_reference(item: dict) -> dict | None:
     meta = item.get("metadata") or {}
     try:
         root = Path(workspace_directory(meta["session_id"])).resolve()
-        if str(root) != meta["session_root"]:
-            return None
-        source = (root / meta["relative_path"]).resolve()
-        if not source.is_relative_to(root) or not source.is_file():
-            return None
-        if not _allows_live_access(str(source), meta["user_id"], chat_id=meta["session_id"]):
-            return None
-        return {**item, "path": str(source), "size": source.stat().st_size}
+        return _resolve_under_root(
+            item, root, meta["session_root"], meta["relative_path"], meta["user_id"], chat_id=meta["session_id"]
+        )
     except (HTTPException, KeyError, OSError, ValueError):
         return None

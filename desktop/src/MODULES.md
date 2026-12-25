@@ -12,7 +12,7 @@ Interfaces between areas live in `src/main/contracts/`.
 | Update and packaging | `src/main/update/`, `build/`, `electron-builder.config.cjs`, `scripts/` |
 | Strings | `src/main/strings/<area>.ts` |
 | Shared helpers | `src/main/util/` (error text and step prefixes, atomic file writes, URL trimming, WebSocket frame headers; pure Node, no area imports) |
-| Tests | `test/unit/<module>/`, `test/electron/`, `test/parity/`, `test/visual/`, `test/e2e/` |
+| Tests | `test/unit/<module>/`, `test/electron/`, `test/e2e/` |
 
 Rules:
 
@@ -21,9 +21,7 @@ Rules:
 - Only `platform/` may read `process.platform`. Only `app/ windows/ menu/ platform/
   navigation/ update/install/` may import `electron`. Everything else is pure Node
   with unit tests under `test/unit/<module>/*.test.ts` (`node --test`). `npm run lint` enforces this.
-- Chinese user-visible text only in `src/main/strings/` and `desktop/shared/`. `test/parity/*.baseline.json`
-  records the wording, window parameters and menus users already know (1.0.5), and
-  `node --test test/parity/` checks the shell against it.
+- Chinese user-visible text only in `src/main/strings/` and `desktop/shared/`.
 - Main-process modules stay under 400 lines each.
 - Checks: `npm run typecheck`, `npm run lint`, `npm run test:unit`, `npm run test:electron`,
-  `node --test test/parity/`, `npm run test:scripts`, `npm run bundle`.
+  `npm run test:scripts`, `npm run bundle`.

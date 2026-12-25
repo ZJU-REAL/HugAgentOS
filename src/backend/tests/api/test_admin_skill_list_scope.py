@@ -14,7 +14,7 @@ from sqlalchemy.pool import StaticPool
 from api.routes.v1 import admin_skills
 from core.capabilities.skills.backends import CompositeBackend, DatabaseBackend, FilesystemBackend
 from core.capabilities.skills.loader import MultiSourceSkillLoader
-from core.db.models import AdminSkill
+from core.db.models import AdminSkill, ContentBlock
 
 
 @pytest.fixture
@@ -23,6 +23,7 @@ def skill_api(monkeypatch, tmp_path):
         "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
     )
     AdminSkill.__table__.create(engine)
+    ContentBlock.__table__.create(engine)  # skill writes move the capability revision
     sessions = sessionmaker(bind=engine)
     monkeypatch.setattr(
         DatabaseBackend, "_get_session_and_model", lambda self: (sessions, AdminSkill)
@@ -100,19 +101,12 @@ def test_list_shows_global_skills_and_hides_private_and_plugin_skills(skill_api)
         "global-off",
         "global-pending",
     }
+    # Hiding a private skill here must not drop it from the runtime loader.
+    assert "private-ready" in admin_skills.get_skill_loader().load_all_metadata()
     assert listed["builtin-on"]["is_enabled"] is True
     assert listed["builtin-off"]["is_enabled"] is False
     assert listed["global-on"]["is_enabled"] is True
     assert listed["global-off"]["is_enabled"] is False
-
-
-def test_private_skill_is_still_loaded_for_runtime(skill_api):
-    """Hiding it from the admin list must not drop it from the loader."""
-    client, sessions = skill_api
-    _install(sessions, "private-ready", owner="user-a")
-
-    assert "private-ready" not in _listed(client)
-    assert "private-ready" in admin_skills.get_skill_loader().load_all_metadata()
 
 
 @pytest.mark.parametrize("enabled", [True, False])

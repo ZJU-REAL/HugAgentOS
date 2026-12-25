@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, message } from 'antd';
+import { Button, message, Checkbox, Input, Popover, Tooltip } from 'antd';
 import { type CatalogResponse } from '../../../api';
 import { useAuthStore } from '../../../stores';
 import { canInstallFromMarket } from '../../../utils/marketPermission';
 import { personalApi, personalRequest, errorText, type CapabilitySelection, type PersonalAgent, type PersonalCapabilityOptions } from '../api';
 import { when } from '../shared/when';
 import { t } from '../../../i18n';
-import { CapabilityField, type CapabilityItem } from './CapabilityField';
+import { ChevronRight, Plus, Search, X } from 'lucide-react';
+import { SettingField } from './SettingField';
 import { PersonalCapabilityMarkets, type CapabilityField as Field } from './PersonalCapabilityMarkets';
 
 const EMPTY: CapabilitySelection = { skill_ids: [], mcp_ids: [], plugin_ids: [] };
@@ -84,4 +85,38 @@ export function PersonalCapabilities({ agent, name, onChange }: { agent: Persona
       <Button size="small" loading={busy} onClick={() => error ? setAttempt(value => value + 1) : void persist(selection, t('同步完成'))}>{error ? t('重试') : t('重新同步')}</Button></div>}
     <PersonalCapabilityMarkets market={market} onClose={() => setMarket(undefined)} onImported={(field, id) => void imported(field, id)} />
   </div>;
+}
+
+interface CapabilityItem { id: string; name: string; /** Why it is not simply in use, in small grey type. */ note?: string }
+
+interface CapabilityFieldProps {
+  kind: string;
+  selected: CapabilityItem[];
+  options: CapabilityItem[];
+  disabled: boolean;
+  onToggle: (id: string, on: boolean) => void;
+  onMarket?: () => void;
+}
+
+/** One kind of capability: what the agent has, and a list to tick more from. A tick takes effect at once. */
+function CapabilityField({ kind, selected, options, disabled, onToggle, onMarket }: CapabilityFieldProps) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const text = query.trim().toLowerCase();
+  const found = options.filter(item => item.name.toLowerCase().includes(text));
+  const has = new Set(selected.map(item => item.id));
+  return <SettingField label={kind}>
+    <span className="pa-chips">
+      {selected.map(item => <Tooltip key={item.id} title={item.note}><span className={'pa-chip' + (item.note ? ' is-noted' : '')}>{item.name}
+        <button type="button" className="pa-bare" aria-label={t('移除 {name}', { name: item.name })} disabled={disabled} onClick={() => onToggle(item.id, false)}><X /></button></span></Tooltip>)}
+      <Popover trigger="click" placement="bottomLeft" arrow={false} open={open} onOpenChange={value => { setOpen(value); if (!value) setQuery(''); }} content={<div className="pa-picker">
+        <Input autoFocus variant="borderless" prefix={<Search />} aria-label={t('搜索{kind}', { kind })} placeholder={t('搜索{kind}', { kind })} value={query} onChange={event => setQuery(event.target.value)} />
+        <div className="pa-picker-list">{found.map(item => <Checkbox key={item.id} checked={has.has(item.id)} disabled={disabled} onChange={event => onToggle(item.id, event.target.checked)}>{item.name}</Checkbox>)}
+          {!found.length && <p className="pa-muted">{text ? t('未找到') : t('暂无可添加的{kind}', { kind })}</p>}</div>
+        {onMarket && <Button type="text" block onClick={() => { setOpen(false); onMarket(); }}><span>{t('从市场找')}</span><ChevronRight /></Button>}
+      </div>}>
+        <Button type="text" size="small" icon={<Plus />} disabled={disabled} aria-label={t('添加{kind}', { kind })}>{t('添加')}</Button>
+      </Popover>
+    </span>
+  </SettingField>;
 }

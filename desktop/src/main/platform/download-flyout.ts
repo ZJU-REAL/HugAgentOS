@@ -5,7 +5,7 @@ import path from 'node:path';
 import { langOf, uiStrings } from '../strings/ui.ts';
 import { openUserFile } from './common.ts';
 
-export interface FlyoutEntry {
+interface FlyoutEntry {
   id: number;
   fileName: string;
   savePath: string;
@@ -21,12 +21,12 @@ const MAX_ROWS = 5;
 const TOP_INSET = 40; // below the 32px title bar
 const RIGHT_INSET = 12;
 
-export function flyoutHeight(count: number): number {
+function flyoutHeight(count: number): number {
   return HEADER + ROW * Math.max(1, Math.min(count, MAX_ROWS)) + 8;
 }
 
 /** Flyout position: top-right of the parent's content area. */
-export function flyoutBounds(content: { x: number; y: number; width: number }, count: number) {
+function flyoutBounds(content: { x: number; y: number; width: number }, count: number) {
   return { x: Math.round(content.x + content.width - WIDTH - RIGHT_INSET), y: Math.round(content.y + TOP_INSET), width: WIDTH, height: flyoutHeight(count) };
 }
 

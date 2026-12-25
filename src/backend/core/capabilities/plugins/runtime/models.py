@@ -2,12 +2,35 @@
 
 from __future__ import annotations
 
-import logging
 import os
 from dataclasses import dataclass, field
-from typing import Dict, List, Set
+from typing import Any, Dict, List, Set
 
-logger = logging.getLogger(__name__)
+
+def visible_installations(db: Any, user_id: str) -> List[Any]:
+    """The ``InstalledPlugin`` rows a user sees: their own and the global ones."""
+    from core.db.models import InstalledPlugin
+    from sqlalchemy import or_
+
+    return (
+        db.query(InstalledPlugin)
+        .filter(
+            or_(InstalledPlugin.owner_user_id == user_id, InstalledPlugin.owner_user_id.is_(None))
+        )
+        .all()
+    )
+
+
+def load_visible_installations(user_id: str) -> List[Any]:
+    """:func:`visible_installations` in a session of its own (blocking).
+
+    The rows come back detached and are only read, so the two resolvers of one
+    turn (sticky restore and progressive deferral) can share this single read.
+    """
+    from core.db.engine import SessionLocal
+
+    with SessionLocal() as db:
+        return visible_installations(db, user_id)
 
 
 def progressive_plugin_loading_enabled() -> bool:

@@ -1,91 +1,90 @@
 """Product branding and page configuration stored as content."""
 from __future__ import annotations
+
 import re
 from datetime import datetime, timezone
 from typing import Any
+
+from sqlalchemy.orm import Session
+
 from core.config.settings import settings
 from core.db.models import ContentBlock
-from sqlalchemy.orm import Session
-from core.files.content import content_blocks_constants
 from core.files.constants import DICT_PAYLOAD_BLOCKS
+from core.files.content import content_blocks_constants
+
+
+def _page_config_row(db: Session) -> ContentBlock | None:
+    return db.query(ContentBlock).filter(ContentBlock.id == "page_config").first()
+
+
+def _commit_page_config(db: Session, row: ContentBlock, payload: dict[str, Any]) -> None:
+    from sqlalchemy.orm.attributes import flag_modified
+
+    row.payload = payload
+    row.updated_at = datetime.now(timezone.utc)
+    row.updated_by = "system_seed"
+    flag_modified(row, "payload")
+    db.commit()
+
+
+def _read_page_config_payload() -> dict[str, Any]:
+    from core.db.engine import SessionLocal
+
+    with SessionLocal() as db:
+        row = _page_config_row(db)
+        payload = row.payload if row else None
+        return payload if isinstance(payload, dict) else {}
+
 
 def normalize_app_config(payload: Any) -> dict[str, Any]:
-    """Normalize app_config payload to the canonical `{"apps": [...]}` shape.
-
-    An empty list (admin deleted all apps) is respected as "no apps" and no longer
-    falls back to any default entries.
-    """
-    if not isinstance(payload, dict):
+    """Normalize app_config payload to the canonical ``{"apps": [...]}`` shape."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("apps"), list):
         return {"apps": list(content_blocks_constants.DEFAULT_APP_CONFIG["apps"])}
-
-    apps_raw = payload.get("apps")
-    if isinstance(apps_raw, list):
-        apps: list[dict[str, Any]] = []
-        for item in apps_raw:
-            if not isinstance(item, dict):
-                continue
-            app_id = str(item.get("id") or "").strip()
-            if not app_id:
-                continue
-            apps.append(
-                {
-                    "id": app_id,
-                    "enabled": bool(item.get("enabled", True)),
-                    "name": str(item.get("name") or app_id),
-                    "description": str(item.get("description") or ""),
-                    "url": str(item.get("url") or ""),
-                    "icon": str(item.get("icon") or ""),
-                }
-            )
-        return {"apps": apps}
-
-    return {"apps": list(content_blocks_constants.DEFAULT_APP_CONFIG["apps"])}
+    apps: list[dict[str, Any]] = []
+    for item in payload["apps"]:
+        if not isinstance(item, dict) or not (app_id := str(item.get("id") or "").strip()):
+            continue
+        apps.append({
+            "id": app_id,
+            "enabled": bool(item.get("enabled", True)),
+            "name": str(item.get("name") or app_id),
+            "description": str(item.get("description") or ""),
+            "url": str(item.get("url") or ""),
+            "icon": str(item.get("icon") or ""),
+        })
+    return {"apps": apps}
 
 
 def default_payload(alias: str) -> Any:
-    if alias == "page_config":
-        return content_blocks_constants.DEFAULT_PAGE_CONFIG
-    if alias == "app_config":
-        return content_blocks_constants.DEFAULT_APP_CONFIG
-    if alias == "prompt_versions":
-        return content_blocks_constants.DEFAULT_PROMPT_VERSIONS
+    defaults = {
+        "page_config": content_blocks_constants.DEFAULT_PAGE_CONFIG,
+        "app_config": content_blocks_constants.DEFAULT_APP_CONFIG,
+        "prompt_versions": content_blocks_constants.DEFAULT_PROMPT_VERSIONS,
+    }
+    if alias in defaults:
+        return defaults[alias]
     return {} if alias in DICT_PAYLOAD_BLOCKS else []
 
 
 def seed_page_config_if_missing(db: Session) -> bool:
     """Insert default page_config row if it does not yet exist. Returns True if inserted."""
-    row = db.query(ContentBlock).filter(ContentBlock.id == "page_config").first()
-    if row:
+    if _page_config_row(db):
         return False
-    db.add(
-        ContentBlock(
-            id="page_config",
-            payload=content_blocks_constants.DEFAULT_PAGE_CONFIG,
-            updated_at=datetime.now(timezone.utc),
-            updated_by="system_seed",
-        )
-    )
+    db.add(ContentBlock(
+        id="page_config", payload=content_blocks_constants.DEFAULT_PAGE_CONFIG,
+        updated_at=datetime.now(timezone.utc), updated_by="system_seed",
+    ))
     db.commit()
     return True
 
 
 def enforce_ce_branding(db: Session) -> bool:
-    """Keep the fixed CE product identity and auth policy consistent.
-
-    ``page_config`` survives image upgrades, so merely changing the code/env
-    defaults does not repair an already-running CE instance. CE does not expose
-    the content-management console and therefore has no supported per-instance
-    branding override or self-service registration; normalize both the small
-    set of branding fields and the registration switch on startup. EE
-    deployments are never touched.
-    """
+    """Keep the fixed CE product identity and auth policy consistent on startup."""
     if settings.edition.edition != "ce":
         return False
-
-    row = db.query(ContentBlock).filter(ContentBlock.id == "page_config").first()
+    row = _page_config_row(db)
     if row is None or not isinstance(row.payload, dict):
         return False
-
     product_name = "HugAgentOS"
     payload = dict(row.payload)
     branding = dict(payload.get("branding") or {})
@@ -93,68 +92,45 @@ def enforce_ce_branding(db: Session) -> bool:
     auth = dict(payload.get("auth") or {})
     admin_header = dict(navigation.get("admin_header") or {})
     admin_platform = dict(navigation.get("admin_platform") or {})
-
     desired_branding = {
-        "product_name": product_name,
-        "product_subtitle": "AI 智能助手",
-        "page_title": product_name,
-        "hero_title": f"你好，我是 {product_name}",
+        "product_name": product_name, "product_subtitle": "AI 智能助手",
+        "page_title": product_name, "hero_title": f"你好，我是 {product_name}",
     }
-    changed = any(branding.get(key) != value for key, value in desired_branding.items())
-    changed = changed or admin_header.get("title") != f"{product_name} — 后台管理"
-    changed = changed or admin_platform.get("product_name") != product_name
-    changed = changed or auth.get("allow_register") is not False
+    changed = (
+        any(branding.get(k) != v for k, v in desired_branding.items())
+        or admin_header.get("title") != f"{product_name} — 后台管理"
+        or admin_platform.get("product_name") != product_name
+        or auth.get("allow_register") is not False
+    )
     if not changed:
         return False
-
     branding.update(desired_branding)
     admin_header["title"] = f"{product_name} — 后台管理"
     admin_platform["product_name"] = product_name
-    navigation["admin_header"] = admin_header
-    navigation["admin_platform"] = admin_platform
+    navigation.update({"admin_header": admin_header, "admin_platform": admin_platform})
     auth["allow_register"] = False
-    payload["branding"] = branding
-    payload["navigation"] = navigation
-    payload["auth"] = auth
-    row.payload = payload
-    row.updated_at = datetime.now(timezone.utc)
-    row.updated_by = "system_seed"
-    from sqlalchemy.orm.attributes import flag_modified
-
-    flag_modified(row, "payload")
-    db.commit()
+    payload.update({"branding": branding, "navigation": navigation, "auth": auth})
+    _commit_page_config(db, row, payload)
     return True
 
 
 def backfill_navigation_entries(db: Session) -> int:
-    """Patch existing page_config row to add navigation entries listed in
-    ``_NAV_BACKFILL_ENTRIES`` if they are missing.
-
-    Returns the number of *individual fields* mutated (across all entries
-    and all three locations: sidebar_items / panel_titles / panel_subtitles).
-    Zero means nothing changed (idempotent steady state).
-    """
-    row = db.query(ContentBlock).filter(ContentBlock.id == "page_config").first()
+    """Patch existing page_config row with missing navigation entries and legacy renames."""
+    row = _page_config_row(db)
     if not row:
-        return 0  # seed_page_config_if_missing handles fresh installs
+        return 0
     payload = row.payload if isinstance(row.payload, dict) else {}
     nav = payload.get("navigation")
     if not isinstance(nav, dict):
-        return 0  # malformed payload — leave it alone, admin UI will surface
-
+        return 0
     default_nav = content_blocks_constants.DEFAULT_PAGE_CONFIG["navigation"]
-
     changed = 0
     for entry in content_blocks_constants.NAV_BACKFILL_ENTRIES:
         key = entry["key"]
         bucket_field = "menu_items" if entry["bucket"] == "menu" else "sidebar_items"
         items = nav.get(bucket_field)
-        # Present in *either* list counts as placed: the operator may have moved the entry
-        # between buckets on purpose, and re-seeding it would duplicate it across both.
         already_placed = any(
-            key in value
-            for field in ("sidebar_items", "menu_items")
-            if isinstance(value := nav.get(field), list)
+            key in val for f in ("sidebar_items", "menu_items") if isinstance(val := nav.get(f), list)
         )
         if isinstance(items, list) and not already_placed:
             anchor = entry.get("insert_after")
@@ -165,16 +141,12 @@ def backfill_navigation_entries(db: Session) -> int:
                 new_items.append(key)
             nav[bucket_field] = new_items
             changed += 1
-
-        # Copy comes from DEFAULT_PAGE_CONFIG so it is never re-typed here.
         for field in ("panel_titles", "panel_subtitles"):
-            target = nav.get(field)
-            text = default_nav[field].get(key)
+            target, text = nav.get(field), default_nav[field].get(key)
             if isinstance(target, dict) and key not in target and text:
                 target[key] = text
                 changed += 1
 
-    # 旧出厂文案改名（能力中心统一表述），与上面的补齐共用一次提交
     for field, renames in content_blocks_constants.LEGACY_PANEL_TEXT_RENAMES.items():
         target = nav.get(field)
         if not isinstance(target, dict):
@@ -186,26 +158,13 @@ def backfill_navigation_entries(db: Session) -> int:
 
     if changed:
         payload["navigation"] = nav
-        row.payload = payload
-        row.updated_at = datetime.now(timezone.utc)
-        # Mark updated_by so audit can distinguish automatic backfill vs manual edits
-        row.updated_by = "system_seed"
-        # SQLAlchemy JSONB does not auto-detect mutation — flag explicitly
-        from sqlalchemy.orm.attributes import flag_modified
-
-        flag_modified(row, "payload")
-        db.commit()
+        _commit_page_config(db, row, payload)
     return changed
 
 
 def backfill_login_logo(db: Session) -> bool:
-    """Give a page_config saved before ``branding.login_logo_url`` existed an explicit value.
-
-    A rebranded site (custom ``logo_url``) gets ``""``, meaning "use the sidebar logo", so its
-    login page never falls back to the stock wordmark; a stock site gets the default wordmark.
-    Runs at startup and after a snapshot import; returns whether the row changed.
-    """
-    row = db.query(ContentBlock).filter(ContentBlock.id == "page_config").first()
+    """Ensure ``branding.login_logo_url`` has an explicit value on older page_config rows."""
+    row = _page_config_row(db)
     payload = row.payload if row and isinstance(row.payload, dict) else None
     branding = payload.get("branding") if payload else None
     if not isinstance(branding, dict) or "login_logo_url" in branding:
@@ -213,22 +172,12 @@ def backfill_login_logo(db: Session) -> bool:
     defaults = content_blocks_constants.DEFAULT_PAGE_CONFIG["branding"]
     custom_logo = (branding.get("logo_url") or defaults["logo_url"]) != defaults["logo_url"]
     branding["login_logo_url"] = "" if custom_logo else defaults["login_logo_url"]
-    row.payload = payload
-    row.updated_at = datetime.now(timezone.utc)
-    row.updated_by = "system_seed"
-    from sqlalchemy.orm.attributes import flag_modified
-
-    flag_modified(row, "payload")
-    db.commit()
+    _commit_page_config(db, row, payload)
     return True
 
 
 def resolve_login_branding(branding: dict[str, Any]) -> dict[str, str]:
-    """What the server-rendered login pages show for a stored ``branding`` dict.
-
-    An empty ``login_logo_url`` means the sidebar ``logo_url``, as in the frontend's
-    ``resolveLoginLogoUrl``; an empty ``login_background_url`` means no background image.
-    """
+    """Resolve the branding dict used by server-rendered login pages."""
     merged = {**content_blocks_constants.DEFAULT_PAGE_CONFIG["branding"], **branding}
     text = lambda key: str(merged.get(key) or "").strip()  # noqa: E731
     return {
@@ -240,95 +189,45 @@ def resolve_login_branding(branding: dict[str, Any]) -> dict[str, str]:
 
 
 def get_branding_info() -> dict[str, str]:
-    """Read the branding the server-rendered pages need (the SSO login page) from page_config.
-
-    Manages its own DB session; falls back to the defaults when the row is missing or the
-    read fails.
-    """
+    """Read login-page branding from page_config, falling back to defaults on error."""
     try:
-        from core.db.engine import SessionLocal
-
-        db = SessionLocal()
-        try:
-            row = db.query(ContentBlock).filter(ContentBlock.id == "page_config").first()
-            payload = (row.payload if row else {}) or {}
-            branding = payload.get("branding", {}) if isinstance(payload, dict) else {}
-            return resolve_login_branding(branding if isinstance(branding, dict) else {})
-        finally:
-            db.close()
+        branding = _read_page_config_payload().get("branding", {})
+        return resolve_login_branding(branding if isinstance(branding, dict) else {})
     except Exception:
         return resolve_login_branding({})
 
 
 def is_register_allowed() -> bool:
-    """Return whether self-service local-account registration is enabled.
-
-    CE is permanently single-account and therefore always returns ``False``.
-    Other editions read ``page_config.auth.allow_register`` and keep the legacy
-    default of ``True`` when the setting is missing or cannot be read. The value
-    gates both the server-rendered UI and registration submissions.
-    """
+    """Return whether self-service local-account registration is enabled."""
     if settings.edition.edition == "ce":
         return False
-
     try:
-        from core.db.engine import SessionLocal
-
-        db = SessionLocal()
-        try:
-            row = db.query(ContentBlock).filter(ContentBlock.id == "page_config").first()
-            payload = (row.payload if row else {}) or {}
-            auth = payload.get("auth", {}) if isinstance(payload, dict) else {}
-            val = auth.get("allow_register") if isinstance(auth, dict) else None
-            return True if val is None else bool(val)
-        finally:
-            db.close()
+        auth = _read_page_config_payload().get("auth", {})
+        val = auth.get("allow_register") if isinstance(auth, dict) else None
+        return True if val is None else bool(val)
     except Exception:
         return True
 
 
 def get_admin_platform_info() -> dict[str, str]:
-    """Read page_config.navigation.admin_platform (admin platform brand + per-page labels).
-
-    When admin_platform is missing, derive the brand from the legacy
-    admin_header.title (shaped like "<brand> — 后台管理") as the product_name
-    fallback, then fall back to code defaults — consistent with the frontend
-    mergeAdminPlatform normalization. Reused by server-side rendering paths
-    (Swagger / ReDoc doc page titles etc.); manages its own DB session internally.
-    """
+    """Read ``page_config.navigation.admin_platform`` with legacy header fallback."""
     ap_def = content_blocks_constants.DEFAULT_PAGE_CONFIG["navigation"]["admin_platform"]
-    defaults = {
-        "product_name": ap_def["product_name"],
-        "content_label": ap_def["content_label"],
-        "config_label": ap_def["config_label"],
-        "apidoc_label": ap_def["apidoc_label"],
-    }
+    defaults = {k: ap_def[k] for k in ("product_name", "content_label", "config_label", "apidoc_label")}
     try:
-        from core.db.engine import SessionLocal
-
-        db = SessionLocal()
-        try:
-            row = db.query(ContentBlock).filter(ContentBlock.id == "page_config").first()
-            payload = (row.payload if row else {}) or {}
-            nav = payload.get("navigation", {}) if isinstance(payload, dict) else {}
-            ap = nav.get("admin_platform") if isinstance(nav, dict) else None
-            ap = ap if isinstance(ap, dict) else {}
-            header = nav.get("admin_header") if isinstance(nav, dict) else None
-            derived = ""
-            if isinstance(header, dict) and isinstance(header.get("title"), str):
-                derived = re.split(r"\s+[—-]\s+", header["title"])[0].strip()
-
-            def pick(key: str, fallback: str) -> str:
-                v = ap.get(key)
-                return v.strip() if isinstance(v, str) and v.strip() else fallback
-
-            return {
-                "product_name": pick("product_name", derived or defaults["product_name"]),
-                "content_label": pick("content_label", defaults["content_label"]),
-                "config_label": pick("config_label", defaults["config_label"]),
-                "apidoc_label": pick("apidoc_label", defaults["apidoc_label"]),
-            }
-        finally:
-            db.close()
+        nav = _read_page_config_payload().get("navigation", {})
+        nav = nav if isinstance(nav, dict) else {}
+        ap = nav.get("admin_platform") if isinstance(nav.get("admin_platform"), dict) else {}
+        header = nav.get("admin_header")
+        derived = (
+            re.split(r"\s+[—-]\s+", header["title"])[0].strip()
+            if isinstance(header, dict) and isinstance(header.get("title"), str) else ""
+        )
+        pick = lambda key, fb: v.strip() if isinstance(v := ap.get(key), str) and v.strip() else fb  # noqa: E731
+        return {
+            "product_name": pick("product_name", derived or defaults["product_name"]),
+            "content_label": pick("content_label", defaults["content_label"]),
+            "config_label": pick("config_label", defaults["config_label"]),
+            "apidoc_label": pick("apidoc_label", defaults["apidoc_label"]),
+        }
     except Exception:
         return defaults

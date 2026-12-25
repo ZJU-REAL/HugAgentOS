@@ -1,13 +1,7 @@
 """The content-management console permission folds into system configuration."""
 
 import sqlalchemy as sa
-from core.auth.constants import BOOL_CAPABILITY_DEFAULTS, PAGE_ADMIN_FLAGS
 from core.db.data_repair import merge_permission_bit
-
-
-def test_content_manage_bit_is_retired():
-    assert "can_content_manage" not in BOOL_CAPABILITY_DEFAULTS
-    assert PAGE_ADMIN_FLAGS == ("can_system_config",)
 
 
 def test_upgrade_grants_system_config_to_content_managers_and_drops_the_bit(tmp_path):

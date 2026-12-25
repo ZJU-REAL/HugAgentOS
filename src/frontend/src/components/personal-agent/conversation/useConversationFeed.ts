@@ -19,9 +19,6 @@ export function useConversationFeed(chatId: string | undefined, onError: (messag
   const [checkedAt, setCheckedAt] = useState(0);
   const [loading, setLoading] = useState(true);
   const refreshRef = useRef<() => Promise<void>>(async () => {});
-  // A page of history requested for one chat is dropped if the reader has switched to another meanwhile.
-  const chatIdRef = useRef(chatId);
-  chatIdRef.current = chatId;
   useEffect(() => {
     const controller = new AbortController();
     let disposed = false;
@@ -95,10 +92,8 @@ export function useConversationFeed(chatId: string | undefined, onError: (messag
     if (!messages.length || olderBusy.current) return;
     olderBusy.current = true;
     setLoadingOlder(true);
-    const requestedFor = chatId;
     try {
       const rows = await personalApi.history(messages[0].seq, chatId, MESSAGE_PAGE);
-      if (requestedFor !== chatIdRef.current) return;
       setMessages(previous => {
         const known = new Set(previous.map(row => row.id));
         return [...rows.filter(row => !known.has(row.id)), ...previous];

@@ -1,21 +1,7 @@
 """Composition contract for user-scoped history tools."""
-from dataclasses import dataclass
-from functools import lru_cache
-from typing import Callable
+from core.harness.registry._slot import SingleSlot
 
-@dataclass
-class HistoryRegistration:
-    factory: Callable | None = None
-
-@lru_cache(maxsize=1)
-def history_registration():
-    return HistoryRegistration()
-
-def register_chat_history(factory: Callable):
-    history_registration().factory = factory
-
-def history_operations(**scope):
-    factory = history_registration().factory
-    if factory is None:
-        raise RuntimeError("Chat history services are not registered")
-    return factory(**scope)
+_slot = SingleSlot("factory", error="Chat history services are not registered")
+history_registration = _slot.accessor()
+register_chat_history = _slot.register
+history_operations = _slot.call_fn()

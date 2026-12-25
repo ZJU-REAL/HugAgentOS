@@ -104,8 +104,9 @@ def _acknowledge(db, batch, results):
 
 def journal_orphans(db, agent, since):
     """Journal entries since genesis began whose message no longer exists (not replayable)."""
+    from personal_agent.conversation.conversations import own_chat_ids
     known = {hashlib.sha256(ident.encode()).hexdigest() for ident in db.scalars(select(ChatMessage.message_id).where(
-        ChatMessage.extra_data[FILE_MEMORY_KEY]["agent_id"].as_string() == agent.id))}
+        ChatMessage.chat_id.in_(own_chat_ids(agent)), ChatMessage.extra_data[FILE_MEMORY_KEY]["agent_id"].as_string() == agent.id))}
     day = str(since or "")[:10]
     root = files.local_workspace(agent.id) / JOURNAL_DIR
     count = 0

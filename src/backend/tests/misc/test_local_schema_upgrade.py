@@ -45,7 +45,7 @@ def test_legacy_chat_sequences_are_backfilled_and_idempotent():
     assert first == {
         "columns": ["chat_messages.chat_seq", "chat_sessions.next_message_seq"],
         "backfills": ["chat_messages.chat_seq:3"],
-        "indexes": ["uq_chat_messages_chat_seq"],
+        "indexes": ["ix_chat_messages_unsequenced", "uq_chat_messages_chat_seq"],
     }
     assert second == {"columns": [], "backfills": [], "indexes": []}
     with engine.connect() as connection:
@@ -84,3 +84,26 @@ def test_newer_startup_repairs_messages_written_by_a_rollback_target():
         assert connection.execute(
             text("SELECT next_message_seq FROM chat_sessions WHERE chat_id = 'a'")
         ).scalar_one() == 4
+
+
+def _statements(engine):
+    from sqlalchemy import event
+
+    seen: list[str] = []
+    event.listen(engine, "before_cursor_execute", lambda *args: seen.append(" ".join(args[2].split())))
+    return seen
+
+
+def test_a_sequenced_database_is_neither_scanned_nor_rewritten_on_start():
+    engine = _legacy_db()
+    reconcile_local_chat_sequences(engine)
+    seen = _statements(engine)
+
+    assert reconcile_local_chat_sequences(engine) == {"columns": [], "backfills": [], "indexes": []}
+
+    data = [sql for sql in seen if "FROM chat_" in sql or sql.startswith(("UPDATE", "INSERT"))]
+    assert data == ["SELECT 1 FROM chat_messages WHERE chat_seq IS NULL LIMIT 1"]
+    with engine.connect() as connection:
+        plan = " ".join(str(row[-1]) for row in connection.exec_driver_sql(
+            "EXPLAIN QUERY PLAN " + data[0]))
+    assert "SEARCH chat_messages USING COVERING INDEX ix_chat_messages_unsequenced" in plan

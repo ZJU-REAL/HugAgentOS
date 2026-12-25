@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable, Optional
+
 from core.sandbox.constants import SNAPSHOT_JOB_CREATING, SNAPSHOT_JOB_FAILED
 
 
@@ -20,13 +21,16 @@ def _get_snapshot_model():
     return ChatSandboxSnapshot
 
 
-# ───── snapshot jobs and pending deletions ────────────────────────────────
-# Synchronous SQLAlchemy; callers run them through ``asyncio.to_thread``.
-#
-# Two books, kept apart on purpose. ``chat_sandbox_snapshot_jobs`` says where a
-# chat's snapshot attempt stands and gates the next one. ``sandbox_snapshot_
-# deletions`` lists controller snapshots nothing references any more. A remote
-# delete that keeps failing therefore never blocks a chat from being parked.
+def _get_job_model():
+    from core.db.models import ChatSandboxSnapshotJob
+
+    return ChatSandboxSnapshotJob
+
+
+def _get_deletion_model():
+    from core.db.models import SandboxSnapshotDeletion
+
+    return SandboxSnapshotDeletion
 
 
 @dataclass(frozen=True)
@@ -43,26 +47,10 @@ class SnapshotJob:
         return self.state == SNAPSHOT_JOB_FAILED and (self.retry_after is None or self.retry_after <= now)
 
 
-def _get_job_model():
-    from core.db.models import ChatSandboxSnapshotJob
-
-    return ChatSandboxSnapshotJob
-
-
-def _get_deletion_model():
-    from core.db.models import SandboxSnapshotDeletion
-
-    return SandboxSnapshotDeletion
-
-
 def _as_job(row) -> SnapshotJob:
     return SnapshotJob(
-        chat_id=row.chat_id,
-        sandbox_id=row.sandbox_id,
-        snapshot_id=row.snapshot_id,
-        state=row.state,
-        started_at=row.started_at,
-        failures=row.failures or 0,
+        chat_id=row.chat_id, sandbox_id=row.sandbox_id, snapshot_id=row.snapshot_id,
+        state=row.state, started_at=row.started_at, failures=row.failures or 0,
         retry_after=row.retry_after,
     )
 
@@ -74,22 +62,20 @@ def _queue_deletion(db, snapshot_id: str, chat_id: str, reason: str) -> None:
 
 
 def get_job(chat_id: str) -> Optional[SnapshotJob]:
-    Job = _get_job_model()
     with _get_db_session_local()() as db:
-        row = db.get(Job, chat_id)
+        row = db.get(_get_job_model(), chat_id)
         return _as_job(row) if row is not None else None
 
 
 def load_jobs() -> dict[str, SnapshotJob]:
-    Job = _get_job_model()
     with _get_db_session_local()() as db:
-        return {row.chat_id: _as_job(row) for row in db.query(Job).all()}
+        return {row.chat_id: _as_job(row) for row in db.query(_get_job_model()).all()}
 
 
 def record_creating(
     chat_id: str, *, sandbox_id: str, snapshot_id: str, started_at: datetime, failures: int,
 ) -> None:
-    """The controller accepted a snapshot: from now on its outcome is tracked here."""
+    """Record a controller-accepted snapshot attempt."""
     Job = _get_job_model()
     with _get_db_session_local()() as db:
         row = db.get(Job, chat_id)
@@ -97,17 +83,11 @@ def record_creating(
             row = Job(chat_id=chat_id)
             db.add(row)
         elif row.state == SNAPSHOT_JOB_CREATING:
-            # Never overwrite a tracked attempt: the newer one becomes garbage.
             _queue_deletion(db, snapshot_id, chat_id, "superseded start")
             db.commit()
             return
-        row.sandbox_id = sandbox_id
-        row.snapshot_id = snapshot_id
-        row.state = SNAPSHOT_JOB_CREATING
-        row.started_at = started_at
-        row.failures = failures
-        row.retry_after = None
-        row.last_error = None
+        row.sandbox_id, row.snapshot_id, row.state = sandbox_id, snapshot_id, SNAPSHOT_JOB_CREATING
+        row.started_at, row.failures, row.retry_after, row.last_error = started_at, failures, None, None
         db.commit()
 
 
@@ -121,12 +101,7 @@ def record_failure(
     error: str,
     retry_after: Callable[[int], datetime],
 ) -> None:
-    """Back the chat off after the attempt ``attempt_snapshot_id`` failed.
-
-    ``attempt_snapshot_id`` is None when the controller refused to start one.
-    With ``remote_left`` the snapshot is queued for deletion in the same
-    transaction. ``retry_after`` maps the new failure count to the next attempt.
-    """
+    """Back the chat off after a failed attempt, optionally queueing remote deletion."""
     Job = _get_job_model()
     with _get_db_session_local()() as db:
         row = db.get(Job, chat_id)
@@ -134,12 +109,10 @@ def record_failure(
             row = Job(chat_id=chat_id, failures=0)
             db.add(row)
         elif row.snapshot_id != attempt_snapshot_id:
-            return  # superseded by a newer attempt
+            return
         if remote_left and attempt_snapshot_id:
             _queue_deletion(db, attempt_snapshot_id, chat_id, error)
-        row.sandbox_id = sandbox_id
-        row.snapshot_id = None
-        row.state = SNAPSHOT_JOB_FAILED
+        row.sandbox_id, row.snapshot_id, row.state = sandbox_id, None, SNAPSHOT_JOB_FAILED
         row.started_at = started_at
         row.failures = (row.failures or 0) + 1
         row.retry_after = retry_after(row.failures)
@@ -148,10 +121,9 @@ def record_failure(
 
 
 def discard_job(chat_id: str, snapshot_id: str, reason: str) -> None:
-    """The snapshot no longer matches the chat: drop the job, queue the snapshot."""
-    Job = _get_job_model()
+    """Drop an outdated job and queue its snapshot for remote deletion."""
     with _get_db_session_local()() as db:
-        row = db.get(Job, chat_id)
+        row = db.get(_get_job_model(), chat_id)
         if row is None or row.snapshot_id != snapshot_id:
             return
         _queue_deletion(db, snapshot_id, chat_id, reason)
@@ -167,13 +139,8 @@ def forget_job(chat_id: str) -> None:
 
 
 def promote_job(chat_id: str, snapshot_id: str, *, expires_at: datetime) -> Optional[str]:
-    """Make a Ready snapshot the chat's restore point, in one transaction.
-
-    The replaced restore point is queued for deletion in the same transaction,
-    so it is deleted even if the process dies first. Returns its id.
-    """
-    Job = _get_job_model()
-    Pointer = _get_snapshot_model()
+    """Promote a Ready snapshot to the chat's restore point and queue any replaced one."""
+    Job, Pointer = _get_job_model(), _get_snapshot_model()
     with _get_db_session_local()() as db:
         job = db.get(Job, chat_id)
         if job is None or job.snapshot_id != snapshot_id:
@@ -183,10 +150,8 @@ def promote_job(chat_id: str, snapshot_id: str, *, expires_at: datetime) -> Opti
         if pointer is None:
             pointer = Pointer(chat_id=chat_id)
             db.add(pointer)
-        pointer.snapshot_id = snapshot_id
-        pointer.sandbox_id = job.sandbox_id
-        pointer.created_at = datetime.now(timezone.utc)
-        pointer.expires_at = expires_at
+        pointer.snapshot_id, pointer.sandbox_id = snapshot_id, job.sandbox_id
+        pointer.created_at, pointer.expires_at = datetime.now(timezone.utc), expires_at
         if old_snapshot_id == snapshot_id:
             old_snapshot_id = None
         if old_snapshot_id:
@@ -211,9 +176,8 @@ def deletion_done(snapshot_id: str) -> None:
 
 
 def deletion_failed(snapshot_id: str, error: str) -> int:
-    Deletion = _get_deletion_model()
     with _get_db_session_local()() as db:
-        row = db.get(Deletion, snapshot_id)
+        row = db.get(_get_deletion_model(), snapshot_id)
         if row is None:
             return 0
         row.attempts = (row.attempts or 0) + 1

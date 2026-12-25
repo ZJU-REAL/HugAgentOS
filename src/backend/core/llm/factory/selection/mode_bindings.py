@@ -45,7 +45,7 @@ async def mode_bindings(request: AgentRequest, *, required: RequiredCapabilities
         # (e.g. a crawler, a ticket system) ship only as a plugin and have no
         # loose MCP row to pick, so without this they were unreachable in turbo.
         turbo_plugin_skill_ids, turbo_plugin_mcp_ids = await run_db(factory_capabilities._expand_plugin_bindings,
-            list(_mode_plugin_ids), user_id=request.current_user_id
+            _mode_plugin_ids, user_id=request.current_user_id
         )
         # Skills in turbo = admin-configured set (turbo.skill_ids + those bundled
         # with a configured plugin) + the ones explicitly summoned this turn.

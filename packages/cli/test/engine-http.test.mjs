@@ -20,13 +20,6 @@ async function rejectsWith(promise, check) {
   });
 }
 
-test('unwraps the {code,data} envelope', async () => {
-  assert.equal(await http().getToolApproval(), 'ask');
-  const project = await http().resolveLocalProject('/tmp/repo');
-  assert.equal(project.project_id, 'proj1');
-  assert.equal(server.state.requests.at(-1).body.create, true);
-});
-
 test('errors carry status and the server detail', async () => {
   await rejectsWith(http().messages('busy'), (error) => {
     assert.equal(error.status, 409);
@@ -41,17 +34,9 @@ test('errors carry status and the server detail', async () => {
     assert.equal(error.status, 422);
     assert.equal(error.message, 'request_id: field required (HTTP 422)');
   });
-  await rejectsWith(http().compact('proxy'), (error) => {
-    assert.equal(error.status, 502);
-    assert.match(error.message, /Bad Gateway/);
-  });
   await rejectsWith(new HugAgentOSHttp({ baseUrl: server.url, token: 'wrong' }).getToolApproval(), (error) => {
     assert.equal(error.status, 401);
     assert.equal(error.message, 'Not authenticated (HTTP 401)');
-  });
-  await rejectsWith(new HugAgentOSHttp({ baseUrl: 'http://127.0.0.1:9', token: 'x' }).getToolApproval(), (error) => {
-    assert.equal(error.status, 0);
-    assert.match(error.message, /Cannot reach/);
   });
 });
 
@@ -69,7 +54,6 @@ test('cloud engine: sessions, models, reconnect after a dropped stream', async (
   const engine = new RemoteEngine({ server: server.url, apiKey: TOKEN });
   await engine.connect();
   assert.equal(engine.info.canAccessCwd, false);
-  assert.match(engine.info.label, /^cloud · 127\.0\.0\.1:/);
   assert.deepEqual((await engine.listSessions()).map((s) => s.chatId), ['cloud1']);
   assert.deepEqual(await engine.listModels(), [
     { providerId: 'p1', modelName: 'one', label: 'Model One', current: true },

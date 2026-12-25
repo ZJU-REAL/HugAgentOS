@@ -14,14 +14,12 @@ def notify_cloud_changed() -> None:
     """云端能力可能已变（前端写操作 / 网关告知）：后台同步一次清单与本机文件。"""
     refresh_manifest_async(force=True)
 
-
 def set_state(
     cloud_base: str,
     token: str,
     expires_in: int,
     *,
     device_id: Optional[str] = None,
-    authorization_epoch: Optional[int] = None,
 ) -> None:
     """壳侧推送桥配置（幂等）。立即触发一次后台 manifest 刷新。"""
     payload = {
@@ -29,10 +27,8 @@ def set_state(
         "token": token.strip(),
         "expires_at": time.time() + max(1, int(expires_in or 0)),
         "device_id": device_id,
-        "authorization_epoch": authorization_epoch,
     }
     from core.capabilities.manifest_protocol import token_claims
-
     claims = token_claims(token)
     if device_id and claims.get("d") and device_id != claims["d"]:
         raise ValueError("desktop device identity does not match token")
@@ -55,7 +51,6 @@ def set_state(
                 bridge_client_state.manifest_error = None
                 bridge_client_state.manifest_retry_s = 0.0
             from features.desktop.bridge import bundles as desktop_cloud_bundles, skills as desktop_cloud_skills
-
             desktop_cloud_skills.on_account_switch()
             desktop_cloud_bundles.on_account_switch()
         bridge_client_state.state = payload
@@ -68,16 +63,10 @@ def set_state(
     elif renewed_after_rejection:
         refresh_manifest_async(force=True)
 
-
 def restore_cached_manifests(st: Dict[str, Any]) -> None:
-    """Mount this account's last accepted snapshots; the refresh that follows re-checks them.
-
-    Only a complete set counts: a half-restored view would claim readiness for
-    kinds the cloud has not confirmed in any process yet.
-    """
+    """Mount this account's last accepted snapshots; the refresh that follows re-checks them."""
     from core.capabilities.constants import KIND_AGENT, KIND_PLUGIN, KIND_SKILL
     from features.desktop.bridge import bundles as desktop_cloud_bundles, manifest_cache, skills as desktop_cloud_skills
-
     bridge_client_state.manifest_restored = False
     kinds = (KIND_TOOLS, KIND_SKILL, KIND_AGENT, KIND_PLUGIN)
     cached = {kind: manifest_cache.load(st, kind) for kind in kinds}
@@ -88,38 +77,28 @@ def restore_cached_manifests(st: Dict[str, Any]) -> None:
     desktop_cloud_skills.restore_manifest(cached[KIND_SKILL])
     desktop_cloud_bundles.restore_manifests({KIND_AGENT: cached[KIND_AGENT], KIND_PLUGIN: cached[KIND_PLUGIN]})
     bridge_client_state.manifest_restored = True
-    logger.info("[cloud-bridge] manifests restored from cache revision=%s",
-                cached[KIND_TOOLS]["revision"][:12])
-
+    logger.info("[cloud-bridge] manifests restored from cache revision=%s", cached[KIND_TOOLS]["revision"][:12])
 
 def synced_manifest() -> Optional[Dict[str, Any]]:
-    """Read the last accepted connector snapshot without starting a refresh."""
     import copy
-
     with bridge_client_state.manifest_lock:
         return copy.deepcopy(bridge_client_state.manifest)
 
-
 def sync_tool_manifest_blocking(st: Dict[str, Any]) -> None:
-    """Refresh connectors for both login and explicit synchronization."""
     with bridge_client_state.tool_sync_lock:
         sync_tool_manifest(st)
 
-
 def sync_tool_manifest(st: Dict[str, Any]) -> None:
     from core.harness.capability_errors import CloudUnavailable
-
     bridge_identity.require_current_account(st)
     url = f"{st['cloud_base']}/api/v1/desktop/capability/manifest"
     from core.capabilities.manifest_protocol import validate_manifest
     from features.desktop.bridge import cloud_http
-
     headers = {**bridge_identity.cloud_headers(st), "Cache-Control": "no-cache"}
     with bridge_client_state.manifest_lock:
         current_revision = str((bridge_client_state.manifest or {}).get("revision") or "")
     if current_revision:
         headers["If-None-Match"] = f'"{current_revision}"'
-
     resp = cloud_http.get(url, headers=headers, timeout=10.0)
     bridge_identity.require_current_account(st)
     if resp.status_code in (401, 403):
@@ -144,7 +123,6 @@ def sync_tool_manifest(st: Dict[str, Any]) -> None:
                 bridge_client_state.manifest_retry_s = 0.0
             bridge_managed_connectors.project_managed_profile(st, manifest)
             from features.desktop.bridge import manifest_cache
-
             manifest_cache.save(st, KIND_TOOLS, manifest)
         logger.info(
             "[cloud-bridge] manifest refreshed revision=%s servers=%d",
@@ -152,10 +130,8 @@ def sync_tool_manifest(st: Dict[str, Any]) -> None:
             len(manifest["servers"]),
         )
 
-
 def fetch_manifest_blocking(st: Dict[str, Any]) -> None:
     from features.desktop.bridge import cloud_http
-
     refresh_replacement = False
     try:
         sync_tool_manifest_blocking(st)
@@ -183,29 +159,19 @@ def fetch_manifest_blocking(st: Dict[str, Any]) -> None:
         if refresh_replacement or rerun:
             refresh_manifest_async(force=True)
 
-
 def sync_capabilities_blocking(st: Dict[str, Any]) -> None:
-    """One pass over every cloud-synced kind (skills, agents, plugins). Blocking; call off-loop.
-
-    Both the background manifest poll and the user-triggered sync endpoint go
-    through here so no kind can be forgotten by one of the two paths.
-    """
+    """One pass over every cloud-synced kind (skills, agents, plugins). Blocking; call off-loop."""
     from features.desktop.bridge import bundles as desktop_cloud_bundles, skills as desktop_cloud_skills
-
     desktop_cloud_skills.sync_blocking(st)
     desktop_cloud_bundles.sync_blocking(st)
     try:
         from features.desktop.capabilities.warmup import warmup_current_account
-
         warmup_current_account(st)
     except Exception as exc:  # Best effort: ordinary execution retains all checks.
         logger.warning("[caps] startup reads deferred: %s", type(exc).__name__)
 
-
 def refresh_manifest_async(force: bool = False) -> None:
-    """后台同步一次云端清单。没有定时器：``force`` 由登录 / 变更通知触发，非
-    ``force`` 只是「还没有可用清单」时的有界重试（离线登录后的自愈），间隔从 30 秒
-    指数退避到 10 分钟，一旦拿到清单就不再有任何后台请求。"""
+    """后台同步一次云端清单。没有定时器；非 ``force`` 只补缺失的清单或重试上次失败。"""
     st = bridge_identity.get_state()
     if not st:
         return
@@ -220,22 +186,13 @@ def refresh_manifest_async(force: bool = False) -> None:
             if bridge_client_state.manifest_ts and time.monotonic() - bridge_client_state.manifest_ts < retry_after:
                 return
         bridge_client_state.manifest_fetching = True
-    threading.Thread(
-        target=fetch_manifest_blocking, args=(st,), name="cloud-bridge-manifest", daemon=True
-    ).start()
-
+    threading.Thread(target=fetch_manifest_blocking, args=(st,), name="cloud-bridge-manifest", daemon=True).start()
 
 def get_cached_manifest() -> Optional[Dict[str, Any]]:
-    """返回缓存的 manifest（可能为 None）。调用方只读，不得修改。
-
-    还没有清单时（离线登录等）触发一次有界重试；已有清单则不发任何请求，更新
-    靠登录与变更通知。不做激活判定——守门统一在公共入口（``_bridge_context``）。
-    清单只在 ``_fetch_manifest_blocking`` 里整体替换，从不原地修改，所以可以安全共享。
-    """
+    """返回缓存的 manifest（可能为 None）。调用方只读，不得修改。"""
     refresh_manifest_async()
     with bridge_client_state.manifest_lock:
         return bridge_client_state.manifest
-
 
 def retry_initial_sync(st):
     from features.desktop.capabilities import skills

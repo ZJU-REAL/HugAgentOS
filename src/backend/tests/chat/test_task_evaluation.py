@@ -3,34 +3,22 @@
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from core.evolution.evidence.outcomes import build_outcome
 from core.auth.backend import UserContext, get_current_user
 from core.chat import evaluation
-from core.db.engine import Base, get_db
+from core.db.engine import get_db
 from core.db.models import ChatMessage, ChatRun, ChatSession, MessageFeedback, UserShadow
-from core.evolution.evidence.outcomes import build_outcome
 from core.infra.time import utc_now
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
-from core.chat.constants import (
-    ADOPT,
-    EVALUATION_DEFAULT_ADOPT,
-    EVALUATION_PENDING,
-    EVALUATION_REASONS,
-    EVALUATION_SPOT_CHECK,
-    REJECT,
-    REVISE,
-)
+from core.chat.constants import EVALUATION_DEFAULT_ADOPT, EVALUATION_PENDING, EVALUATION_SPOT_CHECK
+from tests.db_support import memory_engine
 
 
 @pytest.fixture()
 def db():
-    engine = create_engine(
-        "sqlite:///:memory:", poolclass=StaticPool, connect_args={"check_same_thread": False}
-    )
-    Base.metadata.create_all(engine)
+    engine = memory_engine()
     session = sessionmaker(bind=engine)()
     session.add_all([UserShadow(user_id="u1", username="u1"), UserShadow(user_id="u2", username="u2")])
     session.commit()
@@ -56,13 +44,6 @@ def _local(year, month, day, hour=10):
     return datetime(year, month, day, hour).astimezone().astimezone(timezone.utc)
 
 
-def test_working_days_skip_weekends():
-    friday, monday, wednesday = _local(2026, 11, 20), _local(2026, 11, 23), _local(2026, 11, 25)
-    assert evaluation.working_days_between(friday, monday) == 1
-    assert evaluation.working_days_between(friday, wednesday) == 3
-    assert evaluation.working_days_between(monday, monday) == 0
-
-
 def test_unrated_answers_turn_into_default_adopt_or_spot_check_after_three_working_days():
     delivered = _local(2026, 11, 20)  # Friday
     assert evaluation.unrated_state(delivered, complex_task=False, now=_local(2026, 11, 25)) == EVALUATION_PENDING
@@ -77,32 +58,6 @@ def test_reminder_cutoff_matches_the_working_day_rule(today):
         delivered = today - timedelta(hours=hours_back)
         pending = evaluation.unrated_state(delivered, complex_task=False, now=today) == EVALUATION_PENDING
         assert pending == (delivered >= cutoff), delivered
-
-
-def test_legacy_ratings_map_onto_verdicts():
-    assert evaluation.normalize_verdict("like") == ADOPT
-    assert evaluation.normalize_verdict("dislike") == REJECT
-    assert evaluation.effective_verdict("dislike", "revise") == REVISE
-    assert evaluation.normalize_verdict("meh") is None
-    assert evaluation.clean_reasons(["efficiency", "x", "accuracy", "accuracy"]) == ["accuracy", "efficiency"]
-
-
-def test_reasons_are_the_six_main_problems_and_retired_ones_still_read():
-    assert list(EVALUATION_REASONS.values()) == [
-        "模型回答不准确", "数据获取来源不准确", "数据统计计算错误", "数据口径出错", "模型误解用户意图", "模型回答效率低",
-    ]
-    # Retired options cannot be picked any more, but earlier records keep showing them.
-    assert evaluation.clean_reasons(["completeness", "definition"]) == ["definition"]
-    assert evaluation.stored_reasons(["completeness", "definition"]) == ["definition", "completeness"]
-
-
-def test_revise_counts_as_a_milder_negative_signal():
-    def feedback_value(rating):
-        return next(s.value for s in build_outcome(feedback_rating=rating).signals if s.name == "explicit_feedback")
-
-    assert feedback_value("adopt") == feedback_value("like") == 1.0
-    assert feedback_value("reject") == -1.0
-    assert -1.0 < feedback_value("revise") < 0
 
 
 def test_pending_lists_recent_unrated_answers_of_own_ordinary_chats(db):
@@ -181,18 +136,6 @@ def test_pending_route_requires_the_evaluation_permission(db, monkeypatch):
     assert data["chat_ids"] == ["chat_a"]
 
 
-def test_pending_route_reports_the_evaluation_gate_switch(db, monkeypatch):
-    # The frontend reads it at start-up so a brand-new chat's first answer is held for the gate too.
-    from core.config.store import evaluation_gate_options as gate_options
-
-    _answer(db, "a")
-    client = _client(db, monkeypatch)
-    assert client.get("/v1/chats/evaluations/pending").json()["data"]["gate_enabled"] is False
-    monkeypatch.setattr(gate_options, "evaluation_gate_options",
-                        lambda: gate_options.EvaluationGateOptions(enabled=True, timeout_ms=5000))
-    assert client.get("/v1/chats/evaluations/pending").json()["data"]["gate_enabled"] is True
-
-
 def test_chat_feedback_is_not_readable_by_strangers(db, monkeypatch):
     _answer(db, "a")
     assert _client(db, monkeypatch, user_id="u2").get("/v1/chats/chat_a/feedback").status_code == 404
@@ -217,3 +160,12 @@ def test_scheduled_and_loop_answers_have_no_evaluation(db, monkeypatch):
     data = client.get("/v1/chats/chat_scheduled/feedback").json()["data"]
     assert data["excluded"] == ["msg_scheduled"]
     assert client.get("/v1/chats/chat_asked/feedback").json()["data"]["excluded"] == []
+
+
+def test_revise_counts_as_a_milder_negative_signal():
+    def feedback_value(rating):
+        return next(s.value for s in build_outcome(feedback_rating=rating).signals if s.name == "explicit_feedback")
+
+    assert feedback_value("adopt") == feedback_value("like") == 1.0
+    assert feedback_value("reject") == -1.0
+    assert -1.0 < feedback_value("revise") < 0

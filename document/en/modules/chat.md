@@ -235,8 +235,8 @@ snapshot is persisted with the assistant message and is also available from
 `GET /v1/chats/{chat_id}/context-usage`.
 
 Reasoning travels only on its own channel: the OpenAI-compatible
-`reasoning_content` field and Responses reasoning items become separate thinking
-blocks at runtime, stream as `thinking` events (dropped when thinking is off) and
+`reasoning_content` or `reasoning` field and Responses reasoning items become separate thinking
+blocks at runtime (project code recognizes these fields only in `core/models/reasoning_fields.py`; history is handed back on the field probed into the model configuration, see [Model Providers](model-providers.md)), stream as `thinking` events (dropped when thinking is off; how thinking is turned off on the wire is the control probed per model, see [Model Providers](model-providers.md)) and
 are stored in the `thinking` column. `content` holds only the answer; neither the
 backend nor the frontend parses `<think>` tags in it. The frontend places reasoning and tool
 calls in one process area and renders all visible body text as one continuous
@@ -425,8 +425,11 @@ or no-longer-owned components are not restored.
 - **Autonomous main-agent dispatch**: when neither a structured `@` selection
   nor the strict natural-language command matches, the main agent can use the
   `call_subagent` tool registered by
-  `core/llm/subagents/tool.py`. Each child runs in its own thread and event loop,
-  then returns text for the main agent to integrate. This path supports parallel
+  `core/llm/subagents/tool.py`. Each child runs as a task on the parent's event
+  loop in an empty ContextVar context, with its own run-owned MCP sessions,
+  then returns text for the main agent to integrate. At most
+  `SUBAGENT_MAX_CONCURRENT` (16, `core/llm/constants.py`) children run at once
+  per event loop across all chats; further dispatches wait for a free slot. This path supports parallel
   sub-agents, task decomposition, and cross-domain synthesis.
 
 ## Intent router (automatic chat-mode selection)
@@ -649,7 +652,7 @@ Automatic compaction appears as “Compacting context” inside the conversation
 
 Send `/compact` to compact the current conversation, or select “Compact the current conversation context” from the slash-command suggestions. This command reuses the existing compaction coordinator without invoking the main reply model. A short context, an already running compactor or disabled compaction produces an explicit explanation. Retry failed or interrupted work with `/compact`. The visible transcript is retained; only the context read by subsequent model calls changes.
 
-History responses and streamed compaction notices use the same context projection. The current model window takes precedence over an older snapshot when model switching is disabled or the window changes. Post-turn refresh waits for the target phase to finish; an earlier mid-turn checkpoint does not stop polling.
+History responses and streamed compaction notices use the same context projection. The current model window takes precedence over an older snapshot when model switching is disabled or the window changes. The window comes only from the backend (the snapshot `context_window` or the model's configured `context_length`); the frontend neither infers it from the model name nor assumes a default. When both are missing, only the used token count is shown, without a percentage or bar, and the composer's near-full warning does not appear until the context length is set in model management. Post-turn refresh waits for the target phase to finish; an earlier mid-turn checkpoint does not stop polling.
 
 
 Post-turn automatic compaction uses measured usage from the current persisted

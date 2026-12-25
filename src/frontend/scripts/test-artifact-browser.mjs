@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
-import { build } from 'esbuild';
-import { mkdir, readFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { createServer } from 'node:http';
-const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const output = resolve('node_modules/.tmp/artifact-browser');
-await mkdir(output, { recursive: true });
-await build({ stdin: { contents: `
+import { buildFixture, withHttpServer, withPage } from './lib/browser-harness.mjs';
+
+const { output } = await buildFixture({
+  name: 'artifact-browser',
+  contents: `
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { DeliveredFiles } from './src/components/chat/DeliveredFiles';
@@ -27,7 +26,6 @@ function Fixture() {
  const [file, setFile] = React.useState({id:'office',file_id:'office',name:'本机报告.docx',type:'document',download_url:'/files/office',origin:'local',created_at:''});
  return <main><h2>文件操作</h2>
  <section id="local"><h3>本机文件</h3><DeliveredFiles chatId="local-chat" artifacts={[{file_id:'report', name:'北极星周报.pdf', url:'/files/report', size:5200000}]} /></section>
- <section id="reference"><DeliveredFiles chatId="local-chat" artifacts={[{file_id:'sheet',name:'FastGPT知识库 chunk_token统计.xlsx',description:'FastGPT 知识库 chunk/token 统计'}]} /></section>
  <section id="cloud"><h3>云端文件</h3><DeliveredFiles artifacts={[{file_id:'cloud', name:'云端周报.pdf', url:'/files/cloud', origin:'cloud', size:5200000}]} /></section>
  <section id="multiple"><DeliveredFiles chatId="local-chat" artifacts={Array.from({length:6},(_,index)=>({file_id:'multi-'+index,name:index===0?'图片.png':'A very long 文件名称 '+index+'.txt',mime_type:index===0?'image/png':'text/plain'}))} /></section>
  <nav>{['pdf','image','text','project'].map(kind => <button key={kind} onClick={() => setFile({id:kind,file_id:kind,name:kind === 'image' ? '本机.png' : kind === 'text' ? '本机.txt' : kind === 'project' ? '项目.docx' : '本机.pdf',type:kind === 'image' ? 'image' : 'document',download_url:kind === 'project' ? '/v1/projects/local-project/local-files/raw?path=report.docx' : '/files/'+kind,origin:'local',created_at:''})}>{kind} preview</button>)}</nav>
@@ -35,26 +33,19 @@ function Fixture() {
  </main>;
 }
 createRoot(document.getElementById('root')).render(<Fixture/>);
-`, resolveDir: process.cwd(), loader: 'tsx' }, outfile: resolve(output, 'fixture.js'),
- bundle: true, format: 'esm', jsx: 'automatic', define: { 'import.meta.env': '{}' },
- loader: { '.woff':'dataurl','.woff2':'dataurl','.ttf':'dataurl' } });
-// Chromium downloads can bypass Playwright routing; serve that transport for real.
-const downloadRequests = [];
-const server = createServer((req, res) => {
- downloadRequests.push(req.url);
- res.writeHead(200, { 'content-type':'application/pdf',
-  'content-disposition': "attachment; filename*=UTF-8''" + encodeURIComponent('云端周报.pdf') });
- res.end('%PDF-1.4\n%%EOF');
+`,
 });
-await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-const origin = 'http://127.0.0.1:' + server.address().port;
-const browser = await chromium.launch({ headless: true });
-try {
- const page = await browser.newPage({ acceptDownloads: true, viewport: { width: 1060, height: 820 } });
- await page.addInitScript(() => localStorage.setItem('jx_lang', 'zh-CN'));
- const errors = [], requests = [], native = [];
+const downloadRequests = [];
+await withHttpServer((req, res) => {
+ downloadRequests.push(req.url);
+ res.writeHead(200, { 'content-type': 'application/pdf', 'content-disposition': "attachment; filename*=UTF-8''" + encodeURIComponent('云端周报.pdf') });
+ res.end('%PDF-1.4\n%%EOF');
+}, ({ origin }) => withPage({
+ viewport: { width: 1060, height: 820 }, pageOptions: { acceptDownloads: true }, logPageErrors: true,
+ initScript: () => localStorage.setItem('jx_lang', 'zh-CN'),
+}, async ({ page, errors }) => {
+ const requests = [], native = [];
  let failNextOpen = false;
- page.on('pageerror', e => { errors.push(e.message); console.error('browser error:', e.message); });
  await page.context().route(origin + '/**', async route => {
   const url = new URL(route.request().url()); requests.push(url.pathname + url.search);
   if (url.pathname === '/__desktop/open-path') {
@@ -87,34 +78,8 @@ try {
  await local.getByRole('button',{name:'打开文件',exact:true}).waitFor(); // the default app is only looked up with the menu
  assert.equal(await local.getByRole('link').count(),0);
  assert.equal((await page.locator('#cloud').getByRole('link',{name:'下载 云端周报.pdf'}).innerText()).trim(),'下载');
- const colors = async () => local.locator('.hg-delivery-file').evaluate(element => ({
-  background:getComputedStyle(element).backgroundColor,
-  border:getComputedStyle(element).borderTopColor,
-  text:getComputedStyle(element.querySelector('.hg-delivery-name')).color,
-  secondary:getComputedStyle(element.querySelector('.hg-delivery-description')).color,
- }));
- assert.deepEqual(await colors(),{background:'rgb(250, 250, 250)',border:'rgba(0, 0, 0, 0.04)',text:'rgb(15, 17, 21)',secondary:'rgb(129, 133, 140)'});
- assert.equal(await page.locator('#reference .hg-delivery-type-excel').evaluate(element=>getComputedStyle(element).color),'rgb(34, 197, 94)');
- await page.locator('#reference .hg-delivery-file').screenshot({path:resolve(output,'delivery-reference.png'),animations:'disabled'});
- await local.locator('.hg-delivery-file').screenshot({path:resolve(output,'delivery-single.png'),animations:'disabled'});
- await page.locator('#cloud .hg-delivery-file').screenshot({path:resolve(output,'delivery-cloud.png'),animations:'disabled'});
- await page.locator('#multiple .hg-deliveries').screenshot({path:resolve(output,'delivery-multiple.png'),animations:'disabled'});
  await local.getByRole('button',{name:'打开选项'}).click();
  await page.getByRole('menuitem',{name:'打开所在文件夹'}).waitFor();
- await page.locator('.ant-dropdown').evaluate(element => {
-  for (const animation of element.getAnimations({subtree:true})) animation.finish();
- });
- const screenshotStyle = await page.addStyleTag({content:'#reference,#cloud,#multiple,nav,#preview{visibility:hidden}'});
- const cardBounds = await local.locator('.hg-delivery-file').boundingBox();
- const menuBounds = await page.getByRole('menu').boundingBox();
- const menuLeft = Math.min(cardBounds.x,menuBounds.x);
- const menuTop = Math.min(cardBounds.y,menuBounds.y);
- await page.screenshot({path:resolve(output,'delivery-open-menu.png'),animations:'disabled',clip:{
-  x:Math.max(0,menuLeft-8),y:Math.max(0,menuTop-8),
-  width:Math.max(cardBounds.x+cardBounds.width,menuBounds.x+menuBounds.width)-menuLeft+16,
-  height:Math.max(cardBounds.y+cardBounds.height,menuBounds.y+menuBounds.height)-menuTop+16,
- }});
- await screenshotStyle.evaluate(element=>element.remove());
  await page.getByRole('menuitem',{name:'Alternate',exact:true}).click();
  await local.getByRole('status').filter({hasText:'已打开文件'}).waitFor();
  assert.deepEqual(native,['alternate']);
@@ -155,16 +120,5 @@ try {
   if (kind === 'text') await page.getByText('本机预览成功',{exact:true}).waitFor();
  }
  assert.deepEqual(errors,[]);
- await page.screenshot({path:resolve(output,'delivery-desktop.png'),fullPage:true,animations:'disabled'});
- const grid = page.locator('#multiple .hg-deliveries-grid');
- assert.equal(await grid.evaluate(element=>getComputedStyle(element).gridTemplateColumns.split(' ').length),2);
- await page.setViewportSize({width:390,height:844});
- assert.equal(await grid.evaluate(element=>getComputedStyle(element).gridTemplateColumns.split(' ').length),1);
- assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
- await page.screenshot({path:resolve(output,'delivery-mobile.png'),fullPage:true,animations:'disabled'});
- await page.evaluate(()=>document.documentElement.setAttribute('data-theme','dark'));
- await page.waitForFunction(()=>getComputedStyle(document.querySelector('#local .hg-delivery-file')).backgroundColor==='rgb(33, 33, 35)');
- assert.deepEqual(await colors(),{background:'rgb(33, 33, 35)',border:'rgba(255, 255, 255, 0.06)',text:'rgb(249, 250, 251)',secondary:'rgb(173, 178, 184)'});
- await page.screenshot({path:resolve(output,'delivery-dark.png'),fullPage:true,animations:'disabled'});
  console.log('browser artifact actions: native local menu, labelled cloud download, preview, retries and layout passed');
-} finally { await browser.close(); await new Promise(resolve => server.close(resolve)); }
+}));

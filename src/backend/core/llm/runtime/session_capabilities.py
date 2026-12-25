@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 logger = logging.getLogger(__name__)
 
@@ -75,23 +75,32 @@ def resolve_session_activated_capabilities(
     *,
     user_id: str,
     chat_id: Optional[str],
+    load_extra_data: Optional[Callable[[], Dict[str, Any]]] = None,
 ) -> SessionActivatedCapabilities:
-    """Restore sticky direct capabilities after rechecking all hard gates."""
+    """Restore sticky direct capabilities after rechecking all hard gates.
+
+    ``load_extra_data`` returns the chat's ``ChatSession.extra_data`` from the
+    caller's per-turn read; without it the row is read here. A failed read
+    restores nothing, either way.
+    """
     result = SessionActivatedCapabilities()
     if not user_id or not chat_id:
         return result
     try:
         from core.capabilities.catalog.resolver import resolve_explicit_runtime_capabilities
         from core.db.engine import SessionLocal
-        from core.db.models import ChatSession
 
+        if load_extra_data is not None:
+            data = load_extra_data()
+        else:
+            from core.db.repository.chat import read_chat_extra_data
+
+            data = read_chat_extra_data(chat_id)
+        requested_skills = _clean((data or {}).get(_ACTIVATED_SKILLS_KEY))
+        requested_mcps = _clean((data or {}).get(_ACTIVATED_MCPS_KEY))
+        if not requested_skills and not requested_mcps:
+            return result
         with SessionLocal() as db:
-            row = db.query(ChatSession.extra_data).filter(ChatSession.chat_id == chat_id).first()
-            data = row[0] if row else {}
-            requested_skills = _clean((data or {}).get(_ACTIVATED_SKILLS_KEY))
-            requested_mcps = _clean((data or {}).get(_ACTIVATED_MCPS_KEY))
-            if not requested_skills and not requested_mcps:
-                return result
             skills, mcps, unavailable_skills, unavailable_mcps = (
                 resolve_explicit_runtime_capabilities(
                     db,

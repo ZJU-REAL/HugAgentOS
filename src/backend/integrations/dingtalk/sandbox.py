@@ -1,15 +1,15 @@
 """Credential contribution for dingtalk."""
-from core.harness.registry import SandboxCredentials, register_sandbox_credentials
+
+from integrations.cli_connection.sandbox import make_sandbox_credentials_hooks
 from integrations.dingtalk.cube_credentials import CubeCredentials
-from integrations.dingtalk.mounts import mounts
 from integrations.dingtalk.environment import dws_extra_envs
+from integrations.dingtalk.mounts import mounts
 
-def state(host):
-    return host.credential_state("dingtalk", lambda: CubeCredentials(host.credential_request_timeout))
-
-async def prepare(host, sandbox, user_id, script):
-    if "dws" in (script or ""):
-        await state(host).ensure(sandbox, user_id)
-
-def register():
-    register_sandbox_credentials(SandboxCredentials("dingtalk", environment=dws_extra_envs, mounts=mounts, before_command=prepare, prepare_order=0))
+state, prepare, register = make_sandbox_credentials_hooks(
+    name="dingtalk",
+    credentials_cls=CubeCredentials,
+    mounts_fn=mounts,
+    command_marker="dws",
+    prepare_order=0,
+    environment=dws_extra_envs,
+)

@@ -7,8 +7,8 @@ export type ChatStatus = ReturnType<typeof taskIndicator>;
 type ChatState = ReturnType<typeof useChatStore.getState>;
 type UIState = ReturnType<typeof useUIStore.getState>;
 
-const isRunning = (s: ChatState, id: string) => s.sendingChatIds.has(id) || s.remoteRunningChatIds.has(id);
-const isWaiting = (s: UIState, id: string) =>
+const isRunning = (s: Pick<ChatState, 'sendingChatIds' | 'remoteRunningChatIds'>, id: string) => s.sendingChatIds.has(id) || s.remoteRunningChatIds.has(id);
+const isWaiting = (s: Pick<UIState, 'pendingUserQuestions' | 'pendingConfirm' | 'pendingDesignPick'>, id: string) =>
   (s.pendingUserQuestions[id]?.length ?? 0) > 0 || (s.pendingConfirm[id]?.length ?? 0) > 0 || !!s.pendingDesignPick[id];
 
 function resolve(notices: (TaskNotice | undefined)[], running: boolean[], waiting: boolean, grouped: boolean): ChatStatus {
@@ -34,15 +34,12 @@ export function useRowStatus(ids: string[], grouped = false): ChatStatus {
  *  The resolver keeps its identity until a reminder input changes. */
 export function useChatStatus() {
   const notices = useTaskNotificationStore(s => s.notices);
-  const { sending, remote } = useChatStore(useShallow(s => ({ sending: s.sendingChatIds, remote: s.remoteRunningChatIds })));
-  const { confirm, design, questions } = useUIStore(useShallow(s => ({
-    confirm: s.pendingConfirm, design: s.pendingDesignPick, questions: s.pendingUserQuestions,
+  const chat = useChatStore(useShallow(s => ({ sendingChatIds: s.sendingChatIds, remoteRunningChatIds: s.remoteRunningChatIds })));
+  const ui = useUIStore(useShallow(s => ({
+    pendingConfirm: s.pendingConfirm, pendingDesignPick: s.pendingDesignPick, pendingUserQuestions: s.pendingUserQuestions,
   })));
-  return useCallback((ids: string[], grouped = false) => {
-    const running = ids.map(id => sending.has(id) || remote.has(id));
-    const waiting = ids.some(id => (questions[id]?.length ?? 0) > 0 || (confirm[id]?.length ?? 0) > 0 || !!design[id]);
-    return resolve(ids.map(id => notices['chat:' + id]), running, waiting, grouped);
-  }, [notices, sending, remote, confirm, design, questions]);
+  return useCallback((id: string) =>
+    resolve([notices['chat:' + id]], [isRunning(chat, id)], isWaiting(ui, id), false), [notices, chat, ui]);
 }
 
 /** Read results and idle conversations ask for nothing, so their rows show the time instead. */

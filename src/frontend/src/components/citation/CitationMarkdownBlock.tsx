@@ -1,6 +1,6 @@
-import { useSyntaxHighlighting } from '../../utils/syntaxHighlighting';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useSyntaxHighlighting } from '../../utils/syntaxHighlighting';
 import CitationHtmlBlock, { type CitationMarker } from './CitationHtmlBlock';
 import { mdToHtml, settledMdToHtml, ensureKatexLoaded, hasLatex, hasMermaid } from '../../utils/markdown';
 import { MermaidBlock, extractMermaidCharts } from '../chat/MermaidBlock';
@@ -8,173 +8,80 @@ import type { CitationItem } from '../../types';
 import { citationMarkerParts, citationMarkerRe } from '../../utils/citations';
 import '../../styles/chat/grapheme-reveal.css';
 
-// 引用标记正则与解析都取自 utils/citations 的唯一真源 —— 这里曾经维护过一份副本，
-// 两边一旦不同步就会出现「一处认得、另一处不认」的漏标记。
-const markerRe = citationMarkerRe;
-// 流式输出时扣住结尾处任何未闭合的 `[…` / `[…]` / `[…](…`（引用标记与普通链接
-// 一视同仁），`[[…` 分支兜旧的双链写法；只看当前行且限长，落单的 `[` 在换行或
-// 超长后照常显示。
 const STREAMING_TAIL_RE = /\[\[\s*e?\d*\]?$|\[[^[\]\n]{0,120}(?:\](?:\([^()\n]{0,300})?)?$/;
-// 这些锚文本视为"纯句末标注"→ 渲染成紧凑角标而非文字链接。
-// 模型并不总按提示词写「来源」，实际还见过出处/参考/引用/详见/source/ref 等同义写法，
-// 漏一个就会在正文里留下一个孤零零的「出处」二字。
-const BADGE_LABELS = new Set([
-  '', '#', '来源', '出处', '参考', '引用', '详见', '来源链接',
-  'source', 'sources', 'ref', 'link',
-]);
+const BADGE_LABELS = new Set(['', '#', '来源', '出处', '参考', '引用', '详见', '来源链接', 'source', 'sources', 'ref', 'link']);
+const EMPTY_MERMAID: Array<{ element: HTMLElement; chart: string }> = [];
 
 function markerParts(m: RegExpExecArray | RegExpMatchArray): { id: string; label: string } {
   const { id, label } = citationMarkerParts(m);
   return { id, label: BADGE_LABELS.has(label.toLowerCase()) ? '' : label };
 }
+const escapeText = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const sameCitations = (a: CitationItem[], b: CitationItem[]) => a === b || (a.length === b.length && a.every((x, i) => {
+  const y = b[i];
+  return x.id === y.id && x.title === y.title && x.snippet === y.snippet && x.url === y.url
+    && x.source_type === y.source_type && x.tool_id === y.tool_id && x.tool_name === y.tool_name;
+}));
 
-function escapeText(text: string): string {
-  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
-const EMPTY_MERMAID: Array<{ element: HTMLElement; chart: string }> = [];
-
-function sameCitation(a: CitationItem, b: CitationItem): boolean {
-  return a.id === b.id
-    && a.title === b.title
-    && a.snippet === b.snippet
-    && a.url === b.url
-    && a.source_type === b.source_type
-    && a.tool_id === b.tool_id
-    && a.tool_name === b.tool_name;
-}
-
-function sameCitations(prev: CitationItem[], next: CitationItem[]): boolean {
-  if (prev === next) return true;
-  if (prev.length !== next.length) return false;
-  for (let i = 0; i < prev.length; i += 1) {
-    if (!sameCitation(prev[i], next[i])) return false;
-  }
-  return true;
-}
-
-/**
- * CitationMarkdownBlock: top-level component for rendering text with inline citations.
- * Streaming-aware: strips/renders markers based on citation availability.
- * Supports Mermaid diagrams and LaTeX math rendering.
- */
 const CitationMarkdownBlock = memo(function CitationMarkdownBlock({
-  text,
-  isMarkdown,
-  citations,
-  messageIsStreaming,
-  streamingSnapshot,
-  onCitationAction,
-  className,
+  text, isMarkdown, citations, messageIsStreaming, streamingSnapshot, onCitationAction, className,
 }: {
-  text: string;
-  isMarkdown: boolean;
-  citations: CitationItem[];
-  messageIsStreaming?: boolean;
-  streamingSnapshot?: number;
-  onCitationAction?: (citation: CitationItem) => void;
-  className?: string;
+  text: string; isMarkdown: boolean; citations: CitationItem[]; messageIsStreaming?: boolean;
+  streamingSnapshot?: number; onCitationAction?: (citation: CitationItem) => void; className?: string;
 }) {
   const highlightRevision = useSyntaxHighlighting();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [mermaidCharts, setMermaidCharts] = useState(EMPTY_MERMAID);
   const [latexReady, setLatexReady] = useState(false);
 
-  // Strip streaming-truncated tails, then resolve unmatched markers:
-  // 命中 citations 的保留原样；未命中的旧格式/裸标整体剥掉，未命中的
-  // [锚文本](cite:eN) 保留锚文本（退化为普通文字，信息不丢）。
   const normalizedText = useMemo(() => {
     const stripped = messageIsStreaming ? text.replace(STREAMING_TAIL_RE, '') : text;
-    return stripped.replace(markerRe(), (match, ...groups) => {
+    return stripped.replace(citationMarkerRe(), (match, ...groups) => {
       const { id, label } = markerParts([match, groups[0], groups[1], groups[2], groups[3]] as unknown as RegExpMatchArray);
-      if (citations.find(c => c.id === id)) return match;
-      return label;
+      return citations.some((c) => c.id === id) ? match : label;
     });
   }, [text, messageIsStreaming, citations]);
 
-  // Only fenced code goes through the highlighter (utils/markdown.ts `code`), so a grammar arriving
-  // must not re-parse and re-patch every other message body on screen.
   const hasFencedCode = useMemo(() => /```|~~~/.test(normalizedText), [normalizedText]);
   const codeRevision = isMarkdown && hasFencedCode ? highlightRevision : 0;
+  const hasCit = useMemo(() => citations.length > 0 && citationMarkerRe().test(normalizedText), [citations, normalizedText]);
 
-  const hasCit = useMemo(
-    () => citations.length > 0 && markerRe().test(normalizedText),
-    [citations, normalizedText],
-  );
-
-  // Select the citation representation before parsing: a streamed frame only
-  // pays for Markdown/highlighting once. Reparse when lazy KaTeX becomes ready.
   const { html: renderedHtml, markers } = useMemo(() => {
     const toHtml = messageIsStreaming ? mdToHtml : settledMdToHtml;
     if (!hasCit) return { html: isMarkdown ? toHtml(normalizedText) : escapeText(normalizedText), markers: [] as CitationMarker[] };
     const markers: CitationMarker[] = [];
-    const tokenPrefix = 'JXCITTOKEN';
-    const tokenSuffix = 'JXCITEND';
-    const withTokens = normalizedText.replace(markerRe(), (match, ...groups) => {
+    const withTokens = normalizedText.replace(citationMarkerRe(), (match, ...groups) => {
       markers.push(markerParts([match, groups[0], groups[1], groups[2], groups[3]] as unknown as RegExpMatchArray));
-      return `${tokenPrefix}${markers.length - 1}${tokenSuffix}`;
+      return `JXCITTOKEN${markers.length - 1}JXCITEND`;
     });
     const htmlBase = isMarkdown ? toHtml(withTokens) : escapeText(withTokens);
-    const html = htmlBase.replace(
-      new RegExp(`${tokenPrefix}(\\d+)${tokenSuffix}`, 'g'),
-      (_m: string, idx: string) =>
-        `<span data-jxcit="${idx}" style="display:inline;vertical-align:baseline;line-height:1"></span>`
-    );
-
+    const html = htmlBase.replace(/JXCITTOKEN(\d+)JXCITEND/g, (_m, idx) => `<span data-jxcit="${idx}" style="display:inline;vertical-align:baseline;line-height:1"></span>`);
     return { html, markers };
-  // These readiness signals invalidate HTML after asynchronous renderer loading.
-  // messageIsStreaming only picks the parser: a reply that just settled with the same text keeps its HTML.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [normalizedText, isMarkdown, hasCit, latexReady, codeRevision]);
-  const shouldRenderMermaid = !messageIsStreaming
-    && isMarkdown
-    && hasMermaid(normalizedText);
+
+  const shouldRenderMermaid = !messageIsStreaming && isMarkdown && hasMermaid(normalizedText);
   const visibleMermaidCharts = shouldRenderMermaid ? mermaidCharts : EMPTY_MERMAID;
 
-  // Lazy-load KaTeX when LaTeX content detected
   useEffect(() => {
-    if (isMarkdown && hasLatex(normalizedText)) {
-      ensureKatexLoaded().then((freshlyLoaded) => {
-        if (freshlyLoaded) setLatexReady(true);
-      });
-    }
+    if (isMarkdown && hasLatex(normalizedText)) void ensureKatexLoaded().then((fresh) => { if (fresh) setLatexReady(true); });
   }, [normalizedText, isMarkdown]);
 
-  // 图表等消息落定后再渲染一次：流式中途反复挂载 portal 会让图在加载框和成图之间跳。
   useEffect(() => {
     if (!shouldRenderMermaid || !containerRef.current) return;
-    // Small delay to let DOM update
-    const timer = setTimeout(() => {
-      if (!containerRef.current) return;
-      const charts = extractMermaidCharts(containerRef.current);
-      setMermaidCharts(charts);
-    }, 0);
+    const timer = setTimeout(() => { if (containerRef.current) setMermaidCharts(extractMermaidCharts(containerRef.current)); }, 0);
     return () => clearTimeout(timer);
   }, [normalizedText, shouldRenderMermaid]);
 
   return (
     <div className={`jx-graphemeText ${className ?? ''}`} ref={containerRef}>
-      <CitationHtmlBlock
-        html={renderedHtml}
-        markers={markers}
-        citations={citations}
-        streaming={!!messageIsStreaming}
-        snapshot={streamingSnapshot}
-        onCitationAction={onCitationAction}
-      />
-      {visibleMermaidCharts.map((mc, i) =>
-        createPortal(<MermaidBlock key={i} chart={mc.chart} />, mc.element)
-      )}
+      <CitationHtmlBlock html={renderedHtml} markers={markers} citations={citations} streaming={!!messageIsStreaming}
+        snapshot={streamingSnapshot} onCitationAction={onCitationAction} />
+      {visibleMermaidCharts.map((mc, i) => createPortal(<MermaidBlock key={i} chart={mc.chart} />, mc.element))}
     </div>
   );
-}, (prevProps, nextProps) =>
-  prevProps.text === nextProps.text
-  && prevProps.isMarkdown === nextProps.isMarkdown
-  && prevProps.messageIsStreaming === nextProps.messageIsStreaming
-  && prevProps.streamingSnapshot === nextProps.streamingSnapshot
-  && prevProps.className === nextProps.className
-  && prevProps.onCitationAction === nextProps.onCitationAction
-  && sameCitations(prevProps.citations, nextProps.citations)
-);
+}, (p, n) => p.text === n.text && p.isMarkdown === n.isMarkdown && p.messageIsStreaming === n.messageIsStreaming
+  && p.streamingSnapshot === n.streamingSnapshot && p.className === n.className
+  && p.onCitationAction === n.onCitationAction && sameCitations(p.citations, n.citations));
 
 export default CitationMarkdownBlock;

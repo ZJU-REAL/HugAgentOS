@@ -6,22 +6,17 @@ interface AgentCursorProps {
   slotKey: string;
   state: AgentMarkState;
   /** Play the brand intro on first appearance — only when nothing else has shown it yet. */
-  intro?: boolean;
+  intro: boolean;
 }
 
 /**
- * The one brand mark a streaming reply carries.
- *
- * Rows that can host the agent (the startup row, a tool-less run of thinking or
- * compaction, the tail row under the text) leave an empty `[data-agent-slot]`;
- * the mark glides to whichever slot owns the current step, so a reply reads as
- * one agent moving from task to task rather than a spinner per row. A run with
- * tools has no slot — its lit tool icons are the signal — so while one owns the
- * reply the mark is not rendered, and it lands back in place (no intro) on the
- * next slot. Rendered as an out-of-flow sibling of those rows, so it never takes
- * part in the message's layout.
+ * The one brand mark a streaming reply carries. Rows that can host the agent leave an
+ * empty `[data-agent-slot]`; the mark glides to whichever slot owns the current step.
+ * A run with tools has no slot (its lit tool icons are the signal), so the mark is not
+ * rendered then and lands back in place on the next slot. Rendered as an out-of-flow
+ * sibling of those rows, so it never takes part in the message's layout.
  */
-export function AgentCursor({ slotKey, state, intro = false }: AgentCursorProps) {
+export function AgentCursor({ slotKey, state, intro }: AgentCursorProps) {
   const anchorRef = useRef<HTMLSpanElement>(null);
   const markRef = useRef<HTMLSpanElement>(null);
   const placedRef = useRef(false);
@@ -52,8 +47,6 @@ export function AgentCursor({ slotKey, state, intro = false }: AgentCursorProps)
     place();
   }, [place]);
 
-  // Text streaming in, images loading, the window resizing, a sibling row
-  // expanding — all of them resize the reply.
   useEffect(() => {
     const scope = anchorRef.current?.parentElement;
     if (!scope || typeof ResizeObserver === 'undefined') return;

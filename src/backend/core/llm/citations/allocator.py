@@ -77,8 +77,9 @@ def collect_citation_dicts(
 
 
 def anchor_start_for_chat(chat_id: Optional[str]) -> int:
-    """跨轮续号：扫描该会话已落库消息的 citations，取最大锚点 + 1。
+    """跨轮续号：扫描该会话最近落库消息的 citations，取最大锚点 + 1。
 
+    只从库里取每行 ``metadata.citations`` 这一个字段，不搬整份 metadata。
     任何异常都回退 1（引用功能降级，不影响对话）。
     """
     if not chat_id:
@@ -90,14 +91,14 @@ def anchor_start_for_chat(chat_id: Optional[str]) -> int:
         max_seen = 0
         with SessionLocal() as db:
             rows = (
-                db.query(ChatMessage.extra_data)
+                db.query(ChatMessage.extra_data["citations"])
                 .filter(ChatMessage.chat_id == chat_id)
                 .order_by(ChatMessage.chat_seq.desc())
                 .limit(200)
                 .all()
             )
-        for (extra,) in rows:
-            for cit in (extra or {}).get("citations") or []:
+        for (citations,) in rows:
+            for cit in citations if isinstance(citations, list) else ():
                 m = CITATION_ANCHOR_RE.match(str(cit.get("id", "")) if isinstance(cit, dict) else "")
                 if m:
                     max_seen = max(max_seen, int(m.group(1)))

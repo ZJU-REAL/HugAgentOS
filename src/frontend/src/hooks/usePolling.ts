@@ -2,7 +2,6 @@ import { useEffect, useRef } from 'react';
 import { pageVisible } from '../utils/pageVisibility';
 
 interface UsePollingOptions {
-  /** Milliseconds between two calls. */
   interval: number;
   /** Poll only while this is true. Turning it off stops the timer at once. */
   enabled?: boolean;

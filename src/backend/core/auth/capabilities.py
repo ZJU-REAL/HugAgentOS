@@ -1,49 +1,7 @@
 """Capability-flag resolution with edition-provided default layers.
 
-The system exposes user capability flags consistently across the Config admin
-console's user, team, and role management panels:
-
-| Key                 | Type | System default | Meaning                                        |
-|---------------------|------|----------------|------------------------------------------------|
-| ``lab_enabled``     | bool | ``True``       | Lab module visible                             |
-| ``sites_enabled``   | bool | ``True``       | Sites module visible, manage and publish sites |
-| ``can_use_api_key`` | bool | ``False``      | Create/use API keys                            |
-| ``can_add_skill``   | bool | ``False``      | Upload / write own private skills, submit them to the skill marketplace |
-| ``can_install_market_skill`` | bool | ``False`` | Install skills from the skill marketplace |
-| ``can_add_mcp``     | bool | ``False``      | Add own private MCPs, submit them to the MCP marketplace |
-| ``can_install_market_mcp`` | bool | ``False`` | Install MCPs from the MCP marketplace |
-| ``can_import_plugin``| bool| ``False``      | Import plugin packages (zip / Claude Code / Codex) |
-| ``can_install_market_plugin`` | bool | ``False`` | Install plugins from the plugin marketplace |
-| ``can_add_agent``   | bool | ``False``      | Build or import own sub-agents, submit them to the sub-agent marketplace |
-| ``can_install_market_agent`` | bool | ``False`` | Install sub-agents from the sub-agent marketplace |
-| ``can_switch_model`` | bool | ``False``     | User-side chat model switching                 |
-| ``can_use_evaluation`` | bool | ``False``   | Task evaluation card, reminder and history marks |
-| ``can_use_personal_agent`` | bool | ``False`` | EE account permission for the shared Personal Agent module |
-| ``can_use_memory``  | bool | ``True``   | Memory management: long-term memory (read and write) |
-| ``can_use_evolution`` | bool | ``True``   | Evolution console: evolution prefs and personal approvals |
-| ``can_use_intent_router`` | bool | ``False`` | "智能路由" chat mode: per-turn intent recognition picks the mode |
-| ``can_switch_chat_mode`` | bool | ``True`` | Pick the chat mode in the composer; without it the user is held to ``default_chat_mode`` |
-| ``default_chat_mode`` | str/None | ``None`` | Chat mode slug a user starts in (``None`` = 标准模式) |
-| ``my_space_upload_limit_mb`` | int/None | ``None`` | Per-file My Space upload cap (MB) |
-| ``personal_kb_upload_limit_mb`` | int/None | ``None`` | Per-file private KB upload cap (MB) |
-| ``allowed_apps``    | list/None | ``None``  | App visibility whitelist (``None`` = all enabled apps) |
-
-**Teams act only as defaults** (set centrally in Config "Team Management →
-Permission Configuration"):
-
-1. If the member's personal ``users_shadow.metadata`` sets the flag
-   **explicitly** (key present) → the personal value wins;
-2. Otherwise fall back to "the team default of any team the user belongs
-   to" — with multiple teams take the **union / most permissive** (on if any
-   team turns it on; ``allowed_apps`` is the union of the teams' whitelists);
-3. Otherwise the system default.
-
-All read/authorization points (capability serialization for the current user, the
-various ``_require_*`` gates, ``config_users`` display) go through here
-uniformly, so bare metadata reads cannot bypass team defaults.
-
-CE supplies no organization-scoped layers, so resolution is simply personal
-explicit values followed by system defaults.
+Resolution chain: personal explicit -> role union -> team default -> system default
+(or authoritative layer alone when ``AUTHORITATIVE_LAYER_KEY`` is set).
 """
 
 from __future__ import annotations
@@ -51,9 +9,22 @@ from __future__ import annotations
 import re
 from typing import Any, Callable, Dict, Optional
 
+from core.auth.constants import (
+    ALL_APPS,
+    AUTHORITATIVE_LAYER_KEY,
+    BOOL_CAPABILITY_DEFAULTS,
+    DEFAULT_CHAT_MODE_KEY,
+    MARKET_INSTALL_FLAG,
+    MAX_UPLOAD_LIMIT_MB,
+    OWN_FLAG,
+    PAGE_ADMIN_FLAGS,
+    UPLOAD_LIMIT_KEYS,
+)
 from core.config.settings import settings
 from sqlalchemy.orm import Session
-from core.auth.constants import ALL_APPS, AUTHORITATIVE_LAYER_KEY, BOOL_CAPABILITY_DEFAULTS, DEFAULT_CHAT_MODE_KEY, MARKET_INSTALL_FLAG, MAX_UPLOAD_LIMIT_MB, OWN_FLAG, PAGE_ADMIN_FLAGS, UPLOAD_LIMIT_KEYS
+
+DEFAULT_MODE_PRECEDENCE: tuple[str, ...] = ("auto", "standard", "turbo")
+_MODE_SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 
 
 def can_manage_owned(caps: Dict[str, Any], kind: str) -> bool:
@@ -70,49 +41,32 @@ def require_capability(db: Session, user_id: str, flag: str, message: str) -> No
 
 
 def normalize_upload_limit(value: Any) -> Optional[int]:
-    """Stored form of a cap: an int in ``[0, MAX_UPLOAD_LIMIT_MB]``, or ``None`` if not set."""
     if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= MAX_UPLOAD_LIMIT_MB:
         return value
     return None
 
 
 def upload_limits_of(payload: Optional[Dict[str, Any]]) -> Dict[str, int]:
-    """The configured caps in a permissions payload (unset / invalid keys omitted)."""
-    out: Dict[str, int] = {}
-    for key in UPLOAD_LIMIT_KEYS:
-        value = normalize_upload_limit((payload or {}).get(key))
-        if value is not None:
-            out[key] = value
-    return out
+    return {k: v for k in UPLOAD_LIMIT_KEYS if (v := normalize_upload_limit((payload or {}).get(k))) is not None}
 
 
 def merge_upload_limits(values: Any) -> Optional[int]:
-    """Most permissive of several caps: an explicit "no cap" (0) wins, else the largest."""
     configured = [v for v in (normalize_upload_limit(x) for x in values) if v is not None]
-    if not configured:
-        return None
-    return 0 if 0 in configured else max(configured)
-
-
-DEFAULT_MODE_PRECEDENCE: tuple[str, ...] = ("auto", "standard", "turbo")
-_MODE_SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+    return None if not configured else (0 if 0 in configured else max(configured))
 
 
 def normalize_default_mode(value: Any) -> Optional[str]:
-    """Stored form of a default mode: a slug-shaped string, or ``None`` if not set."""
     if isinstance(value, str) and _MODE_SLUG_RE.match(value.strip()):
         return value.strip()
     return None
 
 
 def default_mode_of(payload: Optional[Dict[str, Any]]) -> Dict[str, str]:
-    """``{DEFAULT_CHAT_MODE_KEY: slug}`` when the payload sets one, else ``{}``."""
     value = normalize_default_mode((payload or {}).get(DEFAULT_CHAT_MODE_KEY))
     return {DEFAULT_CHAT_MODE_KEY: value} if value else {}
 
 
 def merge_default_modes(values: Any) -> Optional[str]:
-    """Pick one default mode out of several layers' values (see ``DEFAULT_MODE_PRECEDENCE``)."""
     configured = sorted({v for v in (normalize_default_mode(x) for x in values) if v})
     if not configured:
         return None
@@ -121,131 +75,69 @@ def merge_default_modes(values: Any) -> Optional[str]:
 
 
 def strip_layer_markers(layer: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    """Return a copy of a default layer without internal marker keys (for API payloads)."""
-    if not isinstance(layer, dict):
-        return {}
-    return {k: v for k, v in layer.items() if k != AUTHORITATIVE_LAYER_KEY}
+    return {k: v for k, v in layer.items() if k != AUTHORITATIVE_LAYER_KEY} if isinstance(layer, dict) else {}
 
 
 def is_authoritative_layer(layer: Optional[Dict[str, Any]]) -> bool:
     return isinstance(layer, dict) and bool(layer.get(AUTHORITATIVE_LAYER_KEY))
 
 
-def page_admin_flags(
-    meta: Optional[Dict[str, Any]],
-    caps: Dict[str, Any],
-) -> Dict[str, bool]:
-    """Get the final effective values of the page-level admin permissions from resolved capability flags ``caps``.
-
-    - ``can_system_config`` → access to the ``/config`` console
-
-    ``caps`` must be the result of ``resolve_capabilities(meta, team_defaults)``
-    (team defaults already merged in); when ``role == "super_admin"`` it is
-    True. Shared by login/session serialization, reusing caps the caller has
-    already computed.
-    """
+def page_admin_flags(meta: Optional[Dict[str, Any]], caps: Dict[str, Any]) -> Dict[str, bool]:
     is_super = (meta or {}).get("role") == "super_admin"
     return {flag: bool(is_super or caps.get(flag)) for flag in PAGE_ADMIN_FLAGS}
 
 
-def resolve_capabilities(
-    meta: Optional[Dict[str, Any]],
-    *default_layers: Optional[Dict[str, Any]],
-) -> Dict[str, Any]:
-    """Pure function: given personal metadata + several default layers, compute the final effective capability flags.
-
-    ``default_layers`` are ordered **from highest to lowest priority** (below
-    personal explicit, above system default), falling through layer by
-    layer — typically
-    ``resolve_capabilities(meta, role_defaults, team_defaults)``, i.e.
-    "personal → role union → team default → system default".
-
-    If any layer carries ``AUTHORITATIVE_LAYER_KEY``, that layer alone decides
-    (ungranted flags are ``False``; personal values and lower layers are ignored).
-
-    Backward compatible: the old call
-    ``resolve_capabilities(meta, team_defaults)`` keeps its single-layer
-    "personal → team → system" semantics unchanged.
-    """
+def resolve_capabilities(meta: Optional[Dict[str, Any]], *default_layers: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Compute effective capability flags from personal metadata + priority-ordered default layers."""
     meta = meta if isinstance(meta, dict) else {}
     layers = [d if isinstance(d, dict) else {} for d in default_layers]
 
-    authoritative = next((layer for layer in layers if is_authoritative_layer(layer)), None)
-    if authoritative is not None:
-        # Authoritative layer: exactly what it grants, nothing inherited or overridden.
+    if (authoritative := next((layer for layer in layers if is_authoritative_layer(layer)), None)) is not None:
         apps = authoritative.get("allowed_apps")
         return {
             **{key: bool(authoritative.get(key, False)) for key in BOOL_CAPABILITY_DEFAULTS},
-            **{
-                key: normalize_upload_limit(authoritative.get(key)) or None
-                for key in UPLOAD_LIMIT_KEYS
-            },
+            **{key: normalize_upload_limit(authoritative.get(key)) or None for key in UPLOAD_LIMIT_KEYS},
             DEFAULT_CHAT_MODE_KEY: normalize_default_mode(authoritative.get(DEFAULT_CHAT_MODE_KEY)),
             "allowed_apps": [str(x) for x in apps] if isinstance(apps, list) else None,
         }
 
     result: Dict[str, Any] = {}
     for key, sys_default in BOOL_CAPABILITY_DEFAULTS.items():
-        personal = meta.get(key)
-        if isinstance(personal, bool):
-            result[key] = personal  # personal explicit
-            continue
-        for layer in layers:  # role → team … (high to low)
-            if key in layer:
-                result[key] = bool(layer[key])
-                break
+        if isinstance(personal := meta.get(key), bool):
+            result[key] = personal
         else:
-            result[key] = sys_default  # system default
+            result[key] = next((bool(layer[key]) for layer in layers if key in layer), sys_default)
 
+    all_layers = (meta, *layers)
     for key in UPLOAD_LIMIT_KEYS:
-        # First layer that sets a cap wins (personal → role → team); 0 / unset → no cap.
-        stored = next((v for v in map(upload_limits_of, (meta, *layers)) if key in v), {})
+        stored = next((v for v in map(upload_limits_of, all_layers) if key in v), {})
         result[key] = stored.get(key) or None
-
-    # Same first-layer-wins rule as the caps: personal → role → team; unset → 标准模式.
     result[DEFAULT_CHAT_MODE_KEY] = next(
-        (v[DEFAULT_CHAT_MODE_KEY] for v in map(default_mode_of, (meta, *layers)) if v), None
+        (v[DEFAULT_CHAT_MODE_KEY] for v in map(default_mode_of, all_layers) if v), None
     )
 
     raw_apps = meta.get("allowed_apps")
     if raw_apps == ALL_APPS:
-        result["allowed_apps"] = None  # personal force-all (overrides upper-layer restrictions)
+        result["allowed_apps"] = None
     elif isinstance(raw_apps, list):
-        result["allowed_apps"] = [str(x) for x in raw_apps]  # personal explicit whitelist
+        result["allowed_apps"] = [str(x) for x in raw_apps]
     else:
-        result["allowed_apps"] = None  # system default = all
-        for layer in layers:
-            if isinstance(layer.get("allowed_apps"), list):
-                result["allowed_apps"] = list(
-                    layer["allowed_apps"]
-                )  # higher-priority layer whitelist
-                break
+        result["allowed_apps"] = next(
+            (list(layer["allowed_apps"]) for layer in layers if isinstance(layer.get("allowed_apps"), list)), None
+        )
     return result
 
 
 def user_has_capability(db: Session, user_id: str, flag: str) -> bool:
-    """Whether a user has a given capability flag (personal explicit > role union > team default > system default).
-
-    ``super_admin`` implicitly has everything; empty/missing user → False.
-    ``UserShadow`` is loaded only once and its meta reused through
-    ``resolve_capabilities``, avoiding a second query. The page-level
-    authorization gates (``deps._user_has_meta_flag``) and the security
-    plugin (``is_security_viewer``) share this single implementation.
-    """
-    if not user_id:
-        return False
-    if settings.edition.edition == "ce" and flag == "can_create_public_kb":
+    if not user_id or (settings.edition.edition == "ce" and flag == "can_create_public_kb"):
         return False
     from core.db.models import UserShadow
 
-    shadow = db.query(UserShadow).filter(UserShadow.user_id == user_id).first()
-    if not shadow:
-        return False
-    return meta_has_capability(db, user_id, shadow.extra_data, flag)
+    shadow = db.get(UserShadow, user_id)
+    return bool(shadow) and meta_has_capability(db, user_id, shadow.extra_data, flag)
 
 
 def meta_has_capability(db: Session, user_id: str, meta: Any, flag: str) -> bool:
-    """``user_has_capability`` for a caller that already loaded the user's metadata."""
     if settings.edition.edition == "ce" and flag == "can_create_public_kb":
         return False
     meta = meta if isinstance(meta, dict) else {}
@@ -253,29 +145,19 @@ def meta_has_capability(db: Session, user_id: str, meta: Any, flag: str) -> bool
         return True
     from core.auth.edition import default_capability_layers_for_user
 
-    caps = resolve_capabilities(meta, *default_capability_layers_for_user(db, user_id))
-    return bool(caps.get(flag))
+    return bool(resolve_capabilities(meta, *default_capability_layers_for_user(db, user_id)).get(flag))
 
 
 def resolve_user_capabilities(db: Session, user_id: str) -> Dict[str, Any]:
-    """Load the user's metadata + role union + team defaults and return the final effective capability flags.
-
-    Convenience entry point for authorization gates / serialization points
-    to call directly:
-    ``resolve_user_capabilities(db, uid)["can_add_skill"]``. The resolution
-    chain is "personal → role → team → system" (both role and team degrade
-    defensively to ``{}``).
-    """
     return _resolve_user_meta_and_capabilities(db, user_id)[1]
 
 
-def _resolve_user_meta_and_capabilities(
-    db: Session, user_id: str
-) -> tuple[Dict[str, Any], Dict[str, Any]]:
+def _resolve_user_meta_and_capabilities(db: Session, user_id: str) -> tuple[Dict[str, Any], Dict[str, Any]]:
     from core.auth.edition import default_capability_layers_for_user
     from core.db.models import UserShadow
 
-    shadow = db.query(UserShadow).filter(UserShadow.user_id == user_id).first()
+    # By primary key: a route that already loaded this user pays no second read.
+    shadow = db.get(UserShadow, user_id)
     meta = dict(shadow.extra_data) if (shadow and isinstance(shadow.extra_data, dict)) else {}
     caps = resolve_capabilities(meta, *default_capability_layers_for_user(db, user_id))
     if settings.edition.edition == "ce":
@@ -284,13 +166,6 @@ def _resolve_user_meta_and_capabilities(
 
 
 def account_capability_payload(db: Session, user_id: str) -> Dict[str, Any]:
-    """Effective permission fields for the current account, as serialized to clients.
-
-    Same field set as ``GET /v1/auth/session/check``: ``allowed_apps``, every
-    boolean flag, ``can_use_personal_agent`` (module switch + permission) and the
-    two page-admin flags (implied by ``super_admin``). Used by ``GET /v1/me`` so
-    API-key callers, which have no session cookie, can read their permissions.
-    """
     from personal_agent import access as personal_agent_access
 
     meta, caps = _resolve_user_meta_and_capabilities(db, user_id)
@@ -304,15 +179,10 @@ def account_capability_payload(db: Session, user_id: str) -> Dict[str, Any]:
 
 
 def upload_limit_payload(caps: Dict[str, Any]) -> Dict[str, Optional[int]]:
-    """Resolved storage limits for client payloads (``None`` = no limit)."""
     return {key: caps.get(key) for key in UPLOAD_LIMIT_KEYS}
 
 
 def resolve_storage_limits(db: Session, user_id: str) -> Dict[str, Optional[int]]:
-    """The account's effective storage limits in MB (``None`` = no limit).
-
-    ``super_admin`` is never limited, matching how it holds every boolean bit.
-    """
     if not user_id:
         return {key: None for key in UPLOAD_LIMIT_KEYS}
     meta, caps = _resolve_user_meta_and_capabilities(db, str(user_id))
@@ -327,18 +197,12 @@ def _too_large(detail: str):
 
 
 def enforce_upload_limit(db: Session, user_id: str, key: str, size_bytes: int, label: str) -> None:
-    """Raise HTTP 413 when ``size_bytes`` exceeds the user's per-file ``key`` cap."""
     limit_mb = resolve_storage_limits(db, user_id)[key]
     if limit_mb and size_bytes > limit_mb * 1024 * 1024:
         raise _too_large(f"文件过大：{label}单个文件上传上限为 {limit_mb} MB")
 
 
 def user_file_limit_bytes(db: Session, user_id: str) -> Optional[int]:
-    """The user's configured per-file cap in bytes (``my_space_upload_limit_mb``), or ``None``.
-
-    The one per-file limit for a user's files wherever they land: My Space, project sources
-    and the sandbox's synchronized space copy. Unset means no limit.
-    """
     limit_mb = resolve_storage_limits(db, user_id)["my_space_upload_limit_mb"]
     return limit_mb * 1024 * 1024 if limit_mb else None
 
@@ -350,11 +214,6 @@ def _mb(size_bytes: int) -> str:
 def enforce_quota(
     db: Session, user_id: str, key: str, used_bytes: Callable[[], int], incoming: int, label: str
 ) -> None:
-    """Raise HTTP 413 when adding ``incoming`` bytes would exceed the user's total ``key`` quota.
-
-    ``used_bytes`` is called only when a quota applies, so unlimited accounts never pay
-    for measuring usage.
-    """
     if incoming <= 0:
         return
     quota_mb = resolve_storage_limits(db, user_id)[key]

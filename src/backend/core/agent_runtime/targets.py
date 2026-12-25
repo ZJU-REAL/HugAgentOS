@@ -91,8 +91,9 @@ def _resolve_mode_spec(context: dict):
         from core.chat.modes import ChatModeService
 
         with SessionLocal() as db:
-            spec = ChatModeService(db).resolve(slug, str(context.get("user_id", "") or "") or None)
-        return spec
+            return ChatModeService(db).resolve(
+                slug, str(context.get("user_id", "") or "") or None
+            )
     except Exception:  # noqa: BLE001 — 模式是增强不是边界，解析炸了也要让对话跑起来
         logger.warning("[workflow] 模式解析失败 slug=%s，按标准模式继续", slug, exc_info=True)
         return None
@@ -113,32 +114,14 @@ def _extract_project_ctx(context: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 def _parse_agent_mentions(message: str, available_agents: list) -> list:
     """Parse @agent_name mentions from user message.
 
-    Returns list of matched ``agent_id``s in the order they appear in
-    *message*.
-
-    When several agent names share a prefix (e.g. ``搜索`` vs ``搜索助手``)
-    a naive ``"@搜索" in message`` check matches "@搜索" *inside*
-    "@搜索助手", so typing ``@搜索助手`` would falsely also mention the
-    shorter ``搜索`` agent — and the prompt hint built downstream would
-    instruct the LLM to call both. We sort candidates by name length
-    descending and reserve consumed character ranges so the longest
-    matching name wins and prefix-shadow matches are skipped.
+    Returns matched ``agent_id``s in message order. Names may share a prefix
+    (``搜索`` vs ``搜索助手``): candidates are tried longest first and matched
+    ranges are reserved, so ``@搜索助手`` does not also mention ``搜索``.
     """
-    if not available_agents:
-        return []
-
-    candidates = [a for a in available_agents if a.get("name")]
-    if not candidates:
-        return []
+    candidates = [a for a in available_agents or [] if a.get("name")]
     candidates.sort(key=lambda a: len(a["name"]), reverse=True)
 
     consumed: list = []  # non-overlapping (start, end) char ranges
-
-    def _overlaps(start: int, end: int) -> bool:
-        for s, e in consumed:
-            if start < e and end > s:
-                return True
-        return False
 
     # (position, agent_id) — sorted at the end to preserve message order
     hits: list = []
@@ -150,19 +133,13 @@ def _parse_agent_mentions(message: str, available_agents: list) -> list:
             if idx < 0:
                 break
             end = idx + len(token)
-            if not _overlaps(idx, end):
+            if not any(idx < e and end > s for s, e in consumed):
                 consumed.append((idx, end))
                 hits.append((idx, agent["agent_id"]))
-            start = idx + len(token)
+            start = end
 
     hits.sort(key=lambda x: x[0])
-    seen: set = set()
-    ordered: list = []
-    for _, aid in hits:
-        if aid not in seen:
-            seen.add(aid)
-            ordered.append(aid)
-    return ordered
+    return list(dict.fromkeys(aid for _, aid in hits))
 
 
 def _direct_agent_id_from_context(context: Dict[str, Any]) -> Optional[str]:

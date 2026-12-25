@@ -3,14 +3,17 @@ import type {ModuleContribution} from '../plugin-ui/types';
 import {attachWorkspaceBridge,type WorkspaceInfo,type WorkspaceExtension,type WorkspaceRoute} from './workspaceBridge';
 import {t} from '../i18n';
 import {identityKey,registerWorkbenchSession} from './invalidation';
-import {createCapabilityHost} from './capabilityHost';
-import {useWorkspaceConfirmation} from './WorkspaceCapabilityDialog';
+import {createCapabilityHost,type HostPrompt} from './capabilityHost';
+import { Modal } from 'antd';
+import { Check, FileText } from 'lucide-react';
+import { List, Row } from '../components/ui';
+import { HostButton, HostNotice } from './ui';
 import {combineExtensions} from './combineExtensions';
-import {workspaceCapabilities} from './workspaceCapabilities';
-import {usePlatformExtension} from './usePlatformExtension';
+import { createHostPlatform } from './platformHost';
+import { createPlatformExtension } from './platformExtension';
+import { usePendingConfirmation, usePlatformConfirmation } from './usePlatformConfirmation';
 import {useRevisionLease} from './useRevisionLease';
 import {DiagnosticFailure} from './DiagnosticFailure';
-import {HostNotice} from './ui';
 import './workspace.css';
 import {applicationText} from './externalApi';
 import {packageAssetPath,sourceLabel,type WorkbenchOrigin,type WorkbenchSource} from './sourceIdentity';
@@ -94,4 +97,48 @@ export function PluginWorkspaceFrame({launch,theme,locale,onRetry,extension,onRe
   {lease.ready&&<iframe ref={frame} src={src} title={applicationText(launch.module.title)+' · '+t(sourceLabel(launch.binding.origin))}
    sandbox="allow-scripts" referrerPolicy="no-referrer" className="jx-workspacePlugin-frame"/>}
  </section>;
+}
+
+const TITLES={approval:'批准插件能力',file:'选择供插件使用的文件',save:'保存插件文件',compose:'填写聊天草稿',navigate:'打开另一个应用'} as const;
+function useWorkspaceConfirmation(){
+ const {pending,ask,take,cancel}=usePendingConfirmation<HostPrompt,string>();
+ // A selection belongs to the prompt it was made in; the next prompt starts empty.
+ const [picked,setPicked]=useState<{prompt:HostPrompt;fileId:string}|null>(null);
+ const selection=picked&&picked.prompt===pending?picked.fileId:'';
+ const allow=(event:React.MouseEvent)=>{
+  if(!event.nativeEvent.isTrusted||(pending?.kind==='file'&&!selection))return;
+  take()?.resolve(selection);
+ };
+ const dialog=pending?<Modal open centered width={400} title={t(TITLES[pending.kind])} onCancel={cancel} footer={<>
+  <HostButton tone="text" onClick={cancel}>{t('取消')}</HostButton>
+  <HostButton tone="primary" onClick={allow} disabled={pending.kind==='file'&&!selection}>{t('允许')}</HostButton>
+ </>}>
+  <p>{pending.detail}</p>
+  {pending.files&&<div role="listbox" aria-label={t('文件')}><List>{pending.files.map(file=><Row key={file.fileId} icon={<FileText/>}
+   title={file.name} selected={selection===file.fileId} end={selection===file.fileId&&<Check/>} onClick={()=>setPicked({prompt:pending,fileId:file.fileId})}/>)}</List></div>}
+ </Modal>:null;
+ return {confirm:ask,dialog};
+}
+
+function usePlatformExtension(authorize:(method:string,signal:AbortSignal)=>Promise<void>){
+ const adapter=useMemo(()=>createHostPlatform(),[]);
+ const {approve,dialog}=usePlatformConfirmation();
+ const extension=useMemo(()=>createPlatformExtension(adapter,{authorize,approve}),[adapter,authorize,approve]);
+ useEffect(()=>()=>adapter.dispose(),[adapter]);
+ return {adapter,extension,dialog,approve};
+}
+
+function workspaceCapabilities(merged:WorkspaceExtension,grants:readonly string[],
+ hostExtension?:WorkspaceExtension):WorkspaceExtension {
+ const declared=new Set(grants);
+ // This method only changes the current app's URL. The trusted runtime owns
+ // its namespace/binding checks; cross-app navigation remains a granted method.
+ const ownNavigation=hostExtension?.capabilities?.includes('workspace.navigate')
+  && typeof hostExtension.handlers?.['workspace.navigate']==='function';
+ const capabilities=(merged.capabilities??[]).filter(capability=>capability==='workspace.navigate'
+  ?ownNavigation
+  :declared.has(capability)
+   || (['resource.open','resource.lease','resource.close'].includes(capability)&&declared.has('resource.attach')));
+ const handlers=Object.fromEntries(Object.entries(merged.handlers??{}).filter(([method])=>capabilities.includes(method)));
+ return {...merged,capabilities,handlers};
 }

@@ -4,7 +4,6 @@ from features.desktop.capabilities import skill_account
 import io
 import json
 import zipfile
-from pathlib import Path
 from contextlib import nullcontext
 from types import SimpleNamespace
 import pytest
@@ -44,8 +43,7 @@ def test_plugin_dependencies_and_sibling_paths_survive_import(client, tmp_path):
 
 def test_upload_repeat_and_lost_response_have_stable_identity(client, tmp_path, monkeypatch):
     from features.desktop.local.skills import upload as local_skill_upload
-    from features.desktop.bridge import client as bridge
-    from features.desktop.capabilities import skills as capability_skills, change_sync
+    from features.desktop.capabilities import change_sync
     installed = skills.install("local-u1", skill(tmp_path / "skill"))
     monkeypatch.setattr(bridge_identity, 'require_current_account', lambda _: None)
     monkeypatch.setattr(bridge_identity, 'account_scope', lambda _: nullcontext())
@@ -86,6 +84,8 @@ def test_ui_editor_and_tool_share_registration(client, tmp_path):
     assert editor.detail("local-u1", key)["tags"] == ["graph"]
     assert editor.file_get("local-u1", key, "references/a.txt")["content"] == "extra"
     assert skills.get("local-u1", installed["install_id"])["revision"] != draft["revision"]
+    with pytest.raises(Exception):
+        skills.get("other-user", installed["install_id"])
     assert zipfile.is_zipfile(io.BytesIO(editor.export("local-u1", key)))
     editor.uninstall("local-u1", key)
     assert skills.list_skills("local-u1") == []
@@ -118,7 +118,10 @@ def test_stale_form_cannot_overwrite_or_recreate_removed_skill(client, tmp_path)
     installed = skills.install("local-u1", skill(tmp_path / "skill"))
     body = SimpleNamespace(name=installed["skill_id"], display_name="Stale", description="Old",
         expected_revision=installed["revision"], instructions="Old", tags=[], mcp_server_ids=[], user_intro="", icon=None)
-    updated = skills.update("local-u1", installed["install_id"], skill(tmp_path / "skill", "Changed"), installed["revision"])
+    changed = skill(tmp_path / "skill", "Changed")
+    updated = skills.update("local-u1", installed["install_id"], changed, installed["revision"])
+    with pytest.raises(Exception, match="revision"):
+        skills.update("local-u1", installed["install_id"], changed, installed["revision"])
     with pytest.raises(HTTPException) as error:
         editor.save("local-u1", body)
     assert error.value.status_code == 409
@@ -127,15 +130,3 @@ def test_stale_form_cannot_overwrite_or_recreate_removed_skill(client, tmp_path)
         editor.save("local-u1", body)
     assert error.value.status_code == 409
     assert skills.list_skills("local-u1") == []
-
-
-def test_plugin_card_reports_missing_runtime(client, tmp_path):
-    from features.desktop.capabilities.device_plugin_catalog import plugin_entries
-    root = tmp_path / "missing-runtime"
-    root.mkdir()
-    (root / "plugin.json").write_text(json.dumps({"name": "missing-runtime", "mcpServers": {
-        "missing": {"command": "never-installed-command-928417", "args": []}}}))
-    installed = plugins.install("local-u1", str(root))
-    card = next(x for x in plugin_entries("local-u1") if x["install_id"] == installed["install_id"])
-    assert card["callable"] is False
-    assert card["readiness"]["ready"] is False

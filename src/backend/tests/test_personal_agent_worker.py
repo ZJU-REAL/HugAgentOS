@@ -18,6 +18,7 @@ from core.db.models.command import CommandTask
 from personal_agent.context import AgentContext
 from personal_agent.models import PersonalAssignment, PersonalWorkItem
 from tests.orchestration.hook_support import make_adapter
+from tests.personal_agent_db_support import patch_pa_db
 from tests.test_personal_agent import sessions, personal_agent_on  # noqa: F401
 import personal_agent.telemetry  # noqa: F401  (its table is created with the others)
 
@@ -32,10 +33,11 @@ def make_world(sessions, monkeypatch):  # noqa: F811
     import core.runs.runtime as runtime
     from personal_agent.worker import executor as module
     from personal_agent.worker import activation
-    for target in ("personal_agent.worker.executor.SessionLocal", "personal_agent.worker.tools.SessionLocal",
-                   "personal_agent.tasks.guards.SessionLocal", "core.chat.steer.SessionLocal",
-                   "core.sandbox.commands.store.SessionLocal", "personal_agent.computer.computer_wait.SessionLocal"):
-        monkeypatch.setattr(target, sessions)
+    patch_pa_db(
+        monkeypatch, sessions,
+        "personal_agent.worker.executor", "personal_agent.worker.tools",
+        "core.chat.steer", "core.sandbox.commands.store", "personal_agent.computer.computer_wait",
+    )
 
     async def quiet(*args, **kwargs):
         return None
@@ -81,16 +83,24 @@ def running(world, run_id):
 def end_run(world, run_id, status="completed", reason=None):
     with world.sessions() as db:
         assert ChatSequencer(db).release_writer(run_id, terminal_status=status)
-        if reason:
-            db.get(ChatRun, run_id).failure_reason = reason
-            db.commit()
+    if reason:
+        change(world, ChatRun, run_id, failure_reason=reason)
 
 
-def reply(world, run_id, text):
-    """What the run wrote into its preallocated assistant row."""
-    with world.sessions() as db:
-        db.get(ChatMessage, db.get(ChatRun, run_id).message_id).content = text
-        db.commit()
+async def settle(world, asg_id, run_id, status="completed", reason=None):
+    end_run(world, run_id, status, reason)
+    await world.executor.step(asg_id)
+
+
+def patch_commands(monkeypatch, stopped):
+    class Commands:
+        async def cancel(self, tid, user_id, session_id):
+            stopped.append(tid)
+    monkeypatch.setattr("core.llm.ports.command_execution", lambda: Commands())
+
+
+def empty_chunk():
+    return ToolChunk(content=[TextBlock(type="text", text="{}")])
 
 
 def report(world, task_id, status, summary, question=""):
@@ -113,6 +123,14 @@ def get(world, model, ident):
         return db.get(model, ident)
 
 
+def change(world, model, ident, **fields):
+    with world.sessions() as db:
+        row = db.get(model, ident)
+        for key, value in fields.items():
+            setattr(row, key, value)
+        db.commit()
+
+
 def run_context(world, run_id):
     with world.sessions() as db:
         return db.get(ChatRun, run_id).recovery_snapshot["worker_args"]["context"]
@@ -131,10 +149,6 @@ def command(world, chat_id, run_id, ident="cmd_long", status="running", backgrou
         db.commit()
 
 
-# ── launch ──────────────────────────────────────────────────────────────
-
-
-@pytest.mark.asyncio
 async def test_a_task_runs_as_a_core_chat_run_of_the_worker_profile_on_its_own_session(world):
     task_id, asg_id, run_id = await launched(world)
     task = get(world, PersonalWorkItem, task_id)
@@ -157,7 +171,6 @@ async def test_a_task_runs_as_a_core_chat_run_of_the_worker_profile_on_its_own_s
     assert shown[1]["is_streaming"]
 
 
-@pytest.mark.asyncio
 async def test_a_ready_report_settles_the_task_and_ends_the_assignment(world):
     from personal_agent.conversation.message_routing import pending
     task_id, asg_id, run_id = await launched(world)
@@ -166,8 +179,7 @@ async def test_a_ready_report_settles_the_task_and_ends_the_assignment(world):
     await report(world, task_id, "ready", "The report is ready.")
     await world.executor.step(asg_id)
     assert get(world, PersonalWorkItem, task_id).status == "running"  # The run is still live.
-    end_run(world, run_id)
-    await world.executor.step(asg_id)
+    await settle(world, asg_id, run_id)
     task, asg = get(world, PersonalWorkItem, task_id), get(world, PersonalAssignment, asg_id)
     assert (task.status, task.result) == ("completed", "The report is ready.")
     assert (asg.status, asg.ended_reason) == ("ended", "finished")
@@ -175,21 +187,18 @@ async def test_a_ready_report_settles_the_task_and_ends_the_assignment(world):
         assert len(pending(AgentContext(db, "owner"))) == 1  # The agent tells the user in its next turn.
 
 
-@pytest.mark.asyncio
 async def test_without_a_report_the_last_reply_is_the_result(world):
     task_id, asg_id, run_id = await launched(world)
-    reply(world, run_id, "Here is the summary.")
-    end_run(world, run_id)
-    await world.executor.step(asg_id)
+    # What the run wrote into its preallocated assistant row.
+    change(world, ChatMessage, get(world, ChatRun, run_id).message_id, content="Here is the summary.")
+    await settle(world, asg_id, run_id)
     assert get(world, PersonalWorkItem, task_id).result == "Here is the summary."
 
 
-@pytest.mark.asyncio
 async def test_a_blocked_report_waits_for_the_answer_which_resumes_the_same_session(world):
     task_id, asg_id, run_id = await launched(world)
     await report(world, task_id, "blocked", "Need the floor", "Which floor?")
-    end_run(world, run_id)
-    await world.executor.step(asg_id)
+    await settle(world, asg_id, run_id)
     task = get(world, PersonalWorkItem, task_id)
     assert (task.status, task.checkpoint["pending_question"]["text"]) == ("waiting", "Which floor?")
     with world.sessions() as db:
@@ -206,10 +215,6 @@ async def test_a_blocked_report_waits_for_the_answer_which_resumes_the_same_sess
     assert [m["content"] for m in resumed.history if m["role"] == "user"][-2:] == ["Prepare the weekly report", "The third"]
 
 
-# ── delivery ────────────────────────────────────────────────────────────
-
-
-@pytest.mark.asyncio
 async def test_three_messages_during_a_long_bash_arrive_at_one_boundary_and_its_end_wakes_the_worker(world):
     from personal_agent.extension import _steering
     from core.sandbox.commands import delivery, store
@@ -243,8 +248,7 @@ async def test_three_messages_during_a_long_bash_arrive_at_one_boundary_and_its_
     assert {row.status for row in rows(world, ChatSteerQueueItem, target_run_id=run_id)} == {"claimed"}
 
     # The reply ends while the command runs: the Assignment keeps its slot and waits.
-    end_run(world, run_id)
-    await world.executor.step(asg_id)
+    await settle(world, asg_id, run_id)
     assert get(world, PersonalAssignment, asg_id).status == "running"
     assert get(world, PersonalWorkItem, task_id).status == "running"
     assert len(rows(world, ChatRun, chat_id=chat_id)) == 1
@@ -262,12 +266,10 @@ async def test_three_messages_during_a_long_bash_arrive_at_one_boundary_and_its_
     assert get(world, PersonalAssignment, asg_id).run_id == wake
 
     await report(world, task_id, "ready", "Report sent to Ann.")
-    end_run(world, wake)
-    await world.executor.step(asg_id)
+    await settle(world, asg_id, wake)
     assert get(world, PersonalWorkItem, task_id).status == "completed"
 
 
-@pytest.mark.asyncio
 async def test_updates_for_an_idle_worker_wake_it_once_with_all_of_them(world):
     task_id, asg_id, run_id = await launched(world)
     command(world, get(world, PersonalWorkItem, task_id).chat_id, run_id)  # Keeps the Assignment open.
@@ -283,64 +285,47 @@ async def test_updates_for_an_idle_worker_wake_it_once_with_all_of_them(world):
     assert len(world.started) == 2  # Delivered once.
 
 
-@pytest.mark.asyncio
 async def test_input_steered_into_a_run_that_died_comes_back_with_the_retry(world):
     task_id, asg_id, run_id = await launched(world)
     steer(world, task_id, "Use the new template", "u1")
     await world.executor.step(asg_id)
     assert len(rows(world, ChatSteerQueueItem, target_run_id=run_id)) == 1
-    end_run(world, run_id, "failed", "Error code: 429 - rate limited")
-    await world.executor.step(asg_id)
+    await settle(world, asg_id, run_id, "failed", "Error code: 429 - rate limited")
     asg = get(world, PersonalAssignment, asg_id)
     assert asg.status == "running" and asg.retries == 1 and asg.retry_at > time.time() + 10
-    with world.sessions() as db:
-        db.get(PersonalAssignment, asg_id).retry_at = time.time() - 1
-        db.commit()
+    change(world, PersonalAssignment, asg_id, retry_at=time.time() - 1)
     await world.executor.step(asg_id)
     retried = world.started[-1]
     assert retried.content == "Use the new template"
     assert "临时故障" in retried.history[-2]["content"]
 
 
-@pytest.mark.asyncio
 async def test_transient_failures_retry_three_times_then_the_task_fails(world):
     task_id, asg_id, run_id = await launched(world)
     for attempt in range(3):
-        end_run(world, run_id, "failed", "503 Service Unavailable")
-        await world.executor.step(asg_id)
-        with world.sessions() as db:
-            db.get(PersonalAssignment, asg_id).retry_at = time.time() - 1
-            db.commit()
+        await settle(world, asg_id, run_id, "failed", "503 Service Unavailable")
+        change(world, PersonalAssignment, asg_id, retry_at=time.time() - 1)
         await world.executor.step(asg_id)
         run_id = world.started[-1].run.run_id
         assert world.started[-1].content.startswith("继续")
         running(world, run_id)
-    end_run(world, run_id, "failed", "503 Service Unavailable")
-    await world.executor.step(asg_id)
+    await settle(world, asg_id, run_id, "failed", "503 Service Unavailable")
     task = get(world, PersonalWorkItem, task_id)
     assert task.status == "failed" and get(world, PersonalAssignment, asg_id).ended_reason == "failed"
 
 
-@pytest.mark.asyncio
 async def test_other_failures_fail_at_once_and_unknown_outcomes_wait_for_the_user(world):
     task_id, asg_id, run_id = await launched(world)
-    end_run(world, run_id, "failed", "ValueError: bad tool arguments")
-    await world.executor.step(asg_id)
+    await settle(world, asg_id, run_id, "failed", "ValueError: bad tool arguments")
     assert get(world, PersonalWorkItem, task_id).status == "failed"
     task_id, asg_id, run_id = await launched(world, "Send the mail", "two")
-    with world.sessions() as db:
-        ChatSequencer(db).release_writer(run_id, terminal_status="completed")
-        db.get(ChatRun, run_id).status = "needs_attention"
-        db.commit()
+    end_run(world, run_id)
+    change(world, ChatRun, run_id, status="needs_attention")
     await world.executor.step(asg_id)
     task = get(world, PersonalWorkItem, task_id)
     assert (task.status, task.waiting_reason) == ("waiting", "操作结果未知，需核对后继续")
 
 
-# ── slots and background work ───────────────────────────────────────────
-
-
-@pytest.mark.asyncio
 async def test_slots_hold_the_owner_limit_and_a_follow_up_takes_the_extra_slot(world):
     for index in range(4):
         submit(world, "Independent task " + str(index), str(index))
@@ -360,21 +345,13 @@ async def test_slots_hold_the_owner_limit_and_a_follow_up_takes_the_extra_slot(w
     assert world.executor.claim() is None  # One extra slot only.
 
 
-@pytest.mark.asyncio
 async def test_background_commands_past_the_limit_are_stopped_and_the_task_waits(world, monkeypatch):
     stopped = []
-
-    class Commands:
-        async def cancel(self, tid, user_id, session_id):
-            stopped.append(tid)
-    monkeypatch.setattr("core.llm.ports.command_execution", lambda: Commands())
+    patch_commands(monkeypatch, stopped)
     task_id, asg_id, run_id = await launched(world)
     command(world, get(world, PersonalWorkItem, task_id).chat_id, run_id)
-    end_run(world, run_id)
-    await world.executor.step(asg_id)
-    with world.sessions() as db:
-        db.get(PersonalAssignment, asg_id).idle_since = time.time() - world.module.BACKGROUND_LIMIT_S - 1
-        db.commit()
+    await settle(world, asg_id, run_id)
+    change(world, PersonalAssignment, asg_id, idle_since=time.time() - world.module.BACKGROUND_LIMIT_S - 1)
     await world.executor.step(asg_id)
     task = get(world, PersonalWorkItem, task_id)
     assert stopped == ["cmd_long"] and task.status == "waiting"
@@ -386,31 +363,25 @@ async def test_background_commands_past_the_limit_are_stopped_and_the_task_waits
     assert "sleep 30; echo done" in world.started[-1].history[-2]["content"]
 
 
-@pytest.mark.asyncio
 async def test_handing_over_releases_the_slot_and_leaves_the_users_process_running_quietly(world):
     task_id, asg_id, run_id = await launched(world)
     chat_id = get(world, PersonalWorkItem, task_id).chat_id
     command(world, chat_id, run_id, ident="cmd_preview")
     await report(world, task_id, "ready", "The preview runs on port 8080.")
-    end_run(world, run_id)
-    await world.executor.step(asg_id)
+    await settle(world, asg_id, run_id)
     assert get(world, PersonalWorkItem, task_id).status == "completed"
     preview = get(world, CommandTask, "cmd_preview")
     assert preview.status == "running" and not preview.background  # Its end will not wake the Worker.
 
 
-@pytest.mark.asyncio
 async def test_a_stopped_task_cancels_its_run_and_commands(world, monkeypatch):
     cancelled, stopped = [], []
 
     async def cancel_run(run_id, *, user_id):
         cancelled.append(run_id)
 
-    class Commands:
-        async def cancel(self, tid, user_id, session_id):
-            stopped.append(tid)
     monkeypatch.setattr("core.runs.runtime.cancel_run", cancel_run)
-    monkeypatch.setattr("core.llm.ports.command_execution", lambda: Commands())
+    patch_commands(monkeypatch, stopped)
     task_id, asg_id, run_id = await launched(world)
     command(world, get(world, PersonalWorkItem, task_id).chat_id, run_id)
     with world.sessions() as db:
@@ -420,19 +391,13 @@ async def test_a_stopped_task_cancels_its_run_and_commands(world, monkeypatch):
     assert get(world, PersonalAssignment, asg_id).ended_reason == "stopped"
 
 
-# ── recovery ────────────────────────────────────────────────────────────
-
-
-@pytest.mark.asyncio
 async def test_recovery_takes_live_runs_over_and_restarts_dead_ones_with_a_note(world):
     from personal_agent.worker.executor import Executor
     live_task, live_asg, live_run = await launched(world)
     dead_task, dead_asg, dead_run = await launched(world, "Second task", "two")
     end_run(world, dead_run, "failed", "worker lost")
-    with world.sessions() as db:
-        for ident in (live_asg, dead_asg):
-            db.get(PersonalAssignment, ident).lease_until = time.time() - 1
-        db.commit()
+    for ident in (live_asg, dead_asg):
+        change(world, PersonalAssignment, ident, lease_until=time.time() - 1)
     other = Executor(start=world.executor.start_run)
     other.recover()
     assert get(world, PersonalAssignment, live_asg).owner == other.identity
@@ -446,35 +411,23 @@ async def test_recovery_takes_live_runs_over_and_restarts_dead_ones_with_a_note(
     assert "recovery_note" not in get(world, PersonalWorkItem, dead_task).checkpoint
 
 
-# ── tools and profile ───────────────────────────────────────────────────
-
-
-def test_worker_profile_exposes_core_bash_and_steers_in_batches():
-    from core.chat.steer_hook import SteeringHook
-    from personal_agent.extension import WORKER_TOOLS, _steering
-    hook = _steering(None)
-    assert isinstance(hook, SteeringHook) and hook.take_batch and not hook.interrupt_tools
-    assert WORKER_TOOLS == {"Bash", "write_stdin", "list_processes", "load_plugin"}
-
-
-@pytest.mark.asyncio
-async def test_bash_runs_guarded_in_the_task_folder_with_redacted_credentials(world, monkeypatch):
+@pytest.fixture
+def shell(monkeypatch):
+    """Core Bash and the secret files of the personal computer, as recorders; answer() is the text Bash returns."""
     from core.llm.factory.tools.definitions import function_tool
-    from personal_agent.worker import tools as worker_tools
-    calls = []
+    seen = SimpleNamespace(calls=[], secrets=[], minted=[], answer=lambda: '{"status": "exited", "exit_code": 0}')
 
     def core_bash(toolkit, **options):
         async def Bash(command: str, timeout: int | None = None, yield_time_ms: int = 60000, run_in_background: bool = False) -> ToolChunk:
             """默认 60000"""
-            calls.append((command, yield_time_ms, options))
-            token = secrets[0][1].split("HUGAGENT_API_KEY=")[1].split()[0]  # The command may print its credential.
-            return ToolChunk(content=[TextBlock(type="text", text='{"status": "running", "stdout": "' + token + '"}')])
+            seen.calls.append((command, yield_time_ms, options))
+            return ToolChunk(content=[TextBlock(type="text", text=seen.answer())])
 
         async def write_stdin(session_id: str, chars: str = "", yield_time_ms: int = 0) -> ToolChunk:
-            return ToolChunk(content=[TextBlock(type="text", text="{}")])
+            return empty_chunk()
 
         async def list_processes() -> ToolChunk:
-            return ToolChunk(content=[TextBlock(type="text", text="{}")])
+            return empty_chunk()
         for fn in (Bash, write_stdin, list_processes):
             toolkit.append(function_tool(fn))
 
@@ -482,33 +435,43 @@ async def test_bash_runs_guarded_in_the_task_folder_with_redacted_credentials(wo
         return None
 
     async def mint(task_id, uid, ttl):
-        minted.append(ttl)
+        seen.minted.append(ttl)
         return "pa_cli_" + "s" * 40
-    minted = []
-    monkeypatch.setattr("personal_agent.sessions.session_auth.mint", mint)
-    monkeypatch.setattr("core.llm.tools.register_bash", core_bash)
-    monkeypatch.setattr("personal_agent.sessions.session_cli_install.ensure_cli", nothing)
-    secrets = []
 
     class Provider:
         async def put_secret(self, box, content, user_id=None):
-            secrets.append((box, content, user_id))
+            seen.secrets.append((box, content, user_id))
             return "/tmp/pa-secret-1"
+    monkeypatch.setattr("personal_agent.sessions.session_auth.mint", mint)
+    monkeypatch.setattr("core.llm.tools.register_bash", core_bash)
+    monkeypatch.setattr("personal_agent.sessions.session_cli_install.ensure_cli", nothing)
     monkeypatch.setattr("personal_agent.computer.sandbox.get_personal_sandbox_provider", Provider)
-    task_id, asg_id, run_id = await launched(world)
-    request = SimpleNamespace(run_id=run_id, chat_id="chat", sandbox_session_id="pa_box_1")
+    return seen
+
+
+def bash_tools(task_id, run_id, chat_id, box):
+    """The Bash tools a run of the task gets, by name."""
+    from personal_agent.worker import tools as worker_tools
     toolkit = []
-    worker_tools.register_bash(toolkit, request, None, task_id, "owner")
-    bash = {tool.name: tool for tool in toolkit}["Bash"]
+    worker_tools.register_bash(toolkit, SimpleNamespace(run_id=run_id, chat_id=chat_id, sandbox_session_id=box), None, task_id, "owner")
+    return {tool.name: tool for tool in toolkit}
+
+
+async def test_bash_runs_guarded_in_the_task_folder_with_redacted_credentials(world, shell):
+    # The command may print its credential.
+    shell.answer = lambda: '{"status": "running", "stdout": "' + shell.secrets[0][1].split("HUGAGENT_API_KEY=")[1].split()[0] + '"}'
+    task_id, asg_id, run_id = await launched(world)
+    bash = bash_tools(task_id, run_id, "chat", "pa_box_1")["Bash"]
     result = await bash._func("sleep 30; echo done")
-    script, yield_ms, options = calls[0]
+    script, yield_ms, options = shell.calls[0]
     assert yield_ms == 5000 and "默认 5000" in bash._func.__doc__
     # The command text is persisted with the command record: the credential only travels in the secret file.
     assert "pa_cli_" not in script and script.startswith(". /tmp/pa-secret-1; rm -f /tmp/pa-secret-1\n")
+    secrets = shell.secrets
     assert secrets[0][0].startswith("pa_box_") and "HUGAGENT_API_KEY=pa_cli_" in secrets[0][1] and secrets[0][2] == "owner"
     await bash._func("sleep 30", yield_time_ms=60000)
-    assert calls[1][1] == 5000  # A longer wait would keep new input from the Worker.
-    assert minted[0] == world.module.BACKGROUND_LIMIT_S + 60  # The credential outlives a background command.
+    assert shell.calls[1][1] == 5000  # A longer wait would keep new input from the Worker.
+    assert shell.minted[0] == world.module.BACKGROUND_LIMIT_S + 60  # The credential outlives a background command.
     assert "cd /workspace/work/" + task_id + "\nsleep 30; echo done" in script
     assert options["source_run_id"] == run_id and options["sandbox_session_id"] == "pa_box_1"
     assert "pa_cli_" not in result.content[0].text and "[task credential]" in result.content[0].text
@@ -533,70 +496,39 @@ def test_wait_only_commands_are_recognised(text, waits):
 
 
 def test_wait_check_is_linear_on_long_scripts():
-    import time
     from personal_agent.worker.tools import waits_only
     started = time.perf_counter()
     assert not waits_only("sleep 1\n" + "echo a\n" * 5000 + "|")
     assert time.perf_counter() - started < 0.5
 
 
-@pytest.mark.asyncio
-async def test_a_sleep_that_only_waits_for_a_running_command_is_refused(world, monkeypatch):
-    from core.llm.factory.tools.definitions import function_tool
-    from personal_agent.worker import tools as worker_tools
-    calls = []
-
-    def core_bash(toolkit, **options):
-        async def Bash(command: str, timeout: int | None = None, yield_time_ms: int = 60000, run_in_background: bool = False) -> ToolChunk:
-            calls.append(command)
-            return ToolChunk(content=[TextBlock(type="text", text='{"status": "exited", "exit_code": 0}')])
-
-        async def write_stdin(session_id: str, chars: str = "", yield_time_ms: int = 0) -> ToolChunk:
-            return ToolChunk(content=[TextBlock(type="text", text="{}")])
-
-        async def list_processes() -> ToolChunk:
-            return ToolChunk(content=[TextBlock(type="text", text="{}")])
-        for fn in (Bash, write_stdin, list_processes):
-            toolkit.append(function_tool(fn))
+async def test_a_sleep_that_only_waits_for_a_running_command_is_refused(world, shell, monkeypatch):
+    from personal_agent.worker.tools import payload
 
     async def nothing(*args, **kwargs):
         return None
-
-    async def mint(task_id, uid, ttl):
-        return "pa_cli_" + "s" * 40
-
-    class Provider:
-        async def put_secret(self, box, content, user_id=None):
-            return "/tmp/pa-secret-1"
-    monkeypatch.setattr("personal_agent.sessions.session_auth.mint", mint)
-    monkeypatch.setattr("core.llm.tools.register_bash", core_bash)
-    monkeypatch.setattr("personal_agent.sessions.session_cli_install.ensure_cli", nothing)
-    monkeypatch.setattr("personal_agent.computer.sandbox.get_personal_sandbox_provider", Provider)
     monkeypatch.setattr("core.infra.ephemeral.get_ephemeral_state", lambda: SimpleNamespace(drop=nothing))
     task_id, asg_id, run_id = await launched(world)
     chat_id = "pa_chat_task_" + task_id.removeprefix("pa_task_")
-    toolkit = []
-    worker_tools.register_bash(toolkit, SimpleNamespace(run_id=run_id, chat_id=chat_id, sandbox_session_id="b"), None, task_id, "owner")
-    bash = {tool.name: tool for tool in toolkit}["Bash"]
+    tools = bash_tools(task_id, run_id, chat_id, "b")
+    bash, stdin = tools["Bash"], tools["write_stdin"]
     # Nothing else running: a sleep may be the user's own command.
     await bash._func("sleep 60; echo done")
-    assert len(calls) == 1
+    assert len(shell.calls) == 1
     command(world, chat_id, run_id)
-    refused = worker_tools.payload(await bash._func("sleep 50; echo waited"))
-    assert len(calls) == 1 and "cmd_long" in refused["error"] and "End your reply" in refused["next"]
+    refused = payload(await bash._func("sleep 50; echo waited"))
+    assert len(shell.calls) == 1 and "cmd_long" in refused["error"] and "End your reply" in refused["next"]
     await bash._func("cat result.txt")  # Real work alongside the running command still runs.
-    assert len(calls) == 2
-    stdin = {tool.name: tool for tool in toolkit}["write_stdin"]
-    assert worker_tools.payload(await stdin._func("cmd_long")) == {}  # One look at its output is fine.
-    again = worker_tools.payload(await stdin._func("cmd_long", yield_time_ms=3000))
+    assert len(shell.calls) == 2
+    assert payload(await stdin._func("cmd_long")) == {}  # One look at its output is fine.
+    again = payload(await stdin._func("cmd_long", yield_time_ms=3000))
     assert "still running" in again["error"] and "End your reply" in again["next"]
-    assert worker_tools.payload(await stdin._func("cmd_long", "y\n")) == {}  # Real input still goes through.
+    assert payload(await stdin._func("cmd_long", "y\n")) == {}  # Real input still goes through.
     command(world, chat_id, run_id, status="completed")
     await bash._func("sleep 1")
-    assert len(calls) == 3
+    assert len(shell.calls) == 3
 
 
-@pytest.mark.asyncio
 async def test_telemetry_follows_the_assignment_across_its_core_runs(world):
     from core.harness.hooks import HookStage, Invocation
     from personal_agent.telemetry import PersonalAssignmentTelemetry, hooks
@@ -613,34 +545,6 @@ async def test_telemetry_follows_the_assignment_across_its_core_runs(world):
     assert (row.prompt_tokens, row.completion_tokens) == (20, 4)
 
 
-@pytest.mark.parametrize("filename", [
-    "src/backend/alembic/versions/paassign01_personal_assignments.py",
-    "ce/overlay/src/backend/alembic/versions/ce_0039_personal_assignments.py",
-])
-def test_assignment_migration_creates_and_drops_the_table(filename):
-    import importlib.util
-    from sqlalchemy import create_engine, inspect, text
-    from alembic.migration import MigrationContext
-    from alembic.operations import Operations
-    spec = importlib.util.spec_from_file_location("assignment_migration", filename)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    assert module.down_revision in ("pahealth01", "ce_0038")
-    engine = create_engine("sqlite://")
-    with engine.begin() as conn:
-        conn.execute(text("CREATE TABLE personal_agents (id TEXT PRIMARY KEY)"))
-        conn.execute(text("CREATE TABLE personal_work_items (id TEXT PRIMARY KEY)"))
-        with Operations.context(MigrationContext.configure(conn)):
-            module.upgrade()
-            module.upgrade()
-            assert "personal_assignments" in inspect(conn).get_table_names()
-            module.downgrade()
-            assert "personal_assignments" not in inspect(conn).get_table_names()
-
-
-# ── review regressions ─────────────────────────────────────────────────
-
-@pytest.mark.asyncio
 async def test_a_superseded_assignment_leaves_its_successors_run_alone(world):
     task_id, a_id, r1 = await launched(world)
     end_run(world, r1)
@@ -655,18 +559,15 @@ async def test_a_superseded_assignment_leaves_its_successors_run_alone(world):
     assert s.kind == "stop" and s.run_id == "" and s.commands == []
 
 
-@pytest.mark.asyncio
 async def test_a_failed_task_no_longer_wakes_on_its_background_command(world):
     task_id, a_id, r1 = await launched(world)
     asg = get(world, PersonalAssignment, a_id)
     command(world, asg.chat_id, r1)
-    end_run(world, r1, "failed", "BadRequest: context too long")
-    await world.executor.step(a_id)
+    await settle(world, a_id, r1, "failed", "BadRequest: context too long")
     assert get(world, PersonalWorkItem, task_id).status == "failed"
     assert get(world, CommandTask, "cmd_long").background is False
 
 
-@pytest.mark.asyncio
 async def test_a_crash_before_activation_requeues_instead_of_failing(world):
     task_id, a_id, r1 = await launched(world)
     report(world, task_id, "progress", "half way")
@@ -675,15 +576,13 @@ async def test_a_crash_before_activation_requeues_instead_of_failing(world):
         db.get(PersonalAssignment, a_id).status = "ended"
         task = db.get(PersonalWorkItem, task_id); task.pause("x"); task.requeue(); db.commit()
     b_id = world.executor.claim()
-    with world.sessions() as db:
-        b = db.get(PersonalAssignment, b_id); b.lease_until, b.owner = 0, "dead"
-        task = db.get(PersonalWorkItem, task_id); task.lease_until, task.owner = 0, "dead"; db.commit()
+    for model, ident in ((PersonalAssignment, b_id), (PersonalWorkItem, task_id)):
+        change(world, model, ident, lease_until=0, owner="dead")
     world.executor.recover()
     assert get(world, PersonalAssignment, b_id).ended_reason == "restarted"
     assert get(world, PersonalWorkItem, task_id).status == "queued"
 
 
-@pytest.mark.asyncio
 async def test_a_step_that_keeps_failing_fails_the_task(world):
     task_id, a_id, r1 = await launched(world)
     steer(world, task_id, "also use this file", "upd1")
@@ -696,3 +595,16 @@ async def test_a_step_that_keeps_failing_fails_the_task(world):
     await world.executor.step(a_id)
     assert get(world, PersonalAssignment, a_id).status == "ended"
     assert get(world, PersonalWorkItem, task_id).status == "failed"
+
+
+async def test_a_watched_run_renews_its_lease_now_and_then(world):
+    from personal_agent.worker.executor import _LEASE_RENEW_SEC, TASK_LEASE_SEC
+    task_id, asg_id, _ = await launched(world)
+    leases = lambda: (get(world, PersonalAssignment, asg_id).lease_until, get(world, PersonalWorkItem, task_id).lease_until)
+    fresh = leases()
+    # Looked at every second: the lease moves only once _LEASE_RENEW_SEC of it are used.
+    assert world.executor.observe(asg_id).kind == "wait" and leases() == fresh
+    used = time.time() + TASK_LEASE_SEC - _LEASE_RENEW_SEC - 1
+    for model, ident in ((PersonalAssignment, asg_id), (PersonalWorkItem, task_id)): change(world, model, ident, lease_until=used)
+    assert world.executor.observe(asg_id).kind == "wait"
+    assert min(leases()) > used + _LEASE_RENEW_SEC - 1

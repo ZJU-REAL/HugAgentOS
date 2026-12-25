@@ -25,13 +25,11 @@ class NormalizedMcp:
     env_vars: Dict[str, str] = field(default_factory=dict)
     headers: Dict[str, str] = field(default_factory=dict)
     cwd: Optional[str] = None  # stdio working directory (Agent Plugins standard field)
-    needs_runtime: bool = (
-        False  # stdio → True: installed but disabled by default; enable only once the runtime is in place
-    )
+    # stdio → True: installed but disabled by default; enable only once the runtime is in place
+    needs_runtime: bool = False
     note: str = ""
-    tools: List[Dict[str, Any]] = field(
-        default_factory=list
-    )  # tool list the manifest may declare (display only, [{name,description}])
+    # Tool list the manifest may declare (display only, [{name,description}])
+    tools: List[Dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -53,16 +51,11 @@ class NormalizedPlugin:
     # read-only on the user side. Shape: {"mode":"any|all", "group":..., "hint":...,
     # "fields":[{"key","label","secret","description"}]}. None = this plugin needs no admin config.
     admin_config: Optional[Dict[str, Any]] = None
-    # Account connection type (per-user OAuth device flow): e.g. "dingtalk" / "lark".
-    # When non-empty, the frontend renders the corresponding account-connection
-    # panel on the plugin detail page where the user completes a one-time
-    # authorization. None = no account connection needed.
+    # Account connection type (per-user OAuth device flow, e.g. "dingtalk" / "lark"); the
+    # plugin detail page shows its one-time authorization panel. None = none needed.
     connection: Optional[str] = None
     # UI contributions (``extensions["org.hugagent"].ui``): which host view
     # renders which tool, canvas tabs, homepage shortcuts, proxied data sources
-    # and self-shipped L2 modules. Validated by ``plugin_ui_contract``; None =
+    # and self-shipped L2 modules. Validated by ``plugin_ui_contract``.
     ui: Optional[Dict[str, Any]] = None
     package_dir: Optional[str] = None
-
-
-# ── Manifest detection ────────────────────────────────────────────────────────

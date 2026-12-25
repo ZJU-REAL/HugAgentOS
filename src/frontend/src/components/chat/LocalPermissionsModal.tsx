@@ -18,9 +18,6 @@ import {
 import { t } from '../../i18n';
 import { DESKTOP_GRANT_FOLDER_EVENT } from '../../constants/events';
 
-/** Desktop local-permissions panel (ticket #06): manage authorized folders and
- *  danger-command policy. Reachable from the deployment switcher. */
-
 const DISPOSITIONS: { value: LocalDisposition; label: string }[] = [
   { value: 'allow', label: t('允许') },
   { value: 'confirm', label: t('询问') },

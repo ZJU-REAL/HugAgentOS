@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 from core.evolution.cycle import patterns
-from core.evolution import constants as evolution_constants
+from core.evolution.constants import MIN_SUPPORT
 from core.evolution.cycle import promotion_types
 
 MIN_CONSTRAINT_CONTEXTS = 2
@@ -12,7 +12,7 @@ MIN_CONSTRAINT_CONTEXTS = 2
 def extract_ordering_constraints(
     episodes: Sequence[Dict[str, Any]],
     *,
-    min_support: int = evolution_constants.MIN_SUPPORT,
+    min_support: int = MIN_SUPPORT,
     min_contexts: int = MIN_CONSTRAINT_CONTEXTS,
 ) -> List[promotion_types.OrderingConstraint]:
     """Find orderings that hold *invariantly* across successful episodes.
@@ -24,8 +24,11 @@ def extract_ordering_constraints(
     """
     forward: Dict[Tuple[str, str], Set[str]] = defaultdict(set)
     by_task_type: Dict[Tuple[str, str], Set[str]] = defaultdict(set)
+    # Successful episodes as bits: which used a tool, which were of a task type.
+    used_in: Dict[str, int] = defaultdict(int)
+    of_type: Dict[str, int] = defaultdict(int)
 
-    for episode in episodes:
+    for number, episode in enumerate(episodes):
         if episode.get("verdict") != "success":
             continue
         tools = [str(t) for t in (episode.get("tool_sequence") or [])]
@@ -33,8 +36,11 @@ def extract_ordering_constraints(
             continue
         shape = patterns.pattern_signature(sorted(set(tools)))
         task_type = str(episode.get("task_type") or "unknown")
-        for i, earlier in enumerate(tools):
-            for later in tools[i + 1 :]:
+        of_type[task_type] |= 1 << number
+        # A tool's first call precedes everything its later calls do, so each pair is met once.
+        for earlier in dict.fromkeys(tools):
+            used_in[earlier] |= 1 << number
+            for later in dict.fromkeys(tools[tools.index(earlier) + 1 :]):
                 if earlier == later:
                     continue
                 forward[(earlier, later)].add(shape)
@@ -53,14 +59,8 @@ def extract_ordering_constraints(
         if not validated:
             continue
 
-        support = sum(
-            1
-            for e in episodes
-            if e.get("verdict") == "success"
-            and a in (e.get("tool_sequence") or [])
-            and b in (e.get("tool_sequence") or [])
-            and str(e.get("task_type") or "unknown") in validated
-        )
+        # An episode has one task type, so the bits of the validated types never overlap.
+        support = (used_in[a] & used_in[b] & sum(of_type[t] for t in validated)).bit_count()
         if support < min_support or len(shapes) < min_contexts:
             continue
         constraints.append(

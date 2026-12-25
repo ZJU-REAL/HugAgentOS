@@ -1,18 +1,13 @@
 /**
  * postMessage bridge between the host and an L2 plugin module.
  *
- * The module runs in a `sandbox="allow-scripts"` iframe **without**
- * `allow-same-origin`, so it is a null origin: it cannot read the host's
- * cookies or localStorage, and it cannot call `/api` with the user's session.
- * Everything it is allowed to do goes through the methods below, each gated by
- * the `grants` its manifest declared.
- *
- * Because the origin is literally the string `"null"`, `event.origin` is
- * useless for authentication — the host authenticates by object identity
- * (`event.source === iframe.contentWindow`) instead.
+ * The module's iframe has no `allow-same-origin`, so it cannot read the host's
+ * cookies or localStorage or call `/api` with the user's session. Everything it
+ * may do goes through the methods below, each gated by its manifest's `grants`.
+ * Its origin is the string `"null"`, so the host authenticates messages by
+ * object identity (`event.source === iframe.contentWindow`), not `event.origin`.
  */
 
-import { navigationRequests } from './navigationRequests';
 import { callPluginDataSource } from '../../api';
 import { createResourceChannel } from './resourceChannel';
 import type { ResourceBinding } from './resource';
@@ -21,7 +16,6 @@ import { saveBlob } from '../../utils/download';
 
 const BRIDGE_API_VERSION = 2;
 
-/** Methods a module may invoke, subject to its `grants`. */
 type BridgeMethod =
   | 'data.query'
   | 'canvas.open'
@@ -71,11 +65,7 @@ function granted(grants: string[], method: BridgeMethod, params: Record<string, 
   return grants.includes(method);
 }
 
-/**
- * Attach the bridge to one iframe. Returns a disposer that also stops the
- * module from being talked to after unmount — the lifecycle rule that keeps a
- * disabled or uninstalled plugin from lingering.
- */
+/** Returns a disposer with the frame's `navigate` and `update` attached. */
 export function attachBridge(iframe: HTMLIFrameElement, hooks: BridgeHooks): (() => void) & { navigate: (url: string) => Promise<void>; update: (payload: unknown, theme: 'light' | 'dark', canvasHeaderInset?: number) => void } {
   let disposed = false;
   let lastGestureAt = 0;
@@ -105,7 +95,7 @@ export function attachBridge(iframe: HTMLIFrameElement, hooks: BridgeHooks): (()
   };
 
   const handle = async (message: CallMessage) => {
-    const params = (message.params || {}) as Record<string, unknown>;
+    const params = message.params || {};
     const { method } = message;
 
     const now = Date.now();
@@ -167,8 +157,6 @@ export function attachBridge(iframe: HTMLIFrameElement, hooks: BridgeHooks): (()
           return;
         }
         case 'file.save': {
-          // Handed to the browser as a blob the user explicitly asked for; the
-          // module never gets access to the host's file APIs directly.
           const name = String(params.name || 'plugin-file');
           const content = String(params.content || '');
           saveBlob(new Blob([content], { type: String(params.mime || 'text/plain') }), name);
@@ -184,7 +172,6 @@ export function attachBridge(iframe: HTMLIFrameElement, hooks: BridgeHooks): (()
   };
 
   const onMessage = (event: MessageEvent) => {
-    // Identity check, not origin check: a sandboxed frame reports origin "null".
     if (disposed || event.source !== iframe.contentWindow) return;
     const data = event.data as Record<string, unknown> | null;
     if (!data || typeof data !== 'object') return;
@@ -241,4 +228,34 @@ export function attachBridge(iframe: HTMLIFrameElement, hooks: BridgeHooks): (()
     hooks.canvasHeaderInset = canvasHeaderInset;
     post({ type: 'host:update', payload, theme, canvasHeaderInset });
   }});
+}
+
+function navigationRequests(post: (message: unknown) => void) {
+  let pending: { id: string; resolve: () => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> } | null = null;
+  const cancel = (reason: string) => {
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    pending.reject(new Error(reason));
+    pending = null;
+  };
+  return {
+    navigate(url: string): Promise<void> {
+      if (pending) return Promise.reject(new Error('navigation_in_progress'));
+      return new Promise((resolve, reject) => {
+        const id = crypto.randomUUID();
+        const timer = setTimeout(() => cancel('navigation_timeout_result_unknown'), 40_000);
+        pending = { id, resolve, reject, timer };
+        post({ type: 'host:navigate', id, url });
+      });
+    },
+    receive(message: Record<string, unknown>) {
+      if (!pending || message.id !== pending.id) return;
+      clearTimeout(pending.timer);
+      const call = pending;
+      pending = null;
+      if (message.ok === true) call.resolve();
+      else call.reject(new Error(typeof message.error === 'string' ? message.error : 'navigation_failed'));
+    },
+    dispose() { cancel('module_unmounted'); },
+  };
 }

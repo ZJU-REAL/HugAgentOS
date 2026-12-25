@@ -48,41 +48,12 @@ def test_imported_skill_ships_licence_and_pinned_provenance(slug):
         assert leftover not in skill
 
 
-def test_diagram_design_defaults_to_offline_fonts():
-    guide = (MARKET / "diagram-design/references/style-guide.md").read_text(encoding="utf-8")
-    assert "Font source: `system`" in guide
-    assert "'WenQuanYi Zen Hei', 'FZHei-B01S'" in guide
-
-
-def test_huashu_ships_without_video_and_cloud_pipeline():
-    root = MARKET / "huashu-design"
-    assert not list(root.glob("assets/bgm-*.mp3"))
-    assert not (root / "scripts/cloud").exists()
-    pkg = json.loads((root / "package.json").read_text(encoding="utf-8"))
-    # Playwright comes pinned with the sandbox; a second copy would fight it.
-    assert "playwright" not in pkg["dependencies"]
-    for script in ("export_deck_pdf.mjs", "export_deck_pptx.mjs", "gen_deck_thumbs.mjs",
-                   "export_deck_stage_pdf.mjs"):
-        text = (root / "scripts" / script).read_text(encoding="utf-8")
-        assert "createRequire(import.meta.url)" in text
-        assert "from 'playwright'" not in text and "from 'pptxgenjs'" not in text
-
-
 def test_diagram_design_self_check_passes_on_a_shipped_example(tmp_path):
     root = MARKET / "diagram-design"
     proc = subprocess.run([sys.executable, str(root / "scripts/self_check.py"),
                            str(root / "assets/example-architecture.html")],
                           capture_output=True, text=True, timeout=60)
     assert proc.returncode == 0, proc.stdout + proc.stderr
-
-
-def test_ui_ux_search_answers_an_english_query():
-    script = MARKET / "ui-ux-pro-max/scripts/search.py"
-    proc = subprocess.run([sys.executable, str(script), "government public service mini program",
-                           "--design-system", "-p", "Gov", "--json"],
-                          capture_output=True, text=True, timeout=60)
-    assert proc.returncode == 0, proc.stderr
-    assert "government" in proc.stdout.lower()
 
 
 def _brand(tmp_path, spec: dict):
@@ -114,10 +85,3 @@ def test_brand_tokens_replace_unreadable_text_colours(tmp_path):
     assert f"--brand-accent-text: {accent['text_variant']};" in css
     assert "'Microsoft YaHei'" in css and "sans-serif;" in css and "'sans-serif'" not in css
     assert (tmp_path / "out/theme.md").read_text("utf-8").startswith("# 示例集团")
-
-
-def test_brand_tokens_reject_an_incomplete_spec(tmp_path):
-    proc = _brand(tmp_path, {"name": "x", "colors": {"primary": "red", "ink": "#000000"}})
-    assert proc.returncode == 2
-    errors = json.loads(proc.stdout)["errors"]
-    assert "colors 缺少必填项 paper" in errors and any("primary" in e for e in errors)

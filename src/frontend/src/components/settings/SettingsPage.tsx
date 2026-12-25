@@ -26,7 +26,6 @@ const PAGES: Record<string, () => ReactNode> = {
   mylogs: () => <MyLogsPanel />,
 };
 
-/** 设置卡片右侧的一页。 */
 export function SettingsSectionContent({ section }: { section: string }) {
   return <>{PAGES[section]?.() ?? <EditionSettingsContent activeSection={section} />}</>;
 }

@@ -3,9 +3,9 @@ import {saveBlob} from '../utils/download';
 import {sourceLabel} from './sourceIdentity';
 import {workbenchRequest as apiRequest,workbenchFetch} from './sourceRequest';
 import type {WorkspaceLaunch} from './PluginWorkspaceFrame';
-import type {PlatformAdapter} from './platformAdapter';
 import type {PlatformApproval} from './platformExtension';
-import {pickPlatformFile,savePlatformFile} from './platformFiles';
+import { authFetch, getApiUrl } from '../api';
+import { assertActive, safeFileName, type PlatformAdapter } from './platformAdapter';
 import type {WorkspaceExtension} from './workspaceBridge';
 import {workspaceActions} from './workspaceActions';
 import {validateMessage} from '@hugagent/workbench-protocol/message-bounds';
@@ -37,7 +37,7 @@ export function createCapabilityHost(launch:WorkspaceLaunch,confirm:HostConfirm)
  const supported=IMPLEMENTED.filter(c=>c!=='chat.compose'&&c!=='navigation.open'
   || (c==='chat.compose'?!!actions.compose:!!actions.navigate));
  let generation=0,approval:Approval|undefined,approving:Promise<Approval>|undefined;
- const body=(extra:Record<string,unknown>,id=approval?.approvalId)=>({revision:launch.binding.packageRevision,instanceId:launch.context.instanceId,approvalId:id,...extra});
+ const body=(extra:Record<string,unknown>)=>({revision:launch.binding.packageRevision,instanceId:launch.context.instanceId,approvalId:approval?.approvalId,...extra});
  async function call<T>(suffix:string,payload:Record<string,unknown>,signal?:AbortSignal):Promise<T>{
   const result=await apiRequest<{data:T}>(root+suffix,{method:'POST',body:JSON.stringify(payload),signal});
   return result.data;
@@ -88,8 +88,7 @@ export function createCapabilityHost(launch:WorkspaceLaunch,confirm:HostConfirm)
    if(signal.aborted)throw new Error('cancelled');
    const files=result.items.filter(f=>f.file_id).map(f=>({fileId:f.file_id!,name:f.name,size:f.size??0,mimeType:f.mime_type}));
    const fileId=await confirm({kind:'file',detail:'',files},signal);
-   const selected=await call<FileReference>('/files/select',body({fileId}),signal);
-   return reference(selected);
+   return reference(await call<FileReference>('/files/select',body({fileId}),signal));
   },
   'file.save':async(params,signal)=>{
    const p=object(params),fileId=text(p.fileId,128);
@@ -121,4 +120,38 @@ export function createCapabilityHost(launch:WorkspaceLaunch,confirm:HostConfirm)
    return {opened:true};
   },
  }};
+}
+
+interface PlatformFileScope {executionScope:'local'|'cloud';origin:string}
+/** Device selection is uploaded only after explicit host approval. The
+ * broker then selects it with the same owner and exact installation checks. */
+async function pickPlatformFile(
+ adapter:PlatformAdapter,scope:PlatformFileScope,
+ authorize:(signal:AbortSignal)=>Promise<void>,
+ select:(fileId:string,signal:AbortSignal)=>Promise<FileReference>,signal:AbortSignal,
+):Promise<FileReference|null> {
+ // Caller has already checked the grant before showing its host confirmation.
+ // Start the chooser before any await to retain the confirmation button activation.
+ assertActive(signal);
+ if(!['local','cloud'].includes(scope.executionScope)||!/^[0-9a-f]{32}$/.test(scope.origin))throw new Error('invalid_params');
+ const selected=await adapter.pickFile(signal);if(!selected)return null;
+ try {
+  await authorize(signal);assertActive(signal);
+  const blob=await adapter.readFile(selected.handle,signal);
+  await authorize(signal);assertActive(signal);
+  const form=new FormData();form.append('file',blob,safeFileName(selected.name));
+  const response=await authFetch(getApiUrl()+'/v1/file/upload',{method:'POST',body:form,signal,
+   headers:{'X-Hugagent-Target':scope.executionScope,'X-Workbench-Origin':scope.origin}});
+  if(!response.ok)throw new Error('file_access_denied');
+  const payload=await response.json() as {data?:{file_id?:unknown}};
+  const id=payload.data?.file_id;
+  if(typeof id!=='string'||!id||id.length>128)throw new Error('invalid_result');
+  await authorize(signal);assertActive(signal);
+  return await select(id,signal);
+ } finally {adapter.releaseFile(selected.handle);}
+}
+async function savePlatformFile(adapter:PlatformAdapter,name:string,blob:Blob,
+ authorize:(signal:AbortSignal)=>Promise<void>,signal:AbortSignal):Promise<{saved:boolean}> {
+ safeFileName(name);await authorize(signal);assertActive(signal);
+ return {saved:await adapter.saveFile(name,blob,signal)};
 }

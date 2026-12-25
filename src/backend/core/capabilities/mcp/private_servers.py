@@ -56,7 +56,7 @@ def private_server_dict(row: AdminMcpServer) -> Dict[str, Any]:
 
 async def save_private_server(row: AdminMcpServer, headers: Dict[str, str]) -> Dict[str, Any]:
     """Encrypt ``headers`` onto a probed row and commit it."""
-    from core.db.threads import run_in_session
+    from core.db.threads import run_db, run_in_session
 
     row.headers = encrypt_mcp_headers(headers)
 
@@ -66,5 +66,5 @@ async def save_private_server(row: AdminMcpServer, headers: Dict[str, str]) -> D
         db.refresh(row)
 
     await run_in_session(save)
-    refresh_mcp_caches()
+    await run_db(refresh_mcp_caches)
     return private_server_dict(row)

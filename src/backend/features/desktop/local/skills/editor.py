@@ -24,10 +24,8 @@ def frontend_errors(function):
             raise HTTPException(409 if "conflict" in str(exc) else 422, detail=str(exc)) from exc
     return call
 
-
 def _list(value):
     return value if isinstance(value, list) else str(value or "").replace(",", " ").split()
-
 
 def read(user_id, key):
     inst = lifecycle._owned(user_id, registry.install_id("skill", "local", key))
@@ -36,7 +34,6 @@ def read(user_id, key):
         raise ValueError("installed skill files missing")
     files = {name: p.read_bytes() for name, p in archive.iter_files(comp.path) if name != INVENTORY_NAME}
     return inst, files
-
 
 @frontend_errors
 def detail(user_id, key):
@@ -52,13 +49,11 @@ def detail(user_id, key):
             "extra_files": [{"filename": n, "size": len(v), "is_binary": is_binary_value(encode_upload(n, v))}
                             for n, v in sorted(files.items()) if n != SKILL_MD_NAME]}
 
-
 def _replace(user_id, inst, files):
     with tempfile.TemporaryDirectory(prefix="skill-editor-") as tmp:
         root = Path(tmp) / "skill"
         archive.write_files(root, files)
         return lifecycle.update(user_id, inst.install_id, str(root), inst.resolved_revision)
-
 
 @frontend_errors
 def save(user_id, body):
@@ -99,18 +94,15 @@ def save(user_id, body):
         "display_name": body.display_name, "user_intro": body.user_intro, "icon": body.icon}, result["revision"])
     return {**result, "id": result["skill_id"], "owner": "self"}
 
-
 @frontend_errors
 def file_get(user_id, key, filename):
     _, files = read(user_id, key)
     filename = validate_skill_file_path(filename)
     if filename == SKILL_MD_NAME or filename not in files:
         raise ValueError("extra file not found")
-    from core.capabilities.skills.binary_files import is_binary_value
     value = encode_upload(filename, files[filename])
     binary = is_binary_value(value)
     return {"filename": filename, "content": "" if binary else value, "is_binary": binary}
-
 
 @frontend_errors
 def file_change(user_id, key, filename, content=None):
@@ -129,13 +121,11 @@ def file_change(user_id, key, filename, content=None):
     _replace(user_id, inst, files)
     return {"filename": filename, "message": "File saved" if content is not None else "File deleted"}
 
-
 @frontend_errors
 def export(user_id, key):
     _, files = read(user_id, key)
     from features.marketplace.skill_archives import build_skill_zip
     return build_skill_zip(key, files.pop(SKILL_MD_NAME).decode("utf-8"), {n: encode_upload(n, v) for n, v in files.items()})
-
 
 @frontend_errors
 def uninstall(user_id, key):
@@ -143,13 +133,11 @@ def uninstall(user_id, key):
     lifecycle.uninstall(user_id, inst.install_id, inst.resolved_revision)
     return {"skill_id": key, "deleted": True}
 
-
 @frontend_errors
 def icon(user_id, key, value):
     inst, _ = read(user_id, key)
     lifecycle.set_presentation(user_id, inst.install_id, {"icon": value}, inst.resolved_revision)
     return {"id": key, "icon": value}
-
 
 @frontend_errors
 def install_archive(user_id, raw, kind="skill"):

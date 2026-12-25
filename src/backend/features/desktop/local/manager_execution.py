@@ -5,7 +5,6 @@ from core.harness.registry import execution_account as skill_account
 from core.capabilities.plugins.management.contract import declared
 from core.capabilities.constants import EXECUTOR_MANAGERS
 
-
 def execute(*, manager, server_id, headers, cloud_backed, tool_name, input_schema, arguments):
     from core.harness.registry.host_runtime import requires_remote_execution as bridge_enabled
     state = None

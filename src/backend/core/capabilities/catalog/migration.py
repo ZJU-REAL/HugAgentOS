@@ -1,23 +1,13 @@
-"""Catalog shape migration and item coercion helpers.
-
-Handles legacy catalog.json formats and normalises items into the
-canonical schema expected by the frontend.
-"""
+"""Read legacy catalog.json shapes into the canonical item schema."""
 
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List
+from typing import Any, Dict
 
-from core.capabilities.catalog.common import _item
+from core.capabilities.catalog.common import _bucket_item_kind, _item
 
 _LOGGER = logging.getLogger(__name__)
-
-
-def _ensure_array_node(data: Dict[str, Any], key: str) -> None:
-    node = data.get(key)
-    if not isinstance(node, list):
-        data[key] = []
 
 
 def _coerce_item(item: Dict[str, Any], kind_bucket: str) -> Dict[str, Any]:
@@ -30,16 +20,7 @@ def _coerce_item(item: Dict[str, Any], kind_bucket: str) -> Dict[str, Any]:
     config = item.get("config")
     detail = item.get("detail")
     icon = item.get("icon")
-    item_kind = str(item.get("kind", "")).strip()
-    if not item_kind:
-        if kind_bucket == "agents":
-            item_kind = "subagent"
-        elif kind_bucket == "mcp":
-            item_kind = "mcp_server"
-        elif kind_bucket == "kb":
-            item_kind = "knowledge_base"
-        else:
-            item_kind = "tool_bundle"
+    item_kind = str(item.get("kind", "")).strip() or _bucket_item_kind(kind_bucket)
     return _item(
         item_id=item_id,
         kind=item_kind,
@@ -53,73 +34,70 @@ def _coerce_item(item: Dict[str, Any], kind_bucket: str) -> Dict[str, Any]:
     )
 
 
-def _migrate_legacy_shape(raw: Dict[str, Any]) -> Dict[str, Any]:
-    """Migrate legacy catalog shapes to the current 4-bucket format.
+_BUCKETS = ("skills", "agents", "mcp", "kb")
 
-    If the data already has {skills, agents, mcp, kb} it is normalised
-    in-place.  Otherwise it is rebuilt from legacy key conventions.
+
+def normalize(raw: Dict[str, Any]) -> Dict[str, Any]:
+    """The four-bucket catalog with every item in the canonical schema.
+
+    Pure: the file is never rewritten here. A file without all four buckets
+    (including the pre-bucket ``{router_strategy, subagent, mcp_server}``
+    shape) is read as the defaults plus whatever it had switched; the next
+    administrator write persists the current shape. The loader caches the
+    result until the file changes, so this runs once per file version.
+    """
+    if not all(k in raw for k in _BUCKETS):
+        return _migrate_legacy_shape(raw)
+    out = dict(raw)
+    for key in _BUCKETS:
+        node = raw[key] if isinstance(raw[key], list) else []
+        items = (_coerce_item(x, key) for x in node if isinstance(x, dict))
+        out[key] = [item for item in items if item]
+    return out
+
+
+def _legacy_enabled(node: Any) -> Dict[str, bool]:
+    """``{item id: switched on}`` of a legacy ``{id: {"enabled": ...}}`` bucket."""
+    if not isinstance(node, dict):
+        return {}
+    return {
+        str(key): bool(value.get("enabled")) if isinstance(value, dict) else False
+        for key, value in node.items()
+    }
+
+
+def _migrate_legacy_shape(raw: Dict[str, Any]) -> Dict[str, Any]:
+    """Rebuild a legacy-shaped catalog on top of the repository defaults.
+
+    {
+      "router_strategy": {...},
+      "subagent": {...},
+      "mcp_server": {...}
+    }
     """
     from core.capabilities.catalog.loader import _default_catalog
 
-    # Already new shape.
-    if all(k in raw for k in ("skills", "agents", "mcp", "kb")):
-        out = dict(raw)
-        for key in ("skills", "agents", "mcp", "kb"):
-            _ensure_array_node(out, key)
-            normalized: List[Dict[str, Any]] = []
-            for x in out.get(key, []):
-                if isinstance(x, dict):
-                    item = _coerce_item(x, key)
-                    if item:
-                        normalized.append(item)
-            out[key] = normalized
-        return out
-
-    # Legacy shape migration:
-    # {
-    #   "router_strategy": {...},
-    #   "subagent": {...},
-    #   "mcp_server": {...}
-    # }
     out = _default_catalog()
 
-    subagent = raw.get("subagent")
-    if isinstance(subagent, dict):
-        migrated_agents: List[Dict[str, Any]] = []
-        for sid, sval in subagent.items():
-            enabled = bool(sval.get("enabled")) if isinstance(sval, dict) else False
-            migrated_agents.append(
-                _item(
-                    item_id=str(sid),
-                    kind="subagent",
-                    name=str(sid),
-                    description=f"Legacy migrated subagent: {sid}",
-                    enabled=enabled,
-                )
+    if agents := _legacy_enabled(raw.get("subagent")):
+        out["agents"] = [
+            _item(
+                item_id=sid, kind="subagent", name=sid,
+                description=f"Legacy migrated subagent: {sid}", enabled=enabled,
             )
-        if migrated_agents:
-            out["agents"] = migrated_agents
-
-    mcp = raw.get("mcp_server")
-    if isinstance(mcp, dict):
-        migrated_mcp: List[Dict[str, Any]] = []
-        for mid, mval in mcp.items():
-            enabled = bool(mval.get("enabled")) if isinstance(mval, dict) else False
-            migrated_mcp.append(
-                _item(
-                    item_id=str(mid),
-                    kind="mcp_server",
-                    name=str(mid),
-                    description=f"Legacy migrated mcp server: {mid}",
-                    enabled=enabled,
-                    config={"server": str(mid)},
-                )
+            for sid, enabled in agents.items()
+        ]
+    if servers := _legacy_enabled(raw.get("mcp_server")):
+        out["mcp"] = [
+            _item(
+                item_id=mid, kind="mcp_server", name=mid,
+                description=f"Legacy migrated mcp server: {mid}", enabled=enabled,
+                config={"server": mid},
             )
-        if migrated_mcp:
-            out["mcp"] = migrated_mcp
+            for mid, enabled in servers.items()
+        ]
 
-    # Router strategy is intentionally no longer exposed in catalog.
-    # Keep a migration trace in logs so legacy behavior changes are auditable.
+    # No longer part of the catalog; the log keeps the changed behavior auditable.
     router = raw.get("router_strategy")
     if isinstance(router, dict):
         enabled = bool(router.get("enabled"))

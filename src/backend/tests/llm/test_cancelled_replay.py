@@ -1,124 +1,56 @@
 """Cancelled display tails must survive model-facing history reload."""
-
+from copy import deepcopy
 from types import SimpleNamespace
 
+import pytest
 from core.chat.compaction.history import normalize_rows
 
 
-def test_cancelled_tail_survives_without_repeating_completed_text():
-    row = SimpleNamespace(
+def _step(blocks, **extra):
+    return {"schema": "harness.steps.v1", "kind": "assistant", "blocks": blocks, **extra}
+
+
+def _row(content: str, steps: list[dict], *, thinking=None):
+    return SimpleNamespace(
         role="assistant",
-        content="finished answer\npartial answer",
-        thinking=[{"content": "unfinished private reasoning"}],
-        tool_calls=[],
+        content=content,
+        thinking=thinking,
+        tool_calls=None,
         extra_data={"cancelled": True},
-        model_steps=[
-            {
-                "schema": "harness.steps.v1",
-                "kind": "assistant",
-                "provider": "deepseek",
-                "model": "m",
-                "protocol": "openai_chat",
-                "blocks": [{"type": "text", "text": "finished answer"}],
-            }
-        ],
+        model_steps=steps,
     )
+
+
+def _joined_text(rows) -> str:
+    return "".join(b.get("text", "") for r in rows for b in r["content"])
+
+
+@pytest.mark.parametrize(
+    "content,blocks",
+    [
+        ("finished answer\npartial answer", [{"type": "text", "text": "finished answer"}]),
+        ("answer", [{"type": "text", "text": "answer"}]),
+        ("answer tail", [None, {"type": "text", "text": "answer"}]),
+    ],
+    ids=["tail-without-repeat", "completed-not-appended-twice", "tolerates-invalid-blocks"],
+)
+def test_cancelled_tail_exact_text_replay(content, blocks):
+    row = _row(content, [_step(blocks)], thinking=[{"content": "unfinished private reasoning"}])
     rows = normalize_rows([row])
-    text = "".join(b.get("text", "") for r in rows for b in r["content"])
-    assert text == "finished answer\npartial answer\n\n[本轮回答被用户中断]"
+    assert _joined_text(rows) == content + "\n\n[本轮回答被用户中断]"
     assert "unfinished private reasoning" not in str(rows)
 
 
-def test_completed_tail_is_not_appended_twice():
-    row = SimpleNamespace(
-        role="assistant",
-        content="answer",
-        thinking=None,
-        tool_calls=None,
-        extra_data={"cancelled": True},
-        model_steps=[
-            {
-                "schema": "harness.steps.v1",
-                "kind": "assistant",
-                "blocks": [{"type": "text", "text": "answer"}],
-            }
-        ],
-    )
-    assert normalize_rows([row]) == [
-        {
-            "role": "assistant",
-            "content": [{"type": "text", "text": "answer\n\n[本轮回答被用户中断]"}],
-        }
-    ]
-
-
 def test_divergent_display_is_preserved_without_guessing_a_native_step():
-    from copy import deepcopy
-
-    steps = [
-        {
-            "schema": "harness.steps.v1",
-            "kind": "assistant",
-            "blocks": [{"type": "text", "text": "recorded answer"}],
-        }
-    ]
+    steps = [_step([{"type": "text", "text": "recorded answer"}])]
     original = deepcopy(steps)
-    row = SimpleNamespace(
-        role="assistant",
-        content="different displayed draft",
-        thinking=None,
-        tool_calls=None,
-        model_steps=steps,
-        extra_data={"cancelled": True},
-    )
-    result = normalize_rows([row])
-    assert "recorded answer" in str(result)
-    assert "different displayed draft" in str(result)
-    assert "与完整步骤记录不一致" in str(result)
+    result = normalize_rows([_row("different displayed draft", steps)])
+    rendered = str(result)
+    assert "recorded answer" in rendered and "different displayed draft" in rendered and "与完整步骤记录不一致" in rendered
     assert steps == original
 
 
-def test_cancelled_tail_tolerates_invalid_blocks_like_the_existing_replay_parser():
-    row = SimpleNamespace(
-        role="assistant",
-        content="answer tail",
-        thinking=None,
-        tool_calls=None,
-        extra_data={"cancelled": True},
-        model_steps=[
-            {
-                "schema": "harness.steps.v1",
-                "kind": "assistant",
-                "blocks": [None, {"type": "text", "text": "answer"}],
-            }
-        ],
-    )
-    rows = normalize_rows([row])
-    text = "".join(b.get("text", "") for r in rows for b in r["content"])
-    assert text == "answer tail\n\n[本轮回答被用户中断]"
-
-
 def test_cancel_after_answer_replacement_does_not_repeat_the_last_answer():
-    row = SimpleNamespace(
-        role="assistant",
-        content="revised answer",
-        thinking=None,
-        tool_calls=None,
-        extra_data={"cancelled": True},
-        model_steps=[
-            {
-                "schema": "harness.steps.v1",
-                "kind": "assistant",
-                "blocks": [{"type": "text", "text": "earlier progress"}],
-            },
-            {
-                "schema": "harness.steps.v1",
-                "kind": "assistant",
-                "blocks": [{"type": "text", "text": "revised answer"}],
-            },
-        ],
-    )
-    rows = normalize_rows([row])
-    text = "".join(b.get("text", "") for r in rows for b in r["content"])
-    assert text.count("revised answer") == 1
-    assert "与完整步骤记录不一致" not in text
+    steps = [_step([{"type": "text", "text": "earlier progress"}]), _step([{"type": "text", "text": "revised answer"}])]
+    text = _joined_text(normalize_rows([_row("revised answer", steps)]))
+    assert text.count("revised answer") == 1 and "与完整步骤记录不一致" not in text

@@ -10,7 +10,6 @@ from core.capabilities.skills.binary_files import encode_upload
 from core.capabilities.plugins.management.package import serialized
 from features.desktop.local.skills.service import _owned
 
-
 @serialized
 def upload(user_id, install_id, expected_revision, expected_cloud_revision=None):
     from features.desktop.capabilities.change_sync import cloud_request
@@ -27,8 +26,7 @@ def upload(user_id, install_id, expected_revision, expected_cloud_revision=None)
     comp = store.get("skill", LOCAL_PROFILE, inst.key, expected_revision)
     if comp is None:
         raise ValueError("installed skill files missing")
-    files = {n: encode_upload(n, p.read_bytes()) for n, p in archive.iter_files(comp.path)
-             if n != INVENTORY_NAME}
+    files = {n: encode_upload(n, p.read_bytes()) for n, p in archive.iter_files(comp.path) if n != INVENTORY_NAME}
     target = link.get("key") or ("device-" + hashlib.sha256((profile + install_id).encode()).hexdigest()[:32])
     # Rewrite identity once to the stable cloud destination, never derive a target from a display name.
     from core.capabilities.skills.installation import rewrite_frontmatter_name as _rewrite_frontmatter_name

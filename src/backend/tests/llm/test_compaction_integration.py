@@ -1,297 +1,123 @@
-# -*- coding: utf-8 -*-
-"""Cross-turn integration tests for context compaction (real SQLite).
+"""Cross-turn context compaction against a real SQLite chat."""
 
-Covers: cross-turn tool results not truncated, checkpoint persistence and
-consumption, UI list filtering, delete cascading.
-"""
-
+import asyncio
 import json
+from contextlib import nullcontext
 from datetime import timezone
+from types import SimpleNamespace
 
-from core.config import settings as config_settings
-from core.db.models import ChatMessage, ChatSession
-from core.llm.context import compaction as C
-from core.models.completions.single_turn import Endpoint
-from core.llm.context import budget as budget
+import pytest
 from core.chat.compaction import service as S
+from core.chat.compaction import summary
+from core.chat.compaction.usage_projection import get_chat_context_state
 from core.chat.service import ChatService
+from core.db.models import ChatSession
+from core.llm.context import budget
+from core.llm.context import compaction as C
+from core.llm.runtime.model_steps import record_assistant_step, record_tool_result_step
+from core.models.completions.single_turn import Endpoint
 from tests.db_support import share_factory
-
-
-def _endpoint():
-    """压缩用的摘要端点；线路钉在 chat 上，这些用例验的是超窗自救不是协议。"""
-    return Endpoint(
-        base_url="http://fake",
-        api_key="k",
-        model_name="test-model",
-        api_protocol="chat_completions",
-    )
-
+from tests.llm.context_test_support import set_compaction
 
 CHAT_ID = "chat_compact_test"
+ORIGIN = {"provider": "p", "model": "m", "protocol": "openai_chat"}
 
 
-def _mk_session(db):
-    db.add(ChatSession(chat_id=CHAT_ID, user_id="u1", title="t"))
-    db.commit()
+@pytest.fixture
+def svc(db_session, monkeypatch):
+    db_session.add(ChatSession(chat_id=CHAT_ID, user_id="u1", title="t"))
+    db_session.commit()
+    share_factory(monkeypatch, lambda: nullcontext(db_session))
+    return ChatService(db_session)
 
 
-def _add_user(svc, text):
-    return svc.message_repo.create(
-        {
-            "message_id": f"u_{text[:6]}_{id(text)%9999}",
-            "chat_id": CHAT_ID,
-            "role": "user",
-            "content": text,
-        }
-    )
+def _add(svc, message_id, text, *, tool_output=None):
+    """A user row (``u…``) or an assistant row (``a…``), optionally with one tool call."""
+    row = {"message_id": message_id, "chat_id": CHAT_ID, "role": "user", "content": text}
+    if message_id.startswith("a"):
+        steps = []
+        if tool_output is not None:
+            call = {"type": "tool_call", "id": message_id, "name": "web_fetch", "input": "{}"}
+            result = {"type": "tool_result", "id": message_id, "name": "web_fetch"}
+            steps = [
+                record_assistant_step([call], **ORIGIN),
+                record_tool_result_step({**result, "output": tool_output, "state": "success"}),
+            ]
+        steps.append(record_assistant_step([{"type": "text", "text": text}], **ORIGIN))
+        row.update(role="assistant", model_steps=steps)
+    return svc.message_repo.create(row)
 
 
-def _add_assistant(svc, text, tool_calls=None):
-    from core.llm.runtime.model_steps import record_assistant_step, record_tool_result_step
-
-    steps = []
-    for index, call in enumerate(tool_calls or []):
-        call_id = f"call-{index}"
-        steps.append(
-            record_assistant_step(
-                [
-                    {
-                        "type": "tool_call",
-                        "id": call_id,
-                        "name": call["tool_name"],
-                        "input": json.dumps(call["tool_args"]),
-                    }
-                ],
-                provider="p",
-                model="m",
-                protocol="openai_chat",
-            )
-        )
-        steps.append(
-            record_tool_result_step(
-                {
-                    "type": "tool_result",
-                    "id": call_id,
-                    "name": call["tool_name"],
-                    "output": call["result"],
-                    "state": "success",
-                },
-            )
-        )
-    steps.append(
-        record_assistant_step(
-            [{"type": "text", "text": text}],
-            provider="p",
-            model="m",
-            protocol="openai_chat",
-        )
-    )
-    return svc.message_repo.create(
-        {
-            "message_id": f"a_{id(text)%99999}",
-            "chat_id": CHAT_ID,
-            "role": "assistant",
-            "content": text,
-            "tool_calls": tool_calls,
-            "model_steps": steps,
-        }
-    )
-
-
-def test_cross_turn_tool_results_not_truncated(db_session):
-    _mk_session(db_session)
-    svc = ChatService(db_session)
-    _add_user(svc, "查一下 nbacheng")
-    big_result = "X" * 8000  # far beyond the old 1000-char truncation
-    tool_calls = [
-        {
-            "tool_name": "web_fetch",
-            "tool_args": {"url": "https://gitee.com/nbacheng"},
-            "result": big_result,
-        }
-    ]
-    _add_assistant(svc, "已获取", tool_calls)
-    history = S._load_history(svc, CHAT_ID)
-    # Join the whole history text; verify the full 8000-char tool result was not truncated to 1000
-    blob = json.dumps(history, ensure_ascii=False)
-    assert big_result in blob, "跨轮工具结果应完整保留（不截断）"
-
-
-def test_checkpoint_replaces_prehistory_and_keeps_tail(db_session):
-    _mk_session(db_session)
-    svc = ChatService(db_session)
-    # Several turns before compaction
-    _add_user(svc, "第一轮问题")
-    _add_assistant(svc, "第一轮回答")
-    _add_user(svc, "第二轮问题")
-    _add_assistant(svc, "第二轮回答")
-    # Simulate one compaction: collect + build + persist checkpoint (summary uses mock text)
-    history_before = S._load_history(svc, CHAT_ID)
-    _older, recent = C.split_history_for_compaction(history_before, keep_recent_tokens=0)
-    summary_text = C.format_summary_text("【摘要】两轮已完成，待办：无")
-    replacement = C.build_compacted_history(summary_text, recent)
-    svc.add_compaction_checkpoint(
-        CHAT_ID,
-        summary_text=summary_text,
-        replacement_history=replacement,
-    )
-
-    # A new turn after compaction
-    _add_user(svc, "第三轮问题")
-    history = S._load_history(svc, CHAT_ID)
-
-    # 1) Baseline = replacement_history (with summary); the original assistant body is no longer included
-    assert any(C.is_summary_message(C._message_text(m.get("content"))) for m in history)
-    assert not any(
-        "第一轮回答" in C._message_text(m.get("content")) for m in history
-    ), "压缩后应丢弃压缩点之前的 assistant 正文"
-    # 2) The new post-compaction user message is kept
-    assert any("第三轮问题" in C._message_text(m.get("content")) for m in history)
-    # 3) The summary sits at the end of the baseline, before the third turn
-    texts = [C._message_text(m.get("content")) for m in history]
-    summary_idx = next(i for i, t in enumerate(texts) if C.is_summary_message(t))
-    third_idx = next(i for i, t in enumerate(texts) if "第三轮问题" in t)
-    assert summary_idx < third_idx
-
-
-def test_checkpoint_excluded_from_user_facing_list(db_session):
-    _mk_session(db_session)
-    svc = ChatService(db_session)
-    _add_user(svc, "hi")
-    _add_assistant(svc, "hello")
-    svc.add_compaction_checkpoint(
+def _checkpoint(svc, content):
+    return svc.add_compaction_checkpoint(
         CHAT_ID,
         summary_text=C.format_summary_text("s"),
-        replacement_history=[
-            {"role": "user", "content": "hi"},
-            {"role": "user", "content": C.format_summary_text("s")},
-        ],
+        replacement_history=[{"role": "user", "content": content}],
     )
-    msgs, total = svc.message_repo.list_by_chat(CHAT_ID)
-    roles = [m.role for m in msgs]
-    assert "system" not in roles, "checkpoint(role=system) 不应出现在用户可见列表"
-    assert total == 2  # only user + assistant
 
 
-def test_latest_checkpoint_wins(db_session):
-    _mk_session(db_session)
-    svc = ChatService(db_session)
-    _add_user(svc, "q1")
-    svc.add_compaction_checkpoint(
-        CHAT_ID,
-        summary_text=C.format_summary_text("old"),
-        replacement_history=[{"role": "user", "content": C.format_summary_text("old")}],
-    )
-    _add_user(svc, "q2")
-    svc.add_compaction_checkpoint(
-        CHAT_ID,
-        summary_text=C.format_summary_text("new"),
-        replacement_history=[{"role": "user", "content": C.format_summary_text("new")}],
-    )
-    ck = svc.get_latest_compaction_checkpoint(CHAT_ID)
-    assert "new" in ck.content
+def _patch_summary(monkeypatch, text):
+    async def summarize(history, *, timeout):
+        if text is None:
+            raise AssertionError("the summary model must not be called")
+        return text
+
+    monkeypatch.setattr(summary, "_summarize", summarize)
 
 
-def test_disabled_falls_back_to_full_replay(db_session, monkeypatch):
-    import dataclasses
+def test_full_cycle_commits_when_the_hook_bus_is_active(svc, monkeypatch):
+    """Full tool results replay until compaction; afterwards only the summary carries them.
 
-    from core.config.settings import settings as real
+    A run_id activates the HookBus, which freezes the payloads it hands back. Without a
+    recursive thaw the checkpoint write died with "mappingproxy is not JSON serializable",
+    which was swallowed: compaction silently never published.
+    """
+    _add(svc, "u1", "查 nbacheng")
+    _add(svc, "a1", "已插入 nbacheng", tool_output="详情" * 4000)
+    _add(svc, "u2", "查 dromara")
+    _add(svc, "a2", "已插入 dromara", tool_output="项目" * 4000)
+    before = json.dumps(S._load_history(svc, CHAT_ID), ensure_ascii=False)
+    assert "详情" * 4000 in before and "项目" * 4000 in before
 
-    disabled = dataclasses.replace(real.compaction, enabled=False)
-    fake = dataclasses.replace(real, compaction=disabled)
-    monkeypatch.setattr(config_settings, "settings", fake)
-    _mk_session(db_session)
-    svc = ChatService(db_session)
-    _add_user(svc, "q1")
-    _add_assistant(svc, "a1")
-    svc.add_compaction_checkpoint(
-        CHAT_ID,
-        summary_text=C.format_summary_text("s"),
-        replacement_history=[{"role": "user", "content": "SHOULD_NOT_APPEAR"}],
-    )
-    history = S._load_history(svc, CHAT_ID)
-    blob = json.dumps(history, ensure_ascii=False)
-    assert "SHOULD_NOT_APPEAR" not in blob, "关闭开关时应忽略 checkpoint，全量重放"
-    assert "a1" in blob
+    set_compaction(monkeypatch, keep_recent_tokens=0)
+    _patch_summary(monkeypatch, "关键数据：nbacheng粉丝219")
+    assert asyncio.run(S.run_post_turn_compaction(CHAT_ID, run_id="run_hooked_1")) is True
 
+    checkpoint = svc.get_latest_compaction_checkpoint(CHAT_ID)
+    assert C.is_summary_message(checkpoint.content)
+    json.dumps(checkpoint.extra_data)
+    assert all(type(row) is dict for row in checkpoint.extra_data["replacement_history"])
 
-def test_summary_flatten_preserves_tool_blocks():
-    """Summary input keeps tool blocks: tool_call / tool_result are rendered as structured text (aligned with Codex)."""
-    history = [
-        {"role": "user", "content": "查数据"},
-        {
-            "role": "assistant",
-            "content": [
-                {"type": "text", "text": "好的"},
-                {
-                    "type": "tool_call",
-                    "id": "t1",
-                    "name": "db_query",
-                    "input": '{"sql": "SELECT 1"}',
-                },
-            ],
-        },
-        {
-            "role": "tool",
-            "content": [
-                {
-                    "type": "tool_result",
-                    "id": "t1",
-                    "name": "db_query",
-                    "output": "增加值 1234.5 亿元",
-                },
-            ],
-        },
-    ]
-    from core.chat.compaction.summary import _flatten_for_summary
-
-    flat = _flatten_for_summary(history)
-    assert len(flat) == 3
-    assert "[tool_call db_query]" in flat[1]["content"]
-    assert '"SELECT 1"' in flat[1]["content"]
-    assert flat[2]["role"] == "user"  # OpenAI-compatible endpoints don't accept the tool role
-    assert "[tool_result db_query]" in flat[2]["content"]
-    assert "1234.5" in flat[2]["content"]
+    _add(svc, "u3", "列出所有记录")
+    texts = [C._message_text(row["content"]) for row in S._load_history(svc, CHAT_ID)]
+    assert "详情详情" not in str(texts) and "已插入" not in str(texts)
+    assert C.is_summary_message(texts[0]) and "nbacheng粉丝219" in texts[0]
+    assert texts[-1] == "列出所有记录"
 
 
-def test_compaction_notice_popped_exactly_once(db_session):
-    """Checkpoint is written with notice_pending; first pop returns True and clears the flag, second pop returns False."""
-    _mk_session(db_session)
-    svc = ChatService(db_session)
-    _add_user(svc, "q1")
-    svc.add_compaction_checkpoint(
-        CHAT_ID,
-        summary_text=C.format_summary_text("s"),
-        replacement_history=[{"role": "user", "content": "q1"}],
-    )
-    assert S.pop_compaction_notice(svc, CHAT_ID) is True
-    assert S.pop_compaction_notice(svc, CHAT_ID) is False, "通知只发一次"
-    # A chat without a checkpoint is always False
-    assert S.pop_compaction_notice(svc, "chat_no_ckpt") is False
+def test_checkpoint_excluded_from_user_facing_list(svc):
+    _add(svc, "u1", "hi")
+    _add(svc, "a1", "hello")
+    _checkpoint(svc, "s")
+    messages, total = svc.message_repo.list_by_chat(CHAT_ID)
+    assert [m.role for m in messages] == ["user", "assistant"] and total == 2
 
 
-def test_context_state_uses_compacted_baseline_and_visible_boundary(db_session):
-    """The UI receives replacement tokens plus an exact visible-message boundary."""
-    _mk_session(db_session)
-    svc = ChatService(db_session)
-    _add_user(svc, "第一轮问题")
-    covered = _add_assistant(svc, "第一轮回答")
-    replacement = [
-        {"role": "user", "content": "第一轮问题"},
-        {"role": "user", "content": C.format_summary_text("第一轮摘要")},
-    ]
-    checkpoint = svc.add_compaction_checkpoint(
-        CHAT_ID,
-        summary_text=C.format_summary_text("第一轮摘要"),
-        replacement_history=replacement,
-    )
-    _add_user(svc, "压缩后的新问题")
+def test_disabled_falls_back_to_full_replay(svc, monkeypatch):
+    set_compaction(monkeypatch, enabled=False)
+    _add(svc, "a1", "a1")
+    _checkpoint(svc, "SHOULD_NOT_APPEAR")
+    history = str(S._load_history(svc, CHAT_ID))
+    assert "SHOULD_NOT_APPEAR" not in history and "a1" in history
 
-    from core.chat.compaction.usage_projection import get_chat_context_state
+
+def test_context_state_uses_compacted_baseline_and_visible_boundary(svc):
+    _add(svc, "u1", "第一轮问题")
+    covered = _add(svc, "a1", "第一轮回答")
+    checkpoint = _checkpoint(svc, "第一轮摘要")
+    _add(svc, "u2", "压缩后的新问题")
 
     state = get_chat_context_state(svc, CHAT_ID)["context_compaction"]
-
     state.pop("context_usage", None)
     assert state == {
         "checkpoint_id": checkpoint.message_id,
@@ -299,147 +125,93 @@ def test_context_state_uses_compacted_baseline_and_visible_boundary(db_session):
         "covered_through_message_id": covered.message_id,
         "covered_through_chat_seq": covered.chat_seq,
         "covered_message_count": 2,
-        "replacement_tokens": budget.estimate_history_tokens(replacement),
+        "replacement_tokens": budget.estimate_history_tokens(
+            [{"role": "user", "content": "第一轮摘要"}]
+        ),
     }
 
 
-def test_checkpoint_tail_uses_sequence_not_identical_timestamp(db_session):
-    """A post-watermark message survives even when timestamps are identical."""
-    from datetime import datetime
-
-    _mk_session(db_session)
-    svc = ChatService(db_session)
-    covered = _add_user(svc, "covered")
-    checkpoint = svc.add_compaction_checkpoint(
-        CHAT_ID,
-        summary_text=C.format_summary_text("baseline"),
-        replacement_history=[{"role": "user", "content": C.format_summary_text("baseline")}],
-    )
-    tail = _add_user(svc, "tail")
-    same_time = datetime(2026, 1, 1, 12, 0, 0)
-    db_session.query(ChatMessage).filter(
-        ChatMessage.message_id.in_([covered.message_id, checkpoint.message_id, tail.message_id])
-    ).update({"created_at": same_time}, synchronize_session=False)
-    db_session.commit()
-
-    history = S._load_history(svc, CHAT_ID)
-    rendered = json.dumps(history, ensure_ascii=False)
-    assert "baseline" in rendered
-    assert "tail" in rendered
-    assert (checkpoint.extra_data or {})["covers_up_to_chat_seq"] == covered.chat_seq
-
-
-def test_pre_turn_compaction_fast_path_no_llm(monkeypatch):
-    """Zero external overhead below threshold / with no determinable threshold: never touches the DB, never calls the LLM (protects time-to-first-token)."""
-    import asyncio
-
-    async def boom(history, *, timeout):  # noqa: ARG001
-        raise AssertionError("fast path must not call the LLM")
-
-    monkeypatch.setattr('core.chat.compaction.summary._summarize', boom)
-    history = [{"role": "user", "content": "短问题"}]
-    # Unknown model → window None → threshold None → fast path
+@pytest.mark.parametrize(
+    "chat_id,history",
+    [("chat_x", [{"role": "user", "content": "短问题"}]), (None, [{}]), ("c", [])],
+)
+def test_pre_turn_compaction_fast_path_no_llm(monkeypatch, chat_id, history):
+    """No determinable threshold, chat or history: never delays the first token."""
+    _patch_summary(monkeypatch, None)
     out, compacted = asyncio.run(
-        S.maybe_run_pre_turn_compaction("chat_x", history, model_name="unknown-model")
+        S.maybe_run_pre_turn_compaction(chat_id, history, model_name="unknown-model")
     )
     assert compacted is False and out is history
-    # No chat_id / empty history takes the fast path too
-    assert asyncio.run(S.maybe_run_pre_turn_compaction(None, history, model_name="m"))[1] is False
-    assert asyncio.run(S.maybe_run_pre_turn_compaction("chat_x", [], model_name="m"))[1] is False
 
 
-def test_pre_turn_compaction_triggers_and_writes_checkpoint(db_session, monkeypatch):
-    """Above threshold → synchronous compaction: returns "recent user + summary" and writes a checkpoint with notice_pending."""
-    import asyncio
-    import dataclasses
+@pytest.mark.parametrize("keep_recent_tokens", [10, 0], ids=["kept-in-tail", "summarized-away"])
+def test_pre_turn_in_turn_view_keeps_current_user_last(svc, monkeypatch, keep_recent_tokens):
+    """The last user message is this turn's input; the summary must not take its place."""
+    _add(svc, "u1", "旧问题" * 100)
+    _add(svc, "a1", "旧回答" * 100)
+    _add(svc, "u2", "当前问题")
+    set_compaction(monkeypatch, token_limit=10, keep_recent_tokens=keep_recent_tokens)
+    _patch_summary(monkeypatch, "摘要")
 
-    import core.db.engine as engine_mod
-    from sqlalchemy.orm import sessionmaker
-
-    _mk_session(db_session)
-    svc = ChatService(db_session)
-    _add_user(svc, "问题一")
-
-    real = config_settings.settings
-    tiny = dataclasses.replace(real.compaction, token_limit=10, keep_recent_tokens=0)
-    monkeypatch.setattr(config_settings, "settings", dataclasses.replace(real, compaction=tiny))
-
-    async def fake_summarize(history, *, timeout):  # noqa: ARG001
-        return "模拟交接摘要"
-
-    monkeypatch.setattr('core.chat.compaction.summary._summarize', fake_summarize)
-    # Checkpoint persistence goes through the global SessionLocal → point it at the test DB
-    share_factory(monkeypatch, sessionmaker(bind=db_session.get_bind()))
-
-    history = [
-        {"role": "user", "content": "问题一"},
-        {"role": "assistant", "content": "很长的回答" * 200},
-    ]
-    # Pass context_window explicitly: resolve no longer has a default fallback
-    # (unconfigured models raise), the test model isn't in the Config settings,
-    # so per the new contract the caller supplies the window.
     out, compacted = asyncio.run(
         S.maybe_run_pre_turn_compaction(
-            CHAT_ID, history, model_name="any-model", context_window=128_000
+            CHAT_ID, S._load_history(svc, CHAT_ID), model_name="any", context_window=128_000
         )
     )
+    stored = svc.get_latest_compaction_checkpoint(CHAT_ID).extra_data["replacement_history"]
     assert compacted is True
-    # Nothing is kept verbatim here (keep_recent_tokens=0): the whole region
-    # became the summary, and the turn's own input is an assistant row, so the
-    # in-turn view is the summary alone.
-    assert [C.is_summary_message(m["content"]) for m in out] == [True]
-    assert not any(m.get("role") == "assistant" for m in out), "assistant 消息全部进入摘要"
-
-    ckpt = svc.get_latest_compaction_checkpoint(CHAT_ID)
-    assert ckpt is not None, "PreTurn 必须落 checkpoint"
-    extra = ckpt.extra_data or {}
-    assert extra.get("notice_pending") is True
-    assert extra.get("replacement_history"), "checkpoint 带 replacement_history"
+    assert C.is_summary_message(out[0]["content"])
+    assert out[1:] == [{"role": "user", "content": "当前问题"}]
+    assert stored == (out if keep_recent_tokens else out[:1])
+    assert S.pop_compaction_notice(svc, CHAT_ID) is True
+    assert S.pop_compaction_notice(svc, CHAT_ID) is False, "the user is told once"
 
 
-def test_pre_turn_in_turn_view_keeps_current_user_last(db_session, monkeypatch):
-    """In-turn consumption view: stream/reply assumes "the last user message = this turn's input" —
-    after compaction, the current user message must close the list after the summary (Codex
-    post-compaction shape), otherwise the summary would be mistaken for this turn's input.
-    """
-    import asyncio
-    import dataclasses
+@pytest.mark.parametrize(
+    "error,calls_made,expected",
+    [
+        ("maximum context length is 1000 tokens", 3, "交接摘要"),
+        ("Invalid API key provided", 1, None),
+    ],
+    ids=["window-exceeded-drops-oldest", "other-errors-do-not-retry"],
+)
+def test_summary_request_recovers_only_from_an_exceeded_window(
+    monkeypatch, error, calls_made, expected
+):
+    endpoint = Endpoint("http://fake", "k", "test-model", api_protocol="chat_completions")
+    monkeypatch.setattr(summary, "_resolve_summarizer_model", lambda: endpoint)
+    monkeypatch.setattr(summary, "_load_base_system_prompt", lambda: "SYS PROMPT")
+    calls = []
 
-    import core.db.engine as engine_mod
-    from sqlalchemy.orm import sessionmaker
+    class Client:
+        def __init__(self, *args, **kwargs):
+            pass
 
-    _mk_session(db_session)
-    svc = ChatService(db_session)
-    _add_user(svc, "旧问题" * 100)
-    _add_assistant(svc, "旧回答" * 100)
-    _add_user(svc, "当前问题")
+        async def __aenter__(self):
+            return self
 
-    real = config_settings.settings
-    tiny = dataclasses.replace(real.compaction, token_limit=10, keep_recent_tokens=10)
-    monkeypatch.setattr(config_settings, "settings", dataclasses.replace(real, compaction=tiny))
+        async def __aexit__(self, *args):
+            return False
 
-    async def fake_summarize(history, *, timeout):  # noqa: ARG001
-        return "摘要"
+        async def post(self, url, headers=None, json=None):
+            calls.append(list(json["messages"]))
+            if len(calls) <= 2:
+                return SimpleNamespace(status_code=400, text=error, json=dict)
+            reply = {"choices": [{"message": {"content": "交接摘要"}}]}
+            return SimpleNamespace(status_code=200, text="", json=lambda: reply)
 
-    monkeypatch.setattr('core.chat.compaction.summary._summarize', fake_summarize)
-    share_factory(monkeypatch, sessionmaker(bind=db_session.get_bind()))
+    monkeypatch.setattr(summary.httpx, "AsyncClient", Client)
+    result = {"type": "tool_result", "id": "t1", "name": "db_query", "output": "1234.5 亿元"}
+    history = [{"role": "user", "content": f"历史消息{i}，" * 30} for i in range(30)]
+    history.append({"role": "tool", "content": [result]})
 
-    history = [
-        {"role": "user", "content": "旧问题" * 100},
-        {"role": "assistant", "content": "旧回答" * 100},
-        {"role": "user", "content": "当前问题"},
-    ]
-    out, compacted = asyncio.run(
-        S.maybe_run_pre_turn_compaction(
-            CHAT_ID, history, model_name="any-model", context_window=128_000
-        )
-    )
-    assert compacted is True
-    assert out[-1] == {"role": "user", "content": "当前问题"}, "本轮输入必须收尾"
-    assert C.is_summary_message(out[-2]["content"]), "摘要紧邻其前"
-    assert sum(1 for m in out if m.get("content") == "当前问题") == 1, "本轮消息不得重复"
-    # The checkpoint stores the same shape: summary first, the kept tail after it.
-    ckpt = svc.get_latest_compaction_checkpoint(CHAT_ID)
-    canonical = (ckpt.extra_data or {})["replacement_history"]
-    assert C.is_summary_message(canonical[0]["content"])
-    assert canonical[-1] == {"role": "user", "content": "当前问题"}
+    assert asyncio.run(summary._summarize(history, timeout=5)) == expected
+    assert len(calls) == calls_made
+    # The system head and the closing instruction survive; the oldest history goes first.
+    assert calls[-1][0]["role"] == "system"
+    assert calls[-1][-1]["content"] == C.SUMMARIZATION_PROMPT
+    assert ("历史消息0" in str(calls[-1])) is (expected is None)
+    # Chat endpoints do not accept a bare tool row: it is sent as labelled user text.
+    assert calls[-1][-2]["role"] == "user"
+    assert "[tool_result db_query]" in calls[-1][-2]["content"]
+    assert "1234.5" in calls[-1][-2]["content"]

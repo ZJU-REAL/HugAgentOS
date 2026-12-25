@@ -30,9 +30,10 @@ async def middleware_stack(
 ):
     from core.sandbox.permissions.dispatch_models import PermissionRuntime
     from core.sandbox.permissions.tool_specs import ToolPermissionRegistry
+    from core.harness import run_overrides
     from core.llm.tool_permissions import ToolPermissionService
 
-    _builtin_tool_names = {ft.name for ft in list(toolkit)}
+    _builtin_tool_names = {ft.name for ft in toolkit}
     _all_tool_names = {
         str(s.get("function", {}).get("name") or "")
         for s in tool_schemas
@@ -55,6 +56,7 @@ async def middleware_stack(
             interactive=_interactive,
             approval_available=_tool_approval_available,
             default_allow=_authority.unattended
+            or run_overrides.approves_all()
             or factory_evidence_helpers._default_allow_builtin_tools(
                 channel_origin=request.channel_origin,
                 automation_run=request.automation_run,
@@ -90,7 +92,6 @@ async def middleware_stack(
 
     from core.llm.tool_permissions.hook import ToolPermissionHook
     permission_policy = ToolPermissionHook(_permission_service)
-    from core.harness import run_overrides
 
     _overrides = run_overrides.current()
     # A shadow run has no durable chat_runs row, so it cannot keep a tool-effect ledger.
@@ -149,6 +150,8 @@ async def middleware_stack(
         # Run-scoped tool policy (shadow replay / block) sees the final toolkit.
         for spec in _overrides.tool_hooks(toolkit):
             adapter.bus.register(spec)
+    # Every hook of this run is registered: freeze the stage inventory.
+    adapter.bus.seal()
 
     # Allow all registered tools via native allow_rules (replacing BYPASS, see the explanation above).
     from agentscope.permission import PermissionBehavior, PermissionRule

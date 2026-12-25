@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { t } from '../../../i18n';
 import { authFetch } from '../../../api';
 import { withUrlParams } from '../../../utils/artifactAccess';
-import { PreviewFileTooLargeError, readLimitedText } from '../../../utils/filePreviewSafety';
+import { readLimitedText } from '../../../utils/filePreviewSafety';
 import { ViewerLoading, ViewerMessage } from '../../file/viewer';
 import { htmlPreviewDocument } from '../htmlPreviewDocument';
 import { previewErrorMessage } from './previewError';
@@ -29,11 +29,10 @@ function FetchedHtmlRenderer({ url, version, maxBytes }: { url: string; version:
       try {
         const response = await authFetch(inlineUrl, { signal: controller.signal });
         if (!response.ok) {
-          const message = response.status === 401 ? t('请先登录后重试预览')
+          throw new Error(response.status === 401 ? t('请先登录后重试预览')
             : response.status === 403 ? t('无权预览此文件')
             : response.status === 404 ? t('文件已移动或删除')
-            : `${t('预览加载失败')} (HTTP ${response.status})`;
-          throw new Error(message);
+            : `${t('预览加载失败')} (HTTP ${response.status})`);
         }
         const content = await readLimitedText(response, maxBytes);
         if (controller.signal.aborted) return;
@@ -43,11 +42,7 @@ function FetchedHtmlRenderer({ url, version, maxBytes }: { url: string; version:
         const sourceUrl = new URL(response.url || inlineUrl, window.location.href).href;
         setResult({ url: inlineUrl, html: htmlPreviewDocument(content, sourceUrl) });
       } catch (error: unknown) {
-        if (!controller.signal.aborted) setResult({ url: inlineUrl,
-          error: error instanceof PreviewFileTooLargeError
-            ? previewErrorMessage(error, t('预览加载失败'))
-            : error instanceof Error ? error.message : t('预览加载失败'),
-        });
+        if (!controller.signal.aborted) setResult({ url: inlineUrl, error: previewErrorMessage(error, t('预览加载失败')) });
       }
     })();
     return () => controller.abort();

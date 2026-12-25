@@ -1,20 +1,6 @@
 """Local confirmation state, deduplication and session-scoped decisions."""
 
 from __future__ import annotations
-from core.sandbox.constants import (
-    DECISION_ALLOW,
-    DECISION_ALLOW_SESSION,
-    DECISION_CHOICE,
-    DECISION_DENY,
-    DECISION_SKIP,
-    KIND_AUTOMATION,
-    KIND_DESIGN_PICK,
-    KIND_LOCAL_CMD,
-    KIND_LOCAL_PATH_PREFIX,
-    KIND_MYSPACE,
-    KIND_TOOL_PERMISSION,
-    KIND_TOOL_PREFIX,
-)
 
 import asyncio
 import logging
@@ -24,7 +10,13 @@ import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, Optional, Tuple
+
 from core.llm.constants import HUMAN_INTERACTION_IDLE_TTL_S
+from core.sandbox.constants import (
+    DECISION_ALLOW, DECISION_ALLOW_SESSION, DECISION_CHOICE, DECISION_DENY, DECISION_SKIP,
+    KIND_AUTOMATION, KIND_DESIGN_PICK, KIND_LOCAL_CMD, KIND_LOCAL_PATH_PREFIX,
+    KIND_MYSPACE, KIND_TOOL_PERMISSION, KIND_TOOL_PREFIX,
+)
 
 logger = logging.getLogger(__name__)
 _DECISIONS = (DECISION_ALLOW, DECISION_ALLOW_SESSION, DECISION_DENY)
@@ -61,18 +53,9 @@ class _ChatConfirm:
 
 
 def _session_scope(kind: str, logical_path: str) -> str:
-    """What a "allow for this whole session" answer actually covers.
-
-    For the host domains the answer is about a place, not about a category:
-    approving one write under a project folder should cover that folder for the
-    rest of the conversation and nothing else. Approving a command covers that
-    program, not every program. The remaining domains have no sub-scope — a
-    MySpace approval has always meant "this conversation's MySpace writes".
-    """
     if kind.startswith(KIND_LOCAL_PATH_PREFIX):
         resolved = os.path.realpath(os.path.expanduser(logical_path or ""))
-        parent = os.path.dirname(resolved)
-        return parent or resolved
+        return os.path.dirname(resolved) or resolved
     if kind == KIND_LOCAL_CMD:
         try:
             parts = shlex.split(logical_path or "")
@@ -83,7 +66,6 @@ def _session_scope(kind: str, logical_path: str) -> str:
 
 
 def _scope_covers(kind: str, granted: str, logical_path: str) -> bool:
-    """Whether an existing session grant reaches this target."""
     if kind.startswith(KIND_LOCAL_PATH_PREFIX):
         if not granted:
             return False
@@ -95,19 +77,13 @@ def _scope_covers(kind: str, granted: str, logical_path: str) -> bool:
 
 
 def _gc(now: float) -> None:
-    """Lazily clean up expired chat state (call while holding the lock). Chats with pending items / suspended waiters are not cleaned."""
-    dead = [c for c, st in process_state().CHATS.items() if now - st.last_ts > HUMAN_INTERACTION_IDLE_TTL_S and (not st.pending)]
-    for c in dead:
-        process_state().CHATS.pop(c, None)
+    chats = process_state().CHATS
+    for c in [c for c, st in chats.items() if now - st.last_ts > HUMAN_INTERACTION_IDLE_TTL_S and not st.pending]:
+        chats.pop(c, None)
 
 
 def _get_chat(chat_id: str) -> _ChatConfirm:
-    """Get or create per-chat state (call while holding the lock)."""
-    st = process_state().CHATS.get(chat_id)
-    if st is None:
-        st = _ChatConfirm()
-        process_state().CHATS[chat_id] = st
-    return st
+    return process_state().CHATS.setdefault(chat_id, _ChatConfirm())
 
 
 def allow_session(chat_id: Optional[str]) -> None:
@@ -121,13 +97,7 @@ def allow_session(chat_id: Optional[str]) -> None:
 
 
 def get_ui_queue(chat_id: Optional[str]) -> Optional[asyncio.Queue]:
-    """Get the chat's "show confirmation bar" signal queue; **does not create**
-    it (the queue is created on demand only when gate actually needs to
-    suspend). The stream consumer re-fetches it on every drain round — so even
-    if _gc collected an old _ChatConfirm and gate rebuilt a new queue, the
-    consumer never gets stuck on a discarded stale object.
-    Returns None when there is currently no signal source to drain.
-    """
+    """Get the chat's confirmation signal queue without creating it."""
     if not chat_id:
         return None
     with process_state().LOCK:
@@ -136,18 +106,9 @@ def get_ui_queue(chat_id: Optional[str]) -> Optional[asyncio.Queue]:
 
 
 def _pending_to_info(cid: str, p: _Pending, *, include_policy: bool = False) -> Dict[str, Any]:
-    """Normalize into the frontend FileConfirmInfo / DesignPickInfo shape.
-
-    design_pick additionally carries question/options — SSE push and GET
-    pending recovery go through this same path, so the frontend can fully
-    rebuild the picker after a refresh.
-    """
     info: Dict[str, Any] = {
-        "confirm_id": cid,
-        "op": p.op,
-        "logical_path": p.logical_path,
-        "message": p.summary or p.logical_path,
-        "kind": p.kind,
+        "confirm_id": cid, "op": p.op, "logical_path": p.logical_path,
+        "message": p.summary or p.logical_path, "kind": p.kind,
     }
     if include_policy and p.approval_user_id:
         info["_approval_user_id"] = p.approval_user_id
@@ -157,144 +118,86 @@ def _pending_to_info(cid: str, p: _Pending, *, include_policy: bool = False) -> 
     return info
 
 
-def get_pending(chat_id: Optional[str]) -> Optional[Dict[str, Any]]:
-    """The chat's **most recent** still-undecided (no decision) pending confirmation, else None.
-
-    After a refresh / chat switch the frontend uses this (out-of-band endpoint)
-    to restore the confirmation bar from the backend.
-    """
+def _live_pending_locked(chat_id: Optional[str]) -> list[tuple[str, _Pending]]:
     if not chat_id:
-        return None
-    with process_state().LOCK:
-        st = process_state().CHATS.get(chat_id)
-        if st is None or not st.pending:
-            return None
-        live = [(cid, p) for cid, p in st.pending.items() if p.decision is None]
-        if not live:
-            return None
+        return []
+    st = process_state().CHATS.get(chat_id)
+    if st is None or not st.pending:
+        return []
+    live = [(cid, p) for cid, p in st.pending.items() if p.decision is None]
+    if live:
         st.last_ts = time.monotonic()
-        cid, p = max(live, key=lambda kv: kv[1].ts)
-        return _pending_to_info(cid, p)
+    return live
 
 
 def get_all_pending(chat_id: Optional[str]) -> list[Dict[str, Any]]:
-    """**All** still-undecided pending confirmations for the chat, ascending by registration time (FIFO display order).
-
-    With parallel tool calls, one round may concurrently register N distinct
-    pending confirmations; the frontend confirms them one by one as a queue,
-    and after a refresh / chat switch restores the entire queue authoritatively
-    from the backend without losing any item.
-    """
-    if not chat_id:
-        return []
+    """Return all undecided pending confirmations for the chat in FIFO order."""
     with process_state().LOCK:
-        st = process_state().CHATS.get(chat_id)
-        if st is None or not st.pending:
-            return []
-        live = [(cid, p) for cid, p in st.pending.items() if p.decision is None]
-        if not live:
-            return []
-        st.last_ts = time.monotonic()
+        live = _live_pending_locked(chat_id)
         live.sort(key=lambda kv: kv[1].ts)
         return [_pending_to_info(cid, p) for cid, p in live]
 
 
 def list_pending_chat_ids() -> list[str]:
-    """All chat_ids that have undecided pending confirmations (the out-of-band batch endpoint uses this for ownership filtering)."""
     with process_state().LOCK:
-        return [
-            cid
-            for cid, st in process_state().CHATS.items()
-            if any((p.decision is None for p in st.pending.values()))
-        ]
+        return [cid for cid, st in process_state().CHATS.items() if any(p.decision is None for p in st.pending.values())]
 
 
 def has_pending(chat_id: Optional[str]) -> bool:
-    """Whether this chat has a live suspended confirmation/design wait."""
     if not chat_id:
         return False
     with process_state().LOCK:
         st = process_state().CHATS.get(chat_id)
-        return bool(st and any((p.decision is None for p in st.pending.values())))
+        return bool(st and any(p.decision is None for p in st.pending.values()))
 
 
 def set_decision(
-    chat_id: str,
-    confirm_id: str,
-    decision: str,
-    option_id: Optional[str] = None,
-    *,
-    cascade: bool = True,
+    chat_id: str, confirm_id: str, decision: str, option_id: Optional[str] = None, *, cascade: bool = True,
 ) -> Dict[str, Any]:
-    """Called by the out-of-band endpoint: record the user's decision and **wake** the suspended tool coroutine.
-
-    decision values branch on the pending item's kind:
-    - myspace / automation: {allow, allow_session, deny}
-    - design_pick: {choice, skip}; for choice, option_id is required and must be a valid option
-    Returns {ok, decision, op, logical_path} or {ok: False, error}.
-    """
+    """Record a user decision and wake the suspended tool coroutine(s)."""
     with process_state().LOCK:
         st = process_state().CHATS.get(chat_id)
         if st is None:
             return {"ok": False, "reason": "stale", "error": "该确认已失效（可能已超时或服务重启）"}
         p = st.pending.get(confirm_id)
         if p is None or p.decision is not None:
-            return {
-                "ok": False,
-                "reason": "stale",
-                "error": f"confirm_id 不存在或已过期: {confirm_id}",
-            }
+            return {"ok": False, "reason": "stale", "error": f"confirm_id 不存在或已过期: {confirm_id}"}
         if p.kind == KIND_DESIGN_PICK:
             if decision not in _DESIGN_DECISIONS:
-                return {
-                    "ok": False,
-                    "reason": "bad_decision",
-                    "error": f"非法 decision（design_pick）: {decision}",
-                }
+                return {"ok": False, "reason": "bad_decision", "error": f"非法 decision（design_pick）: {decision}"}
             if decision == DECISION_CHOICE:
                 valid_ids = {str(o.get("id")) for o in (p.payload or {}).get("options", [])}
                 if not option_id or str(option_id) not in valid_ids:
-                    return {
-                        "ok": False,
-                        "reason": "bad_option",
-                        "error": f"非法 option_id: {option_id}",
-                    }
+                    return {"ok": False, "reason": "bad_option", "error": f"非法 option_id: {option_id}"}
                 p.choice = str(option_id)
         elif decision not in _DECISIONS:
             return {"ok": False, "reason": "bad_decision", "error": f"非法 decision: {decision}"}
         st.last_ts = time.monotonic()
         p.decision = decision
-        ev = p
-        op, lp = (p.op, p.logical_path)
         cascaded: list[str] = []
-        cascade_evs: list[_Pending] = []
+        wake: list[_Pending] = [p]
         if decision == DECISION_ALLOW_SESSION and cascade:
             granted = _session_scope(p.kind, p.logical_path)
             st.session_allows.add((p.kind, granted, p.approval_user_id or ""))
             for other_cid, op_p in st.pending.items():
-                if other_cid == confirm_id or op_p.decision is not None:
-                    continue
                 if (
-                    op_p.kind != p.kind
-                    or op_p.kind == KIND_DESIGN_PICK
-                    or op_p.approval_user_id != p.approval_user_id
+                    other_cid != confirm_id
+                    and op_p.decision is None
+                    and op_p.kind == p.kind
+                    and op_p.kind != KIND_DESIGN_PICK
+                    and op_p.approval_user_id == p.approval_user_id
+                    and _scope_covers(p.kind, granted, op_p.logical_path)
                 ):
-                    continue
-                if not _scope_covers(p.kind, granted, op_p.logical_path):
-                    continue
-                op_p.decision = DECISION_ALLOW_SESSION
-                cascade_evs.append(op_p)
-                cascaded.append(other_cid)
-    for pending in [ev, *cascade_evs]:
+                    op_p.decision = DECISION_ALLOW_SESSION
+                    wake.append(op_p)
+                    cascaded.append(other_cid)
+    for pending in wake:
         try:
             same_loop = asyncio.get_running_loop() is pending.loop
         except RuntimeError:
             same_loop = False
-        if same_loop:
-            pending.event.set()
-        else:
-            pending.loop.call_soon_threadsafe(pending.event.set)
-    return {"ok": True, "decision": decision, "op": op, "logical_path": lp, "cascaded": cascaded}
+        pending.event.set() if same_loop else pending.loop.call_soon_threadsafe(pending.event.set)
+    return {"ok": True, "decision": decision, "op": p.op, "logical_path": p.logical_path, "cascaded": cascaded}
 
 
 def _confirm_enabled(kind: str = KIND_MYSPACE) -> bool:
@@ -302,7 +205,7 @@ def _confirm_enabled(kind: str = KIND_MYSPACE) -> bool:
         from core.config.settings import settings as _s
 
         if kind == KIND_AUTOMATION:
-            return bool(getattr(_s.sandbox, "automation_write_confirm", True))
+            return bool(_s.sandbox.automation_write_confirm)
         if (
             kind == KIND_LOCAL_CMD
             or kind.startswith(KIND_LOCAL_PATH_PREFIX)
@@ -316,28 +219,20 @@ def _confirm_enabled(kind: str = KIND_MYSPACE) -> bool:
 
 
 def _intercept_message(kind: str, phase: str, op: str, logical_path: str, summary: str) -> str:
-    """Generate the model-facing intercept explanation by kind + phase (dedup/deny/timeout).
-
-    Centralizes all kind-aware wording so gate() doesn't repeat ``if kind == ...``
-    in three places. myspace identifies the target by logical path; automation
-    by summary (e.g. "delete cron task 'daily report'").
-    """
+    tgt = summary or logical_path
     if kind == KIND_AUTOMATION:
-        tgt = summary or logical_path
         return {
             "dedup": f"同一定时任务操作（{tgt}）的并发重复调用已由首个调用完成，本次自动跳过——这是正常去重，不是错误，无需重试。",
             "deny": f"用户拒绝了该定时任务操作（{tgt}）。不要重试该操作，请向用户说明已取消，或澄清其真实意图后再操作。",
             "timeout": f"等待用户确认该定时任务操作超时（{tgt}），已放弃未执行。请简短告知用户超时，让其重新发起。",
         }[phase]
     if kind == KIND_LOCAL_CMD or kind.startswith(KIND_LOCAL_PATH_PREFIX):
-        tgt = summary or logical_path
         return {
             "dedup": f"同一本机操作（{tgt}）的并发重复调用已由首个执行，本次自动跳过，无需重试。",
             "deny": f"用户拒绝了该本机操作（{tgt}）。不要重试，请向用户说明已取消，或澄清其真实意图后再操作。",
             "timeout": f"等待用户确认该本机操作超时（{tgt}），已放弃未执行。请简短告知用户超时。",
         }[phase]
     if kind == KIND_TOOL_PERMISSION or kind.startswith(KIND_TOOL_PREFIX):
-        tgt = summary or logical_path
         return {
             "dedup": f"同一工具操作（{tgt}）的并发重复调用已由首个执行，本次自动跳过，无需重试。",
             "deny": f"用户拒绝了该工具操作（{tgt}）。不要重试，请向用户说明已取消。",
@@ -352,8 +247,8 @@ def _intercept_message(kind: str, phase: str, op: str, logical_path: str, summar
 
 @dataclass
 class State:
-    LOCK: object = field(default_factory=lambda: threading.RLock())
-    CHATS: Dict[str, _ChatConfirm] = field(default_factory=lambda: {})
+    LOCK: object = field(default_factory=threading.RLock)
+    CHATS: Dict[str, _ChatConfirm] = field(default_factory=dict)
 
 
 _STATE = State()

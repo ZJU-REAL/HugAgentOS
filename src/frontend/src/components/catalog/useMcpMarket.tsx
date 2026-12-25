@@ -19,7 +19,6 @@ export interface McpMarketOptions {
 const rank = (item: McpMarketItem) => (systemProvided(item) ? 2 : item.installed ? 1 : 0);
 const loadItems = async () => [...((await getMcpMarketItems()).items || [])].sort((a, b) => rank(a) - rank(b));
 
-/** 连接器市场的数据和详情。 */
 export function useMcpMarket({ active, canInstall, onInstalled, open }: McpMarketOptions): MarketSource {
   const { items, setItems, loading, error, reload } = useMarketItems(active, loadItems, t('连接器市场没有加载出来'));
   const [busy, setBusy] = useState('');

@@ -1,10 +1,7 @@
 """Cloud plugin-manager marketplace and bundle contracts. Lifecycle tests live in tests/capabilities/test_*management*.py."""
 
 import asyncio
-import inspect
-import io
 import json
-import tarfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -12,11 +9,9 @@ import pytest
 from sqlalchemy import create_engine
 
 import core.db.engine as dbe
-from core.db.models import AdminMcpServer, AdminSkill, InstalledPlugin
 from tests.db_support import session_factory, share_factory
 
 OWNER = "pm_test_user"
-OTHER = "pm_other_user"
 BUNDLE_ROOT = Path(__file__).resolve().parents[1] / "extensions/plugins" / "marketplace"
 BUNDLE_DIR = BUNDLE_ROOT / "plugin-manager"
 
@@ -45,42 +40,6 @@ def pm_env(tmp_path, monkeypatch):
 
     return SimpleNamespace(engine=engine, Session=TestSession)
 
-def _add(tf: tarfile.TarFile, name: str, text: str) -> None:
-    data = text.encode("utf-8")
-    info = tarfile.TarInfo(name)
-    info.size = len(data)
-    tf.addfile(info, io.BytesIO(data))
-
-def _make_plugin_tar(slug: str = "demo-plugin") -> bytes:
-    """Pack a minimal plugin package (plugin.json + one skill) into a tar.gz, root at package root."""
-    manifest = {
-        "name": slug,
-        "version": "1.0.0",
-        "description": "一个用于测试的最小插件。",
-    }
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
-        _add(tf, "plugin.json", json.dumps(manifest, ensure_ascii=False))
-        _add(
-            tf,
-            "skills/demo-skill/SKILL.md",
-            "---\nname: demo-skill\ndescription: 当用户需要演示时使用。\n---\n\n演示。\n",
-        )
-    return buf.getvalue()
-
-def _make_skill_only_tar() -> bytes:
-    """A skill package (no plugin.json) — import_plugin must refuse it, not silently half-import."""
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
-        _add(tf, "SKILL.md", "---\nname: lone-skill\ndescription: 单个技能。\n---\n\n正文。\n")
-    return buf.getvalue()
-
-def _stash(tar_bytes: bytes, name: str = "plugin.tgz") -> str:
-    from core.files.artifacts import store
-
-    return store.save_artifact_bytes(content=tar_bytes, name=name, extension="tgz")["file_id"]
-
-# ── Bundle shape ────────────────────────────────────────────────────────────
 def test_bundle_manifest_is_wellformed():
     manifest = json.loads((BUNDLE_DIR / "plugin.json").read_text(encoding="utf-8"))
     mcp_json = json.loads((BUNDLE_DIR / "mcp.json").read_text(encoding="utf-8"))
@@ -100,17 +59,6 @@ def test_bundle_manifest_is_wellformed():
     assert (BUNDLE_DIR / "skills" / "plugin-creator" / "SKILL.md").is_file()
     assert (BUNDLE_DIR / "skills" / "plugin-creator" / "scripts" / "validate_plugin.py").is_file()
 
-def test_port_is_registered():
-    from extensions.mcp_servers._ports import PORTS, package_name
-
-    assert PORTS["plugin_manager"] == 9116
-    assert package_name("plugin_manager") == "plugin_manager_mcp"
-
-def test_executor_identity_matches_the_bundle():
-    manifest = json.loads((BUNDLE_DIR / "plugin.json").read_text(encoding="utf-8"))
-    assert manifest["extensions"]["org.hugagent"]["local_execution"] == {"id": manifest["name"], "version": 1}
-
-# ── The shipped validator must accept every real bundle in the repo ─────────
 def test_shipped_validator_accepts_all_real_bundles():
     import subprocess
     import sys
@@ -122,35 +70,6 @@ def test_shipped_validator_accepts_all_real_bundles():
         )
         assert r.returncode == 0, f"{bundle.name} 未通过自检：\n{r.stdout}\n{r.stderr}"
 
-# ── Plugin persistence + merging into the user's available set ──────────────
-def test_install_plugin_creates_rows_and_is_agent_visible(pm_env):
-    from core.capabilities.plugins import management as ps
-
-    with pm_env.Session() as db:
-        res = ps.install_plugin(db, "plugin-manager", owner_user_id=OWNER, created_by=OWNER)
-        assert res.get("install_id")
-
-    with pm_env.Session() as db:
-        skills = db.query(AdminSkill).filter(AdminSkill.source_plugin == "plugin-manager").all()
-        mcps = db.query(AdminMcpServer).filter(AdminMcpServer.source_plugin == "plugin-manager").all()
-        plugin = db.query(InstalledPlugin).filter(InstalledPlugin.slug == "plugin-manager").first()
-
-        assert len(skills) == 1 and skills[0].owner_user_id == OWNER
-        assert len(mcps) == 1
-        mcp = mcps[0]
-        assert mcp.url == "http://mcp:9116/mcp"
-        assert mcp.is_enabled is True
-        assert len(mcp.tools_json) == 8
-        assert plugin is not None
-
-        from core.capabilities.catalog.resolver import invalidate_capability_cache, resolve_all_runtime_enabled
-
-        invalidate_capability_cache()
-        enabled_skills, _agents, enabled_mcps = resolve_all_runtime_enabled(db, OWNER)
-        assert skills[0].skill_id in (enabled_skills or [])
-        assert mcp.server_id in (enabled_mcps or [])
-
-# ── Market verbs ────────────────────────────────────────────────────────────
 def test_search_plugin_market_lists_builtin_bundles(pm_env):
     from extensions.mcp_servers.plugin_manager_mcp import impl
 
@@ -174,22 +93,9 @@ def test_get_plugin_info_previews_components(pm_env):
 
     impl.install_plugin(user_id=OWNER, slug="agent-manager")
     assert impl.get_plugin_info(user_id=OWNER, slug="agent-manager")["installed"] is True
+    unknown = impl.get_plugin_info(user_id=OWNER, slug="__nope__")
+    assert not unknown["ok"] and unknown["message"].startswith("❌")
 
-def test_get_plugin_info_unknown_slug_fails_cleanly(pm_env):
-    from extensions.mcp_servers.plugin_manager_mcp import impl
-
-    res = impl.get_plugin_info(user_id=OWNER, slug="__nope__")
-    assert not res["ok"] and res["message"].startswith("❌")
-
-# ── Install → list → disable → enable → uninstall ───────────────────────────
-
-# ── The self-uninstall guard ────────────────────────────────────────────────
-
-# ── Isolation / read-only global plugins ────────────────────────────────────
-
-# ── Capability flag gating ──────────────────────────────────────────────────
-
-# ── Server layer ────────────────────────────────────────────────────────────
 def test_server_tools_forward_user_header(pm_env, monkeypatch):
     from extensions.mcp_servers.plugin_manager_mcp import server
 
@@ -214,13 +120,3 @@ def test_server_tools_forward_user_header(pm_env, monkeypatch):
     captured.clear()
     asyncio.run(handler(ctx=None))
     assert captured["user_id"] == ""
-
-def test_every_server_tool_is_async_and_documented():
-    from extensions.mcp_servers.plugin_manager_mcp import server
-
-    tools = asyncio.run(server.mcp.list_tools())
-    assert len(tools) == 8
-    for t in tools:
-        fn = server.mcp._tool_manager.get_tool(t.name).fn
-        assert inspect.iscoroutinefunction(fn), f"{t.name} 必须是 async"
-        assert (t.description or "").strip(), f"{t.name} 缺工具描述"

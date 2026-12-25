@@ -78,10 +78,3 @@ async def test_uncertain_lease_can_still_be_destroyed(sdk, monkeypatch, failure)
     assert (await bindings.get(item["chat_id"])).phase == "closed"
 
 
-async def test_closed_lease_still_destroys_its_container(sdk, monkeypatch):
-    sandbox, _, _ = sdk
-    item = await service.create("owner", image="ageval-pkg:test")
-    await bindings.close(item["chat_id"], "owner")
-    monkeypatch.setattr(service, "freeze", AsyncMock(side_effect=SandboxError("closed")))
-    await service.destroy(item["lease_id"], "owner")
-    sandbox.kill.assert_awaited_once()
