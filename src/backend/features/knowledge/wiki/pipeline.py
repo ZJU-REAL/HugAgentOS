@@ -7,15 +7,16 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set
 
-from features.knowledge.models import KBChunk, KBDocument
+from features.knowledge.models import KBChunk, KBDocument, KBWikiPage
 from features.knowledge.wiki.cite import apply_citations, citation_calls, merge_citations
 from features.knowledge.wiki.config import WikiConfig
 from features.knowledge.wiki.dedup import apply_merges, resolve_duplicates
 from features.knowledge.wiki.extract import CandidateItem, extract_candidates
 from features.knowledge.wiki.llm import LLMBudget, WikiQuotaExceeded
+from features.knowledge.wiki.local_projection import base_query
 from features.knowledge.wiki.reduce import write_document_summary, write_entity_page
 from features.knowledge.wiki.slug import summary_slug
-from features.knowledge.wiki.store import all_pages, archive_page, get_pages, pages_citing_documents, upsert_page
+from features.knowledge.wiki.store import archive_page, get_pages, page_headers, pages_citing_documents, upsert_page
 from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
@@ -154,7 +155,7 @@ def _map_documents(
 
 def _collect_link_targets(db: Session, kb_id: str, batch_items: Sequence[CandidateItem]) -> Dict[str, List[str]]:
     targets: Dict[str, List[str]] = {}
-    for page in all_pages(db, kb_id, page_types=("entity", "concept")):
+    for page in page_headers(db, kb_id, page_types=("entity", "concept")):
         targets[page.slug] = [page.title or page.slug, *(page.aliases or [])]
     for item in batch_items:
         targets[item.slug] = item.surfaces()
@@ -217,7 +218,8 @@ def run_ingest(
         return result
     if not result.quota_exceeded:
         try:
-            existing_pages = all_pages(db, kb_id, page_types=("entity", "concept"))
+            existing_pages = page_headers(db, kb_id, page_types=("entity", "concept"))
+            db.commit()  # 判定要等模型，别让事务一直开着
             merges = resolve_duplicates(list(batch_items.values()), existing_pages, budget=budget)
             if merges:
                 merged_items = apply_merges(list(batch_items.values()), merges)
@@ -289,7 +291,7 @@ def run_ingest(
     result.pages_written = len(payloads)
     db.commit()
     if not result.quota_exceeded:
-        result.summaries_written = _write_summaries(
+        result.summaries_written, result.quota_exceeded = _write_summaries(
             db, kb_id, works, link_targets, config=config, budget=budget, report=_report
         )
     return result
@@ -303,7 +305,9 @@ def _write_summaries(
     config: WikiConfig,
     budget: LLMBudget,
     report: ProgressFn,
-) -> int:
+) -> tuple[int, bool]:
+    """返回 ``(写成的篇数, 是否触及调用上限)``。"""
+    quota_exceeded = False
     report("撰写文档摘要", 0, len(works))
 
     def _summarize(work: _DocumentWork) -> Optional[Dict[str, Any]]:
@@ -326,6 +330,7 @@ def _write_summaries(
                 report("撰写文档摘要", index, len(works))
     except WikiQuotaExceeded:
         logger.warning("Wiki 文档摘要阶段触及调用上限")
+        quota_exceeded = True
     for work, payload in payloads:
         upsert_page(
             db,
@@ -341,14 +346,17 @@ def _write_summaries(
             category_path=[],
         )
     db.commit()
-    return len(payloads)
+    return len(payloads), quota_exceeded
 
 def run_retract(db: Session, kb_id: str, document_ids: Sequence[str]) -> Dict[str, int]:
     """文档被删后，把它从 Wiki 血缘里摘掉。"""
     removed = {str(d) for d in document_ids if d}
     if not removed:
         return {"touched": 0, "archived": 0}
-    pages = [page for page in all_pages(db, kb_id) if removed.intersection(page.source_refs or [])]
+    # 先只看来源列挑出相关页面，再读它们；整库的正文没有必要读
+    cited = [slug for slug, refs in base_query(db, kb_id).with_entities(KBWikiPage.slug, KBWikiPage.source_refs)
+             if removed.intersection(refs or [])]
+    pages = list(get_pages(db, kb_id, cited).values())
     if not pages:
         return {"touched": 0, "archived": 0}
     alive = _surviving_chunk_ids(db, kb_id, {c for p in pages for c in (p.chunk_refs or [])})
@@ -368,5 +376,10 @@ def run_retract(db: Session, kb_id: str, document_ids: Sequence[str]) -> Dict[st
 def _surviving_chunk_ids(db: Session, kb_id: str, chunk_ids: Set[str]) -> Set[str]:
     if not chunk_ids:
         return set()
-    rows = (db.query(KBChunk.chunk_id).filter(KBChunk.kb_id == kb_id, KBChunk.chunk_id.in_(list(chunk_ids))).all())
+    rows = (
+        db.query(KBChunk.chunk_id)
+        .join(KBDocument, KBDocument.document_id == KBChunk.document_id)
+        .filter(KBChunk.kb_id == kb_id, KBChunk.chunk_id.in_(list(chunk_ids)), KBDocument.deleted_at.is_(None))
+        .all()
+    )
     return {row.chunk_id for row in rows}

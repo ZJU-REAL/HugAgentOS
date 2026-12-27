@@ -1,11 +1,11 @@
 import React from 'react';
 import { authFetch } from '../../../api';
-import { citeTag, preview } from './utils';
+import { preview } from './utils';
+import { ResultList } from './ResultList';
 import { t } from '../../../i18n';
 import { KBAssetThumbs } from '../../kb/KBAssetThumbs';
 import { extractAssetRefs, type KBAssetRef } from '../../kb/kbAssets';
 import { API_BASE } from '../../../utils/apiBase';
-import { PREVIEW_LEN } from '../../../constants/tools';
 
 export type SetDetailModal = (modal: { title: string; body: React.ReactNode } | null) => void;
 type HitItem = Record<string, unknown>;
@@ -16,8 +16,7 @@ function renderKbHits(out: unknown, setDetailModal: SetDetailModal, mode: 'datas
   const items = rawItems.filter((x): x is HitItem => !!x && typeof x === 'object');
   if (!items.length) return <div className="jx-tr-empty">{t('未检索到相关内容')}</div>;
   return (
-    <div className="jx-tr-kbList">
-      {items.map((item, idx) => {
+    <ResultList items={items.map((item) => {
         const docName = String((mode === 'dataset' ? (item['文件名称'] || item.title || item.document_name) : item.title) || t('未知文档'));
         const content = String((mode === 'dataset' ? (item['文件内容'] || item.content) : item.content) || '');
         const score = mode === 'local' && typeof item.score === 'number' ? t('相关度 {n}%', { n: (item.score * 100).toFixed(1) }) : '';
@@ -38,15 +37,14 @@ function renderKbHits(out: unknown, setDetailModal: SetDetailModal, mode: 'datas
           }
           setDetailModal({ title: docName, body: <div className="jx-tr-detailBody">{content || t('暂无内容')}{assets.length > 0 && <KBAssetThumbs assets={assets} />}</div> });
         };
-        return (
-          <div key={idx} className="jx-tr-kbItem jx-tr-kbItem--clickable" onClick={() => void openDetail()} title={t('点击查看全文')}>
-            <div className="jx-tr-kbDocName"><span className="jx-tr-kbIdx">{idx + 1}</span>{docName}{citeTag(item)}{score && <span className="jx-tr-kbScore">{score}</span>}</div>
-            {content && <div className="jx-tr-kbPreview"><div className="jx-tr-kbContent">{preview(content)}</div>{content.length > PREVIEW_LEN && <span className="jx-tr-kbMore">{t('查看全文 →')}</span>}</div>}
-            {assets.length > 0 && <KBAssetThumbs assets={assets} />}
-          </div>
-        );
-      })}
-    </div>
+        return {
+          title: docName,
+          text: preview(content),
+          note: score,
+          onOpen: () => void openDetail(),
+          extra: assets.length > 0 ? <KBAssetThumbs assets={assets} /> : undefined,
+        };
+      })} />
   );
 }
 

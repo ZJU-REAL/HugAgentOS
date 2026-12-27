@@ -35,16 +35,21 @@ def refresh(db):
             db.commit()
         enabled = {s.skill_id: s.is_enabled for s in creator_skills}
         enabled.update({s.server_id: s.is_enabled for s in servers})
-        ps.import_plugin(db, root / row.slug, owner_user_id=row.owner_user_id, created_by="manager-v2-upgrade")
         # Official bundled schemas replace the retired verbs as one declaration.
         import json
         manifest = json.loads((root / row.slug / "plugin.json").read_text(encoding="utf-8"))
         declared_tools = manifest["extensions"]["org.hugagent"]["mcp"][name]["tools"]
-        for server in servers:
-            db.get(AdminMcpServer, server.server_id).tools_json = declared_tools
-        for model, field in ((AdminSkill, "skill_id"), (AdminMcpServer, "server_id")):
-            for item in db.query(model).filter(getattr(model, field).in_(list(enabled))).all():
-                item.is_enabled = enabled[getattr(item, field)]
-        db.commit()
+        server_ids = [s.server_id for s in servers]
+
+        def keep_switches():
+            # Together with the new version number: a later start skips what already has it.
+            for server_id in server_ids:
+                db.get(AdminMcpServer, server_id).tools_json = declared_tools
+            for model, field in ((AdminSkill, "skill_id"), (AdminMcpServer, "server_id")):
+                for item in db.query(model).filter(getattr(model, field).in_(list(enabled))).all():
+                    item.is_enabled = enabled[getattr(item, field)]
+
+        ps.import_plugin(db, root / row.slug, owner_user_id=row.owner_user_id, created_by="manager-v2-upgrade",
+                         before_commit=keep_switches)
         count += 1
     return count

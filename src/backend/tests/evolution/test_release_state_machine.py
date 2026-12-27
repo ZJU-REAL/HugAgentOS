@@ -33,6 +33,7 @@ def test_only_the_declared_stage_transitions_are_legal():
         (CANARY, ROLLED_BACK),
         (ACTIVE, RETIRED),
         (ACTIVE, ROLLED_BACK),
+        (RETIRED, ROLLED_BACK),  # undoing a retirement
     }
     with pytest.raises(R.ReleaseError) as e:
         R.assert_transition(DRAFT, ACTIVE)

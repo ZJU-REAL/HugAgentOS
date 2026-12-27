@@ -135,6 +135,7 @@ class AgentScopeHookAdapter(MiddlewareBase):
         self.bus = bus or build_hook_bus()
         self.permission_policy = permission_policy
         self.tool_interrupt = None
+        self.deliveries = None  # core.llm.tools.deliveries.Deliveries of a run that delivers files
         self.tool_dispatch = DurableToolDispatch() if durable_tools else None
 
     @staticmethod

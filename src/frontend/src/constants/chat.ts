@@ -118,6 +118,9 @@ export const ACTIVITY_THRESHOLDS = [HANDOFF_MS, TAIL_WAIT_MS, SLOW_WAIT_MS] as c
  *  消费方：hooks/chatHistoryLoader、utils/chatMemoryEviction。 */
 export const MESSAGE_PAGE_SIZE = 30;
 
+/** 侧边栏一次从服务端取多少段会话，更早的滚到底再取。 消费方：hooks/sessionPages。 */
+export const SESSION_PAGE_SIZE = 50;
+
 /** 打开会话时加载历史消息失败的最多重试次数。 消费方：hooks/useChatInit。 */
 export const MSG_LOAD_MAX_RETRIES = 3;
 

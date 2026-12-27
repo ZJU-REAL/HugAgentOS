@@ -8,8 +8,8 @@ depends_on = None
 
 
 def upgrade() -> None:
-    from core.db.edition import ce_reconcile_schema
-    ce_reconcile_schema(op.get_bind())
+    from core.db.edition import ce_reconcile_schema_midway
+    ce_reconcile_schema_midway(op.get_bind())
 
 
 def downgrade() -> None:

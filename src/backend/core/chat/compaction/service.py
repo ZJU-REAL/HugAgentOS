@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional
 
 from core.chat import inflight
 from core.chat.compaction.coordinator import CompactionCoordinator
-from core.chat.compaction.history import normalize_rows
+from core.chat.compaction.history import checkpoint_covered_answer, normalize_rows
 from core.chat.compaction.summary import _load_base_system_prompt, summarize_without_checkpoint
 from core.config import settings as config_settings
 from core.db.threads import run_db
@@ -39,7 +39,9 @@ def _live_run_ids(chat_service: Any, rows: List[Any]) -> frozenset:
     )
 
 
-def _rows_after_seq(chat_service: Any, chat_id: str, covered_seq: int, *, repair: bool = True) -> List[Any]:
+def _rows_after_seq(
+    chat_service: Any, chat_id: str, covered_seq: int, *, through_seq: Optional[int] = None, repair: bool = True
+) -> List[Any]:
     """Fetch rows strictly after a durable sequence watermark (pass ``repair=False`` on read paths).
 
     Only what :func:`normalize_rows` reads: the display columns (``tool_calls`` repeats
@@ -49,14 +51,13 @@ def _rows_after_seq(chat_service: Any, chat_id: str, covered_seq: int, *, repair
 
     if repair:
         chat_service._ensure_message_sequences(chat_id)
-    return (
-        chat_service.db.query(
-            ChatMessage.role, ChatMessage.content, ChatMessage.extra_data, ChatMessage.model_steps
-        )
-        .filter(ChatMessage.chat_id == chat_id, ChatMessage.chat_seq > int(covered_seq))
-        .order_by(ChatMessage.chat_seq)
-        .all()
-    )
+    query = chat_service.db.query(
+        ChatMessage.message_id, ChatMessage.role, ChatMessage.content,
+        ChatMessage.extra_data, ChatMessage.model_steps,
+    ).filter(ChatMessage.chat_id == chat_id, ChatMessage.chat_seq > int(covered_seq))
+    if through_seq is not None:
+        query = query.filter(ChatMessage.chat_seq <= int(through_seq))
+    return query.order_by(ChatMessage.chat_seq).all()
 
 
 def _load_history(chat_service: Any, chat_id: str, *, repair: bool = True) -> List[Dict[str, Any]]:
@@ -70,7 +71,10 @@ def _load_history(chat_service: Any, chat_id: str, *, repair: bool = True) -> Li
     replacement: List[Dict[str, Any]] = list((getattr(ckpt, "extra_data", None) or {}).get("replacement_history") or [])
     tail_rows = _rows_after_seq(chat_service, chat_id, chat_service._checkpoint_covered_seq(ckpt), repair=repair)
     return append_active_completions(
-        chat_service.db, chat_id, replacement + normalize_rows(tail_rows, _live_run_ids(chat_service, tail_rows)),
+        chat_service.db, chat_id,
+        replacement + normalize_rows(
+            tail_rows, _live_run_ids(chat_service, tail_rows), covered_answer=checkpoint_covered_answer(ckpt)
+        ),
     )
 
 

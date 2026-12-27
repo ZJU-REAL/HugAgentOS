@@ -8,10 +8,16 @@ from typing import Any, Dict, List, Optional
 from core.db.models import UserShadow
 from core.db.repository import ArtifactRepository, AuditLogRepository
 from core.files.edition import can_access_artifact
+from core.infra.exceptions import BadRequestError
 from core.infra.time import utc_now
+from features.knowledge import index_queue
+from features.knowledge.cleanup import delete_document_files
 from features.knowledge.constants import SYSTEM_KB_OWNER_ID
-from features.knowledge.models import KBDocument
+from features.knowledge.kb_assets import drop_document_assets
+from features.knowledge.models import KBChunk, KBDocument, KBSpace
 from features.knowledge.repository import KBRepository
+from features.knowledge.wiki.config import index_modes_of
+from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
@@ -78,9 +84,6 @@ class KBService:
     def _is_system_managed_space(self, space: Any) -> bool:
         return bool(_extra_dict(space).get("system_managed"))
 
-    def _list_all_space_documents(self, kb_id: str) -> list[KBDocument]:
-        return self.db.query(KBDocument).filter(KBDocument.kb_id == kb_id, KBDocument.deleted_at.is_(None)).all()
-
     def _require_admin_space(self, kb_id: str, user_id: str, fail_action: str):
         space = self.repo.get_space(kb_id)
         if space and self._is_system_managed_space(space):
@@ -103,7 +106,7 @@ class KBService:
         return True
 
     def delete_document(self, document_id: str, user_id: str) -> bool:
-        """Delete a KB document (soft delete)."""
+        """Delete a KB document: its row stays marked, its text, images, original file and vectors go."""
         document = self.repo.get_document(document_id)
         if not document:
             return False
@@ -114,9 +117,18 @@ class KBService:
                 "failure", {"reason": "not_found_or_unauthorized"},
             )
             return False
-        document.deleted_at = utc_now()
-        space.document_count = max((space.document_count or 0) - 1, 0)
-        space.total_size_bytes = max((space.total_size_bytes or 0) - (document.size_bytes or 0), 0)
+        # 同时删两次时只有一次算数；行锁也让正在跑的索引看到删除后停手
+        gone = (
+            self.db.query(KBDocument)
+            .filter(KBDocument.document_id == document_id, KBDocument.deleted_at.is_(None))
+            .update({"deleted_at": utc_now()}, synchronize_session=False)
+        )
+        if not gone:
+            self.db.rollback()
+            return False
+        self.db.query(KBChunk).filter(KBChunk.document_id == document_id).delete(synchronize_session=False)
+        asset_keys = drop_document_assets(self.db, document_id)
+        self._count_document(space, -1, -(document.size_bytes or 0))
         self.db.commit()
         self._audit(
             user_id, "kb.document.deleted", "kb_document", document_id,
@@ -124,6 +136,7 @@ class KBService:
         )
         self._enqueue_wiki_retract(space, document_id)
         self._purge_vectors("delete_document_vectors", document_id, document.kb_id)
+        delete_document_files(self.db, document, asset_keys)
         return True
 
     @staticmethod
@@ -221,11 +234,27 @@ class KBService:
             "updated_at": updated.updated_at.isoformat() if updated.updated_at else "",
         }
 
-    def _record_new_document(self, space: Any, doc_data: Dict[str, Any], size_bytes: int) -> KBDocument:
-        document = self.repo.create_document(doc_data)
-        space.document_count = (space.document_count or 0) + 1
-        space.total_size_bytes = (space.total_size_bytes or 0) + size_bytes
+    def _count_document(self, space: Any, documents: int, size_bytes: int) -> None:
+        """Move the space's counters in SQL, so concurrent uploads and deletions all count."""
+        def moved(column, by: int):
+            total = func.coalesce(column, 0) + by
+            return case((total > 0, total), else_=0)
+        self.db.query(KBSpace).filter(KBSpace.kb_id == space.kb_id).update(
+            {
+                KBSpace.document_count: moved(KBSpace.document_count, documents),
+                KBSpace.total_size_bytes: moved(KBSpace.total_size_bytes, size_bytes),
+            },
+            synchronize_session=False,
+        )
+
+    def _record_new_document(self, space: Any, doc_data: Dict[str, Any], indexing: Dict[str, Any]) -> KBDocument:
+        """Create the document already queued with its parameters, and count it, in one transaction."""
+        document = KBDocument(**doc_data)
+        self.db.add(document)
+        index_queue.enqueue(self.db, document, **indexing, commit=False)
+        self._count_document(space, 1, document.size_bytes)
         self.db.commit()
+        self.db.refresh(document)
         return document
 
     def upload_document(
@@ -238,6 +267,9 @@ class KBService:
         mime_type: str,
         storage_key: str,
         checksum: Optional[str] = None,
+        chunk_method: Optional[str] = None,
+        indexing_config: Optional[Dict[str, Any]] = None,
+        index_modes: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         space = self.repo.get_space(kb_id)
         if space and self._is_system_managed_space(space):
@@ -253,8 +285,12 @@ class KBService:
             "mime_type": mime_type,
             "storage_key": storage_key,
             "checksum": checksum,
-            "indexing_status": "processing",
-        }, size_bytes)
+        }, {
+            "user_id": user_id,
+            "chunk_method": chunk_method or space.chunk_method or "semantic",
+            "indexing_config": indexing_config or _extra_dict(space).get("indexing_config"),
+            "index_modes": index_modes,
+        })
         self._audit(
             user_id, "kb.document.uploaded", "kb_document", document.document_id,
             details={"kb_id": kb_id, "filename": filename},
@@ -274,11 +310,25 @@ class KBService:
         if self._is_system_managed_space(space):
             raise PermissionError("系统托管知识库不支持手动加入文件")
         chunk_method = space.chunk_method or "semantic"
-        for document in self._list_all_space_documents(kb_id):
-            if _extra_dict(document).get("source_artifact_id") == artifact_id:
-                return {**_doc_summary(document), "already_exists": True, "chunk_method": chunk_method}
-        from features.knowledge.quota import enforce_private_kb_upload
+        indexing_config = _extra_dict(space).get("indexing_config")
         size_bytes = artifact.size_bytes or 0
+        if size_bytes <= 0:
+            raise BadRequestError(message="文件是空的，没有可以加入知识库的内容", data={"artifact_id": artifact_id})
+        # 锁住库再查重：连点两次、或两个页面同时加，只能加进去一份
+        self.db.query(KBSpace.kb_id).filter(KBSpace.kb_id == kb_id).with_for_update().one()
+        existing = (
+            self.db.query(KBDocument)
+            .filter(
+                KBDocument.kb_id == kb_id,
+                KBDocument.deleted_at.is_(None),
+                KBDocument.extra_data["source_artifact_id"].as_string() == artifact_id,
+            )
+            .first()
+        )
+        if existing is not None:
+            self.db.commit()
+            return {**_doc_summary(existing), "already_exists": True, "chunk_method": chunk_method}
+        from features.knowledge.quota import enforce_private_kb_upload
         enforce_private_kb_upload(self.db, space, size_bytes)
         document = self._record_new_document(space, {
             "document_id": f"doc_{uuid.uuid4().hex[:16]}",
@@ -289,9 +339,13 @@ class KBService:
             "mime_type": artifact.mime_type or "application/octet-stream",
             "storage_key": artifact.storage_key,
             "checksum": None,
-            "indexing_status": "processing",
             "extra_data": {"source": "my_space_manual", "source_artifact_id": artifact_id},
-        }, size_bytes)
+        }, {
+            "user_id": user_id,
+            "chunk_method": chunk_method,
+            "indexing_config": indexing_config,
+            "index_modes": index_modes_of(space),
+        })
         self._audit(
             user_id, "kb.document.added_from_my_space", "kb_document", document.document_id,
             details={"kb_id": kb_id, "artifact_id": artifact_id},
@@ -300,5 +354,5 @@ class KBService:
             **_doc_summary(document),
             "already_exists": False,
             "chunk_method": chunk_method,
-            "indexing_config": _extra_dict(space).get("indexing_config"),
+            "indexing_config": indexing_config,
         }

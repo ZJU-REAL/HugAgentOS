@@ -28,27 +28,31 @@ def locked(db, uid):
     return agent, config, settings(config)
 
 
-def mutate(agent_id, change, *, skip_locked=False, default=None):
-    """Change the settings and state under the row lock, in a session of its own: change(hb) returns
+def change_in(db, agent_id, change, *, skip_locked=False, default=None):
+    """Change the settings and state under the row lock, in the caller's transaction: change(hb) returns
     (whether to write, the result). default is returned when there is no such agent, or, with
     skip_locked, when somebody else holds its row."""
+    agent = db.scalar(
+        select(PersonalAgent)
+        .where(PersonalAgent.id == agent_id)
+        .with_for_update(skip_locked=skip_locked, key_share=True)
+        .execution_options(populate_existing=True)
+    )
+    if agent is None:
+        return default
+    config = dict(agent.config or {})
+    hb = settings(config)
+    changed, result = change(hb)
+    if changed:
+        store(agent, {**config, "heartbeat": hb})
+    return result
+
+
+def mutate(agent_id, change, *, skip_locked=False, default=None):
+    """change_in() in a session of its own."""
     with SessionLocal() as db:
-        agent = db.scalar(
-            select(PersonalAgent)
-            .where(PersonalAgent.id == agent_id)
-            .with_for_update(skip_locked=skip_locked)
-        )
-        if agent is None:
-            if skip_locked:
-                db.commit()
-            return default
-        config = dict(agent.config or {})
-        hb = settings(config)
-        changed, result = change(hb)
-        if changed:
-            store(agent, {**config, "heartbeat": hb})
-        if changed or skip_locked:
-            db.commit()
+        result = change_in(db, agent_id, change, skip_locked=skip_locked, default=default)
+        db.commit()
         return result
 
 

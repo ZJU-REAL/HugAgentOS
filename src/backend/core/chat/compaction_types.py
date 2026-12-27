@@ -15,7 +15,6 @@ class CompactionSourceRow:
     chat_seq: int
     role: str
     content: str
-    tool_calls: Any
     extra_data: Dict[str, Any]
 
 
@@ -29,8 +28,9 @@ class CompactionSnapshot:
     base_checkpoint_version: int
     base_covered_seq: int
     covered_seq: int
-    source_hash: str
     replacement_history: tuple[Dict[str, Any], ...]
     source_rows: tuple[CompactionSourceRow, ...]
     source_message_ids: tuple[str, ...]
     source_message_seqs: tuple[int, ...]
+    # The answer a live run was still writing; never part of the source, whatever the phase.
+    running_answer_id: Optional[str] = None

@@ -36,7 +36,8 @@ def pack(root):
 
 def retain(db, root, prepared=None):
     revision, payload = prepared or pack(root)
-    if db.get(PluginResourcePackage, revision) is None:
+    # Not the row itself: its archive is up to 50 MB.
+    if db.query(PluginResourcePackage.revision).filter_by(revision=revision).first() is None:
         db.add(PluginResourcePackage(revision=revision, archive=payload))
         db.flush()
     return revision

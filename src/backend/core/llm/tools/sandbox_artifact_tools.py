@@ -5,22 +5,18 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
-import mimetypes as _mt
 import os
-import tempfile
-from pathlib import Path
 from typing import Optional, TYPE_CHECKING
 
 from agentscope.tool import Toolkit
 from agentscope.tool._response import ToolChunk
+from fastapi import HTTPException
 
 from core.db.threads import run_db
-from core.files.artifacts.generated import (
-    resolve_artifact_files as _resolve_artifact_files,
-    store_generated_file_path as _store_generated_file_path,
-)
+from core.files.artifacts.generated import resolve_artifact_files as _resolve_artifact_files
 from core.llm.factory.tools.definitions import function_tool
 from core.llm.tools._common import resolve_sandbox_session
+from core.llm.tools.deliveries import Deliveries
 from core.llm.tools._tool_helpers import resp_json as _resp_json, validate_workspace_path as _validate_workspace_path
 
 if TYPE_CHECKING:
@@ -98,12 +94,11 @@ def register_sandbox_get_artifact(
 
     async def sandbox_get_artifact(src_path: str, name: str = "") -> ToolChunk:
         from core.config.local_mode import local_mode_enabled
-        from core.sandbox import SandboxError, SandboxFileTooLargeError, get_sandbox_provider
+        from core.sandbox import SandboxError, SandboxFileTooLargeError
         from core.sandbox.workspace.resolution import to_physical_path, workspace_directory
 
         if local_mode_enabled():
             from core.files.artifacts.local_reference import reference_local_file
-            from fastapi import HTTPException
 
             physical = to_physical_path(src_path, user_id, session_id=_sess, scope=scope)
             try:
@@ -120,45 +115,28 @@ def register_sandbox_get_artifact(
         if path_err := _validate_workspace_path(src_path, root=workspace_directory(_sess)):
             return _resp_json({"error": path_err})
 
-        with tempfile.NamedTemporaryFile(prefix="sandbox-artifact-", suffix=Path(src_path).suffix, delete=False) as tmp:
-            tmp_path = Path(tmp.name)
         try:
-            try:
-                size = await get_sandbox_provider().get_file_to_path(
-                    _sess, src_path, tmp_path, max_bytes=max_bytes, user_id=user_id,
-                )
-            except SandboxFileTooLargeError as exc:
-                return _resp_json({
-                    "error": f"文件 {src_path} 过大: {exc.actual_size} bytes > {exc.max_size} bytes",
-                    "code": "sandbox_artifact_too_large",
-                    "actual_size": exc.actual_size,
-                    "max_size": exc.max_size,
-                    "suggestion": "PDF 请按页拆分为多个文件后逐个交付；其他格式请拆包或降低内容体积。",
-                })
-            except SandboxError as exc:
-                return _resp_json({"error": str(exc)})
-            if size <= 0:
-                return _resp_json({"error": f"文件 {src_path} 为空"})
-
-            out_name = (name or Path(src_path).name).strip() or "output"
-            mime = _mt.guess_type(out_name)[0] or "application/octet-stream"
-            ref = await asyncio.to_thread(
-                _store_generated_file_path, tmp_path, name=out_name, mime_type=mime,
-                user_id=user_id, source="sandbox_get_artifact",
-                extra_metadata={"src_path": src_path},
-            )
-            if not ref:
-                return _resp_json({"error": "artifact 登记失败（存储后端不可用？）"})
+            ref = await Deliveries.of_run(
+                user_id=user_id, chat_id=chat_id, session_id=_sess, scope=scope,
+            ).register(src_path, name)
+        except SandboxFileTooLargeError as exc:
             return _resp_json({
-                "ok": True,
-                **{k: ref[k] for k in ("file_id", "name", "url", "mime_type", "size")},
-                "artifacts": [ref],
+                "error": f"文件 {src_path} 过大: {exc.actual_size} bytes > {exc.max_size} bytes",
+                "code": "sandbox_artifact_too_large",
+                "actual_size": exc.actual_size,
+                "max_size": exc.max_size,
+                "suggestion": "PDF 请按页拆分为多个文件后逐个交付；其他格式请拆包或降低内容体积。",
             })
-        finally:
-            tmp_path.unlink(missing_ok=True)
+        except SandboxError as exc:
+            return _resp_json({"error": str(exc)})
+        except HTTPException as exc:
+            return _resp_json({"error": str(exc.detail)})
+        note = {"note": ref["note"]} if ref.get("note") else {}
+        ref = {k: ref[k] for k in ("file_id", "name", "url", "mime_type", "size")}
+        return _resp_json({"ok": True, **ref, "artifacts": [ref], **note})
 
     sandbox_get_artifact.__doc__ = (
-        "登记文件并返回 file_id。本机项目和会话目录文件统一引用原文件，不复制到 artifacts；云端沙盒文件导出保存。\n\n"
+        "登记文件并返回 file_id。本机文件、空间文件和已交付过的文件都是引用原文件，不产生副本。\n\n"
         "⚠️ **登记 ≠ 交付**：返回的 url 默认对用户隐藏，必须再调\n"
         "`pin_to_workspace(file_ids=[...])` 文件才作为附件出现在对话区；\n"
         "**禁止**把 file_id 或 url 写进正文当下载链接。\n\n"

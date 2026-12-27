@@ -151,3 +151,35 @@ def test_view_count_timeout_does_not_break_the_page(site_http):
             holder.rollback()
     assert client.get("/site/contention-fixture/").status_code == 200
     assert client.get("/health").status_code == 200
+
+
+def test_a_page_is_sent_before_its_view_is_counted(site_http, monkeypatch):
+    """The visitor must not wait for the site's row while somebody publishes."""
+    import asyncio
+
+    client, factory, _, _, site_id = site_http
+    sent = {}
+
+    async def visit():
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(message):
+            if message["type"] == "http.response.body":
+                sent.setdefault("at", monotonic())
+
+        path = "/site/contention-fixture/"
+        await client.app({
+            "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "GET", "path": path,
+            "raw_path": path.encode(), "query_string": b"", "headers": [(b"host", b"testserver")],
+            "client": ("127.0.0.1", 1), "server": ("testserver", 80), "scheme": "http", "root_path": "",
+        }, receive, send)
+
+    with factory() as holder:
+        holder.query(Site).filter_by(site_id=site_id).with_for_update().one()
+        started = monotonic()
+        asyncio.run(visit())
+        finished = monotonic() - started
+        holder.rollback()
+    assert sent["at"] - started < 0.5
+    assert finished < 1.8, "counting waits about a second at most, not the pool's whole lock timeout"

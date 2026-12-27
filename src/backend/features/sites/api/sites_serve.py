@@ -19,6 +19,7 @@ from features.sites.password import (
 from features.sites.repository import SiteRepository
 from features.sites.service import SiteService
 from sqlalchemy.orm import Session
+from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
 logger = logging.getLogger(__name__)
@@ -185,8 +186,8 @@ async def _site_file_response(site, path: str, if_none_match: str) -> Response:
             raise HTTPException(status_code=404, detail="File not found")
         (content, content_type), status_code = resolved, 200
         html = content_type.startswith("text/html")
-    if html:
-        await run_in_session(_count_view, site.site_id)
+    # Counted once the page is on its way: the visitor does not wait for the site's row.
+    counted = BackgroundTask(run_in_session, _count_view, site.site_id) if html else None
     headers = _common_headers(content_type, sandbox=_sandboxed(site))
     headers["ETag"] = _file_etag(site, path, html=html)
-    return Response(content=content, status_code=status_code, media_type=content_type or None, headers=headers)
+    return Response(content=content, status_code=status_code, media_type=content_type or None, headers=headers, background=counted)

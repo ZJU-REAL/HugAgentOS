@@ -1,6 +1,5 @@
 """User management API routes (v1)."""
 
-import logging
 import re
 import time
 import uuid
@@ -10,16 +9,20 @@ from core.auth.backend import UserContext, get_current_user
 from core.config.environment import deployment_environment
 from core.config.settings import settings
 from core.db.engine import get_db
+from core.db.json_merge import merge_json
+from core.db.models import UserShadow
 from core.db.repository import UserRepository
 from core.files.storage import get_storage
 from core.infra.exceptions import AccessDeniedError, ResourceNotFoundError, ValidationError
+from core.infra.logging import get_logger
 from core.infra.responses import success_response
+from core.infra.time import utc_now
 from fastapi import APIRouter, Depends, File, HTTPException, Path, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 router = APIRouter(prefix="/v1", tags=["Users"])
 
 _AVATAR_MAX_BYTES = 2 * 1024 * 1024  # 2 MB
@@ -39,10 +42,7 @@ def _build_avatar_raw_url(user_id: str) -> str:
     return f"/v1/users/{user_id}/avatar/raw?v={int(time.time())}"
 
 
-def _delete_old_avatar_storage(meta: dict) -> None:
-    old_key = meta.get("avatar_storage_key")
-    if not old_key:
-        return
+def _delete_old_avatar_storage(old_key: str) -> None:
     try:
         get_storage().delete(old_key)
     except Exception as exc:  # noqa: BLE001
@@ -151,7 +151,7 @@ def complete_my_onboarding(user: UserContext = Depends(get_current_user), db: Se
 
     if settings.edition.edition != "ce":
         raise AccessDeniedError(message="首次初始化仅适用于社区版", reason="onboarding is a CE bootstrap flow")
-    user_repo, shadow = _require_user_shadow(db, user.user_id)
+    _, shadow = _require_user_shadow(db, user.user_id)
     meta = dict(shadow.extra_data or {})
     if not meta.get("ce_default_admin"):
         raise AccessDeniedError(message="当前账号不是社区版实例管理员", reason="only the CE bootstrap owner can complete instance onboarding")
@@ -169,9 +169,12 @@ def complete_my_onboarding(user: UserContext = Depends(get_current_user), db: Se
     )
     if main_model is None:
         raise ValidationError(errors=[{"field": "model", "message": "请先配置并启用主对话模型"}], message="请先配置并启用主对话模型")
-    meta["onboarding_completed_version"] = CE_ONBOARDING_VERSION
-    meta.pop("onboarding_required", None)
-    user_repo.update(user.user_id, {"extra_data": meta})
+    shadow.updated_at = utc_now()
+    merge_json(
+        db, UserShadow.extra_data, UserShadow.user_id == user.user_id,
+        {"onboarding_completed_version": CE_ONBOARDING_VERSION}, remove=("onboarding_required",),
+    )
+    db.commit()
     return success_response(
         data={"user_id": user.user_id, "onboarding_required": False, "onboarding_completed_version": CE_ONBOARDING_VERSION},
         message="首次初始化已完成",
@@ -179,16 +182,21 @@ def complete_my_onboarding(user: UserContext = Depends(get_current_user), db: Se
 
 
 def _persist_avatar_url(
-    db: Session, user_repo: UserRepository, user_shadow, new_avatar_url: Optional[str], new_storage_key: Optional[str],
+    db: Session, user_id: str, new_avatar_url: Optional[str], new_storage_key: Optional[str],
 ) -> dict:
-    meta = dict(user_shadow.extra_data or {})
-    _delete_old_avatar_storage(meta)
-    if new_storage_key:
-        meta["avatar_storage_key"] = new_storage_key
-    else:
-        meta.pop("avatar_storage_key", None)
-    user_repo.update(user_shadow.user_id, {"avatar_url": new_avatar_url, "extra_data": meta})
-    return {"user_id": user_shadow.user_id, "avatar_url": new_avatar_url}
+    # Two uploads at once each delete the file the other replaced, not the same one twice.
+    shadow = db.query(UserShadow).filter(UserShadow.user_id == user_id).populate_existing().with_for_update().one()
+    old_key = (shadow.extra_data or {}).get("avatar_storage_key")
+    shadow.avatar_url, shadow.updated_at = new_avatar_url, utc_now()
+    merge_json(
+        db, UserShadow.extra_data, UserShadow.user_id == user_id,
+        {"avatar_storage_key": new_storage_key} if new_storage_key else {},
+        remove=() if new_storage_key else ("avatar_storage_key",),
+    )
+    db.commit()
+    if old_key:
+        _delete_old_avatar_storage(old_key)
+    return {"user_id": user_id, "avatar_url": new_avatar_url}
 
 
 @router.post("/me/avatar", summary="上传自定义头像（multipart）")
@@ -208,14 +216,14 @@ def upload_my_avatar(
     if len(file_bytes) > _AVATAR_MAX_BYTES:
         raise ValidationError(errors=[{"field": "file", "message": f"超过 {_AVATAR_MAX_BYTES // 1024 // 1024}MB 上限"}], message="头像文件过大")
 
-    user_repo, user_shadow = _require_user_shadow(db, user.user_id)
+    _require_user_shadow(db, user.user_id)
     storage_key = f"{deployment_environment()}/avatars/{user.user_id}/{uuid.uuid4().hex}.{ext}"
     try:
         get_storage().upload_bytes(file_bytes, storage_key)
     except Exception as exc:  # noqa: BLE001
         logger.error("avatar_upload_failed", user_id=user.user_id, error=str(exc))
         raise HTTPException(status_code=500, detail=f"头像上传失败：{exc}")
-    data = _persist_avatar_url(db, user_repo, user_shadow, _build_avatar_raw_url(user.user_id), storage_key)
+    data = _persist_avatar_url(db, user.user_id, _build_avatar_raw_url(user.user_id), storage_key)
     return success_response(data=data, message="头像已更新")
 
 
@@ -230,15 +238,15 @@ def set_my_avatar_url(
             raise ValidationError(errors=[{"field": "avatar_url", "message": "URL 过长"}], message="头像 URL 过长")
         if not any(p.match(new_url) for p in _AVATAR_URL_DEFAULT_PATTERNS):
             raise ValidationError(errors=[{"field": "avatar_url", "message": "仅允许设置成内置默认头像"}], message="不支持的头像 URL；如需自定义头像请使用上传接口")
-    user_repo, user_shadow = _require_user_shadow(db, user.user_id)
-    return success_response(data=_persist_avatar_url(db, user_repo, user_shadow, new_url, None), message="头像已更新")
+    _require_user_shadow(db, user.user_id)
+    return success_response(data=_persist_avatar_url(db, user.user_id, new_url, None), message="头像已更新")
 
 
 @router.delete("/me/avatar", summary="清除头像，回到默认")
 def clear_my_avatar(user: UserContext = Depends(get_current_user), db: Session = Depends(get_db)):
     """清除当前用户的自定义头像，回到默认头像，并删除旧的头像存储文件。"""
-    user_repo, user_shadow = _require_user_shadow(db, user.user_id)
-    return success_response(data=_persist_avatar_url(db, user_repo, user_shadow, None, None), message="头像已清除")
+    _require_user_shadow(db, user.user_id)
+    return success_response(data=_persist_avatar_url(db, user.user_id, None, None), message="头像已清除")
 
 
 @router.get("/users/{user_id}/avatar/raw", summary="读取用户上传头像的原始字节", response_class=Response)

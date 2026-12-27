@@ -132,6 +132,10 @@ BRIDGE_METHODS = (
 
 # ── Limits and timeouts ─────────────────────────────────────────────────────
 
+# How long an application badge stays (s); no other activity record without a revocation of its own
+# lasts longer. Used by activity.py, revocation_sweep.py.
+BADGE_TTL_S = 3600
+
 # Maximum grants per plugin UI module. Used by ui/declarations.py.
 MAX_MODULE_GRANTS = 32
 

@@ -87,6 +87,9 @@ MOUNT_REVISION_TAG = "hugagent-space-revision"
 
 # ── Limits and timeouts ──────────────────────────────────────────────────────
 
+# Size of the pieces a ranged read yields (storage/local.py, storage/s3.py, storage/oss.py).
+READ_CHUNK_BYTES = 1024 * 1024
+
 # Largest text file editable online (artifacts/text.py, spaces/text.py).
 EDITABLE_TEXT_MAX_BYTES = 2 * 1024 * 1024
 # Largest archive the archive browser opens (content/archive_browser.py, api/routes/file_archive.py).

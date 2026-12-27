@@ -1,5 +1,4 @@
 from __future__ import annotations
-from typing import Optional
 from core.infra.exceptions import AccessDeniedError
 from core.models.chat_models import get_summarize_model
 from core.llm.runtime.message_compat import extract_text_from_chat_response
@@ -17,31 +16,6 @@ def require_kb_write(db, space, user_id: str, required: str) -> None:
     level = resolve_local_kb_level(db, user_id, space.kb_id)
     if not has_kb_permission(level, required):
         raise AccessDeniedError(message="Access denied", reason=f"requires kb level >= {required}")
-
-def enqueue_document_indexing(
-    db,
-    *,
-    document_id: str,
-    user_id: str,
-    chunk_method: str,
-    indexing_config: Optional[dict],
-    index_modes: Optional[list],
-) -> None:
-    """把文档排进持久化索引队列，交给常驻 worker 执行。"""
-    from features.knowledge.models import KBDocument
-    from features.knowledge import index_queue
-    doc = db.query(KBDocument).filter(KBDocument.document_id == document_id).first()
-    if doc is None:
-        logger.warning("Cannot enqueue indexing: document %s not found", document_id)
-        return
-    index_queue.enqueue(
-        db,
-        doc,
-        user_id=user_id,
-        chunk_method=chunk_method,
-        indexing_config=indexing_config,
-        index_modes=index_modes,
-    )
 
 def fallback_kb_description(name: str, description: str) -> str:
     base_name = (name or "").strip()

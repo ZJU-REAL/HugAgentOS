@@ -1,3 +1,5 @@
+import type { ToolCall } from '../types/messages';
+
 /** 2026-10-22 起有一段时间，MCP 工具结果以原始 CallToolResult（content /
  *  structuredContent / isError / _meta）推到前端并落库；后端现已改回推工具自己的值，
  *  这里兼容那批历史，换回卡片一直在渲染的形状：
@@ -36,4 +38,10 @@ export function unwrapMcpResult(value: unknown): unknown {
 export function coerceToolOutput(raw: unknown): unknown {
   if (typeof raw !== 'string') return unwrapMcpResult(raw);
   try { return unwrapMcpResult(JSON.parse(raw)); } catch { return raw; }
+}
+
+/** Whether a call's full result still has to be fetched: history sends large results as an outline,
+ *  and chats restored from the browser cache carry no results at all (storage.ts leaves them out). */
+export function needsFullOutput(tool: Pick<ToolCall, 'output' | 'outputTruncated' | 'outputLoaded' | 'status'>): boolean {
+  return !tool.outputLoaded && (!!tool.outputTruncated || (tool.output === undefined && tool.status === 'success'));
 }

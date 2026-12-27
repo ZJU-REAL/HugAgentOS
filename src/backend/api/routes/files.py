@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any, Optional
+from urllib.parse import quote
 
 from api.routes.file_archive import router as archive_router
 from core.auth.backend import UserContext, require_auth
@@ -19,10 +20,11 @@ from core.files.content.office_preview_cache import cached_office_pdf
 from core.files.edition import can_access_artifact_metadata
 from core.files.storage import get_storage
 from core.files.storage.local import LocalStorageBackend
+from core.files.storage.ranged import stored_file_response
 from core.infra.exceptions import StorageError
 from core.infra.proc import no_window_kwargs
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse, Response
 from features.desktop.api.local_file_actions import router as local_actions_router
 from sqlalchemy.orm import Session
 
@@ -185,7 +187,11 @@ def _convert_office_to_pdf(source_path: str, file_id: str) -> tuple[str, str]:
 
 def _build_direct_download_response(
     *, item: dict[str, Any], file_id: str, inline: bool, background_tasks: BackgroundTasks,
-) -> FileResponse:
+    range_header: Optional[str] = None,
+) -> Response:
+    storage_key, local_path = item.get("storage_key"), item.get("path")
+    if range_header and storage_key and not (local_path and Path(str(local_path)).is_file()):
+        return _stored_range_response(item, file_id, str(storage_key), inline, range_header)
     return FileResponse(
         path=_prepare_local_file(item=item, file_id=file_id, background_tasks=background_tasks),
         media_type=str(item.get("mime_type", "application/octet-stream")),
@@ -195,10 +201,43 @@ def _build_direct_download_response(
     )
 
 
+def _requested_range(request: Optional[Request]) -> Optional[str]:
+    """The Range header; a conditional one is left to FileResponse, which knows the validators."""
+    if request is None or "if-range" in request.headers:
+        return None
+    return request.headers.get("range")
+
+
+def _stored_range_response(
+    item: dict[str, Any], file_id: str, storage_key: str, inline: bool, range_header: str,
+) -> Response:
+    """Part of a file straight from storage: a player asks again on every seek, and copying the
+    whole file here first took longer than the seek."""
+    storage, filename = get_storage(), str(item.get("name", file_id))
+    try:
+        info = storage.stat_object(storage_key)
+        if info is None or info.is_directory:
+            raise StorageError(operation="download", error=f"File not found: {storage_key}")
+        encoded = quote(filename)
+        named = f'filename="{filename}"' if encoded == filename else f"filename*=utf-8''{encoded}"
+        return stored_file_response(
+            storage, storage_key, info.size, range_header,
+            media_type=str(item.get("mime_type", "application/octet-stream")),
+            headers={
+                "Content-Disposition": f"{'inline' if inline else 'attachment'}; {named}",
+                "Cache-Control": "no-store",
+            },
+        )
+    except Exception as exc:
+        logger.error("Failed to download file from storage: %s", exc)
+        raise HTTPException(status_code=500, detail=f"Failed to download file: {exc}")
+
+
 @router.get("/{file_id}", summary="下载生成的文件")
 def download_file(
     file_id: str,
     background_tasks: BackgroundTasks,
+    request: Request = None,
     mode: str = Query("direct", description="Download mode: direct or presigned"),
     inline: bool = Query(False, description="If true, serve for inline display (Content-Disposition: inline)"),
     user: Optional[UserContext] = Depends(require_auth(required=False)),
@@ -213,7 +252,11 @@ def download_file(
         details={"mode": mode, "filename": filename, "size": item.get("size", 0)},
     )
     if mode != "presigned":
-        return _build_direct_download_response(item=item, file_id=file_id, inline=inline, background_tasks=background_tasks)
+        db.commit()  # no transaction stays open while the file is sent
+        return _build_direct_download_response(
+            item=item, file_id=file_id, inline=inline, background_tasks=background_tasks,
+            range_header=_requested_range(request),
+        )
 
     storage_key = item.get("storage_key")
     if not storage_key:
@@ -243,6 +286,7 @@ def preview_file(
     _authorize_access(item=item, file_id=file_id, user=user, db=db, denied_action="file.preview.denied")
     if not _is_office_previewable(item):
         raise HTTPException(status_code=400, detail="Only Word (DOC/DOCX/RTF/ODT) and PowerPoint (PPT/PPTX/ODP) files support preview")
+    db.commit()  # the download and the conversion may take minutes; no transaction waits for them
     source_path = _prepare_local_file(item=item, file_id=file_id, background_tasks=background_tasks)
     response = render_office_file(
         source_path, file_id, background_tasks,

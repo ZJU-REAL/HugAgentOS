@@ -182,6 +182,15 @@ def all_pages(db: Session, kb_id: str, page_types: Optional[Sequence[str]] = Non
         query = query.filter(KBWikiPage.page_type.in_(list(page_types)))
     return query.order_by(KBWikiPage.page_type, KBWikiPage.title).all()
 
+def page_headers(db: Session, kb_id: str, page_types: Optional[Sequence[str]] = None) -> List[Any]:
+    """:func:`all_pages` 去掉正文与链接，给只需要名字、别名和摘要的步骤用。"""
+    query = base_query(db, kb_id)
+    if page_types:
+        query = query.filter(KBWikiPage.page_type.in_(list(page_types)))
+    return query.order_by(KBWikiPage.page_type, KBWikiPage.title).with_entities(
+        KBWikiPage.slug, KBWikiPage.title, KBWikiPage.page_type, KBWikiPage.summary, KBWikiPage.aliases,
+    ).all()
+
 def upsert_page(
     db: Session,
     kb_id: str,

@@ -98,22 +98,44 @@ def _columns_without_safe_default(
     return sorted(unsafe)
 
 
+def _column_ddl(connection, table_name: str, column: Column, defaults: Mapping[SchemaItem, Any]) -> str:
+    generated = []
+    if column.computed is not None:
+        generated.append(Computed(
+            column.computed.sqltext,
+            persisted=False if connection.dialect.name == "sqlite" else column.computed.persisted,
+        ))
+    copy = Column(
+        column.name, column.type, *generated,
+        nullable=column.nullable, server_default=_server_default(table_name, column, defaults),
+    )
+    return str(CreateColumn(copy).compile(dialect=connection.dialect))
+
+
 def reconcile_metadata_schema(
     bind: Engine | Connection,
     metadata: MetaData,
     *,
     bootstrap_server_defaults: Optional[Mapping[SchemaItem, Any]] = None,
+    later_revisions_follow: bool = False,
 ) -> dict[str, list[str]]:
-    """Create missing tables, columns, and indexes from ``metadata``."""
+    """Create missing tables, columns, and indexes from ``metadata``.
+
+    ``metadata`` describes the current release. A migration in the middle of a chain passes
+    ``later_revisions_follow``: a column that cannot be added safely is then left to the later
+    revision that adds and fills it, instead of ending the upgrade.
+    """
     defaults = dict(bootstrap_server_defaults or {})
     report: dict[str, list[str]] = {
         "tables": [], "columns": [], "indexes": [],
-        "constraints": [], "skipped_indexes": [], "relaxed_columns": [],
+        "constraints": [], "skipped_indexes": [], "relaxed_columns": [], "deferred_columns": [],
     }
     with connection_scope(bind) as connection:
         before_tables = table_names(connection)
         unsafe = _columns_without_safe_default(connection, metadata, before_tables, defaults)
-        if unsafe:
+        if unsafe and later_revisions_follow:
+            report["deferred_columns"] = unsafe
+        elif unsafe:
             raise RuntimeError(
                 "Cannot safely add non-null column without a server default: "
                 + ", ".join(unsafe)
@@ -131,28 +153,29 @@ def reconcile_metadata_schema(
             if table_name not in after_tables:
                 continue
             existing_columns = column_names(connection, table_name)
-            for column in table.columns:
-                if column.name in existing_columns:
-                    continue
-                server_default = _server_default(table_name, column, defaults)
-                generated = []
-                if column.computed is not None:
-                    generated.append(Computed(
-                        column.computed.sqltext,
-                        persisted=False if connection.dialect.name == "sqlite" else column.computed.persisted,
-                    ))
-                migration_column = Column(
-                    column.name, column.type, *generated,
-                    nullable=column.nullable, server_default=server_default,
-                )
-                column_sql = str(CreateColumn(migration_column).compile(dialect=connection.dialect))
+            added = [
+                column for column in table.columns
+                if column.name not in existing_columns
+                and f"{table_name}.{column.name}" not in report["deferred_columns"]
+            ]
+            clauses = [
+                "ADD COLUMN " + _column_ddl(connection, table_name, column, defaults)
+                for column in added
+            ]
+            if clauses:
                 qualified_table = connection.dialect.identifier_preparer.format_table(table)
-                connection.exec_driver_sql(f"ALTER TABLE {qualified_table} ADD COLUMN {column_sql}")
-                report["columns"].append(f"{table_name}.{column.name}")
+                # A stored generated column makes PostgreSQL rewrite the table: one statement
+                # rewrites it once, whatever the number of columns. SQLite takes one at a time.
+                single = connection.dialect.name == "postgresql"
+                for statement in ([", ".join(clauses)] if single else clauses):
+                    connection.exec_driver_sql(f"ALTER TABLE {qualified_table} {statement}")
+                report["columns"].extend(f"{table_name}.{column.name}" for column in added)
 
             existing_indexes = _index_names(connection, table_name)
             for index in sorted(table.indexes, key=lambda item: item.name or ""):
                 if not index.name or index.name in existing_indexes:
+                    continue
+                if any(f"{table_name}.{column.name}" in report["deferred_columns"] for column in index.columns):
                     continue
                 try:
                     with connection.begin_nested():

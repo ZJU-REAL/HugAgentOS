@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
+from core.db.json_merge import merge_json
 from core.db.models import AgentLoop, LoopIteration
 from core.infra.logging import get_logger
 from core.infra.time import utc_now
@@ -39,6 +40,21 @@ class LoopService:
         q = self.db.query(AgentLoop).filter(AgentLoop.loop_id == loop_id)
         return (q.filter(AgentLoop.user_id == user_id) if user_id is not None else q).first()
 
+    def _put_metadata(self, loop_id: str, patch: Dict[str, Any]) -> bool:
+        """Set metadata keys and leave the others, which the running loop and its user
+        change at the same time, as they are. False when there is no such loop."""
+        loop = self.get_loop(loop_id)
+        if loop is None:
+            return False
+        merge_json(self.db, AgentLoop.extra_data, AgentLoop.loop_id == loop_id, patch)
+        self.db.expire(loop, ["extra_data", "updated_at"])
+        return True
+
+    def _steering_locked(self, loop_id: str) -> List[str]:
+        """The queued instructions; the row stays locked until the transaction ends."""
+        row = self.db.query(AgentLoop.extra_data).filter(AgentLoop.loop_id == loop_id).with_for_update().first()
+        return list(((row.extra_data if row else None) or {}).get("steering") or [])
+
     def list_loops(self, user_id: str, *, limit: int = 50) -> List[AgentLoop]:
         return self.db.query(AgentLoop).filter(AgentLoop.user_id == user_id).order_by(AgentLoop.created_at.desc()).limit(limit).all()
 
@@ -46,12 +62,7 @@ class LoopService:
         return self.db.query(LoopIteration).filter(LoopIteration.loop_id == loop_id).order_by(LoopIteration.seq).all()
 
     def save_start_params(self, loop_id: str, params: Dict[str, Any]) -> None:
-        loop = self.get_loop(loop_id)
-        if not loop:
-            return
-        meta = dict(loop.extra_data or {})
-        meta["start_params"] = {k: v for k, v in params.items() if v not in (None, "")}
-        loop.extra_data, loop.updated_at = meta, utc_now()
+        self._put_metadata(loop_id, {"start_params": {k: v for k, v in params.items() if v not in (None, "")}})
         self.db.commit()
 
     def get_start_params(self, loop_id: str) -> Dict[str, Any]:
@@ -60,27 +71,18 @@ class LoopService:
         return dict(params) if isinstance(params, dict) else {}
 
     def push_steering(self, loop_id: str, message: str) -> bool:
-        loop = self.get_loop(loop_id)
-        if not loop or not message.strip():
+        if not message.strip():
             return False
-        meta = dict(loop.extra_data or {})
-        queue = list(meta.get("steering") or [])
-        queue.append(message.strip()[:2000])
-        meta["steering"] = queue[-10:]
-        loop.extra_data, loop.updated_at = meta, utc_now()
+        queue = [*self._steering_locked(loop_id), message.strip()[:2000]]
+        queued = self._put_metadata(loop_id, {"steering": queue[-10:]})
         self.db.commit()
-        return True
+        return queued
 
     def consume_steering(self, loop_id: str, *, commit: bool = True) -> List[str]:
-        loop = self.get_loop(loop_id)
-        if not loop:
-            return []
-        meta = dict(loop.extra_data or {})
-        queue = list(meta.get("steering") or [])
+        queue = self._steering_locked(loop_id)
         if queue:
-            meta["steering"] = []
-            loop.extra_data = meta
-            self._finish(commit)
+            self._put_metadata(loop_id, {"steering": []})
+        self._finish(commit)
         return queue
 
     def mark_interrupted(self, loop_id: str, reason: str = "") -> None:
@@ -107,14 +109,11 @@ class LoopService:
         loop = self.get_loop(loop_id)
         if not loop:
             return
-        meta = dict(loop.extra_data or {})
-        meta["ledger"] = ledger
-        loop.extra_data = meta
         try:
             loop.iteration_count = int(ledger.get("iteration", loop.iteration_count) or 0)
         except (TypeError, ValueError):
             pass
-        loop.updated_at = utc_now()
+        self._put_metadata(loop_id, {"ledger": ledger})
         self._finish(commit)
 
     def load_ledger(self, loop_id: str) -> Optional[Dict[str, Any]]:

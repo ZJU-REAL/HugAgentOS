@@ -185,3 +185,16 @@ def test_expired_claim_can_be_cancelled_without_racing_a_live_worker(queue_env):
     assert queue.cancel("run-1", "cancel-expired") is True
     assert queue.claim_next("run-1", owner="replacement", lease_seconds=10) is None
     assert _get_item(sessions, item.queue_id).status == "cancelled"
+
+
+def test_a_steer_its_finished_run_leased_but_never_applied_is_handed_over(queue_env):
+    queue, sessions, _clock, _run = queue_env
+    accepted = _accept(queue, "leased", replace_latest=False)
+    assert queue.claim_next("run-1", owner="worker-a", lease_seconds=90) is not None
+
+    selected = _consume_handoff(sessions, source_run_id="run-1")
+
+    assert selected is not None and selected.queue_id == accepted.queue_id
+    row = _get_item(sessions, accepted.queue_id)
+    assert (row.status, row.applied_source_run_id, row.lease_owner) == ("applied", "run-1", None)
+    assert _consume_handoff(sessions, source_run_id="run-1") is None

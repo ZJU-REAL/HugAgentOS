@@ -273,7 +273,7 @@ async def test_cancelled_hook_still_flushes_the_stage_batch():
             )
         )
     assert flush_observations()
+    # A plain success is only in the stage event; what went wrong has its own row.
     assert [(row.operation_name, row.status) for row in usage.attempts("run-cancel")] == [
-        ("first", "success"),
         ("cancel", "cancelled"),
     ]

@@ -42,6 +42,10 @@ def harness(monkeypatch):
     share_factory(monkeypatch, nullcontext)
     monkeypatch.setattr(model_repository, "list_providers", lambda db: state.rows)
     monkeypatch.setattr(
+        model_repository, "get_provider",
+        lambda db, pid, lock=False: next((row for row in state.rows if row.provider_id == pid), None),
+    )
+    monkeypatch.setattr(
         model_repository,
         "update_provider",
         lambda db, pid, extra_config: state.writes.update({pid: extra_config}),
@@ -112,3 +116,24 @@ async def test_thinking_facts_are_settled_for_unrecorded_rows(harness, run, key,
     assert await run() == 1
     assert sorted(harness.probed) == ["model-new", "model-unclear"]
     assert harness.writes == {"new": {**CHAT, key: value}}
+
+
+@pytest.mark.asyncio
+async def test_what_an_administrator_saved_during_the_probe_wins(harness, monkeypatch):
+    """The probes take seconds; the provider is read again before the finding is added."""
+    edited, moved, chosen = _provider("edited", extra_config={"temperature": 1}), _provider("moved"), _provider("chosen")
+    harness.rows = [edited, moved, chosen]
+    probe = protocol_probe.detect_api_protocol
+    harness.verdicts = {f"model-{name}": PROTOCOL_RESPONSES for name in ("edited", "moved", "chosen")}
+
+    async def slow_probe(**kwargs):
+        edited.extra_config = {"temperature": 0, "context_length": 9}
+        moved.base_url = "http://elsewhere.test/v1"
+        chosen.extra_config = dict(CHAT)
+        return await probe(**kwargs)
+
+    monkeypatch.setattr(protocol_probe, "detect_api_protocol", slow_probe)
+    assert await backfill.backfill_missing_api_protocol() == 1
+    assert set(harness.writes) == {"edited"}
+    written = harness.writes["edited"]
+    assert (written["temperature"], written["context_length"], written["api_protocol"]) == (0, 9, PROTOCOL_RESPONSES)

@@ -13,9 +13,11 @@ import { loadOlderMessages } from '../../hooks/useChatInit';
 import { useStableCallback } from '../../hooks/useStableCallback';
 import { ConversationScopeContext, type ConversationVariant } from '../../hooks/useConversationChatId';
 import { mountConversation } from '../../utils/mountedConversations';
+import { conversationRows, steerJoinsAnswer } from '../../utils/steeredTurns';
 import { isForkedHistory } from '../../utils/forkHistory';
 import { t } from '../../i18n';
 import { MessageBubble } from './MessageBubble';
+import { PendingSteerMessage } from './PendingSteerMessage';
 import { InputArea } from './InputArea';
 import type { ComposerActions, InputAreaProps } from './composerTypes';
 import { FileConfirmBar } from './FileConfirmBar';
@@ -124,6 +126,10 @@ export function ConversationView({
   }, [chatId, hasOlderMessages, viewportEl]);
 
   const messages = chat?.messages || [];
+  const rows = useMemo(() => conversationRows(chat?.messages ?? []), [chat?.messages]);
+  // A steer on its way takes the place it will have once the run has read it.
+  const steerAt = steerJoinsAnswer(messages.at(-1)) ? rows.length - 1 : rows.length;
+  const pendingSteer = <PendingSteerMessage key="pendingSteer" chatId={chatId} position={messages.length} />;
   const lastInherited = listLead ? messages.reduce((found, m, i) => (isForkedHistory(m) ? i : found), -1) : -1;
 
   return (
@@ -139,8 +145,9 @@ export function ConversationView({
                 </div>
               )}
               {!messages.length && emptyState}
-              {messages.map((m, idx) => (
-                <Fragment key={m.uid}>
+              {rows.map(({ key, m, index: idx }, at) => (
+                <Fragment key={key}>
+                  {at === steerAt && pendingSteer}
                   <ContentErrorBoundary resetKey={`${chatId}:${m.uid}`} fallback={<div className="jx-messageRenderError" role="alert">{t('该消息格式过旧，无法显示')}</div>}>
                     <ChatSlot name="message" message={toMessageView(m)}>
                       <MessageBubble m={m} messageIndex={idx} currentChatId={chatId}
@@ -150,6 +157,7 @@ export function ConversationView({
                   {idx === lastInherited && listLead}
                 </Fragment>
               ))}
+              {steerAt === rows.length && pendingSteer}
               <div ref={messagesEndRef} />
             </div>
           </div>

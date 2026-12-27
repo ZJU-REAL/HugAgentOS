@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import logging
 import tempfile
 from pathlib import Path
 
@@ -15,6 +16,8 @@ from core.capabilities.plugins.packaging import sources as plugin_sources
 from core.capabilities.plugins.management.package import serialized
 from extensions.paths import PLUGINS_DIR
 from core.capabilities.constants import SKILL_MD_NAME
+
+logger = logging.getLogger(__name__)
 
 def _backup(db, row, children, servers):
     from core.infra.crypto import encrypt_secret
@@ -87,73 +90,92 @@ def _package(root, row, children, servers):
     (root / "plugin.json").write_text(json.dumps(definition), encoding="utf-8")
     return skill_ids, server_ids
 
+def _migrate_one(db, row):
+    children, servers = (
+        db.query(model)
+        .filter(model.source_plugin == row.slug, model.owner_user_id == row.owner_user_id)
+        .all()
+        for model in (AdminSkill, AdminMcpServer)
+    )
+    _backup(db, row, children, servers)
+    with tempfile.TemporaryDirectory(prefix="legacy-plugin-") as tmp:
+        root = Path(tmp) / "plugin"
+        skill_ids, server_ids = _package(root, row, children, servers)
+        prepared = lifecycle._prepare(row.owner_user_id, root, skill_ids=skill_ids, server_ids=server_ids)
+    iid = registry.install_id("plugin", "local", prepared[1])
+    current = registry.get(iid, db=db)
+    if current and current.payload.get("owner_user_id") != row.owner_user_id:
+        raise ValueError("legacy plugin ownership conflict")
+    # A DB projection is only a manifest/index placeholder, not an
+    # authoritative retained package with published child components.
+    # Complete publication before removing its source rows.
+    if not current or (current.payload.get("from_db") and current.state != "removed"):
+        iid = lifecycle._publish(row.owner_user_id, prepared, db, legacy_source=row.slug)
+        registry.set_state(
+            iid,
+            "ready",
+            payload_update={
+                "shared_installation": row.owner_user_id is None,
+                "legacy_ids": [row.install_id, row.slug],
+                "migrated_from": "installed_plugins",
+                "presentation": {
+                    "display_name": row.name,
+                    "icon": row.icon,
+                    "category": row.category,
+                },
+            },
+            db=db,
+        )
+        for child in children:
+            registry.set_enabled(
+                registry.install_id("skill", "local", child.skill_id),
+                child.is_enabled,
+                db=db,
+            )
+    old_id = registry.install_id("plugin", "local", row.slug)
+    if (
+        old_id != iid
+        and (old := registry.get(old_id, db=db))
+        and old.payload.get("from_db")
+        and old.payload.get("owner_user_id") == row.owner_user_id
+    ):
+        registry.mark_removed(old_id, db=db)
+    # Runs inside the desktop refresh, so no ``skill_store.changed()`` here.
+    skill_store.delete(db, children)
+    for item in [*servers, row]:
+        db.delete(item)
+
 @serialized
 def migrate():
+    """Move every legacy plugin it can; returns how many moved.
+
+    This is a startup gate, so one plugin that cannot be moved must not keep the backend from
+    starting. Each plugin has its own transaction: a failed one keeps its legacy rows and is
+    tried again at the next start.
+    """
     from core.harness.registry import device_catalog
     from core.harness.registry.run_capabilities import has_run_capabilities
     from sqlalchemy import inspect
     if not has_run_capabilities():
         return 0
-    count = 0
     with registry._session() as db:
         if not inspect(db.get_bind()).has_table(inspect(InstalledPlugin).local_table.name):
             return 0
-        for row in db.query(InstalledPlugin).all():
+        install_ids = [
+            install_id
+            for install_id, owner in db.query(InstalledPlugin.install_id, InstalledPlugin.owner_user_id)
             # Hybrid shared defaults are replaced by the authenticated cloud manifest.
-            if row.owner_user_id is None and device_catalog.active():
-                continue
-            children, servers = (
-                db.query(model)
-                .filter(model.source_plugin == row.slug, model.owner_user_id == row.owner_user_id)
-                .all()
-                for model in (AdminSkill, AdminMcpServer)
-            )
-            _backup(db, row, children, servers)
-            with tempfile.TemporaryDirectory(prefix="legacy-plugin-") as tmp:
-                root = Path(tmp) / "plugin"
-                skill_ids, server_ids = _package(root, row, children, servers)
-                prepared = lifecycle._prepare(row.owner_user_id, root, skill_ids=skill_ids, server_ids=server_ids)
-            iid = registry.install_id("plugin", "local", prepared[1])
-            current = registry.get(iid, db=db)
-            if current and current.payload.get("owner_user_id") != row.owner_user_id:
-                raise ValueError("legacy plugin ownership conflict")
-            # A DB projection is only a manifest/index placeholder, not an
-            # authoritative retained package with published child components.
-            # Complete publication before removing its source rows.
-            if not current or (current.payload.get("from_db") and current.state != "removed"):
-                iid = lifecycle._publish(row.owner_user_id, prepared, db, legacy_source=row.slug)
-                registry.set_state(
-                    iid,
-                    "ready",
-                    payload_update={
-                        "shared_installation": row.owner_user_id is None,
-                        "legacy_ids": [row.install_id, row.slug],
-                        "migrated_from": "installed_plugins",
-                        "presentation": {
-                            "display_name": row.name,
-                            "icon": row.icon,
-                            "category": row.category,
-                        },
-                    },
-                    db=db,
-                )
-                for child in children:
-                    registry.set_enabled(
-                        registry.install_id("skill", "local", child.skill_id),
-                        child.is_enabled,
-                        db=db,
-                    )
-            old_id = registry.install_id("plugin", "local", row.slug)
-            if (
-                old_id != iid
-                and (old := registry.get(old_id, db=db))
-                and old.payload.get("from_db")
-                and old.payload.get("owner_user_id") == row.owner_user_id
-            ):
-                registry.mark_removed(old_id, db=db)
-            # Runs inside the desktop refresh, so no ``skill_store.changed()`` here.
-            skill_store.delete(db, children)
-            for item in [*servers, row]:
-                db.delete(item)
+            if not (owner is None and device_catalog.active())
+        ]
+    count = 0
+    for install_id in install_ids:
+        try:
+            with registry._session() as db:
+                row = db.get(InstalledPlugin, install_id)
+                if row is None:
+                    continue
+                _migrate_one(db, row)
             count += 1
+        except Exception as exc:
+            logger.warning("legacy plugin %s was not migrated and stays as it was: %s", install_id, exc)
     return count

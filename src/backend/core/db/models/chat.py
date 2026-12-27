@@ -4,7 +4,7 @@ from core.db.utc_datetime import UTCDateTime
 from core.infra.time import utc_now
 from core.db.engine import Base
 from core.db.edition import ChatSessionEditionFields, chat_session_edition_table_args
-from sqlalchemy import JSON, BigInteger, Boolean, CheckConstraint, Column, Computed, ForeignKey, Index, Integer, String, Text, UniqueConstraint, event, case, func, select, text, update
+from sqlalchemy import JSON, BigInteger, Boolean, CheckConstraint, Column, Computed, ForeignKey, Index, Integer, String, Text, UniqueConstraint, event, case, func, inspect, select, text, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import deferred, relationship
 from core.db.models.column_types import JSONType
@@ -67,6 +67,18 @@ class ChatSession(ChatSessionEditionFields, Base):
         Index("idx_chat_sessions_updated_at", "updated_at"),
         Index("idx_chat_sessions_user_updated", "user_id", "updated_at"),
         Index(
+            "idx_chat_sessions_project",
+            "project_id",
+            postgresql_where=text("project_id IS NOT NULL AND deleted_at IS NULL"),
+            sqlite_where=text("project_id IS NOT NULL AND deleted_at IS NULL"),
+        ),
+        # Which branches a chat has (core.files.artifacts.chat_snapshots).
+        Index(
+            "ix_chat_sessions_fork_source",
+            text("((metadata -> 'fork') ->> 'source_chat_id')"),
+            postgresql_where=text("((metadata -> 'fork') ->> 'source_chat_id') IS NOT NULL"),
+        ).ddl_if(dialect="postgresql"),
+        Index(
             "idx_chat_sessions_pinned",
             "user_id",
             "pinned",
@@ -116,11 +128,12 @@ class ChatMessage(Base):
     # 思考过程 ``[{"content": str}]``，NULL = 没有思考；展示顺序记在 ``metadata.segments``（见下）。
     thinking = Column(JSONType)
     tool_calls = Column(JSONType)
-    # Nullable derived preview; NULL safely falls back to the canonical result.
+    # Nullable derived preview, kept with ``tool_calls`` by the before-update hook below; NULL
+    # falls back to the canonical result. A Core UPDATE of ``tool_calls`` sets it itself.
     from core.db.history_projection import display_default
     tool_calls_display = deferred(Column(
         JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql"),
-        default=display_default, onupdate=display_default,
+        default=display_default,
     ))
     # 模型回放用的规范记录：按发生顺序的每一步（模型响应块 / 工具结果），见
     # ``core/llm/runtime/model_steps.py``。上面三列是给界面看的投影，模型上下文从这一列恢复。
@@ -212,6 +225,7 @@ class ChatCompactionState(Base):
     )
 
     __table_args__ = (
+        Index("ix_chat_compaction_checkpoint", "active_checkpoint_id"),
         CheckConstraint(
             "checkpoint_version >= 0", name="chat_compaction_version_nonnegative"
         ),
@@ -269,6 +283,15 @@ def reserve_chat_message_sequences(
         return reserve_chat_sequences(executor, chat_id, count=count)
     except ValueError:
         return None
+
+
+@event.listens_for(ChatMessage, "before_update")
+def refresh_tool_calls_display(_mapper, _connection, target: ChatMessage) -> None:
+    """Derive the preview again when ``tool_calls`` changed; every other update leaves it alone."""
+    from core.db.history_projection import tool_calls_for_history
+
+    if inspect(target).attrs.tool_calls.history.has_changes():
+        target.tool_calls_display = tool_calls_for_history(target.tool_calls)
 
 
 @event.listens_for(ChatMessage, "before_insert")

@@ -15,9 +15,11 @@ logger = get_logger(__name__)
 
 SHARE_REDIS_PREFIX = "chat_share:"
 SHARE_META_REDIS_PREFIX = "chat_share_meta:"
+_SHARE_VIEWS_REDIS_PREFIX = "chat_share_views:"
 SHARE_HISTORY_REDIS_PREFIX = "chat_share_history:"
 _MEMORY_SHARE_PAYLOADS: dict[str, dict] = {}
 _MEMORY_SHARE_METADATA: dict[str, dict] = {}
+_MEMORY_SHARE_VIEWS: dict[str, int] = {}
 _MEMORY_SHARE_HISTORY: dict[str, list[tuple[float, str]]] = {}
 _REDIS_FALLBACK_EXCEPTIONS = (RedisError, OSError, TimeoutError)
 _T = TypeVar("_T")
@@ -29,6 +31,10 @@ def _share_key(share_id: str) -> str:
 
 def _share_meta_key(share_id: str) -> str:
     return f"{SHARE_META_REDIS_PREFIX}{share_id}"
+
+
+def _share_views_key(share_id: str) -> str:
+    return f"{_SHARE_VIEWS_REDIS_PREFIX}{share_id}"
 
 
 def _share_history_key(user_id: str) -> str:
@@ -59,6 +65,7 @@ def _prune_memory_shares(now: datetime) -> None:
     for sid in expired:
         _MEMORY_SHARE_PAYLOADS.pop(sid, None)
         _MEMORY_SHARE_METADATA.pop(sid, None)
+        _MEMORY_SHARE_VIEWS.pop(sid, None)
     for uid, history in list(_MEMORY_SHARE_HISTORY.items()):
         kept = [(s, sid) for s, sid in history if sid not in expired]
         if kept:
@@ -134,6 +141,28 @@ async def set_metadata(share_id: str, metadata: dict) -> None:
     )
 
 
+async def count_view(share_id: str) -> None:
+    """One more visit. A counter of its own: visitors never write the owner's record back."""
+    def _mem_count() -> None:
+        _MEMORY_SHARE_VIEWS[share_id] = _MEMORY_SHARE_VIEWS.get(share_id, 0) + 1
+
+    await _with_redis(
+        lambda r: r.incr(_share_views_key(share_id)), _mem_count,
+        "chat_share_views_fallback_to_memory", share_id=share_id,
+    )
+
+
+async def get_views(share_ids: list[str]) -> list[int]:
+    if not share_ids:
+        return []
+    counts = await _with_redis(
+        lambda r: r.mget([_share_views_key(share_id) for share_id in share_ids]),
+        lambda: [_MEMORY_SHARE_VIEWS.get(share_id) for share_id in share_ids],
+        "chat_share_views_read_fallback_to_memory",
+    )
+    return [int(count or 0) for count in counts]
+
+
 async def append_history(user_id: str, share_id: str, score: float) -> None:
     await _with_redis(
         lambda r: r.zadd(_share_history_key(user_id), {share_id: score}),
@@ -168,8 +197,8 @@ async def delete_payload(share_id: str) -> None:
 
 async def delete_metadata(share_id: str) -> None:
     await _with_redis(
-        lambda r: r.delete(_share_meta_key(share_id)),
-        lambda: _MEMORY_SHARE_METADATA.pop(share_id, None),
+        lambda r: r.delete(_share_meta_key(share_id), _share_views_key(share_id)),
+        lambda: (_MEMORY_SHARE_METADATA.pop(share_id, None), _MEMORY_SHARE_VIEWS.pop(share_id, None)),
         "chat_share_meta_delete_fallback_to_memory", share_id=share_id,
     )
 

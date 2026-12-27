@@ -16,6 +16,10 @@ def infer_artifact_type(mime_type: str) -> str:
     return "document"
 
 
+class MissingArtifactObject(ValueError):
+    """The storage confirmed that no object exists under the only key known for the file."""
+
+
 def resolve_artifact_storage_key(file_id: str, storage_key: Optional[str] = None) -> Optional[str]:
     """Resolve the real storage_key for an artifact.
 
@@ -70,7 +74,7 @@ def require_artifact_storage_key(
         from core.files.storage import get_storage
 
         if not get_storage().exists(key):
-            raise ValueError(f"Artifact {file_id} has an unverified placeholder storage key")
+            raise MissingArtifactObject(f"Artifact {file_id} has an unverified placeholder storage key")
     return key
 
 

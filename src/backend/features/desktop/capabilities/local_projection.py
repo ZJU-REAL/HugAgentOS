@@ -7,11 +7,13 @@ from sqlalchemy import inspect
 from features.desktop.capabilities import skill_publication
 from features.desktop.capabilities import skill_views
 
+import logging
 import threading
 from features.desktop.capabilities import registry
 from features.desktop.capabilities.paths import capabilities_enabled
 from core.capabilities.constants import SKILL_MD_NAME
 
+logger = logging.getLogger(__name__)
 _lock = threading.RLock()
 
 def sync_local_skills() -> None:
@@ -54,8 +56,10 @@ def sync_local_skills() -> None:
             sid, owner = definition["skill_id"], definition["owner"]
             existing = registry.get(registry.install_id("skill", "local", sid))
             if existing is not None and not existing.payload.get("from_db"):
-                from core.harness.capability_errors import NameConflict
-                raise NameConflict("local upload key collides with an independent installation", runtime_name=sid)
+                # A legacy row the migration could not move; the installation that owns the key
+                # stays in use, and the other skills are still published.
+                logger.warning("local skill %s collides with an independent installation; not published", sid)
+                continue
             live[sid] = owner
             if owner:
                 owners.add(owner)
@@ -81,11 +85,13 @@ def sync_local_skills() -> None:
                 from_db=True,
             )
             inst = registry.get(registry.install_id("skill", "local", sid))
-            registry.set_state(
-                inst.install_id,
-                inst.state,
-                payload_update={"runtime_dependencies": definition["runtime_dependencies"]},
-            )
+            # ``set_state`` counts a new generation, which drops every user's resolved closure.
+            if inst.payload.get("runtime_dependencies") != definition["runtime_dependencies"]:
+                registry.set_state(
+                    inst.install_id,
+                    inst.state,
+                    payload_update={"runtime_dependencies": definition["runtime_dependencies"]},
+                )
         for inst in registry.list_installations(kind="skill", profile_id="local"):
             if inst.payload.get("from_db") and inst.key not in live and inst.payload.get("owner_user_id"):
                 owners.add(inst.payload["owner_user_id"])

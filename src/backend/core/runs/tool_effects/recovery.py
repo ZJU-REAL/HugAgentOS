@@ -62,7 +62,7 @@ async def recover_incomplete_tool_effects(
 
     decisions: list[types.RecoverySweepDecision] = []
     for effect_id in await asyncio.to_thread(journal.pending_effect_ids):
-        terminal_intent = journal.settle_terminal_run_intent(effect_id)
+        terminal_intent = await asyncio.to_thread(journal.settle_terminal_run_intent, effect_id)
         if terminal_intent is not None:
             decisions.append(
                 types.RecoverySweepDecision(
@@ -71,7 +71,8 @@ async def recover_incomplete_tool_effects(
             )
             continue
         recovery_owner = f"tool-recovery:{uuid.uuid4().hex}"
-        intent = journal.claim_recovery_intent(
+        intent = await asyncio.to_thread(
+            journal.claim_recovery_intent,
             effect_id,
             recovery_owner=recovery_owner,
             lease_seconds=lease_seconds,
@@ -128,21 +129,28 @@ async def recover_incomplete_tool_effects(
                 else:
                     unknown_reason = "reconciliation could not determine external outcome"
             if unknown_reason is not None:
-                journal.mark_unknown(
+                await asyncio.to_thread(
+                    journal.mark_unknown,
                     effect_id,
                     owner=recovery_owner,
                     claim_owner=recovery_owner,
                     reason=unknown_reason,
+                    release_writer=True,
                 )
                 action = "needs_attention"
             else:
                 if claim_lost.is_set():
                     raise errors.ToolEffectLeaseLost(effect_id)
-                journal.commit_recovered_result(effect_id, result, recovery_owner=recovery_owner)
+                await asyncio.to_thread(
+                    journal.commit_recovered_result, effect_id, result, recovery_owner=recovery_owner
+                )
         except Exception:  # noqa: BLE001 - release this claim and continue the sweep
-            with suppress(errors.ToolEffectError):
-                journal.release_recovery_claim(effect_id, recovery_owner=recovery_owner)
             action = "retry"
+            with suppress(errors.ToolEffectError):
+                if not await asyncio.to_thread(
+                    journal.release_recovery_claim, effect_id, recovery_owner=recovery_owner
+                ):
+                    action = "needs_attention"
         finally:
             heartbeat.cancel()
             with suppress(asyncio.CancelledError):

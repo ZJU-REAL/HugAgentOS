@@ -53,6 +53,7 @@ def register_bash(
         from core.files.edition import project_directory
         from core.harness.run_overrides import records_logs
         from core.llm.ports import command_execution
+        from core.llm.runtime.workspace import mark_commands_ran
         from core.sandbox import (
             ProcessRequest as _ProcessRequest, SandboxError as _SandboxError,
             get_sandbox_provider as _get_provider,
@@ -75,6 +76,7 @@ def register_bash(
         except PermissionEnforcementError as exc:
             return _resp_json({"error": str(exc), "exit_code": -1, "blocked": True})
 
+        mark_commands_ran()
         provider = _get_provider()
         sandbox_launch = None
         if authorization is not None and provider.runs_on_host:

@@ -2,6 +2,7 @@
 from __future__ import annotations
 from core.llm.runtime.stream_text import looks_like_tool_error as _looks_like_tool_error
 from core.harness import log_writer
+from core.llm.constants import INTERRUPTED_BY_META_KEY, INTERRUPTED_BY_STEER
 import time
 from datetime import datetime, timezone
 from typing import Any, AsyncIterator, Dict, Optional, Tuple
@@ -96,6 +97,9 @@ async def map_event(
             raise RuntimeError(f"Tool result {tid} is missing from model context")
         raw_state = getattr(ev, "state", "") or ""
         state = str(getattr(raw_state, "value", raw_state) or "")
+        if (getattr(ev, "metadata", None) or {}).get(INTERRUPTED_BY_META_KEY) == INTERRUPTED_BY_STEER:
+            # ManifestBoundAgent hands the agent an error so that the run goes on.
+            state = "interrupted"
         pending = self._pending_tool_calls.pop(tid, None)
         name = (
             getattr(ev, "tool_call_name", "")

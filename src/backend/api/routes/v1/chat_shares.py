@@ -8,8 +8,8 @@ from typing import Any, List, Literal, Optional
 
 from core.auth.backend import UserContext, get_current_user
 from core.chat import share_store
-from core.chat.share_snapshot import build_share_extras
-from core.db.threads import run_in_session
+from core.chat.share_snapshot import build_share_extras, delete_frozen_files, visitor_items
+from core.db.threads import run_db, run_in_session
 from core.infra.exceptions import AccessDeniedError, AppException, BadRequestError
 from core.infra.responses import created_response, success_response
 from core.infra.time import utc_now
@@ -125,7 +125,8 @@ async def create_chat_share(request: CreateChatShareRequest, user: UserContext =
 async def list_chat_shares(user: UserContext = Depends(get_current_user)):
     """列出当前用户创建的全部分享记录，并按当前时间标注 valid / expired 状态。"""
     now, records = utc_now(), []
-    for share_id in await share_store.list_share_ids(user.user_id):
+    share_ids = await share_store.list_share_ids(user.user_id)
+    for share_id, views in zip(share_ids, await share_store.get_views(share_ids)):
         raw = await share_store.get_metadata(share_id)
         if not raw:
             continue
@@ -133,7 +134,8 @@ async def list_chat_shares(user: UserContext = Depends(get_current_user)):
             payload = json.loads(raw)
         except json.JSONDecodeError:
             continue
-        payload["view_count"] = max(0, int(payload.get("view_count") or 0))
+        # Visits before the counter existed are in the record itself.
+        payload["view_count"] = max(0, int(payload.get("view_count") or 0)) + views
         payload["revoked"] = bool(payload.get("revoked"))
         payload["status"] = share_store.resolve_status(payload, now)
         records.append(ShareRecordItem(**payload).model_dump())
@@ -150,6 +152,7 @@ async def get_chat_share(share_id: str):
         payload = json.loads(raw)
     except json.JSONDecodeError as exc:
         raise AppException(code=50001, message="分享内容损坏", status_code=500) from exc
+    payload["items"] = visitor_items(payload.get("items"))
 
     metadata = None
     if raw_meta := await share_store.get_metadata(share_id):
@@ -160,8 +163,7 @@ async def get_chat_share(share_id: str):
     if isinstance(metadata, dict):
         if metadata.get("revoked"):
             raise AppException(code=40001, message="链接已失效", status_code=404)
-        metadata["view_count"] = max(0, int(metadata.get("view_count") or 0)) + 1
-        await share_store.set_metadata(share_id, metadata)
+        await share_store.count_view(share_id)
     return success_response(data=payload, message="Chat share retrieved successfully")
 
 
@@ -197,6 +199,8 @@ async def restore_chat_share(share_id: str, user: UserContext = Depends(get_curr
 async def delete_chat_share(share_id: str, user: UserContext = Depends(get_current_user)):
     """彻底删除分享记录（仅创建者可操作，不可恢复）。"""
     await _load_owned_metadata(share_id, user, not_found_msg="分享记录不存在")
+    if raw := await share_store.get_payload(share_id):
+        await run_db(delete_frozen_files, json.loads(raw))
     await share_store.delete_payload(share_id)
     await share_store.delete_metadata(share_id)
     await share_store.remove_history(user.user_id, share_id)

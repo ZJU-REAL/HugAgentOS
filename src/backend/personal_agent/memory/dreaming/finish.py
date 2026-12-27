@@ -77,7 +77,11 @@ def _pages(db, agent, run_id, merged):
 
 
 def _receipt(db, message_id):
-    row = db.get(ChatMessage, message_id)
+    """The message and its receipt, locked and read again: its other metadata (what an IM delivery wrote
+    meanwhile) is written back with the receipt."""
+    db.flush()
+    row = db.scalar(select(ChatMessage).where(ChatMessage.message_id == message_id).with_for_update(key_share=True)
+                    .execution_options(populate_existing=True))
     return (row, dict((row.extra_data or {}).get(FILE_MEMORY_KEY) or {})) if row is not None else (None, None)
 
 

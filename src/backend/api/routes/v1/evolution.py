@@ -12,7 +12,7 @@ from typing import Optional
 from core.auth.backend import UserContext, get_current_user
 from core.evolution.constants import SETTLE_PENDING
 from core.infra.exceptions import BadRequestError
-from core.evolution.settlement.settlement_store import load_summary
+from core.evolution.settlement.settlement_store import load_summary, readable_message_id
 from core.infra.responses import success_response
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
@@ -42,9 +42,10 @@ def get_turn_settlement(
 
     A turn still settling reports ``pending`` rather than 404 — the client is
     polling for an outcome that legitimately does not exist yet, and a 404 would
-    read as "this turn is gone".
+    read as "this turn is gone". A turn of a conversation the caller cannot open
+    reads the same.
     """
-    summary = load_summary(message_id)
+    summary = load_summary(message_id) if readable_message_id(message_id, str(user.user_id)) else None
     if summary is None:
         return success_response(
             data={"message_id": message_id, "state": SETTLE_PENDING, "mechanisms": []}

@@ -135,7 +135,6 @@ def _commit_output(db, turn, outcome: _Outcome) -> Optional[Dict[str, Any]]:
         model_steps=outcome.steps,
         usage=outcome.usage,
         extra_data=outcome.extra,
-        invalidate_mid_turn_checkpoint=outcome.compaction_pending,
     )
     # Build a ProjectScope from the workflow context and pass it
     # explicitly so pinned files keep their project ownership.

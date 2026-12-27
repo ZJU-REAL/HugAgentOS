@@ -19,8 +19,10 @@ from sqlalchemy import or_, select
 
 from core.db.engine import SessionLocal
 from core.db.models import ChatMessage
+from core.infra import change_signal
 from core.infra.time import as_utc, utc_now
 from personal_agent import access
+from personal_agent.constants import TURNS_SIGNAL
 from personal_agent.conversation.router import kinds
 from personal_agent.models import PersonalAgent, PersonalFrontTurn, PersonalMessageInbox
 
@@ -33,7 +35,9 @@ PROACTIVE_OWNERS = 4
 PROACTIVE_RESULT_MAX_SEC = 6 * 3600
 LEASE_SEC = 60
 HEARTBEAT_SEC = 15
-IDLE_SEC = 0.3
+# The loop looks when claim_signals announces work, and at least this often for what no commit announces.
+IDLE_SEC = 5.0
+_RETRY_SEC = 0.3
 # Triggers one Turn claims at once, and their text. The first Trigger is always taken.
 MAX_BATCH = 10
 MAX_BATCH_CHARS = 40000
@@ -44,13 +48,14 @@ def claim(owner):
     return claim_next(owner)[0]
 
 
-def claim_next(owner, user_only=False):
+def claim_next(owner, user_only=False, held=None):
     """(the ID of a Turn this worker now owns or None, whether it is a proactive Turn).
-    user_only: no proactive Turn starts; the worker has as many of them as it may run."""
+    user_only: no proactive Turn starts; the worker has as many of them as it may run.
+    held: see _claim."""
     from personal_agent.scheduling.heartbeat import is_stale, record
     ended = []
     try:
-        return _claim(owner, is_stale, ended, user_only)
+        return _claim(owner, is_stale, ended, user_only, held)
     finally:
         for agent_id, outcome in ended: record(agent_id, outcome)
 
@@ -100,10 +105,12 @@ def pending_rows(db, agent_id):
 
 
 def owner_lock(agent_id):
-    """The owner's row, locked so that one worker at a time claims for it. FOR NO KEY UPDATE, not FOR UPDATE:
+    """The owner's row, locked so that one worker at a time claims for it, or nothing while somebody holds it:
+    the claims go on to the next owner. A row can be held for seconds (Dreaming collecting its sources). FOR NO KEY UPDATE, not FOR UPDATE:
     a running turn that adds a row referencing the agent (a task, an inbox row) takes a key-share lock on it
     while it holds its Turn row, and must not wait for a claim."""
-    return select(PersonalAgent).where(PersonalAgent.id == agent_id).with_for_update(key_share=True)
+    return (select(PersonalAgent).where(PersonalAgent.id == agent_id).with_for_update(key_share=True, skip_locked=True)
+            .execution_options(populate_existing=True))
 
 
 def takeover_lock(turn_id):
@@ -124,10 +131,16 @@ def claimable(now):
                                            PersonalAgent.id.not_in(held)).order_by(PersonalAgent.created_at))
 
 
-def _claim(owner, is_stale, ended, user_only=False):
+def _claim(owner, is_stale, ended, user_only=False, held=None):
+    """held: collects the owners passed over because somebody held their row."""
     with SessionLocal() as db:
         for agent_id in db.scalars(claimable(time.time())).all():
+            # Lets go of the owner looked at before: one with nothing to claim is not kept locked.
+            db.rollback()
             agent = db.scalar(owner_lock(agent_id))
+            if agent is None:
+                if held is not None: held.append(agent_id)
+                continue
             if not access.allowed(db, agent.user_id): continue
             # One turn at a time: a live lease keeps the owner's other Triggers waiting. Read without a lock;
             # only a Turn whose lease ran out is locked, and only when nobody else holds it (see takeover_lock).
@@ -157,8 +170,8 @@ def _claim(owner, is_stale, ended, user_only=False):
                 dropped.append(row)
             # A paused agent still answers what its user sent, but tells nothing on its own; and a worker that
             # already runs its share of proactive Turns leaves the rest for what users send.
-            held = unasked if user_only or paused else dropped
-            rows = [row for row in rows if row not in held]
+            kept = unasked if user_only or paused else dropped
+            rows = [row for row in rows if row not in kept]
             if not rows:
                 if dropped: db.commit()
                 continue
@@ -216,16 +229,26 @@ async def run(turn_id, owner, execute=None):
 async def loop(owner, execute=None):
     # Running Turns, and whether each is a proactive one.
     active = {}
+    signal = change_signal.watch(TURNS_SIGNAL)
     try:
         while True:
+            seen = signal.version   # read before looking: what is committed during the look causes the next one
             active = {task: proactive for task, proactive in active.items() if not task.done()}
+            held = []
             try:
                 if len(active) < PARALLEL_OWNERS:
-                    turn_id, proactive = await asyncio.to_thread(claim_next, owner, sum(active.values()) >= PROACTIVE_OWNERS)
+                    turn_id, proactive = await asyncio.to_thread(claim_next, owner, sum(active.values()) >= PROACTIVE_OWNERS, held)
                     if turn_id:
-                        active[asyncio.create_task(run(turn_id, owner, execute))] = proactive
+                        task = asyncio.create_task(run(turn_id, owner, execute))
+                        # Its place here is free only now, after the commit that ended the Turn.
+                        task.add_done_callback(lambda _task: change_signal.announce(TURNS_SIGNAL))
+                        active[task] = proactive
                         continue
-            except Exception as exc: log.warning("Personal turn cycle failed (%s)", type(exc).__name__)
-            await asyncio.sleep(IDLE_SEC)
+            except Exception as exc:
+                log.warning("Personal turn cycle failed (%s)", type(exc).__name__)
+                await asyncio.sleep(_RETRY_SEC)
+                continue
+            # Letting go of a row announces nothing: an owner passed over is looked at again soon.
+            await signal.wait(seen, deadline=time.monotonic() + (_RETRY_SEC if held else IDLE_SEC))
     finally:
         for task in active: task.cancel()

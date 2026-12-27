@@ -90,14 +90,15 @@ async def start_plan_execute_run(
     return run
 
 
-def get_run_by_plan_id(plan_id: str) -> Optional[ChatRun]:
-    """Reverse-lookup live run by plan_id (used by plan cancel endpoint)."""
+def get_run_by_plan_id(plan_id: str, user_id: str) -> Optional[ChatRun]:
+    """Reverse-lookup the user's live run by plan_id (used by plan cancel endpoint)."""
     with engine.SessionLocal() as db:
         return (
             db.query(models.ChatRun)
             .filter(
+                models.ChatRun.user_id == user_id,
                 models.ChatRun.status.in_(run_constants.LIVE_STATUSES),
-                models.ChatRun.request_payload["plan_id"].astext == plan_id,
+                models.ChatRun.request_payload["plan_id"].as_string() == plan_id,
             )
             .order_by(models.ChatRun.created_at.desc())
             .first()

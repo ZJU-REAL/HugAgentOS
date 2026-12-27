@@ -5,7 +5,9 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from sqlalchemy import func
+from sqlalchemy import case, func
+
+from core.evolution.evidence.exposure import asset_of
 
 MIN_UPLIFT_SAMPLES = 10
 
@@ -33,14 +35,14 @@ def recent_activations() -> List[Any]:
             rows = (
                 db.query(EvolutionRelease)
                 .filter(EvolutionRelease.stage.in_([ACTIVE, CANARY]))
-                .order_by(EvolutionRelease.created_at.desc())
+                .filter(EvolutionRelease.exposed_at.isnot(None))
+                .order_by(EvolutionRelease.exposed_at.desc())
                 .limit(20)
                 .all()
             )
         return [
-            (str(row.target_asset_id), row.created_at, [str(t) for t in ((row.scope_filter or {}).get("task_types") or [])])
+            (str(row.target_asset_id), row.exposed_at, [str(t) for t in ((row.scope_filter or {}).get("task_types") or [])])
             for row in rows
-            if row.created_at is not None
         ]
     except Exception as exc:  # noqa: BLE001
         logger.debug("[cycle-extras] activation ledger unavailable: %s", exc)
@@ -70,8 +72,9 @@ def skill_usage_from_views(views: Sequence[Dict[str, Any]]) -> Dict[str, Dict[st
     stats: Dict[str, Dict[str, Any]] = {}
 
     def bucket(skill_id: str) -> Dict[str, Any]:
+        # An upgrade under trial is measured with the skill it would replace, not as a skill of its own.
         return stats.setdefault(
-            str(skill_id),
+            asset_of(skill_id),
             {
                 "offers": 0,
                 "opens": 0,
@@ -124,7 +127,11 @@ def skill_usage_from_views(views: Sequence[Dict[str, Any]]) -> Dict[str, Dict[st
 
 
 def canary_releases() -> List[Tuple[str, str, int, Any]]:
-    """Return ``(asset_id, release_id, traffic_percent, started_at)`` for live canaries."""
+    """Return ``(asset_id, release_id, traffic_percent, started_at)`` for live canaries.
+
+    ``started_at`` is when the current traffic share began: who was in the trial before that was
+    decided by another share, so earlier conversations say nothing about this one.
+    """
     from core.evolution.constants import CANARY
 
     try:
@@ -138,7 +145,7 @@ def canary_releases() -> List[Tuple[str, str, int, Any]]:
                 .all()
             )
         return [
-            (str(row.target_asset_id), str(row.release_id), int(row.traffic_percent or 0), row.created_at)
+            (str(row.target_asset_id), str(row.release_id), int(row.traffic_percent or 0), row.stage_started_at)
             for row in rows
         ]
     except Exception as exc:  # noqa: BLE001
@@ -181,7 +188,7 @@ def uplift_from_canary(
 
 
 def exposure_days_of(skill_ids: Sequence[str]) -> Dict[str, float]:
-    """Days since each skill first entered ACTIVE or CANARY (``inf`` if hand-authored)."""
+    """Days since each skill first reached anyone: 0 if it has not, ``inf`` if hand-authored."""
     if not skill_ids:
         return {}
     try:
@@ -191,11 +198,13 @@ def exposure_days_of(skill_ids: Sequence[str]) -> Dict[str, float]:
 
         with SessionLocal() as db:
             exposed_since = dict(
-                db.query(EvolutionRelease.target_asset_id, func.min(EvolutionRelease.created_at))
+                db.query(
+                    EvolutionRelease.target_asset_id,
+                    func.min(case((EvolutionRelease.stage.in_([ACTIVE, CANARY]), EvolutionRelease.exposed_at))),
+                )
                 .filter(
                     EvolutionRelease.target_kind == "skill",
                     EvolutionRelease.target_asset_id.in_(list(skill_ids)),
-                    EvolutionRelease.stage.in_([ACTIVE, CANARY]),
                 )
                 .group_by(EvolutionRelease.target_asset_id)
                 .all()
@@ -204,8 +213,11 @@ def exposure_days_of(skill_ids: Sequence[str]) -> Dict[str, float]:
         logger.debug("[cycle-extras] exposure lookup failed: %s", exc)
         return dict.fromkeys(skill_ids, 0.0)
     now = datetime.now(timezone.utc)
-    return {
-        skill_id: (now - _ensure_utc(since)).total_seconds() / 86400.0
-        if (since := exposed_since.get(skill_id)) is not None else float("inf")
-        for skill_id in skill_ids
-    }
+
+    def days(skill_id: str) -> float:
+        if skill_id not in exposed_since:
+            return float("inf")
+        since = exposed_since[skill_id]
+        return (now - _ensure_utc(since)).total_seconds() / 86400.0 if since is not None else 0.0
+
+    return {skill_id: days(skill_id) for skill_id in skill_ids}

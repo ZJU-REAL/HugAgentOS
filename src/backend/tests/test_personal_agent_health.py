@@ -129,7 +129,7 @@ def test_worker_cycle_failures_reach_the_board(db_factory, monkeypatch):
     monkeypatch.setattr(worker, "claim", claim)
     monkeypatch.setattr(worker, "recover", lambda: None)
     monkeypatch.setattr(worker_module.computer_wait, "resume_available", resume)
-    monkeypatch.setattr(worker_module, "CLAIM_INTERVAL_SEC", 0.01)
+    monkeypatch.setattr(worker_module, "_RETRY_SEC", 0.01)
     monkeypatch.setattr(worker_module, "SessionLocal", db_factory)
     asyncio.run(worker.loop())
     row = entry(db_factory, "worker")

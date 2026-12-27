@@ -13,7 +13,7 @@ from core.infra.exceptions import ResourceNotFoundError
 from core.infra.responses import created_response, success_response
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse
-from features.marketplace import mcp_curated, mcp_installation, mcp_listing, mcp_org, mcp_submissions
+from features.marketplace import mcp_installation, mcp_listing, mcp_org, mcp_submissions
 from features.marketplace.api.market_common import require_self_add
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -34,7 +34,6 @@ def list_items(
     fields: Optional[str] = Query(None, description="summary = 列表用的精简字段（不含工具清单和长介绍，详情接口再取）"),
     user: UserContext = Depends(get_current_user), db: Session = Depends(get_db),
 ):
-    mcp_curated.ensure_curated_market_items(db)
     uid = str(user.user_id)
     return success_response(data=mcp_listing.list_market_items(
         db, owner_user_id=uid, viewer_user_id=uid, summary=fields == "summary", include_org=True,

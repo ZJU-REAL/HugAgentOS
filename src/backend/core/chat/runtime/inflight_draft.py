@@ -497,11 +497,7 @@ def write_row(run_id: str, owner: str, write: InflightWrite) -> bool:
             values["content"] = ChatMessage.content.concat(write.stored_content[write.content_keep :])
         if write.thinking_keep is None:
             values["thinking"] = write.stored_thinking
-    if _CARDS not in write.groups:
-        # Keeps the projection of unchanged cards instead of letting the
-        # column's on-update default drop it.
-        values["tool_calls_display"] = ChatMessage.tool_calls_display
-    elif write.cards_keep is None:
+    if _CARDS in write.groups and write.cards_keep is None:
         values["tool_calls"] = write.tool_calls
         values["tool_calls_display"] = write.tool_calls_display
     if _STEPS in write.groups and write.steps_keep is None:

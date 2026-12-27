@@ -12,6 +12,7 @@ import api.transports.run_sse as run_sse
 import core.chat.operations.admission as admission
 import core.chat.operations.session_context as chat_session_context
 import core.chat.plan_progress as plan_progress
+import core.chat.public as chat_public
 import core.chat.runtime.admission as runtime_admission
 import core.db.engine as db_engine
 import core.runs.runtime as runtime
@@ -92,6 +93,34 @@ def test_concurrent_requests_have_one_durable_winner(monkeypatch, tmp_path, tran
         assert message.message_id == run.user_message_id
         assert (message.chat_seq, run.assistant_chat_seq) == (1, 2)
         assert db.get(ChatSession, "chat-1").next_message_seq == 3
+    engine.dispose()
+
+
+def test_a_visitors_first_message_does_not_wait_for_its_own_transaction(monkeypatch, tmp_path):
+    engine, Session = _setup_route(monkeypatch, tmp_path, "visitor.db")
+    monkeypatch.setattr(chat_public, "visitor_approval_mode", lambda _db, _user, mode: mode)
+    monkeypatch.setattr(chat_public, "validate_visitor_attachments", lambda *_args: None)
+    monkeypatch.setattr(chat_session_context, "_ensure_chat_session", lambda *_args, **_kwargs: None)
+
+    def clear_on_another_connection(chat_id):
+        with Session() as other:
+            other.connection().exec_driver_sql("PRAGMA busy_timeout = 200")
+            other.query(ChatSession).filter_by(chat_id=chat_id).update({"pinned": False})
+            other.commit()
+
+    async def fake_start_run(**kwargs):
+        return kwargs["accepted_run"]
+
+    async def accepted_json(_run_id, *, chat_id, message_id):
+        return ChatResponse(chat_id=chat_id, response="accepted", timestamp="now")
+
+    monkeypatch.setattr(plan_progress, "clear_plan_progress", clear_on_another_connection)
+    monkeypatch.setattr(runtime_admission, "start_run", fake_start_run)
+    monkeypatch.setattr(agent_responses, "_wait_response", accepted_json)
+    visitor = _user().model_copy(update={"public_chat_visitor": "v1"})
+    asyncio.run(agent_response(ChatRequest(chat_id="chat-1", message="first words"), user=visitor))
+    with Session() as db:
+        assert db.get(ChatSession, "chat-1").title == "first words"
     engine.dispose()
 
 

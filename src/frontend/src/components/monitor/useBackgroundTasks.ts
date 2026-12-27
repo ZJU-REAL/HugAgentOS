@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { cancelCommandApi, cancelJobApi, listChatCommands, listChatJobs } from '../../api';
+import { getOpeningChatJobs } from '../../hooks/openingChat';
 import { useChatStore } from '../../stores/chatStore';
 import type { CommandTaskBrief, JobBrief } from '../../types';
 
@@ -31,6 +32,7 @@ export function useBackgroundTasks(chatId: string): BackgroundTasks {
     { chatId: null, commands: [], jobs: [] },
   );
   const [refresh, setRefresh] = useState(0);
+  const openedRef = useRef<string | null>(null);
   const runActive = useChatStore((s) => s.sendingChatIds.has(chatId) || !!s.activeRuns[chatId]);
   const commands = state.chatId === chatId ? state.commands : [];
   const jobs = state.chatId === chatId ? state.jobs : [];
@@ -40,9 +42,11 @@ export function useBackgroundTasks(chatId: string): BackgroundTasks {
     let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const load = async () => {
+      const opening = openedRef.current !== chatId;
+      openedRef.current = chatId;
       const [nextCommands, nextJobs] = await Promise.all([
         listChatCommands(chatId).catch(() => null),
-        listChatJobs(chatId, false).catch(() => null),
+        (opening ? getOpeningChatJobs(chatId) : listChatJobs(chatId, false)).catch(() => null),
       ]);
       if (!active) return;
       setState((prev) => {

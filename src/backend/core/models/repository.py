@@ -37,8 +37,10 @@ def list_providers(db: Session) -> list[ModelProvider]:
     return db.query(ModelProvider).order_by(ModelProvider.created_at.desc()).all()
 
 
-def get_provider(db: Session, provider_id: str) -> Optional[ModelProvider]:
-    return db.query(ModelProvider).filter(ModelProvider.provider_id == provider_id).first()
+def get_provider(db: Session, provider_id: str, *, lock: bool = False) -> Optional[ModelProvider]:
+    """``lock`` holds the row until the transaction ends and re-reads it, for a read-then-write."""
+    query = db.query(ModelProvider).filter(ModelProvider.provider_id == provider_id)
+    return (query.with_for_update().populate_existing() if lock else query).first()
 
 
 def get_active_role_provider(

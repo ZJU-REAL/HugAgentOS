@@ -67,7 +67,7 @@ async def gateway_site_publish(
         raise HTTPException(status_code=400, detail="invalid site build archive") from None
     except AppException as exc:
         raise HTTPException(status_code=400, detail=exc.message) from None
-    return success_response(data=capability_dependencies.public_content(user_id, result))
+    return success_response(data=await run_in_threadpool(capability_dependencies.public_content, user_id, result))
 
 @router.post("/gateway/{server_id}/call", summary="桌面云端工具调用网关（动态 manifest schema + JSON invocation）")
 async def gateway_mcp_call(
@@ -108,7 +108,7 @@ async def gateway_mcp_call(
         "[desktop-capability] tool call user=%s server=%s tool=%s duration_ms=%.0f",
         user_id, server_id, body.tool_name, (time.monotonic() - started) * 1000,
     )
-    return success_response(data=capability_dependencies.public_content(user_id, result))
+    return success_response(data=await run_in_threadpool(capability_dependencies.public_content, user_id, result))
 
 @router.post("/gateway/{server_id}/authorize", summary="校验本机任务工具的当前授权")
 async def gateway_authorize_local(
@@ -134,4 +134,4 @@ async def gateway_effect_receipt(
     if resolved is None or operations is None:
         raise HTTPException(status_code=404, detail="tool not available")
     result = await run_in_threadpool(operations.lookup, user_id, server_id, body.tool_name, body.operation_id)
-    return success_response(data=capability_dependencies.public_content(user_id, result))
+    return success_response(data=await run_in_threadpool(capability_dependencies.public_content, user_id, result))

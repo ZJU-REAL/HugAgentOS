@@ -258,7 +258,8 @@ function sideRecord(id: string, extra: Record<string, unknown> = {}) {
   assert.deepEqual([modeSlug, thinkingEffort], ['turbo', 'fast'], 'starts in its parent mode, as the server copies it');
 
   useChatStore.setState({ modeSlug: 'standard', chatMode: 'high' });
-  await requestChatRerun('side_mode', 1, new AbortController().signal);
+  await requestChatRerun('side_mode', { index: 1, messageId: 'msg-side' }, new AbortController().signal);
+  assert.equal(calls.at(-1)!.body?.message_id, 'msg-side', 'names the message: an index counts only the loaded part');
   assert.match(calls.at(-1)!.url, /\/v1\/chats\/side_mode\/regenerate$/);
   assert.equal(calls.at(-1)!.body?.mode_slug, 'turbo', 'reruns with its own mode, not the main picker');
 

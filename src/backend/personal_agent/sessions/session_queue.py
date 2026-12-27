@@ -97,7 +97,8 @@ def submit(
 ):
     from core.db.models import UserShadow
 
-    db.scalar(select(UserShadow).where(UserShadow.user_id == uid).with_for_update())
+    # One submit at a time per user. FOR NO KEY UPDATE: a new conversation references the user's row.
+    db.scalar(select(UserShadow.user_id).where(UserShadow.user_id == uid).with_for_update(key_share=True))
     args = validate(operation, args)
     if not isinstance(request_key, str) or not 1 <= len(request_key) <= 100:
         raise ValueError("Invalid request key")
@@ -118,6 +119,10 @@ def submit(
         # user checked): asking again queues it again, instead of answering the old failure forever.
         db.delete(old)
         db.flush()
+    # The task before the device, as a delivery of that device's screenshot locks them.
+    task = db.scalar(
+        select(PersonalWorkItem).where(PersonalWorkItem.id == task_id).with_for_update(key_share=True)
+    ) if task_id else None
     device = None
     if target != "cloud":
         if not target.startswith("device:"):
@@ -146,11 +151,7 @@ def submit(
         >= 50
     ):
         raise ValueError("Session operation queue full")
-    task = None
     if task_id:
-        task = db.scalar(
-            select(PersonalWorkItem).where(PersonalWorkItem.id == task_id).with_for_update()
-        )
         if (
             not task
             or task.status != "running"

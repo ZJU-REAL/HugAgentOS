@@ -51,7 +51,9 @@ def genesis_query(agent, since, cursor):
     return query.order_by(ChatMessage.created_at, ChatMessage.message_id)
 
 
-def _skip(row, reason):
+def _skip(db, row, reason):
+    # Locked and read again, as finish._receipt does.
+    db.refresh(row, with_for_update={"key_share": True})
     receipt = dict(row.extra_data[FILE_MEMORY_KEY])
     receipt.update(dreamed=True, dream_skipped=reason)
     row.extra_data = {**row.extra_data, FILE_MEMORY_KEY: receipt}
@@ -74,7 +76,7 @@ def prepare(sessions, ident, run_id, owner, limit=MAX_SOURCES):
         for row in rows[:SCAN]:
             try: require_session(db, agent, row.chat_id)
             except LookupError:
-                _skip(row, "conversation unavailable")
+                _skip(db, row, "conversation unavailable")
                 batch.skipped.append({"message_id": row.message_id, "reason": "对话已删除"})
                 batch.cursor = _cursor(row)
                 continue

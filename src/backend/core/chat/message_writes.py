@@ -5,9 +5,10 @@ import uuid
 from typing import Any, Dict, List, Optional
 
 from core.chat import limits
-from core.db.models import ChatCompactionState, ChatMessage, ChatSession
+from core.db.models import ChatMessage
 from core.db.repository.chat import _strip_nul
-from core.infra.time import as_utc, utc_now
+from core.infra.time import utc_now
+from core.llm.runtime.model_steps import replace_final_text
 from sqlalchemy.orm import defer
 
 
@@ -76,7 +77,6 @@ def upsert_message(
     commit: bool = True,
     chat_seq: Optional[int] = None,
     model_steps: Optional[List[Dict[str, Any]]] = None,
-    invalidate_mid_turn_checkpoint: bool = False,
 ) -> ChatMessage:
     """Idempotently upsert a message by message_id: overwrite in place if it exists, otherwise create."""
     # The stored JSON is replaced, never read: on a turn with many tool results decoding it
@@ -104,20 +104,6 @@ def upsert_message(
     ):
         if v is not None:
             patch[k] = v
-    if invalidate_mid_turn_checkpoint:
-        self.db.query(ChatSession).filter(ChatSession.chat_id == chat_id).with_for_update().first()
-        state = (
-            self.db.query(ChatCompactionState)
-            .filter(ChatCompactionState.chat_id == chat_id)
-            .with_for_update().populate_existing().first()
-        )
-        if state is not None and state.active_checkpoint_id and int(existing.chat_seq or 0) <= int(state.covered_seq or 0):
-            checkpoint = self.db.get(ChatMessage, state.active_checkpoint_id)
-            manifest = ((checkpoint.extra_data or {}).get("replacement_manifest") or {}) if checkpoint else {}
-            captured = (extra or {}).get("context_usage", {}).get("captured_at_ms", 0)
-            checkpoint_ms = int(as_utc(checkpoint.created_at).timestamp() * 1000) if checkpoint else 0
-            if manifest.get("phase") == "mid_turn" and type(captured) is int and captured > checkpoint_ms:
-                self._invalidate_compaction_lineage_for_rewrite(chat_id, rewritten_seq=int(existing.chat_seq or 0))
     for key, value in patch.items():
         setattr(existing, key, _strip_nul(value))
     if commit:
@@ -143,7 +129,11 @@ def delete_messages_from(self, chat_id: str, message_id: str) -> int:
     )
     session = self.session_repo.get_by_id(chat_id)
     if session:
-        session.message_count = self.db.query(ChatMessage).filter(ChatMessage.chat_id == chat_id).count()
+        session.message_count = (
+            self.db.query(ChatMessage)
+            .filter(ChatMessage.chat_id == chat_id, ChatMessage.role != "system")
+            .count()
+        )
         session.updated_at = utc_now()
     self.db.commit()
     return deleted

@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import uuid
-from dataclasses import replace
 from typing import Any, Dict, List, Optional
 
 from core.chat import compaction_types
@@ -20,7 +19,16 @@ def invalidate_compaction_lineage_for_rewrite(self, chat_id: str, *, rewritten_s
         .populate_existing()
         .one()
     )
-    affects_checkpoint = bool(state.active_checkpoint_id and int(rewritten_seq) <= int(state.covered_seq or 0))
+    # Its own position counts, not just the watermark: a rewrite removes every row from there
+    # on, the checkpoint included, and a mid-turn summary holds steps of the answer after it.
+    checkpoint_seq = (
+        self.db.query(ChatMessage.chat_seq).filter(ChatMessage.message_id == state.active_checkpoint_id).scalar()
+        if state.active_checkpoint_id
+        else None
+    )
+    affects_checkpoint = bool(
+        state.active_checkpoint_id and (checkpoint_seq is None or int(rewritten_seq) <= int(checkpoint_seq))
+    )
     if not affects_checkpoint and not state.lease_owner:
         return False
 
@@ -52,7 +60,6 @@ def add_compaction_checkpoint(
     summary_text: str,
     replacement_history: List[Dict],
     covered_seq: Optional[int] = None,
-    source_hash: Optional[str] = None,
     base_checkpoint_version: Optional[int] = None,
     replacement_manifest: Optional[Dict[str, Any]] = None,
 ) -> ChatMessage:
@@ -67,8 +74,6 @@ def add_compaction_checkpoint(
     if covered_seq is not None and int(covered_seq) != snapshot.covered_seq:
         self.release_compaction_lease(chat_id, owner=owner)
         raise ValueError("covered_seq must equal the acquired source watermark")
-    if source_hash:
-        snapshot = replace(snapshot, source_hash=source_hash)
     return self.commit_compaction_checkpoint(
         snapshot,
         owner=owner,
@@ -140,7 +145,6 @@ def commit_compaction_checkpoint(
                 "covered_seq": snapshot.covered_seq,
                 "covers_up_to_chat_seq": snapshot.covered_seq,
                 "covers_up_to_message_id": snapshot.source_message_ids[-1] if snapshot.source_message_ids else None,
-                "source_hash": snapshot.source_hash,
                 "base_checkpoint_version": snapshot.base_checkpoint_version,
                 "checkpoint_version": next_version,
                 "replacement_manifest": manifest,

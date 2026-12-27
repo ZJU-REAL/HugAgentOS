@@ -12,7 +12,7 @@ from fastapi import APIRouter, BackgroundTasks, Query
 from fastapi.responses import FileResponse
 
 from core.chat import share_store
-from core.chat.share_snapshot import shared_file_entry
+from core.chat.share_snapshot import frozen_file, shared_file_entry
 from core.db.threads import run_in_session
 from core.infra.exceptions import AppException
 from core.infra.logging import get_logger
@@ -30,7 +30,7 @@ def _gone(message: str = "链接已失效") -> AppException:
     return AppException(code=40001, message=message, status_code=404)
 
 
-def _file_response(db, file_id: str, inline: bool, background_tasks: BackgroundTasks) -> FileResponse:
+def _file_response(db, file_id: str, entry: dict, inline: bool, background_tasks: BackgroundTasks) -> FileResponse:
     from api.routes.files import _build_direct_download_response
     from core.files.artifacts.lookup import find_artifact_item
 
@@ -38,6 +38,7 @@ def _file_response(db, file_id: str, inline: bool, background_tasks: BackgroundT
     metadata = (item or {}).get("metadata") or {}
     if item is None or metadata.get("deleted"):
         raise _gone("文件已被删除，分享页无法再打开它")
+    item = frozen_file(entry) or item
     mime = str(item.get("mime_type") or "").lower()
     response = _build_direct_download_response(
         item=item,
@@ -66,7 +67,7 @@ async def download_shared_file(
     entry = shared_file_entry(payload, file_id)
     if entry is None:
         raise _gone("这份分享里没有这个文件")
-    response = await run_in_session(_file_response, file_id, inline, background_tasks)
+    response = await run_in_session(_file_response, file_id, entry, inline, background_tasks)
     logger.info(
         "chat_share_file_download",
         share_id=share_id,

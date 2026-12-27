@@ -15,6 +15,12 @@ def cancel_login_task(tasks: Dict[str, asyncio.Task], user_id: str) -> None:
         old.cancel()
 
 
+def forget_login_task(tasks: Dict[str, asyncio.Task], user_id: str) -> None:
+    """Called by a login task as it ends; a newer login may have taken its place meanwhile."""
+    if tasks.get(user_id) is asyncio.current_task():
+        del tasks[user_id]
+
+
 def build_device_status_dict(
     record: Any,
     *,

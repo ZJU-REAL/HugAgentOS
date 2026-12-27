@@ -12,7 +12,26 @@ def enabled() -> bool:
     return os.getenv("STORAGE_TYPE", "local").lower() in ("s3", "oss", "obs")
 
 
-def save(data):
+def _merged(stored, choices, kind, item_id):
+    """``stored`` with one item's switch, or one bucket's order, taken from ``choices``."""
+    current = [c for c in stored.get(kind) or [] if isinstance(c, dict) and c.get("id")]
+    wanted = {c["id"]: c for c in choices[kind]}
+    if item_id is not None:
+        if not current:
+            current = choices[kind]
+        bucket = [wanted[item_id] if c["id"] == item_id else c for c in current]
+        if all(c["id"] != item_id for c in bucket):
+            bucket.append(wanted[item_id])
+    else:
+        by_id = {c["id"]: c for c in current}
+        bucket = [by_id.pop(i, c) for i, c in wanted.items()] + list(by_id.values())
+    return {**choices, **{k: v for k, v in stored.items() if k in KINDS}, kind: bucket}
+
+
+def save(data, *, kind=None, item_id=None):
+    """Store the choices. ``kind`` names the bucket this write is about, ``item_id`` the item it
+    switched (None: it reordered the bucket); everything else keeps what is stored now, which
+    another administrator may have changed since ``data`` was read."""
     from core.db import capability_revision
     from core.db.engine import SessionLocal
     from core.db.models import ContentBlock
@@ -25,7 +44,9 @@ def save(data):
         for kind in KINDS
     }
     with SessionLocal() as db:
-        row = db.get(ContentBlock, BLOCK_ID)
+        row = db.get(ContentBlock, BLOCK_ID, with_for_update=True)
+        if row is not None and kind is not None and isinstance(row.payload, dict):
+            choices = _merged(row.payload, choices, kind, item_id)
         if row is None:
             db.add(ContentBlock(id=BLOCK_ID, payload=choices, updated_at=utc_now()))
         else:

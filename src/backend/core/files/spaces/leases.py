@@ -19,25 +19,38 @@ from fastapi import HTTPException
 from sqlalchemy import text
 
 
-@contextmanager
 def space_lock(identity, *, engine=None):
+    return space_locks([identity], engine=engine)
+
+
+@contextmanager
+def space_locks(identities, *, engine=None):
+    """Hold several accounts' locks at once, on one database connection however many there are.
+
+    They are taken in one order everywhere, so two callers with overlapping accounts cannot
+    wait for each other."""
     if engine is None:
         from core.db.engine import engine
-    key = int.from_bytes(hashlib.sha256(("space:" + identity).encode()).digest()[:8],
-                         "big", signed=True)
+    keys = sorted({int.from_bytes(hashlib.sha256(("space:" + identity).encode()).digest()[:8],
+                                  "big", signed=True) for identity in identities})
     if engine.dialect.name == "postgresql":
         with engine.begin() as connection:
             connection.execute(text("SET LOCAL lock_timeout = '30s'"))
-            connection.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": key})
+            for key in keys:
+                connection.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": key})
             yield
-    else:
-        with process_state().local_guard:
-            lock = process_state().local_locks.setdefault((str(engine.url), key), threading.Lock())
-        if not lock.acquire(timeout=30):
-            raise HTTPException(503, "文件权限正在更新，请重试")
-        try:
-            yield
-        finally:
+        return
+    held = []
+    try:
+        for key in keys:
+            with process_state().local_guard:
+                lock = process_state().local_locks.setdefault((str(engine.url), key), threading.Lock())
+            if not lock.acquire(timeout=30):
+                raise HTTPException(503, "文件权限正在更新，请重试")
+            held.append(lock)
+        yield
+    finally:
+        for lock in reversed(held):
             lock.release()
 
 

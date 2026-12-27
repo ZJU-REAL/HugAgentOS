@@ -55,11 +55,12 @@ def get_message_by_id(self, message_id: str) -> Optional[ChatMessage]:
 
 
 def get_message_by_index(self, chat_id: str, index: int) -> Optional[ChatMessage]:
-    """Get a message by its durable 0-based position in the chat."""
+    """Get a message by its 0-based position among those a client is shown (no compaction checkpoints)."""
     return (
         self.db.query(ChatMessage)
         .filter(
             ChatMessage.chat_id == chat_id,
+            ChatMessage.role != "system",
         )
         .order_by(ChatMessage.chat_seq)
         .offset(index)

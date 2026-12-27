@@ -363,7 +363,7 @@ def finish(turn, reply, failed=False):
         if summary_of is not None:
             # The last step before the commit: the note is given once, so nothing that can still fail
             # in this settlement may come after it.
-            note = proactive_text.first_summary_note(turn.agent_id)
+            note = proactive_text.first_summary_note(db, turn.agent_id)
             if note: with_note(reply, message, summary_of, note)
         db.commit()
     if outcome:

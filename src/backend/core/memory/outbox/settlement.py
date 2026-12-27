@@ -54,6 +54,19 @@ def _enqueue_settlement_if_ready(db, message_id: str, now: datetime) -> Optional
     return row_id
 
 
+def _drop_conversation_copies(db, message_id: str) -> None:
+    """Every effect of the turn is settled: its text, copied here to extract from, has no reader left.
+
+    The rows stay, since their hashes are what keeps a repeated admission from running again.
+    Quarantined ones keep their input for whoever looks into the failure.
+    """
+    db.query(MemoryOutbox).filter(
+        MemoryOutbox.message_id == message_id,
+        MemoryOutbox.job_kind.in_(("pipeline", "candidate", "settlement")),
+        MemoryOutbox.status == "succeeded",
+    ).update({"payload_json": {}, "result_json": None}, synchronize_session=False)
+
+
 def _load_owned_processing(db, job_id: str, worker_id: str) -> Optional[MemoryOutbox]:
     row = db.get(MemoryOutbox, job_id)
     if row is None or row.status != "processing" or row.lease_owner != worker_id:
@@ -91,6 +104,7 @@ def _finish_success(job_id: str, worker_id: str, result: Any) -> Optional[str]:
 
                 summary = result.get("summary") if isinstance(result, dict) else None
                 memory_settlement().write_summary(db, message_id, summary)
+                _drop_conversation_copies(db, message_id)
             _enqueue_settlement_if_ready(db, message_id, now)
         db.commit()
     return message_id if affected else None

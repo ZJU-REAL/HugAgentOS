@@ -11,9 +11,11 @@ from features.knowledge.wiki import local_projection
 def resolve_link_titles(db: Session, kb_id: str, slugs: Sequence[str], *, resolve: bool) -> List[Dict[str, str]]:
     if not slugs:
         return []
-    titles: Dict[str, KBWikiPage] = {}
+    titles: Dict[str, Any] = {}
     if resolve:
-        rows = local_projection.base_query(db, kb_id).filter(KBWikiPage.slug.in_(list(slugs))).all()
+        rows = local_projection.base_query(db, kb_id).filter(KBWikiPage.slug.in_(list(slugs))).with_entities(
+            KBWikiPage.slug, KBWikiPage.title, KBWikiPage.page_type,
+        )
         titles = {row.slug: row for row in rows}
     resolved = []
     for slug in slugs:

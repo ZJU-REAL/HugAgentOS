@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 
-from sqlalchemy import String, cast, false, or_
+from sqlalchemy import false, or_
 
 from core.db.models import Artifact, ChatMessage, ChatSession
 from core.infra.time import utc_now
@@ -17,34 +17,29 @@ from core.infra.time import utc_now
 logger = logging.getLogger(__name__)
 
 
-def _attachment_ids(extra_data) -> set[str]:
-    return {item.get("file_id") for item in (extra_data or {}).get("attachments") or []
+def _attachment_ids(attachments) -> set[str]:
+    return {item.get("file_id") for item in attachments or []
             if isinstance(item, dict) and item.get("file_id")}
 
 
 def _fork_family(db, root: str) -> set[str]:
     """``root`` plus every chat forked from it, transitively (deleted ones included)."""
     family, frontier = {root}, {root}
+    source = ChatSession.extra_data["fork"]["source_chat_id"].as_string()
     while frontier:
-        rows = db.query(ChatSession.chat_id, ChatSession.extra_data).filter(
-            or_(*(cast(ChatSession.extra_data, String).like(f"%{chat_id}%") for chat_id in frontier)),
-        ).all()
         frontier = {
-            chat_id for chat_id, extra in rows
-            if ((extra or {}).get("fork") or {}).get("source_chat_id") in frontier and chat_id not in family
-        }
+            chat_id for (chat_id,) in db.query(ChatSession.chat_id).filter(source.in_(sorted(frontier)))
+        } - family
         family |= frontier
     return family
 
 
-def _still_shown(db, artifact_id: str, family: set[str]) -> bool:
-    rows = db.query(ChatMessage.extra_data).join(
+def _shown_ids(db, family: set[str]) -> set[str]:
+    """Attachments that the live chats of a fork family show."""
+    rows = db.query(ChatMessage.extra_data["attachments"]).join(
         ChatSession, ChatSession.chat_id == ChatMessage.chat_id,
-    ).filter(
-        ChatSession.chat_id.in_(family), ChatSession.deleted_at.is_(None),
-        cast(ChatMessage.extra_data, String).like(f"%{artifact_id}%"),
-    ).all()
-    return any(artifact_id in _attachment_ids(extra) for (extra,) in rows)
+    ).filter(ChatSession.chat_id.in_(sorted(family)), ChatSession.deleted_at.is_(None))
+    return {file_id for (attachments,) in rows for file_id in _attachment_ids(attachments)}
 
 
 def release_chat_snapshots(db, chat_id: str, storage) -> list[str]:
@@ -54,20 +49,20 @@ def release_chat_snapshots(db, chat_id: str, storage) -> list[str]:
     owning chat is already gone. Returns the released artifact ids.
     """
     shown = set()
-    for (extra,) in db.query(ChatMessage.extra_data).filter(ChatMessage.chat_id == chat_id).all():
-        shown |= _attachment_ids(extra)
+    for (attachments,) in db.query(ChatMessage.extra_data["attachments"]).filter(ChatMessage.chat_id == chat_id):
+        shown |= _attachment_ids(attachments)
     candidates = db.query(Artifact).filter(
         Artifact.deleted_at.is_(None),
         or_(Artifact.chat_id == chat_id, Artifact.artifact_id.in_(shown) if shown else false()),
     ).all()
-    released, families = [], {}
+    released, still_shown = [], {}
     for artifact in candidates:
         if (artifact.extra_data or {}).get("source") != "user_upload" or not artifact.chat_id:
             continue
         root = artifact.chat_id
-        if root not in families:
-            families[root] = _fork_family(db, root)
-        if _still_shown(db, artifact.artifact_id, families[root]):
+        if root not in still_shown:
+            still_shown[root] = _shown_ids(db, _fork_family(db, root))
+        if artifact.artifact_id in still_shown[root]:
             continue
         artifact.deleted_at = utc_now()
         released.append((artifact.artifact_id, artifact.storage_key))

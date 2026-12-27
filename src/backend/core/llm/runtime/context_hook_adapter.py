@@ -128,9 +128,8 @@ async def finish_context_hooks(adapter, agent, output, plain):
                           "finish_pins_completed": getattr(adapter, "finish_pins_completed", False)}})
     if result.data.get("continue_run"):
         return True
-    pins = result.data.get("pin_file_ids") or ()
-    if pins:
-        from core.llm.runtime.finish_guard import pin_files
-        if pin_files(list(pins)) > 0:
+    if (deliveries := adapter.deliveries) is not None:
+        from core.llm.runtime.finish_guard import finish_deliveries
+        if await finish_deliveries(deliveries, list(result.data.get("pin_file_ids") or ())):
             adapter.finish_pins_completed = True
     return False

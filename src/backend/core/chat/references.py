@@ -6,10 +6,11 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import func, or_
+from sqlalchemy import func, literal, or_, select
 from sqlalchemy.orm import Session
 
 from core.chat.service import ChatService
+from core.db.json_merge import merge_json
 from core.db.models import ChatMessage, ChatSession
 from core.db.reserved_chats import ordinary_chat_filter
 from core.infra.text_bounds import clip_text as _clip
@@ -54,9 +55,19 @@ def list_referencable_sessions(
     if exclude_chat_id:
         stmt = stmt.filter(ChatSession.chat_id != exclude_chat_id)
     if keyword := (query or "").strip():
-        like = f"%{keyword}%"
-        matched_ids = db.query(ChatMessage.chat_id).filter(ChatMessage.content.ilike(like), ChatMessage.role != "system").distinct()
-        stmt = stmt.filter(or_(ChatSession.title.ilike(like), ChatSession.chat_id.in_(matched_ids)))
+        # Correlated, so only this user's own chats are read, never everyone's messages.
+        said = (
+            select(literal(1))
+            .select_from(ChatMessage)
+            .where(
+                ChatMessage.chat_id == ChatSession.chat_id,
+                ChatMessage.role != "system",
+                ChatMessage.content.icontains(keyword, autoescape=True),
+            )
+            .correlate(ChatSession)
+            .exists()
+        )
+        stmt = stmt.filter(or_(ChatSession.title.icontains(keyword, autoescape=True), said))
     return (
         stmt.order_by(func.coalesce(ChatSession.last_message_at, ChatSession.updated_at).desc())
         .limit(max(1, min(int(limit or 20), 50)))
@@ -107,11 +118,9 @@ def _cached_digest(session: ChatSession, latest_seq: int) -> Optional[str]:
     return str(cache.get("text") or "").strip() or None
 
 
-def _store_digest(db: Session, session: ChatSession, text: str, latest_seq: int) -> None:
-    session.extra_data = {
-        **(session.extra_data or {}),
-        DIGEST_CACHE_KEY: {"text": text, "covered_seq": latest_seq, "generated_at": datetime.now(timezone.utc).isoformat()},
-    }
+def _store_digest(db: Session, chat_id: str, text: str, latest_seq: int) -> None:
+    digest = {"text": text, "covered_seq": latest_seq, "generated_at": datetime.now(timezone.utc).isoformat()}
+    merge_json(db, ChatSession.extra_data, ChatSession.chat_id == chat_id, {DIGEST_CACHE_KEY: digest})
     db.commit()
 
 
@@ -186,8 +195,7 @@ async def build_session_digest(chat_id: str, user_id: str, *, timeout: int = 60)
 
     def _persist(text: str, latest_seq: int) -> None:
         with SessionLocal() as db:
-            if (session := db.get(ChatSession, chat_id)) is not None:
-                _store_digest(db, session, text, latest_seq)
+            _store_digest(db, chat_id, text, latest_seq)
 
     prepared = await asyncio.to_thread(_prepare)
     if prepared is None:

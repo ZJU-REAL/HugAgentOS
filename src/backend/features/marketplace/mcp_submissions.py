@@ -20,7 +20,10 @@ from core.infra.exceptions import BadRequestError, ResourceNotFoundError
 from core.infra.time import utc_now
 from features.marketplace import edition as ml, mcp_oauth_clients, mcp_validation, mcp_versions
 from features.marketplace.models import McpMarketInstallation, McpMarketItem, McpMarketSubmission
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+
+_ALREADY_PENDING = "该 MCP 已有待审核的上架申请"
 
 
 def _active_submission_query(db: Session):
@@ -43,6 +46,15 @@ def _store_tools(db: Session, server_id: str, tools) -> None:
         source.tools_json = tools
 
 
+def _refuse_second_submission(db: Session, source_server_id: str, owner_user_id: str) -> None:
+    if _active_submission_query(db).filter(
+        McpMarketSubmission.source_server_id == source_server_id,
+        McpMarketSubmission.owner_user_id == owner_user_id,
+        McpMarketSubmission.status == "pending",
+    ).first():
+        raise BadRequestError(message=_ALREADY_PENDING)
+
+
 def _submittable(db: Session, source_server_id: str, owner_user_id: str) -> AdminMcpServer:
     row = db.query(AdminMcpServer).filter(
         AdminMcpServer.server_id == source_server_id, AdminMcpServer.owner_user_id == owner_user_id,
@@ -53,12 +65,7 @@ def _submittable(db: Session, source_server_id: str, owner_user_id: str) -> Admi
         raise BadRequestError(message="只有远程 HTTP/SSE MCP 可以申请上架")
     if (row.extra_config or {}).get("market_slug") or db.query(McpMarketInstallation.install_id).filter(McpMarketInstallation.server_id == row.server_id).first():
         raise BadRequestError(message="从 MCP 市场安装的实例不能再次申请上架")
-    if _active_submission_query(db).filter(
-        McpMarketSubmission.source_server_id == source_server_id,
-        McpMarketSubmission.owner_user_id == owner_user_id,
-        McpMarketSubmission.status == "pending",
-    ).first():
-        raise BadRequestError(message="该 MCP 已有待审核的上架申请")
+    _refuse_second_submission(db, source_server_id, owner_user_id)
     db.expunge(row)
     return row
 
@@ -85,6 +92,8 @@ async def submit_to_marketplace(
 
 
 def _record_submission(db: Session, row, tools, owner_user_id, submitter_name, category, version, summary, note, tags) -> Dict[str, Any]:
+    # The probe took up to a minute; a second click may have been recorded meanwhile.
+    _refuse_second_submission(db, row.server_id, owner_user_id)
     _store_tools(db, row.server_id, tools)
     template_url, auth_schema = mcp_validation.credential_free_connection(row)
     oauth_raw = decrypt_mcp_headers(row.headers).get(mcp_oauth_bundle_storage_key())
@@ -103,7 +112,13 @@ def _record_submission(db: Session, row, tools, owner_user_id, submitter_name, c
         status="pending", created_at=now, updated_at=now,
     )
     db.add(sub)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        if "uq_mcp_market_submissions_pending" in str(exc) or "mcp_market_submissions.source_server_id" in str(exc):
+            raise BadRequestError(message=_ALREADY_PENDING) from exc
+        raise
     db.refresh(sub)
     return submission_dict(sub)
 

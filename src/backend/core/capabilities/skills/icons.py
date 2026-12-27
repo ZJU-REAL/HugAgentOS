@@ -66,6 +66,17 @@ def _commit_change(db: Session) -> None:
     db.commit()
 
 
+def _locked_block(db: Session) -> Optional[ContentBlock]:
+    """The icon row, held until the commit: all icons share it, so each write merges its own."""
+    from core.projects.source import reserve_sqlite_writer
+
+    reserve_sqlite_writer(db)
+    return (
+        db.query(ContentBlock).filter(ContentBlock.id == ICON_BLOCK_ID)
+        .populate_existing().with_for_update().first()
+    )
+
+
 def get_skill_icons(db: Session) -> Dict[str, str]:
     """``{skill_id: icon}``; empty when absent or unreadable."""
     try:
@@ -88,7 +99,7 @@ def set_skill_icon(db: Session, skill_id: str, icon: Optional[str]) -> str:
         from core.infra.exceptions import BadRequestError
         raise BadRequestError(message=f"图标过大（上限 {MAX_ICON_LEN // 1000}KB），请换更小的图或用内置图标")
 
-    row = db.query(ContentBlock).filter(ContentBlock.id == ICON_BLOCK_ID).first()
+    row = _locked_block(db)
     icons = dict(row.payload) if (row and isinstance(row.payload, dict)) else {}
     if icon:
         icons[skill_id] = icon
@@ -105,7 +116,7 @@ def set_skill_icon(db: Session, skill_id: str, icon: Optional[str]) -> str:
 
 def delete_skill_icon(db: Session, skill_id: str) -> None:
     try:
-        row = db.query(ContentBlock).filter(ContentBlock.id == ICON_BLOCK_ID).first()
+        row = _locked_block(db)
         if row and isinstance(row.payload, dict) and skill_id in row.payload:
             icons = dict(row.payload)
             icons.pop(skill_id, None)

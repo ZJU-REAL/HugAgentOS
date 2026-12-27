@@ -24,7 +24,11 @@ class TaskService:
 
     def get(self, ident, lock=False):
         query = select(PersonalWorkItem).join(PersonalAgent).where(PersonalWorkItem.id == ident, PersonalAgent.user_id == self.user_id)
-        if lock: query = query.with_for_update()
+        if lock:
+            # The task row alone (see locked_agent for the order). Read again under the lock: this session
+            # may hold the row as it was before another transaction changed it, or changes of its own.
+            self.db.flush()
+            query = query.with_for_update(of=PersonalWorkItem, key_share=True).execution_options(populate_existing=True)
         row = self.db.scalar(query)
         if row is None: raise LookupError("Task not found")
         if self.chat_id and self.chat_id != self.context.identity.agent().chat_id:

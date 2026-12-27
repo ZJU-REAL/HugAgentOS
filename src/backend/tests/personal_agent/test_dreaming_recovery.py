@@ -1,6 +1,9 @@
 """Dreaming when things go wrong: a crashed attempt, a source that keeps failing, a failed run."""
+import asyncio
+import time
+
 from personal_agent.memory import state as memory_state, store
-from personal_agent.memory.dreaming import collect, runs
+from personal_agent.memory.dreaming import collect, pipeline, runs
 from personal_agent.models import PersonalAgent
 from tests.personal_agent.dreaming_support import (  # noqa: F401
     NOW, Script, agent, personal_agent_on, call, conversation, fact, page_text, receipt, run_view, say, sessions, tick)
@@ -52,3 +55,21 @@ def test_a_failed_run_does_not_stop_the_next_nightly_slot(agent, sessions):
     assert runs.claim(sessions, agent, NOW + 60) is None          # same day: waits for "run now"
     claimed = runs.claim(sessions, agent, NOW + 86400)            # the next night starts a new run
     assert claimed is not None and claimed[0] != run_id
+
+
+def test_an_owner_who_lost_access_is_not_due(agent, sessions, monkeypatch):
+    conversation(sessions, "Q4 预算 55 万", "好")
+    assert runs.plan(sessions, NOW)[0] == [agent]
+    monkeypatch.setattr(runs.access, "allowed", lambda _db, _user: False)
+    assert runs.plan(sessions, NOW) == ([], None)   # claim() would refuse: due again at once is a busy loop
+
+
+def test_a_due_agent_that_cannot_be_claimed_is_looked_at_later(agent, sessions):
+    conversation(sessions, "Q4 预算 55 万", "好")
+    with sessions() as db:
+        row = db.get(PersonalAgent, agent)
+        row.config = {**row.config, MEMORY_LEASE_KEY: {"owner": "another writer", "until": time.time() + 60}}
+        db.commit()
+    started = time.time()
+    assert asyncio.run(pipeline.tick(sessions=sessions, now=NOW, make_model=None)) >= started + 1
+    assert run_view(sessions)["status"] not in ("running", "done")

@@ -253,14 +253,14 @@ async def _write_session_task(data: dict, ctx: MemoryContext, *, strict: bool = 
         return 0
     try:
         from core.db.engine import SessionLocal
+        from core.db.json_merge import merge_json
         from core.db.models import ChatSession
         from core.memory.executor import run_effect
 
         def _update():
             with SessionLocal() as session:
-                if row := session.query(ChatSession).filter_by(chat_id=ctx.chat_id).first():
-                    row.extra_data = {**(row.extra_data or {}), "session_memory": task}
-                    session.commit()
+                merge_json(session, ChatSession.extra_data, ChatSession.chat_id == ctx.chat_id, {"session_memory": task})
+                session.commit()
 
         await run_effect(_update)
         await audit_record(ctx, action="write", layer="session", reason="session_task_update")

@@ -45,6 +45,8 @@ export interface ToolCall {
   outputTruncated?: boolean;
   /** 已经按需取回过完整结果，别重复请求。 */
   outputLoaded?: boolean;
+  /** The stored message this call belongs to, when an answer is joined from several for display. */
+  owner?: { messageId?: string; messageUid: string };
 }
 
 /** §13 MySpace write confirmation decision (literal counterparts of the backend's _myspace_confirm.DECISION_*). */

@@ -20,38 +20,44 @@ import asyncio
 import logging
 import time
 import uuid
-from contextlib import suppress
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import defer
 
 from core.db.engine import SessionLocal
 from core.db.models import ChatMessage, ChatRun
 from core.db.models.command import CommandTask
-from core.db.threads import run_in_session
+from core.db.threads import run_db, run_in_session
+from core.infra import change_signal
 from core.runs.constants import LIVE_STATUSES
 from personal_agent import access
 from personal_agent.computer import computer_wait
 from personal_agent.identity.config import concurrency
 from personal_agent.models import PersonalAgent, PersonalAssignment, PersonalWorkItem
+from personal_agent.conversation.router.scheduler import owner_lock
 from personal_agent.scheduling import proactive_guard, proactive_tasks
 from personal_agent.worker import activation, inputs, settle
 from core.sandbox.constants import COMMAND_LIVE_STATUSES
 from personal_agent.constants import (
     ACTIVATION_RETRY_NOTE, BACKGROUND_LIMIT_S, COMPUTER_APPROVAL_KINDS, HANDOVER_STATUSES, INPUTS_BATCH,
-    PROACTIVE_INTERRUPTED_NOTE, PROACTIVE_REVOKED_NOTE, TASK_TERMINAL_STATUSES,
+    PROACTIVE_INTERRUPTED_NOTE, PROACTIVE_REVOKED_NOTE, TASK_TERMINAL_STATUSES, TASKS_SIGNAL,
 )
 
 log = logging.getLogger(__name__)
 MAX_ACTIVE_RUNS = 24
-CLAIM_INTERVAL_SEC = 0.3
+# The loop claims when claim_signals announces work, and at least this often for what no commit announces.
+CLAIM_INTERVAL_SEC = 5.0
+_RETRY_SEC = 0.3
 STEP_INTERVAL_SEC = 1.0
 # Consecutive failed steps of one Assignment before its task fails instead of retrying every second.
 STEP_FAILURES = 5
 MAINTENANCE_INTERVAL_SEC = 60
 TASK_LEASE_SEC = 90
 _LEASE_RENEW_SEC = 15
+# Command completions core has yet to deliver to the session.
+_NOTICE_OPEN = ("pending", "reserved")
 
 
 @dataclass
@@ -88,9 +94,11 @@ def last_reply(db, asg):
 
 
 def commands_of(db, chat_id):
+    """The session's commands that still run or whose completion was not delivered yet."""
     return [{"task_id": row.task_id, "command": row.command, "status": row.status, "notice": row.notice_status}
             for row in db.query(CommandTask.task_id, CommandTask.command, CommandTask.status, CommandTask.notice_status)
-            .filter(CommandTask.chat_id == chat_id).all()]
+            .filter(CommandTask.chat_id == chat_id, or_(CommandTask.status.in_(COMMAND_LIVE_STATUSES),
+                    CommandTask.notice_status.in_(_NOTICE_OPEN))).all()]
 
 
 def steer_id(message_id, run_id):
@@ -104,8 +112,9 @@ def _approved_payloads(db, ident):
 
 
 def _consume_payload(db, ident, digest):
-    """Drop one dispatched action; False when the task now waits for the user."""
-    row = db.get(PersonalWorkItem, ident)
+    """Drop one dispatched action. The digests still approved, none when the task now waits for the user."""
+    # Locked: an instruction of the user may void the approvals while the action runs.
+    row = db.scalar(select(PersonalWorkItem).where(PersonalWorkItem.id == ident).with_for_update(key_share=True))
     state = dict(row.checkpoint or {})
     remaining = dict(state.get("approved_action_payloads", {})); remaining.pop(digest, None)
     from personal_agent.tasks.worker import waits_only_on_its_question
@@ -113,7 +122,7 @@ def _consume_payload(db, ident, digest):
         # The question was asked while this action waited for approval; the action has now run.
         state.pop("task_wait_reason", None); state.pop("pending_question", None)
     state["approved_action_payloads"] = remaining; row.checkpoint = state; db.commit()
-    return not (state.get("pending_approval") or state.get("task_wait_reason"))
+    return set() if state.get("pending_approval") or state.get("task_wait_reason") else set(remaining)
 
 
 async def dispatch_approved(ident, uid):
@@ -124,9 +133,12 @@ async def dispatch_approved(ident, uid):
     if not payloads: return
     tools = []
     from personal_agent.tools.email import register_email_tools
-    register_email_tools(tools, ident, uid)
+    await run_db(register_email_tools, tools, ident, uid)
     functions = {tool.name: tool._func for tool in tools}
+    approved = set(payloads)
     for digest, action in payloads.items():
+        # Voided or decided anew since: it no longer runs from here.
+        if digest not in approved: continue
         if action["kind"] == "email.send":
             await functions["pa_email_send"](action["to"], action["subject"], action["body"],
                 [item["path"] for item in action.get("attachments", [])], action.get("reply_to_uid", ""))
@@ -137,7 +149,7 @@ async def dispatch_approved(ident, uid):
             # The stored identity, not a rebuilt one: its fingerprint is what the user approved.
             from personal_agent.computer.computer import replay
             await replay(ident, uid, action)
-        if not await run_in_session(_consume_payload, ident, digest): break
+        approved = await run_in_session(_consume_payload, ident, digest)
 
 
 class Executor:
@@ -149,6 +161,8 @@ class Executor:
         self.busy = {}
         self.failures = {}
         self.running = 0
+        # The last claim passed over a row somebody held: look again soon, its release announces nothing.
+        self.contended = False
         self.stopping = False
         self.identity = "pa-worker-" + uuid.uuid4().hex
 
@@ -179,45 +193,56 @@ class Executor:
         and may take one extra slot when the owner's slots are full (§6.4)."""
         with SessionLocal() as db:
             waiting = select(PersonalWorkItem.agent_id).where(PersonalWorkItem.status == "queued").distinct()
-            agents = db.scalars(select(PersonalAgent).where(PersonalAgent.status == "ready", PersonalAgent.id.in_(waiting)).order_by(PersonalAgent.created_at)).all()
-            for agent in agents:
+            owners = db.execute(select(PersonalAgent.id, PersonalAgent.user_id).where(PersonalAgent.status == "ready",
+                PersonalAgent.id.in_(waiting)).order_by(PersonalAgent.created_at)).all()
+            self.contended = False
+            for agent_id, uid in owners:
                 # Queued work waits while the owner's Personal Agent permission is revoked.
-                if not access.allowed(db, agent.user_id): continue
-                # Lock the owner while counting/claiming: limits span all workers.
-                db.refresh(agent, with_for_update=True)
-                if agent.status != "ready": continue
-                live = db.scalars(select(PersonalAssignment.slot).where(PersonalAssignment.agent_id == agent.id,
-                    PersonalAssignment.status == "running", PersonalAssignment.lease_until > time.time())).all()
-                used, extra = sum(slot == "task" for slot in live), "follow_up" in live
-                limit = concurrency(agent.config)
-                if used >= limit and extra:
-                    # Not even a follow-up fits: the queue need not be read.
-                    db.commit()
-                    continue
-                queued = db.scalars(select(PersonalWorkItem).where(PersonalWorkItem.agent_id == agent.id,
-                    PersonalWorkItem.status == "queued").order_by(PersonalWorkItem.created_at).limit(50)).all()
-                ran = set(db.scalars(select(PersonalAssignment.work_item_id).where(
-                    PersonalAssignment.work_item_id.in_([row.id for row in queued]))).all())
-                follow_ups = {row.id for row in queued if row.id in ran and inputs.unread(db, row)}
-                from personal_agent.scheduling.schedules import is_proactive
-                # Follow-ups first; a proactive task, which nobody waits for, after the user's own tasks.
-                for row in sorted(queued, key=lambda row: (row.id not in follow_ups, is_proactive(row))):
-                    if used < limit: slot = "task"
-                    elif row.id in follow_ups and not extra: slot = "follow_up"
-                    else: continue
-                    row = db.scalar(select(PersonalWorkItem).where(PersonalWorkItem.id == row.id,
-                        PersonalWorkItem.status == "queued").with_for_update(skip_locked=True))
-                    if row is None: continue
-                    from personal_agent.tasks.task_threads import sync_thread
-                    session = sync_thread(db, row, agent.user_id)
-                    asg = PersonalAssignment(id="pa_asg_" + uuid.uuid4().hex, work_item_id=row.id, agent_id=agent.id,
-                        chat_id=session.chat_id, status="running", slot=slot, owner=self.identity,
-                        lease_until=time.time() + TASK_LEASE_SEC)
-                    db.add(asg)
-                    row.status, row.owner, row.run_id, row.lease_until = "running", self.identity, asg.id, asg.lease_until
-                    db.commit()
-                    return asg.id
-                db.commit()
+                if not access.allowed(db, uid): continue
+                # Lock the owner while counting/claiming: limits span all workers. An owner whose row is held
+                # is passed over, so one long transaction (Dreaming collecting its sources) holds up nobody else.
+                agent = db.scalar(owner_lock(agent_id))
+                if agent is None: self.contended = True
+                asg_id = self._claim_for(db, agent) if agent is not None and agent.status == "ready" else None
+                if asg_id: return asg_id
+                # Lets go of this owner's row before the next one is looked at.
+                db.rollback()
+        return None
+
+    def _claim_for(self, db, agent):
+        """Claim this owner's next task, committed; None when nothing fits. ``agent`` is locked."""
+        live = db.scalars(select(PersonalAssignment.slot).where(PersonalAssignment.agent_id == agent.id,
+            PersonalAssignment.status == "running", PersonalAssignment.lease_until > time.time())).all()
+        used, extra = sum(slot == "task" for slot in live), "follow_up" in live
+        limit = concurrency(agent.config)
+        # Not even a follow-up fits: the queue need not be read.
+        if used >= limit and extra: return None
+        queued = db.scalars(select(PersonalWorkItem).where(PersonalWorkItem.agent_id == agent.id,
+            PersonalWorkItem.status == "queued").order_by(PersonalWorkItem.created_at).limit(50)).all()
+        ran = set(db.scalars(select(PersonalAssignment.work_item_id).where(
+            PersonalAssignment.work_item_id.in_([row.id for row in queued]))).all())
+        follow_ups = {row.id for row in queued if row.id in ran and inputs.unread(db, row)}
+        from personal_agent.scheduling.schedules import is_proactive
+        # Follow-ups first; a proactive task, which nobody waits for, after the user's own tasks.
+        for row in sorted(queued, key=lambda row: (row.id not in follow_ups, is_proactive(row))):
+            if used < limit: slot = "task"
+            elif row.id in follow_ups and not extra: slot = "follow_up"
+            else: continue
+            ident = row.id
+            row = db.scalar(select(PersonalWorkItem).where(PersonalWorkItem.id == ident, PersonalWorkItem.status == "queued")
+                .with_for_update(skip_locked=True, key_share=True).execution_options(populate_existing=True))
+            if row is None:
+                self.contended = True
+                continue
+            from personal_agent.tasks.task_threads import sync_thread
+            session = sync_thread(db, row, agent.user_id)
+            asg = PersonalAssignment(id="pa_asg_" + uuid.uuid4().hex, work_item_id=row.id, agent_id=agent.id,
+                chat_id=session.chat_id, status="running", slot=slot, owner=self.identity,
+                lease_until=time.time() + TASK_LEASE_SEC)
+            db.add(asg)
+            row.status, row.owner, row.run_id, row.lease_until = "running", self.identity, asg.id, asg.lease_until
+            db.commit()
+            return asg.id
         return None
 
     def _begin(self, asg_id):
@@ -232,8 +257,8 @@ class Executor:
         """The task may run now; otherwise it waits for the user or the computer and the Assignment ends."""
         from personal_agent.tasks.worker import blocked, wait_for_user
         with SessionLocal() as db:
-            asg = db.get(PersonalAssignment, asg_id)
-            row = db.scalar(select(PersonalWorkItem).where(PersonalWorkItem.id == asg.work_item_id).with_for_update())
+            asg = db.scalar(select(PersonalAssignment).where(PersonalAssignment.id == asg_id).with_for_update())
+            row = db.scalar(select(PersonalWorkItem).where(PersonalWorkItem.id == asg.work_item_id).with_for_update(key_share=True))
             if asg.owner != self.identity: return False
             if row.run_id != asg.id or row.status != "running":
                 # Cancelled or paused while approved actions were dispatched.
@@ -255,7 +280,38 @@ class Executor:
             task = db.get(PersonalWorkItem, task_id)
             if is_proactive(task): proactive_guard.take(task.agent_id, task.id)
 
+    def _renew(self, asg_id):
+        """Extend the lease of an Assignment this process still works on; False once it is not ours."""
+        with SessionLocal() as db:
+            asg = db.scalar(select(PersonalAssignment).where(PersonalAssignment.id == asg_id).with_for_update())
+            if asg is None or asg.status != "running" or asg.owner != self.identity: return False
+            task = db.scalar(select(PersonalWorkItem).where(PersonalWorkItem.id == asg.work_item_id).with_for_update(key_share=True))
+            if task.status != "running" or task.run_id != asg.id: return False
+            asg.lease_until = task.lease_until = time.time() + TASK_LEASE_SEC
+            db.commit()
+            return True
+
+    @asynccontextmanager
+    async def renewing(self, asg_id):
+        """Keep the lease while an Assignment is launched or acted on. Approved actions, staged files and a
+        new computer can take minutes, and ``observe``, which renews it otherwise, does not run meanwhile."""
+        async def beat():
+            while True:
+                await asyncio.sleep(_LEASE_RENEW_SEC)
+                try:
+                    if not await asyncio.to_thread(self._renew, asg_id): return
+                except Exception as exc:  # noqa: BLE001 - tried again before the lease ends
+                    log.warning("Personal assignment lease not renewed (%s)", type(exc).__name__)
+        renewal = asyncio.create_task(beat())
+        try:
+            yield
+        finally:
+            renewal.cancel()
+
     async def launch(self, asg_id):
+        async with self.renewing(asg_id): await self._launch(asg_id)
+
+    async def _launch(self, asg_id):
         try:
             started = await asyncio.to_thread(self._begin, asg_id)
             if started is None: return
@@ -286,86 +342,101 @@ class Executor:
             await self.start_run(accepted)
 
     def observe(self, asg_id):
+        """What to do next for one Assignment. Most looks, one a second for each running task, find nothing:
+        they lock and write nothing. Whatever is to be changed or done is decided again under the locks."""
         with SessionLocal() as db:
-            asg = db.scalar(select(PersonalAssignment).where(PersonalAssignment.id == asg_id).with_for_update())
-            if asg is None or asg.status != "running" or asg.owner != self.identity:
-                return Step("gone")
-            task = db.scalar(select(PersonalWorkItem).where(PersonalWorkItem.id == asg.work_item_id).with_for_update())
-            agent = db.get(PersonalAgent, task.agent_id)
-            base = dict(assignment_id=asg.id, task_id=task.id, user_id=agent.user_id, chat_id=asg.chat_id,
-                        box=agent.sandbox_session_id, goal=task.goal)
-            run = latest_run(db, asg.chat_id)
-            live = run if run is not None and run.status in LIVE_STATUSES else None
-            if task.status == "running" and task.run_id != asg.id:
-                # Another Assignment runs the task now and owns whatever runs on its session.
-                return Step("stop", **base)
-            from personal_agent.scheduling.schedules import is_proactive
-            if task.status == "running" and is_proactive(task) and proactive_tasks.revoked(db, agent):
-                # Nobody asked for this task, and the owner may no longer have the agent work: stop it now,
-                # not at the end of its run. An ordinary task finishes the run the user started.
-                proactive_tasks.cancel(db, task, PROACTIVE_REVOKED_NOTE)
-                db.commit()
-                proactive_tasks.settled(agent.id, "task_failed")
-            if task.status != "running" or task.run_id != asg.id:
-                return Step("stop", run_id=live.run_id if live else "",
-                            commands=[c for c in commands_of(db, asg.chat_id) if c["status"] in COMMAND_LIVE_STATUSES], **base)
-            now = time.time()
-            # Looked at every second, renewed every _LEASE_RENEW_SEC: the rest of the looks write nothing.
-            if min(asg.lease_until or 0, task.lease_until or 0) < now + TASK_LEASE_SEC - _LEASE_RENEW_SEC:
-                asg.lease_until = task.lease_until = now + TASK_LEASE_SEC
-            if run is not None and run.status in ("failed", "cancelled", "needs_attention"):
-                # Input steered into a run that died before its boundary is delivered again.
-                lost = settle.undelivered_steers(db, run.run_id)
-                if lost: inputs.unconsume(task, lost)
-            updates = inputs.unread(db, task)[:INPUTS_BATCH]
+            with db.no_autoflush:
+                step = self._look(db, asg_id, locked=False)
+                changed = any(db.is_modified(row) for row in db.dirty)
+            if step.kind == "gone" or (step.kind == "wait" and not changed): return step
+            db.rollback()
+            return self._look(db, asg_id, locked=True)
 
-            def found(kind, **extra):
-                db.commit()
-                return Step(kind, **extra, **base)
+    def _look(self, db, asg_id, *, locked):
+        # Without the locks nothing is committed: ``observe`` rolls back what such a look changed.
+        query = select(PersonalAssignment).where(PersonalAssignment.id == asg_id)
+        asg = db.scalar(query.with_for_update() if locked else query)
+        if asg is None or asg.status != "running" or asg.owner != self.identity:
+            return Step("gone")
+        query = select(PersonalWorkItem).where(PersonalWorkItem.id == asg.work_item_id)
+        task = db.scalar(query.with_for_update(key_share=True) if locked else query)
+        # Without its config, which can hold an uploaded avatar.
+        agent = db.get(PersonalAgent, task.agent_id, options=[defer(PersonalAgent.config)])
+        base = dict(assignment_id=asg.id, task_id=task.id, user_id=agent.user_id, chat_id=asg.chat_id,
+                    box=agent.sandbox_session_id, goal=task.goal)
+        run = latest_run(db, asg.chat_id)
+        live = run if run is not None and run.status in LIVE_STATUSES else None
+        if task.status == "running" and task.run_id != asg.id:
+            # Another Assignment runs the task now and owns whatever runs on its session.
+            return Step("stop", **base)
+        from personal_agent.scheduling.schedules import is_proactive
+        if task.status == "running" and is_proactive(task) and proactive_tasks.revoked(db, agent):
+            # Nobody asked for this task, and the owner may no longer have the agent work: stop it now,
+            # not at the end of its run. An ordinary task finishes the run the user started.
+            if not locked: return Step("stop", **base)
+            proactive_tasks.cancel(db, task, PROACTIVE_REVOKED_NOTE)
+            db.commit()
+            proactive_tasks.settled(agent.id, "task_failed")
+        if task.status != "running" or task.run_id != asg.id:
+            return Step("stop", run_id=live.run_id if live else "",
+                        commands=[c for c in commands_of(db, asg.chat_id) if c["status"] in COMMAND_LIVE_STATUSES], **base)
+        now = time.time()
+        # Looked at every second, renewed every _LEASE_RENEW_SEC: the rest of the looks write nothing.
+        if min(asg.lease_until or 0, task.lease_until or 0) < now + TASK_LEASE_SEC - _LEASE_RENEW_SEC:
+            asg.lease_until = task.lease_until = now + TASK_LEASE_SEC
+        if run is not None and run.status in ("failed", "cancelled", "needs_attention"):
+            # Input steered into a run that died before its boundary is delivered again.
+            lost = settle.undelivered_steers(db, run.run_id)
+            if lost: inputs.unconsume(task, lost)
+        updates = inputs.unread(db, task)[:INPUTS_BATCH]
 
-            if live:
-                asg.run_id, asg.idle_since = live.run_id, None
-                return found("steer" if updates else "wait", run_id=live.run_id, updates=updates,
-                             artifact_ids=inputs.new_attachments(task))
-            # Runs of this Assignment: its activations, core's handoffs and command wakes.
-            # A failure is handled before new input, which the retry then carries.
-            ours = run is not None and run.created_at >= asg.created_at
-            if ours and run.status in ("failed", "needs_attention"):
-                unknown = run.status == "needs_attention"
-                reason = run.failure_reason or ""
-                if not unknown and settle.transient(reason):
-                    if asg.retry_at is None and not settle.schedule_retry(asg):
-                        return found("fail", reason=reason)
-                    if asg.retry_at is not None and asg.retry_at <= now:
-                        return found("retry", reason=reason[:200])
-                    return found("wait")
-                return found("needs_attention" if unknown else "fail", reason=reason)
-            if ours and run.status == "cancelled":
-                return found("cancelled")
-            if updates:
-                return found("wake")
-            commands = commands_of(db, asg.chat_id)
-            if any(c["notice"] in ("pending", "reserved") for c in commands):
-                # Core wakes the session with the completion (commands/delivery.prepare).
+        def found(kind, **extra):
+            if locked: db.commit()
+            return Step(kind, **extra, **base)
+
+        if live:
+            asg.run_id, asg.idle_since = live.run_id, None
+            return found("steer" if updates else "wait", run_id=live.run_id, updates=updates,
+                         artifact_ids=inputs.new_attachments(task))
+        # Runs of this Assignment: its activations, core's handoffs and command wakes.
+        # A failure is handled before new input, which the retry then carries.
+        ours = run is not None and run.created_at >= asg.created_at
+        if ours and run.status in ("failed", "needs_attention"):
+            unknown = run.status == "needs_attention"
+            reason = run.failure_reason or ""
+            if not unknown and settle.transient(reason):
+                if asg.retry_at is None and not settle.schedule_retry(asg):
+                    return found("fail", reason=reason)
+                if asg.retry_at is not None and asg.retry_at <= now:
+                    return found("retry", reason=reason[:200])
                 return found("wait")
-            running = [c for c in commands if c["status"] in COMMAND_LIVE_STATUSES]
-            if running and not settle.hands_over(task, asg):
-                asg.idle_since = asg.idle_since or now
-                over = now - asg.idle_since >= BACKGROUND_LIMIT_S
-                return found("budget" if over else "wait", commands=running)
-            report = settle.report_of(task, asg).get("status")
-            if not ours and not report:
-                # Only an earlier Assignment's run is there (a crash before this one's
-                # activation, or a wake it adopted): this Assignment has not run yet.
-                return found("wake")
-            text = "" if report in ("ready", "dropped") else last_reply(db, asg)
-            return found("settle", text=text, final=report in HANDOVER_STATUSES | {"waiting"})
+            return found("needs_attention" if unknown else "fail", reason=reason)
+        if ours and run.status == "cancelled":
+            return found("cancelled")
+        if updates:
+            return found("wake")
+        commands = commands_of(db, asg.chat_id)
+        if any(c["notice"] in _NOTICE_OPEN for c in commands):
+            # Core wakes the session with the completion (commands/delivery.prepare).
+            return found("wait")
+        running = [c for c in commands if c["status"] in COMMAND_LIVE_STATUSES]
+        if running and not settle.hands_over(task, asg):
+            asg.idle_since = asg.idle_since or now
+            over = now - asg.idle_since >= BACKGROUND_LIMIT_S
+            return found("budget" if over else "wait", commands=running)
+        report = settle.report_of(task, asg).get("status")
+        if not ours and not report:
+            # Only an earlier Assignment's run is there (a crash before this one's
+            # activation, or a wake it adopted): this Assignment has not run yet.
+            return found("wake")
+        text = "" if report in ("ready", "dropped") else last_reply(db, asg)
+        return found("settle", text=text, final=report in HANDOVER_STATUSES | {"waiting"})
 
     def _settle(self, asg_id, action, *args, **kwargs):
         with SessionLocal() as db:
             asg = db.scalar(select(PersonalAssignment).where(PersonalAssignment.id == asg_id).with_for_update())
             if asg is None or asg.status != "running" or asg.owner != self.identity: return
-            task = db.scalar(select(PersonalWorkItem).where(PersonalWorkItem.id == asg.work_item_id).with_for_update())
+            task = db.scalar(select(PersonalWorkItem).where(PersonalWorkItem.id == asg.work_item_id).with_for_update(key_share=True))
             # A run of the task is over: what its command line changed in the persona and the memory is put back.
             proactive_guard.close(db, task)
             if task.status != "running" or task.run_id != asg.id:
@@ -403,9 +474,9 @@ class Executor:
 
     def _end(self, asg_id, reason):
         with SessionLocal() as db:
-            asg = db.get(PersonalAssignment, asg_id)
+            asg = db.scalar(select(PersonalAssignment).where(PersonalAssignment.id == asg_id).with_for_update())
             if asg is not None and asg.status == "running" and asg.owner == self.identity:
-                task = db.get(PersonalWorkItem, asg.work_item_id)
+                task = db.scalar(select(PersonalWorkItem).where(PersonalWorkItem.id == asg.work_item_id).with_for_update(key_share=True))
                 proactive_guard.close(db, task)
                 self._tell_guard(db, task)
                 settle.end(asg, reason)
@@ -432,6 +503,9 @@ class Executor:
         s = await asyncio.to_thread(self.observe, asg_id)
         if s.kind in ("gone", "wait"):
             return
+        async with self.renewing(asg_id): await self._act(asg_id, s)
+
+    async def _act(self, asg_id, s):
         if s.kind == "stop":
             await self.halt(s)
             await asyncio.to_thread(self._end, asg_id, "stopped")
@@ -480,7 +554,7 @@ class Executor:
             delivered.append(message_id)
 
         def _consume(db):
-            task = db.scalar(select(PersonalWorkItem).where(PersonalWorkItem.id == s.task_id).with_for_update())
+            task = db.scalar(select(PersonalWorkItem).where(PersonalWorkItem.id == s.task_id).with_for_update(key_share=True))
             if task.run_id != s.assignment_id: return
             inputs.consume(task, delivered)
             if len(delivered) == len(s.updates):
@@ -519,32 +593,46 @@ class Executor:
         from personal_agent.tasks import worker as states
         with SessionLocal() as db:
             now = time.time()
-            # Fence recovery against other recoverers and claimers until the commit below.
-            rows = db.scalars(select(PersonalAssignment).where(PersonalAssignment.status == "running",
-                PersonalAssignment.lease_until < now).with_for_update(skip_locked=True)).all()
-            for asg in rows:
-                task = db.scalar(select(PersonalWorkItem).where(PersonalWorkItem.id == asg.work_item_id).with_for_update())
-                if task.status != "running" or task.run_id != asg.id:
-                    settle.stopped(asg)
-                    continue
-                run = latest_run(db, asg.chat_id)
-                if run is not None and run.status == "needs_attention" and run.created_at >= asg.created_at:
-                    # Same outcome as the step path: an unknown tool effect waits for the user.
-                    settle.failed(db, asg, task, run.failure_reason or "", unknown=True)
-                    continue
-                if run is not None and (run.status in LIVE_STATUSES
-                                        or (run.status == "completed" and run.created_at >= asg.created_at)):
-                    asg.owner = task.owner = self.identity
-                    asg.lease_until = task.lease_until = now + TASK_LEASE_SEC
-                    continue
-                settle.restarted(db, asg, task)
+            # What this process is launching or acting on is alive, however late its lease: see ``renewing``.
+            idents = db.scalars(select(PersonalAssignment.id).where(PersonalAssignment.status == "running",
+                PersonalAssignment.lease_until < now, PersonalAssignment.id.not_in(list(self.busy)))).all()
             # Tasks a previous version of this module ran have no Assignment.
             active = select(PersonalAssignment.work_item_id).where(PersonalAssignment.status == "running")
-            for task in db.scalars(select(PersonalWorkItem).where(PersonalWorkItem.status == "running",
-                    PersonalWorkItem.lease_until < now, PersonalWorkItem.id.notin_(active)).with_for_update(skip_locked=True)).all():
+            orphans = (PersonalWorkItem.status == "running", PersonalWorkItem.lease_until < now, PersonalWorkItem.id.notin_(active))
+            tasks = db.scalars(select(PersonalWorkItem.id).where(*orphans)).all()
+            db.rollback()
+            # One Assignment, one transaction: settling writes to its owner's conversation, and a transaction
+            # that went on to lock another task while holding that one could deadlock.
+            for ident in idents:
+                # Fence recovery against other recoverers and claimers until the commit below.
+                asg = db.scalar(select(PersonalAssignment).where(PersonalAssignment.id == ident, PersonalAssignment.status == "running",
+                    PersonalAssignment.lease_until < now).with_for_update(skip_locked=True))
+                if asg is not None: self._recover(db, asg, now)
+                db.commit()
+            for ident in tasks:
+                task = db.scalar(select(PersonalWorkItem).where(PersonalWorkItem.id == ident, *orphans)
+                    .with_for_update(skip_locked=True, key_share=True))
                 # An interrupted model run can have unknown external effects.
-                states.interrupt(db, task, "执行进程中断。请检查已执行的操作后继续。")
-            db.commit()
+                if task is not None: states.interrupt(db, task, "执行进程中断。请检查已执行的操作后继续。")
+                db.commit()
+
+    def _recover(self, db, asg, now):
+        """Take over or end one Assignment whose lease ran out. ``asg`` is locked; the caller commits."""
+        task = db.scalar(select(PersonalWorkItem).where(PersonalWorkItem.id == asg.work_item_id).with_for_update(key_share=True))
+        if task.status != "running" or task.run_id != asg.id:
+            settle.stopped(asg)
+            return
+        run = latest_run(db, asg.chat_id)
+        if run is not None and run.status == "needs_attention" and run.created_at >= asg.created_at:
+            # Same outcome as the step path: an unknown tool effect waits for the user.
+            settle.failed(db, asg, task, run.failure_reason or "", unknown=True)
+            return
+        if run is not None and (run.status in LIVE_STATUSES
+                                or (run.status == "completed" and run.created_at >= asg.created_at)):
+            asg.owner = task.owner = self.identity
+            asg.lease_until = task.lease_until = now + TASK_LEASE_SEC
+            return
+        settle.restarted(db, asg, task)
 
     async def loop(self):
         from personal_agent.health import HealthEntry
@@ -553,7 +641,10 @@ class Executor:
         last_maintenance = 0
         last_computer_check = 0
         last_step = 0
+        last_claim = 0
+        gate = change_signal.Gate(TASKS_SIGNAL)
         while not self.stopping:
+            seen = gate.signal.version
             if health.beat_due: await asyncio.to_thread(health.beat)
             for ident, task in list(self.busy.items()):
                 if task.done():
@@ -574,17 +665,24 @@ class Executor:
                     for ident in owned:
                         if ident not in self.busy:
                             self.busy[ident] = asyncio.create_task(self.step(ident))
-                if self.running < MAX_ACTIVE_RUNS:
+                version = gate.moved()
+                if self.running < MAX_ACTIVE_RUNS and (
+                        version is not None or time.monotonic() - last_claim >= CLAIM_INTERVAL_SEC):
                     ident = await asyncio.to_thread(self.claim)
                     if ident:
                         self.running += 1
                         self.busy[ident] = asyncio.create_task(self.launch(ident))
                         continue
+                    # A row somebody held is asked for again at the next step, not after the whole interval.
+                    last_claim = time.monotonic() - (CLAIM_INTERVAL_SEC if self.contended else 0)
+                    if version is not None: gate.settle(version)
                 if health.recovering: await asyncio.to_thread(health.ok)
             except Exception as exc:
                 log.warning("Personal worker cycle failed (%s)", type(exc).__name__)
                 await asyncio.to_thread(health.error, f"{type(exc).__name__}: {exc}")
-            await asyncio.sleep(CLAIM_INTERVAL_SEC)
+                await asyncio.sleep(_RETRY_SEC)
+                continue
+            await gate.signal.wait(seen, deadline=last_step + STEP_INTERVAL_SEC)
 
 
 executor = Executor()

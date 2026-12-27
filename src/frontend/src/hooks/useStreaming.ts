@@ -115,7 +115,8 @@ generateSummary: (chatId: string) => Promise<void>
   // 「别处在跑」的运行列表本来就在按会话状态节拍刷新，这条会话出现在里面就接上它的流，
   // 不再为每条打开的会话单独轮询 /active-run。屏幕上开着的侧边对话同样要接。
   // 本地没流、服务端也没在跑、最后一条助手气泡却还挂着 isStreaming（断流后那一轮在服务端
-  // 结束了）：也走一次 attach，让它按服务端终态把气泡收掉。
+  // 结束了）：也走一次 attach，让它按服务端终态把气泡收掉。发出的插话还没被读取时同理：
+  // 那一轮若已结束，插话退回成可编辑的待发送卡片。
   // 后台标签页不必占着这一发：切回来时运行列表会立刻刷新一次。
   useEffect(() => subscribeRunningChatsRefresh((running) => {
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
@@ -126,7 +127,8 @@ generateSummary: (chatId: string) => Promise<void>
       const msgs = state.store.chats[cid]?.messages;
       const last = msgs?.[msgs.length - 1];
       const staleBubble = last?.role === 'assistant' && !!last.isStreaming;
-      if (running.has(cid) || staleBubble) void recovery.attachServerStartedRun(cid);
+      const unreadSteer = state.queuedMessages[cid]?.status === 'steering';
+      if (running.has(cid) || staleBubble || unreadSteer) void recovery.attachServerStartedRun(cid);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), []);

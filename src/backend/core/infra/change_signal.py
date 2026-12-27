@@ -90,9 +90,9 @@ class Signal:
             self._waiters.add(entry)
         try:
             timeout = None if deadline is None else max(0.0, deadline - time.monotonic())
-            await asyncio.wait_for(future, timeout)
-        except asyncio.TimeoutError:
-            pass
+            # Not wait_for: before Python 3.12 it drops a cancellation that arrives together with
+            # the wake-up, and a loop that waits here would then never stop.
+            await asyncio.wait({future}, timeout=timeout)
         finally:
             with _lock:
                 self._waiters.discard(entry)

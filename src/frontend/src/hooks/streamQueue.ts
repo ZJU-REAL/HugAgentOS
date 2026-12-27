@@ -16,6 +16,17 @@ function isChatOnScreen(chatId: string): boolean {
   return useChatStore.getState().currentChatId === chatId || isConversationMounted(chatId);
 }
 
+/** Hand a card the backend no longer owns back to the user: editable, under a new steer id. */
+function backToQueue(card: QueuedChatMessage): QueuedChatMessage {
+  return {
+    ...card,
+    id: `steer_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+    status: 'queued',
+    targetRunId: undefined,
+    durableStatus: undefined,
+  };
+}
+
 export function createStreamQueue(ctx: Pick<StreamingContext, 'abortControllersRef' | 'smartSend'>) {
 
 
@@ -28,8 +39,11 @@ export function createStreamQueue(ctx: Pick<StreamingContext, 'abortControllersR
       message.info(t('当前运行模式暂不支持追加消息'));
       return;
     }
-    if (state.queuedMessages[chatId]) {
-      message.info(t('已有一条待发送消息，请先编辑或删除'));
+    const waiting = state.queuedMessages[chatId];
+    if (waiting) {
+      message.info(waiting.status === 'queued'
+        ? t('已有一条待发送消息，请先编辑或删除')
+        : t('上一条消息还没有被读取，请稍后再发'));
       return;
     }
     const queued: QueuedChatMessage = createQueuedChatTurn({
@@ -99,7 +113,11 @@ export function createStreamQueue(ctx: Pick<StreamingContext, 'abortControllersR
 
     // The backend still owns an accepted/claimed durable instruction. Do not
     // turn it into a new local send merely because the source SSE ended.
-    if (queued.status === 'steering' && queued.targetRunId) return;
+    // If the run is over and nothing took the instruction, it comes back as a card.
+    if (queued.status === 'steering' && queued.targetRunId) {
+      void recoverUnappliedSteer(chatId, queued.id, queued.targetRunId);
+      return;
+    }
 
     if (autoSend && isChatOnScreen(chatId)) {
       sendQueuedAsNextTurn(chatId, queued);
@@ -112,6 +130,28 @@ export function createStreamQueue(ctx: Pick<StreamingContext, 'abortControllersR
         status: 'queued',
       }));
     }
+  }
+
+
+  /** A steer whose run ended (stopped, failed) before reading it must not look sent forever. */
+  async function recoverUnappliedSteer(chatId: string, steerId: string, runId: string) {
+    let item: Awaited<ReturnType<typeof getChatRunSteers>>[number] | undefined;
+    try {
+      const active = await getActiveChatRun(chatId, useAuthStore.getState().authUser?.user_id);
+      if (active?.status === 'running' || active?.status === 'pending') return;
+      item = (await getChatRunSteers(runId, chatId)).find((entry) => entry.steer_id === steerId);
+    } catch {
+      return; // unknown state: the idle check asks again
+    }
+    const isCurrent = () => useChatStore.getState().queuedMessages[chatId]?.id === steerId;
+    if (!isCurrent()) return;
+    if (item?.status === 'applied') {
+      await reloadChatHistory(chatId);
+      if (isCurrent()) useChatStore.getState().setQueuedMessage(chatId, null);
+      return;
+    }
+    void withdrawChatRunSteer(runId, steerId, chatId).catch(() => { /* its run is over; nothing will read it */ });
+    useChatStore.getState().updateQueuedMessage(chatId, backToQueue);
   }
 
 
@@ -272,13 +312,7 @@ export function createStreamQueue(ctx: Pick<StreamingContext, 'abortControllersR
       } else {
         // cancelled / superseded are no longer owned by the backend worker;
         // restore an editable local card instead of silently dropping text.
-        useChatStore.getState().updateQueuedMessage(chatId, (current) => ({
-          ...current,
-          id: `steer_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
-          status: 'queued',
-          targetRunId: undefined,
-          durableStatus: undefined,
-        }));
+        useChatStore.getState().updateQueuedMessage(chatId, backToQueue);
       }
     } catch {
       // A status-read outage does not change whether the instruction was

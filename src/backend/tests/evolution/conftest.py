@@ -34,15 +34,19 @@ def pytest_configure(config):
 
 # Modules that hold their own reference to ``SessionLocal``.
 _SESSION_OWNERS = (
+    "core.evolution.backfill",
     "core.evolution.cycle.activation",
     "core.evolution.cycle.candidate_records",
     "core.evolution.cycle.episode_views",
     "core.evolution.cycle.profile_release",
     "core.evolution.cycle.skill_release",
+    "core.evolution.cycle.trigger",
+    "core.evolution.cycle.undo",
     "core.evolution.evidence.trace_assembler",
     "core.evolution.evidence.trace_store",
     "core.evolution.profiles.personal",
     "core.evolution.profiles.personal_review",
+    "core.evolution.profiles.prefs",
     "core.evolution.profiles.user_settings",
     "core.evolution.settlement.settlement_store",
 )
@@ -75,6 +79,12 @@ def db_factory(monkeypatch):
     tables += [
         models.AdminSkill.__table__,
         models.AdminSkillVersion.__table__,
+        models.ChatMessage.__table__,
+        models.ChatSession.__table__,
+        models.SystemConfig.__table__,
+        models.ToolCallLog.__table__,
+        models.UserAgent.__table__,
+        models.UserShadow.__table__,
         # Skill and profile writes move the capability revision kept here.
         models.ContentBlock.__table__,
     ]

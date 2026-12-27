@@ -6,6 +6,7 @@ import uuid
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from sqlalchemy import or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from core.chat import mode_seed, mode_types, mode_validation
@@ -308,13 +309,27 @@ class ChatModeService:
 
     def ensure_builtins(self) -> None:
         """Idempotently seed the built-in standard and turbo modes."""
-        existing = {
-            row.slug
-            for row in self.db.query(ChatMode)
+        existing = self._official_slugs()
+        if {SLUG_STANDARD, SLUG_TURBO} <= existing:
+            return
+        try:
+            with self.db.begin_nested():
+                self._add_missing_builtins(existing)
+        except IntegrityError:
+            # Another first visitor seeded them in the meantime.
+            if not {SLUG_STANDARD, SLUG_TURBO} <= self._official_slugs():
+                raise
+        self.db.commit()
+
+    def _official_slugs(self) -> set[str]:
+        return {
+            slug
+            for (slug,) in self.db.query(ChatMode.slug)
             .filter(ChatMode.owner_user_id.is_(None), ChatMode.deleted_at.is_(None))
             .all()
         }
-        created = False
+
+    def _add_missing_builtins(self, existing: set[str]) -> None:
         if SLUG_STANDARD not in existing:
             self.db.add(ChatMode(
                 id="mode_builtin_standard", slug=SLUG_STANDARD, name="标准模式",
@@ -324,9 +339,5 @@ class ChatModeService:
                 manual_invoke_enabled=True, code_exec_enabled=True,
                 max_iters=None, default_effort="fast", effort_locked=False, prompt_kind=None,
             ))
-            created = True
         if SLUG_TURBO not in existing:
             self.db.add(ChatMode(**mode_seed.turbo_seed_fields()))
-            created = True
-        if created:
-            self.db.commit()

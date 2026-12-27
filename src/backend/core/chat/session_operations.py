@@ -5,6 +5,7 @@ import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.auth.edition import ChatAccessLevel, resolve_chat_access
+from core.db.json_merge import merge_json
 from core.db.models import ChatSession
 from core.db.reserved_chats import reserved_chat_owner, runtime_chat
 
@@ -55,13 +56,20 @@ def ensure_session(
     if existing:
         if existing.user_id != user_id:
             return None
-        if extra_data:
-            merged = dict(existing.extra_data or {})
-            missing = {k: v for k, v in extra_data.items() if k not in merged}
-            if missing:
-                merged.update(missing)
-                existing.extra_data = merged
-                self.db.commit()
+        if extra_data and any(key not in (existing.extra_data or {}) for key in extra_data):
+            # Decided again under the lock: another request may have set the key meanwhile.
+            stored = (
+                self.db.query(ChatSession.extra_data)
+                .filter(ChatSession.chat_id == chat_id)
+                .with_for_update()
+                .scalar()
+            ) or {}
+            merge_json(
+                self.db, ChatSession.extra_data, ChatSession.chat_id == chat_id,
+                {key: value for key, value in extra_data.items() if key not in stored},
+            )
+            self.db.commit()
+            self.db.refresh(existing)
         session = existing
     else:
         session = self.create_session(
@@ -128,9 +136,9 @@ def _with_access(self, chat_id, user_id):
 
 def _apply_update(self, session: ChatSession, fields: Dict[str, Any], actor_user_id: str) -> Optional[ChatSession]:
     normalized = dict(fields)
-    if isinstance(normalized.get("extra_data"), dict):
-        normalized["extra_data"] = {**(session.extra_data or {}), **normalized["extra_data"]}
     updated = self.session_repo.update(session.chat_id, normalized)
+    if updated is not None and isinstance(normalized.get("extra_data"), dict):
+        normalized["extra_data"] = dict(updated.extra_data or {})
     _audit(self, actor_user_id, "chat.session.updated", session.chat_id, details=normalized)
     return updated
 

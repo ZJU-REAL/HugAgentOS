@@ -139,7 +139,8 @@ def report_finished():
 def report(task_id, agent_id, run_id, key, text):
     """Tell the agent that a run its task started has ended."""
     with SessionLocal() as db:
-        agent = db.get(PersonalAgent, agent_id)
+        # Locked before the conversation, in the order every transaction keeps (see identity.config.locked_agent).
+        agent = db.scalar(select(PersonalAgent).where(PersonalAgent.id == agent_id).with_for_update(key_share=True))
         if agent is None or agent.status != "ready": return
         from personal_agent.conversation.conversations import task_chat
         source = task_chat(db, agent, db.get(PersonalWorkItem, task_id))

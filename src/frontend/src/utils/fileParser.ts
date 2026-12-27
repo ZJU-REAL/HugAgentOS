@@ -84,12 +84,30 @@ export function extractArtifactOutputs(raw: unknown): Record<string, unknown>[] 
   return results;
 }
 
+/**
+ * A file is registered under one name and may get another when it is delivered (its space
+ * already had a file of that name). Cards read the tool results, so give those the final name.
+ */
+export function applyDeliveredNames<T extends { output?: unknown }>(toolCalls: T[], delivered: unknown[]): T[] {
+  const names = new Map<string, string>();
+  for (const raw of delivered) {
+    const { file_id: id, name } = (raw || {}) as Record<string, unknown>;
+    if (typeof id === 'string' && typeof name === 'string' && name.trim()) names.set(id.trim(), name.trim());
+  }
+  return toolCalls.map((tool) => {
+    if (!tool?.output || typeof tool.output !== 'object') return tool;
+    const output = tool.output as Record<string, unknown>;
+    const name = names.get(String(output.file_id ?? '').trim());
+    return name && name !== output.name ? { ...tool, output: { ...output, name } } : tool;
+  });
+}
+
 export function attachArtifactsToToolCalls(
   baseToolCalls: import('../types').ChatMessage['toolCalls'],
   artifacts: unknown[],
   timestamp: number
 ): import('../types').ChatMessage['toolCalls'] {
-  const merged = Array.isArray(baseToolCalls) ? [...baseToolCalls] : [];
+  const merged = applyDeliveredNames(Array.isArray(baseToolCalls) ? baseToolCalls : [], artifacts);
   const existingFileIds = new Set<string>();
 
   for (const tool of merged) {

@@ -38,7 +38,7 @@ def discard_unpublished(key):
 
 def active_task(db, ident, uid, expected):
     """Fence both reads and durable effects to the admitted execution."""
-    task = db.scalar(select(PersonalWorkItem).where(PersonalWorkItem.id == ident).with_for_update())
+    task = db.scalar(select(PersonalWorkItem).where(PersonalWorkItem.id == ident).with_for_update(key_share=True))
     agent = db.get(PersonalAgent, task.agent_id) if task else None
     if (not task or not agent or agent.user_id != uid or agent.status != "ready"
             or task.status != "running" or not task.lease_until or task.lease_until <= time.time()
@@ -86,50 +86,53 @@ def _previous(ident, uid, state, message_id, request_hash):
         return _receipt(db, row, uid, request_hash) if row else None
 
 def _publish(ident, uid, state, message_id, artifact_id, request_hash, content, filename, mime, caption):
-    from core.files.artifacts.service import store_bytes_as_artifact, artifact_upload_key
+    from core.db.personal_file_names import check_name
+    from core.files.artifacts.service import artifact_upload_key
+    from core.files.storage import get_storage
     from personal_agent.channels.channel_bridge import mark_for_delivery
+    from personal_agent.conversation.conversations import task_chat
     from personal_agent.scheduling.schedules import is_unattended_run
 
-    upload_key = None
+    stem, extension = posixpath.splitext(filename)
+    stored_name = stem[:100] + "-" + artifact_id[-12:] + "-" + uuid.uuid4().hex[:12] + extension
+    upload_key = artifact_upload_key(uid, artifact_id, stored_name)
     try:
+        # The upload can take long: no transaction is open and no row locked meanwhile, so the task's lease,
+        # its controls and its approvals go on. The key is this attempt's own, and nothing names it yet.
+        storage_url = get_storage().upload_bytes(content, upload_key)
         with SessionLocal() as db:
-            task, agent = active_task(db, ident, uid, state)
-            # SQLite ignores FOR UPDATE. A guarded write acquires its writer lock and
-            # serializes concurrent deliveries before storage or message-count updates.
+            # Lease, access and device fence, checked after the upload and before the artifact, the message
+            # and the channel outbox become visible together. SQLite ignores FOR UPDATE: a guarded write takes
+            # its writer lock and serializes concurrent deliveries before the message count is changed.
             guarded = db.execute(update(PersonalWorkItem).where(
                 PersonalWorkItem.id == ident, PersonalWorkItem.status == "running",
                 PersonalWorkItem.run_id == state["run_id"], PersonalWorkItem.owner == state["owner"],
                 PersonalWorkItem.lease_until > time.time()
             ).values(updated_at=PersonalWorkItem.updated_at)).rowcount
             if guarded != 1: raise PermissionError("Task execution changed")
-            db.expire_all()
             task, agent = active_task(db, ident, uid, state)
             row = db.get(ChatMessage, message_id)
-            if row: return _receipt(db, row, uid, request_hash)
-            digest = hashlib.sha256(content).hexdigest()
-            stem, extension = posixpath.splitext(filename)
-            stored_name = stem[:100] + "-" + artifact_id[-12:] + "-" + uuid.uuid4().hex[:12] + extension
-            upload_key = artifact_upload_key(uid, artifact_id, stored_name)
-            from personal_agent.conversation.conversations import task_chat
-            source_chat_id = task_chat(db, agent, task)
-            item = store_bytes_as_artifact(
-                db, user_id=uid, content=content, filename=stored_name, mime_type=mime,
-                chat_id=source_chat_id, source="ai_generated", artifact_id=artifact_id, commit=False,
-                extra={"personal_work_item_id": ident, "original_filename": filename,
-                       "delivery_message_id": message_id, "sha256": digest})
-            # Storage may have taken time. Recheck the lease, access and device fence
-            # before making the artifact, main message and channel outbox visible together.
-            db.expire_all()
-            task, agent = active_task(db, ident, uid, state)
-            svc = AgentContext(db, uid)
-            row = svc.conversation.append(agent, "assistant", caption, ident, relation="delivery", message_id=message_id)
-            row.extra_data = {**row.extra_data, "delivery": True, "artifact_ids": [item.artifact_id],
+            if row:
+                # An identical delivery was faster: this attempt's file is not used.
+                receipt = _receipt(db, row, uid, request_hash)
+                db.rollback()
+                discard_unpublished(upload_key)
+                return receipt
+            check_name(db, uid, None, stored_name)
+            db.add(Artifact(artifact_id=artifact_id, chat_id=task_chat(db, agent, task), user_id=uid, type="other",
+                title=stored_name, filename=stored_name, size_bytes=len(content), mime_type=mime,
+                storage_key=upload_key, storage_url=storage_url,
+                extra_data={"source": "ai_generated", "personal_work_item_id": ident, "original_filename": filename,
+                            "delivery_message_id": message_id, "sha256": hashlib.sha256(content).hexdigest()}))
+            db.flush()
+            row = AgentContext(db, uid).conversation.append(agent, "assistant", caption, ident, relation="delivery", message_id=message_id)
+            row.extra_data = {**row.extra_data, "delivery": True, "artifact_ids": [artifact_id],
                               "delivery_request_hash": request_hash}
             mark_for_delivery(db, row, task_id=ident, home=is_unattended_run(task))
             db.commit()
             return _receipt(db, row, uid, request_hash)
     except BaseException as exc:
-        if upload_key: discard_unpublished(upload_key)
+        discard_unpublished(upload_key)
         if isinstance(exc, IntegrityError):
             # A competing identical delivery may already have committed its receipt.
             previous = _previous(ident, uid, state, message_id, request_hash)
@@ -149,7 +152,7 @@ def build(ident, uid):
         caption is optional user-facing text.
         delivered=true means persisted in the main conversation, NOT accepted by an IM channel.
         Expired resource_ref: read the screen again and deliver the NEW reference with a NEW request_key."""
-        state = _pa_guards.owned_task(ident, uid)
+        state = await asyncio.to_thread(_pa_guards.owned_task, ident, uid)
         if not isinstance(request_key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", request_key):
             raise ValueError("request_key must contain 1 to 100 letters, digits, underscores or hyphens")
         if bool(path) == bool(resource_ref):

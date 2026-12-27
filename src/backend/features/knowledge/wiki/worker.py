@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import os
 import socket
+import time
 import uuid
 from typing import Optional
 
@@ -21,6 +22,8 @@ logger = get_logger(__name__)
 
 _POLL_INTERVAL_SECONDS = float(os.getenv("KB_WIKI_POLL_INTERVAL_SECONDS", "10"))
 _IDLE_BACKOFF_SECONDS = float(os.getenv("KB_WIKI_IDLE_BACKOFF_SECONDS", "30"))
+
+_PROGRESS_SECONDS = 3.0
 
 class WikiIngestWorker:
     """轮询 kb_wiki_jobs 并执行的后台 worker。"""
@@ -76,22 +79,27 @@ class WikiIngestWorker:
                 job_queue.finish_job(db, job.job_id, progress={"stage": "未开启 Wiki"})
                 return True
             if not wiki_model_configured():
-                job_queue.fail_job(db, job, "未配置 Wiki 生成模型：请在模型管理中为「知识库 Wiki 实体抽取」角色绑定供应商",)
+                job_queue.fail_jobs(db, [job], "未配置 Wiki 生成模型：请在模型管理中为「知识库 Wiki 实体抽取」角色绑定供应商",)
                 return True
             config = resolve_wiki_config(space)
+            batch = [job]  # _dispatch 会把合批认领到的作业加进来，成败都要一起收尾
             try:
-                self._dispatch(db, job, config)
+                self._dispatch(db, batch, config)
             except WikiQuotaExceeded as exc:
                 # 超额不是错误，是设计好的刹车：已生成的部分保留，作业正常结束
                 logger.warning("[wiki-worker] 作业 %s 触及调用上限: %s", job.job_id, exc)
-                job_queue.finish_job(db, job.job_id, progress={"stage": "已达本次生成上限"})
+                db.rollback()
+                job_queue.finish_jobs(
+                    db, [j.job_id for j in batch], progress={"stage": "已达本次生成上限"}, incomplete=str(exc)
+                )
             except Exception as exc:  # noqa: BLE001 - 失败要落库并按重试策略处理
                 logger.error("[wiki-worker] 作业 %s 执行失败", job.job_id, exc_info=True)
                 db.rollback()
-                job_queue.fail_job(db, job, str(exc))
+                job_queue.fail_jobs(db, batch, str(exc))
             return True
 
-    def _dispatch(self, db, job, config: WikiConfig) -> None:
+    def _dispatch(self, db, batch: list, config: WikiConfig) -> None:
+        job = batch[0]
         document_ids = list((job.payload or {}).get("document_ids") or [])
         if job.job_type == JOB_RETRACT:
             stats = run_retract(db, job.kb_id, document_ids)
@@ -105,22 +113,32 @@ class WikiIngestWorker:
             job_queue.finish_job(db, job.job_id, progress={"stage": "已完成", **stats})
             return
         # ingest：把同库的其他待跑作业一并认领，合成一批处理
-        siblings = job_queue.claim_sibling_ingest_jobs(db, self.worker_id, job.kb_id, config.batch_size - 1)
-        job_ids = [job.job_id, *(s.job_id for s in siblings)]
-        for sibling in siblings:
+        batch.extend(
+            job_queue.claim_sibling_ingest_jobs(db, self.worker_id, job.kb_id, config.batch_size - len(document_ids))
+        )
+        job_ids = [j.job_id for j in batch]
+        for sibling in batch[1:]:
             for doc_id in (sibling.payload or {}).get("document_ids", []):
                 if doc_id not in document_ids:
                     document_ids.append(doc_id)
         budget = LLMBudget(max_calls=config.max_llm_calls)
+        last_beat = {"stage": "", "at": 0.0}
         def _progress(stage: str, done: int, total: int) -> None:
-            for job_id in job_ids:
-                job_queue.heartbeat(db, job_id, progress={"stage": stage, "done": done, "total": total})
+            # 每次模型返回都会报一次：同一阶段内隔几秒写一次就够前端看，也够续心跳
+            now = time.monotonic()
+            if stage == last_beat["stage"] and done < total and now - last_beat["at"] < _PROGRESS_SECONDS:
+                return
+            last_beat.update(stage=stage, at=now)
+            job_queue.heartbeat(db, job_ids, progress={"stage": stage, "done": done, "total": total})
         result = run_ingest(db, job.kb_id, document_ids, config=config, budget=budget, progress=_progress,)
         job_queue.finish_jobs(
             db,
             job_ids,
+            incomplete=(
+                f"已达本次生成的模型调用上限 {budget.max_calls}，还有内容没有生成" if result.quota_exceeded else None
+            ),
             progress={
-                "stage": "已完成",
+                "stage": "已达本次生成上限" if result.quota_exceeded else "已完成",
                 "done": result.documents,
                 "total": result.documents,
                 "pages_written": result.pages_written,

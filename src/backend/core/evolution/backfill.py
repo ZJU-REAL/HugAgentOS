@@ -9,6 +9,7 @@ discovery and rule calibration.
 from __future__ import annotations
 
 import logging
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Sequence, Set
 
@@ -133,16 +134,25 @@ def backfill_episodes(
     days: int = 30,
     batch_size: int = DEFAULT_BATCH_SIZE,
     max_batches: Optional[int] = None,
-) -> Dict[str, int]:
+    max_seconds: Optional[float] = None,
+) -> Dict[str, Any]:
     """Reconstruct Episodes for assistant messages that do not have one.
 
     Idempotent: messages that already have an Episode are filtered out by the query,
-    so a re-run after an interruption simply resumes.
+    so a re-run after an interruption simply resumes. ``complete`` is false when a cap or an
+    error stopped it with messages left.
+
+    An Episode takes the privacy class its user's setting implies now: whoever has not agreed to
+    take part stays out of cross-user mining here just as in a live run.
     """
+    from core.evolution.profiles.user_settings import resolve_for_user
+
+    deadline = None if max_seconds is None else time.monotonic() + max_seconds
+    privacy: Dict[str, str] = {}
     end = datetime.now(timezone.utc)
     start = end - timedelta(days=days)
 
-    stats = {"scanned": 0, "created": 0, "skipped": 0, "batches": 0}
+    stats: Dict[str, Any] = {"scanned": 0, "created": 0, "skipped": 0, "batches": 0, "complete": False}
 
     while True:
         if max_batches is not None and stats["batches"] >= max_batches:
@@ -152,36 +162,43 @@ def backfill_episodes(
         try:
             with SessionLocal() as db:
                 rows = _candidate_messages(db, since=start, until=end, limit=batch_size)
-                if not rows:
-                    break
-                users = _users_for(db, {chat_id for _, chat_id, _, _ in rows})
-                created_before = stats["created"]
+                users = _users_for(db, {row[1] for row in rows}) if rows else {}
+            if not rows:
+                stats["complete"] = True
+                break
+            created_before = stats["created"]
 
-                for message_id, chat_id, created_at, chat_seq in rows:
-                    stats["scanned"] += 1
+            for message_id, chat_id, created_at, chat_seq in rows:
+                if deadline is not None and time.monotonic() >= deadline:
+                    logger.info("[backfill] time cap reached, stopping early")
+                    return stats
+                stats["scanned"] += 1
+                user_id = users.get(chat_id) or ""
+                if user_id not in privacy:
+                    privacy[user_id] = resolve_for_user(user_id)["privacy_class"]
+                # Read, then write: no session stays open around the ones the writers use.
+                with SessionLocal() as db:
                     objective = _objective_for(db, chat_id, chat_seq)
-                    user_id = users.get(chat_id) or ""
-
-                    # Historical runs have tool logs but no trace events;
-                    # bridge them so the backfill is actually usable for mining.
-                    sink = TraceSink(message_id=message_id, chat_id=chat_id or "", user_id=user_id)
                     calls = tool_rows_for(db, message_id, chat_id or "")
-                    if emit_tool_events(sink, message_id, rows=calls):
-                        sink.flush()
+                    outcome = _outcome_from_logs(db, message_id, calls)
 
-                    episode_id = assemble_episode(
-                        message_id=message_id,
-                        chat_id=chat_id or "",
-                        user_id=user_id,
-                        objective=objective,
-                        outcome=_outcome_from_logs(db, message_id, calls),
-                        completed_at=created_at,
-                        backfilled=True,
-                    )
-                    if episode_id:
-                        stats["created"] += 1
-                    else:
-                        stats["skipped"] += 1
+                # Historical runs have tool logs but no trace events;
+                # bridge them so the backfill is actually usable for mining.
+                sink = TraceSink(message_id=message_id, chat_id=chat_id or "", user_id=user_id)
+                if emit_tool_events(sink, message_id, rows=calls):
+                    sink.flush()
+
+                episode_id = assemble_episode(
+                    message_id=message_id,
+                    chat_id=chat_id or "",
+                    user_id=user_id,
+                    objective=objective,
+                    outcome=outcome,
+                    completed_at=created_at,
+                    privacy_class=privacy[user_id],
+                    backfilled=True,
+                )
+                stats["created" if episode_id else "skipped"] += 1
         except Exception as exc:
             logger.warning("[backfill] batch failed, stopping: %s", exc)
             break

@@ -4,6 +4,7 @@ import uuid
 from typing import Any, Dict, Optional, Set
 
 from core.auth.edition import AccountCapacityExceeded, account_capacity_block_reason
+from core.db.json_merge import merge_json
 from core.db.models import UserShadow
 from core.db.repository import AuditLogRepository, UserRepository
 from core.infra.time import utc_now
@@ -70,12 +71,14 @@ class UserService:
         return result
 
     def update_user_metadata(self, user_id: str, patch: Dict[str, Any]) -> None:
+        """Set these keys of the user's metadata; keys other requests change meanwhile are kept."""
         user = self.repo.get_by_id(user_id)
         if not user:
             return
-        user.extra_data = {**(user.extra_data or {}), **patch}
         user.updated_at = utc_now()
+        merge_json(self.db, UserShadow.extra_data, UserShadow.user_id == user_id, patch)
         self.db.commit()
+        self.db.refresh(user)
 
     def _raw_disabled_ids(self, user_id: str, key: str) -> Set[str]:
         user = self.repo.get_by_id(user_id)
@@ -84,12 +87,15 @@ class UserService:
         raw = dict(user.extra_data or {}).get(key) or []
         return {v.strip() for v in raw if isinstance(v, str) and v.strip()} if isinstance(raw, list) else set()
 
-    def _set_disabled_id(self, user_id: str, key: str, current: Set[str], agent_id: str, enabled: bool) -> None:
-        user = self.repo.get_by_id(user_id)
+    def _set_disabled_id(self, user_id: str, key: str, agent_id: str, enabled: bool) -> None:
+        # The new list depends on the stored one: hold the row while computing it.
+        user = (self.db.query(UserShadow).filter(UserShadow.user_id == user_id)
+                .populate_existing().with_for_update().first())
         if not user:
             raise LookupError(f"User {user_id} not found")
+        current = self._raw_disabled_ids(user_id, key)
         current.discard(agent_id) if enabled else current.add(agent_id)
-        self.repo.update(user_id, {"extra_data": {**(user.extra_data or {}), key: sorted(current)}})
+        self.update_user_metadata(user_id, {key: sorted(current)})
 
     def get_disabled_builtin_subagent_ids(self, user_id: str) -> Set[str]:
         from core.capabilities.agents.builtin import get_builtin_subagent
@@ -101,10 +107,10 @@ class UserService:
 
         if get_builtin_subagent(agent_id) is None:
             raise LookupError(f"Builtin sub-agent {agent_id} not found")
-        self._set_disabled_id(user_id, "disabled_builtin_subagent_ids", self.get_disabled_builtin_subagent_ids(user_id), agent_id, enabled)
+        self._set_disabled_id(user_id, "disabled_builtin_subagent_ids", agent_id, enabled)
 
     def get_disabled_admin_subagent_ids(self, user_id: str) -> Set[str]:
         return self._raw_disabled_ids(user_id, "disabled_admin_subagent_ids")
 
     def set_admin_subagent_enabled(self, user_id: str, agent_id: str, enabled: bool) -> None:
-        self._set_disabled_id(user_id, "disabled_admin_subagent_ids", self.get_disabled_admin_subagent_ids(user_id), agent_id, enabled)
+        self._set_disabled_id(user_id, "disabled_admin_subagent_ids", agent_id, enabled)

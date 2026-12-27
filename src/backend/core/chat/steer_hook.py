@@ -5,7 +5,7 @@ import time
 from core.infra import change_signal
 from core.harness.events import thaw_value
 from core.harness.hooks import Decision, DecisionKind, HookSpec, HookStage
-from core.llm.constants import POLICY_NEVER
+from core.llm.constants import INTERRUPTED_BY_META_KEY, INTERRUPTED_BY_STEER, POLICY_NEVER
 
 
 def render_steer(messages, *, interrupted):
@@ -101,7 +101,8 @@ class SteeringHook:
             self.interrupted = True
         notice = TOOL_NOT_STARTED_NOTICE
         return Decision(DecisionKind.REJECT, patch={"tool_response": {
-            "state": "interrupted", "content": [{"type": "text", "text": notice}]}}, reason=notice)
+            "state": "interrupted", "content": [{"type": "text", "text": notice}],
+            "metadata": {INTERRUPTED_BY_META_KEY: INTERRUPTED_BY_STEER}}}, reason=notice)
 
     async def transform(self, invocation):
         if invocation.operation_name != "agent_reasoning":

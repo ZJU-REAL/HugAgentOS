@@ -120,44 +120,52 @@ def commit_result(
     _conflict_retries: int = 4,
 ) -> Any:
     with self._sessions() as db:
-        intent = intent_query(db, effect_id).one()
-        # Whether a result already exists is asked once, under the lease lock: below when
-        # this claim is over, else by the commit itself.
-        lease = locked_lease(db, effect_id)
-        now, lease_expiry = as_utc(self._clock()), as_utc(lease.lease_expires_at)
-        if (
-            lease.run_owner != run_owner or lease.claim_owner != claim_owner
-            or lease_expiry is None or now is None or lease_expiry <= now
-        ):
-            if (existing := _existing_terminal_result(self, db, effect_id)) is not _SENTINEL:
-                return existing
-            raise errors.ToolEffectLeaseLost(effect_id)
-        value = self._commit_result_locked(
-            db, intent, lease, owner=run_owner, result=result, failed=failed, reconciled=reconciled,
-        )
+        # Everything up to the commit may wait for a row lock and time out. The tool has
+        # already run, so a timeout is retried rather than reported as an unknown outcome.
         try:
+            intent = intent_query(db, effect_id).one()
+            # Whether a result already exists is asked once, under the lease lock: below when
+            # this claim is over, else by the commit itself.
+            lease = locked_lease(db, effect_id)
+            now, lease_expiry = as_utc(self._clock()), as_utc(lease.lease_expires_at)
+            if (
+                lease.run_owner != run_owner or lease.claim_owner != claim_owner
+                or lease_expiry is None or now is None or lease_expiry <= now
+            ):
+                if (existing := _existing_terminal_result(self, db, effect_id)) is not _SENTINEL:
+                    return existing
+                raise errors.ToolEffectLeaseLost(effect_id)
+            value = self._commit_result_locked(
+                db, intent, lease, owner=run_owner, result=result, failed=failed, reconciled=reconciled,
+            )
             db.commit()
+            return value
         except (IntegrityError, OperationalError) as exc:
             db.rollback()
-            if (terminal := self.terminal_decision(effect_id)) is not None:
-                if terminal.action == "unknown":
-                    raise errors.ToolOutcomeUnknown(effect_id)
-                return terminal.result
-            if _conflict_retries > 0:
-                return self.commit_result(
-                    effect_id, run_owner=run_owner, claim_owner=claim_owner, result=result,
-                    failed=failed, reconciled=reconciled, _conflict_retries=_conflict_retries - 1,
-                )
-            raise errors.ToolEffectError(str(exc)) from exc
-        return value
+            conflict = exc
+    if (terminal := self.terminal_decision(effect_id)) is not None:
+        if terminal.action == "unknown":
+            raise errors.ToolOutcomeUnknown(effect_id)
+        return terminal.result
+    if _conflict_retries > 0:
+        return self.commit_result(
+            effect_id, run_owner=run_owner, claim_owner=claim_owner, result=result,
+            failed=failed, reconciled=reconciled, _conflict_retries=_conflict_retries - 1,
+        )
+    raise errors.ToolEffectError(str(conflict)) from conflict
 
 
-def mark_unknown(self, effect_id: str, *, owner: str, claim_owner: str, reason: str) -> None:
+def mark_unknown(
+    self, effect_id: str, *, owner: str, claim_owner: str, reason: str, release_writer: bool = False,
+) -> None:
+    """``release_writer``: the caller is recovery, so no worker is left to free the chat."""
     with self._sessions() as db:
         lease = locked_lease(db, effect_id)
         intent = intent_query(db, effect_id).one()
         run = self._runs._locked_owned_run(db, intent.run_id, owner)
         self._mark_unknown_locked(db, run, intent, lease, owner=owner, claim_owner=claim_owner, reason=reason)
+        if release_writer:
+            run.writer_slot = None
         db.commit()
 
 
@@ -171,11 +179,15 @@ def terminal_decision(self, effect_id: str) -> Optional[types.IntentDecision]:
 
 
 def pending_effect_ids(self) -> list[str]:
+    # A settled effect's lease has no expiry, so the lease index finds the few open ones
+    # without reading the ledger, which holds a week of every tool call.
     with self._sessions() as db:
         terminal = aliased(ToolEffectLedger)
         rows = (
             db.query(ToolEffectLedger.effect_id)
+            .join(ToolEffectLease, ToolEffectLease.effect_id == ToolEffectLedger.effect_id)
             .filter(
+                ToolEffectLease.lease_expires_at.isnot(None),
                 ToolEffectLedger.event_type == "intent",
                 ~db.query(terminal.event_id).filter(terminal.terminal_effect_id == ToolEffectLedger.effect_id).exists(),
             )

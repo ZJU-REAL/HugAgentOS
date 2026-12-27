@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from core.capabilities.agents import available_resources, version_history
 from core.capabilities.constants import DEFAULT_AGENT_VERSION, VERSIONED_FIELDS
-from core.db.models import UserAgent
+from core.db.models import UserAgent, UserShadow
 from core.db.repository import AuditLogRepository, UserAgentRepository
 from core.harness.registry.build_governance import ensure_ontology_build_valid
 
@@ -261,6 +261,8 @@ class UserAgentBaseService:
         if owner_type == "user":
             if not user_id:
                 raise ValueError("user_id required for user agents")
+            # Held until the new agent commits, so two requests cannot both see the last free place.
+            self.db.query(UserShadow.user_id).filter(UserShadow.user_id == user_id).with_for_update(key_share=True).first()
             if self.repo.count_user_agents(user_id) >= MAX_USER_AGENTS:
                 raise ValueError(f"Maximum {MAX_USER_AGENTS} agents per user reached")
             return

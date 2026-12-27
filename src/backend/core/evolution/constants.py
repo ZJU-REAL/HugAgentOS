@@ -35,7 +35,8 @@ ACTIVE = "active"  # live version; release, activation, skill_release, profile_r
 RETIRED = "retired"  # retired after being active; release, skill_release
 REJECTED = "rejected"  # refused before activation; release
 ROLLED_BACK = "rolled_back"  # rolled back to the recorded target; release, skill_release, EE admin route
-TERMINAL_STAGES = (RETIRED, REJECTED, ROLLED_BACK)  # stages with no exit; release, personal_review
+TERMINAL_STAGES = (RETIRED, REJECTED, ROLLED_BACK)  # no longer live; personal_review, activation_policy
+UNDONE_STAGES = (REJECTED, ROLLED_BACK)  # a release that no longer describes its asset; exposure, activation_policy
 IN_FLIGHT_STAGES = (DRAFT, REPLAY_PASSED, SHADOW, CANARY)  # not yet live; activation, activation_policy
 
 # System config key of the learning loop's master switch (default on); cycle/trigger, EE admin route.
@@ -55,7 +56,7 @@ EV_MEMORY_RETRIEVED = "memory.retrieved"  # agent_runtime evolution integration,
 EV_SKILL_SELECTED = "skill.selected"  # agent_runtime evolution integration, episode_views, metrics
 # The model opened a skill's SKILL.md: the only evidence a skill was used, not
 # merely offered. Retirement and merge decisions read this, never selection.
-EV_SKILL_OPENED = "skill.opened"  # trace_assembler, episode_views, personal_review
+EV_SKILL_OPENED = "skill.opened"  # trace_assembler, episode_views
 EV_TOOL_CALLED = "tool.called"  # trace_assembler, episode_views
 
 # Lineage relation types between assets (persisted lineage rows).
@@ -163,6 +164,8 @@ ONTOLOGY_MODES = (ONTOLOGY_NONE, ONTOLOGY_ANY, ONTOLOGY_SPECIFIC)  # prefs, api/
 PREFS_KEY = "evolution_prefs"  # user metadata key; prefs, user_settings
 METADATA_KEY = "evolution"  # message metadata key for settlement; settlement_store, memory_service
 EVOLUTION_PREFIX = "evo-"  # id prefix of evolved skills; activation, evidence/exposure
+TRIAL_SUFFIX = "-next"  # id suffix of an upgrade under trial beside the live skill; activation, evidence/exposure
+TRIAL_KEY = "trial_skill_id"  # ``guardrails`` key naming that row; activation, skill_release, undo, exposure
 
 # ── Limits and thresholds ────────────────────────────────────────────────────
 

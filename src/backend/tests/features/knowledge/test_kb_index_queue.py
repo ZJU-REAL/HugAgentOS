@@ -31,6 +31,14 @@ def _add_doc(db, document_id: str, *, status: str = "processing", extra=None) ->
     return doc
 
 
+def _claim_doc_a(db, worker_id="w") -> dict:
+    """认领 doc_a；上一次失败留下的等待时间当作已经过去。"""
+    doc = _doc_a(db)
+    doc.extra_data = {k: v for k, v in doc.extra_data.items() if k != "indexing_retry_at"}
+    db.commit()
+    return index_queue.claim_next(db, worker_id)
+
+
 def _doc_a(db) -> KBDocument:
     return db.query(KBDocument).filter(KBDocument.document_id == "doc_a").one()
 
@@ -76,7 +84,7 @@ def test_claim_is_exclusive(db):
 def test_dead_holder_is_recovered_and_requeued(db):
     """心跳还在的任务不能被抢走；持有者进程没了，文档必须回到队列（线上事故：永远停在索引中）。"""
     _add_doc(db, "doc_a")
-    index_queue.claim_next(db, "worker-dead")
+    dead = index_queue.claim_next(db, "worker-dead")
     stale = datetime.now(timezone.utc) - index_queue.STALE_AFTER - timedelta(minutes=1)
 
     def stop_beating():
@@ -85,7 +93,7 @@ def test_dead_holder_is_recovered_and_requeued(db):
         db.commit()
 
     stop_beating()
-    index_queue.heartbeat(db, ["doc_a"])
+    index_queue.heartbeat(db, {dead["claim"]: "doc_a"})
     db.expire_all()
     assert index_queue.release_stale(db) == 0
     assert index_queue.claim_next(db, "worker-new") is None
@@ -106,8 +114,9 @@ def test_retries_then_gives_up_with_a_visible_reason(db):
     _add_doc(db, "doc_a")
 
     for _ in range(index_queue.MAX_ATTEMPTS):
-        assert index_queue.claim_next(db, "w") is not None
-        index_queue.give_up_or_requeue(db, "doc_a", "boom")
+        claimed = _claim_doc_a(db)
+        assert claimed is not None
+        index_queue.give_up_or_requeue(db, "doc_a", claimed["claim"], "boom")
 
     doc = _doc_a(db)
     assert doc.indexing_status == index_queue.STATUS_FAILED
@@ -159,7 +168,7 @@ def test_heartbeat_does_not_overwrite_a_document_that_just_failed(db):
     from sqlalchemy.orm import Session
 
     _add_doc(db, "doc_a")
-    index_queue.claim_next(db, "w")
+    claim = index_queue.claim_next(db, "w")["claim"]
     engine = db.get_bind()
     db.commit()
     settled = []
@@ -171,13 +180,91 @@ def test_heartbeat_does_not_overwrite_a_document_that_just_failed(db):
         with Session(engine) as other:
             doc = _doc_a(other)
             doc.extra_data = {**doc.extra_data, "indexing_attempt": index_queue.MAX_ATTEMPTS}
-            index_queue.give_up_or_requeue(other, "doc_a", "boom")
+            other.flush()
+            index_queue.give_up_or_requeue(other, "doc_a", claim, "boom")
 
     event.listen(engine, "before_cursor_execute", settle_between_read_and_write)
     try:
-        index_queue.heartbeat(db, ["doc_a"])
+        index_queue.heartbeat(db, {claim: "doc_a"})
     finally:
         event.remove(engine, "before_cursor_execute", settle_between_read_and_write)
     db.expire_all()
     assert settled and _doc_a(db).extra_data["indexing_error"] == "boom"
     assert "indexing_heartbeat" not in _doc_a(db).extra_data
+
+
+def test_a_failed_attempt_waits_before_the_next_one(db):
+    """向量服务抖一下时，马上重试只会在几秒内把次数用完。"""
+    _add_doc(db, "doc_a")
+    claimed = index_queue.claim_next(db, "w")
+    index_queue.give_up_or_requeue(db, "doc_a", claimed["claim"], "boom")
+    assert _doc_a(db).indexing_status == index_queue.STATUS_QUEUED
+    assert index_queue.claim_next(db, "w") is None
+
+    doc = _doc_a(db)
+    past = datetime.now(timezone.utc) - timedelta(seconds=1)
+    doc.extra_data = {**doc.extra_data, "indexing_retry_at": past.isoformat()}
+    db.commit()
+    assert index_queue.claim_next(db, "w")["attempt"] == 2
+
+
+def test_a_claim_is_visible_together_with_its_heartbeat(db):
+    """别的进程一看到 indexing，就必须能看到心跳，否则刚认领的文档会被当成僵尸收走。"""
+    from sqlalchemy import event
+    from sqlalchemy.orm import Session
+
+    _add_doc(db, "doc_a")
+    seen = []
+
+    @event.listens_for(db, "after_commit")
+    def look(_session):
+        with Session(db.get_bind()) as other:
+            doc = _doc_a(other)
+            seen.append((doc.indexing_status, "indexing_heartbeat" in (doc.extra_data or {})))
+
+    index_queue.claim_next(db, "w")
+    event.remove(db, "after_commit", look)
+    assert seen and all(beating for status, beating in seen if status == index_queue.STATUS_RUNNING)
+
+
+@pytest.mark.parametrize("lost_by", ["requeued", "deleted", "space_deleted"])
+def test_an_old_run_can_no_longer_write(db, lost_by):
+    doc = _add_doc(db, "doc_a")
+    old = index_queue.claim_next(db, "w")
+    if lost_by == "requeued":
+        index_queue.enqueue(db, doc, user_id=USER_ID, chunk_method="semantic")
+        assert index_queue.claim_next(db, "w2")["claim"] != old["claim"]
+    elif lost_by == "deleted":
+        doc.deleted_at = datetime.now(timezone.utc)
+    else:
+        db.get(KBSpace, KB_ID).deleted_at = datetime.now(timezone.utc)
+    db.commit()
+    for settle in (
+        lambda: index_queue.complete(db, "doc_a", old["claim"]),
+        lambda: index_queue.fail(db, "doc_a", old["claim"], "x"),
+        lambda: index_queue.give_up_or_requeue(db, "doc_a", old["claim"], "x"),
+    ):
+        with pytest.raises(index_queue.IndexClaimLost):
+            settle()
+    assert _doc_a(db).indexing_status == index_queue.STATUS_RUNNING
+
+
+def test_documents_of_a_deleted_space_are_not_claimed(db):
+    _add_doc(db, "doc_a")
+    db.get(KBSpace, KB_ID).deleted_at = datetime.now(timezone.utc)
+    db.commit()
+    assert index_queue.claim_next(db, "w") is None
+
+
+def test_shutdown_returns_running_documents_without_spending_an_attempt(db):
+    _add_doc(db, "doc_a")
+    claimed = index_queue.claim_next(db, "w")
+    assert index_queue.release_claims(db, {claimed["claim"]: "doc_a", "someone-else": "doc_a"}) == 1
+    assert index_queue.claim_next(db, "next-process")["attempt"] == 1
+
+
+def test_vectors_belong_to_the_space_owner_whoever_requeued(db):
+    """私有库按库主检索：管理员代为重新索引后，库主仍要搜得到。"""
+    doc = _add_doc(db, "doc_a", status="completed")
+    index_queue.enqueue(db, doc, user_id="an-administrator", chunk_method="semantic")
+    assert index_queue.claim_next(db, "w")["user_id"] == USER_ID

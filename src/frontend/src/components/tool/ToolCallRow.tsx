@@ -7,7 +7,7 @@ import { SubagentCallRow } from './SubagentCallRow';
 import type { ToolCall } from '../../types';
 import { useAuthStore, useChatModeStore, useChatStore, useUIStore } from '../../stores';
 import { ShimmerText } from '../common';
-import { renderToolOutputBody } from './ToolOutputRenderer';
+import { renderToolFailure, renderToolOutputBody } from './ToolOutputRenderer';
 import { StepRowShell, ThinkingStepRow } from './ThinkingStepRow';
 import { extractCodeFromInput, extractCodeFromStreamingArgs } from '../../utils/codeExecParser';
 import { useSyntaxHighlighting } from '../../utils/syntaxHighlighting';
@@ -15,14 +15,14 @@ import { highlightCode } from '../../utils/codeExecUtils';
 import { INTENT_RECOGNITION_TOOL, LANG_LABELS } from '../../constants/tools';
 import { renderInternetSearchInline } from './renderers/SearchRenderer';
 import { computeEffectiveStatus } from './renderers/utils';
-import { coerceToolOutput } from '../../utils/mcpResult';
+import { coerceToolOutput, needsFullOutput } from '../../utils/mcpResult';
 import { getToolCallResult } from '../../api';
-import { useToolMessageIdentity, type ToolMessageIdentity } from './ToolMessageContext';
-import { t } from '../../i18n';
+import { useOwningMessage, useToolMessageIdentity, type ToolMessageIdentity } from './ToolMessageContext';
+import { t, tCtx } from '../../i18n';
 import { EDITION_STEP_ICONS, getEditionToolRowLabel } from '../../toolEdition';
 import { ToolIcon } from './toolIcons';
 import { toolIconKind } from '../../utils/toolActionLabel';
-import { databaseToolLabels, databaseToolSuffix } from '../../utils/databaseTools';
+import { databaseSourceName, databaseTarget, databaseToolLabels, databaseToolSuffix } from '../../utils/databaseTools';
 import { alternativeModes, intentQuestion, parseIntentRoute, previousModeName, type IntentRouteResult } from '../../utils/intentRoute';
 import { skillRowName } from '../../utils/skillToolLabel';
 import { resolvePluginToolLabel, resolvePluginToolStepText, resolveToolDisplayName } from '../../utils/toolMeta';
@@ -39,7 +39,9 @@ const STATIC_LABELS: Record<string, () => string> = {
   get_mcp_tools: () => t('获取连接器'),
 };
 
-function getRowLabel(tool: ToolCall, parsed: unknown, displayName: string): { prefix: string; value: string; count?: number } {
+const entryCount = (items: unknown): string | undefined => (Array.isArray(items) ? tCtx('tool', '{n} 条', { n: items.length }) : undefined);
+
+function getRowLabel(tool: ToolCall, parsed: unknown, displayName: string): { prefix: string; value: string; count?: string } {
   if (tool.name === INTENT_RECOGNITION_TOOL) {
     const route = tool.status === 'running' ? null : parseIntentRoute(parsed);
     return { prefix: t('用户意图识别'), value: route?.mode_name || '' };
@@ -48,17 +50,23 @@ function getRowLabel(tool: ToolCall, parsed: unknown, displayName: string): { pr
   try {
     const out = parsed as { query?: string; url?: string; results?: unknown[]; items?: unknown[]; public_datasets?: unknown[]; private_datasets?: unknown[]; result?: { query?: string; results?: unknown[] } } | null;
     const editionLabel = getEditionToolRowLabel(tool);
-    if (editionLabel) return editionLabel;
+    if (editionLabel) return { ...editionLabel, count: editionLabel.count == null ? undefined : tCtx('tool', '{n} 条', { n: editionLabel.count }) };
     const contributed = resolvePluginToolStepText(tool.name, tool.input) || resolvePluginToolLabel(tool.name);
     if (contributed) {
-      return { prefix: contributed, value: '', count: Array.isArray(out?.items) ? out.items.length : undefined };
+      return { prefix: contributed, value: '', count: entryCount(out?.items) };
     }
     const dbSuffix = databaseToolSuffix(tool.name);
     if (dbSuffix) {
-      const input = (tool.input ?? {}) as Record<string, unknown>;
-      const target = [input.table, input.index].find((v): v is string => typeof v === 'string' && !!v) || '';
-      const rowCount = (out as { row_count?: unknown } | null)?.row_count;
-      return { prefix: databaseToolLabels(dbSuffix).step, value: target, ...(typeof rowCount === 'number' ? { count: rowCount } : {}) };
+      const target = databaseTarget(tool.input);
+      const source = databaseSourceName(tool.name);
+      const { row_count: rowCount, affected_rows: affected } = (out ?? {}) as { row_count?: unknown; affected_rows?: unknown };
+      const count = typeof affected === 'number' ? t('影响 {n} 行', { n: affected })
+        : typeof rowCount === 'number' ? tCtx('db', '{n} 行', { n: rowCount }) : undefined;
+      return {
+        prefix: databaseToolLabels(dbSuffix).step,
+        value: [source === t('数据库') ? '' : source, target].filter(Boolean).join(' · '),
+        count,
+      };
     }
     const inp = (tool.input ?? {}) as Record<string, string>;
     if (STATIC_LABELS[tool.name]) return { prefix: STATIC_LABELS[tool.name](), value: '' };
@@ -66,11 +74,11 @@ function getRowLabel(tool: ToolCall, parsed: unknown, displayName: string): { pr
       case 'internet_search': {
         const sr = out?.result ?? out;
         const rawQuery = String(sr?.query ?? out?.query ?? '').trim();
-        return { prefix: t('搜索页面：'), value: (rawQuery.length > 60 ? rawQuery.slice(0, 60) + '…' : rawQuery) || displayName, count: Array.isArray(sr?.results) ? sr.results.length : undefined };
+        return { prefix: t('搜索页面：'), value: (rawQuery.length > 60 ? rawQuery.slice(0, 60) + '…' : rawQuery) || displayName, count: entryCount(sr?.results) };
       }
-      case 'retrieve_dataset_content': return { prefix: t('知识库检索'), value: '', count: Array.isArray(out?.items) ? out.items.length : undefined };
-      case 'retrieve_local_kb': { const items = Array.isArray(out) ? out : out?.items; return { prefix: t('本地知识库'), value: '', count: Array.isArray(items) ? items.length : undefined }; }
-      case 'list_datasets': return { prefix: t('知识库列表'), value: '', count: (Array.isArray(out?.public_datasets) ? out.public_datasets.length : 0) + (Array.isArray(out?.private_datasets) ? out.private_datasets.length : 0) };
+      case 'retrieve_dataset_content': return { prefix: t('知识库检索'), value: '', count: entryCount(out?.items) };
+      case 'retrieve_local_kb': { const items = Array.isArray(out) ? out : out?.items; return { prefix: t('本地知识库'), value: '', count: entryCount(items) }; }
+      case 'list_datasets': return { prefix: t('知识库列表'), value: '', count: entryCount([...(out?.public_datasets ?? []), ...(out?.private_datasets ?? [])]) };
       case 'load_skill': return { prefix: t('激活技能：'), value: skillRowName(tool.input, parsed) };
       case 'load_plugin': return { prefix: t('加载插件：'), value: String(inp.plugin || '') };
       case 'view_text_file': return { prefix: t('读取文件：'), value: String(inp.file_name || inp.path || '').split('/').pop() || '' };
@@ -102,10 +110,10 @@ function ForkedToolCallRow({ tool, identity }: { tool: ToolCall; identity: ToolM
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
   const displayName = resolveToolDisplayName(tool, useChatStore((s) => s.toolDisplayNames));
-  const needsFullOutput = tool.outputTruncated && !tool.outputLoaded && tool.id && identity.messageId;
+  const mustFetchOutput = tool.outputTruncated && !tool.outputLoaded && tool.id && identity.messageId;
 
   const loadOutput = async () => {
-    if (!needsFullOutput || loading || !identity.messageId || !tool.id) return;
+    if (!mustFetchOutput || loading || !identity.messageId || !tool.id) return;
     const userId = useAuthStore.getState().authUser?.user_id;
     setLoading(true); setError(false);
     try {
@@ -175,7 +183,7 @@ function IntentRecognitionBody({ route, input }: { route: IntentRouteResult | nu
 interface ToolCallRowProps { tool: ToolCall; isStreaming?: boolean; }
 
 export function ToolCallRow(props: ToolCallRowProps) {
-  const identity = useToolMessageIdentity();
+  const identity = useOwningMessage(props.tool);
   if (identity?.readOnly) return <ForkedToolCallRow tool={props.tool} identity={identity} />;
   if (props.tool.name === 'call_subagent' && props.tool.id && identity?.messageUid) {
     return <SubagentCallRow {...props} identity={{ ...identity, messageUid: identity.messageUid }} />;
@@ -191,10 +199,11 @@ function StandardToolCallRow({ tool, isStreaming }: ToolCallRowProps) {
   const toolDisplayNames = useChatStore((s) => s.toolDisplayNames);
   const applyToolCallOutput = useChatStore((s) => s.applyToolCallOutput);
   const setDetailModal = useUIStore((s) => s.setDetailModal);
-  const messageIdentity = useToolMessageIdentity();
+  const messageIdentity = useOwningMessage(tool);
 
   const effectiveStatus = computeEffectiveStatus(tool, isStreaming);
   const running = effectiveStatus === 'running';
+  const failed = effectiveStatus === 'error';
   const parsed = useMemo(() => coerceToolOutput(tool.output), [tool.output]);
   const displayName = resolveToolDisplayName(tool, toolDisplayNames);
   const isLiveCode = running && STREAM_CODE_TOOLS.has(tool.name);
@@ -212,8 +221,8 @@ function StandardToolCallRow({ tool, isStreaming }: ToolCallRowProps) {
   const intentNote = !isIntent ? '' : running ? t('识别中') : intentRoute?.latency_ms != null ? t('{s} 秒', { s: (intentRoute.latency_ms / 1000).toFixed(1) }) : '';
   const liveInputView = isLiveCode && !!liveCode?.code;
   const hasSubSteps = Array.isArray(tool.subSteps) && tool.subSteps.length > 0;
-  const canExpand = (hasOutput && !running) || liveInputView || !!liveArgumentText || hasSubSteps;
-  const needsFullOutput = !!tool.outputTruncated && !tool.outputLoaded && !!tool.id && !!messageIdentity?.messageId;
+  const mustFetchOutput = needsFullOutput(tool) && !!tool.id && !!messageIdentity?.messageId;
+  const canExpand = ((hasOutput || mustFetchOutput) && !running) || liveInputView || !!liveArgumentText || hasSubSteps;
 
   const fetchFullOutput = async () => {
     if (!messageIdentity?.messageId || !tool.id || loadingFullOutput) return;
@@ -229,16 +238,17 @@ function StandardToolCallRow({ tool, isStreaming }: ToolCallRowProps) {
     setEverExpanded(true);
     const next = !expanded;
     setExpanded(next);
-    if (next && needsFullOutput) void fetchFullOutput();
+    if (next && mustFetchOutput) void fetchFullOutput();
   };
 
   const expandedBody = liveInputView && liveCode ? <CodeView {...liveCode} />
     : streamedCode?.code ? <CodeView {...streamedCode} />
     : liveArgumentText ? <CodeView code={liveArgumentText} language="json" />
     : !hasOutput ? null
+    : failed ? renderToolFailure(tool.name, parsed, setDetailModal, tool.input)
     : tool.name === 'internet_search' ? renderInternetSearchInline(parsed)
     : isIntent ? <IntentRecognitionBody route={intentRoute} input={tool.input} />
-    : renderToolOutputBody(tool.name, parsed, setDetailModal);
+    : renderToolOutputBody(tool.name, parsed, setDetailModal, tool.input);
 
   return (
     <StepRowShell
@@ -254,7 +264,7 @@ function StandardToolCallRow({ tool, isStreaming }: ToolCallRowProps) {
         <span className="jx-tcr-label">
           <ShimmerText text={prefix} active={running} className="jx-tcr-prefix" activeClassName="jx-tcr-prefix--shimmer" />
           {value && <span className="jx-tcr-value">{value}</span>}
-          {count != null && <span className="jx-tcr-count">&nbsp;({count})</span>}
+          {failed ? <span className="jx-tcr-count">{t('失败')}</span> : count && <span className="jx-tcr-count">{count}</span>}
         </span>
         {running && tool.progressNote ? <span className="jx-tcr-progress">{tool.progressNote}</span>
           : intentNote ? <span className="jx-tcr-progress">{intentNote}</span> : null}
@@ -270,7 +280,7 @@ function StandardToolCallRow({ tool, isStreaming }: ToolCallRowProps) {
           ))}
         </div>
       ) : null}
-      hasBody={!!(liveInputView || liveArgumentText || hasOutput)}
+      hasBody={!!(liveInputView || liveArgumentText || hasOutput || mustFetchOutput)}
       body={<>
         {expanded && loadingFullOutput && <div className="jx-tcr-loadingFull" role="status">{t('正在加载完整结果…')}</div>}
         {(expanded || everExpanded) && expandedBody}

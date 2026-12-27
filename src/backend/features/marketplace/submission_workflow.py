@@ -134,8 +134,12 @@ def approved_submissions(db: Session, model: Any) -> List[Any]:
     return db.query(model).filter(model.status == "approved").order_by(model.created_at.desc()).all()
 
 
+def approved_query(db: Session, model: Any, slug: str) -> Any:
+    return db.query(model).filter(model.slug == slug, model.status == "approved")
+
+
 def get_approved_submission(db: Session, model: Any, slug: str) -> Optional[Any]:
-    return db.query(model).filter(model.slug == slug, model.status == "approved").first()
+    return approved_query(db, model, slug).first()
 
 
 def validate_category(category: str, allowed: List[str]) -> str:

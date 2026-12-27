@@ -1,13 +1,20 @@
-"""知识库文档索引的持久化作业队列。"""
+"""知识库文档索引的持久化作业队列。
+
+每次认领都发一个新的令牌（``claim``）。写分块、写终态之前都要用 :func:`lock_claimed` 核对
+令牌：文档被重新排队、被删、被别的进程接手之后，旧的那次运行就不能再写任何东西。
+"""
 
 from __future__ import annotations
 from core.infra.time import utc_now
 
+import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 
+import sqlalchemy as sa
 from features.knowledge.constants import INDEX_QUEUE_SIGNAL
-from features.knowledge.models import KBDocument
+from features.knowledge.models import KBDocument, KBSpace
+from core.db.json_merge import merge_json
 from core.infra.change_signal import announce_on_commit
 from core.infra.logging import get_logger
 from sqlalchemy.orm import Session
@@ -18,19 +25,28 @@ logger = get_logger(__name__)
 STATUS_QUEUED = "processing"
 STATUS_RUNNING = "indexing"
 STATUS_FAILED = "failed"
+_STATUS_COMPLETED = "completed"
 
 # 心跳停摆多久算僵尸。索引单篇可以跑很久（逐块 LLM 抽词/造问都是网络等待），
 # 这个窗口必须显著大于最慢的单篇，否则会把还在干活的任务判死、重复索引。
 STALE_AFTER = timedelta(minutes=30)
 
 _F_CLAIMED_BY = "indexing_claimed_by"
+_F_CLAIM = "indexing_claim"
 _F_HEARTBEAT = "indexing_heartbeat"
 _F_ATTEMPT = "indexing_attempt"
 _F_PARAMS = "indexing_params"
+_F_RETRY_AT = "indexing_retry_at"
 
 # 单篇最多重试几次。超过就落 failed，避免"必然失败的文档"被反复回收、
 # 永远占着 worker 的并发位。
 MAX_ATTEMPTS = 3
+
+# 第 N 次失败后隔多久再试：马上重试多半还撞在同一次故障上，几秒就把次数用完
+_RETRY_DELAYS = (timedelta(minutes=1), timedelta(minutes=5))
+
+class IndexClaimLost(RuntimeError):
+    """这次运行已经不是文档的持有者（重新排队、已删除或被接手），不许再写结果。"""
 
 def _meta(doc: KBDocument) -> Dict[str, Any]:
     return dict(doc.extra_data or {})
@@ -40,14 +56,42 @@ def _write_meta(doc: KBDocument, meta: Dict[str, Any]) -> None:
     flag_modified(doc, "extra_data")
 
 def _settle(doc: KBDocument, meta: Dict[str, Any], status: str, error: Optional[str] = None) -> None:
-    """清掉认领痕迹并转到 ``status``；``error`` 只在落 failed 时给，前端直接展示。"""
-    meta.pop(_F_CLAIMED_BY, None)
-    meta.pop(_F_HEARTBEAT, None)
+    """清掉认领痕迹与上一轮的错误并转到 ``status``；``error`` 只在落 failed 时给，前端直接展示。"""
+    for key in (_F_CLAIMED_BY, _F_CLAIM, _F_HEARTBEAT, _F_RETRY_AT, "indexing_error", "indexing_failed_at"):
+        meta.pop(key, None)
     if error is not None:
         meta["indexing_error"] = error[:1000]
         meta["indexing_failed_at"] = utc_now().isoformat()
     _write_meta(doc, meta)
     doc.indexing_status = status
+
+def _requeue(db: Session, doc: KBDocument, meta: Dict[str, Any]) -> None:
+    _settle(doc, meta, STATUS_QUEUED)
+    # 提交后叫醒各进程的索引 worker；没收到也不丢，下一次轮询照样能看到
+    announce_on_commit(db, INDEX_QUEUE_SIGNAL)
+
+def _space_is_live():
+    """知识库被删后，它名下的文档不再认领、也不再写入。"""
+    return ~sa.exists().where(KBSpace.kb_id == KBDocument.kb_id, KBSpace.deleted_at.isnot(None))
+
+def lock_claimed(db: Session, document_id: str, claim: str) -> KBDocument:
+    """锁住文档行并确认 ``claim`` 仍然有效；否则抛 :class:`IndexClaimLost`。锁随事务结束释放。"""
+    doc = (
+        db.query(KBDocument)
+        .filter(
+            KBDocument.document_id == document_id,
+            KBDocument.indexing_status == STATUS_RUNNING,
+            KBDocument.deleted_at.is_(None),
+            _space_is_live(),
+        )
+        .populate_existing()
+        .with_for_update()
+        .first()
+    )
+    if doc is None or not claim or _meta(doc).get(_F_CLAIM) != claim:
+        db.rollback()
+        raise IndexClaimLost(document_id)
+    return doc
 
 def enqueue(
     db: Session,
@@ -59,7 +103,9 @@ def enqueue(
     index_modes: Optional[Sequence[str]] = None,
     commit: bool = True,
 ) -> None:
-    """把文档排进索引队列。"""
+    """把文档排进索引队列；正在跑的那一次随之失去持有权。"""
+    db.flush()
+    db.refresh(doc, with_for_update=True)
     meta = _meta(doc)
     meta[_F_PARAMS] = {
         "user_id": user_id,
@@ -68,52 +114,73 @@ def enqueue(
         "index_modes": list(index_modes) if index_modes is not None else None,
     }
     meta[_F_ATTEMPT] = 0
-    # 重排时连同上一轮的认领痕迹与错误一起清掉，避免刚入队就被当成僵尸回收
-    meta.pop("indexing_error", None)
-    meta.pop("indexing_failed_at", None)
-    _settle(doc, meta, STATUS_QUEUED)
-    # 提交后叫醒各进程的索引 worker；没收到也不丢，下一次轮询照样能看到
-    announce_on_commit(db, INDEX_QUEUE_SIGNAL)
+    _requeue(db, doc, meta)
     if commit:
         db.commit()
 
 def release_stale(db: Session) -> int:
     """把心跳停摆的 ``indexing`` 文档回收成 ``processing``，等下一轮重新认领。"""
     stale_before = utc_now() - STALE_AFTER
-    candidates = (
-        db.query(KBDocument)
+
+    def is_stale(meta: Mapping[str, Any]) -> bool:
+        beat = _parse_ts(meta.get(_F_HEARTBEAT))
+        return beat is None or beat <= stale_before
+
+    running = (
+        db.query(KBDocument.document_id, KBDocument.extra_data)
         .filter(KBDocument.indexing_status == STATUS_RUNNING, KBDocument.deleted_at.is_(None))
-        .limit(200)
         .all()
     )
     released = 0
-    for doc in candidates:
-        meta = _meta(doc)
-        beat = _parse_ts(meta.get(_F_HEARTBEAT))
-        if beat is not None and beat > stale_before:
+    for document_id, extra_data in running:
+        if not is_stale(extra_data or {}):
             continue  # 还在跳，别动
-        # 抢回收权：同一批多实例只有一个能把状态从 indexing 改回 processing
-        won = (
+        doc = (
             db.query(KBDocument)
-            .filter(
-                KBDocument.document_id == doc.document_id,
-                KBDocument.indexing_status == STATUS_RUNNING,
-            )
-            .update({"indexing_status": STATUS_QUEUED}, synchronize_session=False)
+            .filter(KBDocument.document_id == document_id, KBDocument.indexing_status == STATUS_RUNNING)
+            .populate_existing()
+            .with_for_update(skip_locked=True)
+            .first()
         )
-        db.commit()
-        if not won:
+        # 上锁之后再看一眼：读到加锁之间，它可能已被别的进程回收并重新认领
+        if doc is None or not is_stale(_meta(doc)):
+            db.rollback()
             continue
-        logger.warning("[kb-index] 回收僵尸索引任务 %s（原持有者 %s）", doc.document_id, meta.get(_F_CLAIMED_BY) or "?",)
+        meta = _meta(doc)
+        holder = meta.get(_F_CLAIMED_BY) or "?"
+        _requeue(db, doc, meta)
+        db.commit()
+        logger.warning("[kb-index] 回收僵尸索引任务 %s（原持有者 %s）", document_id, holder)
+        released += 1
+    return released
+
+def release_claims(db: Session, claims: Mapping[str, str]) -> int:
+    """停机时把没跑完的文档 ``{claim: document_id}`` 退回队列，这一次不算进重试次数。"""
+    released = 0
+    for claim, document_id in claims.items():
+        try:
+            doc = lock_claimed(db, document_id, claim)
+        except IndexClaimLost:
+            continue
+        meta = _meta(doc)
+        meta[_F_ATTEMPT] = max(int(meta.get(_F_ATTEMPT) or 1) - 1, 0)
+        _requeue(db, doc, meta)
+        db.commit()
         released += 1
     return released
 
 def claim_next(db: Session, worker_id: str) -> Optional[Dict[str, Any]]:
     """认领一篇排队中的文档，返回执行所需的快照（纯 dict，可跨线程用）；None 表示队列空了。"""
+    retry_at = KBDocument.extra_data[_F_RETRY_AT].as_string()
     while True:
         candidate = (
             db.query(KBDocument.document_id)
-            .filter(KBDocument.indexing_status == STATUS_QUEUED, KBDocument.deleted_at.is_(None))
+            .filter(
+                KBDocument.indexing_status == STATUS_QUEUED,
+                KBDocument.deleted_at.is_(None),
+                _space_is_live(),
+                sa.or_(retry_at.is_(None), retry_at <= utc_now().isoformat()),
+            )
             .order_by(KBDocument.uploaded_at)
             .first()
         )
@@ -124,25 +191,22 @@ def claim_next(db: Session, worker_id: str) -> Optional[Dict[str, Any]]:
             .filter(
                 KBDocument.document_id == candidate.document_id,
                 KBDocument.indexing_status == STATUS_QUEUED,
+                KBDocument.deleted_at.is_(None),
             )
             .update({"indexing_status": STATUS_RUNNING}, synchronize_session=False)
         )
-        db.commit()
-        # 被别的实例抢走、或这一篇已到重试上限，都接着看下一篇，不空等下一轮
-        snapshot = _start_attempt(db, candidate.document_id, worker_id) if won else None
+        if not won:
+            db.rollback()
+            continue
+        # 与上面的更新同一次提交：别人看到 indexing 时，令牌和心跳必须已经在了。
+        # 已到重试上限的接着看下一篇，不空等下一轮
+        snapshot = _start_attempt(db, candidate.document_id, worker_id)
         if snapshot is not None:
             return snapshot
 
 def _start_attempt(db: Session, document_id: str, worker_id: str) -> Optional[Dict[str, Any]]:
-    """给刚认领到的文档记一次尝试；文档已删除或尝试次数用尽时返回 None。"""
-    doc = (
-        db.query(KBDocument)
-        .filter(KBDocument.document_id == document_id)
-        .populate_existing()
-        .first()
-    )
-    if doc is None:  # 认领与删除撞上了
-        return None
+    """给刚认领到的文档记一次尝试并提交；尝试次数用尽时返回 None。"""
+    doc = db.query(KBDocument).filter(KBDocument.document_id == document_id).populate_existing().one()
     meta = _meta(doc)
     attempt = int(meta.get(_F_ATTEMPT) or 0) + 1
     if attempt > MAX_ATTEMPTS:
@@ -153,13 +217,17 @@ def _start_attempt(db: Session, document_id: str, worker_id: str) -> Optional[Di
         db.commit()
         logger.error("[kb-index] 文档 %s 重试已达上限，置 failed", document_id)
         return None
+    claim = uuid.uuid4().hex
     meta[_F_ATTEMPT] = attempt
     meta[_F_CLAIMED_BY] = worker_id
+    meta[_F_CLAIM] = claim
     meta[_F_HEARTBEAT] = utc_now().isoformat()
+    meta.pop(_F_RETRY_AT, None)
     _write_meta(doc, meta)
     db.commit()
     params = meta.get(_F_PARAMS) or {}
-    fallback = _params_from_space(db, doc.kb_id) if not params else {}
+    space = _params_from_space(db, doc.kb_id)
+    db.commit()
     return {
         "document_id": doc.document_id,
         "kb_id": doc.kb_id,
@@ -167,16 +235,19 @@ def _start_attempt(db: Session, document_id: str, worker_id: str) -> Optional[Di
         "mime_type": doc.mime_type,
         "storage_key": doc.storage_key,
         "attempt": attempt,
-        "user_id": params.get("user_id") or fallback.get("user_id") or "",
+        "claim": claim,
+        # 向量行一律记在库主名下：私有库按库主检索，记成操作者（比如代为重新索引的
+        # 管理员）的话，库主就搜不到了
+        "user_id": space.get("user_id") or params.get("user_id") or "",
         "chunk_method": params.get("chunk_method")
-        or fallback.get("chunk_method")
+        or (space.get("chunk_method") if not params else None)
         or "structured",
-        "indexing_config": params.get("indexing_config") or fallback.get("indexing_config"),
+        "indexing_config": params.get("indexing_config")
+        or (space.get("indexing_config") if not params else None),
         "index_modes": params.get("index_modes"),
     }
 
 def _params_from_space(db: Session, kb_id: str) -> Dict[str, Any]:
-    from features.knowledge.models import KBSpace
     space = db.query(KBSpace).filter(KBSpace.kb_id == kb_id).first()
     if space is None:
         return {}
@@ -187,34 +258,45 @@ def _params_from_space(db: Session, kb_id: str) -> Dict[str, Any]:
         "indexing_config": extra.get("indexing_config"),
     }
 
-def heartbeat(db: Session, document_ids: Sequence[str]) -> None:
-    """给在飞的文档统一续心跳。"""
-    if not document_ids:
-        return
+def heartbeat(db: Session, claims: Mapping[str, str]) -> None:
+    """给在飞的文档 ``{claim: document_id}`` 统一续心跳；已经不归自己的不动。"""
     stamp = utc_now().isoformat()
-    rows = (
-        db.query(KBDocument.document_id, KBDocument.extra_data)
-        .filter(KBDocument.document_id.in_(list(document_ids)), KBDocument.indexing_status == STATUS_RUNNING)
-        .all()
-    )
-    for document_id, extra_data in rows:
-        # 读与写之间这一篇可能刚好收场。带上状态条件，免得用旧内容盖掉它的失败原因
-        db.query(KBDocument).filter(
-            KBDocument.document_id == document_id, KBDocument.indexing_status == STATUS_RUNNING
-        ).update({"extra_data": {**(extra_data or {}), _F_HEARTBEAT: stamp}}, synchronize_session=False)
+    for claim, document_id in claims.items():
+        merge_json(
+            db,
+            KBDocument.extra_data,
+            sa.and_(
+                KBDocument.document_id == document_id,
+                KBDocument.indexing_status == STATUS_RUNNING,
+                KBDocument.extra_data[_F_CLAIM].as_string() == claim,
+            ),
+            {_F_HEARTBEAT: stamp},
+        )
     db.commit()
 
-def give_up_or_requeue(db: Session, document_id: str, error: str) -> None:
-    """任务异常收场：还有重试额度就退回队列，否则落 ``failed``。"""
-    doc = db.query(KBDocument).filter(KBDocument.document_id == document_id).first()
-    if doc is None:
-        return
+def complete(db: Session, document_id: str, claim: str) -> None:
+    """索引完成。"""
+    doc = lock_claimed(db, document_id, claim)
+    _settle(doc, _meta(doc), _STATUS_COMPLETED)
+    db.commit()
+
+def fail(db: Session, document_id: str, claim: str, error: str) -> None:
+    """重试也没用的失败：直接落 ``failed``。"""
+    doc = lock_claimed(db, document_id, claim)
+    _settle(doc, _meta(doc), STATUS_FAILED, error)
+    db.commit()
+
+def give_up_or_requeue(db: Session, document_id: str, claim: str, error: str) -> None:
+    """任务异常收场：还有重试额度就隔一会儿再试，否则落 ``failed``。"""
+    doc = lock_claimed(db, document_id, claim)
     meta = _meta(doc)
     attempt = int(meta.get(_F_ATTEMPT) or 0)
     if attempt < MAX_ATTEMPTS:
         _settle(doc, meta, STATUS_QUEUED)
+        delay = _RETRY_DELAYS[min(max(attempt, 1), len(_RETRY_DELAYS)) - 1]
+        _write_meta(doc, {**meta, _F_RETRY_AT: (utc_now() + delay).isoformat()})
         db.commit()
-        logger.warning("[kb-index] 文档 %s 第 %d 次索引失败，退回队列重试：%s", document_id, attempt, error)
+        logger.warning("[kb-index] 文档 %s 第 %d 次索引失败，%s 后重试：%s", document_id, attempt, delay, error)
         return
     _settle(doc, meta, STATUS_FAILED, error)
     db.commit()

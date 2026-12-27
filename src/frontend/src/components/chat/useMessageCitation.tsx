@@ -2,18 +2,34 @@ import { useCallback, type ReactNode } from 'react';
 import { getCitationOutputSlice } from '../../utils/citations';
 import { KBAssetThumbs } from '../kb/KBAssetThumbs';
 import { extractAssetRefs, type KBAssetRef } from '../kb/kbAssets';
-import { DataView } from '../tool/renderers/DataView';
 import { CitedTextBody } from '../common/CitedTextBody';
-import { useUIStore } from '../../stores';
+import { useChatStore, useUIStore } from '../../stores';
+import { CitedRecordDetail } from '../citation/SourceCitation';
+import { hasPlaceholderTitle } from '../../utils/citationPreview';
+import { resolveToolDisplayName } from '../../utils/toolMeta';
+import { DatabaseCitationDetail } from '../citation/DatabaseCitation';
+import { databaseCitationSubject, databaseSourceName, databaseToolSuffix } from '../../utils/databaseTools';
 import type { ChatMessage, CitationItem } from '../../types';
 import { t } from '../../i18n';
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' ? value as Record<string, unknown> : {};
 }
 
-export function useMessageCitation(m: ChatMessage) {
+export function useMessageCitation(m: ChatMessage, chatId: string) {
   const setDetailModal = useUIStore((s) => s.setDetailModal);
   return useCallback((citation: CitationItem) => {
+    if (databaseToolSuffix(citation.tool_name)) {
+      setDetailModal({
+        title: `${databaseSourceName(citation.tool_name)} · ${databaseCitationSubject(citation)}`,
+        body: <DatabaseCitationDetail citation={citation} origin={{ chatId, messageUid: m.uid }} />,
+      });
+      return;
+    }
+    // A fetched page opens like a search hit: its card says "open source" too.
+    if (citation.source_type === 'internet' && /^https?:\/\//i.test(citation.url || '')) {
+      window.open(citation.url, '_blank', 'noopener,noreferrer');
+      return;
+    }
     const { toolName, output } = getCitationOutputSlice(citation, m.toolCalls);
     const show = (title: string, body: ReactNode) => setDetailModal({ title, body });
     const cited = (text: string) => <CitedTextBody className="jx-tr-detailBody" text={text} highlight={citation.snippet} />;
@@ -58,18 +74,8 @@ export function useMessageCitation(m: ChatMessage) {
       return;
     }
 
-    // 兜底：优先展示这次工具调用的完整结果并定位高亮；整体型锚点的 snippet 只是后端截的前 500 字。
-    const title = citation.title || t('引用详情');
-    const outputText = typeof output === 'string' ? output : '';
-    // 取不到本次工具结果时 getCitationOutputSlice 会拿 snippet 造一份兜底，那种情况没有增量信息
-    const hasFullOutput = (typeof output === 'object' && output !== null)
-      || outputText.length > (citation.snippet || '').length;
-    if (hasFullOutput) {
-      show(title, typeof output === 'string' && !/^\s*[[{]/.test(output)
-        ? cited(output)
-        : <DataView value={output} focus={citation.snippet} maxHeight={520} />);
-      return;
-    }
-    show(title, <div className="jx-tr-detailBody">{citation.snippet || t('暂无内容')}</div>);
-  }, [m.toolCalls, setDetailModal]);
+    const name = resolveToolDisplayName({ name: citation.tool_name || '' }, useChatStore.getState().toolDisplayNames);
+    show(hasPlaceholderTitle(citation) ? (name === citation.tool_name ? t('引用详情') : name) : citation.title,
+      <CitedRecordDetail citation={citation} origin={{ chatId, messageUid: m.uid }} />);
+  }, [m.toolCalls, m.uid, chatId, setDetailModal]);
 }

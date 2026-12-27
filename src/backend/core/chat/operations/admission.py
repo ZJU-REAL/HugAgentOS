@@ -234,26 +234,27 @@ def _admit(
     except ChatBusyError as exc:
         raise chat_admission.chat_busy_http_exception(exc) from exc
     try:
+        # On its own connection: before this transaction changes the chat row, or it waits for itself.
+        from core.chat.plan_progress import clear_plan_progress
+
+        clear_plan_progress(request.chat_id)
         if client_session:
             client_sessions.bind_run(
                 user_id, request.chat_id, client_session.id, accepted.run.run_id, client_session.mode
             )
         if user.public_chat_visitor:
+            from core.db.json_merge import merge_json
             from core.db.models import ChatSession
 
             session = db.get(ChatSession, request.chat_id)
             if session and not (session.extra_data or {}).get("public_chat_title_set"):
                 session.title = request.message.strip().split("\n", 1)[0][:80] or session.title
-                session.extra_data = {
-                    **(session.extra_data or {}),
-                    "public_chat_title_set": True,
-                }
-                db.flush()
+                merge_json(
+                    db, ChatSession.extra_data, ChatSession.chat_id == request.chat_id,
+                    {"public_chat_title_set": True},
+                )
         # No history or attachment mutation before writer admission.
         messages = chat_session_context.load_session_messages(service, request.chat_id, user_id)
-        from core.chat.plan_progress import clear_plan_progress
-
-        clear_plan_progress(request.chat_id)
         _link_attachments(db, request, user_id)
         if call_id:
             bind_agent_api_run(db, call_id, accepted.run.run_id)

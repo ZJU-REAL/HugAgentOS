@@ -29,6 +29,10 @@ BACKGROUND_CHAT_PREFIX = "internal_"
 # parent lists them instead. They are not forkable and not shareable.
 SIDE_CHAT_PREFIX = "side_"
 
+# ``users_shadow.user_id`` prefix of what stands in for a deleted user, so that the usage of the
+# account stays in billing (enterprise edition). It is no account: nobody signs in as it.
+DELETED_USER_PREFIX = "deleted:"
+
 # Revision row bumped with every model-config write; core/db/model_config_revision and core/models/config read it to drop caches.
 MODEL_CONFIG_REVISION_KEY = "model_config_revision"
 

@@ -718,7 +718,7 @@ async def run_autonomous_loop(
     """Drive an autonomous loop until all requirements pass, budget exhausts, or cancelled."""
     from core.ontology.runtime_policy import build_user_ontology_runtime
 
-    policy = _resolve_loop_policy(tenant_id=tenant_id, user_id=user_id)
+    policy = await run_db(_resolve_loop_policy, tenant_id=tenant_id, user_id=user_id)
     logger.info(
         "[loop %s] policy=%s tenant=%s change_after=%d max_attempts=%d budget_x%.2f",
         loop_id, policy.version, tenant_id, policy.strategy_change_after,

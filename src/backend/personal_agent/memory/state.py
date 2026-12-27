@@ -5,7 +5,7 @@
     memory_genesis  {"status": "requested" | "running" | "done", "since": ISO time}: the
                     one-off replay of history that builds the first wiki of an existing user.
 
-Callers lock the agent row (SELECT ... FOR UPDATE) before changing either.
+Callers lock the agent row (identity.config.locked_agent, dreaming.runs.locked) before changing either.
 """
 import time
 from personal_agent.constants import MEMORY_LEASE_KEY

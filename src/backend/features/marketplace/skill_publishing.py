@@ -13,6 +13,7 @@ from core.ontology.build_validator import ensure_ontology_build_valid
 from features.marketplace import skill_metadata, skill_submission_data
 from features.marketplace.constants import ADMIN_UPLOAD_OWNER
 from features.marketplace.models import MarketplaceSubmission
+import features.marketplace.versions.store as store
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -115,6 +116,7 @@ def delete_marketplace_skill(db: Session, slug: str) -> Dict[str, Any]:
         raise ResourceNotFoundError("marketplace_skill", slug)
     skill_id, owner = sub.skill_id, sub.owner_user_id
     db.delete(sub)
+    store.forget(db, "skill", slug)
     db.commit()
     logger.info("marketplace_skill_deleted: slug=%s skill=%s owner=%s", slug, skill_id, owner)
     return {"slug": slug, "deleted": True}

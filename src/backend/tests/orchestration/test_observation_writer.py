@@ -13,7 +13,7 @@ from core.harness.events import Event, EventSink
 from core.harness.hooks import Decision, HookBus, HookSpec, HookStage, Invocation
 from core.harness.ledger import DurableEventStore
 from core.harness.observation_writer import ObservationWriter, flush_observations
-from core.harness.usage import MemoryUsageRecorder
+from core.harness.usage import AttemptUsage, MemoryUsageRecorder
 from sqlalchemy import create_engine
 from tests.db_support import session_factory
 
@@ -37,7 +37,8 @@ async def test_slow_durable_writes_never_block_the_stage():
 
     usage = SlowRecorder()
     bus = HookBus(event_sink=EventSink(slow_store), usage_recorder=usage)
-    bus.register(HookSpec("policy", HookStage.BEFORE_MODEL, lambda invocation: None))
+    spent = Decision(usage=AttemptUsage(prompt_tokens=1))
+    bus.register(HookSpec("policy", HookStage.BEFORE_MODEL, lambda invocation: spent))
     started = time.monotonic()
     for _ in range(5):
         await bus.run(_stage())

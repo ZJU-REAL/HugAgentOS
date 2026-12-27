@@ -2,6 +2,7 @@
 import asyncio
 import queue
 import threading
+import time
 
 import pytest
 
@@ -33,6 +34,29 @@ async def test_announce_from_another_thread_reaches_the_loop(monkeypatch):
     thread.start()
     await asyncio.wait_for(waiter, timeout=5)
     thread.join()
+
+
+@pytest.mark.asyncio
+async def test_a_cancellation_that_arrives_with_the_wake_up_is_kept(monkeypatch):
+    """A background loop is stopped just as a commit wakes it: it must still stop."""
+    monkeypatch.setattr(change_signal, "redis_configured", lambda: False)
+    signal = change_signal.watch("run-c")
+    waiter = asyncio.ensure_future(signal.wait(signal.version, deadline=time.monotonic() + 5))
+    await asyncio.sleep(0)
+    change_signal.announce("run-c")
+    asyncio.get_running_loop().call_soon(waiter.cancel)
+    with pytest.raises(asyncio.CancelledError):
+        await waiter
+
+
+@pytest.mark.asyncio
+async def test_wait_ends_at_the_deadline(monkeypatch):
+    monkeypatch.setattr(change_signal, "redis_configured", lambda: False)
+    signal = change_signal.watch("run-d")
+    started = time.monotonic()
+    await signal.wait(signal.version, deadline=started + 0.05)
+    assert 0.04 <= time.monotonic() - started < 2
+    assert not signal._waiters
 
 
 def _wait_until(predicate, timeout=5.0):

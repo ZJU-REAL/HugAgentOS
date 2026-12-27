@@ -7,15 +7,19 @@ import os
 import socket
 import uuid
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any, Optional
 
 from core.db.models import MemoryOutbox
 from core.db.threads import run_db, run_in_session
+from core.memory.backend import vectors_unavailable
 from core.memory.constants import OUTBOX_TERMINAL_STATUSES
 from core.memory.effect_lane import EffectLaneDeferred, ordered_l2_effect
 from core.memory.outbox import common, jobs, leases, settlement
 
 logger = logging.getLogger(__name__)
+
+_REBUILD_RECHECK_S = 15
 
 
 def _new_worker_id(prefix: str = "") -> str:
@@ -71,8 +75,13 @@ async def _process_claimed(job_id: str, worker_id: str) -> None:
             return
         raise
     except EffectLaneDeferred as exc:
-        await run_db(leases._defer_claim, job_id, worker_id, exc.retry_at)
+        await run_db(leases._defer_claim, job_id, worker_id, exc.retry_at, "waiting for an older L2 effect in this scope")
     except Exception as exc:
+        if vectors_unavailable():
+            # Minutes, not a failure: attempts are for errors, and five are soon spent.
+            retry_at = common._utcnow() + timedelta(seconds=_REBUILD_RECHECK_S)
+            await run_db(leases._defer_claim, job_id, worker_id, retry_at, "memories are being embedded again")
+            return
         logger.warning("[memory_outbox] job failed id=%s: %s", job_id, exc)
         await run_db(settlement._finish_failure, job_id, worker_id, exc)
     else:

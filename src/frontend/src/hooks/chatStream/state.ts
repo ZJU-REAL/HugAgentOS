@@ -39,6 +39,8 @@ seed: ChatMessage | undefined;
 pendingStreamingUpdate: { cits?: CitationItem[]; persistedMessageId?: string; } | null;
 streamingUpdateTimer: number | null;
 lastStreamingCommitAt: number;
+/** What rendering one streaming update costs lately, in ms. */
+streamingCommitCost: number;
 hookApi: ChatStreamApi;
 thrown: unknown;
 }

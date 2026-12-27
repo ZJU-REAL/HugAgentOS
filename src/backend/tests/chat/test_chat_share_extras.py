@@ -7,6 +7,7 @@ open and only files frozen into it.
 """
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
@@ -76,10 +77,24 @@ def env(tmp_path, monkeypatch):
         db.commit()
 
     class Storage:
-        def download(self, key, target):
-            Path(target).write_bytes(b"bytes")
+        objects = {}
 
-    monkeypatch.setattr("api.routes.files.get_storage", lambda: Storage())
+        def download(self, key, target):
+            Path(target).write_bytes(self.objects.get(key, b"bytes"))
+
+        def stat_object(self, key):
+            return SimpleNamespace(size=len(self.objects[key])) if key in self.objects else None
+
+        def copy_object(self, source, target):
+            self.objects[target] = self.objects[source]
+
+        def delete(self, key):
+            self.objects.pop(key)
+
+    storage = Storage()
+    storage.objects = {}
+    monkeypatch.setattr("api.routes.files.get_storage", lambda: storage)
+    monkeypatch.setattr("core.files.storage.get_storage", lambda: storage)
     monkeypatch.setattr(share_store, "_use_memory_share_store", lambda: True)
     for name in ("_MEMORY_SHARE_PAYLOADS", "_MEMORY_SHARE_METADATA", "_MEMORY_SHARE_HISTORY"):
         monkeypatch.setattr(share_store, name, {})
@@ -170,6 +185,25 @@ def test_visitor_downloads_shared_files_with_the_link_alone(env):
 
     for file_id in ("file_foreign", "file_unrelated", "file_gone"):
         assert client.get(f"/v1/chat-shares/{share_id}/files/{file_id}").status_code == 404
+
+
+def test_link_keeps_the_version_it_was_shared_at(env):
+    from core.config.environment import deployment_environment
+    from core.db import engine
+    from core.files.storage import get_storage
+
+    client, _ = env
+    key, objects = f"{deployment_environment()}/spaces/users/owner/files/report.pdf", get_storage().objects
+    objects[key] = b"shared"
+    with engine.SessionLocal() as db:
+        db.get(Artifact, "file_report").storage_key = key
+        db.commit()
+    share_id, payload = _share(client)
+    assert "storage_key" not in payload["items"][1]["files"][0]
+    objects[key] = b"edited later"
+    assert client.get(f"/v1/chat-shares/{share_id}/files/file_report").content == b"shared"
+    assert client.delete(f"/v1/chat-shares/{share_id}").status_code == 200
+    assert list(objects) == [key]
 
 
 def test_revoking_or_losing_the_file_closes_the_download(env):

@@ -24,11 +24,11 @@
 
 更新时另外提交当前 revision。origin 必须等于目标 URL 的规范 origin，不允许路径、通配符或宿主主机名；不同端口或协议仍共享主机 Cookie，不能作为隔离。配置中的 embedding 是管理员记录，不是插件可请求的权限。普通浏览器模式不能附带 embedding。
 
-普通页面使用 ready=unconfirmed，默认 originStorage=false。iframe 保持 opaque origin，仅允许脚本；8 秒后显示「未确认就绪」。加载事件不代表业务已就绪，也不能证明嵌入被拒绝。
+普通页面使用 ready=unconfirmed，默认 originStorage=false。iframe 保持 opaque origin，仅允许脚本和下载；8 秒后显示「未确认就绪」。加载事件不代表业务已就绪，也不能证明嵌入被拒绝。
 
 集成页面必须明确信任一个独立 origin，并启用 originStorage。宿主 HTML 必须通过 HTTP 响应头提供 `Content-Security-Policy: frame-ancestors 'self'` 或更严格的 'none'。缺少该部署防护时承载器拒绝命名 origin 存储及集成握手，提供浏览器入口。不同运行环境必须落实相同防护，不能关闭检查来获得兼容。
 
-中间承载页只运行固定脚本，使用随机 CSP nonce 和 frame-src 精确 origin。外部页无法导航到其他 origin 或通过重定向进入宿主。宿主 HTML 的祖先策略阻止第三方嵌套宿主页面。外部页的 sandbox 只在管理员批准时增加 allow-same-origin 或 allow-forms；弹窗、下载、顶层导航及设备权限禁用。外部页面不接入插件 SDK、宿主存储、凭据、任意导航或 native invoke。
+中间承载页只运行固定脚本，使用随机 CSP nonce 和 frame-src 精确 origin。外部页无法导航到其他 origin 或通过重定向进入宿主。宿主 HTML 的祖先策略阻止第三方嵌套宿主页面。外部页的 sandbox 只在管理员批准时增加 allow-same-origin 或 allow-forms；弹窗、顶层导航及设备权限禁用。页面可以下载同 origin 的文件和自己生成的 blob 文件；在新窗口打开的下载（target="_blank"），以及指向或重定向到其他 origin 的下载仍被拦截。外部页面不接入插件 SDK、宿主存储、凭据、任意导航或 native invoke。
 
 集成页面收到 `hugagent.external.init` 后，先检查 event.source===parent 和宿主精确 event.origin，再以相同 origin 回传：
 

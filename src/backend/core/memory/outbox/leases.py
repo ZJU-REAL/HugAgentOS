@@ -121,7 +121,7 @@ def _release_worker_leases(worker_id: str) -> int:
         return int(affected or 0)
 
 
-def _defer_claim(job_id: str, worker_id: str, retry_at: datetime) -> None:
+def _defer_claim(job_id: str, worker_id: str, retry_at: datetime, reason: str) -> None:
     now = common._utcnow()
     if retry_at.tzinfo is None:
         retry_at = retry_at.replace(tzinfo=timezone.utc)
@@ -135,7 +135,7 @@ def _defer_claim(job_id: str, worker_id: str, retry_at: datetime) -> None:
         row.lease_owner = None
         row.lease_expires_at = None
         row.next_attempt_at = retry_at
-        row.last_error = "waiting for an older L2 effect in this scope"
+        row.last_error = reason
         row.updated_at = now
         db.commit()
 

@@ -29,6 +29,14 @@ from sqlalchemy.orm import Session
 router = APIRouter()
 
 
+def _target_message(chat_service, chat_id: str, body: Any):
+    """The message to rerun from. Everything after it is deleted, so a client that knows the id sends
+    it: its own index counts only the part of the chat it has loaded."""
+    if body.message_id:
+        return chat_service.get_message_by_id(body.message_id)
+    return chat_service.get_message_by_index(chat_id, body.message_index)
+
+
 def _prepare_rerun(
     db: Session,
     *,
@@ -185,7 +193,7 @@ async def regenerate_message(
         raise HTTPException(status_code=403, detail=reserved_chat_error(chat_id))
 
     def resolve_messages(chat_service, req_body):
-        target_msg = chat_service.get_message_by_index(chat_id, req_body.message_index)
+        target_msg = _target_message(chat_service, chat_id, req_body)
         if not target_msg or target_msg.chat_id != chat_id:
             raise HTTPException(status_code=404, detail="消息不存在")
         user_msg = chat_service.get_user_message_before(chat_id, target_msg.message_id)
@@ -232,7 +240,7 @@ async def edit_and_resend(
         raise HTTPException(status_code=403, detail=reserved_chat_error(chat_id))
 
     def resolve_messages(chat_service, req_body):
-        target_msg = chat_service.get_message_by_index(chat_id, req_body.message_index)
+        target_msg = _target_message(chat_service, chat_id, req_body)
         if not target_msg or target_msg.chat_id != chat_id or target_msg.role != "user":
             raise HTTPException(status_code=404, detail="用户消息不存在")
         return target_msg, target_msg, req_body.new_content, None

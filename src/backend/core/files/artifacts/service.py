@@ -1,10 +1,10 @@
 """Artifact management business logic."""
 
 import logging
-import os
 import uuid
 from typing import TYPE_CHECKING, Any, Dict, Optional
 
+from sqlalchemy import literal, select
 from sqlalchemy.orm import Session
 
 from core.config.environment import deployment_environment
@@ -45,24 +45,75 @@ def store_bytes_as_artifact(
     check_name(db, user_id, user_folder_id, filename)
     artifact_id = artifact_id or f"ua_{uuid.uuid4().hex[:16]}"
     storage_key = artifact_upload_key(user_id, artifact_id, filename)
-    storage_url = get_storage().upload_bytes(content, storage_key)
-    meta: Dict[str, Any] = {"source": source, **(extra or {})}
+    storage = get_storage()
+    storage_url = storage.upload_bytes(content, storage_key)
+    artifact = new_upload_row(
+        artifact_id=artifact_id, user_id=user_id, chat_id=chat_id, user_folder_id=user_folder_id,
+        filename=filename, size=len(content), mime_type=mime_type, storage_key=storage_key,
+        storage_url=storage_url, parsed_text=parsed_text, extra={"source": source, **(extra or {})},
+    )
+    db.add(artifact)
+    if not commit:
+        db.flush()  # the caller's transaction decides, and it removes the object if it fails
+        return artifact
+    try:
+        db.commit()
+    except BaseException:
+        db.rollback()
+        discard_object(storage, storage_key)
+        raise
+    db.refresh(artifact)
+    return artifact
+
+
+def new_upload_row(
+    *, artifact_id: str, user_id: str, chat_id: Optional[str], user_folder_id: Optional[str], filename: str,
+    size: int, mime_type: Optional[str], storage_key: str, storage_url: str, extra: Dict[str, Any],
+    parsed_text: Optional[str] = None,
+) -> ArtifactModel:
+    meta: Dict[str, Any] = {"source": "user_upload", **extra}
     if meta.get("upload_fingerprint"):
         meta["upload_storage_key"] = storage_key
-    artifact = ArtifactModel(
+    return ArtifactModel(
         artifact_id=artifact_id, chat_id=chat_id, user_id=user_id, user_folder_id=user_folder_id,
-        type="other", title=filename, filename=filename, size_bytes=len(content),
+        type="other", title=filename, filename=filename, size_bytes=size,
         mime_type=mime_type or "application/octet-stream",
         storage_key=storage_key, storage_url=storage_url,
         parsed_text=parsed_text or None, extra_data=meta,
     )
-    db.add(artifact)
-    if commit:
+
+
+def discard_object(storage: Any, storage_key: str) -> None:
+    """Drop an object nothing refers to. Best effort: a leftover only takes up space."""
+    try:
+        storage.delete(storage_key)
+    except Exception:
+        logger.warning("Failed to delete unreferenced object %s", storage_key, exc_info=True)
+
+
+def discard_replaced(db: Session, storage: Any, storage_key: str) -> None:
+    """After a file's content was replaced and committed: drop the previous object.
+
+    Any other row may hold the same key (a knowledge base document made from the file does), so
+    every table that stores one is asked. ``artifacts/`` objects also belong to a record in the
+    generated-file registry and stay.
+    """
+    from core.db.engine import Base
+
+    if storage_key.startswith("artifacts/"):
+        return
+    try:
+        referenced = any(
+            db.execute(select(literal(1)).where(table.c.storage_key == storage_key).limit(1)).first()
+            for table in Base.metadata.sorted_tables if "storage_key" in table.c
+        )
         db.commit()
-        db.refresh(artifact)
-    else:
-        db.flush()
-    return artifact
+    except Exception:
+        db.rollback()
+        logger.warning("Replaced object %s kept: its references could not be checked", storage_key, exc_info=True)
+        return
+    if not referenced:
+        discard_object(storage, storage_key)
 
 
 def _free_artifact_name(
@@ -76,9 +127,14 @@ def _free_artifact_name(
     if target is None:
         return filename
     owner, folder_id, check_name = target
+    used: set = set()
+    if owner == user_id:  # a personal space: one lookup finds the numbers in use
+        from core.files.artifacts.names import personal_names_like
+
+        used = personal_names_like(db, owner, folder_id, filename)
     for candidate in numbered_names(filename):
         key = (check_name, owner, folder_id, candidate)
-        if key in batch:
+        if key in batch or candidate in used:
             continue
         try:
             check_name(db, owner, folder_id, candidate)
@@ -154,67 +210,3 @@ def persist_artifacts(
         db.rollback()
         return []
     return inserted
-
-
-def _delivery_location(db: Session, scope: Optional["ProjectScope"]) -> tuple[str, str]:
-    if scope is None:
-        return "personal", ""
-    from core.db.models.project import Project
-    from core.files.spaces.projects import project_location
-
-    project = db.get(Project, scope.project_id)
-    if project is None:
-        raise ValueError("项目不存在")
-    space, path, _ = project_location(db, project)
-    return space, path
-
-
-def copy_deliverables_to_space(
-    db: Session, user_id: str, delivered: list, *, scope: Optional["ProjectScope"] = None,
-) -> list[dict]:
-    """Copy newly pinned deliverables into the target file space; return ``[{file_id, error}]`` failures."""
-    from core.config.local_mode import local_mode_enabled
-
-    if not delivered or local_mode_enabled():
-        return []
-    from fastapi import HTTPException
-    from core.db.personal_file_names import numbered_names
-    from core.files.spaces.access import resolve_grants
-    from core.files.spaces.files import SpaceFiles
-    from core.files.storage import get_storage
-
-    try:
-        grants = resolve_grants(db, user_id)
-    except HTTPException:
-        return []
-    if not grants:
-        return []
-    mounts = tuple(g.mount_path.rstrip("/") + "/" for g in grants)
-    try:
-        space, directory = _delivery_location(db, scope)
-    except (HTTPException, ValueError) as exc:
-        logger.warning("deliverable_space_location_failed: %s", getattr(exc, "detail", exc))
-        return [{"file_id": a.get("file_id"), "error": "项目未绑定文件目录，未保存到空间"} for a in delivered]
-
-    files = SpaceFiles(db, user_id, get_storage())
-    failures: list[dict] = []
-    for art in delivered:
-        src_path = str(art.get("src_path") or "")
-        if src_path and src_path.startswith(mounts):
-            continue
-        try:
-            name = next(
-                c for c in numbered_names(art["filename"])
-                if not files.occupied(space, f"{directory}/{c}" if directory else c)
-            )
-            path = f"{directory}/{name}" if directory else name
-            local_path = art.get("local_path")
-            if local_path and os.path.isfile(local_path):
-                with open(local_path, "rb") as handle:
-                    files.write(space, path, handle.read())
-            else:
-                files.copy_from(space, path, art["storage_key"], max(art.get("size", 0) or 0, 1))
-        except (HTTPException, OSError, StopIteration, KeyError) as exc:
-            logger.warning("deliverable_space_copy_failed: %s", type(exc).__name__)
-            failures.append({"file_id": art.get("file_id"), "error": exc.detail if isinstance(exc, HTTPException) else "保存到空间失败"})
-    return failures

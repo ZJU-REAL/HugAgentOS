@@ -73,6 +73,10 @@ os.environ.update(MEM0_EMBED_URL=url, MEM0_EMBED_MODEL="isolated-embedding",
                   MEM0_EMBED_API_KEY="isolated-test-key")
 os.environ.pop("MEM0_EMBED_DIMS", None)
 backend.settings = SimpleNamespace(memory=memory_settings)
+# The platform database records which collection is current.
+from core.db.engine import engine
+from core.db.models import ContentBlock
+ContentBlock.__table__.create(engine, checkfirst=True)
 with patch.object(ModelConfigService, "get_instance",
                   return_value=SimpleNamespace(resolve=lambda role: None)):
     if phase == "load-failure":
@@ -143,6 +147,7 @@ finally:
         **os.environ,
         "PYTHONPATH": os.pathsep.join(filter(None, (str(backend_path), os.getenv("PYTHONPATH")))),
         "HOME": str(tmp_path),
+        "DATABASE_URL": f"sqlite:///{tmp_path / 'platform.db'}",
         "MEM0_DIR": str(tmp_path / "mem0"),
         "MEM0_TELEMETRY": "false",
         "DO_NOT_TRACK": "1",

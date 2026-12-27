@@ -4,7 +4,7 @@ from core.db.utc_datetime import UTCDateTime
 from core.infra.time import utc_now
 from datetime import datetime, timezone
 from core.db.engine import Base
-from sqlalchemy import BigInteger, CheckConstraint, Column, ForeignKey, Index, Integer, String, Text, UniqueConstraint, event
+from sqlalchemy import BigInteger, CheckConstraint, Column, ForeignKey, Index, Integer, String, Text, UniqueConstraint, event, text
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import deferred
@@ -85,13 +85,18 @@ class ChatRun(Base):
         Index("idx_chat_runs_chat_status", "chat_id", "status"),
         Index("idx_chat_runs_status_lease", "status", "lease_expires_at"),
         Index("idx_chat_runs_created_at", "created_at"),
+        Index("idx_chat_runs_completed_at", "completed_at"),
         Index("idx_chat_runs_message_id", "message_id"),
+        Index("idx_chat_runs_user_message_id", "user_message_id"),
         Index("idx_chat_runs_user_updated", "user_id", "updated_at"),
         # The sidebar's "started recently" probe (``list_active_runs_for_user``):
         # without it SQLite reads past every run's request payload to reach created_at.
         Index("idx_chat_runs_user_created", "user_id", "created_at"),
         # Its live half (status IN pending/running) for the same user.
         Index("idx_chat_runs_user_status", "user_id", "status"),
+        # Chats held by a run, for the sweep that frees those whose worker is gone.
+        Index("idx_chat_runs_held_writer", "updated_at",
+              postgresql_where=text("writer_slot IS NOT NULL"), sqlite_where=text("writer_slot IS NOT NULL")),
     )
 
 

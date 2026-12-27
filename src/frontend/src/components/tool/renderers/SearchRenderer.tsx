@@ -1,6 +1,7 @@
 import React from 'react';
 import { GlobalOutlined, SearchOutlined } from '@ant-design/icons';
 import { preview } from './utils';
+import { ResultList } from './ResultList';
 import { coerceToolOutput } from '../../../utils/mcpResult';
 import { staggerStyle } from '../../../utils/motionTokens';
 import { t } from '../../../i18n';
@@ -11,7 +12,6 @@ interface SearchItem {
   url: string;
   domain: string;
   snippet: string;
-  citeId: string;
 }
 
 function parseSearchResult(out: unknown): { query: string; results: SearchItem[] } {
@@ -29,7 +29,6 @@ function parseSearchResult(out: unknown): { query: string; results: SearchItem[]
       url,
       domain,
       snippet: String(r?.content || r?.snippet || ''),
-      citeId: String(r?.cite_id || ''),
     };
   });
   return { query, results };
@@ -66,7 +65,6 @@ export function renderInternetSearchInline(out: unknown): React.ReactNode {
             >
               <div className="jx-tr-searchCardTitle">{r.title}</div>
               <div className="jx-tr-searchCardFooter">
-                {r.citeId && <span className="jx-tr-citeTag">{r.citeId}</span>}
                 {/* Inline icon instead of an external favicon service: offline/intranet
                     deployments can't reach one, and it would leak visited domains. */}
                 {r.domain && <GlobalOutlined className="jx-tr-searchCardFavicon" style={{ fontSize: 12 }} />}
@@ -84,20 +82,5 @@ export function renderInternetSearchInline(out: unknown): React.ReactNode {
 export function renderInternetSearch(out: unknown): React.ReactNode {
   const { results } = parseSearchResult(out);
   if (results.length === 0) return <div className="jx-tr-empty">{t('暂无搜索结果')}</div>;
-  return (
-    <div className="jx-tr-searchList">
-      {results.map((r, idx) => (
-        <a key={idx} className="jx-tr-searchItem jx-tr-searchItem--link" href={r.url || undefined} target="_blank" rel="noopener noreferrer"
-          style={!r.url ? { cursor: 'default', pointerEvents: 'none' } : undefined}>
-          <div className="jx-tr-searchHeader">
-            <span className="jx-tr-kbIdx">{idx + 1}</span>
-            <span className="jx-tr-searchTitle">{r.title}</span>
-            {r.citeId && <span className="jx-tr-citeTag">{r.citeId}</span>}
-          </div>
-          {r.snippet && <div className="jx-tr-searchSnippet">{preview(r.snippet)}</div>}
-          {r.domain && <div className="jx-tr-searchFooter"><span className="jx-tr-searchDomain">{r.domain}</span></div>}
-        </a>
-      ))}
-    </div>
-  );
+  return <ResultList items={results.map((r) => ({ title: r.title, text: preview(r.snippet), note: r.domain, href: r.url || undefined }))} />;
 }

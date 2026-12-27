@@ -71,14 +71,18 @@ class RegenerateRequest(RerunOptions):
     """Request body for regenerating an assistant response."""
 
     message_index: int = Field(
-        ..., description="0-based index of the assistant message in the chat"
+        ..., description="0-based index of the assistant message in the chat; used without message_id"
     )
+    message_id: Optional[str] = Field(None, max_length=64, description="The assistant message")
 
 
 class EditAndResendRequest(RerunOptions):
     """Request body for editing a user message and regenerating."""
 
-    message_index: int = Field(..., description="0-based index of the user message in the chat")
+    message_index: int = Field(
+        ..., description="0-based index of the user message in the chat; used without message_id"
+    )
+    message_id: Optional[str] = Field(None, max_length=64, description="The user message")
     new_content: str = Field(
         ...,
         min_length=1,

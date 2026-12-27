@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from collections.abc import Callable
@@ -45,8 +46,13 @@ async def transcribe_attachments(
 
     payloads: list[tuple[bytes, str]] = []
     kept_names: list[str] = []
-    for f in image_files:
-        if raw := download_bytes(f.get("file_id") or "", f.get("name") or "image", "Vision bridge", user_id=user_id):
+    # Database and object-storage reads: off the event loop, all images at once.
+    contents = await asyncio.gather(*(
+        asyncio.to_thread(download_bytes, f.get("file_id") or "", f.get("name") or "image", "Vision bridge", user_id=user_id)
+        for f in image_files
+    ))
+    for f, raw in zip(image_files, contents):
+        if raw:
             payloads.append((raw, (f.get("mime_type") or "").lower()))
             kept_names.append(f.get("name") or "图片")
     if not payloads:

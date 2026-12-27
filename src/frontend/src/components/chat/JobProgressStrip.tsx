@@ -7,6 +7,7 @@ import { listChatJobs, cancelJobApi, getJobApi, getChatDetail, toPlanProgress } 
 import { isLocalDraftChat, useChatStore } from '../../stores';
 import { subscribeJobActivity } from '../../utils/jobActivity';
 import { createJobPoller } from './jobPolling';
+import { getOpeningChatJobs } from '../../hooks/openingChat';
 import { reloadChatHistory } from '../../hooks/useChatInit';
 import type { JobBrief } from '../../types';
 import { t } from '../../i18n';
@@ -99,7 +100,7 @@ export function JobProgressStrip({ chatId }: { chatId: string }) {
 
     void (async () => {
       let all: JobBrief[];
-      try { all = await listChatJobs(chatId, false); } catch { return; }
+      try { all = await getOpeningChatJobs(chatId); } catch { return; }
       if (!current()) return;
       const cutoff = Date.now() - ENDED_LOOKBACK_MS;
       const stale = all.filter((j) => {

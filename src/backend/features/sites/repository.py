@@ -4,7 +4,10 @@ from typing import Any, Dict, Optional
 
 from features.sites.models import Site
 from core.infra.time import utc_now
+from sqlalchemy import text
 from sqlalchemy.orm import Session
+
+_VIEW_LOCK_TIMEOUT_MS = 1000
 
 
 class SiteRepository:
@@ -53,8 +56,11 @@ class SiteRepository:
         """Atomic +1 (no refresh, to avoid an extra query on the hosting hot path).
 
         A visit is not an edit: ``updated_at`` orders the owner's site list, so it is
-        pinned here instead of taking the column's onupdate.
+        pinned here instead of taking the column's onupdate. Counting never waits long for a
+        publish or an edit of the same site: losing one view is cheaper than a stuck worker.
         """
+        if self.db.get_bind().dialect.name == "postgresql":
+            self.db.execute(text(f"SET LOCAL lock_timeout = {_VIEW_LOCK_TIMEOUT_MS}"))
         self.db.query(Site).filter(Site.site_id == site_id).update(
             {Site.view_count: Site.view_count + 1, Site.updated_at: Site.updated_at}, synchronize_session=False
         )

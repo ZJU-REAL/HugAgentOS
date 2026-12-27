@@ -102,9 +102,8 @@ def prepare_component(state, inst, *, download, content_hash, after_publish=None
                     registry.advance_transaction(tx, "committed")
                 # Interrupted earlier attempts for the same verified generation
                 # can now be reconciled safely; existence alone never proves it.
-                for open_tx in registry.open_transactions():
-                    if open_tx["install_id"] == inst.install_id:
-                        registry.advance_transaction(open_tx["tx_id"], "committed")
+                for open_tx in registry.open_transactions(inst.install_id):
+                    registry.advance_transaction(open_tx["tx_id"], "committed")
                 logging.getLogger(__name__).info(
                     "[caps-prepare] kind=%s key=%s download_ms=%.3f total_ms=%.3f",
                     inst.kind, inst.key, download_ms,

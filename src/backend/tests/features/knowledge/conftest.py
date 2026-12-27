@@ -4,6 +4,9 @@ import pytest
 
 from features.knowledge import kb_vector_state
 from features.knowledge.constants import LEGACY_COLLECTION_NAME
+from tests.features.knowledge.kb_wiki_support import stub_llm, wiki_db
+
+__all__ = ["stub_llm", "wiki_db"]  # fixtures
 
 
 @pytest.fixture(autouse=True)

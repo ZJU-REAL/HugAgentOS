@@ -14,16 +14,20 @@ interface PluginState {
   fetchInstalled: (force?: boolean) => Promise<void>;
 }
 
+/** The first load on its way: composers that mount meanwhile wait for it. */
+let firstLoad: Promise<void> | null = null;
+
 export const usePluginStore = create<PluginState>((set, get) => ({
   installed: [],
   loaded: false,
-  fetchInstalled: async (force = false) => {
-    if (get().loaded && !force) return;
-    try {
-      const items = await listInstalledPlugins();
-      set({ installed: items, loaded: true });
-    } catch {
-      /* load failure is non-fatal: the menu/popup just misses the plugin items */
-    }
+  fetchInstalled: (force = false) => {
+    if (!force && get().loaded) return Promise.resolve();
+    if (!force && firstLoad) return firstLoad;
+    const load = listInstalledPlugins().then(
+      (items) => set({ installed: items, loaded: true }),
+      () => { /* load failure is non-fatal: the menu/popup just misses the plugin items */ },
+    );
+    if (!force) firstLoad = load.finally(() => { firstLoad = null; });
+    return load;
   },
 }));

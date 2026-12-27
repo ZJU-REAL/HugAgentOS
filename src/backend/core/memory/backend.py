@@ -5,15 +5,19 @@ from __future__ import annotations
 import logging
 import os
 import threading
+import time
 from dataclasses import dataclass, field
 from typing import Optional
 
 from core.config.settings import settings
+from core.infra.hashing import stable_json_hash
 from core.memory.constants import MEMORY_COLLECTION_NAME
 
 logger = logging.getLogger(__name__)
 
-_MIGRATION_MAX_ROWS = 10_000
+# While another process embeds the memories again, and after an attempt that failed.
+_REBUILD_POLL_S = 5.0
+_REBUILD_RETRY_S = 60.0
 os.environ.setdefault("MEM0_TELEMETRY", "false")
 
 
@@ -90,94 +94,6 @@ def _build_mem0_config() -> dict:
     return config
 
 
-def _reconcile_vector_collection(cfg: dict) -> Optional[list]:
-    """Reconcile an existing Milvus collection whose dim no longer matches."""
-    if cfg["vector_store"]["provider"] == "pgvector":
-        return None
-    vs = cfg["vector_store"]["config"]
-    client = None
-    try:
-        from pymilvus import MilvusClient
-
-        client = MilvusClient(uri=vs["url"], token=vs.get("token") or "")
-        name = vs["collection_name"]
-        if not client.has_collection(name):
-            return None
-        existing = next(
-            (int(dim) for f in client.describe_collection(name).get("fields", []) if (dim := (f.get("params") or {}).get("dim"))),
-            0,
-        )
-        desired = int(vs["embedding_model_dims"])
-        if not existing or existing == desired:
-            return None
-        rows = int(client.get_collection_stats(name).get("row_count", 0) or 0)
-        if rows == 0:
-            client.drop_collection(name)
-            logger.warning("[MemoryService] empty collection %s at %d dims != target %d — dropped for rebuild", name, existing, desired)
-            return None
-        if rows > _MIGRATION_MAX_ROWS:
-            logger.error("[MemoryService] collection %s holds %d rows at %d dims != target %d — too large for automatic migration, migrate it manually", name, rows, existing, desired)
-            return None
-        replay = _reembed_rows(client, name, cfg)
-        if replay is None:
-            logger.error("[MemoryService] collection %s needs migration from %d to %d dims but re-embedding failed — keeping the old collection", name, existing, desired)
-            return None
-        client.drop_collection(name)
-        logger.warning("[MemoryService] migrating collection %s: %d memories re-embedded from %d to %d dims", name, len(replay), existing, desired)
-        return replay
-    except Exception as exc:
-        logger.warning("[MemoryService] collection reconcile failed (ignored): %s", exc)
-        return None
-    finally:
-        if client is not None:
-            try:
-                client.close()
-            except Exception as fallback_error:
-                from core.infra.failures import record_best_effort_failure
-                record_best_effort_failure("core.memory.backend:_reconcile_vector_collection", fallback_error)
-
-
-def _reembed_rows(client, name: str, cfg: dict) -> Optional[list]:
-    """Fetch every stored payload and embed its text with the new embedder before dropping."""
-    emb = cfg["embedder"]["config"]
-    try:
-        oai = _make_openai_client(emb, timeout=30, max_retries=1)
-        out, offset, page = [], 0, 500
-        while True:
-            batch = client.query(
-                collection_name=name, filter='id != ""', output_fields=["id", "metadata"],
-                offset=offset, limit=page,
-            )
-            if not batch:
-                break
-            for row in batch:
-                payload = row.get("metadata") or {}
-                text = payload.get("data")
-                if not text:
-                    continue  # e.g. malformed legacy rows; nothing to re-embed
-                extra = {"dimensions": emb["embedding_dims"]} if emb.get("embedding_dims") else {}
-                vector = oai.embeddings.create(input=[text], model=emb["model"], **extra).data[0].embedding
-                out.append({"id": row.get("id"), "payload": payload, "vector": vector})
-            if len(batch) < page:
-                break
-            offset += page
-        return out
-    except Exception as exc:
-        logger.error("[MemoryService] re-embedding for migration failed: %s", exc)
-        return None
-
-
-def _replay_migrated_rows(instance, rows: list) -> None:
-    """Insert re-embedded rows into the collection mem0 just recreated."""
-    try:
-        instance.vector_store.insert(
-            ids=[r["id"] for r in rows], vectors=[r["vector"] for r in rows], payloads=[r["payload"] for r in rows],
-        )
-        logger.info("[MemoryService] migration replay done: %d memories restored", len(rows))
-    except Exception as exc:
-        logger.error("[MemoryService] migration replay failed (%d rows): %s", len(rows), exc)
-
-
 def _desktop_memory_epoch() -> str:
     """Nonsecret identity for clients that hold desktop authorization hooks."""
     from core.harness.registry.host_runtime import requires_remote_execution as bridge_enabled
@@ -217,27 +133,97 @@ def _check_epoch(epoch: str) -> None:
         raise CloudUnavailable("cloud account changed while preparing memory")
 
 
+def _config_version() -> int:
+    """Moves whenever any model configuration changed, in this or another process."""
+    try:
+        from core.models.config import ModelConfigService
+
+        return ModelConfigService.get_instance().version
+    except Exception:  # The configuration itself falls back to the environment, see above.
+        return 0
+
+
+def _fingerprint(cfg: dict) -> str:
+    return stable_json_hash(cfg)
+
+
+def _current_instance(epoch: str, version: int):
+    state = process_state()
+    if state.memory_instance is not None and state.memory_epoch == epoch and state.config_version == version:
+        return state.memory_instance
+    return None
+
+
+def vectors_unavailable() -> bool:
+    """The memories are being embedded again, here or in another process: wait, do not fail."""
+    return time.monotonic() < process_state().rebuild_retry_at
+
+
+def _rebuild_in_background(cfg: dict, fingerprint: str) -> None:
+    """Off the request path: embedding thousands of memories takes minutes."""
+    state = process_state()
+
+    def still_wanted() -> bool:
+        return _fingerprint(_build_mem0_config()) == fingerprint
+
+    def run() -> None:
+        from core.memory.vector_rebuild import rebuild
+
+        retry_in = _REBUILD_POLL_S
+        try:
+            if rebuild(cfg, still_wanted=still_wanted):
+                retry_in = 0.0
+        except Exception as exc:
+            retry_in = _REBUILD_RETRY_S
+            logger.error("[MemoryService] embedding the memories again failed, the stored ones are kept: %s", exc)
+        finally:
+            state.rebuild_retry_at = time.monotonic() + retry_in
+
+    state.rebuild_retry_at = float("inf")
+    threading.Thread(target=run, name="memory-vector-rebuild", daemon=True).start()
+
+
 def _get_memory() -> Optional[object]:
     """Thread-safe lazy initialization; caches on success and allows retry on failure."""
     if not settings.memory.enabled:
         return None
     state = process_state()
-    epoch = _desktop_memory_epoch()
-    if state.memory_instance is not None and state.memory_epoch == epoch:
-        return state.memory_instance
+    epoch, version = _desktop_memory_epoch(), _config_version()
+    if (instance := _current_instance(epoch, version)) is not None:
+        return instance
+    if vectors_unavailable():
+        return None
 
     with state.memory_lock:
-        epoch = _desktop_memory_epoch()
-        if state.memory_instance is not None and state.memory_epoch == epoch:
-            return state.memory_instance
-        state.memory_instance = None
-        state.memory_epoch = None
+        epoch, version = _desktop_memory_epoch(), _config_version()
+        if (instance := _current_instance(epoch, version)) is not None:
+            return instance
+        if vectors_unavailable():
+            return None
         instance = None
         try:
             from mem0 import Memory
 
             cfg = _build_mem0_config()
-            replay_rows = _reconcile_vector_collection(cfg)
+            fingerprint = _fingerprint(cfg)
+            if (
+                state.memory_instance is not None
+                and state.memory_epoch == epoch
+                and state.config_fingerprint == fingerprint
+            ):
+                state.config_version = version  # Some other model changed.
+                return state.memory_instance
+            state.memory_instance = None
+            state.memory_epoch = None
+            if cfg["vector_store"]["provider"] != "pgvector":
+                collection = _vector_collection(cfg)
+                if collection is None:
+                    _rebuild_in_background(cfg, fingerprint)
+                    return None
+                cfg = {**cfg, "vector_store": {
+                    **cfg["vector_store"],
+                    "config": {**cfg["vector_store"].get("config", {}), "collection_name": collection},
+                }}
             logger.info("[MemoryService] 初始化 mem0.Memory (graph=%s)", settings.memory.graph_enabled)
             instance = Memory.from_config(cfg)
             if cfg["vector_store"]["provider"] == "pgvector":
@@ -245,7 +231,7 @@ def _get_memory() -> Optional[object]:
 
                 prepare_collection(instance.vector_store)
             else:
-                instance.vector_store.client.load_collection(collection_name=MEMORY_COLLECTION_NAME)
+                instance.vector_store.client.load_collection(collection_name=collection)
             from core.harness.registry.model_credentials import is_reference
 
             for component, section in ((instance.llm, "llm"), (instance.embedding_model, "embedder")):
@@ -255,11 +241,10 @@ def _get_memory() -> Optional[object]:
                     component.client = _make_openai_client(entry, max_retries=0)
                     old_client.close()
             _check_epoch(epoch)
-            if replay_rows:
-                _replay_migrated_rows(instance, replay_rows)
-            _check_epoch(epoch)
             state.memory_instance = instance
             state.memory_epoch = epoch
+            state.config_version = version
+            state.config_fingerprint = fingerprint
             state.memory_init_failed = False
             return state.memory_instance
         except Exception as exc:
@@ -268,6 +253,12 @@ def _get_memory() -> Optional[object]:
             state.memory_init_failed = True
             logger.error("[MemoryService] 初始化失败，记忆功能将降级为空: %s", exc)
             return None
+
+
+def _vector_collection(cfg: dict) -> Optional[str]:
+    from core.memory.vector_rebuild import current_collection
+
+    return current_collection(cfg)
 
 
 def _reset_memory() -> None:
@@ -306,6 +297,12 @@ class BackendState:
     memory_epoch: Optional[str] = None
     memory_lock: object = field(default_factory=lambda: threading.Lock())
     memory_init_failed: object = False
+    # What the instance was built from: the configuration version it was last checked against,
+    # and a digest of the configuration itself.
+    config_version: int = -1
+    config_fingerprint: str = ""
+    # Monotonic time before which nobody asks again whether the vectors are ready.
+    rebuild_retry_at: float = 0.0
 
 
 _STATE = BackendState()

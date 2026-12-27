@@ -182,14 +182,26 @@ class ChatForkService:
             target = candidates[-1] if candidates else None
         if target is None:
             raise ChatForkError(409, "fork_empty", "当前聊天还没有可创建分支的完整回复")
-        return [r for r in rows if r.chat_seq <= target.chat_seq]
+        return (
+            self.db.query(ChatMessage)
+            .filter(
+                ChatMessage.chat_id == source_id,
+                ChatMessage.role != "system",
+                ChatMessage.chat_seq <= target.chat_seq,
+            )
+            .order_by(ChatMessage.chat_seq)
+            .all()
+        )
 
 
 def settled_assistant_candidates(db: Session, chat_id: str):
-    """A chat's non-system rows, and its assistant rows settled before any running writer."""
+    """The position of a chat's non-system rows, and of its answers settled before any running writer.
+
+    Rows carry ``message_id``, ``role`` and ``chat_seq`` only: choosing a boundary needs no content.
+    """
     active = db.query(ChatRun).filter(ChatRun.chat_id == chat_id, ChatRun.writer_slot == "main").first()
     rows = (
-        db.query(ChatMessage)
+        db.query(ChatMessage.message_id, ChatMessage.role, ChatMessage.chat_seq)
         .filter(ChatMessage.chat_id == chat_id, ChatMessage.role != "system")
         .order_by(ChatMessage.chat_seq)
         .all()

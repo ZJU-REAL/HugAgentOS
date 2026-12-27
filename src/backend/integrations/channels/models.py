@@ -123,6 +123,8 @@ class ChannelRelayDelivery(Base):
     error = Column(String(300), nullable=True)
     __table_args__ = (
         Index("ix_channel_relay_queue", "owner_id", "device_id", "status", "created_at"),
+        # The 15 s sweep looks for overdue deliveries of every owner.
+        Index("ix_channel_relay_deadline", "status", "deadline"),
     )
 
 class ChannelRelayOperation(Base):
@@ -130,3 +132,20 @@ class ChannelRelayOperation(Base):
     operation_id = Column(String(128), primary_key=True)
     status = Column(String(24), nullable=False)
     result = Column(JSON, nullable=True)
+    __table_args__ = (
+        # Finished deliveries take their operations with them (``operation_id LIKE 'id:%'``); the
+        # primary key sorts by language rules, which cannot serve a prefix search on PostgreSQL.
+        Index(
+            "ix_channel_relay_operation_prefix", "operation_id",
+            postgresql_ops={"operation_id": "varchar_pattern_ops"},
+        ).ddl_if(dialect="postgresql"),
+    )
+
+
+class ChannelInboundReceipt(Base):
+    """One row per inbound message some process took on: platforms push a message again when the
+    answer is slow, and the second push may reach another process."""
+
+    __tablename__ = "channel_inbound_receipts"
+    receipt_id = Column(String(64), primary_key=True)  # sha256 of "channel_id:message_id"
+    received_at = Column(UTCDateTime(timezone=True), default=utc_now, nullable=False, index=True)

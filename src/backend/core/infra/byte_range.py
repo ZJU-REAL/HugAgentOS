@@ -14,7 +14,7 @@ from starlette.responses import Response
 _SINGLE_RANGE = re.compile(r"bytes=(\d*)-(\d*)", re.IGNORECASE)
 
 
-def _resolve(range_header: str, size: int) -> Optional[tuple[int, int]]:
+def resolve_range(range_header: str, size: int) -> Optional[tuple[int, int]]:
     """Return the inclusive ``(start, end)`` span, ``None`` to send the full body,
     or raise ``ValueError`` when the range cannot be satisfied."""
     match = _SINGLE_RANGE.fullmatch(range_header.strip())
@@ -57,7 +57,7 @@ def byte_range_response(
         return Response(data, media_type=media_type, headers=base)
     size = len(data)
     try:
-        span = _resolve(range_header, size)
+        span = resolve_range(range_header, size)
     except ValueError:
         return Response(status_code=416, headers={**base, "Content-Range": f"bytes */{size}"})
     if span is None:

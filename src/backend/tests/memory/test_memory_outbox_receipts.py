@@ -5,6 +5,7 @@ import pytest
 from sqlalchemy import event
 
 from core.db.models import ChatMessage, MemoryOutbox, ProfileMemory
+from core.infra.time import as_utc
 from core.memory import outbox as O
 from core.memory import profile as profile_mod
 from core.memory.context import MemoryContext
@@ -148,7 +149,7 @@ async def test_later_l2_effect_defers_without_spending_an_attempt(outbox_env, mo
     ctx = MemoryContext(user_id="u1", message_id="m-lane", write_enabled=True)
     older_id = O.enqueue_candidate_job("parent-old", ctx, ExtractorType.PROCEDURAL, {"procedures": [{"rule": "older", "strength": "strong"}]})
     later_id = O.enqueue_candidate_job("parent-new", ctx, ExtractorType.PROCEDURAL, {"procedures": [{"rule": "later", "strength": "strong"}]})
-    due = outbox_common._utcnow() + timedelta(seconds=0.2)
+    due = outbox_common._utcnow() + timedelta(seconds=1)
     with factory() as db:
         older = db.get(MemoryOutbox, older_id)
         older.status, older.next_attempt_at = "retry", due
@@ -174,7 +175,7 @@ async def test_later_l2_effect_defers_without_spending_an_attempt(outbox_env, mo
         due_aware = due if due.tzinfo is not None else due.replace(tzinfo=timezone.utc)
         assert next_attempt >= due_aware
 
-    await asyncio.sleep(0.25)
+    await asyncio.sleep(1.05)
     order = []
 
     async def ordered_write(_extractor, data, _ctx):
@@ -184,3 +185,50 @@ async def test_later_l2_effect_defers_without_spending_an_attempt(outbox_env, mo
     monkeypatch.setattr(outbox_jobs, "_write_candidate", ordered_write)
     assert await O.drain_outbox(max_jobs=2, worker_id="single-worker") == 2
     assert order == ["older", "later"]
+
+
+@pytest.mark.asyncio
+async def test_a_job_behind_a_crashed_one_does_not_spin(outbox_env, monkeypatch):
+    """The claimed row keeps its past due time; it must not become a retry in 100 ms."""
+    factory = outbox_env()
+    ctx = MemoryContext(user_id="u1", message_id="m-crash", write_enabled=True)
+    crashed, later = (
+        O.enqueue_candidate_job(rule, ctx, ExtractorType.PROCEDURAL, {"procedures": [{"rule": rule}]}) for rule in ("a", "b")
+    )
+    assert outbox_leases._claim_specific(crashed, "crashed-worker")
+    assert outbox_leases._claim_specific(later, "later-worker")
+    before = outbox_common._utcnow()
+    await outbox_worker._process_claimed(later, "later-worker")
+    with factory() as db:
+        row = db.get(MemoryOutbox, later)
+        assert row.status == "retry" and as_utc(row.next_attempt_at) >= before + timedelta(seconds=0.9)
+
+
+@pytest.mark.asyncio
+async def test_waiting_for_vectors_to_be_embedded_again_spends_no_attempt(outbox_env, monkeypatch):
+    factory = outbox_env()
+    ctx = MemoryContext(user_id="u1", message_id="m-rebuild", write_enabled=True)
+    job_id = O.enqueue_candidate_job("p", ctx, ExtractorType.PROCEDURAL, {"procedures": [{"rule": "r"}]})
+
+    async def unavailable(*_args):
+        raise RuntimeError("memory store unavailable")
+
+    monkeypatch.setattr(outbox_jobs, "_write_candidate", unavailable)
+    monkeypatch.setattr(outbox_worker, "vectors_unavailable", lambda: True)
+    assert outbox_leases._claim_specific(job_id, "w")
+    await outbox_worker._process_claimed(job_id, "w")
+    with factory() as db:
+        row = db.get(MemoryOutbox, job_id)
+        assert (row.status, row.attempts) == ("retry", 0)
+
+
+def test_the_settled_turns_text_is_not_kept_twice(outbox_env):
+    factory = outbox_env(reset_semaphore=False)
+    settlement_id = enqueue_processing_settlement(factory, "m-text", "w", extra_data={})
+    with factory() as db:
+        assert "user_message" in str([row.payload_json for row in db.query(MemoryOutbox)])
+    result = {"items": [{"text": "secret"}], "failed": False, "summary": {"state": "settled", "entries": []}}
+    assert outbox_settlement._finish_success(settlement_id, "w", result) == "m-text"
+    with factory() as db:
+        rows = db.query(MemoryOutbox).filter_by(message_id="m-text").all()
+        assert len(rows) >= 2 and all(row.payload_json == {} and row.result_json is None for row in rows)

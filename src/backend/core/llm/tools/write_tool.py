@@ -8,16 +8,18 @@ import shlex
 from typing import Optional
 
 from agentscope.tool import Toolkit, ToolResponse
+from fastapi import HTTPException
 from core.llm.factory.tools.definitions import function_tool
 from core.projects.edition import ProjectScope
 from core.sandbox.workspace.paths import WORKSPACE
 from core.sandbox.workspace.resolution import basename, is_myspace_physical, parent_dir, space_metadata
 
 from ._common import (
-    make_unified_diff as _make_unified_diff, pin_artifact_to_workspace, read_sandbox_or_local_file,
-    register_file_artifact, resolve_authorized_path, resolve_sandbox_session, resp_json,
+    make_unified_diff as _make_unified_diff, read_sandbox_or_local_file,
+    resolve_authorized_path, resolve_sandbox_session, resp_json,
     sandbox_exec_bash, write_sandbox_or_local_file,
 )
+from .deliveries import Deliveries
 from ._mutation_queue import file_mutation_lock
 
 logger = logging.getLogger(__name__)
@@ -87,10 +89,11 @@ def register_write(
                 return write_err
 
         artifact_ref: Optional[dict] = None
+        note: Optional[str] = None
         if register_as_artifact and user_id and not is_persistent:
+            deliveries = Deliveries.of_run(user_id=user_id, chat_id=chat_id, session_id=_sess, scope=scope)
             if _is_local:
                 from core.files.artifacts.local_reference import reference_local_file
-                from fastapi import HTTPException
 
                 try:
                     ref = await asyncio.to_thread(
@@ -103,11 +106,20 @@ def register_write(
                         "note": "文件已写入，但未交付。请将最终文件保存在当前会话或项目目录内后再 pin。",
                     })
             else:
-                artifact_ref = await asyncio.to_thread(
-                    register_file_artifact, user_id=user_id, chat_id=chat_id, filename=basename(physical), content=new_bytes,
-                )
-        if artifact_ref:
-            pin_artifact_to_workspace(artifact_ref)
+                try:
+                    artifact_ref = await deliveries.register(physical)
+                except (_SE, HTTPException) as exc:
+                    return resp_json({
+                        "error": str(getattr(exc, "detail", exc)), "file_path": file_path,
+                        "note": "文件已写入沙盒，但未交付。",
+                    })
+                artifact_ref = {k: artifact_ref[k] for k in ("file_id", "name", "mime_type", "size", "url")}
+            delivered, failed = await deliveries.deliver([artifact_ref["file_id"]])
+            if failed:
+                return resp_json({"error": failed[0]["error"], "file_path": file_path, "note": "文件已写入，但未交付。"})
+            # The space may already have a file of this name; users see the name it got there.
+            artifact_ref["name"] = delivered[0]["name"]
+            note = delivered[0].get("note")
 
         payload: dict = {
             "ok": True, "type": "update" if is_update else "create", "file_path": file_path,
@@ -117,6 +129,8 @@ def register_write(
             payload["diff"] = _make_unified_diff(file_path, original_text, content)
         if artifact_ref:
             payload.update({"artifact": artifact_ref, "artifacts": [artifact_ref], "file_id": artifact_ref.get("file_id")})
+        if note:
+            payload["note"] = note
         return resp_json(payload)
 
     Write.__doc__ = (

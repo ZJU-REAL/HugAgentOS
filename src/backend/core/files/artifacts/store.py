@@ -172,6 +172,18 @@ def _record_artifact(item: Dict[str, Any]) -> None:
     _write_record(item)
 
 
+def move_artifact(item: Dict[str, Any], storage_key: str) -> None:
+    """The registered file now lives at ``storage_key``; its original object is dropped."""
+    _write_record({**item, "path": None, "storage_key": storage_key})
+    try:
+        if item.get("path"):
+            Path(str(item["path"])).unlink(missing_ok=True)
+        else:
+            _get_oss_storage().delete(item["storage_key"])
+    except Exception:  # noqa: BLE001 - a leftover object is harmless
+        logger.warning("Failed to delete the registered copy of %s", item["file_id"], exc_info=True)
+
+
 def _persist_artifact(
     *,
     name: str,

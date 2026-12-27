@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import inspect
 import logging
+from contextlib import aclosing
 from dataclasses import dataclass
 from functools import cached_property
 from typing import Any, Callable, Mapping, Optional
 
 from agentscope.agent import Agent, InjectionConfig
+from agentscope.message import ToolResultState
+from agentscope.tool._response import ToolResponse
+from core.llm.constants import INTERRUPTED_BY_META_KEY, INTERRUPTED_BY_STEER
 from core.llm.context.adapter import AgentScopeContextAdapter
 from core.llm.context.ir import ContextAssembler
 from core.llm.context.content import estimate_context_tokens
@@ -75,6 +79,25 @@ class ManifestBoundAgent(Agent):
             )
             self._jx_reference_items = memo
         return memo[1]
+
+    async def _acting(self, tool_call):  # noqa: ANN001, ANN202
+        """Let the run go on after a user steer stopped a tool.
+
+        AgentScope ends the whole reply on an ``INTERRUPTED`` result, which is
+        right for a cancelled run. A steer only replaces the tool call: the
+        model must still reason over the new instruction, so the agent sees that
+        result as a failed one. Hooks and the effect ledger, which run inside
+        this call, and the event stream keep reporting it as interrupted.
+        """
+        async with aclosing(super()._acting(tool_call)) as stream:
+            async for item in stream:
+                if (
+                    isinstance(item, ToolResponse)
+                    and item.state == ToolResultState.INTERRUPTED
+                    and (item.metadata or {}).get(INTERRUPTED_BY_META_KEY) == INTERRUPTED_BY_STEER
+                ):
+                    item = item.model_copy(update={"state": ToolResultState.ERROR})
+                yield item
 
     async def compress_context(self, context_config=None, instructions=None) -> None:  # noqa: ANN001
         """Disable AgentScope's second, opaque context selector.

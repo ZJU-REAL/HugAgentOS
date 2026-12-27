@@ -146,6 +146,36 @@ def source(user_id, iid):
     kind, key, files, path = locate(user_id, iid)
     return kind, key, read_package(path) if files is None else files, path
 
+def _preview_token(latest_key, content):
+    """The record to write a comparison to; each holds three complete copies of the files.
+
+    Comparing the same versions again renews the record it made. A comparison of other versions
+    replaces it: submitting the earlier one could only fail, because its files have changed since.
+    """
+    with registry._session() as db:
+        latest = db.get(ContentBlock, latest_key)
+        earlier = None
+        if latest is not None and not latest.payload["submitted"]:
+            if latest.payload["content"] == content:
+                return latest.payload["token"]
+            earlier = db.get(ContentBlock, "cap-change-preview:" + latest.payload["token"])
+        if earlier is not None:
+            db.delete(earlier)
+        token = uuid.uuid4().hex
+        payload = {"token": token, "content": content, "submitted": False}
+        if latest is None:
+            db.add(ContentBlock(id=latest_key, payload=payload))
+        else:
+            latest.payload = payload
+        return token
+
+def _mark_submitted(latest_key, token):
+    """A submitted comparison is only kept to answer a repeated request; never renew it."""
+    with registry._session() as db:
+        latest = db.get(ContentBlock, latest_key)
+        if latest is not None and latest.payload["token"] == token:
+            latest.payload = {**latest.payload, "submitted": True}
+
 def preview(user_id, iid, state):
     kind, key, files, _ = source(user_id, iid)
     profile = skill_account.current_account_profile()
@@ -163,9 +193,16 @@ def preview(user_id, iid, state):
         raise HTTPException(502, detail="云端比较内容不完整")
     base_files = base["files"] if base else ({} if not remote.get("exists") else None)
     result = plan(base_files, files, remote["files"])
-    token = uuid.uuid4().hex
+    content = revision({
+        "compared.json": json.dumps(
+            [kind, key, revision(files), None if base_files is None else revision(base_files),
+             {k: v for k, v in remote.items() if k != "files"}],
+            sort_keys=True,
+        )
+    })
     from features.desktop.bridge.identity import account_scope
     with account_scope(state):
+        token = _preview_token(_key("cap-change-latest:", user_id, profile, iid), content)
         _save(
             "cap-change-preview:" + token,
             {
@@ -318,9 +355,10 @@ def commit(user_id, token, choices, state, *, acknowledge_sensitive=False, fork_
     # reconciliation failed. Keep its receipt and leave newer local edits alone.
     from features.desktop.bridge.identity import account_scope
     with account_scope(state):
-        record["result"] = result
-        record["request_hash"] = request_hash
-        _save(record_key, record)
+        # What answers a repeated request; the compared files are no longer needed.
+        settled = {"user_id": record["user_id"], "profile": record["profile"], "request_hash": request_hash}
+        _mark_submitted(_key("cap-change-latest:", user_id, profile, record["install_id"]), token)
+        _save(record_key, {**settled, "result": result})
         _save(
             _key("cap-change-base:", user_id, profile, record["install_id"]),
             {
@@ -337,8 +375,7 @@ def commit(user_id, token, choices, state, *, acknowledge_sensitive=False, fork_
                     result["local_applied"] = True
             except (OSError, ValueError, HTTPException, CapabilityError, McpJsonError):
                 pass
-        record["result"] = result
-        _save(record_key, record)
+        _save(record_key, {**settled, "result": result})
     return result
 
 def record_downloaded(inst):

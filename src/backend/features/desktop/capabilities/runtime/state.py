@@ -21,6 +21,7 @@ from core.capabilities.constants import BUILTIN_PROFILE, KIND_SKILL, LOCAL_PROFI
 from features.desktop.capabilities.paths import require_root
 from core.db.models import ContentBlock
 from features.desktop.constants import CAPABILITY_RUN_PREFIX
+from features.desktop.observability.projection import insert_for
 
 _lock = threading.RLock()
 
@@ -64,10 +65,58 @@ class PreparedRun(PreparedCapabilityOperations):
             "dependency_report": copy.deepcopy(self.dependency_report),
         }
 
+_SHARED_PREFIX = "desktop_capability_shared:"
+_SHARED_REF = "$shared"
+_SHARED_MIN_CHARS = 1024
+
+def share(db, value):
+    """Store a large value once under its content hash and return a reference to it.
+
+    Every run pins the complete tool definitions of its connectors and its agent's instructions,
+    which rarely differ from one run to the next.
+    """
+    body = json.dumps(value, sort_keys=True)
+    if len(body) < _SHARED_MIN_CHARS:
+        return value
+    digest = hashlib.sha256(body.encode()).hexdigest()
+    db.execute(
+        insert_for(db, ContentBlock)
+        .values(id=_SHARED_PREFIX + digest, payload={"value": value})
+        .on_conflict_do_nothing(index_elements=["id"])
+    )
+    return {_SHARED_REF: digest}
+
+def unshare(db, values):
+    """The stored values behind ``values``, in order; anything that is no reference is kept."""
+    wanted = {v[_SHARED_REF] for v in values if isinstance(v, dict) and set(v) == {_SHARED_REF}}
+    if not wanted:
+        return values
+    rows = db.query(ContentBlock).filter(ContentBlock.id.in_([_SHARED_PREFIX + d for d in wanted])).all()
+    stored = {row.id[len(_SHARED_PREFIX):]: row.payload["value"] for row in rows}
+    if set(stored) != wanted:
+        raise IntegrityFailed("prepared run refers to missing content")
+    return [
+        copy.deepcopy(stored[v[_SHARED_REF]]) if isinstance(v, dict) and set(v) == {_SHARED_REF} else v
+        for v in values
+    ]
+
+def _stored_payload(db, run: PreparedRun) -> dict:
+    payload = run.to_dict()
+    for binding in payload["mcp_bindings"].values():
+        if binding.get("manifest_tools"):
+            binding["manifest_tools"] = share(db, binding["manifest_tools"])
+    return payload
+
 def get(run_id: str, scope_id: str = "") -> Optional[PreparedRun]:
     with registry._session() as db:
         row = db.get(ContentBlock, CAPABILITY_RUN_PREFIX + _snapshot_key(run_id, scope_id))
-        return PreparedRun(**copy.deepcopy(row.payload)) if row else None
+        if row is None:
+            return None
+        payload = copy.deepcopy(row.payload)
+        bindings = [b for b in (payload.get("mcp_bindings") or {}).values() if b.get("manifest_tools")]
+        for binding, tools in zip(bindings, unshare(db, [b["manifest_tools"] for b in bindings])):
+            binding["manifest_tools"] = tools
+        return PreparedRun(**payload)
 
 def _component(binding):
     return store.get(KIND_SKILL, binding["profile"], binding["key"], binding["revision"])
@@ -193,10 +242,11 @@ def save(run: PreparedRun) -> PreparedRun:
     with registry._session() as db:
         key = CAPABILITY_RUN_PREFIX + _snapshot_key(run.run_id, run.scope_id)
         row = db.get(ContentBlock, key)
+        payload = _stored_payload(db, run)
         if row is None:
-            db.add(ContentBlock(id=key, payload=run.to_dict()))
+            db.add(ContentBlock(id=key, payload=payload))
         else:
-            row.payload = run.to_dict()
+            row.payload = payload
     return run
 
 _view_build_lock = threading.Lock()
@@ -279,7 +329,9 @@ def require_root_tool_scope(run_id: str, user_id: str, tool_call_id: str, tool_n
             if row.payload != expected:
                 raise IntegrityFailed("scoped tool recovery requires its original child executor")
             return
-        for snapshot in db.query(ContentBlock).filter(ContentBlock.id.like(CAPABILITY_RUN_PREFIX + "%")):
-            data = snapshot.payload or {}
-            if data.get("run_id") == run_id and data.get("scope_id"):
-                raise IntegrityFailed("tool recovery has no proven capability scope")
+        scopes = db.query(ContentBlock.payload["scope_id"].as_string()).filter(
+            ContentBlock.id.startswith(CAPABILITY_RUN_PREFIX, autoescape=True),
+            ContentBlock.payload["run_id"].as_string() == run_id,
+        )
+        if any(scope for (scope,) in scopes):
+            raise IntegrityFailed("tool recovery has no proven capability scope")

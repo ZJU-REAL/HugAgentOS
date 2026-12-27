@@ -1,4 +1,4 @@
-"""Apply neutral finish-pin decisions in the parent execution context.
+"""What a completed reply still owes the user's files, done in the parent execution context.
 
 Workspace pins use ContextVars and must be written in the framework task, after
 all finish hooks return. A failed pin leaves the guard eligible for retry.
@@ -10,37 +10,21 @@ import logging
 logger = logging.getLogger(__name__)
 
 
-def pin_files(file_ids: list[str]) -> int:
-    """Write file_ids directly to the workspace ContextVar, bypassing the
-    pin_to_workspace tool + _acting path. Returns the number of pins that actually succeeded.
+async def finish_deliveries(deliveries, file_ids: list[str]) -> bool:
+    """Settle delivered files that commands replaced, then deliver what the agent forgot to.
 
-    Metadata comes from ``core.files.artifacts.store.get_artifact`` — on failure that id is skipped.
+    Returns whether any forgotten file was delivered. Never fails the reply it follows.
     """
-    try:
-        from core.files.artifacts.store import get_artifact
-        from core.llm.runtime import workspace as _ws
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("[finish_guard] _direct_pin import failed: %s", exc)
-        return 0
+    from core.llm.runtime import workspace
 
-    count = 0
-    for fid in file_ids:
+    if workspace.commands_ran():
         try:
-            art = get_artifact(fid)
-            if not art:
-                logger.warning("[finish_guard] artifact not found: %s", fid)
-                continue
-            ok = _ws.pin(
-                fid,
-                name=art.get("name"),
-                mime_type=art.get("mime_type"),
-                size=art.get("size") or art.get("size_bytes"),
-                url=f"/files/{fid}",
-            )
-            if ok:
-                count += 1
+            await deliveries.settle()
         except Exception as exc:  # noqa: BLE001
-            logger.warning("[finish_guard] _direct_pin failed for %s: %s", fid, exc)
-    if count > 0:
-        _ws.mark_active()  # never "active" with nothing pinned
-    return count
+            logger.warning("[finish_guard] settling delivered files failed: %s", exc, exc_info=True)
+    if not file_ids:
+        return False
+    delivered, failed = await deliveries.deliver(file_ids)
+    for item in failed:
+        logger.warning("[finish_guard] %s not delivered: %s", item["file_id"], item["error"])
+    return bool(delivered)

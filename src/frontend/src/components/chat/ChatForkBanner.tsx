@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { getChatDetail, isLocalChat, registerLocalChat } from '../../api';
+import { getOpeningChatDetail } from '../../hooks/openingChat';
 import type { ChatForkOrigin } from '../../api/chatForks';
 import { useChatStore } from '../../stores/chatStore';
 import { t } from '../../i18n';
@@ -15,7 +16,7 @@ export function ChatForkBanner({ chatId }: { chatId: string }) {
     let cancelled = false;
     void (async () => {
       try {
-        const detail = await getChatDetail(chatId);
+        const detail = await getOpeningChatDetail(chatId);
         const value = detail.metadata?.fork;
         if (!value || typeof value !== 'object' || cancelled) return;
         const origin = value as ChatForkOrigin;

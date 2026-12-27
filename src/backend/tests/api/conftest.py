@@ -9,7 +9,7 @@ import core.chat.operations.agent_targets as chat_agent_targets
 import core.chat.operations.request_context as chat_request_context
 import core.chat.operations.session_context as chat_session_context
 from core.auth.backend import UserContext
-from core.db.models import ChatMessage, ChatRun, ChatSession, TaskNumberCounter, UserShadow
+from core.db.models import ChatCompactionState, ChatMessage, ChatRun, ChatSession, TaskNumberCounter, UserShadow
 from tests.db_support import file_engine
 
 
@@ -35,6 +35,7 @@ def route_database(tmp_path, name: str = "route.db"):
         tables=[
             ChatSession.__table__,
             ChatMessage.__table__,
+            ChatCompactionState.__table__,
             ChatRun.__table__,
             TaskNumberCounter.__table__,
         ],

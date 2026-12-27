@@ -58,7 +58,9 @@ class MarketplaceCatalogProvider:
         row = self.market_package(db, slug)
         if row is None:
             raise ResourceNotFoundError("plugin_market_package", slug)
+        from features.marketplace.versions.store import forget
         db.delete(row)
+        forget(db, "plugin", slug)
         db.commit()
 
     def excluded_skills(self, db, slug):

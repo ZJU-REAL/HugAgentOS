@@ -136,7 +136,8 @@ def setup() -> bool:
     # Skills and plugins reach the workspace through the capability sync; tasks only read them.
     from personal_agent.capability_sync import install as install_capability_sync
     install_capability_sync()
-    # Open pages hear about committed changes instead of polling for them.
+    # The claim loops and open pages hear about committed changes instead of polling for them.
+    import personal_agent.claim_signals  # noqa: F401 - registers the commit hooks
     import personal_agent.conversation.live  # noqa: F401 - registers the commit hooks
     register_router(sessions_router)
     register_router(agent_router)

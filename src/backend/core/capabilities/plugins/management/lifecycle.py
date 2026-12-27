@@ -113,9 +113,11 @@ def set_plugin_enabled_for_user(db: Session, install_id: str, *, enabled: bool, 
 
     set_enabled(db, row, enabled, user_id)
     svc, cids = CatalogService(db), row.component_ids or {}
-    for kind, group in (("skill", "skills"), ("mcp", "mcp")):
-        for component_id in plugin_sources.component_keys(cids, group):
-            svc.update_override(user_id, kind, component_id, enabled)
+    svc.update_overrides(user_id, [
+        (kind, component_id)
+        for kind, group in (("skill", "skills"), ("mcp", "mcp"))
+        for component_id in plugin_sources.component_keys(cids, group)
+    ], enabled)
     plugin_projection.refresh_after_change(user_id)
     return {"install_id": install_id, "enabled": enabled}
 

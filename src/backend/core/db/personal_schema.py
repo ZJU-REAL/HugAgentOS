@@ -41,3 +41,20 @@ def ce_reconcile_schema(bind) -> dict[str, list[str]]:
         ce_metadata(),
         bootstrap_server_defaults=CE_BOOTSTRAP_SERVER_DEFAULTS,
     )
+
+
+def ce_reconcile_schema_midway(bind) -> dict[str, list[str]]:
+    """The same from a community migration that later revisions follow.
+
+    An early revision must not stop on, or guess a value for, a column a later one adds and
+    fills. Later revisions therefore look at what is there before adding anything, and still do
+    their data and constraint work when the column or table already exists.
+    """
+    from core.db.schema_reconcile import reconcile_metadata_schema
+
+    return reconcile_metadata_schema(
+        bind,
+        ce_metadata(),
+        bootstrap_server_defaults=CE_BOOTSTRAP_SERVER_DEFAULTS,
+        later_revisions_follow=True,
+    )

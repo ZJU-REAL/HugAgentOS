@@ -45,18 +45,15 @@ def _write_lock(db):
         db.execute(text("BEGIN IMMEDIATE"))
 
 
-def _revision(db, kind, row, snap):
+def _revision(db, kind, row, snap, *, lock=False):
     if kind == "skill":
         return snap["revision"]
     children = {}
     for model, identity in ((AdminSkill, "skill_id"), (AdminMcpServer, "server_id")):
-        rows = (
-            db.query(model)
-            .filter(model.source_plugin == row.slug, model.owner_user_id == row.owner_user_id)
-            .with_for_update()
-            .all()
+        query = db.query(model).filter(
+            model.source_plugin == row.slug, model.owner_user_id == row.owner_user_id
         )
-        for child in rows:
+        for child in (query.with_for_update() if lock else query).all():
             children[getattr(child, identity)] = {
                 c.name: str(getattr(child, c.name)) for c in child.__table__.columns
             }
@@ -81,7 +78,7 @@ def _locked_at_revision(db, user, kind, iid, expected_revision):
     _write_lock(db)
     row = _owned(db, user, kind, iid)
     before = capability_revisions().snapshot_in_session(db, user, kind, iid)[0]
-    if not expected_revision or _revision(db, kind, row, before) != expected_revision:
+    if not expected_revision or _revision(db, kind, row, before, lock=True) != expected_revision:
         raise ValueError("revision_conflict")
     return row, before
 

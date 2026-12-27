@@ -65,7 +65,7 @@ def migrate(ident, sessions=None):
         with (sessions or SessionLocal)() as db:
             agent = db.get(PersonalAgent, ident)
             if agent is None or (agent.config or {}).get(MEMORY_LAYOUT_MARK) == MEMORY_LAYOUT_VERSION: return False
-            agent = db.query(PersonalAgent).filter(PersonalAgent.id == ident).populate_existing().with_for_update().one()
+            agent = db.query(PersonalAgent).filter(PersonalAgent.id == ident).populate_existing().with_for_update(key_share=True).one()
             if (agent.config or {}).get(MEMORY_LAYOUT_MARK) == MEMORY_LAYOUT_VERSION: return False
             error = None
             with files.workspace_lock(ident):

@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List
 from core.db.engine import SessionLocal
-from features.knowledge.models import KBChunk, KBWikiPage
+from features.knowledge.models import KBChunk, KBDocument, KBWikiPage
 from features.knowledge.constants import INDEX_SLUG, WIKI_KNOWLEDGE_PAGE_TYPES, WIKI_PAGE_TYPE_INDEX, WIKI_PAGE_TYPE_LABELS, WIKI_PAGE_TYPE_SUMMARY
 from features.knowledge.wiki.store import children_index, clean_category_path, descendant_folder_ids, get_page, load_folder_tree, page_counts_by_folder, subtree_counts, walk_folder_path
 from sqlalchemy import func, or_
@@ -47,7 +47,7 @@ def wiki_list_pages(
     page = max(1, int(page or 1))
     page_size = max(1, int(page_size or 50))
     with SessionLocal() as db:
-        query = local_projection.base_query(db, kb_id)
+        query = local_projection.slim_query(db, kb_id)
         types = local_projection.split_types(page_type)
         if types:
             query = query.filter(KBWikiPage.page_type.in_(types))
@@ -100,7 +100,7 @@ def wiki_index(kb_id: str, limit: int = 20, types: str = "") -> Dict[str, Any]:
         for page_type in [*WIKI_KNOWLEDGE_PAGE_TYPES, WIKI_PAGE_TYPE_SUMMARY]:
             if wanted and page_type not in wanted:
                 continue
-            query = local_projection.base_query(db, kb_id).filter(KBWikiPage.page_type == page_type)
+            query = local_projection.slim_query(db, kb_id).filter(KBWikiPage.page_type == page_type)
             total = query.count()
             if not total:
                 continue
@@ -136,7 +136,7 @@ def wiki_search(kb_id: str, query: str, limit: int = 10) -> Dict[str, Any]:
             for column in (KBWikiPage.title, KBWikiPage.summary, KBWikiPage.content)
         ]
         rows = (
-            local_projection.base_query(db, kb_id)
+            local_projection.slim_query(db, kb_id)
             .filter(KBWikiPage.page_type != WIKI_PAGE_TYPE_INDEX)
             .filter(or_(*conditions))
             .order_by(KBWikiPage.page_type, KBWikiPage.title)
@@ -183,8 +183,14 @@ def wiki_source_chunks(kb_id: str, slug: str, max_chunks: int = 6) -> Dict[str, 
         item["related_pages"] = local_graph.resolve_link_titles(db, kb_id, item["out_links"], resolve=True)
         chunk_ids = list(page.chunk_refs or [])
         rows: List[KBChunk] = []
+        # 已删文档的正文不再给出，哪怕页面还没来得及摘掉对它的引用
+        live_chunks = (
+            db.query(KBChunk)
+            .join(KBDocument, KBDocument.document_id == KBChunk.document_id)
+            .filter(KBChunk.kb_id == kb_id, KBDocument.deleted_at.is_(None))
+        )
         if chunk_ids:
-            rows = (db.query(KBChunk).filter(KBChunk.kb_id == kb_id, KBChunk.chunk_id.in_(chunk_ids)).all())
+            rows = live_chunks.filter(KBChunk.chunk_id.in_(chunk_ids)).all()
             # 保持页面记录的引用顺序：那是证据的呈现次序，不是数据库的返回次序
             order = {cid: i for i, cid in enumerate(chunk_ids)}
             rows.sort(key=lambda r: order.get(r.chunk_id, 10**6))
@@ -192,8 +198,7 @@ def wiki_source_chunks(kb_id: str, slug: str, max_chunks: int = 6) -> Dict[str, 
         # 主要来源文档的前几块正文——给不出精确证据，至少不要空手而归
         if not rows and (page.source_refs or []):
             rows = (
-                db.query(KBChunk)
-                .filter(KBChunk.kb_id == kb_id, KBChunk.document_id == page.source_refs[0])
+                live_chunks.filter(KBChunk.document_id == page.source_refs[0])
                 .order_by(KBChunk.chunk_index)
                 .limit(max_chunks)
                 .all()

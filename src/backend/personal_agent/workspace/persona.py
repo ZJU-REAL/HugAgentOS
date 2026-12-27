@@ -65,7 +65,7 @@ def ensure_seeded(ident):
     # What the profile files looked like when seeded: a change to one of them ends the first run.
     hashes = {rel: etag(data) for rel in PROFILE_FILES if (data := _raw(ident, rel)) is not None}
     with SessionLocal() as db:
-        row = db.query(PersonalAgent).filter(PersonalAgent.id == ident).with_for_update().one()
+        row = db.query(PersonalAgent).filter(PersonalAgent.id == ident).with_for_update(key_share=True).one()
         row.config = {**(row.config or {}), "workspace_seeded": True, "seed_hashes": hashes}
         db.commit()
     return True

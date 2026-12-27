@@ -24,13 +24,11 @@ interface ComposerStripProps {
   open?: boolean;
   onToggle?: () => void;
   actions?: ReactNode;
-  /** 操作悬停才出现（外层要有 jx-revealHost） */
-  revealActions?: boolean;
   children?: ReactNode;
 }
 
 /** 输入框上层的一行：计划进度、后台作业、自主循环、排队的消息都用它。 */
-export function ComposerStrip({ icon, title, detail, error, open, onToggle, actions, revealActions, children }: ComposerStripProps) {
+export function ComposerStrip({ icon, title, detail, error, open, onToggle, actions, children }: ComposerStripProps) {
   return <div className="jx-strip">
     <div className="jx-strip-row">
       {icon}
@@ -38,7 +36,7 @@ export function ComposerStrip({ icon, title, detail, error, open, onToggle, acti
       {error && <span className="jx-strip-error" role="alert">{error}</span>}
       {detail && <span className="jx-strip-detail">{detail}</span>}
       {/* layout-ok: short actions on a single-line strip */}
-      {actions && <span className={`jx-strip-actions${revealActions ? ' jx-reveal' : ''}`}>{actions}</span>}
+      {actions && <span className="jx-strip-actions">{actions}</span>}
       {onToggle && <IconButton label={open ? t('收起') : t('展开')} aria-expanded={open}
         icon={open ? <ChevronDown /> : <ChevronUp />} onClick={onToggle} />}
     </div>

@@ -18,11 +18,11 @@ def invalidate_catalog_cache() -> None:
     process_state().CATALOG_CACHE.clear()
 
 
-def _write_catalog(data: Dict[str, Any]) -> None:
+def _write_catalog(data: Dict[str, Any], *, kind: Optional[str] = None, item_id: Optional[str] = None) -> None:
     from core.capabilities.catalog import persistence
 
     if persistence.enabled():
-        persistence.save(data)
+        persistence.save(data, kind=kind, item_id=item_id)
     else:
         _write_catalog_file(data)
     invalidate_catalog_cache()

@@ -14,6 +14,7 @@ from core.harness.capability_errors import PermissionDenied
 from core.capabilities.constants import LOCAL_PROFILE
 from features.desktop.capabilities.runtime import state as runtime
 from core.db.models import ContentBlock
+from sqlalchemy import Text, cast, or_
 from features.desktop.constants import CAPABILITY_RUN_PREFIX
 
 def _config_digest(config):
@@ -63,7 +64,7 @@ def bind_mcp(run: runtime.PreparedRun, configs, choices):
                 frozen = runtime._bind_cloud_identity(frozen)
             with registry._session() as db:
                 row = db.get(ContentBlock, CAPABILITY_RUN_PREFIX + runtime._snapshot_key(run.run_id, run.scope_id))
-                row.payload = frozen.to_dict()
+                row.payload = runtime._stored_payload(db, frozen)
         else:
             # A sub-agent may use a subset; expanding outside the parent's
             # frozen bindings requires a new run, not an implicit source swap.
@@ -117,6 +118,8 @@ def pin_agent_definition(run_id, user_id, definition, *, scope_id: str = ""):
         row = db.get(ContentBlock, key)
         if row is not None:
             data = copy.deepcopy(row.payload)
+            definition_fields = data["definition"]
+            (definition_fields["system_prompt"],) = runtime.unshare(db, [definition_fields.get("system_prompt")])
             if (
                 data["user_id"] != str(user_id)
                 or data["profile"] != profile
@@ -148,30 +151,45 @@ def pin_agent_definition(run_id, user_id, definition, *, scope_id: str = ""):
                     "user_id": str(user_id),
                     "profile": profile,
                     "authorization_fingerprint": fingerprint,
-                    "definition": fields,
+                    "definition": {**fields, "system_prompt": runtime.share(db, fields["system_prompt"])},
                 },
             )
         )
         return frozen
 
+def _names(payload, value):
+    """Whether the stored JSON text contains ``value``, however the database escapes it."""
+    text = cast(payload, Text)
+    return or_(*(text.contains(form, autoescape=True) for form in {value, json.dumps(value)[1:-1]}))
+
 def references(kind: str, profile: str, key: str, revision: Optional[str] = None) -> list[str]:
     """History retains exact skill, plugin and agent revisions until explicitly purged."""
     target = registry.install_id(kind, profile, key)
+    payload = ContentBlock.payload
     with registry._session() as db:
-        rows = db.query(ContentBlock).filter(ContentBlock.id.startswith(CAPABILITY_RUN_PREFIX)).all()
+        # The database finds the snapshots that name the target; only what is compared is read.
+        rows = (
+            db.query(
+                payload["run_id"].as_string(), payload["bindings"], payload[("dependency_report", "nodes")]
+            )
+            .filter(ContentBlock.id.startswith(CAPABILITY_RUN_PREFIX, autoescape=True), _names(payload, target))
+            .all()
+        )
         result = []
-        for row in rows:
-            entries = list((row.payload.get("bindings") or {}).values()) + (
-                row.payload.get("dependency_report") or {}
-            ).get("nodes", [])
+        for run_id, bindings, nodes in rows:
+            entries = list((bindings or {}).values()) + (nodes or [])
             if any(
                 entry.get("install_id") == target
                 and (revision is None or entry.get("revision") == revision)
                 for entry in entries
             ):
-                result.append(str(row.payload["run_id"]))
+                result.append(str(run_id))
         if kind == "agent":
-            rows = (db.query(ContentBlock).filter(ContentBlock.id.startswith("desktop_capability_agent:")).all())
+            rows = (
+                db.query(ContentBlock)
+                .filter(ContentBlock.id.startswith("desktop_capability_agent:", autoescape=True), _names(payload, key))
+                .all()
+            )
             for row in rows:
                 data = row.payload.get("definition") or {}
                 if (

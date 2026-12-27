@@ -65,6 +65,8 @@ def _visible(stage, traffic=0, scope=None, **subject):
         stage=stage,
         traffic_percent=traffic,
         scope_filter=scope or {},
+        rollback_version_id="",
+        trial_skill_id=None,
         created_at=None,
     )
     return visible_evolved_skill_ids(_FakeDB(release), ["evo-a"], **subject) == {"evo-a"}

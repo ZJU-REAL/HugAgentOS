@@ -2,10 +2,46 @@
 import csv
 import io
 import json
+import threading
+from fastapi import HTTPException
 from features.hosted_apps.store import owned_application
 from features.hosted_apps.relational import table_definition, json_record
 from features.hosted_apps.sql_policy import application_role
 from sqlalchemy import select
+
+# A download keeps one connection and one database snapshot until the client has read it all.
+_MAX_EXPORTS = 8
+_slots = threading.BoundedSemaphore(_MAX_EXPORTS)
+
+class _Export:
+    """The chunks of one export; gives its slot back however the download ends."""
+
+    def __init__(self, chunks):
+        if not _slots.acquire(blocking=False):
+            raise HTTPException(503, "Too many exports are running; try again in a moment")
+        self._chunks, self._open = chunks, True
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        try:
+            return next(self._chunks)
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self):
+        if self._open:
+            self._open = False
+            try:
+                self._chunks.close()
+            finally:
+                _slots.release()
+
+    def __del__(self):
+        if getattr(self, "_open", False):
+            self.close()
 
 def csv_cell(value):
     if isinstance(value, (dict, list)):
@@ -38,4 +74,4 @@ def export_csv(service, app_id, owner, name):
                         yield buffer.getvalue()
                 finally:
                     result.close()
-    return stream()
+    return _Export(stream())

@@ -2,11 +2,13 @@
 
 import asyncio
 import json
+import logging
 import os
 import tempfile
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlencode
+from uuid import uuid4
 
 from core.auth.backend import UserContext, require_auth
 from core.db.engine import get_db
@@ -21,7 +23,9 @@ from features.workbench.ui.contract import find_data_source
 from features.workbench.ui.data_proxy import call_data_source
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
+logger = logging.getLogger(__name__)
 _MAX_FILE_BYTES = 50 * 1024 * 1024
 
 async def trusted_host(request: Request):
@@ -242,12 +246,14 @@ def download(
     artifact = grants.readable_file(db, user.user_id, file_id)
     if artifact.size_bytes > _MAX_FILE_BYTES:
         external.fail(413, "file_too_large")
+    storage_key = artifact.storage_key
+    db.rollback()  # No transaction stays open while up to 50 MB are fetched.
     root = Path(os.environ.get("STORAGE_PATH", "storage")) / ".workbench-resources"
     root.mkdir(parents=True, exist_ok=True)
     handle, path = tempfile.mkstemp(dir=root)
     os.close(handle)
     try:
-        get_storage().download(artifact.storage_key, path)
+        get_storage().download(storage_key, path)
         if Path(path).stat().st_size > _MAX_FILE_BYTES:
             external.fail(413, "file_too_large")
         grants.authorized(db, user.user_id, key, revision, approvalId, instance_id=instanceId)
@@ -266,14 +272,42 @@ def _reserve_save(db, user_id, key, revision, approval_id, instance_id):
     lease, _, _ = grants.reserve(db, user_id, key, revision, approval_id, "file.save", instance_id)
     return lease
 
-def _store_saved(db, user_id, key, revision, approval_id, instance_id, content, filename, mime_type):
-    from core.files.artifacts.service import store_bytes_as_artifact
+def _upload(user_id, content, filename):
+    from core.files.artifacts.service import artifact_upload_key
+    from core.files.storage import get_storage
+    artifact_id = f"ua_{uuid4().hex[:16]}"
+    storage_key = artifact_upload_key(user_id, artifact_id, filename)
+    return {
+        "artifact_id": artifact_id,
+        "storage_key": storage_key,
+        "storage_url": get_storage().upload_bytes(content, storage_key),
+        "size_bytes": len(content),
+    }
+
+def _discard_upload(storage_key):
+    from core.files.storage import get_storage
+    try:
+        get_storage().delete(storage_key)
+    except Exception as error:
+        logger.warning("Unsaved workbench file was not removed from storage: %s", type(error).__name__)
+
+def _store_saved(db, user_id, key, revision, approval_id, instance_id, stored, filename, mime_type):
+    from core.db.models import Artifact
+    from core.db.personal_file_names import check_name
     runtime(db, user_id)
     grants.authorized(db, user_id, key, revision, approval_id, "file.save", instance_id)
-    artifact = store_bytes_as_artifact(
-        db, user_id=user_id, content=content, filename=filename, mime_type=mime_type, source="workbench"
+    check_name(db, user_id, None, filename)
+    artifact = Artifact(
+        user_id=user_id, type="other", title=filename, filename=filename,
+        mime_type=mime_type or "application/octet-stream", extra_data={"source": "workbench"}, **stored,
     )
+    db.add(artifact)
+    db.commit()
     return file_info(artifact)
+
+def _check_filename(db, user_id, filename):
+    from core.db.personal_file_names import check_name
+    check_name(db, user_id, None, filename)
 
 @router.post("/files/save")
 async def save(
@@ -292,9 +326,17 @@ async def save(
         filename = file.filename or ""
         if not filename or len(filename) > 200 or "/" in filename or "\\" in filename:
             external.fail(422, "invalid_filename")
-        info = await run_in_session(
-            _store_saved, user.user_id, key, revision, approvalId, instanceId, content, filename, file.content_type
-        )
+        await run_in_session(_check_filename, user.user_id, filename)
+        # Uploaded before any lock: the configuration lock is shared by every user, and one
+        # waiting administrator write would queue all of them behind a slow upload.
+        stored = await run_in_threadpool(_upload, user.user_id, content, filename)
+        try:
+            info = await run_in_session(
+                _store_saved, user.user_id, key, revision, approvalId, instanceId, stored, filename, file.content_type
+            )
+        except BaseException:
+            await run_in_threadpool(_discard_upload, stored["storage_key"])
+            raise
         return success_response(data=info)
     finally:
         await run_in_session(grants.release, approvalId, lease)

@@ -33,7 +33,7 @@ async def authorize(request, chat_id, expected_user=None):
 def snapshot(chat_id, user_id):
     with store.SessionLocal() as db:
         rows = (
-            db.query(ChatRun)
+            db.query(ChatRun.run_id, ChatRun.created_at)
             .join(CommandTask, CommandTask.notice_run_id == ChatRun.run_id)
             .filter(
                 CommandTask.chat_id == chat_id,
@@ -42,13 +42,15 @@ def snapshot(chat_id, user_id):
                 CommandTask.notice_status.in_(("reserved", "delivered")),
                 ChatRun.chat_id == chat_id,
                 ChatRun.user_id == user_id,
+                # Launched; asked by a key, because an old row may hold a JSON null.
+                ChatRun.recovery_snapshot["kind"].as_string().isnot(None),
             )
             .distinct()
             .order_by(ChatRun.created_at.desc(), ChatRun.run_id.desc())
             .limit(COMMAND_EVENTS_MAX)
             .all()
         )
-        return [run.run_id for run in rows if run.recovery_snapshot]
+        return [run.run_id for run in rows]
 
 
 def frame(run_ids):

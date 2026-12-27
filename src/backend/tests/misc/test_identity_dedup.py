@@ -170,3 +170,115 @@ def test_merge_drops_rows_that_would_collide_on_a_per_user_table(db, tmp_path):
     # 被删的那一行必须在备份里，不只是 users_shadow。
     payload = json.loads(Path(report["backup_path"]).read_text(encoding="utf-8"))
     assert payload["removed_rows"]["local_users"][0]["password_hash"] == "dup"
+
+
+@pytest.fixture(params=["sqlite", "postgresql"])
+def duplicated(request, tmp_path):
+    """两个库各跑一遍；PostgreSQL 上没改指的级联外键会真的把行删掉。"""
+    from tests.postgres_support import engine_for
+
+    with engine_for(request.param, tmp_path) as engine:
+        Base.metadata.create_all(engine)
+        session = sessionmaker(bind=engine)()
+        _add_shadow(session, "user_keep", BASE)
+        _add_shadow_bypassing_constraint(session, "user_dup", BASE + timedelta(milliseconds=1))
+        yield session
+        session.close()
+
+
+def test_merge_keeps_everything_the_duplicate_owned(duplicated, tmp_path):
+    """归属列不叫 user_id 的内容（项目、渠道机器人、私有技能、授权）也要跟着改指，一样不少。"""
+    from core.db import models
+    from core.db.models import AdminSkill, CatalogOverride, Project
+    from integrations.channels.models import ChannelConnection
+
+    organization = hasattr(models, "Team")  # 社区版没有团队和知识库授权
+
+    db = duplicated
+    db.add_all([
+        Project(project_id="p_keep", name="同名", kind="personal", owner_user_id="user_keep"),
+        Project(project_id="p_dup", name="同名", kind="personal", owner_user_id="user_dup"),
+        Project(project_id="p_other", name="另一个", kind="personal", owner_user_id="user_dup"),
+        ChannelConnection(channel_id="bot", owner_user_id="user_dup", channel_type="slack",
+                          app_id="app", config={}),
+        AdminSkill(skill_id="mine", skill_content="x", display_name="mine", description="d",
+                   version="1", owner_user_id="user_dup", created_by="user_dup"),
+        CatalogOverride(user_id="user_keep", kind="skill", item_id="a", enabled=True),
+        *(CatalogOverride(user_id="user_dup", kind="skill", item_id=item, enabled=False)
+          for item in ("a", "b", "c")),
+    ])
+    if organization:
+        db.add(models.Team(team_id="team", name="team", owner_user_id="user_dup"))
+        db.add(models.KBGrant(resource_id="kb", resource_type="local", principal_type="user", principal_id="user_dup"))
+    db.commit()
+
+    report = merge_duplicate_user_shadows(db.get_bind(), backup_dir=tmp_path / "backups")
+    db.expire_all()
+
+    projects = {row.project_id: (row.owner_user_id, row.name) for row in db.query(Project)}
+    assert set(projects) == {"p_keep", "p_dup", "p_other"}
+    assert {owner for owner, _ in projects.values()} == {"user_keep"}
+    assert projects["p_other"][1] == "另一个"
+    assert db.query(ChannelConnection).one().owner_user_id == "user_keep"
+    skill = db.query(AdminSkill).one()
+    assert (skill.owner_user_id, skill.created_by) == ("user_keep", "user_keep")
+    if organization:
+        assert db.query(models.Team).one().owner_user_id == "user_keep"
+        assert db.query(models.KBGrant).one().principal_id == "user_keep"
+    # 只有真正相撞的那一条设置以保留行为准，另外两条留下。
+    settings = {row.item_id: (row.user_id, row.enabled) for row in db.query(CatalogOverride)}
+    assert settings == {"a": ("user_keep", True), "b": ("user_keep", False), "c": ("user_keep", False)}
+    assert report["dropped"] == {"catalog_overrides": 1}
+
+
+def test_merge_renames_a_project_that_collides_by_name(duplicated, tmp_path):
+    from core.db.models import Project
+
+    db = duplicated
+    db.execute(text(
+        "CREATE UNIQUE INDEX IF NOT EXISTS ux_projects_personal_name ON projects (owner_user_id, name) "
+        "WHERE kind = 'personal' AND deleted_at IS NULL"))
+    db.commit()
+    db.add_all([
+        Project(project_id="p_keep", name="同名", kind="personal", owner_user_id="user_keep"),
+        Project(project_id="p_dup", name="同名", kind="personal", owner_user_id="user_dup"),
+    ])
+    db.commit()
+    report = merge_duplicate_user_shadows(db.get_bind(), backup_dir=tmp_path / "backups")
+    db.expire_all()
+    names = {row.project_id: row.name for row in db.query(Project)}
+    assert names == {"p_keep": "同名", "p_dup": "同名 (user_dup)"}
+    assert report["renamed"] == {"projects": 1}
+
+
+def test_merge_refuses_to_drop_a_row_that_still_owns_others(duplicated, tmp_path):
+    """删掉一行会级联删掉下级数据时，备份只含这一行，所以整体不合并。"""
+    from core.db.models import LocalUser
+
+    db = duplicated
+    db.add_all([LocalUser(user_id="user_keep", password_hash="a"), LocalUser(user_id="user_dup", password_hash="b")])
+    db.commit()
+    db.execute(text(
+        "CREATE TABLE child (id INTEGER PRIMARY KEY, account VARCHAR(64), "
+        "FOREIGN KEY(account) REFERENCES local_users (user_id) ON DELETE CASCADE)"))
+    db.execute(text("INSERT INTO child (id, account) VALUES (1, 'user_dup')"))
+    db.commit()
+    with pytest.raises(RuntimeError, match="child"):
+        merge_duplicate_user_shadows(db.get_bind(), backup_dir=tmp_path / "backups")
+    db.expire_all()
+    assert db.query(UserShadow).count() == 2
+    db.execute(text("DROP TABLE child"))
+    db.commit()
+
+
+def test_backup_directory_is_the_mounted_storage_on_a_server(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from core.config import settings as config
+    from core.db.identity_dedup import default_backup_dir
+
+    monkeypatch.setenv("HUGAGENT_HOME", str(tmp_path / "home"))
+    for local, expected in ((True, tmp_path / "home" / "backups"), (False, tmp_path / "storage" / "migration-backups")):
+        monkeypatch.setattr(config, "settings", SimpleNamespace(
+            deploy=SimpleNamespace(is_local=local), storage=SimpleNamespace(root=tmp_path / "storage")))
+        assert default_backup_dir() == expected

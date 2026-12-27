@@ -11,16 +11,18 @@ from core.config.environment import deployment_environment
 from core.db.paging import apply_page
 from core.files.content.file_validation import validate_kb_file
 from core.files.storage import generate_storage_key, get_storage
-from core.infra.exceptions import AccessDeniedError, BadRequestError, FileTooLargeError, ResourceNotFoundError, StorageError
+from core.infra.exceptions import AccessDeniedError, BadRequestError, FileTooLargeError, ResourceNotFoundError, ServiceUnavailableError, StorageError
 from core.infra.responses import created_response, paginated_response, success_response
 from fastapi import UploadFile
 from fastapi.concurrency import run_in_threadpool
+from features.knowledge import index_queue
 from features.knowledge.api import kb_helpers
+from features.knowledge.kb_assets import delete_stored_files, drop_document_assets
 from features.knowledge.models import KBChunk, KBDocument
 from features.knowledge.repository import KBRepository
 from features.knowledge.request_models import PolishKBDescriptionRequest, ReindexRequest, UpdateChunkRequest
 from features.knowledge.service import KBService
-from features.knowledge.wiki.config import index_modes_of
+from features.knowledge.wiki.config import index_modes_of, rag_enabled, resolve_wiki_config
 from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
@@ -33,8 +35,16 @@ def _require_document(db: Session, kb_id: str, document_id: str) -> KBDocument:
         raise ResourceNotFoundError(resource_type="kb_document", resource_id=document_id)
     return document
 
+def _live_chunks(db: Session, kb_id: str):
+    """Chunks of documents that still exist; documents deleted by older versions kept their chunk rows."""
+    return (
+        db.query(KBChunk)
+        .join(KBDocument, KBDocument.document_id == KBChunk.document_id)
+        .filter(KBChunk.kb_id == kb_id, KBDocument.deleted_at.is_(None))
+    )
+
 def _require_chunk(db: Session, kb_id: str, chunk_id: str) -> KBChunk:
-    chunk = db.query(KBChunk).filter(KBChunk.chunk_id == chunk_id, KBChunk.kb_id == kb_id).first()
+    chunk = _live_chunks(db, kb_id).filter(KBChunk.chunk_id == chunk_id).first()
     if not chunk:
         raise ResourceNotFoundError(resource_type="kb_chunk", resource_id=chunk_id)
     return chunk
@@ -75,9 +85,12 @@ def enqueue_wiki_rebuild_response(db: Session, *, kb_id: str):
     ]
     if not document_ids:
         raise BadRequestError("该知识库还没有索引完成的文档")
-    job = enqueue_ingest(db, kb_id, document_ids)
+    # 一个作业只放一批文档：调用上限、内存和失败重试都以作业为单位，整库塞进一个作业时
+    # 上限会在抽取阶段用光，一页都写不出来
+    size = resolve_wiki_config(KBRepository(db).get_space(kb_id)).batch_size
+    jobs = [enqueue_ingest(db, kb_id, document_ids[i:i + size]) for i in range(0, len(document_ids), size)]
     return success_response(
-        data={"job_id": job.job_id if job else "", "documents": len(document_ids)},
+        data={"job_id": jobs[0].job_id if jobs[0] else "", "documents": len(document_ids)},
         message="Wiki rebuild enqueued",
     )
 
@@ -165,6 +178,9 @@ def upload_kb_document_response(
         from features.knowledge.quota import enforce_private_kb_upload
         enforce_private_kb_upload(db, kb_space, file_size)
     _, mime_type = validate_kb_file(file.filename, content)
+    # 先把参数看完再存文件：参数不对时不留下没人认领的文件，也不留下已建好的文档
+    _parse_json_field(metadata, "metadata")
+    upload_indexing_config = _parse_json_field(indexing_config, "indexing_config")
     checksum = hashlib.sha256(content).hexdigest()
     storage_key = generate_storage_key(
         env=deployment_environment(), user_id=owner_user_id, category="kb_documents", filename=file.filename
@@ -175,7 +191,6 @@ def upload_kb_document_response(
     except StorageError as exc:
         logger.error("Failed to upload document to storage: %s", exc)
         raise StorageError(operation="upload", error=f"Failed to upload document: {exc.data.get('error', str(exc))}")
-    _parse_json_field(metadata, "metadata")
     try:
         document = KBService(db).upload_document(
             kb_id=kb_space.kb_id,
@@ -186,20 +201,16 @@ def upload_kb_document_response(
             mime_type=mime_type,
             storage_key=storage_key,
             checksum=checksum,
+            chunk_method=chunk_method,
+            indexing_config=upload_indexing_config,
+            index_modes=index_modes_of(kb_space) if include_index_modes else None,
         )
-    except PermissionError as exc:
-        if wrap_permission_error:
+    except Exception as exc:
+        db.rollback()
+        delete_stored_files([storage_key])
+        if wrap_permission_error and isinstance(exc, PermissionError):
             raise AccessDeniedError(message="Access denied", reason=str(exc))
         raise
-    upload_indexing_config = _parse_json_field(indexing_config, "indexing_config")
-    kb_helpers.enqueue_document_indexing(
-        db,
-        document_id=document["document_id"],
-        user_id=owner_user_id,
-        chunk_method=chunk_method or kb_space.chunk_method or "semantic",
-        indexing_config=_space_indexing_config(kb_space, upload_indexing_config),
-        index_modes=index_modes_of(kb_space) if include_index_modes else None,
-    )
     return created_response(
         data={**document, "indexing_status": "processing"},
         message="Document uploaded successfully. Indexing in progress.",
@@ -238,40 +249,36 @@ def reindex_kb_document_response(
 ):
     kb_id = kb_space.kb_id
     document = _require_document(db, kb_id, document_id)
-    db.query(KBChunk).filter(KBChunk.document_id == document_id, KBChunk.kb_id == kb_id).delete()
-    document.indexing_status = "processing"
     db.commit()
-    if purge_assets:
-        try:
-            from features.knowledge.kb_assets import purge_document_assets
-            purge_document_assets(db, document_id)
-        except Exception as exc:
-            logger.warning("Asset cleanup failed for reindex of %s: %s", document_id, exc)
+    # 先清向量，再在一次提交里删旧分块并入队：一旦能被认领，这边就不再动它的任何东西
     try:
         from features.knowledge.vector_indexing import delete_document_vectors
         delete_document_vectors(document_id, kb_id)
     except Exception as exc:
         logger.warning("Milvus cleanup failed for reindex of %s: %s", document_id, exc)
+    db.query(KBChunk).filter(KBChunk.document_id == document_id).delete(synchronize_session=False)
+    asset_keys = drop_document_assets(db, document_id) if purge_assets else []
     explicit_cfg = request.indexing_config.model_dump() if request and request.indexing_config else None
-    kb_helpers.enqueue_document_indexing(
+    index_queue.enqueue(
         db,
-        document_id=document_id,
+        document,
         user_id=user_id,
         chunk_method=(request.chunk_method if request and request.chunk_method else None) or kb_space.chunk_method or "semantic",
         indexing_config=_space_indexing_config(kb_space, explicit_cfg),
         index_modes=index_modes_of(kb_space) if include_index_modes else None,
     )
+    delete_stored_files(asset_keys)
     return success_response(
         data={"document_id": document_id, "indexing_status": "processing"},
         message="Document re-indexing started",
     )
 
 def list_local_chunks_response(db: Session, *, kb_id: str, document_id: Optional[str], page: int, page_size: int):
-    query = db.query(KBChunk).filter(KBChunk.kb_id == kb_id)
+    query = _live_chunks(db, kb_id)
     if document_id:
         query = query.filter(KBChunk.document_id == document_id)
     total = query.count()
-    chunks = apply_page(query.order_by(KBChunk.chunk_index), page=page, page_size=page_size).all()
+    chunks = apply_page(query.order_by(KBChunk.document_id, KBChunk.chunk_index, KBChunk.chunk_id), page=page, page_size=page_size).all()
     items = [
         {
             "chunk_id": c.chunk_id,
@@ -292,49 +299,57 @@ def list_local_chunk_children_response(db: Session, *, kb_id: str, chunk_id: str
     return success_response(data={"children": children, "count": len(children)}, message="Chunk children retrieved successfully")
 
 def update_local_chunk_response(db: Session, *, kb_id: str, chunk_id: str, user_id: str, request: UpdateChunkRequest):
-    from features.knowledge.vector_indexing import reindex_chunk_content, reindex_chunk_tags, upsert_question_rows
     chunk = _require_chunk(db, kb_id, chunk_id)
-    content_changed = request.content is not None
-    if content_changed:
-        new_content = request.content.strip()
-        if not new_content:
+    space = KBRepository(db).get_space(kb_id)
+    document = _require_document(db, kb_id, chunk.document_id)
+    content = chunk.content
+    if request.content is not None:
+        content = request.content.strip()
+        if not content:
             raise BadRequestError(message="分块内容不能为空", data={"field": "content"})
-        chunk.content = new_content
-    if request.tags is not None:
-        chunk.tags = request.tags
-    if request.questions is not None:
-        chunk.questions = request.questions
+    tags = request.tags if request.tags is not None else chunk.tags
+    questions = request.questions if request.questions is not None else chunk.questions
+    # 写向量要等模型和向量库，先结束读事务
     db.commit()
-    db.refresh(chunk)
-    try:
-        doc = db.query(KBDocument).filter_by(document_id=chunk.document_id).first()
-        doc_title = doc.title if doc else ""
-        if content_changed:
-            reindex_chunk_content(
-                chunk_id=chunk_id,
-                content=chunk.content,
-                tags=chunk.tags or [],
-                user_id=user_id,
-                kb_id=kb_id,
-                document_id=chunk.document_id,
-                title=doc_title,
-                chunk_index=chunk.chunk_index,
+    if rag_enabled(space):
+        # 先更新向量再存库：向量没更新成功就整个报错，不让列表里的内容和检索到的对不上。
+        # 向量行记在库主名下，私有库是按库主检索的。
+        try:
+            _write_chunk_vectors(
+                chunk, space.user_id, document.title, content, tags or [], questions or [], request
             )
-        elif request.tags is not None:
-            reindex_chunk_tags(chunk_id, chunk.content, chunk.tags)
-        if request.questions is not None:
-            upsert_question_rows(
-                parent_chunk_id=chunk_id,
-                questions=chunk.questions,
-                user_id=user_id,
-                kb_id=kb_id,
-                document_id=chunk.document_id,
-                title=doc_title,
-                chunk_index=chunk.chunk_index,
-            )
-    except Exception as exc:
-        logger.warning("Milvus re-index failed for chunk %s: %s", chunk_id, exc)
+        except Exception as exc:
+            logger.error("Milvus re-index failed for chunk %s: %s", chunk_id, exc, exc_info=True)
+            raise ServiceUnavailableError("分块没有保存：检索索引更新失败，请稍后重试") from exc
+    current = _live_chunks(db, kb_id).filter(KBChunk.chunk_id == chunk_id).with_for_update(of=KBChunk).first()
+    if current is None:
+        db.rollback()
+        # 写向量期间文档被重新索引或删除：撤回刚写的行
+        KBService._purge_vectors("delete_by_chunk", chunk_id, kb_id)
+        raise ResourceNotFoundError(resource_type="kb_chunk", resource_id=chunk_id)
+    current.content = content
+    if request.tags is not None:
+        current.tags = tags
+    if request.questions is not None:
+        current.questions = questions
+    db.commit()
     return success_response(
-        data={"chunk_id": chunk.chunk_id, "content": chunk.content, "tags": chunk.tags, "questions": chunk.questions},
+        data={"chunk_id": chunk_id, "content": content, "tags": current.tags, "questions": current.questions},
         message="Chunk updated successfully",
     )
+
+def _write_chunk_vectors(chunk, owner_id: str, title: str, content: str, tags, questions, request) -> None:
+    from features.knowledge.vector_indexing import reindex_chunk_content, reindex_chunk_tags, upsert_question_rows
+    place = {
+        "user_id": owner_id,
+        "kb_id": chunk.kb_id,
+        "document_id": chunk.document_id,
+        "title": title,
+        "chunk_index": chunk.chunk_index,
+    }
+    if request.content is not None:
+        reindex_chunk_content(chunk_id=chunk.chunk_id, content=content, tags=tags, **place)
+    elif request.tags is not None:
+        reindex_chunk_tags(chunk.chunk_id, content, tags)
+    if request.questions is not None:
+        upsert_question_rows(parent_chunk_id=chunk.chunk_id, questions=questions, **place)

@@ -1,6 +1,8 @@
 import { t } from '../i18n';
 import { useCatalogStore } from '../stores/catalogStore';
 import type { MCPItem } from '../types/capabilities';
+import type { CitationItem } from '../types/workspace';
+import { hasPlaceholderTitle } from './citationPreview';
 
 /**
  * Database tools: each installed data source connector exposes tools named
@@ -40,20 +42,23 @@ const SHARED_SUFFIXES = new Set(['search', 'get_document']);
 const DATASOURCES = 'datasources';
 
 let ownedFor: MCPItem[] | undefined;
-let ownedNames = new Set<string>();
+/** Tool name → its connector's display name. */
+let ownedNames = new Map<string, string>();
 
 /** Tool names of the data-source connectors in the current catalog (memoized per catalog). */
-function databaseConnectorTools(): Set<string> {
+function databaseConnectorTools(): Map<string, string> {
   const mcp = (useCatalogStore.getState().catalog?.mcp || []) as MCPItem[];
   if (mcp !== ownedFor) {
     ownedFor = mcp;
-    ownedNames = new Set(mcp.filter((item) => item.managed_by === DATASOURCES).flatMap((item) => item.tools || []));
+    ownedNames = new Map(mcp.filter((item) => item.managed_by === DATASOURCES)
+      .flatMap((item) => (item.tools || []).map((tool): [string, string] => [tool, item.name])));
   }
   return ownedNames;
 }
 
 /** The suffix of a database MCP tool (`list_tables`, `execute_sql`…), or null for any other tool. */
-export function databaseToolSuffix(name: string): string | null {
+export function databaseToolSuffix(name: string | undefined): string | null {
+  if (!name) return null; // citations stored without a tool name
   const i = name.lastIndexOf('__');
   if (i <= 0) return null;
   const suffix = name.slice(i + 2);
@@ -62,6 +67,31 @@ export function databaseToolSuffix(name: string): string | null {
   return SHARED_SUFFIXES.has(suffix) ? null : suffix;
 }
 
+/** The data source a tool belongs to, as the admin named it; plain "database" once its connector is gone. */
+export function databaseSourceName(toolName: string): string {
+  // The backend names these connectors `数据库：<data source>` (features/datasources/market.py).
+  return (databaseConnectorTools().get(toolName) || '').replace(/^数据库[:：]\s*/, '').trim() || t('数据库');
+}
+
 export function databaseToolLabels(suffix: string): DatabaseToolLabels {
   return LABELS[suffix] || QUERY;
+}
+
+/** The table or index a call was about. */
+export function databaseTarget(input: unknown): string {
+  const value = input && typeof input === 'object' ? input as Record<string, unknown> : {};
+  return [value.table, value.index].find((name): name is string => typeof name === 'string' && !!name) || '';
+}
+
+/** Tools that return the fields of a table or index. */
+export const isStructureTool = (suffix: string | null) => suffix === 'describe_table' || suffix === 'get_mappings';
+
+/** What a database citation points at: a table by name, its structure, or a query's rows. */
+export function databaseCitationSubject(citation: CitationItem, input?: unknown): string {
+  if ((citation.item_index ?? -1) >= 0 && !hasPlaceholderTitle(citation)) return citation.title;
+  const target = databaseTarget(input);
+  const suffix = databaseToolSuffix(citation.tool_name);
+  if (isStructureTool(suffix)) return target ? t('{table} 表结构', { table: target }) : t('表结构');
+  if (suffix === 'get_business_context') return t('数据字典');
+  return target || t('查询结果');
 }

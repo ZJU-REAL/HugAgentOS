@@ -23,7 +23,7 @@ class KBSpace(Base):
     updated_at = Column(UTCDateTime(timezone=True), default=utc_now, onupdate=utc_now)
     deleted_at = Column(UTCDateTime(timezone=True))
     user = relationship("UserShadow")
-    documents = relationship("KBDocument", back_populates="kb_space", cascade="all, delete-orphan")
+    documents = relationship("KBDocument", back_populates="kb_space", cascade="all, delete-orphan", passive_deletes=True)
     __table_args__ = (
         CheckConstraint("length(name) >= 1 AND length(name) <= 255", name="kb_spaces_name_length"),
         CheckConstraint("document_count >= 0", name="kb_spaces_document_count_check"),
@@ -53,12 +53,12 @@ class KBDocument(Base):
     checksum = Column(String(64))
     indexing_status = Column(
         String(20), nullable=False, default="processing"
-    )  # processing | completed | failed
+    )  # processing (queued) | indexing | completed | failed
     extra_data = Column("metadata", JSONType, default={})
     uploaded_at = Column(UTCDateTime(timezone=True), default=utc_now)
     deleted_at = Column(UTCDateTime(timezone=True))
     kb_space = relationship("KBSpace", back_populates="documents")
-    chunks = relationship("KBChunk", back_populates="document", cascade="all, delete-orphan")
+    chunks = relationship("KBChunk", back_populates="document", cascade="all, delete-orphan", passive_deletes=True)
     __table_args__ = (
         CheckConstraint("size_bytes > 0", name="kb_documents_size_check"),
         CheckConstraint("length(filename) >= 1", name="kb_documents_filename_length"),
@@ -68,6 +68,13 @@ class KBDocument(Base):
             "idx_kb_documents_deleted",
             "deleted_at",
             postgresql_where=Column("deleted_at").isnot(None),
+        ),
+        # What the index workers poll: queued documents, oldest first.
+        Index(
+            "idx_kb_documents_index_queue",
+            "uploaded_at",
+            postgresql_where=text("indexing_status = 'processing' AND deleted_at IS NULL"),
+            sqlite_where=text("indexing_status = 'processing' AND deleted_at IS NULL"),
         ),
     )
 
@@ -146,6 +153,7 @@ class KBWikiFolder(Base):
             "name",
             unique=True,
             postgresql_where=Column("deleted_at").is_(None),
+            sqlite_where=Column("deleted_at").is_(None),
         ),
     )
 
@@ -188,6 +196,7 @@ class KBWikiPage(Base):
             "slug",
             unique=True,
             postgresql_where=Column("deleted_at").is_(None),
+            sqlite_where=Column("deleted_at").is_(None),
         ),
         Index("idx_kb_wiki_pages_kb_type", "kb_id", "page_type"),
         Index("idx_kb_wiki_pages_folder", "kb_id", "folder_id"),
@@ -240,8 +249,8 @@ class KBWikiJob(Base):
 
 # Register with the schema, including when the installed feature is runtime-disabled.
 def _cleanup_user_knowledge(session, user):
-    for space in session.query(KBSpace).filter(KBSpace.user_id == user.user_id):
-        session.delete(space)
+    from features.knowledge.cleanup import purge_user_knowledge
+    purge_user_knowledge(session, user.user_id)
 
 from core.harness.registry import register_user_cleanup
 

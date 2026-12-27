@@ -2,7 +2,6 @@
 
 import asyncio
 import logging
-import os
 import re
 import threading
 from typing import Dict, List, Optional
@@ -14,13 +13,11 @@ from core.db.models import ChatMessage, ChatSession, UserShadow
 from core.db.repository import ArtifactRepository
 from core.db.threads import run_in_session
 from core.files.artifacts.backfill import backfill_artifacts_from_messages as _backfill_artifacts_from_messages
-from core.files.edition import artifact_list_scope, can_access_artifact, extend_artifact_item
-from core.files.storage import get_storage
+from core.files.edition import artifact_list_scope, extend_artifact_item
 from core.infra.responses import error_response, success_response
 from core.infra.time import utc_now
-from fastapi import APIRouter, BackgroundTasks, Depends, Query
+from fastapi import APIRouter, Depends, Query
 from features.knowledge.models import KBDocument, KBSpace
-from features.knowledge.processing import vectorise_document_background
 from features.knowledge.service import KBService
 from pydantic import BaseModel
 from sqlalchemy import desc, func
@@ -94,17 +91,18 @@ def _collect_artifact_kb_usage(db: Session, user_id: str, artifact_ids: List[str
     if not artifact_ids:
         return {}
     usage: Dict[str, List[Dict[str, str]]] = {aid: [] for aid in artifact_ids}
-    id_set = set(artifact_ids)
+    source = KBDocument.extra_data["source_artifact_id"].as_string()
     rows = (
-        db.query(KBDocument.extra_data, KBSpace.kb_id, KBSpace.name)
+        db.query(source, KBSpace.kb_id, KBSpace.name)
         .join(KBSpace, KBDocument.kb_id == KBSpace.kb_id)
-        .filter(KBSpace.user_id == user_id, KBSpace.deleted_at.is_(None), KBDocument.deleted_at.is_(None))
+        .filter(
+            KBSpace.user_id == user_id, KBSpace.deleted_at.is_(None), KBDocument.deleted_at.is_(None),
+            source.in_(artifact_ids),
+        )
         .all()
     )
-    for extra_data, kb_id, kb_name in rows:
-        src_id = extra_data.get("source_artifact_id") if isinstance(extra_data, dict) else None
-        if src_id and src_id in id_set:
-            usage.setdefault(src_id, []).append({"kb_id": kb_id, "name": kb_name})
+    for source_id, kb_id, kb_name in rows:
+        usage[source_id].append({"kb_id": kb_id, "name": kb_name})
     return usage
 
 
@@ -207,7 +205,7 @@ async def list_user_artifacts(
 
 @router.post("/{artifact_id}/knowledge-base", summary="资源加入知识库")
 def add_artifact_to_knowledge_base(
-    artifact_id: str, payload: AddArtifactToKBRequest, background_tasks: BackgroundTasks,
+    artifact_id: str, payload: AddArtifactToKBRequest,
     user: UserContext = Depends(get_current_user), db: Session = Depends(get_db),
 ):
     """将有权访问的资源加入目标知识库；已存在时直接返回。"""
@@ -220,21 +218,7 @@ def add_artifact_to_knowledge_base(
         return error_response(message=str(exc), code=403, status_code=403)
     if document.get("already_exists"):
         return success_response(data=document, message="该文件已在目标知识库中")
-
-    try:
-        artifact = ArtifactRepository(db).get_by_id(artifact_id)
-        if artifact is None or not can_access_artifact(db, uid, artifact):
-            return error_response(message="资源不存在或无权限", code=404, status_code=404)
-        background_tasks.add_task(
-            vectorise_document_background,
-            document_id=document["document_id"], kb_id=payload.kb_id, user_id=uid,
-            title=document["title"], file_bytes=get_storage().download_bytes(artifact.storage_key),
-            mime_type=artifact.mime_type or "application/octet-stream",
-            chunk_method=document["chunk_method"], db_url=os.getenv("DATABASE_URL", ""),
-            indexing_config=document.get("indexing_config"),
-        )
-    except Exception:
-        logger.warning("failed to queue indexing for artifact %s", artifact_id, exc_info=True)
+    # 入队与建文档在同一次提交里，由常驻的索引 worker 执行，和上传走同一条路
     return success_response(data=document, message="文件已加入知识库，正在索引")
 
 

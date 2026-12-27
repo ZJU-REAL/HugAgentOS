@@ -181,10 +181,9 @@ def begin_intent(
     if recovery_policy not in RECOVERY_POLICIES:
         raise ValueError(f"invalid recovery policy: {recovery_policy}")
     _canonical, args_hash, redacted = arguments.canonical_tool_args(args)
-    explicit_key = (
-        idempotency_key
-        or str(args.get("idempotency_key") or args.get("request_id") or "").strip()
-    )
+    # Only a declared key spans calls. A tool's own ``request_id`` argument is data, often
+    # the id being asked about, and asking twice must run twice.
+    explicit_key = idempotency_key or str(args.get("idempotency_key") or "").strip()
 
     def existing(key: str) -> types.IntentDecision:
         return self._existing_decision(

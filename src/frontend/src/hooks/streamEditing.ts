@@ -8,6 +8,7 @@ import { useChatStore, useAuthStore } from '../stores';
 import { isThinkingMode } from '../stores/chatStore';
 import { markRunCancelledByUser } from './chatStream';
 import { isSideChat } from '../utils/sideChat';
+import { reloadChatHistory } from './chatHistoryLoader';
 import { recordTurnFailure } from './turnFailure';
 import { sendPlanMode } from './planSend';
 import { sendLoopMode, continueLoop as continueLoopImpl } from './useLoopMode';
@@ -15,6 +16,20 @@ import { useLoopStore } from '../stores/loopStore';
 import { newMessageUid } from '../utils/messageIdentity';
 import type { ChatMessage } from '../types';
 import type { SendTarget, StreamingContext } from './streamingContext';
+
+/**
+ * The server deletes everything from this message on, so it must be the right one. An index is only
+ * right while the whole chat is loaded; with older pages missing, a message without an id gets it
+ * from a reload first, and nothing is sent when that does not find it.
+ */
+async function rerunMessageId(chatId: string, target: ChatMessage | undefined): Promise<string | undefined> {
+  if (target?.messageId || !useChatStore.getState().messagePaging[chatId]?.hasOlder) return target?.messageId;
+  await reloadChatHistory(chatId);
+  const found = useChatStore.getState().store.chats[chatId]?.messages
+    .filter((m) => m.messageId && m.role === target?.role && m.content === target.content).pop();
+  if (!found) throw new Error(t('消息尚未同步，请刷新页面后重试'));
+  return found.messageId;
+}
 
 export function createStreamEditing(ctx: Pick<StreamingContext, 'abortControllersRef' | 'effectiveApiUrl' | 'followUpAbortRef' | 'generateSummary' | 'processRegenerateStream' | 'queueDuringRun' | 'send'>) {
   async function regenerate(chatId: string, messageIndex: number) {
@@ -27,13 +42,13 @@ export function createStreamEditing(ctx: Pick<StreamingContext, 'abortController
     ctx.abortControllersRef.current.set(streamChatId, abortController);
 
     try {
-      const chat = useChatStore.getState().store.chats[streamChatId];
-      const targetMsg = chat?.messages[messageIndex];
+      const targetMsg = useChatStore.getState().store.chats[streamChatId]?.messages[messageIndex];
+      const messageId = await rerunMessageId(streamChatId, targetMsg);
       if (targetMsg) {
         truncateMessagesFrom(streamChatId, targetMsg);
       }
 
-      const r = await requestChatRerun(streamChatId, messageIndex, abortController.signal);
+      const r = await requestChatRerun(streamChatId, { index: messageIndex, messageId }, abortController.signal);
       if (!r.ok || !r.body) throw new Error(await r.text());
 
       await ctx.processRegenerateStream(r, streamChatId, {
@@ -89,8 +104,8 @@ export function createStreamEditing(ctx: Pick<StreamingContext, 'abortController
     ctx.abortControllersRef.current.set(streamChatId, abortController);
 
     try {
-      const chat = useChatStore.getState().store.chats[streamChatId];
-      const targetMsg = chat?.messages[messageIndex];
+      const targetMsg = useChatStore.getState().store.chats[streamChatId]?.messages[messageIndex];
+      const messageId = await rerunMessageId(streamChatId, targetMsg);
       if (targetMsg) {
         truncateMessagesFrom(streamChatId, targetMsg);
       }
@@ -119,7 +134,7 @@ export function createStreamEditing(ctx: Pick<StreamingContext, 'abortController
         };
       });
 
-      const r = await requestChatRerun(streamChatId, messageIndex, abortController.signal, newContent.trim());
+      const r = await requestChatRerun(streamChatId, { index: messageIndex, messageId }, abortController.signal, newContent.trim());
       if (!r.ok || !r.body) throw new Error(await r.text());
 
       await ctx.processRegenerateStream(r, streamChatId, {

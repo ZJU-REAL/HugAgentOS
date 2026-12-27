@@ -61,18 +61,18 @@ def persist_assets(
     *,
     kb_id: str,
     document_id: str,
+    claim: str,
     user_id: str,
     assets: Sequence[RawAsset],
     parents: Sequence,
 ) -> list:
-    """Store asset bytes, create ``kb_assets`` rows, and link them to parent chunks."""
+    """Store asset bytes, replace the document's ``kb_assets`` rows, and link them to parent chunks."""
+    from features.knowledge import index_queue
     from features.knowledge.models import KBAsset
     from core.files.storage import generate_storage_key, get_storage
-    if not assets:
-        return []
     env = deployment_environment()
-    storage = get_storage()
     created: list = []
+    urls: list[tuple[str, str]] = []
     for asset in assets:
         if not is_worth_indexing(asset):
             continue
@@ -85,12 +85,12 @@ def persist_assets(
             filename=f"{asset_id}{suffix}",
         )
         try:
-            storage.upload_bytes(asset.data, storage_key)
+            get_storage().upload_bytes(asset.data, storage_key)
         except Exception as exc:
             logger.warning("资产 %s 落盘失败，跳过: %s", asset.placeholder, exc)
             continue
         parent = locate_parent_chunk(parents, asset.placeholder)
-        row = KBAsset(
+        created.append(KBAsset(
             asset_id=asset_id,
             kb_id=kb_id,
             document_id=document_id,
@@ -105,36 +105,47 @@ def persist_assets(
             caption_status="pending",
             vector_state={},
             extra_data={"placeholder": asset.placeholder},
-        )
-        db.add(row)
-        created.append(row)
-        rewrite_placeholder(parents, asset.placeholder, asset_public_url(asset_id))
-    if created:
+        ))
+        urls.append((asset.placeholder, asset_public_url(asset_id)))
+    uploaded = [row.storage_key for row in created]
+    try:
+        index_queue.lock_claimed(db, document_id, claim)
+        replaced = drop_document_assets(db, document_id)
+        db.add_all(created)
         db.commit()
-        for row in created:
-            db.refresh(row)
+    except Exception:
+        db.rollback()
+        delete_stored_files(uploaded)
+        raise
+    delete_stored_files(replaced)
+    for placeholder, url in urls:
+        rewrite_placeholder(parents, placeholder, url)
+    if created:
         logger.info("文档 %s 抽出并落盘 %d 个资产", document_id, len(created))
     return created
 
-def purge_document_assets(db, document_id: str) -> int:
-    """Delete a document's assets (storage objects + rows). Used on re-index."""
+def drop_document_assets(db, document_id: str) -> list[str]:
+    """Delete a document's asset rows in the caller's transaction.
+
+    Returns their storage keys, for :func:`delete_stored_files` once that transaction has committed.
+    """
     from features.knowledge.models import KBAsset
-    rows = db.query(KBAsset).filter(KBAsset.document_id == document_id).all()
-    if not rows:
-        return 0
-    try:
-        from core.files.storage import get_storage
-        storage = get_storage()
-        for row in rows:
-            try:
-                storage.delete(row.storage_key)
-            except Exception as exc:
-                logger.warning("资产 %s 存储清理失败: %s", row.asset_id, exc)
-    except Exception as exc:
-        logger.warning("存储后端不可用，仅清理资产表: %s", exc)
-    count = db.query(KBAsset).filter(KBAsset.document_id == document_id).delete()
-    db.commit()
-    return count
+    of_document = db.query(KBAsset).filter(KBAsset.document_id == document_id)
+    keys = [key for (key,) in of_document.with_entities(KBAsset.storage_key)]
+    of_document.delete(synchronize_session=False)
+    return keys
+
+def delete_stored_files(storage_keys: Iterable[str]) -> None:
+    """Best-effort removal of stored objects whose rows are already gone."""
+    keys = list(storage_keys)
+    if not keys:
+        return
+    from core.files.storage import get_storage
+    for key in keys:
+        try:
+            get_storage().delete(key)
+        except Exception as exc:
+            logger.warning("知识库文件 %s 清理失败: %s", key, exc)
 
 def fetch_assets_for_chunks(chunk_ids: Iterable[str], *, max_per_chunk: int = 4) -> dict:
     """Map parent-chunk id → its assets, for attaching to retrieval results."""

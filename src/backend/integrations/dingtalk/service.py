@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from datetime import datetime
 from typing import Any, Dict, List, Tuple
 
 from core.db.threads import run_db
@@ -15,6 +16,7 @@ from integrations.cli_connection.service import (
     CliConnectionService,
     build_device_status_dict,
     cancel_login_task,
+    forget_login_task,
     wait_until,
 )
 from integrations.cli_connection.storage import build_isolated_home_env, purge_user_cache
@@ -75,6 +77,15 @@ def _update_connection(user_id: str, data: Dict[str, Any]) -> None:
     update_connection_in_session(DingTalkConnectionRepository, user_id, data, log_tag="dingtalk")
 
 
+def _update_login(user_id: str, started_at: datetime, data: Dict[str, Any]) -> None:
+    """Write a login's progress, only while the row still waits for the login begun at
+    ``started_at``: the user may have disconnected or started another one in another process."""
+    update_connection_in_session(
+        DingTalkConnectionRepository, user_id, data, log_tag="dingtalk",
+        when=lambda row: row.status == "pending" and row.login_started_at == started_at,
+    )
+
+
 async def _build_connected_update(user_id: str) -> Dict[str, Any]:
     who, _, _ = await _run_dws(user_id, ["contact", "user", "get-self", "-f", "json"])
     ident = dingtalk_parsing.parse_get_self(who)
@@ -121,7 +132,7 @@ def mark_login_expired(user_id: str) -> None:
     )
 
 
-async def _device_login_flow(user_id: str) -> None:
+async def _device_login_flow(user_id: str, started_at: datetime) -> None:
     try:
         proc = await asyncio.create_subprocess_exec(
             _DWS_BIN, "auth", "login", "--device", "--force",
@@ -131,7 +142,7 @@ async def _device_login_flow(user_id: str) -> None:
             **no_window_kwargs(),
         )
     except FileNotFoundError:
-        await run_db(_update_connection, user_id, {"status": "error", "last_error": "后端未安装 dws"})
+        await run_db(_update_login, user_id, started_at, {"status": "error", "last_error": "后端未安装 dws"})
         return
 
     buf = ""
@@ -149,12 +160,11 @@ async def _device_login_flow(user_id: str) -> None:
                 u, c, comp = dingtalk_parsing.parse_device_login_output(buf)
                 box_done = ("过期" in buf) or ("expire" in buf.lower()) or (u and c)
                 if box_done and (u or c):
-                    await run_db(_update_connection, user_id, {
+                    await run_db(_update_login, user_id, started_at, {
                         "status": "pending",
                         "login_verification_url": u,
                         "login_verification_url_complete": comp,
                         "login_user_code": c,
-                        "login_started_at": utc_now(),
                         "last_error": None,
                     })
                     pushed = True
@@ -167,21 +177,21 @@ async def _device_login_flow(user_id: str) -> None:
         raise
     except Exception as exc:  # noqa: BLE001
         logger.warning("[dingtalk] device login stream failed user=%s: %s", user_id, exc)
-        await run_db(_update_connection, user_id, {"status": "error", "last_error": f"登录流异常: {exc}"})
+        await run_db(_update_login, user_id, started_at, {"status": "error", "last_error": f"登录流异常: {exc}"})
         return
     finally:
-        _LOGIN_TASKS.pop(user_id, None)
+        forget_login_task(_LOGIN_TASKS, user_id)
 
     out, _, _ = await _run_dws(user_id, ["auth", "status", "-f", "json"])
     if not dingtalk_parsing.parse_auth_status(out):
         tail = buf.strip()[-400:]
-        await run_db(_update_connection, user_id, {
+        await run_db(_update_login, user_id, started_at, {
             "status": "error",
             **_CLEAR_LOGIN,
             "last_error": f"授权未完成或已过期，请重试。{('详情: ' + tail) if tail else ''}",
         })
         return
-    await run_db(_update_connection, user_id, await _build_connected_update(user_id))
+    await run_db(_update_login, user_id, started_at, await _build_connected_update(user_id))
 
 
 class DingTalkService(CliConnectionService):
@@ -205,13 +215,14 @@ class DingTalkService(CliConnectionService):
     async def start_device_login(self, user_id: str) -> Dict[str, Any]:
         await self.repo.ensure(user_id)
         cancel_login_task(_LOGIN_TASKS, user_id)
+        started_at = utc_now()
         await self.repo.update(user_id, {
             "status": "pending",
             **_CLEAR_LOGIN,
-            "login_started_at": utc_now(),
+            "login_started_at": started_at,
             "last_error": None,
         })
-        _LOGIN_TASKS[user_id] = asyncio.create_task(_device_login_flow(user_id))
+        _LOGIN_TASKS[user_id] = asyncio.create_task(_device_login_flow(user_id, started_at))
 
         async def _ready() -> bool:
             rec = await self._fresh(user_id)

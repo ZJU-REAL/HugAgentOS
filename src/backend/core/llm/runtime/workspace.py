@@ -33,6 +33,7 @@ class _WorkspaceState(TypedDict, total=False):
     pinned: List[_PinnedItem]
     seen: set  # set[str] — file_ids already pinned, for dedup
     active: bool  # True once pin_to_workspace has been invoked at all
+    commands_ran: bool  # True once a shell command ran in the sandbox
     agent_pinned: bool  # True once the agent itself delivered a file via pin_to_workspace
 
 
@@ -69,6 +70,18 @@ def is_active() -> bool:
     """
     state = _workspace_var.get()
     return bool(state and state.get("active"))
+
+
+def mark_commands_ran() -> None:
+    """A shell command ran: delivered files may need settling when the run ends."""
+    state = _workspace_var.get()
+    if state is not None:
+        state["commands_ran"] = True
+
+
+def commands_ran() -> bool:
+    state = _workspace_var.get()
+    return bool(state and state.get("commands_ran"))
 
 
 def mark_active() -> None:

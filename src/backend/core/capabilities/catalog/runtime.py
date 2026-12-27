@@ -169,16 +169,19 @@ def _public_db_overlay(
                 return copy.deepcopy(skills), copy.deepcopy(mcps)
             process_state().runtime_db_cache.pop(include_runtime_details, None)
 
+    complete = True
     try:
         skills = _public_db_skill_items(db, include_runtime_details=include_runtime_details)
     except Exception as exc:  # noqa: BLE001
         logger.warning("runtime catalog DB skill overlay failed: %s", exc)
-        skills = []
+        skills, complete = [], False
     try:
         mcps = _public_db_mcp_items(db, include_runtime_details=include_runtime_details)
     except Exception as exc:  # noqa: BLE001
         logger.warning("runtime catalog DB MCP overlay failed: %s", exc)
-        mcps = []
+        mcps, complete = [], False
+    if not complete:
+        return skills, mcps  # served once; kept, one failed query would hide them for everybody
 
     with process_state().runtime_db_cache_lock:
         process_state().runtime_db_cache[include_runtime_details] = (

@@ -70,7 +70,7 @@ async def get_skill_manifest(
     return await _serve_manifest(request, response, user_id, build_user_skill_manifest, cache_kind="skill")
 
 @router.get("/skills/{skill_id}/bundle", summary="下载一个当前授权技能的完整 zip 包")
-async def get_skill_bundle(
+def get_skill_bundle(
     skill_id: str, request: Request, user_id: str = Depends(capability_dependencies.require_capability_user)
 ):
     from features.desktop.capability.service import resolve_skill_bundle
@@ -84,7 +84,7 @@ async def get_agent_manifest(
     return await _serve_manifest(request, response, user_id, build_user_agent_manifest, cache_kind="agent")
 
 @router.get("/agents/{agent_id}/bundle", summary="下载一个智能体定义包（agent.json + instructions.md）")
-async def get_agent_bundle(
+def get_agent_bundle(
     agent_id: str, request: Request, user_id: str = Depends(capability_dependencies.require_capability_user)
 ):
     from features.desktop.capability.service import resolve_agent_bundle
@@ -98,7 +98,7 @@ async def get_plugin_manifest(
     return await _serve_manifest(request, response, user_id, build_user_plugin_manifest, cache_kind="plugin")
 
 @router.get("/plugins/{install_id}/bundle", summary="下载一个插件定义包（plugin.json）")
-async def get_plugin_bundle(
+def get_plugin_bundle(
     install_id: str, request: Request, user_id: str = Depends(capability_dependencies.require_capability_user)
 ):
     from features.desktop.capability.service import resolve_plugin_bundle

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { resolveToolCapability } from '../src/utils/toolCapability';
-import { collectTurnCapabilities } from '../src/components/monitor/runMonitorData';
+import { collectSessionCapabilities } from '../src/components/monitor/runMonitorData';
 
 const search = { id: 'search', name: 'Search', icon: '/search.svg', tools: ['search_web'] };
 const catalog = { skills: [{ id: 'writer', name: 'Writing', icon: '/skill.svg' }], mcp: [search] };
@@ -37,6 +37,19 @@ const loads: [object[], string[]][] = [
 ];
 for (const [toolCalls, expected] of loads) {
   const messages = [{ role: 'user', content: 'go' }, { role: 'assistant', content: '', toolCalls }] as never;
-  assert.deepEqual(collectTurnCapabilities(messages, lookup).map((item) => `${item.kind}:${item.id}`), expected);
+  assert.deepEqual(collectSessionCapabilities(messages, lookup).map((item) => `${item.kind}:${item.id}`), expected);
 }
+
+// The card covers the whole conversation: a later turn keeps earlier capabilities, and a later pick marks them as picked.
+const connector = { id: 'search', name: 'Search', icon: '/search.svg' };
+const turns = [
+  { role: 'user', content: 'one', connectorId: 'search', connectorName: 'Search' },
+  { role: 'assistant', content: '', toolCalls: [{ name: 'load_skill', input: { skill_name: 'writer' } }, { name: 'search_web' }] },
+  { role: 'user', content: 'two' },
+  { role: 'assistant', content: 'plain reply' },
+];
+const used = (messages: object[]) => collectSessionCapabilities(messages as never, { ...lookup, connectors: [connector] as never })
+  .map((item) => `${item.kind}:${item.id}:${item.explicit}`);
+assert.deepEqual(used(turns), ['connector:search:true', 'skill:writer:false']);
+assert.deepEqual(used([...turns, { role: 'user', content: 'three', skillId: 'writer', skillName: 'Writing' }]), ['connector:search:true', 'skill:writer:true']);
 console.log('tool capability tests passed');

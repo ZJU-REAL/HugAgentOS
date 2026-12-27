@@ -26,6 +26,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from core.db.models.column_types import JSONType
 from core.db.constants import TOOL_SCOPE_RESTRICTED
@@ -94,6 +95,11 @@ class ChatMode(Base):
         CheckConstraint(
             "default_effort IN ('fast', 'medium', 'high', 'max')",
             name="ck_chat_modes_effort",
+        ),
+        Index(
+            "uq_chat_modes_official_slug", "slug", unique=True,
+            postgresql_where=text("owner_user_id IS NULL AND deleted_at IS NULL"),
+            sqlite_where=text("owner_user_id IS NULL AND deleted_at IS NULL"),
         ),
         Index("idx_chat_modes_owner", "owner_user_id"),
         Index("idx_chat_modes_sort", "sort_order"),

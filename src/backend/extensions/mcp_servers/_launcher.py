@@ -65,6 +65,10 @@ _CRASH_WINDOW = 60.0
 _BACKOFF_INITIAL = 1.0
 _BACKOFF_MAX = 30.0
 _POLL_INTERVAL = 2.0
+# A process's database pool is sized for this many request threads (core/db/engine.py). An MCP
+# server reads its few rows on the event loop's own thread pool, so the backend's number would
+# only reserve connections: half a dozen processes share the server with the backend.
+_WORKER_THREADS = "8"
 _GRACE_PERIOD = 10.0  # SIGTERM → SIGKILL grace
 
 
@@ -101,6 +105,7 @@ class _Child:
             stderr=subprocess.STDOUT,
             bufsize=1,
             close_fds=True,
+            env={**os.environ, "WORKER_THREADS": _WORKER_THREADS},
             **_no_window(),
         )
         self.proc = proc

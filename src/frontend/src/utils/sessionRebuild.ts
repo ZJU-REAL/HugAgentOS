@@ -1,6 +1,11 @@
 import { isAutomationHistoryChat } from './history';
 import type { ChatItem } from '../types';
 
+/** A chat with content none of which the server has stored yet. */
+export function isUnsavedChat(chat: Pick<ChatItem, 'messages'> | undefined): boolean {
+  return !!chat?.messages?.length && !chat.messages.some((message) => message.messageId);
+}
+
 interface SessionStore {
   chats: Record<string, ChatItem>;
   order: string[];

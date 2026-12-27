@@ -103,10 +103,10 @@ def record_observed_batch(
     stores what the adapter needs to fetch the bytes (Lark resolves resources by message_id,
     DingTalk by the robotCode in raw) so none of that plumbing has to appear in the prompt.
     """
-    meta = dict(session.extra_data or {})
+    meta = _locked_metadata(db, session)
     buf = list(meta.get("observed") or [])
     buf.extend(items)
-    meta["observed"] = buf[-OBSERVE_MAX:]
+    patch: Dict[str, Any] = {"observed": buf[-OBSERVE_MAX:]}
     if file_index:
         index = dict(meta.get("observed_files") or {})
         for key, entry in file_index.items():
@@ -114,20 +114,23 @@ def record_observed_batch(
             index[key] = entry
         while len(index) > OBSERVE_FILE_INDEX_MAX:
             index.pop(next(iter(index)))
-        meta["observed_files"] = index
-    session.extra_data = meta  # reassign: in-place JSON mutation is not change-tracked
-    db.commit()
+        patch["observed_files"] = index
+    inbound_sessions.update_metadata(db, session, patch)
+
+
+def _locked_metadata(db, session: ChatSession) -> Dict[str, Any]:
+    """The stored metadata, held until the commit: the next buffer depends on the current one."""
+    db.refresh(session, with_for_update=True)
+    return dict(session.extra_data or {})
 
 
 def drain_observed(db, session: ChatSession) -> List[Dict[str, Any]]:
     """Take and clear the observation buffer (it is folded into the turn being started)."""
-    meta = dict(session.extra_data or {})
-    buf = list(meta.get("observed") or [])
+    buf = list(_locked_metadata(db, session).get("observed") or [])
     if not buf:
+        db.commit()
         return []
-    meta["observed"] = []
-    session.extra_data = meta
-    db.commit()
+    inbound_sessions.update_metadata(db, session, {"observed": []})
     return buf
 
 

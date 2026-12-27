@@ -3,7 +3,6 @@
 import hashlib
 import json
 import logging
-import threading
 from datetime import datetime, timezone
 
 from features.desktop.capabilities.change_merge import revision, sensitive_paths, validate_files
@@ -13,16 +12,14 @@ from core.db.engine import SessionLocal
 from core.db.models import AdminMcpServer, AdminSkill, ContentBlock, InstalledPlugin
 from core.infra.crypto import decrypt_secret, encrypt_secret
 from fastapi import HTTPException
-from sqlalchemy import text
+from sqlalchemy import or_, text
 from sqlalchemy.exc import IntegrityError
 from core.capabilities.constants import SKILL_MD_NAME
-
-_lock = threading.RLock()
 
 def record_id(prefix, user, kind, key):
     return prefix + hashlib.sha256((str(user) + "\0" + kind + "\0" + key).encode()).hexdigest()
 
-def get_model(db, kind, key):
+def get_model(db, kind, key, *, lock=False):
     models = {
         "skill": (AdminSkill, AdminSkill.skill_id),
         "plugin": (InstalledPlugin, InstalledPlugin.install_id),
@@ -31,7 +28,8 @@ def get_model(db, kind, key):
     if kind not in models:
         raise HTTPException(400, detail="unsupported capability kind")
     model, pk = models[kind]
-    return db.query(model).filter(pk == key).with_for_update().first()
+    query = db.query(model).filter(pk == key)
+    return (query.with_for_update() if lock else query).first()
 
 def _files(row, kind):
     if row is None:
@@ -61,8 +59,9 @@ def _stored(db, user, kind, key):
         raise HTTPException(409, detail="saved revision cannot be decrypted")
     return json.loads(text)
 
-def snapshot_in_session(db, user, kind, key):
-    row = get_model(db, kind, key)
+def snapshot_in_session(db, user, kind, key, *, lock=False):
+    """The saved files of one capability; only a writer locks the row."""
+    row = get_model(db, kind, key, lock=lock)
     if row is not None and row.owner_user_id not in (None, str(user)):
         raise HTTPException(404, detail="capability not available")
     if row is not None and row.owner_user_id is None:
@@ -117,7 +116,33 @@ def snapshot(user, kind, key):
     with SessionLocal() as db:
         return snapshot_in_session(db, str(user), kind, key)[0]
 
-def _activate(db, user, kind, key, files, row):
+def _connector_error(kind, files):
+    """Look up a connector's address before any lock is taken: a slow name server must not hold
+    up the other writers. The error is raised where the connector is saved."""
+    if kind != "mcp":
+        return None
+    try:
+        spec = json.loads(files["connector.json"])
+        if not isinstance(spec, dict) or not _remote_connector(spec):
+            return None
+        import asyncio
+        from core.config.settings import settings
+        from core.capabilities.mcp.management import validate_remote_mcp_url
+        asyncio.run(
+            validate_remote_mcp_url(
+                spec.get("url", ""),
+                allow_private_network=settings.server.mcp_self_service_allow_private_network,
+                require_https=False,
+            )
+        )
+    except Exception as exc:
+        return exc
+    return None
+
+def _remote_connector(spec):
+    return spec.get("transport", "stdio") in ("sse", "streamable_http") and not spec.get("credentialRef")
+
+def _activate(db, user, kind, key, files, row, connector_error=None):
     from api.routes.v1.me_capabilities import _require_flag
     flags = {
         "skill": ("can_add_skill", "自助添加技能"),
@@ -188,18 +213,11 @@ def _activate(db, user, kind, key, files, row):
     spec = json.loads(files["connector.json"])
     if not isinstance(spec, dict):
         raise ValueError("connector definition must be an object")
-    if spec.get("transport", "stdio") not in ("sse", "streamable_http") or spec.get("credentialRef"):
+    if not _remote_connector(spec):
         return row, False
-    import asyncio
-    from core.config.settings import settings
-    from core.capabilities.mcp.management import encrypt_mcp_headers, validate_remote_mcp_url
-    asyncio.run(
-        validate_remote_mcp_url(
-            spec.get("url", ""),
-            allow_private_network=settings.server.mcp_self_service_allow_private_network,
-            require_https=False,
-        )
-    )
+    if connector_error is not None:
+        raise connector_error
+    from core.capabilities.mcp.management import encrypt_mcp_headers
     if row is None:
         row = AdminMcpServer(
             server_id=key,
@@ -227,9 +245,12 @@ def commit(user, kind, key, body):
     request_id = body["request_id"]
     receipt_key = record_id("cap-cloud-receipt:", user, kind, request_id)
     request_hash = revision({"request.json": json.dumps({"key": key, **body}, sort_keys=True)})
-    with _lock, SessionLocal() as db:
+    with SessionLocal() as db:
+        replayed = db.get(ContentBlock, receipt_key) is not None
+    connector_error = None if replayed else _connector_error(kind, files)
+    with SessionLocal() as db:
         try:
-            # Serialize receipts and first creation across workers, not only threads.
+            # Serialize receipts and first creation of one capability, across workers too.
             if db.get_bind().dialect.name == "postgresql":
                 lock_id = int.from_bytes(
                     hashlib.sha256((user + kind + key).encode()).digest()[:8], "big", signed=True
@@ -241,8 +262,14 @@ def commit(user, kind, key, body):
             if receipt:
                 if receipt.payload["request_hash"] != request_hash:
                     raise HTTPException(409, detail="request identity reused with different content")
-                return json.loads(decrypt_secret(receipt.payload["encrypted"]))
-            before, row = snapshot_in_session(db, user, kind, key)
+                if "encrypted" in receipt.payload:  # written before receipts stopped copying the files
+                    return json.loads(decrypt_secret(receipt.payload["encrypted"]))
+                # The same request hash means the same files.
+                return {
+                    "key": key, "files": files,
+                    "revision": receipt.payload["revision"], "applied": receipt.payload["applied"],
+                }
+            before, row = snapshot_in_session(db, user, kind, key, lock=True)
             if not before["can_edit"]:
                 raise HTTPException(403, detail="create a private copy instead")
             if body.get("create_only"):
@@ -254,7 +281,7 @@ def commit(user, kind, key, body):
             elif row is not None and before["model_version"] != body.get("expected_model_version"):
                 raise HTTPException(409, detail="cloud configuration changed")
             previous_copy = _stored(db, user, kind, key)
-            row, applied = _activate(db, user, kind, key, files, row)
+            row, applied = _activate(db, user, kind, key, files, row, connector_error)
             db.flush()
             data = {"files": files, "model_revision": revision(_files(row, kind)), "applied": applied}
             if kind == "plugin":
@@ -264,39 +291,27 @@ def commit(user, kind, key, body):
                         "files": previous_copy["files"],
                         "model_revision": previous_copy["model_revision"],
                     }
-                data["active"] = (
-                    {"files": files, "model_revision": data["model_revision"]}
-                    if applied
-                    else previous_active
-                )
+                # An applied copy is itself the active one; see ``active_plugin_files``.
+                data["active"] = None if applied else previous_active
             storage_key = record_id("cap-cloud-copy:", user, kind, key)
             record = db.get(ContentBlock, storage_key)
             if record is None:
                 record = ContentBlock(id=storage_key)
                 db.add(record)
             record.payload = {
+                "owner": user,
                 "encrypted": encrypt_secret(json.dumps(data)),
                 "updated_at": datetime.now(timezone.utc).isoformat(),
             }
-            for version in (before["files"], files):
-                history_key = record_id("cap-cloud-version:", user, kind, key + ":" + revision(version))
-                if db.get(ContentBlock, history_key) is None:
-                    db.add(
-                        ContentBlock(
-                            id=history_key,
-                            payload={
-                                "encrypted": encrypt_secret(json.dumps(version)),
-                                "created_at": datetime.now(timezone.utc).isoformat(),
-                            },
-                        )
-                    )
             result = {"key": key, "files": files, "revision": revision(files), "applied": applied}
             db.add(
                 ContentBlock(
                     id=receipt_key,
                     payload={
+                        "owner": user,
                         "request_hash": request_hash,
-                        "encrypted": encrypt_secret(json.dumps(result)),
+                        "revision": result["revision"],
+                        "applied": applied,
                     },
                 )
             )
@@ -315,6 +330,26 @@ def commit(user, kind, key, body):
         except Exception:
             logging.getLogger(__name__).warning("capability saved; cache refresh pending")
     return result
+
+def remove_user_records(db, user):
+    """Remove a deleted user's saved copies and receipts; the caller commits.
+
+    Rows written before they named their owner are found through the capabilities the user still
+    owns, so call this before those are deleted.
+    """
+    user = str(user)
+    owned = [
+        record_id("cap-cloud-copy:", user, kind, key)
+        for kind, model, pk in (
+            ("skill", AdminSkill, AdminSkill.skill_id),
+            ("plugin", InstalledPlugin, InstalledPlugin.install_id),
+            ("mcp", AdminMcpServer, AdminMcpServer.server_id),
+        )
+        for (key,) in db.query(pk).filter(model.owner_user_id == user)
+    ]
+    named = or_(*(ContentBlock.id.startswith(prefix) for prefix in ("cap-cloud-copy:", "cap-cloud-receipt:")))
+    for condition in (named & (ContentBlock.payload["owner"].as_string() == user), ContentBlock.id.in_(owned)):
+        db.query(ContentBlock).filter(condition).delete(synchronize_session=False)
 
 def active_plugin_files(db, user, row):
     """Only validated active uploads join the normal plugin download protocol."""

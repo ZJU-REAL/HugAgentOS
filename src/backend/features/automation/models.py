@@ -56,6 +56,8 @@ class ScheduledTask(Base):
         "ScheduledTaskRun",
         back_populates="task",
         cascade="all, delete-orphan",
+        # Deleting a task must not load its whole history first; delete_task removes the rows.
+        passive_deletes=True,
         order_by="ScheduledTaskRun.started_at.desc()",
     )
 
@@ -106,7 +108,8 @@ class ScheduledTaskRun(Base):
             "status IN ('pending', 'running', 'success', 'failed')",
             name="scheduled_task_runs_status_check",
         ),
-        Index("idx_scheduled_task_runs_task_id", "task_id"),
+        # The latest runs of each task; also serves lookups by task alone.
+        Index("idx_scheduled_task_runs_task_recent", "task_id", text("started_at DESC"), text("run_id DESC")),
         Index("idx_scheduled_task_runs_started_at", "started_at"),
         # Unfinished runs only; see core.db.polling_indexes.
         Index("ix_scheduled_task_runs_live", "started_at",

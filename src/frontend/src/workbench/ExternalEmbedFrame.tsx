@@ -79,7 +79,7 @@ function ExternalEmbedCarrier({launch, title, onRetry}: {
     </FrameTop>
     {error && <HostNotice tone="error">{t(error)}</HostNotice>}
     {document && <iframe ref={frame} srcDoc={document} onLoad={attach} className="jx-workspaceEmbed-frame"
-      title={t('外部页面承载器')} sandbox={'allow-scripts allow-same-origin' + (launch.embedding.allowForms ? ' allow-forms' : '')}
+      title={t('外部页面承载器')} sandbox={'allow-scripts allow-same-origin allow-downloads' + (launch.embedding.allowForms ? ' allow-forms' : '')}
       allow={externalPermissionsPolicy} referrerPolicy="no-referrer" />}
   </section>;
 }

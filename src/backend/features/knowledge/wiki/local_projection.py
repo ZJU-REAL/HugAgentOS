@@ -2,7 +2,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Sequence
 from features.knowledge.models import KBDocument, KBWikiPage
 from features.knowledge.constants import WIKI_PAGE_TYPE_LABELS
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 def split_types(raw: str) -> List[str]:
     return [t.strip() for t in str(raw or "").split(",") if t.strip()]
@@ -30,6 +30,10 @@ def slim_page(page: KBWikiPage, *, with_content: bool = False) -> Dict[str, Any]
 
 def base_query(db: Session, kb_id: str):
     return db.query(KBWikiPage).filter(KBWikiPage.kb_id == kb_id, KBWikiPage.deleted_at.is_(None))
+
+def slim_query(db: Session, kb_id: str):
+    """:func:`base_query` 不取正文——最大的一列，列表、搜索结果和索引都用不到。"""
+    return base_query(db, kb_id).options(defer(KBWikiPage.content))
 
 def document_titles(db: Session, kb_id: str, document_ids: Sequence[str]) -> Dict[str, str]:
     ids = [d for d in dict.fromkeys(document_ids) if d]

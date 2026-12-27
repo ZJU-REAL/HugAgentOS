@@ -155,10 +155,15 @@ class ProjectInstructionsService:
         self, project: Project, user_id: str, text: str, *, expected_revision: str | None = None
     ) -> None:
         """Write the root file; participate in the caller's database transaction."""
-        from core.files.spaces.leases import space_lock
-        lock = _local_write_lock(self._local_file(project)) if project.kind == "local" else space_lock(user_id, engine=self.db.get_bind())
-        with lock:
+        with self.writing(project, user_id):
             self._write_locked(project, user_id, text, expected_revision=expected_revision)
+
+    def writing(self, project: Project, user_id: str):
+        """The lock a write holds. Take it before locking any row, then call ``_write_locked``."""
+        from core.files.spaces.leases import space_lock
+        if project.kind == "local":
+            return _local_write_lock(self._local_file(project))
+        return space_lock(user_id, engine=self.db.get_bind())
 
     def _write_locked(self, project: Project, user_id: str, text: str, *, expected_revision: str | None):
         from core.auth.edition import resolve_project_permission

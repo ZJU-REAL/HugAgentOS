@@ -90,7 +90,8 @@ def register_choose_design(
         if not isinstance(options, list) or not (_MIN_OPTIONS <= len(options) <= _MAX_OPTIONS):
             return _err(f"options 必须是 {_MIN_OPTIONS}-{_MAX_OPTIONS} 个方案的列表（推荐 3 个）")
 
-        from core.files.artifacts.store import get_artifact
+        from core.db.threads import run_in_session
+        from core.files.artifacts.lookup import find_artifact_item
 
         normalized: List[Dict[str, Any]] = []
         seen_ids: set[str] = set()
@@ -127,7 +128,7 @@ def register_choose_design(
                 return _err(f"options[{i}].id 重复: {oid}")
             seen_ids.add(oid)
             try:
-                item = get_artifact(fid)
+                item = await run_in_session(lambda db, file_id: find_artifact_item(file_id, db), fid)
             except Exception:  # noqa: BLE001
                 item = None
             if not item:

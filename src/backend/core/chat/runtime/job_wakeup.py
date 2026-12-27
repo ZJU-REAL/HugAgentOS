@@ -11,7 +11,8 @@
 两种唤醒，别混：
 
 - **终态唤醒** ``wake_on_job_finish``：作业进终态叫一次，让智能体读台账、写交付。
-  靠 ``jobs.metadata.woken_at`` 打标去重（驱动重入、进程重启续跑都不会重复叫）。
+  靠 ``jobs.metadata.woken_at`` 打标去重（驱动重入、进程重启续跑都不会重复叫），标记与唤醒轮
+  同一事务写入。会话正忙时先记下「还欠一次唤醒」，等当前这轮结束由 ``deliver_owed_wakes`` 补叫。
 - **中途唤醒** ``wake_on_job_progress``：作业跑几十分钟甚至几小时时，只在终点播报等于
   全程失联——用户既不知道还剩多少，也不知道是不是早就卡死了。所以按间隔播报一次进度，
   **只汇报、不干活**（提示词里明令禁止重复提交作业/导出台账）。会话里已有在跑的 run
@@ -29,13 +30,21 @@ from typing import Any, Dict, Optional
 
 import core.chat.runtime.admission as admission
 from core.chat.plan_progress import load_plan_progress, plan_is_unfinished, render_plan_checklist
+from core.chat.sequencer import ChatBusyError, ChatSequencer
+from core.db.json_merge import merge_json
 from core.db.threads import run_db, run_in_session
 from core.db.models import Job
 from core.llm.context.items import make_text_context_item, session_context_metadata
-from sqlalchemy.orm.attributes import flag_modified
 from core.llm.constants import KIND_REMINDER, POLICY_NEVER, SESSION_CONTEXT_META_KEY
 
 logger = logging.getLogger(__name__)
+
+# ``jobs.metadata`` flag: this finished job's wake found the chat busy and is still to be delivered.
+_WAKE_PENDING_KEY = "wake_pending"
+
+
+class _AlreadyWoken(RuntimeError):
+    """Another caller delivered this job's wake first."""
 
 
 def _wake_prompt(job: Job, stats: Dict[str, Any], plan: Optional[Dict[str, Any]] = None) -> str:
@@ -146,9 +155,9 @@ def _progress_wake_target(db, job_id: str, stats, budget_left, stalled):
     return job.chat_id, job.user_id, start_params.get("model_name"), prompt
 
 
-def _claim_finish_wake(db, job_id: str):
-    """Mark a finished job as woken; ``(chat_id, user_id, model_name, prompt)`` or None."""
-    job = db.query(Job).filter(Job.job_id == job_id).with_for_update().first()
+def _finish_wake_target(db, job_id: str):
+    """``(chat_id, user_id, model_name, prompt)`` of a finished job still owed its wake, or None."""
+    job = db.query(Job).filter(Job.job_id == job_id).first()
     if job is None or not job.chat_id:
         return None
     if job.status not in ("completed", "failed", "cancelled", "interrupted"):
@@ -163,12 +172,46 @@ def _claim_finish_wake(db, job_id: str):
 
     stats = JobService(db).stats(job_id)
     prompt = _wake_prompt(job, stats, load_plan_progress(job.chat_id, db))
-    target = (job.chat_id, job.user_id, start_params.get("model_name"), prompt)
-    meta["woken_at"] = True
-    job.extra_data = meta
-    flag_modified(job, "extra_data")
+    return job.chat_id, job.user_id, start_params.get("model_name"), prompt
+
+
+def _mark_woken(db, job_id: str) -> None:
+    """Record the wake in the transaction that admits its run: neither exists without the other."""
+    where = Job.job_id == job_id
+    meta = db.query(Job.extra_data).filter(where).with_for_update().scalar()
+    if (meta or {}).get("woken_at"):
+        raise _AlreadyWoken(job_id)
+    merge_json(db, Job.extra_data, where, {"woken_at": True}, remove=(_WAKE_PENDING_KEY,))
+
+
+def _owe_wake(db, job_id: str, *, admitted: bool) -> None:
+    """The chat could not take the wake now; the run that keeps it busy delivers it when it ends.
+
+    ``admitted``: this caller's own wake run was accepted and then failed to start, so its mark
+    goes. Otherwise a mark means that the busy run may be the wake itself, sent by another caller.
+    """
+    where = Job.job_id == job_id
+    meta = db.query(Job.extra_data).filter(where).with_for_update().scalar()
+    if admitted or not (meta or {}).get("woken_at"):
+        merge_json(db, Job.extra_data, where, {_WAKE_PENDING_KEY: True}, remove=("woken_at",))
     db.commit()
-    return target
+
+
+def _owed_wakes(db, chat_id: str) -> list[str]:
+    return [
+        job_id
+        for (job_id,) in db.query(Job.job_id)
+        .filter(Job.chat_id == chat_id, Job.extra_data[_WAKE_PENDING_KEY].as_boolean())
+        .order_by(Job.created_at)
+        .all()
+    ]
+
+
+async def deliver_owed_wakes(chat_id: str) -> None:
+    """A run of this chat has ended: deliver the wake a job could not deliver while it was busy."""
+    for job_id in await run_in_session(_owed_wakes, chat_id):
+        if await wake_on_job_finish(job_id):
+            return  # The chat is busy again; the wake's own run delivers the next one.
 
 
 async def wake_on_job_progress(
@@ -211,30 +254,41 @@ async def wake_on_job_progress(
 
 async def wake_on_job_finish(job_id: str) -> bool:
     """作业终态后叫醒会话。返回是否真的发起了唤醒。"""
-    target = await run_in_session(_claim_finish_wake, job_id)
+    target = await run_in_session(_finish_wake_target, job_id)
     if target is None:
         return False
     chat_id, user_id, model_name, prompt = target
 
-    try:
-        await _enqueue_followup_run(
-            chat_id=chat_id,
-            user_id=user_id,
-            message=prompt,
-            model_name=model_name,
-            wake_kind="job_finish",
-        )
-    except Exception as exc:  # noqa: BLE001 —— 唤醒失败不该反过来影响作业本身的终态
-        logger.warning("[job-wake] enqueue failed job=%s: %s", job_id, exc)
-        return False
-    logger.info("[job-wake] woke chat=%s for job=%s", chat_id, job_id)
-    return True
+    # Twice: the run that made the chat busy may end between the refusal and the note that a
+    # wake is owed. After the note, whichever run is busy will read it when it ends.
+    for _attempt in range(2):
+        try:
+            await _enqueue_followup_run(
+                chat_id=chat_id,
+                user_id=user_id,
+                message=prompt,
+                model_name=model_name,
+                wake_kind="job_finish",
+                on_accept=lambda db, _run: _mark_woken(db, job_id),
+            )
+        except _AlreadyWoken:
+            return False
+        except ChatBusyError:
+            await run_in_session(_owe_wake, job_id, admitted=False)
+            continue
+        except Exception as exc:  # noqa: BLE001 —— 唤醒失败不该反过来影响作业本身的终态
+            logger.warning("[job-wake] enqueue failed job=%s: %s", job_id, exc)
+            await run_in_session(_owe_wake, job_id, admitted=True)
+            return False
+        logger.info("[job-wake] woke chat=%s for job=%s", chat_id, job_id)
+        return True
+    logger.info("[job-wake] chat busy, wake waits for its run to end chat=%s job=%s", chat_id, job_id)
+    return False
 
 
-def _accept_wake_run(db, chat_id: str, user_id: str, message: str, wake_kind: str):
+def _accept_wake_run(db, chat_id: str, user_id: str, message: str, wake_kind: str, on_accept=None):
     """Persist the wake message and its accepted run; return what starting it needs."""
     from core.capabilities.catalog.resolver import resolve_all_runtime_enabled
-    from core.chat.sequencer import ChatSequencer
     from core.chat.service import ChatService
     from core.chat.operations.session_context import load_session_messages as _load_session_messages
 
@@ -269,14 +323,13 @@ def _accept_wake_run(db, chat_id: str, user_id: str, message: str, wake_kind: st
             SESSION_CONTEXT_META_KEY: session_context_metadata(wake_item),
         },
         request_payload={"chat_id": chat_id, "message": message, "kind": "job_wakeup"},
+        on_accept=on_accept,
     )
     session_messages = _load_session_messages(chat_service, chat_id, user_id)
     return accepted.run, session_messages, workflow_chat, enabled
 
 
 def _abandon_wake_run(db, run_id: str, reason: str) -> None:
-    from core.chat.sequencer import ChatSequencer
-
     ChatSequencer(db).abandon_pending_run(run_id, reason=reason)
 
 
@@ -287,6 +340,7 @@ async def _enqueue_followup_run(
     message: str,
     model_name: Optional[str],
     wake_kind: str,
+    on_accept=None,
 ) -> None:
     """在既有会话里入队一条 chat run —— 与用户手动发一条消息走的是同一条路。
 
@@ -297,7 +351,7 @@ async def _enqueue_followup_run(
     accepted_run_id: Optional[str] = None
     try:
         run, session_messages, workflow_chat, (skills, agents, mcps) = await run_in_session(
-            _accept_wake_run, chat_id, user_id, message, wake_kind
+            _accept_wake_run, chat_id, user_id, message, wake_kind, on_accept
         )
         accepted_run_id = run.run_id
 

@@ -7,7 +7,7 @@ import uuid
 from typing import Any, Callable, Dict, List, Optional
 
 from core.chat.compaction import summary as summary_model
-from core.chat.compaction.history import normalize_rows
+from core.chat.compaction.history import covered_answer_part, normalize_rows
 from core.chat.compaction.progress import finish_progress, report_outcome, start_progress
 from core.config import settings as config_settings
 from core.db.threads import run_db
@@ -159,11 +159,9 @@ class CompactionCoordinator:
         terminal_status = None
         try:
             persisted = list(snapshot.replacement_history) + normalize_rows(list(snapshot.source_rows))
-            history = (
-                list(in_memory_history)
-                if phase is C.CompactionPhase.MID_TURN and in_memory_history
-                else persisted
-            )
+            history_in_memory = phase is C.CompactionPhase.MID_TURN and bool(in_memory_history)
+            live_history = list(in_memory_history or [])
+            history = list(live_history) if history_in_memory else persisted
             if not history:
                 self.outcome = "nothing"
                 return None
@@ -221,7 +219,6 @@ class CompactionCoordinator:
             manifest: Dict[str, Any] = {
                 "phase": phase.value,
                 "source_high_watermark_seq": snapshot.covered_seq,
-                "source_hash": snapshot.source_hash,
                 "base_checkpoint_version": snapshot.base_checkpoint_version,
                 "budget_estimate": estimate,
                 "trigger_active_tokens": active_tokens,
@@ -235,6 +232,10 @@ class CompactionCoordinator:
                     model_provider_id=str(inputs.get("model_provider_id") or ""),
                 ),
             }
+            if history_in_memory and snapshot.running_answer_id:
+                # The live context this summary replaces already holds the running answer's
+                # earlier steps; history loading resumes that answer after them.
+                manifest["covered_answer"] = covered_answer_part(snapshot.running_answer_id, live_history)
             commit_task = asyncio.create_task(
                 asyncio.to_thread(
                     self._commit, snapshot, summary_text=summary_text, replacement=replacement, manifest=manifest

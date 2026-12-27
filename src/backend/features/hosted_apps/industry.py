@@ -5,7 +5,11 @@ from __future__ import annotations
 import httpx
 from core.infra.time import utc_now
 from features.hosted_apps.schema import ColumnDefinition, IndustryImport, RecordBatch, TableDefinition
+from features.hosted_apps.relational import table_definition
+from features.hosted_apps.sql_policy import application_role
+from features.hosted_apps.store import owned_application
 from fastapi import HTTPException
+from sqlalchemy import select
 
 
 def fetch_enterprises(keyword: str, limit: int) -> list[dict]:
@@ -34,6 +38,17 @@ def fetch_enterprises(keyword: str, limit: int) -> list[dict]:
     return envelope["body"][:limit]
 
 
+def _imported(service, app_id: str, owner: str, company_ids: list[str]) -> set[str]:
+    """Which of these companies the application already holds."""
+    with service.engine.connect() as connection:
+        app = owned_application(connection, app_id, owner)
+        if "enterprises" not in app["tables"]:
+            return set()
+        table = service._table(app_id, table_definition(app, "enterprises"))
+        with application_role(connection, app_id):
+            return set(connection.scalars(select(table.c.company_id).where(table.c.company_id.in_(company_ids))))
+
+
 def import_enterprises(service, db, app_id: str, owner: str, payload: dict) -> dict:
     from core.config.settings import settings
     from core.capabilities.plugins.management.queries import list_installed
@@ -50,12 +65,13 @@ def import_enterprises(service, db, app_id: str, owner: str, payload: dict) -> d
     )
     if plugin is None:
         raise HTTPException(403, "Industry knowledge center plugin is unavailable")
+    db.commit()  # The source may take 20 seconds; keep no platform connection meanwhile.
     definition = IndustryImport.model_validate(payload)
     service.get(app_id, owner)
     source = fetch_enterprises(definition.keyword, definition.limit)
     if not source:
         return {"items": [], "source": "industry-knowledge-center", "count": 0}
-    existing = service.get(app_id, owner)
+    known = _imported(service, app_id, owner, [str(item.get("企业id") or "").strip() for item in source])
     rows, seen = [], set()
     for item in source:
         company_id = str(item.get("企业id") or "").strip()
@@ -65,12 +81,7 @@ def import_enterprises(service, db, app_id: str, owner: str, payload: dict) -> d
         if company_id in seen:
             continue
         seen.add(company_id)
-        if (
-            "enterprises" in existing["tables"]
-            and service.query(
-                app_id, owner, "enterprises", filters={"company_id": company_id}, limit=1
-            )["total"]
-        ):
+        if company_id in known:
             continue
         rows.append(
             {
