@@ -3,10 +3,11 @@
 import asyncio
 import logging
 import time
+import uuid
 from core.db.threads import run_db, run_in_session
 from fastapi import HTTPException
 from sqlalchemy import select
-from hugagent_cli.contract import READS, STATUS_OUTCOME_UNKNOWN, failure, validate
+from hugagent_cli.contract import READS, STATUS_COMPLETED, STATUS_OUTCOME_UNKNOWN, failure, validate
 from personal_agent.models import PersonalSessionOperation as Operation
 from personal_agent.sessions import session_queue
 from personal_agent.constants import SESSION_RECEIPT_GRACE_S
@@ -83,34 +84,60 @@ async def _finish(uid, job, task_id, digest, wait):
     return job
 
 
-async def _run_cloud(user, job, operation, args, task_id):
-    """Run a queued web operation here and write its receipt. Every failure becomes a receipt that says
+async def _execute(user, operation, args, task_id):
+    """Run a web operation here; its receipt. Every failure becomes a receipt that says
     what it was (contract.failure): nothing escapes as an unexplained error."""
     from personal_agent.sessions.session_cloud import execute
 
-    if not await run_in_session(_claim_cloud, job["id"]):
-        return
     try:
-        result = await execute(user, operation, args, origin=task_id)
+        return await execute(user, operation, args, origin=task_id)
     except HTTPException as exc:
-        result = failure(operation, "http_" + str(exc.status_code), sent=True,
-                         http_status=exc.status_code, detail=exc.detail)
+        return failure(operation, "http_" + str(exc.status_code), sent=True,
+                       http_status=exc.status_code, detail=exc.detail)
     except Exception as exc:
         # A write may have taken effect; failure() marks it uncertain, so it is never replayed blindly.
         logger.exception("Session operation %s failed on the web", operation)
-        result = failure(operation, "local_failure", sent=True, detail=str(exc), exception=type(exc).__name__)
-    await run_in_session(_complete, job["id"], result)
+        return failure(operation, "local_failure", sent=True, detail=str(exc), exception=type(exc).__name__)
+
+
+async def _run_cloud(user, job, operation, args, task_id):
+    """Run a queued web write here and store its receipt."""
+    if not await run_in_session(_claim_cloud, job["id"]):
+        return
+    await run_in_session(_complete, job["id"], await _execute(user, operation, args, task_id))
+
+
+def _still_granted(db, grant):
+    """The task a grant names still runs the execution it was given to."""
+    from personal_agent.models import PersonalWorkItem
+
+    task = db.get(PersonalWorkItem, grant["task"])
+    return bool(task and task.status == "running" and task.run_id == grant["run"] and task.owner == grant["owner"]
+                and task.lease_until and task.lease_until > time.time())
+
+
+async def _read_cloud(user, operation, args, grant):
+    """Answer a web read at once, as a finished operation. It changes nothing, so it needs no durable row
+    that a crash could leave behind for someone to look up."""
+    if grant and not await run_in_session(_still_granted, grant):
+        raise ValueError("Task execution changed")
+    result = await _execute(user, operation, args, grant["task"] if grant else None)
+    return {"id": "pa_session_" + uuid.uuid4().hex, "target": "cloud", "operation": operation, "status": STATUS_COMPLETED,
+            "result": result, "deadline": time.time(), "claimed": True}
 
 
 async def dispatch(user, target, operation, args, request_key, grant=None, wait=False):
     """Queue a session operation; web (cloud) targets run here, local ones through the device.
+    A web read is not queued at all.
 
     wait: also wait for the device's answer, or for the deadline that ends it. The queue rows are
     read and written on sessions of their own, so the operation itself (which may start a chat run)
     holds no connection. With a task grant, the approved action's receipt follows the row.
     """
     target = normalize_target(target)
-    validate(operation, args)
+    args = validate(operation, args)
+    if target == "cloud" and operation in READS:
+        return await _read_cloud(user, operation, args, grant)
     task_id = grant["task"] if grant else None
     run_id = grant["run"] if grant else None
     digest = None

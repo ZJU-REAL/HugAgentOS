@@ -109,7 +109,7 @@ def test_local_plugin_migration_finishes_before_catalog_snapshots():
     assert index < by_name["_startup_backfill_tool_schemas"][0]
 
 
-def test_invalid_legacy_package_rolls_back_rows_and_registry(legacy):
+def test_invalid_legacy_package_keeps_its_rows_and_does_not_stop_startup(legacy):
     with legacy() as db:
         db.add(
             InstalledPlugin(
@@ -131,8 +131,7 @@ def test_invalid_legacy_package_rolls_back_rows_and_registry(legacy):
             )
         )
         db.commit()
-    with pytest.raises(Exception):
-        migration.migrate()
+    assert migration.migrate() == 0
     with legacy() as db:
         assert db.get(InstalledPlugin, "broken@owner") is not None
         assert db.get(AdminSkill, "broken-skill") is not None
@@ -170,9 +169,42 @@ def test_conflicting_component_blocks_plugin_migration(legacy, row_owner, state)
     registry.set_state(iid, "ready")
     if state == "removed":
         registry.mark_removed(iid)
-    with pytest.raises(ValueError, match="component ownership conflict"):
-        migration.migrate()
+    assert migration.migrate() == 0
     with legacy() as db:
         assert db.get(InstalledPlugin, "agent-manager@owner") is not None
     row = registry.get(iid)
     assert row.source_plugin == "other-plugin" and row.payload["owner_user_id"] == row_owner
+    # The rows left behind collide with that installation at every skill refresh.
+    from features.desktop.capabilities.local_projection import sync_local_skills
+    sync_local_skills()
+    assert registry.get(iid).source_plugin == "other-plugin"
+
+
+def test_plugin_with_headers_stays_and_the_others_migrate(legacy):
+    from core.capabilities.plugins.packaging.sources import make_server_id
+
+    with legacy() as db:
+        mid = make_server_id("aa-headers", "remote", "owner")
+        db.add(AdminMcpServer(server_id=mid, display_name="Remote", transport="streamable_http",
+                              url="https://mcp.example/mcp", headers={"Authorization": "x"},
+                              source_plugin="aa-headers", owner_user_id="owner"))
+        _legacy_plugin_with_child(db, "aa-headers", "owner", mcp=[mid], child="stuck")
+        _legacy_plugin_with_child(db, "zz-plain", "owner", child="moved")
+    assert migration.migrate() == 1
+    with legacy() as db:
+        assert [row.slug for row in db.query(InstalledPlugin)] == ["aa-headers"]
+        assert db.get(AdminMcpServer, mid) is not None
+        assert db.query(ContentBlock).filter(ContentBlock.id.like("local-plugin-v1:%")).count() == 1
+    assert [i.payload["legacy_ids"][1] for i in registry.list_installations(kind="plugin")] == ["zz-plain"]
+
+
+def test_one_bad_legacy_skill_does_not_stop_the_others(legacy):
+    with legacy() as db:
+        for sid, content in (("bad-skill", "missing metadata"),
+                             ("good-skill", "---\nname: good-skill\ndescription: Good\n---\nBody")):
+            db.add(AdminSkill(skill_id=sid, display_name=sid, description=sid,
+                              owner_user_id="owner", skill_content=content))
+        db.commit()
+    assert skill_migration.migrate() == 1
+    with legacy() as db:
+        assert [row.skill_id for row in db.query(AdminSkill)] == ["bad-skill"]

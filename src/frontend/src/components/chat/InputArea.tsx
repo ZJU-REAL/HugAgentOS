@@ -12,7 +12,7 @@ import type { QueuedChatMessage } from '../../stores/chatStore';
 import { chatInvocationMessageProps, hasChatInvocation } from '../../utils/chatInvocation';
 import { RichTextField } from './RichTextField';
 import { InvocationBadges } from './InvocationBadges';
-import { ComposerStrip, Spinner } from './ComposerStrip';
+import { ComposerStrip } from './ComposerStrip';
 import { ComposerContext } from './ComposerContext';
 import { useCatalogStore } from '../../stores/catalogStore';
 import { extractClipboardImageFiles } from '../../utils/clipboardFiles';
@@ -142,7 +142,7 @@ function MainInputArea({
     <div className={`jx-inputArea${compact ? ' jx-inputArea--compact' : ''}`} {...dropProps}>
       {(dragActive || chatDragActive) && <div className="jx-composerDrop" role="status">{chatDragActive ? t('释放以引用此对话') : t('拖拽文件到此处上传')}</div>}
       {!compact && <LoopPlanBar onContinue={continueLoop} />}
-      {queuedMessage && <QueuedMessageCard key={queuedMessage.id} queued={queuedMessage} running={sending} canSteer={canSteerQueued}
+      {queuedMessage?.status === 'queued' && <QueuedMessageCard key={queuedMessage.id} queued={queuedMessage} running={sending} canSteer={canSteerQueued}
         onSteer={() => void activateQueuedMessage?.(currentChatId)} onDelete={() => void discardQueuedMessage?.(currentChatId)}
         onEdit={(content) => updateQueuedMessage(currentChatId, (cur) => ({ ...cur, content }))} />}
       <ComposerContext state={state} />
@@ -213,14 +213,13 @@ function QueuedMessageCard({ queued, running, canSteer, onSteer, onDelete, onEdi
     </div>;
   }
   const waiting = running && (!canSteer || hasChatInvocation(queued.invocation));
-  const idle = queued.status === 'queued';
-  return <div className="jx-queuedMessage jx-revealHost">
-    <ComposerStrip revealActions icon={idle ? <CornerDownRight /> : <Spinner />}
+  return <div className="jx-queuedMessage">
+    <ComposerStrip icon={<CornerDownRight />}
       title={<><InvocationBadges {...chatInvocationMessageProps(queued.invocation ?? {})} /><span title={queued.content}>{queued.content}</span></>}
-      detail={!idle ? (queued.status === 'steering' ? t('正在插入') : t('正在继续执行')) : waiting ? t('本轮结束后发送') : undefined}
-      actions={queued.status !== 'applied' && <>
-        {idle && !waiting && <Button size="small" onClick={onSteer} title={running ? t('中止正在执行的工具，立即发送给模型') : undefined}>{t('立即发送')}</Button>}
-        {idle && <IconButton label={t('编辑消息')} icon={<Pencil />} onClick={() => setDraft(queued.content)} />}
+      detail={waiting ? t('本轮结束后发送') : undefined}
+      actions={<>
+        {!waiting && <Button size="small" onClick={onSteer} title={running ? t('中止正在执行的工具，立即发送给模型') : undefined}>{t('立即发送')}</Button>}
+        <IconButton label={t('编辑消息')} icon={<Pencil />} onClick={() => setDraft(queued.content)} />
         <IconButton label={t('删除待发送消息')} icon={<X />} onClick={onDelete} />
       </>} />
   </div>;

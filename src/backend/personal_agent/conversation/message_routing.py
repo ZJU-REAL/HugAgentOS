@@ -36,7 +36,10 @@ def admit(svc, content, request_key, artifact_ids=None, work_item_ids=None, inte
     # An approval may answer the notice of a task of another conversation: one a proactive check or a
     # schedule started sends its notice to the home bot. The owner is checked either way.
     owner = AgentContext(svc.db, svc.user_id) if intent in APPROVALS else svc
-    for ident in ids: owner.tasks.get(ident)
+    # A message that changes its tasks at once locks them before it is written: the conversation row is always
+    # the last lock (see locked_agent). In one order, as two messages may name the same tasks.
+    changes = direct(intent, ids)
+    for ident in sorted(ids): owner.tasks.get(ident, lock=changes)
     if reply_to:
         message = svc.db.get(ChatMessage, reply_to)
         # An IM reply may quote a message of the main conversation: a proactive summary, a scheduled result.
@@ -54,7 +57,7 @@ def admit(svc, content, request_key, artifact_ids=None, work_item_ids=None, inte
     # The origin (for example an IM conversation) commits with the message, before the agent can see it.
     message.extra_data = {**message.extra_data, "artifact_ids": artifacts, **(extra or {})}
     row = enqueue(svc.db, agent, kind="message", message=message, request_key=request_key, payload=payload)
-    if direct(intent, ids):
+    if changes:
         try:
             apply_direct(svc, row, message)
         except Exception:

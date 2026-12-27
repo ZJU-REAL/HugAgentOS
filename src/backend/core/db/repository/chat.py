@@ -1,10 +1,10 @@
 """Data access layer — chat repositories."""
 
-import json
 from typing import Any, Dict, List, Optional
 
 import sqlalchemy as sa
 from core.db.models import ChatMessage, ChatSession
+from core.db.json_merge import merge_json
 from core.db.models.chat import reserve_chat_message_sequences
 from core.db.repository._crud import create_record, update_record
 from core.db.reserved_chats import ordinary_chat_filter, reserved_chat_error, reserved_chat_owner
@@ -73,10 +73,15 @@ class ChatSessionRepository:
         return create_record(self.db, ChatSession, {**session_data, "created_at": now, "updated_at": now})
 
     def update(self, chat_id: str, update_data: Dict[str, Any]) -> Optional[ChatSession]:
+        """Set columns; ``extra_data`` is merged key by key into the stored metadata."""
         session = self.get_by_id(chat_id)
         if reserved_chat_owner(chat_id):
             raise ValueError(reserved_chat_error(chat_id))
-        return update_record(self.db, session, update_data)
+        if session is None:
+            return None
+        columns = dict(update_data)
+        merge_json(self.db, ChatSession.extra_data, ChatSession.chat_id == chat_id, columns.pop("extra_data", None) or {})
+        return update_record(self.db, session, columns)
 
     def soft_delete(self, chat_id: str) -> bool:
         session = self.get_by_id(chat_id)
@@ -170,30 +175,9 @@ class ChatMessageRepository:
         patch = _strip_nul(patch)
         if not patch:
             return self.get_by_id(message_id)
-        column = ChatMessage.__table__.c.metadata
-        dialect = self.db.get_bind().dialect.name
-        if dialect == "postgresql":
-            from sqlalchemy.dialects.postgresql import JSONB
-
-            merged = func.coalesce(column, sa.cast("{}", JSONB)).op("||")(sa.bindparam("extra_patch", patch, type_=JSONB))
-        elif dialect == "sqlite":
-            args: List[Any] = []
-            for k, v in patch.items():
-                args += [f'$."{k}"', func.json(json.dumps(v, ensure_ascii=False))]
-            merged = func.json_set(func.coalesce(column, "{}"), *args)
-        else:
-            message = self.get_by_id(message_id)
-            if not message:
-                return None
-            message.extra_data = {**(message.extra_data or {}), **patch}
-            self.db.commit()
-            self.db.refresh(message)
-            return message
-        result = self.db.execute(
-            sa.update(ChatMessage.__table__).where(ChatMessage.__table__.c.message_id == message_id).values(metadata=merged)
-        )
+        found = merge_json(self.db, ChatMessage.extra_data, ChatMessage.message_id == message_id, patch)
         self.db.commit()
-        if not result.rowcount:
+        if not found:
             return None
         message = self.get_by_id(message_id)
         if message is not None:

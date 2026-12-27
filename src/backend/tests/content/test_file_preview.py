@@ -17,7 +17,7 @@ def _preview(monkeypatch, name):
     monkeypatch.setattr(file_routes, "_load_artifact_item", lambda file_id, db: item)
     tasks = BackgroundTasks()
     response = file_routes.preview_file(
-        file_id="file_1", background_tasks=tasks, format="pdf", user=None, db=object()
+        file_id="file_1", background_tasks=tasks, format="pdf", user=None, db=SimpleNamespace(commit=lambda: None)
     )
     return response, tasks
 

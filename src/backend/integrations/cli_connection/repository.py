@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Generic, Optional, Type, TypeVar
+from typing import Any, Callable, Dict, Generic, Optional, Type, TypeVar
 
 from core.infra.time import utc_now
 from sqlalchemy.exc import IntegrityError
@@ -44,9 +44,20 @@ class UserConnectionRepository(Generic[T]):
         self.db.refresh(record)
         return record
 
-    def update(self, user_id: str, data: Dict[str, Any]) -> Optional[T]:
-        record = self.get(user_id)
-        if not record:
+    def update(
+        self, user_id: str, data: Dict[str, Any], *, when: Optional[Callable[[T], bool]] = None
+    ) -> Optional[T]:
+        """Write ``data``. With ``when``, only if the stored row still satisfies it: a background
+        login reports minutes later, and by then the row may belong to a newer login."""
+        if when is None:
+            record = self.get(user_id)
+        else:
+            record = (
+                self.db.query(self.model).filter(self.model.user_id == user_id)
+                .populate_existing().with_for_update().first()
+            )
+        if not record or (when is not None and not when(record)):
+            self.db.rollback()
             return None
         for k, v in data.items():
             setattr(record, k, v)
@@ -62,12 +73,16 @@ def update_connection_in_session(
     data: Dict[str, Any],
     *,
     log_tag: str,
-) -> None:
-    """Update a connection record in an independent DB session (for background tasks)."""
+    when: Optional[Callable[[Any], bool]] = None,
+) -> bool:
+    """Update a connection record in an independent DB session (for background tasks).
+
+    False when nothing was written: ``when`` did not hold, or the update failed (logged)."""
     from core.db.engine import SessionLocal
 
     try:
         with SessionLocal() as db:
-            repo_cls(db).update(user_id, data)
+            return repo_cls(db).update(user_id, data, when=when) is not None
     except Exception as exc:  # noqa: BLE001
         logger.warning("[%s] update_connection user=%s failed: %s", log_tag, user_id, exc)
+        return False

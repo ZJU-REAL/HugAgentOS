@@ -109,16 +109,13 @@ def _ensure_chat_session(
         raise HTTPException(status_code=403, detail="会话归属校验失败，无法访问该会话。")
     # Merge missing metadata flags into existing session
     existing_meta = session.extra_data or {}
-    merged = dict(existing_meta)
+    missing: Dict[str, Any] = {name: True for name, on in flags.items() if on and not existing_meta.get(name)}
     if agent_id and not existing_meta.get("agent_id"):
-        merged["agent_id"] = agent_id
+        missing["agent_id"] = agent_id
         if agent_name:
-            merged["agent_name"] = agent_name
-    for name, on in flags.items():
-        if on and not existing_meta.get(name):
-            merged[name] = True
-    if merged != existing_meta:
-        chat_service.update_session(chat_id, user_id, {"extra_data": merged})
+            missing["agent_name"] = agent_name
+    if missing:
+        chat_service.update_session(chat_id, user_id, {"extra_data": missing})
     return session
 
 

@@ -6,9 +6,9 @@ import logging
 from typing import Any, Callable, Dict, Optional
 
 from core.db.engine import SessionLocal
+from core.db.json_merge import merge_json
 from core.evolution.constants import METADATA_KEY
 from core.evolution.settlement.settlement import EvolutionSummary
-from sqlalchemy.orm import load_only
 
 logger = logging.getLogger(__name__)
 
@@ -24,25 +24,41 @@ def _mutate_message_summary(
         from core.db.models import ChatMessage
 
         with SessionLocal() as db:
-            message = (
-                db.query(ChatMessage)
-                .options(load_only(ChatMessage.extra_data))
+            # Two edits of the card take turns; other keys of the document are never written.
+            stored = (
+                db.query(ChatMessage.extra_data)
                 .filter(ChatMessage.message_id == message_id)
+                .with_for_update()
                 .first()
             )
-            if message is None:
+            if stored is None:
                 return False
-            extra = dict(message.extra_data or {})
-            updated = mutate(dict(extra.get(METADATA_KEY) or {}))
+            updated = mutate(dict((stored[0] or {}).get(METADATA_KEY) or {}))
             if updated is None:
                 return False
-            extra[METADATA_KEY] = updated
-            message.extra_data = extra
+            merge_json(db, ChatMessage.extra_data, ChatMessage.message_id == message_id, {METADATA_KEY: updated})
             db.commit()
             return True
     except Exception as exc:
         logger.warning("[evolution] %s failed for %s: %s", op_name, message_id, exc)
         return False
+
+
+def readable_message_id(message_id: Optional[str], user_id: str) -> Optional[str]:
+    """``message_id`` if this user can open the conversation it belongs to, else ``None``.
+
+    The card quotes the memories a turn wrote, so it is as private as the conversation.
+    """
+    if not message_id:
+        return None
+    from core.chat.service import ChatService
+    from core.db.models import ChatMessage
+
+    with SessionLocal() as db:
+        chat_id = db.query(ChatMessage.chat_id).filter(ChatMessage.message_id == message_id).scalar()
+        if chat_id is None or ChatService(db).get_runtime_session_with_access(chat_id, user_id) is None:
+            return None
+    return message_id
 
 
 def persist_summary(message_id: str, summary: EvolutionSummary) -> bool:

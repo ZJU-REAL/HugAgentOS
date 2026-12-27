@@ -54,10 +54,10 @@ def prepare_collection(store) -> None:
         row = cursor.fetchone()
         if row is None or row[0] != f"vector({dimensions})":
             raise RuntimeError("Memory embedding dimension differs from stored vectors; existing data retained")
-        cursor.execute("CREATE INDEX IF NOT EXISTS hugagent_memories_payload_idx "
-                       "ON hugagent_memories USING gin(payload)")
-        # mem0 and the product queries filter with payload->>'key' = value, which
-        # the GIN index cannot serve; without these every search scans all users.
+        # mem0 and the product queries filter with payload->>'key' = value; without these
+        # every search scans all users. The GIN index earlier releases created over the
+        # whole payload serves no such filter and only slowed every write down.
+        cursor.execute("DROP INDEX IF EXISTS hugagent_memories_payload_idx")
         cursor.execute("CREATE INDEX IF NOT EXISTS hugagent_memories_user_idx "
                        "ON hugagent_memories ((payload->>'user_id'))")
         cursor.execute("CREATE INDEX IF NOT EXISTS hugagent_memories_expiry_idx "

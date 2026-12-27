@@ -69,12 +69,20 @@ def admit(db, limit):
     return ids
 
 
-def candidates(db, limit):
+def starting(db, since):
+    """How many unfinished runs were admitted after ``since``."""
+    return db.query(ScheduledTaskRun.run_id).filter(
+        ScheduledTaskRun.status.in_(LIVE), ScheduledTaskRun.started_at > since,
+    ).count()
+
+
+def candidates(db):
+    """Every task with an unfinished run, oldest run first."""
     return [
         task_id
         for (task_id,) in db.query(ScheduledTask.task_id)
         .join(ScheduledTaskRun)
         .filter(ScheduledTaskRun.status.in_(LIVE))
         .order_by(ScheduledTaskRun.started_at)
-        .limit(limit).all()
+        .all()
     ]

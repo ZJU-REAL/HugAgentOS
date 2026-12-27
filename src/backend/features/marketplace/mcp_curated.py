@@ -10,6 +10,28 @@ from sqlalchemy.orm import Session
 from features.marketplace import mcp_validation
 from core.capabilities.constants import KIND_MCP
 
+# listing_notice key: what an administrator changed on an official template, so that following the
+# definitions shipped with the code leaves it alone. Text fields by name; "auth" for the sign-in setup.
+_ADMIN_FIELDS = "admin_fields"
+_TEXT_FIELDS = ("display_name", "description", "user_intro", "icon")
+
+def _definition_auth(definition) -> tuple:
+    schema = list(definition["auth_schema"])
+    return schema, mcp_validation.normalize_auth_config(definition["auth_config"], schema)
+
+def note_admin_edits(item: McpMarketItem, version: McpMarketVersion, *, auth_changed: bool) -> None:
+    """Record which fields now differ from the shipped definition. The caller commits."""
+    definition = next((d for d in CURATED_MCP_MARKET_ITEMS if d["slug"] == item.slug), None)
+    if definition is None:
+        return
+    notice = dict(version.listing_notice or {})
+    edited = {key for key in _TEXT_FIELDS if (getattr(item, key) or "") != str(definition[key])}
+    matches = (list(version.auth_schema or []), dict(version.auth_config or {})) == _definition_auth(definition)
+    if not matches and (auth_changed or "auth" in (notice.get(_ADMIN_FIELDS) or [])):
+        edited.add("auth")
+    notice.pop(_ADMIN_FIELDS, None)
+    version.listing_notice = {**notice, _ADMIN_FIELDS: sorted(edited)} if edited else notice
+
 def ensure_curated_market_items(db: Session) -> List[str]:
     """Seed credential-free official templates once, without resurrecting deletions."""
     seeded: List[str] = []
@@ -29,19 +51,23 @@ def ensure_curated_market_items(db: Session) -> List[str]:
         existing_item = items.get(slug)
         if existing_item and existing_item.deleted_at is not None:
             continue
-        schema = list(definition["auth_schema"])
-        auth_config = mcp_validation.normalize_auth_config(definition["auth_config"], schema)
+        schema, auth_config = _definition_auth(definition)
         notice = {
             "discovery_mode": "per_install",
             "install_notice": str(definition.get("install_notice") or ""),
             "docs_url": str(definition["docs_url"]),
         }
-        texts = {key: str(definition[key]) for key in ("display_name", "description", "user_intro", "icon")}
+        texts = {key: str(definition[key]) for key in _TEXT_FIELDS}
         if existing_item:
             existing_version = versions.get(existing_item.latest_version_id)
             if not existing_version or existing_version.approved_by != "system-curated":
                 continue
             notice = {**(existing_version.listing_notice or {}), **notice}
+            kept = notice.get(_ADMIN_FIELDS) or []
+            texts = {key: getattr(existing_item, key) or "" if key in kept else value for key, value in texts.items()}
+            if "auth" in kept:
+                schema = list(existing_version.auth_schema or [])
+                auth_config = dict(existing_version.auth_config or {})
             if (
                 list(existing_version.auth_schema or []) == schema
                 and dict(existing_version.auth_config or {}) == auth_config

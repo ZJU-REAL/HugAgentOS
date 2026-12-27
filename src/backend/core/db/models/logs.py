@@ -61,6 +61,7 @@ class ToolCallLog(Base):
             name="tool_call_logs_source_check",
         ),
         Index("idx_tool_call_logs_created_at", "created_at"),
+        Index("idx_tool_call_logs_message_id", "message_id"),
         Index("idx_tool_call_logs_user_created", "user_id", "created_at"),
         Index("idx_tool_call_logs_chat_created", "chat_id", "created_at"),
         Index("idx_tool_call_logs_tool_name", "tool_name", "created_at"),
@@ -125,7 +126,11 @@ class ToolEffectLease(Base):
     lease_expires_at = Column(UTCDateTime(timezone=True))
     updated_at = Column(UTCDateTime(timezone=True), default=utc_now, nullable=False)
 
-    __table_args__ = (Index("idx_tool_effect_leases_expiry", "lease_expires_at"),)
+    __table_args__ = (
+        Index("idx_tool_effect_leases_expiry", "lease_expires_at"),
+        # Deleting a run cascades here.
+        Index("idx_tool_effect_leases_run", "run_id"),
+    )
 
 
 class ToolEffectReceipt(Base):
@@ -199,6 +204,7 @@ class HarnessUsageAttempt(Base):
         CheckConstraint("attempt_seq > 0", name="harness_usage_seq_positive"),
         UniqueConstraint("run_id", "attempt_seq", name="uq_harness_usage_run_seq"),
         Index("idx_harness_usage_run_kind", "run_id", "kind", "attempt_seq"),
+        Index("idx_harness_usage_kind_created", "kind", "created_at"),
     )
 
 
@@ -277,6 +283,7 @@ class SubAgentCallLog(Base):
             name="subagent_call_logs_status_check",
         ),
         Index("idx_subagent_logs_created_at", "created_at"),
+        Index("idx_subagent_logs_message_id", "message_id"),
         Index("idx_subagent_logs_user_created", "user_id", "created_at"),
         Index("idx_subagent_logs_chat_created", "chat_id", "created_at"),
         Index("idx_subagent_logs_subagent_name", "subagent_name", "created_at"),
@@ -332,6 +339,7 @@ class SkillCallLog(Base):
             name="skill_call_logs_source_check",
         ),
         Index("idx_skill_call_logs_created_at", "created_at"),
+        Index("idx_skill_call_logs_message_id", "message_id"),
         Index("idx_skill_call_logs_user_created", "user_id", "created_at"),
         Index("idx_skill_call_logs_chat_created", "chat_id", "created_at"),
         Index("idx_skill_call_logs_skill_name", "skill_name", "created_at"),

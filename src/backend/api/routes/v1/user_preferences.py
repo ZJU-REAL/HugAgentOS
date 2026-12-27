@@ -6,10 +6,12 @@ from sqlalchemy.orm import Session
 from core.auth.backend import UserContext, get_current_user
 from core.config.constants import DEFAULT_CHAT_MODEL_ALIAS
 from core.db.engine import get_db
+from core.db.json_merge import merge_json
 from core.db.models import UserShadow
 from core.db.repository import CatalogRepository, UserRepository
 from core.infra.exceptions import AccessDeniedError, ResourceNotFoundError
 from core.infra.responses import success_response
+from core.infra.time import utc_now
 router = APIRouter(prefix="/v1", tags=["Users"])
 
 class UserPreferences(BaseModel):
@@ -88,13 +90,14 @@ def update_user_preferences(
     # Lock the user row before merging JSON preferences to preserve concurrent updates.
     user_shadow = db.query(UserShadow).filter(UserShadow.user_id == user_id).with_for_update().populate_existing().one()
 
-    metadata = dict(user_shadow.extra_data or {})
-    metadata["preferences"] = dict(metadata.get("preferences") or {})
+    stored = dict((user_shadow.extra_data or {}).get("preferences") or {})
     for field in ("default_model", "language", "theme", "sidebar_layout"):
         value = getattr(preferences, field)
         if value is not None:
-            metadata["preferences"][field] = value
-    user_repo.update(user_id, {"extra_data": metadata})
+            stored[field] = value
+    user_shadow.updated_at = utc_now()
+    merge_json(db, UserShadow.extra_data, UserShadow.user_id == user_id, {"preferences": stored})
+    db.commit()
 
     if preferences.enabled_skills is not None:
         _sync_overrides(db, user_id, "skill", preferences.enabled_skills)

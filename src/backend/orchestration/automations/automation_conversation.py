@@ -179,7 +179,8 @@ def _loop_target(db, user_id, task_name, loop_id, task_id):
         return f"loop 已终态({loop.status})，跳过"
     chat_id = loop.chat_id or f"loopchat_{loop_id}"
     goal_spec, budget = dict(loop.goal_spec or {}), dict(loop.budget or {})
-    ChatService(db).ensure_session(
+    chats = ChatService(db)
+    session = chats.ensure_session(
         chat_id=chat_id,
         user_id=user_id,
         title=task_name,
@@ -191,6 +192,10 @@ def _loop_target(db, user_id, task_name, loop_id, task_id):
             "loop_id": loop_id,
         },
     )
+    if session is None:  # someone else's chat: only a member who may edit it can run there
+        shared = chats.get_session_with_access(chat_id, user_id)
+        if shared is None or shared[1] != "edit":
+            raise ValueError("无权写入该循环所在的会话")
     if not loop.chat_id:
         loop.chat_id = chat_id
         db.commit()
@@ -207,7 +212,7 @@ async def execute_prompt(
     automation_run_id: Optional[str] = None,
     lease_token: Optional[str] = None,
 ):
-    model = user_model_selection.resolve_effective_chat_model_name() or DEFAULT_CHAT_MODEL_ALIAS
+    model = await run_db(user_model_selection.resolve_effective_chat_model_name) or DEFAULT_CHAT_MODEL_ALIAS
     chat_id, project_context = await run_db(
         _prepare, user_id, task_id, task_name, automation_run_id
     )

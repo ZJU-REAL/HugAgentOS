@@ -10,7 +10,7 @@ import re
 from core.db.models import UserShadow
 from features.desktop.models import DesktopRecord, DesktopSyncDevice, utc_now_iso
 from features.desktop.observability.fields import counterpart_identity, desktop_counterpart, gateway_counterpart
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select, update
 from core.db.paging import apply_page
 from features.desktop.constants import FIELDS, MAX_BATCH_BYTES
 
@@ -23,10 +23,53 @@ SECRET_TEXT = re.compile(
 ASSIGNMENT = re.compile(
     r"""(?i)((?:password|api[_-]?key|access[_-]?key|secret|token|authorization)\s*[:=]\s*["']?)[^\s,"'}]+"""
 )
+_TOKEN_COUNTS = {"prompt_tokens", "completion_tokens", "total_tokens", "cache_read_tokens", "cache_write_tokens"}
+_NUMBER_FIELDS = _TOKEN_COUNTS | {
+    "duration_ms", "latency_ms", "exit_code", "chat_seq", "message_count", "attempt_seq",
+    "tool_calls_count", "skill_calls_count",
+}
+# What usage reports read of a model call.
+_BILLED_FIELDS = {"provider", "model", "status", "usage", "usage_known", "created_at"}
 EXTRA_FIELDS = {"run_id", "deleted", "truncated", "execution_location", "capability_origin", "call_id", "usage_known"}
 
 def key(*parts):
     return hashlib.sha256("\0".join(str(p) for p in parts).encode()).hexdigest()
+
+def clean_text(value):
+    """Text PostgreSQL can store and read back.
+
+    SQLite keeps a NUL and half a surrogate pair; the ``json`` column accepts both escaped, but
+    then every query that reads any field of that row fails.
+    """
+    if "\x00" in value:
+        value = value.replace("\x00", "")
+    return value if value.isascii() else value.encode("utf-8", "replace").decode()
+
+def _whole_number(value):
+    """An integer the management queries can cast, or None."""
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        number = int(value if isinstance(value, int) else float(value))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if abs(number) < 2**31 else None
+
+def typed(payload):
+    """Give the fields that management queries cast in SQL the type they are cast to.
+
+    The content comes from the client; one value of another type fails the query for everybody.
+    """
+    result = {k: _whole_number(v) if k in _NUMBER_FIELDS else v for k, v in payload.items()}
+    for name in ("usage", "token_usage"):
+        value = result.get(name)
+        if isinstance(value, dict):
+            result[name] = {k: _whole_number(v) if k in _TOKEN_COUNTS else v for k, v in value.items()}
+        elif name in result:
+            result[name] = None
+    if not isinstance(result.get("usage_known", False), bool):
+        result["usage_known"] = None
+    return result
 
 def scrub(value, depth=0, truncated=None):
     truncated = truncated if truncated is not None else []
@@ -37,7 +80,7 @@ def scrub(value, depth=0, truncated=None):
         if len(value) > 200:
             truncated.append(True)
         return {
-            str(k)[:200]: (
+            clean_text(str(k)[:200]): (
                 "[redacted]"
                 if SECRET_KEY.search(str(k))
                 and str(k)
@@ -66,6 +109,7 @@ def scrub(value, depth=0, truncated=None):
             truncated.append(True)
         return [scrub(v, depth + 1, truncated) for v in value[:500]]
     if isinstance(value, str):
+        value = clean_text(value)
         if len(value) > 100000:
             truncated.append(True)
         value = re.sub(
@@ -108,7 +152,7 @@ def public_payload(kind, payload):
             truncated.append(True)
     if truncated:
         result["truncated"] = True
-    return result
+    return typed(result)
 
 def insert_for(db, model):
     if db.bind.dialect.name == "sqlite":
@@ -123,14 +167,14 @@ def ingest(db, user_id, device_id, batch, *, observation="desktop"):
     events = batch.get("events")
     if not isinstance(events, list) or len(events) > 64:
         raise ValueError("invalid event batch")
-    if len(json.dumps(batch, ensure_ascii=False).encode()) > MAX_BATCH_BYTES:
+    if len(json.dumps(batch, ensure_ascii=False).encode("utf-8", "replace")) > MAX_BATCH_BYTES:
         raise ValueError("batch too large")
     normalized = []
     for e in events:
         if not isinstance(e, dict):
             raise ValueError("invalid event")
         kind, oid, rev = e.get("kind"), e.get("object_id"), e.get("revision")
-        if kind not in KINDS or not isinstance(oid, str) or not 0 < len(oid) <= 128:
+        if kind not in KINDS or not isinstance(oid, str) or not 0 < len(oid) <= 128 or clean_text(oid) != oid:
             raise ValueError("invalid event identity")
         if type(rev) is not int or not 0 < rev < 2**63 or not isinstance(e.get("payload"), dict):
             raise ValueError("invalid event revision or payload")
@@ -192,6 +236,31 @@ def ingest(db, user_id, device_id, batch, *, observation="desktop"):
         )
     db.commit()
     return {"acknowledged": [{"kind": k, "object_id": o, "revision": r} for k, o, r, _ in normalized]}
+
+def remove_user_records(db, user_id):
+    """Remove what a deleted user's desktops uploaded; the caller commits.
+
+    Model calls stay, reduced to what billing adds up: a deleted account's past costs remain in
+    the reports.
+    """
+    records = DesktopRecord.user_id == user_id
+    db.execute(
+        delete(DesktopRecord).where(records, DesktopRecord.kind != "model").execution_options(synchronize_session=False)
+    )
+    ids = db.scalars(select(DesktopRecord.id).where(records)).all()
+    for start in range(0, len(ids), 500):
+        batch = select(DesktopRecord.id, DesktopRecord.payload).where(DesktopRecord.id.in_(ids[start : start + 500]))
+        for record_id, payload in db.execute(batch).all():
+            kept = {k: v for k, v in payload.items() if k in _BILLED_FIELDS}
+            if payload.get("error"):
+                kept["status"] = "failed"  # The text of the error goes, that it failed stays.
+            db.execute(
+                update(DesktopRecord).where(DesktopRecord.id == record_id)
+                .values(payload=kept, chat_id="", run_id="").execution_options(synchronize_session=False)
+            )
+    db.execute(
+        delete(DesktopSyncDevice).where(DesktopSyncDevice.user_id == user_id).execution_options(synchronize_session=False)
+    )
 
 def record_query(*, kind=None, user_id=None, device_id=None, chat_id=None, run_id=None):
     q = (

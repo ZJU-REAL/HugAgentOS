@@ -52,7 +52,7 @@ application_sources = Table(
 @lru_cache(maxsize=1)
 def application_engine() -> Engine:
     from core.config.settings import settings
-    from core.db.engine import DATABASE_URL, apply_sqlite_concurrency_pragmas
+    from core.db.engine import DATABASE_URL, apply_sqlite_concurrency_pragmas, thread_budget
     from features.hosted_apps.config import application_hosting_settings
     from sqlalchemy.engine import make_url
 
@@ -68,7 +68,18 @@ def application_engine() -> Engine:
         platform.get_backend_name(), platform.host, platform.port, platform.database,
     ):
         raise HTTPException(503, "Application data must use a separate database")
-    engine = create_engine(url, pool_pre_ping=True)
+    options = {}
+    if target.get_backend_name() == "postgresql":
+        # Bounded waits and room for every request thread, as for the platform database (see
+        # core.db.engine). Few connections are kept: they are extra ones on the same server.
+        budget = thread_budget()
+        options = {
+            "pool_size": 5,
+            "max_overflow": budget.pool_size + budget.overflow - 5,
+            "pool_timeout": settings.db.pool_timeout,
+            "connect_args": {"options": f"-c lock_timeout={settings.db.pool_timeout * 1000}"},
+        }
+    engine = create_engine(url, pool_pre_ping=True, **options)
     if target.get_backend_name() == "sqlite":
         apply_sqlite_concurrency_pragmas(engine, settings.db.pool_timeout)
     if target.get_backend_name() == "postgresql":

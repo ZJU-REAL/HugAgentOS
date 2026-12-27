@@ -1,5 +1,6 @@
 """Resolve project bindings into object-storage paths."""
 from urllib.parse import urlencode
+import math
 import mimetypes
 from fastapi import HTTPException
 from core.db.models import UserFolder
@@ -83,6 +84,22 @@ def project_entries(db, project, storage):
         if len(entries) + sum(item.is_directory for item in items) > _MAX_ENTRIES:
             raise overflow
     return sorted(entries, key=lambda item: item["name"])
+
+
+def project_bytes(db, project, storage):
+    """Bytes in a project's folder.
+
+    A folder too large to list (one ``npm install`` is enough) is measured up to the listing
+    limit, so the figure is then a lower bound: opening the project and saving its rules must
+    not fail over a number.
+    """
+    total = seen = 0
+    for items in walk(storage, project_location(db, project)[2], limit=math.inf, overflow=None):
+        total += sum(item.size or 0 for item in items if not item.is_directory)
+        seen += len(items)
+        if seen > _MAX_ENTRIES:
+            break
+    return total
 
 
 def project_using(db, grant, prefix):

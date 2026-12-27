@@ -289,7 +289,7 @@ def backfill(db):
     cursor, changed = "", 0
     while True:
         rows = db.scalars(select(PersonalAgent).where(PersonalAgent.id > cursor)
-            .order_by(PersonalAgent.id).limit(BACKFILL_BATCH).with_for_update(skip_locked=True)).all()
+            .order_by(PersonalAgent.id).limit(BACKFILL_BATCH).with_for_update(skip_locked=True, key_share=True)).all()
         for row in rows:
             when = due_at(row.config)
             if row.next_due_at != when:

@@ -27,7 +27,7 @@ def memories(monkeypatch, tmp_path):
     monkeypatch.setattr(service.process_state(), 'memory_instance', None)
     monkeypatch.setattr(service.process_state(), 'memory_epoch', None, raising=False)
     monkeypatch.setattr(service.process_state(), 'memory_init_failed', False)
-    monkeypatch.setattr(service, "_reconcile_vector_collection", lambda cfg: None)
+    monkeypatch.setattr(service, "_vector_collection", lambda cfg: "memories")
 
     def config():
         value = current["state"] or state()

@@ -60,7 +60,10 @@ def interrupt(db, row, reason):
 def notify(db, row, text):
     """Post a short status notice in the main conversation. It is not a task result."""
     agent = db.get(PersonalAgent, row.agent_id)
+    db.flush()
     try:
-        AgentContext(db, agent.user_id).conversation.append(agent, "assistant", text, row.id, relation="status")
+        # In a savepoint: a notice that cannot be written leaves the caller's transaction usable.
+        with db.begin_nested():
+            AgentContext(db, agent.user_id).conversation.append(agent, "assistant", text, row.id, relation="status")
     except Exception as exc:
         log.warning("Personal notice failed (%s)", type(exc).__name__)

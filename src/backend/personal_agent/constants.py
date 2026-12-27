@@ -313,3 +313,8 @@ TAG_KINDS = r"(?:task|approval|run|chat|email|news|pa|msg)"
 # address in brackets stay: they are text (scheduling.heartbeat, router.turn).
 TAG_LINE = re.compile(r"^[ \t]*[(（][ \t]*(?:ref\b[^()（）\n]{0,300}|(?!https?[:：])[a-z][a-z_]{1,19}[:：]" + TAG_ID
                       + "|" + TAG_KINDS + r"_(?=[!-'*-~]*\d)" + TAG_ID + r")[ \t]*[)）][ \t]*$", re.MULTILINE)
+
+# change_signal keys the claim loops wait on (claim_signals announces them): there may be a Trigger for
+# the Router (conversation.router.scheduler) or a queued task for the worker (worker.executor).
+TURNS_SIGNAL = "personal-agent:turns"
+TASKS_SIGNAL = "personal-agent:tasks"

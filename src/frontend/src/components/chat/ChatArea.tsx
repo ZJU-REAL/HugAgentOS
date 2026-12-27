@@ -20,7 +20,7 @@ import { ChatWelcome } from './ChatWelcome';
 import { EvaluationReminder } from './EvaluationReminder';
 import { useChatWelcome } from './useChatWelcome';
 import { ConversationView } from './ConversationView';
-import { getChatDetail } from '../../api';
+import { getOpeningChatDetail } from '../../hooks/openingChat';
 import { chatAccessLevel } from '../../chatEdition';
 import { LocalPlaneCenter } from '../desktop/hybrid/LocalPlaneNotice';
 import { localPlaneBlocked } from '../desktop/hybrid/localPlane';
@@ -69,7 +69,7 @@ export function ChatArea({
   useEffect(() => {
     if (publicChat || !currentChatId || isLocalDraftChat(currentChatId)) return;
     let aborted = false;
-    void getChatDetail(currentChatId).then((d) => { if (!aborted) setShareAccessLevel(chatAccessLevel(d)); }, () => { if (!aborted) setShareAccessLevel(null); });
+    void getOpeningChatDetail(currentChatId).then((d) => { if (!aborted) setShareAccessLevel(chatAccessLevel(d)); }, () => { if (!aborted) setShareAccessLevel(null); });
     return () => { aborted = true; };
   }, [currentChatId, publicChat]);
 

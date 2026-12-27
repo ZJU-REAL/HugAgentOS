@@ -1,6 +1,7 @@
 """POST /v1/file/parse — server-side file parsing endpoint."""
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from starlette.concurrency import run_in_threadpool
 
 from core.auth.backend import get_current_user, UserContext
 from core.files.constants import PARSER_SUPPORTED_EXTENSIONS
@@ -31,7 +32,7 @@ async def parse_uploaded_file(
         raise HTTPException(status_code=400, detail="文件内容为空")
 
     try:
-        content = parse_file(file_bytes, file.filename)
+        content = await run_in_threadpool(parse_file, file_bytes, file.filename)
     except RuntimeError as e:
         raise HTTPException(status_code=422, detail=str(e))
 

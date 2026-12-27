@@ -3,7 +3,7 @@ import time
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from sqlalchemy import update
+from sqlalchemy import func, update
 from core.db.models import UserShadow
 from core.db.engine import SessionLocal
 from core.db.models.command import CommandTask
@@ -150,16 +150,22 @@ def _collect_quiet(task_id, owner, result):
             or result.get("stderr") or result.get("output_omitted_chars")):
         return False
     with SessionLocal() as db:
-        row = _facts(db, task_id, CommandTask.execution_ref, CommandTask.result_metadata)
+        row = _facts(db, task_id, CommandTask.execution_ref, CommandTask.result_metadata,
+                     CommandTask.owner, CommandTask.lease_until, CommandTask.status)
         if row.execution_ref is not None and (
                 result.get("execution_cursor", row.execution_ref.get("cursor")) != row.execution_ref.get("cursor")):
             return False
         now = time.time()
+        metadata = {"output_omitted_chars": 0, **_metadata(row.result_metadata, result)}
+        if (metadata == row.result_metadata and row.owner == owner
+                and row.status in COMMAND_LIVE_STATUSES
+                and row.lease_until > now + COMMAND_LEASE_SECONDS / 2):
+            return True  # nothing to write; ``renew_owned`` keeps the lease of a quiet command
         renewed = db.execute(update(CommandTask).where(
             CommandTask.task_id == task_id, CommandTask.owner == owner,
             CommandTask.lease_until >= now, CommandTask.status.in_(COMMAND_LIVE_STATUSES),
         ).values(version=CommandTask.version + 1, lease_until=now + COMMAND_LEASE_SECONDS,
-                 result_metadata={"output_omitted_chars": 0, **_metadata(row.result_metadata, result)}),
+                 result_metadata=metadata),
             execution_options={"synchronize_session": False})
         db.commit()
         return renewed.rowcount == 1
@@ -235,22 +241,30 @@ def _read(row, consumer, *, consume_notice):
 
 def list_owned(user_id, chat_id):
     with SessionLocal() as db:
-        query = db.query(CommandTask).filter_by(user_id=user_id, chat_id=chat_id).order_by(
+        # Polled every few seconds by each open page: only the columns it shows.
+        query = db.query(
+            CommandTask.task_id, func.substr(CommandTask.command, 1, 200).label("command"), CommandTask.status,
+            CommandTask.exit_code, CommandTask.notice_run_id, CommandTask.created_at, CommandTask.background,
+        ).filter(CommandTask.user_id == user_id, CommandTask.chat_id == chat_id).order_by(
             CommandTask.created_at.desc())
         rows = query.filter(CommandTask.status.in_(COMMAND_LIVE_STATUSES)).all()
         rows += query.filter(CommandTask.status.in_(COMMAND_TERMINAL_STATUSES)).limit(50).all()
-        return [{"task_id": r.task_id, "command": r.command[:200], "status": r.status,
+        return [{"task_id": r.task_id, "command": r.command, "status": r.status,
                  "exit_code": r.exit_code, "notice_run_id": r.notice_run_id, "created_at": r.created_at.isoformat(),
                  "background": bool(r.background)} for r in rows]
 
 def pending_notices(chat_id=None, after=None):
+    """Read every second while a notice waits for its chat, so without the commands' output."""
     with SessionLocal() as db:
-        query = db.query(CommandTask).filter(CommandTask.notice_status.in_(("pending", "reserved")))
+        query = db.query(
+            CommandTask.task_id, CommandTask.chat_id, CommandTask.user_id, CommandTask.source_run_id,
+            CommandTask.status, CommandTask.exit_code, CommandTask.notice_status,
+        ).filter(CommandTask.notice_status.in_(("pending", "reserved")))
         if chat_id is not None:
-            query = query.filter_by(chat_id=chat_id)
+            query = query.filter(CommandTask.chat_id == chat_id)
         if after is not None:
             query = query.filter(CommandTask.task_id > after)
-        return [view(r) for r in query.order_by(CommandTask.task_id).limit(50)]
+        return [dict(r._mapping) for r in query.order_by(CommandTask.task_id).limit(50)]
 
 def find_process(process_id, user_id, session_id):
     with SessionLocal() as db:

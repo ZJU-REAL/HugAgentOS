@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 import sqlalchemy as sa
 
 from core.db._sqlite_ddl import table_names
+from core.db.json_null_upgrade import clear_json_nulls
 from core.db.model_steps_upgrade import canonicalize_stored_model_steps
 from core.db.retired_indexes import drop_retired_indexes
 
@@ -162,19 +163,23 @@ def copy_permission_bits(conn: sa.engine.Connection, pairs) -> int:
     return _rewrite_capabilities(conn, copy)
 
 
-def merge_permission_bit(conn: sa.engine.Connection, source: str, target_bit: str) -> int:
+def merge_permission_bit(
+    conn: sa.engine.Connection, source: str, target_bit: str, *, keep_refusals: bool = False
+) -> int:
     """Fold a retired capability bit into the bit that replaces it.
 
     Wherever ``source`` is granted (personal, team or role), ``target_bit`` becomes
     granted too, so nobody who had ``source`` loses access; then ``source`` is removed
-    from every layer. Returns rows changed.
+    from every layer. ``keep_refusals`` leaves an explicit ``False`` in ``target_bit`` alone:
+    where this runs long after the release that retired ``source``, an administrator may have
+    decided it since. Returns rows changed.
     """
 
     def merge(value, _grant_only):
         if not isinstance(value, dict) or source not in value:
             return None
         merged = {k: v for k, v in value.items() if k != source}
-        if value[source] is True:
+        if value[source] is True and not (keep_refusals and value.get(target_bit) is False):
             merged[target_bit] = True
         return merged
 
@@ -206,6 +211,33 @@ PLUGIN_AGENT_MARKET_SPLIT = (
     ("can_import_plugin", "can_install_market_plugin"),
     ("can_add_agent", "can_install_market_agent"),
 )
+def _repair_chat_state(conn: sa.engine.Connection) -> None:
+    if "chat_compaction_states" in table_names(conn):
+        from core.chat.state_repair import repair_chat_state
+
+        repair_chat_state(conn)
+
+
+def _strip_site_hints(conn: sa.engine.Connection) -> None:
+    if "chat_messages" in table_names(conn):
+        strip_site_mode_hint_from_user_messages(conn)
+
+
+_RETIRED_PLAN_MESSAGE = "执行计划类型的定时任务已下线，请改用提示词重新创建任务"
+
+
+def _disable_plan_automations(conn: sa.engine.Connection) -> None:
+    if "scheduled_tasks" in table_names(conn):
+        conn.execute(
+            sa.text(
+                "UPDATE scheduled_tasks SET status = 'disabled', next_run_at = NULL, "
+                "manual_trigger_at = NULL, last_error = :message "
+                "WHERE task_type = 'plan' AND status <> 'disabled'"
+            ),
+            {"message": _RETIRED_PLAN_MESSAGE},
+        )
+
+
 # SQLite twins of alembic data migrations, in migration order. One marker per migration, so a
 # database that already ran an earlier step still runs the later ones.
 _ONCE_STEPS = (
@@ -216,6 +248,14 @@ _ONCE_STEPS = (
     ("data-repair:memperm01", lambda conn: copy_permission_bit(conn, "can_use_evolution", "can_use_memory")),
     ("data-repair:stepscanon01", canonicalize_stored_model_steps),
     ("data-repair:indexslim01", drop_retired_indexes),
+    # Added after the releases that shipped them, so an upgraded database runs them late.
+    ("data-repair:sitehint01", _strip_site_hints),
+    ("data-repair:sitesperm01", copy_lab_permission_to_sites),
+    ("data-repair:planretire", _disable_plan_automations),
+    ("data-repair:consoleperm01", lambda conn: merge_permission_bit(
+        conn, "can_content_manage", "can_system_config", keep_refusals=True)),
+    ("data-repair:fixschema01", clear_json_nulls),
+    ("data-repair:chatstate01", _repair_chat_state),
 )
 
 

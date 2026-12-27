@@ -106,6 +106,7 @@ class PersonalAssignment(Base):
     created_at = Column(UTCDateTime(timezone=True), default=utc_now)
     ended_at = Column(UTCDateTime(timezone=True))
     __table_args__ = (Index("ix_pa_assignment_task", "work_item_id", "status"),
+                      Index("ix_pa_assignment_agent", "agent_id"),
                       Index("ix_pa_assignment_status", "status", "lease_until"))
 
 class PersonalDevice(Base):
@@ -208,6 +209,7 @@ class PersonalSessionOperation(Base):
     created_at = Column(UTCDateTime(timezone=True), default=utc_now)
     __table_args__ = (UniqueConstraint("user_id", "request_key", name="uq_pa_session_request"),
                      Index("ix_pa_session_queue", "device_id", "status", "deadline"),
+                     Index("ix_pa_session_work_item", "work_item_id"),
                      Index("ix_pa_session_started", "created_at",
                            postgresql_where=text("operation = 'chat.send' AND status = 'completed'"),
                            ).ddl_if(dialect="postgresql"))

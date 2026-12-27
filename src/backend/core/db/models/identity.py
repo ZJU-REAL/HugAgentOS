@@ -46,6 +46,16 @@ class UserShadow(Base):
     __table_args__ = (
         Index("idx_users_shadow_user_center_id", "user_center_id"),
         Index("idx_users_shadow_updated_at", "updated_at"),
+        Index("idx_users_shadow_username", "username"),
+        # A local account signs in with its name, so no two local accounts share one. Local means
+        # it is its own user center; names coming from SSO may repeat.
+        Index(
+            "uq_users_shadow_local_username",
+            "username",
+            unique=True,
+            sqlite_where=text("user_center_id = user_id"),
+            postgresql_where=text("user_center_id = user_id"),
+        ),
         # 一个用户中心身份最多一行影子用户：否则"先查后建"在并发下会各建一行，而会话、生成物等
         # 都挂在 user_id 上，认到哪一行就只看得见那一行的数据（见 core.db.identity_dedup）。
         # 局部索引：user_center_id 为空表示尚未绑定，彼此不冲突。
@@ -55,6 +65,15 @@ class UserShadow(Base):
             unique=True,
             sqlite_where=text("user_center_id IS NOT NULL AND user_center_id <> ''"),
             postgresql_where=text("user_center_id IS NOT NULL AND user_center_id <> ''"),
+        ),
+        # 本地账号可以用邮箱登录，邮箱不能重复。只约束本地账号（自己就是自己的用户中心）：同一个人
+        # 用同一邮箱登录两个云端时，桌面库里会有两行影子用户。
+        Index(
+            "uq_users_shadow_local_email",
+            "email",
+            unique=True,
+            sqlite_where=text("user_center_id = user_id"),
+            postgresql_where=text("user_center_id = user_id"),
         ),
     )
 
@@ -119,6 +138,10 @@ class UserFolder(Base):
         CheckConstraint(
             "name NOT LIKE '%/%' AND name <> '.' AND name <> '..'",
             name="user_folders_name_safe",
+        ),
+        Index(
+            "ux_user_folders_name", "user_id", "parent_folder_id", "name", unique=True,
+            postgresql_where=text("deleted_at IS NULL"), sqlite_where=text("deleted_at IS NULL"),
         ),
         Index("idx_user_folders_user_parent", "user_id", "parent_folder_id"),
         Index("idx_user_folders_user_deleted", "user_id", "deleted_at"),

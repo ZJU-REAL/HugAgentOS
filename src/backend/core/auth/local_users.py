@@ -19,11 +19,33 @@ from core.auth.edition import (
 )
 from core.auth.password import hash_password, verify_password
 from core.config.settings import settings
+from core.db.json_merge import merge_json
 from core.db.models import LocalUser, UserShadow
 from core.db.repository import AuditLogRepository, LocalUserRepository, UserRepository
+from core.infra.logging import get_logger
 from core.infra.time import utc_now
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+
+logger = get_logger(__name__)
+
+# Longest value the local_users columns hold, with the name shown to people.
+_REAL_NAME_MAX = (64, "真实姓名")
+_PHONE_MAX = (32, "联系方式")
+_SIGN_IN_REFUSALS = {"disabled": "账号已被禁用", "pending": "账号待审核"}
+
+
+def _too_long(value: Optional[str], limit: tuple[int, str]) -> Optional[str]:
+    size, label = limit
+    return f"{label}长度不能超过 {size} 位" if len((value or "").strip()) > size else None
+
+
+def sign_in_refusal(db: Session, user_id: str) -> Optional[str]:
+    """Why this account may not sign in, whichever way it proved who it is; None when it may.
+
+    An external SSO user without a local account has no status here."""
+    status = db.query(LocalUser.status).filter(LocalUser.user_id == user_id).scalar()
+    return _SIGN_IN_REFUSALS.get(status)
 
 
 @dataclass
@@ -54,6 +76,7 @@ class LocalUserService:
     def _validate_account_fields(
         self, *, username: str, nickname: str, email: Optional[str], password: str,
         require_nickname: bool, require_email: bool, status: Optional[str] = None,
+        real_name: Optional[str] = None, phone: Optional[str] = None,
     ) -> Optional[str]:
         if not username:
             return "账号不能为空"
@@ -67,15 +90,29 @@ class LocalUserService:
             return "邮箱不能为空"
         if email and not EMAIL_PATTERN.match(email):
             return "邮箱格式不正确"
+        if err := _too_long(real_name, _REAL_NAME_MAX) or _too_long(phone, _PHONE_MAX):
+            return err
         if len(password) < settings.auth.password_min_length:
             return f"密码长度至少 {settings.auth.password_min_length} 位"
         if status is not None and status not in ("active", "disabled", "pending"):
             return "状态不合法"
+        return self._taken(username, email)
+
+    def _taken(self, username: str, email: Optional[str]) -> Optional[str]:
         if self.db.query(UserShadow).filter(UserShadow.username == username).first() is not None:
             return "账号已被占用"
         if email and self.db.query(UserShadow).filter(UserShadow.email == email).first() is not None:
             return "邮箱已被使用"
         return None
+
+    def _creation_failed(self, verb: str, username: str, email: Optional[str], error: Exception) -> RegisterResult:
+        """Roll back and say why without the database's own words: they hold the SQL and its
+        parameters, the password hash among them."""
+        self.db.rollback()
+        if isinstance(error, IntegrityError) and (taken := self._taken(username, email)):
+            return RegisterResult(False, taken)  # another request took it after our check
+        logger.error("local_account_create_failed", username=username, error_type=type(error).__name__)
+        return RegisterResult(False, f"{verb}失败，请稍后重试")
 
     def _insert_local_shadow(self, user_id: str, username: str, email: Optional[str]) -> None:
         self.db.add(UserShadow(
@@ -116,7 +153,7 @@ class LocalUserService:
 
         if err := self._validate_account_fields(
             username=username, nickname=nickname, email=email, password=password,
-            require_nickname=True, require_email=True,
+            require_nickname=True, require_email=True, real_name=real_name, phone=phone,
         ):
             return RegisterResult(False, err)
 
@@ -144,8 +181,7 @@ class LocalUserService:
             self._audit_user(user_id, "user.register_local", {"invite_code": cred_id})
             self.db.commit()
         except Exception as exc:  # noqa: BLE001
-            self.db.rollback()
-            return RegisterResult(False, f"注册失败：{exc}")
+            return self._creation_failed("注册", username, email, exc)
         return RegisterResult(True, "注册成功", user_id=user_id, user_info=self._build_user_info(user_id, username))
 
     def create_by_admin(
@@ -164,7 +200,7 @@ class LocalUserService:
 
         if err := self._validate_account_fields(
             username=username, nickname=nickname, email=email, password=password,
-            require_nickname=False, require_email=False, status=status,
+            require_nickname=False, require_email=False, status=status, real_name=real_name, phone=phone,
         ):
             return RegisterResult(False, err)
         if not validate_account_scope(self.db, scope_id):
@@ -189,8 +225,7 @@ class LocalUserService:
             })
             self.db.commit()
         except Exception as exc:  # noqa: BLE001
-            self.db.rollback()
-            return RegisterResult(False, f"创建失败：{exc}")
+            return self._creation_failed("创建", username, email, exc)
         return RegisterResult(True, "创建成功", user_id=user_id, user_info=self._build_user_info(user_id, username))
 
     def _unique_username(self, base: str) -> str:
@@ -253,10 +288,8 @@ class LocalUserService:
         if not row:
             return LoginResult(False, "账号或密码错误")
         local, shadow = row
-        if local.status == "disabled":
-            return LoginResult(False, "账号已被禁用")
-        if local.status == "pending":
-            return LoginResult(False, "账号待审核")
+        if refusal := _SIGN_IN_REFUSALS.get(local.status):
+            return LoginResult(False, refusal)
         if not verify_password(password, local.password_hash):
             return LoginResult(False, "账号或密码错误")
         return LoginResult(
@@ -281,10 +314,11 @@ class LocalUserService:
         local.password_hash = hash_password(new_password)
         local.password_updated_at = local.updated_at = now
         if shadow is not None:
-            meta = dict(shadow.extra_data or {})
-            meta.pop("must_change_password", None)
-            shadow.extra_data, shadow.updated_at = meta, now
+            shadow.updated_at = now
+            merge_json(self.db, UserShadow.extra_data, UserShadow.user_id == user_id, {}, remove=("must_change_password",))
         self.db.commit()
+        if shadow is not None:
+            self.db.refresh(shadow)
         return LoginResult(True, "密码修改成功", user_id=user_id)
 
     def _build_user_info(
@@ -311,7 +345,9 @@ class LocalUserService:
         """Edit a user's basic info from the Config console (local and external SSO users)."""
         from core.auth import user_profile
 
-        shadow = self.user_repo.get_by_id(user_id)
+        # The stored override is read, changed and written back: hold the row meanwhile.
+        shadow = (self.db.query(UserShadow).filter(UserShadow.user_id == user_id)
+                  .populate_existing().with_for_update().first())
         if not shadow:
             return LoginResult(False, "用户不存在")
         local = self.local_repo.get(user_id)
@@ -319,8 +355,8 @@ class LocalUserService:
         updates: Dict[str, Optional[str]] = {}
         for field_name, raw_val, max_len, label in (
             ("nickname", nickname, 32, "用户名"),
-            ("real_name", real_name, 64, "真实姓名"),
-            ("phone", phone, 32, "联系方式"),
+            ("real_name", real_name, *_REAL_NAME_MAX),
+            ("phone", phone, *_PHONE_MAX),
         ):
             if raw_val is None:
                 continue
@@ -350,24 +386,24 @@ class LocalUserService:
                 setattr(local, k, v)
             local.updated_at = now
         else:
-            meta = dict(shadow.extra_data or {})
-            override = user_profile.admin_profile(meta)
+            override = user_profile.admin_profile(shadow.extra_data)
             override.update(updates)
             if email_changed:
                 override["email"] = new_email
-            meta[ADMIN_PROFILE_KEY] = override
-            shadow.extra_data = meta
         if email_changed:
             shadow.email = new_email
         shadow.updated_at = now
 
         changed = list(updates) + (["email"] if email_changed else [])
         try:
+            if local is None:
+                merge_json(self.db, UserShadow.extra_data, UserShadow.user_id == user_id, {ADMIN_PROFILE_KEY: override})
             self._audit_user(user_id, "user.update_admin", {"updated_by": actor or "config_admin", "fields": changed})
             self.db.commit()
         except IntegrityError:
             self.db.rollback()
             return LoginResult(False, "邮箱已被使用")
+        self.db.refresh(shadow)
         return LoginResult(True, "已更新", user_id=user_id)
 
     def update_profile(
@@ -384,6 +420,9 @@ class LocalUserService:
                 return LoginResult(False, "用户名不能为空")
             if len(nickname) > 32:
                 return LoginResult(False, "用户名长度不能超过 32 位")
+        if err := _too_long(real_name, _REAL_NAME_MAX) or _too_long(phone, _PHONE_MAX):
+            return LoginResult(False, err)
+        if nickname is not None:
             local.nickname = nickname
         if real_name is not None:
             local.real_name = real_name.strip() or None

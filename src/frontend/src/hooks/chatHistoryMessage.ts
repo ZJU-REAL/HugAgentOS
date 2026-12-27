@@ -223,6 +223,7 @@ export function parseHistoryMessage(m: any): ForkedHistoryMessage {
     ts: m.created_at ? parseServerTime(m.created_at) : Date.now(),
     toolCalls,
     segments,
+    ...(m.role !== 'assistant' && m.metadata?.steer === true && { steer: true }),
     ...(storedThinking?.length ? { thinking: storedThinking } : {}),
     ...(histCitations && histCitations.length > 0 && { citations: histCitations }),
     ...(histFollowUps && histFollowUps.length > 0 && { followUpQuestions: histFollowUps }),

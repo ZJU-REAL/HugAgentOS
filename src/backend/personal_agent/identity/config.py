@@ -25,8 +25,12 @@ def user_config(db, uid):
     return db.scalar(select(PersonalAgent.config).where(PersonalAgent.user_id == str(uid))) or {}
 
 def locked_agent(db, uid):
-    """The owner's agent row, locked: several writers share its config document."""
-    row = db.scalar(select(PersonalAgent).where(PersonalAgent.user_id == str(uid)).with_for_update().execution_options(populate_existing=True))
+    """The owner's agent row, locked: several writers share its config document.
+
+    Every transaction takes its locks in one order: agent, Assignment, task, conversation. The lock is
+    FOR NO KEY UPDATE, on tasks too: a row added that references the agent or the task (an inbox row, a
+    message link) takes a key-share lock on it, whatever its transaction holds, and must not wait."""
+    row = db.scalar(select(PersonalAgent).where(PersonalAgent.user_id == str(uid)).with_for_update(key_share=True).execution_options(populate_existing=True))
     if row is None: raise LookupError("Personal Agent not found")
     return row
 

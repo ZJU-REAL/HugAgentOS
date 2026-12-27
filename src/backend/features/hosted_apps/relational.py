@@ -68,6 +68,18 @@ def table_definition(app: dict, name: str) -> TableDefinition:
     return TableDefinition.model_validate(definition)
 
 
+def _storable(text: str, *, nul: bool = False) -> bool:
+    """Whether the text can be written and sent back: half a surrogate pair cannot, and a NUL
+    only inside JSON, where it is stored escaped."""
+    if not nul and "\x00" in text:
+        return False
+    try:
+        text.encode()
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def validated_row(definition: TableDefinition, payload: dict, *, partial=False) -> dict:
     fields = {c.name: c for c in definition.columns}
     if set(payload) - set(fields):
@@ -85,6 +97,8 @@ def validated_row(definition: TableDefinition, payload: dict, *, partial=False) 
                 raise HTTPException(
                     422, f"{name} must be text of at most {field.max_length} characters"
                 )
+            if not _storable(value):
+                raise HTTPException(422, f"{name} contains characters that cannot be stored")
         elif field.type == "integer":
             if type(value) is not int or not -(2**31) <= value < 2**31:
                 raise HTTPException(422, f"{name} must be a 32-bit integer")
@@ -105,6 +119,8 @@ def validated_row(definition: TableDefinition, payload: dict, *, partial=False) 
                 if not isinstance(value, (dict, list)):
                     raise ValueError()
                 if len(json.dumps(value, allow_nan=False).encode()) > 16384:
+                    raise ValueError()
+                if not _storable(json.dumps(value, ensure_ascii=False), nul=True):
                     raise ValueError()
             except (ValueError, TypeError):
                 raise HTTPException(422, f"{name} must be a bounded JSON object or array")

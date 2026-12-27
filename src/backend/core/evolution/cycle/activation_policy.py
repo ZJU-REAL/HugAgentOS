@@ -11,7 +11,15 @@ def capture_previous(db, skill_id: str) -> Optional[Dict[str, Any]]:
     """Snapshot the current state so rollback has a concrete target."""
     from core.db.models import AdminSkill
 
-    row = db.query(AdminSkill).filter(AdminSkill.skill_id == skill_id).first()
+    # Locked: activating and undoing the same skill take turns, so neither snapshots or restores
+    # around the other.
+    row = (
+        db.query(AdminSkill)
+        .filter(AdminSkill.skill_id == skill_id)
+        .populate_existing()
+        .with_for_update()
+        .first()
+    )
     if row is None:
         return None
     return {
@@ -25,6 +33,119 @@ def capture_previous(db, skill_id: str) -> Optional[Dict[str, Any]]:
         "extra_files": dict(row.extra_files or {}),
         "is_enabled": bool(row.is_enabled),
     }
+
+
+def lock_candidate(db, candidate_id: str):
+    """The candidate, locked until commit, unless it has been rejected, undone or retired."""
+    from core.db.models.evolution import EvolutionCandidate
+    from core.evolution.constants import TERMINAL_STAGES
+
+    candidate = (
+        db.query(EvolutionCandidate)
+        .filter(EvolutionCandidate.candidate_id == candidate_id)
+        .populate_existing()
+        .with_for_update()
+        .first()
+    )
+    if candidate is None:
+        raise activation_types.ActivationError("candidate_not_found", f"候选不存在: {candidate_id}")
+    if candidate.status in TERMINAL_STAGES:
+        raise activation_types.ActivationError(
+            "candidate_closed", f"候选已被拒绝、撤销或退役（当前 {candidate.status}），不能再启用"
+        )
+    return candidate
+
+
+def lock_release(db, release_id: str):
+    """``(release, candidate)``, locked until commit in the order activation locks them."""
+    from core.db.models.evolution import EvolutionCandidate, EvolutionRelease
+
+    candidate_id = (
+        db.query(EvolutionRelease.candidate_id)
+        .filter(EvolutionRelease.release_id == release_id)
+        .scalar()
+    )
+    if candidate_id is None:
+        raise activation_types.ActivationError("release_not_found", f"发布记录不存在: {release_id}")
+    candidate, release = (
+        db.query(model).filter(key == value).populate_existing().with_for_update().first()
+        for model, key, value in (
+            (EvolutionCandidate, EvolutionCandidate.candidate_id, candidate_id),
+            (EvolutionRelease, EvolutionRelease.release_id, release_id),
+        )
+    )
+    return release, candidate
+
+
+def standing_release(db, target_kind: str, asset_id: str):
+    """The release that describes the asset now: the newest one that was not undone."""
+    from core.db.models.evolution import EvolutionRelease
+    from core.evolution.constants import UNDONE_STAGES
+
+    return (
+        db.query(EvolutionRelease)
+        .filter(
+            EvolutionRelease.target_kind == target_kind,
+            EvolutionRelease.target_asset_id == asset_id,
+            EvolutionRelease.stage.notin_(UNDONE_STAGES),
+        )
+        .order_by(EvolutionRelease.created_at.desc())
+        .first()
+    )
+
+
+def released_to_others(db, candidate_id: str) -> bool:
+    """Whether the candidate is live or ramping for more than one consenting user."""
+    from core.db.models.evolution import EvolutionRelease
+    from core.evolution.constants import TERMINAL_STAGES
+
+    scopes = db.query(EvolutionRelease.scope_filter).filter(
+        EvolutionRelease.candidate_id == candidate_id, EvolutionRelease.stage.notin_(TERMINAL_STAGES)
+    )
+    return any(not (scope or {}).get("owner_user_id") for (scope,) in scopes)
+
+
+def check_newest(db, release) -> None:
+    """Refuse to move a release once a newer one has taken over its asset."""
+    newest = standing_release(db, release.target_kind, release.target_asset_id)
+    if newest is not None and newest.release_id != release.release_id:
+        raise activation_types.ActivationError(
+            "newer_release_exists", f"该资产之后又有新的发布 {newest.release_id}，请先撤销它"
+        )
+
+
+def check_releasable(db, candidate, target_kind: str, asset_id: str, *, beside_trial: bool = False) -> None:
+    """Refuse what this candidate already released, and a second release beside one in flight
+    (``beside_trial``: a retirement may cut a trial short)."""
+    from core.evolution.constants import IN_FLIGHT_STAGES
+
+    standing = standing_release(db, target_kind, asset_id)
+    if standing is None:
+        return
+    if standing.stage in IN_FLIGHT_STAGES and not beside_trial:
+        raise _in_flight(f"{standing.release_id}（{standing.stage}）")
+    if standing.candidate_id == candidate.candidate_id:
+        raise activation_types.ActivationError(
+            "already_released", f"该候选已经启用，发布记录 {standing.release_id}"
+        )
+
+
+def _in_flight(which: str = "") -> activation_types.ActivationError:
+    return activation_types.ActivationError("release_in_flight", f"该资产已有进行中的发布 {which}".strip())
+
+
+def commit_release(db) -> None:
+    """Commit a new release; a concurrent one for the same asset loses on the unique index."""
+    from sqlalchemy.exc import IntegrityError
+
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        # Named by PostgreSQL; SQLite names the columns instead.
+        if "uq_evolution_releases_in_flight" in str(exc.orig) or "evolution_releases.target_asset_id" in str(exc.orig):
+            raise _in_flight() from exc
+        raise
 
 
 def is_frozen(db) -> bool:
@@ -57,12 +178,15 @@ def skill_layer_state(db) -> Tuple[Optional[datetime], int]:
     from core.evolution.constants import ACTIVE, IN_FLIGHT_STAGES
 
     last_row = (
-        db.query(EvolutionRelease.created_at)
+        db.query(EvolutionRelease.stage_started_at)
         .filter(
             EvolutionRelease.target_kind == "skill",
             EvolutionRelease.stage == ACTIVE,
+            # One user enabling a skill for themself does not move the fleet.
+            EvolutionRelease.scope_filter["owner_user_id"].as_string().is_(None),
+            EvolutionRelease.stage_started_at.isnot(None),
         )
-        .order_by(EvolutionRelease.created_at.desc())
+        .order_by(EvolutionRelease.stage_started_at.desc())
         .first()
     )
     in_flight = (

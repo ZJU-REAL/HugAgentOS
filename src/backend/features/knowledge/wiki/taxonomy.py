@@ -65,6 +65,7 @@ def plan_taxonomy(
     if not items:
         return {}
     existing = _format_existing_folders(db, kb_id)
+    db.commit()  # 规划要等模型，别让事务一直开着
     assignments: Dict[str, List[str]] = {}
     for start in range(0, len(items), _MAX_ITEMS_PER_CALL):
         window = items[start : start + _MAX_ITEMS_PER_CALL]

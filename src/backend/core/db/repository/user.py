@@ -5,6 +5,7 @@ from typing import Any, Dict, Optional
 from core.db.models import LocalUser, UserShadow
 from core.db.repository._crud import create_record, update_record
 from core.infra.time import utc_now
+from sqlalchemy import case
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -53,7 +54,14 @@ class LocalUserRepository:
         return self.db.query(LocalUser).filter(LocalUser.user_id == user_id).first()
 
     def _get_joined(self, condition) -> Optional[tuple[LocalUser, UserShadow]]:
-        row = self.db.query(LocalUser, UserShadow).join(UserShadow, LocalUser.user_id == UserShadow.user_id).filter(condition).first()
+        # An SSO account may share a local account's name; only the local one signs in with it
+        # (it is its own user center, see uq_users_shadow_local_username).
+        row = (
+            self.db.query(LocalUser, UserShadow).join(UserShadow, LocalUser.user_id == UserShadow.user_id)
+            .filter(condition)
+            .order_by(case((UserShadow.user_center_id == UserShadow.user_id, 0), else_=1), UserShadow.created_at)
+            .first()
+        )
         return tuple(row) if row is not None else None
 
     def get_by_username(self, username: str) -> Optional[tuple[LocalUser, UserShadow]]:

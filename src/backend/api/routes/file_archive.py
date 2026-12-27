@@ -39,6 +39,7 @@ def _source(file_id, user, db, *, audit: bool = True):
     )
     if item.get("size", 0) > MAX_ARCHIVE_BYTES:
         raise HTTPException(413, detail="archive_too_large")
+    db.rollback()  # everything needed is read: no transaction stays open during the download
     try:
         with tempfile.TemporaryDirectory(prefix="archive-source-") as folder:
             local = item.get("path")

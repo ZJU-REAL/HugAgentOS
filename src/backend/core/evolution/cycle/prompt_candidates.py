@@ -79,15 +79,22 @@ def active_prompt_fragments() -> List[str]:
     """
     try:
         from core.db.engine import SessionLocal as _Session
+        from core.db.models.evolution import EvolutionCandidate as _Candidate
         from core.db.models.evolution import EvolutionRelease as _Release
 
         with _Session() as db:
             rows = (
-                db.query(_Release)
+                db.query(_Candidate.ir)
+                .join(_Release, _Release.candidate_id == _Candidate.candidate_id)
                 .filter(_Release.target_kind == "prompt", _Release.stage == "active")
                 .all()
             )
-        return [str(row.target_asset_id) for row in rows]
+        return [
+            str(change["fragment"])
+            for (ir,) in rows
+            for change in (ir or {}).get("changes") or []
+            if change.get("fragment")
+        ]
     except Exception as exc:  # noqa: BLE001
         logger.debug("[evolution-loop] active prompt fragments unavailable: %s", exc)
         return []

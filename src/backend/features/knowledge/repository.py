@@ -113,10 +113,3 @@ class KBRepository:
         for status, count in query.group_by(KBDocument.indexing_status).all():
             counts[classify_document_status(status)] += int(count or 0)
         return counts
-
-    def create_document(self, document_data: Dict[str, Any]) -> KBDocument:
-        document = KBDocument(**document_data)
-        self.db.add(document)
-        self.db.commit()
-        self.db.refresh(document)
-        return document

@@ -33,6 +33,10 @@ config.set_main_option("sqlalchemy.url", settings.db.url.replace("%", "%%"))
 
 target_metadata = Base.metadata
 
+# A statement that cannot get its lock gives up instead of queueing: everything that arrives
+# after a waiting ALTER TABLE waits behind it. The entrypoint retries.
+_LOCK_TIMEOUT = "10s"
+
 
 def run_migrations_offline() -> None:
     """Emit the migration SQL to the script output from the URL alone, without a DBAPI."""
@@ -51,18 +55,32 @@ def run_migrations_offline() -> None:
         context.run_migrations()
 
 
+def _connect_args() -> dict:
+    args = utc_connect_args(settings.db.url)
+    if "options" in args:
+        args["options"] += f" -c lock_timeout={_LOCK_TIMEOUT}"
+    return args
+
+
 def run_migrations_online() -> None:
-    """Run migrations on a live connection."""
+    """Run migrations on a live connection, committing after each one.
+
+    One transaction for the whole chain would hold every table lock until the last revision
+    and throw away minutes of finished work when a late one fails.
+    """
     connectable = engine_from_config(
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
-        connect_args=utc_connect_args(settings.db.url),
+        connect_args=_connect_args(),
     )
 
     with connectable.connect() as connection:
         context.configure(
-            connection=connection, target_metadata=target_metadata, render_item=render_utc_type
+            connection=connection,
+            target_metadata=target_metadata,
+            render_item=render_utc_type,
+            transaction_per_migration=True,
         )
 
         with context.begin_transaction():

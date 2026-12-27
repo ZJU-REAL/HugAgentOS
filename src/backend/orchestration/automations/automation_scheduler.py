@@ -1,12 +1,17 @@
 """Bounded dispatch of durable automation invocations."""
 import asyncio
 import contextlib
+from datetime import timedelta
 
 from core.infra.logging import get_logger
+from core.infra.time import utc_now
 
 logger = get_logger(__name__)
 POLL_INTERVAL_SECONDS = 3
-MAX_EXECUTIONS = 8
+# New runs start while fewer than this many began within the window. A run that lasts longer
+# is only observed from then on, so long ones cannot keep every other task from starting.
+_MAX_STARTING = 8
+_STARTING_WINDOW = timedelta(minutes=10)
 REDIS_LOCK_PREFIX = "jx:auto:lock:"
 
 
@@ -40,12 +45,11 @@ class AutomationScheduler:
     @staticmethod
     def _pending():
         from core.db.engine import SessionLocal
-        from features.automation.admission import admit, candidates
+        from features.automation.admission import admit, candidates, starting
 
         with SessionLocal() as db:
-            pending = candidates(db, MAX_EXECUTIONS)
-            admitted = admit(db, max(0, MAX_EXECUTIONS - len(pending)))
-            return candidates(db, MAX_EXECUTIONS) if admitted else pending
+            admit(db, _MAX_STARTING - starting(db, utc_now() - _STARTING_WINDOW))
+            return candidates(db)
 
     async def _poll_loop(self):
         while self._running:
@@ -56,12 +60,7 @@ class AutomationScheduler:
             await asyncio.sleep(POLL_INTERVAL_SECONDS)
 
     async def _dispatch_pending(self):
-        capacity = MAX_EXECUTIONS - len(self._executions)
-        if capacity <= 0:
-            return
         for task_id in await asyncio.to_thread(self._pending):
-            if len(self._executions) >= MAX_EXECUTIONS:
-                break
             if not await self._acquire_lock(task_id):
                 continue
             task = asyncio.create_task(self.execute_task(task_id))

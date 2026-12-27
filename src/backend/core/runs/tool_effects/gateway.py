@@ -211,7 +211,8 @@ class ToolEffectGateway:
                 )
             except (asyncio.CancelledError, errors.ToolOutcomeUnknown):
                 with suppress(Exception):
-                    self.journal.abandon_invocation_claim(
+                    await asyncio.to_thread(
+                        self.journal.abandon_invocation_claim,
                         decision.effect_id,
                         run_owner=owner,
                         claim_owner=claim_owner,
@@ -219,7 +220,8 @@ class ToolEffectGateway:
                 raise
             except Exception as exc:
                 with suppress(Exception):
-                    self.journal.abandon_invocation_claim(
+                    await asyncio.to_thread(
+                        self.journal.abandon_invocation_claim,
                         decision.effect_id,
                         run_owner=owner,
                         claim_owner=claim_owner,

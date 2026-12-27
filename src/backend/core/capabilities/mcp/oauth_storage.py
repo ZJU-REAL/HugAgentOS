@@ -5,6 +5,7 @@ import time
 from typing import Any, Dict, Optional
 from core.db.engine import SessionLocal
 from core.db.models import AdminMcpServer
+from core.db.threads import run_db
 from core.capabilities.mcp.management import decrypt_mcp_headers, encrypt_mcp_headers, mcp_oauth_bundle_storage_key, validate_remote_mcp_url
 from mcp.client.auth import OAuthClientProvider, TokenStorage
 from mcp.shared.auth import OAuthClientInformationFull, OAuthClientMetadata, OAuthMetadata, OAuthToken, ProtectedResourceMetadata
@@ -36,7 +37,7 @@ class OAuthBundleStorage(TokenStorage):
         self.bundle["expires_at"] = (
             time.time() + int(tokens.expires_in) if tokens.expires_in is not None else None
         )
-        self._persist()
+        await run_db(self._persist)
 
     async def get_client_info(self) -> OAuthClientInformationFull | None:
         raw = self.bundle.get("client_info")
@@ -44,7 +45,7 @@ class OAuthBundleStorage(TokenStorage):
 
     async def set_client_info(self, client_info: OAuthClientInformationFull) -> None:
         self.bundle["client_info"] = _dump(client_info)
-        self._persist()
+        await run_db(self._persist)
 
     def capture_context(self, provider: OAuthClientProvider) -> Dict[str, Any]:
         context = provider.context
@@ -63,7 +64,9 @@ class OAuthBundleStorage(TokenStorage):
         db = SessionLocal()
         try:
             row = (
-                db.query(AdminMcpServer).filter(AdminMcpServer.server_id == self.server_id).first()
+                # An administrator may be editing the other headers of this row.
+                db.query(AdminMcpServer).filter(AdminMcpServer.server_id == self.server_id)
+                .with_for_update().first()
             )
             if not row:
                 return

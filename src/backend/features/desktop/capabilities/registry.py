@@ -354,6 +354,11 @@ def component_edges() -> Dict[str, List[str]]:
 def begin_transaction(install_id_: str, target_generation: int) -> str:
     tx_id = uuid.uuid4().hex
     with _session() as s:
+        # A new attempt supersedes the failed ones before it.
+        s.query(DeviceCapabilityTransaction).filter(
+            DeviceCapabilityTransaction.install_id == install_id_,
+            DeviceCapabilityTransaction.phase == "failed",
+        ).delete(synchronize_session=False)
         s.add(
             DeviceCapabilityTransaction(
                 tx_id=tx_id,
@@ -381,13 +386,22 @@ def advance_transaction(
         if inventory is not None:
             row.file_inventory = list(inventory)
         row.error = error
+        if phase == "committed":
+            # The log explains unfinished work; this commit settles what came before it.
+            s.query(DeviceCapabilityTransaction).filter(
+                DeviceCapabilityTransaction.install_id == row.install_id,
+                DeviceCapabilityTransaction.tx_id != tx_id,
+                DeviceCapabilityTransaction.phase.in_(("committed", "failed")),
+            ).delete(synchronize_session=False)
         s.flush()
 
-def open_transactions() -> List[Dict[str, Any]]:
+def open_transactions(install_id_: Optional[str] = None) -> List[Dict[str, Any]]:
     with _session() as s:
         rows = s.query(DeviceCapabilityTransaction).filter(
             DeviceCapabilityTransaction.phase.in_(("staged", "published"))
         )
+        if install_id_ is not None:
+            rows = rows.filter(DeviceCapabilityTransaction.install_id == install_id_)
         return [
             {
                 "tx_id": r.tx_id,

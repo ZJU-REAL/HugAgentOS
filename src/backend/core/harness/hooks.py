@@ -347,8 +347,10 @@ class HookBus:
                     terminal = Decision.reject(f"hook {spec.name} failed: {exc}")
             latency_ms = int((time.monotonic() - started) * 1_000)
             executed.append(spec.name)
-            usage.append(
-                UsageAttempt(
+            # The stage event below lists every hook; a usage row adds something only when the
+            # hook failed or spent model tokens.
+            if status != "success" or decision.usage != AttemptUsage():
+                usage.append(UsageAttempt(
                     run_id=current.run_id,
                     kind="hook",
                     operation_name=spec.name,
@@ -356,8 +358,7 @@ class HookBus:
                     latency_ms=latency_ms,
                     usage=decision.usage,
                     metadata={"stage": current.stage.value},
-                )
-            )
+                ))
             attempts.append(
                 {
                     "hook": spec.name,
@@ -382,7 +383,7 @@ class HookBus:
         Both are written by the background observation writer; the stage never
         waits for the database and a failed write cannot change its outcome.
         """
-        if self.usage_recorder is not None and current.run_id:
+        if usage and self.usage_recorder is not None and current.run_id:
             observation_writer().submit(self.usage_recorder, record_attempt_batch, current.run_id, usage)
         await self.event_sink.publish(
             Event.create(

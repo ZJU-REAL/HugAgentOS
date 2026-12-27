@@ -12,6 +12,7 @@ from core.config.store.system_config import SystemConfigService
 from core.db.engine import SessionLocal
 from core.evolution.constants import LOOP_ENABLED_KEY
 from core.infra.time import utc_now as _now
+from sqlalchemy import literal
 
 logger = logging.getLogger(__name__)
 
@@ -41,11 +42,26 @@ def loop_enabled() -> bool:
 
 
 def _episode_count() -> int:
+    """New minable episodes since this process last ran a cycle, counted no further than a cycle needs.
+
+    Before its first cycle a process counts from its own start: a restart is not new evidence, and
+    the nightly run covers whatever was left.
+    """
     from core.db.models.evolution import EvolutionEpisode
     from core.evolution.constants import PRIVACY_PRIVATE
 
+    state = process_state()
+    with state.state_lock:
+        since = state.last_cycle_at or state.started_at
     with SessionLocal() as db:
-        return db.query(EvolutionEpisode).filter(EvolutionEpisode.privacy_class != PRIVACY_PRIVATE).count()
+        # Spelled out in the statement, so the partial index over these rows always applies.
+        private = literal(PRIVACY_PRIVATE, literal_execute=True)
+        return len(
+            db.query(EvolutionEpisode.episode_id)
+            .filter(EvolutionEpisode.privacy_class != private, EvolutionEpisode.created_at > since)
+            .limit(MIN_NEW_EPISODES)
+            .all()
+        )
 
 
 def _claim_window(name: str) -> bool:
@@ -87,7 +103,7 @@ def should_trigger(*, now: Optional[datetime] = None) -> Tuple[bool, str]:
     with state.state_lock:
         if state.running:
             return False, "cycle_already_running"
-        last_at, last_count = state.last_cycle_at, state.last_cycle_episode_count
+        last_at = state.last_cycle_at
 
     moment = now or _now()
     if last_at is not None:
@@ -96,23 +112,21 @@ def should_trigger(*, now: Optional[datetime] = None) -> Tuple[bool, str]:
             return False, f"debounce:{int(DEBOUNCE_SECONDS - elapsed)}s"
 
     try:
-        total = _episode_count()
+        new_since = _episode_count()
     except Exception as exc:
         logger.debug("[evo-trigger] episode count failed: %s", exc)
         return False, "count_unavailable"
 
-    new_since = total - last_count
     if new_since < MIN_NEW_EPISODES:
         return False, f"insufficient_new_evidence:{new_since}/{MIN_NEW_EPISODES}"
     return True, f"ready:{new_since}_new_episodes"
 
 
-def _mark_started(total: int, *, now: Optional[datetime] = None) -> None:
+def _mark_started(*, now: Optional[datetime] = None) -> None:
     state = process_state()
     with state.state_lock:
         state.running = True
         state.last_cycle_at = now or _now()
-        state.last_cycle_episode_count = total
 
 
 def _mark_finished() -> None:
@@ -128,12 +142,7 @@ def run_cycle_if_due(*, limit: int = 400) -> Optional[Dict[str, Any]]:
         logger.debug("[evo-trigger] skipped: %s", reason)
         return None
 
-    try:
-        total = _episode_count()
-    except Exception:
-        total = process_state().last_cycle_episode_count
-
-    _mark_started(total)
+    _mark_started()
     try:
         if not _claim_window("fleet"):
             logger.debug("[evo-trigger] another worker is running this cycle")
@@ -203,7 +212,7 @@ def status() -> Dict[str, Any]:
     due, reason = should_trigger()
     state = process_state()
     with state.state_lock:
-        last_at, last_count = state.last_cycle_at, state.last_cycle_episode_count
+        last_at = state.last_cycle_at
     return {
         "enabled": AUTO_TRIGGER_ENABLED,
         "due": due,
@@ -211,7 +220,6 @@ def status() -> Dict[str, Any]:
         "min_new_episodes": MIN_NEW_EPISODES,
         "debounce_seconds": DEBOUNCE_SECONDS,
         "last_cycle_at": last_at.isoformat() if last_at else None,
-        "episodes_at_last_cycle": last_count,
     }
 
 
@@ -219,7 +227,7 @@ def reset_for_tests() -> None:
     state = process_state()
     with state.state_lock:
         state.last_cycle_at = None
-        state.last_cycle_episode_count = 0
+        state.started_at = _now()
         state.running = False
         state.personal_last_run.clear()
 
@@ -229,7 +237,7 @@ class TriggerState:
     state_lock: object = field(default_factory=threading.Lock)
     personal_last_run: Dict[str, datetime] = field(default_factory=dict)
     last_cycle_at: Optional[datetime] = None
-    last_cycle_episode_count: int = 0
+    started_at: datetime = field(default_factory=_now)
     running: object = False
 
 

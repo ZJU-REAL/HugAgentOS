@@ -118,8 +118,11 @@ class ProjectSourceService:
             local_path=((project.extra_data or {}).get("local") or {}).get("path"),
         )
 
-    def authorized_project(self, project_id: str, actor: str, *, write: bool):
-        if write:
+    def authorized_project(self, project_id: str, actor: str, *, write: bool, lock: bool = True):
+        """``lock=False`` checks write access without taking the project's row lock, for a caller that
+        goes on to wait for the account's space lock: writers take that one first."""
+        lock = write and lock
+        if lock:
             reserve_sqlite_writer(self.db)
         query = (
             self.db.query(Project)
@@ -129,7 +132,7 @@ class ProjectSourceService:
             )
             .populate_existing()
         )
-        if write:
+        if lock:
             query = query.with_for_update()
         project = query.first()
         level = resolve_project_permission(self.db, actor, project) if project else "none"
@@ -190,28 +193,29 @@ class ProjectSourceService:
         *, revisions: dict[str, str] | None = None,
     ) -> list[dict]:
         from core.files.spaces.leases import space_lock
-        from core.files.spaces.projects import project_entries, project_location, source_path
+        from core.files.spaces.projects import project_location, source_path
         from core.files.spaces.tree import ensure_parents_of
         from core.files.storage.parallel import each
         with space_lock(actor, engine=self.db.get_bind()):
             self.db.expire_all()
             project = self.authorized_project(project_id, actor, write=True)
             storage = get_storage()
-            entries = project_entries(self.db, project, storage)
-            total = sum(entry["size_bytes"] for entry in entries)
-            known = {entry["storage_key"]: entry["size_bytes"] for entry in entries}
+            total = ProjectFileService(self.db).capacity_used(project)
             prepared, seen = [], set()
             root = project_location(self.db, project)[2]
             keys = [root + source_path(path) for path, _ in files]
             ensure_parents_of(storage, keys)
 
-            def is_directory(key):
+            def existing_size(key):
+                """Size of the file at ``key``, None when there is none."""
                 existing = storage.stat_object(key)
-                return bool((existing and existing.is_directory)
-                            or storage.list_directory(key + "/", limit=1).entries)
+                if (existing and existing.is_directory) or storage.list_directory(key + "/", limit=1).entries:
+                    raise HTTPException(409, "源码路径已有文件夹")
+                return existing.size if existing else None
 
-            if any(each(is_directory, dict.fromkeys(keys))):
-                raise HTTPException(409, "源码路径已有文件夹")
+            unique = list(dict.fromkeys(keys))
+            sizes = dict(zip(unique, each(existing_size, unique)))
+            known = {key: size for key, size in sizes.items() if size is not None}
             # Same per-file cap as the user's uploads (role / team / user permission).
             from core.auth.capabilities import enforce_upload_limit
             enforce_upload_limit(self.db, actor, "my_space_upload_limit_mb",

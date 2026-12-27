@@ -2,6 +2,7 @@ import { Check, ChevronRight, Ellipsis, FolderOpen, FolderPlus, Plus, SquarePen 
 import { Dropdown, type MenuProps } from 'antd';
 import { AnimatePresence } from 'motion/react';
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { loadMoreSessions, useSessionPages } from '../../hooks/sessionPages';
 import { useIsMobileViewport } from '../../hooks/useIsMobileViewport';
 import { t } from '../../i18n';
 import { useLocation } from 'react-router';
@@ -16,6 +17,7 @@ import type { ChatItem } from '../../types';
 import { daysAgo } from '../../utils/listTime';
 import { LAYOUT_ANIM_MAX_ITEMS } from '../../utils/motionTokens';
 import { pickLocalFolder } from '../desktop/hybrid/localPlane';
+import { ContinuousLoadSentinel } from '../common';
 import CreateProjectModal from '../projects/CreateProjectModal';
 import { ChatSidebarItem } from './ChatSidebarItem';
 import { ProjectSidebarGroup } from './ProjectSidebarGroup';
@@ -60,6 +62,7 @@ export function ChatSidebar({ actions, children, navigation }: { actions: Sideba
 const ChatSidebarBody = memo(function ChatSidebarBody({ actions, children, navigation }: { actions: SidebarProps; children?: ReactNode; navigation?: ReactNode }) {
   const { projectGroups, historyItems, allItems } = useSidebarHistory();
   const loading = useChatStore(s => s.chatsLoading);
+  const pages = useSessionPages();
   const chatStatus = useChatStatus();
   const mobile = useIsMobileViewport();
   // Rows learn whether they are open from here, so a navigation re-renders only the rows it changes.
@@ -155,6 +158,11 @@ const ChatSidebarBody = memo(function ChatSidebarBody({ actions, children, navig
           ? renderItems(stableList('folded:' + group.key, group.items.filter(attention)), group.key, 'folded:' + group.key)
           : renderItems(group.items, group.key, byDay ? 'day:' + group.key : 'history')}
       </HistoryGroup>)}
+      {/* A folded last group or a this-computer-only list would keep the end in view and read every page. */}
+      {!loading && locationFilter !== 'local' && !collapsed[groups[groups.length - 1].key] && <>
+        {pages.loading && <HistorySkeleton rows={2} />}
+        <ContinuousLoadSentinel hasMore={pages.hasMore} count={pages.received} onMore={() => void loadMoreSessions()} />
+      </>}
     </div>
     {createProjectOpen && <CreateProjectModal open onOpenChange={setCreateProjectOpen} onCreated={pid => {
       const created = projectGroups.find(pg => pg.projectId === pid);

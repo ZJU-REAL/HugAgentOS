@@ -51,7 +51,7 @@ class ChatSequencer:
         self.db.flush()
         remaining = (
             self.db.query(func.count(ChatMessage.message_id))
-            .filter(ChatMessage.chat_id == chat_id)
+            .filter(ChatMessage.chat_id == chat_id, ChatMessage.role != "system")
             .scalar()
         )
         values: Dict[str, Any] = {"message_count": remaining, "updated_at": now}
@@ -67,6 +67,25 @@ class ChatSequencer:
             .first()
         )
         return None if run is None else ActiveRunRef(run.run_id, run.message_id, run.status)
+
+    def _delete_from(self, chat_id: str, chat_seq: int) -> int:
+        """Drop the tail a rewrite replaces, with any summary that was built on it.
+
+        The session row is locked by now. A turn that is committing holds its answer's row and
+        waits for the session: it is refused here instead of being waited for while deleting.
+        """
+        active = self.get_active_run(chat_id)
+        if active is not None:
+            raise ChatBusyError(active)
+        from core.chat.service import ChatService
+
+        ChatService(self.db)._invalidate_compaction_lineage_for_rewrite(chat_id, rewritten_seq=chat_seq)
+        self.db.flush()
+        return (
+            self.db.query(ChatMessage)
+            .filter(ChatMessage.chat_id == chat_id, ChatMessage.chat_seq >= chat_seq)
+            .delete(synchronize_session=False)
+        )
 
     def _run_admission_tx(
         self,
@@ -211,12 +230,7 @@ class ChatSequencer:
                     raise ValueError("rewrite boundary is no longer valid")
                 if delete_from_chat_seq <= user_message.chat_seq:
                     raise ValueError("rewrite boundary must follow the user anchor")
-                deleted = (
-                    self.db.query(ChatMessage)
-                    .filter(ChatMessage.chat_id == chat_id, ChatMessage.chat_seq >= delete_from_chat_seq)
-                    .delete(synchronize_session=False)
-                )
-                if not deleted:
+                if not self._delete_from(chat_id, delete_from_chat_seq):
                     raise ValueError("rewrite boundary no longer exists")
             if user_extra_patch:
                 user_message.extra_data = {**(user_message.extra_data or {}), **user_extra_patch}
@@ -259,9 +273,7 @@ class ChatSequencer:
                 or target.chat_seq != delete_from_chat_seq
             ):
                 raise ValueError("replacement target is no longer a valid user message")
-            self.db.query(ChatMessage).filter(
-                ChatMessage.chat_id == chat_id, ChatMessage.chat_seq >= delete_from_chat_seq
-            ).delete(synchronize_session=False)
+            self._delete_from(chat_id, delete_from_chat_seq)
             return self._commit_new_user_turn(
                 chat_id=chat_id, user_id=user_id, user_content=user_content,
                 request_payload=bound, first_seq=first_seq, run_id=run_id,

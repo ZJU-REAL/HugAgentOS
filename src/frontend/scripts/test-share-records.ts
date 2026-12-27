@@ -1,10 +1,14 @@
 // Share page tool records and output files, plus the file list a share proposes.
 import assert from 'node:assert/strict';
 import React from 'react';
+import type { ChatMessage } from '../src/types';
+import type { ChatStreamState } from '../src/hooks/chatStream/state';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { installDomGlobals } from './lib/ts-test-helpers';
 installDomGlobals().storage.setItem('jx_lang', 'zh-CN');
 const { collectMessageArtifacts } = await import('../src/utils/messageArtifacts');
+const { attachArtifactsToToolCalls } = await import('../src/utils/fileParser');
+const { appendArtifactsToStreamToolCalls } = await import('../src/hooks/chatStream/messageReducer');
 const { SharedFiles } = await import('../src/components/share/SharedFiles');
 const { renderSharedToolRecord } = await import('../src/components/share/SharedToolRecord');
 
@@ -17,6 +21,17 @@ const proposed = (workspaceFiles?: string[]) => collectMessageArtifacts({ toolCa
 assert.deepEqual(proposed(), ['report', 'draft']);
 assert.deepEqual(proposed(['draft']), ['draft']);
 assert.deepEqual(proposed([]), []);
+
+// A card shows the name the file got when it was delivered, live and from history alike.
+const registered = { id: 'w', name: 'Write', status: 'success' as const, timestamp: 0, output: { file_id: 'f', url: '/files/f', name: 'test.md' } };
+const delivered = [{ file_id: 'f', url: '/files/f', name: 'test (1).md' }];
+const cardNames = (calls: ChatMessage['toolCalls']) => collectMessageArtifacts({ toolCalls: calls, workspaceFiles: ['f'] }).map((f) => f.name);
+assert.deepEqual(cardNames([registered]), ['test.md']);
+assert.deepEqual(cardNames(attachArtifactsToToolCalls([registered], delivered, 0)), ['test (1).md']);
+const live = { toolCalls: [registered], segments: [], chatId: 'c' } as unknown as ChatStreamState;
+appendArtifactsToStreamToolCalls(live, delivered);
+assert.deepEqual(cardNames(live.toolCalls), ['test (1).md']);
+assert.equal(live.toolCalls.length, 1);
 
 // Files download through the share link; only PDFs and plain images open in the browser.
 const files = renderToStaticMarkup(React.createElement(SharedFiles, {

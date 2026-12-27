@@ -9,11 +9,10 @@ import core.chat.service as chat_services_ChatService_module
 from core.chat import evaluation
 from core.harness.registry import feedback_events
 from core.auth.backend import UserContext
-from core.db.models import ChatMessage, MessageFeedback
+from core.db.models import ChatMessage
 from core.infra.exceptions import ResourceNotFoundError
 from core.infra.logging import get_logger
 from core.infra.responses import success_response
-from core.infra.time import utc_now
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from core.chat.constants import ADOPT, EVALUATION_COMMENT_MAX
@@ -41,33 +40,23 @@ def submit_feedback(
     reasons = [] if verdict == ADOPT else evaluation.clean_reasons(body.reasons)
     comment = (body.comment or "").strip()[: EVALUATION_COMMENT_MAX] or None
 
-    db_user_id = chat_session_context.authenticated_user_id(user)
+    db_user_id = chat_context.resolve_db_user_id(
+        db, chat_session_context.authenticated_user_id(user)
+    )
     message = (
         db.query(ChatMessage.chat_id, ChatMessage.role).filter(ChatMessage.message_id == message_id).first()
     )
     if message is None or message.role != "assistant":
         raise ResourceNotFoundError(resource_type="chat_message", resource_id=message_id)
+    chat_service = chat_services_ChatService_module.ChatService(db)
+    if chat_service.get_session_with_access(message.chat_id, db_user_id) is None:
+        raise ResourceNotFoundError(resource_type="chat_message", resource_id=message_id)
     if not evaluation.message_evaluable(db, message_id):
         raise HTTPException(status_code=400, detail="定时任务和循环任务的回答不参与评价")
 
-    record = (
-        db.query(MessageFeedback)
-        .filter(
-            MessageFeedback.message_id == message_id,
-            MessageFeedback.user_id == db_user_id,
-        )
-        .first()
+    record = evaluation.save_feedback(
+        db, message_id=message_id, chat_id=message.chat_id, user_id=db_user_id,
+        verdict=verdict, reasons=reasons, comment=comment,
     )
-    if record is None:
-        record = MessageFeedback(message_id=message_id, chat_id=message.chat_id, user_id=db_user_id)
-        db.add(record)
-    else:
-        record.updated_at = utc_now()
-    record.rating = evaluation.legacy_rating(verdict)
-    record.verdict = verdict
-    record.reasons = reasons
-    record.comment = comment
-    db.commit()
-    db.refresh(record)
 
     return {"ok": True, "rating": record.rating, **evaluation.feedback_to_dict(record)}

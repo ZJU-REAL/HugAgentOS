@@ -14,7 +14,7 @@ from core.files.spaces.access import resolve_grants
 from core.files.spaces.mounts import mount_revision
 from core.files.spaces.files import SpaceFiles
 from core.files.storage import get_storage
-from core.infra.byte_range import byte_range_response
+from core.files.storage.ranged import stored_file_response
 
 router = APIRouter(prefix="/v1/myspace", tags=["Space Files"])
 
@@ -46,11 +46,11 @@ def entries(space: str, path: str = "", cursor: str | None = None,
 @router.get("/content")
 def download(request: Request, space: str, path: str, inline: bool = False,
     files: SpaceFiles = Depends(service)):
-    data, info = files.read(space, path)
+    key, info = files.stat_file(space, path)
     mime = mimetypes.guess_type(info.name)[0] or "application/octet-stream"
     safe_inline = inline and (mime.startswith(("image/", "audio/", "video/", "text/")) or mime == "application/pdf")
     # Range lets the canvas audio/video player seek without refetching the whole file.
-    return byte_range_response(data, request.headers.get("range"),
+    return stored_file_response(files.storage, key, info.size, request.headers.get("range"),
         media_type=mime if safe_inline else "application/octet-stream",
         headers={"Content-Disposition": ("inline" if safe_inline else "attachment") + "; filename*=UTF-8''" + quote(info.name, safe=""),
             "Content-Security-Policy": "sandbox",
@@ -67,6 +67,7 @@ async def upload(request: Request, space: str, path: str, files: SpaceFiles = De
     limit_mb = None
     if grant.kind == "personal":
         limit_mb = (await run_in_threadpool(resolve_storage_limits, files.db, files.actor))["my_space_upload_limit_mb"]
+    await run_in_threadpool(files.db.commit)  # no transaction stays open while the body arrives
     data = bytearray()
     async for chunk in request.stream():
         data.extend(chunk)

@@ -1,4 +1,5 @@
 """Bounded traversal and directory-safe storage writes."""
+import math
 from typing import Iterator
 
 from core.files.storage.parallel import each
@@ -97,3 +98,26 @@ def remove_tree(storage, prefix, entries):
         if item.is_directory:
             storage.remove_directory(item.key)
     storage.remove_directory(prefix)
+
+
+def delete_all(storage, prefix):
+    """Delete a directory however much it holds; returns how many files it had.
+
+    ``remove_tree`` needs the whole listing first and so stops at ``tree_entries``' limit, which
+    would leave no way to get rid of a folder that has outgrown it.
+    """
+    count, directories = 0, [prefix]
+    for items in walk(storage, prefix, limit=math.inf, overflow=None):
+        files = [item for item in items if not item.is_directory]
+        each(lambda item: storage.delete(item.key), files)
+        count += len(files)
+        directories.extend(item.key for item in items if item.is_directory)
+    for directory in sorted(directories, key=len, reverse=True):
+        storage.remove_directory(directory)
+    return count
+
+
+def count_files(storage, prefix):
+    """How many files a directory holds, however many that is."""
+    return sum(not item.is_directory
+               for items in walk(storage, prefix, limit=math.inf, overflow=None) for item in items)

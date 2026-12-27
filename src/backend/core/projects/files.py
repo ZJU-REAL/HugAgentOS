@@ -2,7 +2,7 @@
 import os
 from typing import NamedTuple
 
-from core.files.spaces.projects import project_entries, project_entry
+from core.files.spaces.projects import project_bytes, project_entries, project_entry
 from core.files.storage import get_storage
 
 
@@ -66,7 +66,7 @@ class ProjectFileService:
         if project.kind == "local":
             return 0  # its files stay on the user's machine and use no cloud quota
         if items is None:
-            items = self.list_files(project).items
+            return project_bytes(self.db, project, get_storage())
         return sum(item["size_bytes"] for item in items)
 
     @staticmethod
@@ -87,6 +87,6 @@ class ProjectFileService:
         from core.projects.source import ProjectSourceService
         from core.files.spaces.files import SpaceFiles
         from core.files.spaces.projects import project_location
-        project = ProjectSourceService(self.db).authorized_project(project_id, actor, write=True)
+        project = ProjectSourceService(self.db).authorized_project(project_id, actor, write=True, lock=False)
         space, root, _ = project_location(self.db, project)
         SpaceFiles(self.db, actor, get_storage()).delete(space, root + "/" + path)

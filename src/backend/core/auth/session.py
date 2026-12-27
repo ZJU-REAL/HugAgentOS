@@ -11,7 +11,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Iterable, Optional
 
 from core.config.settings import settings
 from core.infra.logging import get_logger
@@ -20,6 +20,7 @@ from core.infra.redis import get_redis
 logger = get_logger(__name__)
 
 SESSION_KEY_PREFIX = "jx:session:"
+_SCAN_BATCH = 500  # session keys read per round trip while looking for one user's sessions
 _PERSIST_RENEWAL_INTERVAL_SECONDS = 300.0
 _PERSIST_WRITE_LOCK = threading.Lock()
 
@@ -213,13 +214,64 @@ async def revoke_session(token: str) -> bool:
     if deleted:
         logger.info("session_revoked", token_hash=token_hash[:8])
         if data and data.get("user_id"):
-            from core.harness.registry.resource_owners import resource_owner
-
-            try:
-                await resource_owner().revoke_session(data["user_id"], token_hash)
-            except Exception as exc:
-                logger.warning("workbench_logout_cleanup_pending", user_id=data["user_id"], error_type=type(exc).__name__)
+            await _release_session_resources(data["user_id"], [token_hash])
     return bool(deleted)
+
+
+async def _release_session_resources(user_id: str, token_hashes: Iterable[str]) -> None:
+    from core.harness.registry.resource_owners import resource_owner
+
+    for token_hash in token_hashes:
+        try:
+            await resource_owner().revoke_session(user_id, token_hash)
+        except Exception as exc:
+            logger.warning("workbench_logout_cleanup_pending", user_id=user_id, error_type=type(exc).__name__)
+
+
+async def revoke_user_sessions(user_id: str) -> int:
+    """End every session of a user; returns how many there were.
+
+    Commit what makes the user unable to sign in first: a session created after this has read
+    the store stays. Reads all sessions, so signing in and validating keep no per-user index:
+    this runs only when an administrator disables, deletes or resets an account.
+    """
+    if _use_memory_store():
+        sessions = _memory_sessions()
+        hashes = [h for h, entry in list(sessions.items()) if entry["payload"].get("user_id") == user_id]
+        for token_hash in hashes:
+            sessions.pop(token_hash, None)
+        if hashes:
+            await _persist_memory_sessions()
+    else:
+        r = get_redis()
+        hashes, batch = [], []
+
+        async def collect() -> None:
+            for key, raw in zip(batch, await r.mget(batch)):
+                if _session_owner(raw) == user_id:
+                    hashes.append(key.removeprefix(SESSION_KEY_PREFIX))
+            batch.clear()
+
+        async for key in r.scan_iter(match=f"{SESSION_KEY_PREFIX}*", count=_SCAN_BATCH):
+            batch.append(key.decode() if isinstance(key, bytes) else key)
+            if len(batch) >= _SCAN_BATCH:
+                await collect()
+        if batch:
+            await collect()
+        hashes = list(dict.fromkeys(hashes))  # SCAN may return a key twice
+        if hashes:
+            await r.delete(*(SESSION_KEY_PREFIX + token_hash for token_hash in hashes))
+    logger.info("user_sessions_revoked", user_id=user_id, count=len(hashes))
+    await _release_session_resources(user_id, hashes)
+    return len(hashes)
+
+
+def _session_owner(raw: Any) -> Optional[str]:
+    try:
+        payload = json.loads(raw) if raw is not None else None
+    except (json.JSONDecodeError, TypeError):
+        return None
+    return payload.get("user_id") if isinstance(payload, dict) else None
 
 
 def session_cookie_params(ttl_seconds: Optional[int] = None) -> Dict[str, Any]:

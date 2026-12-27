@@ -1,7 +1,7 @@
 """Owner-scoped conversation operations."""
 import uuid
 
-from sqlalchemy import select, or_, func
+from sqlalchemy import case, func, or_, select
 
 from core.db.models import ChatSession, ChatMessage, Artifact
 from core.db.repository.chat import ChatMessageRepository
@@ -12,6 +12,14 @@ def shown_in_chat():
     """Rows the owner sees in the conversation. The instruction a schedule writes when it fires is
     kept for the Router and the Worker, but the owner only sees the result it leads to."""
     return or_(ChatMessage.role != "user", func.coalesce(ChatMessage.extra_data["origin"].as_string(), "") != "schedule")
+
+def count_messages(db, chat_id, change=1):
+    """Add to a conversation's message count, in the database: the row in this session may have been read
+    before another transaction counted a message of its own."""
+    count = func.coalesce(ChatSession.message_count, 0) + change
+    db.get(ChatSession, chat_id).message_count = count if change > 0 else case((count > 0, count), else_=0)
+    # At once: a second assignment before the flush would replace this one instead of adding to it.
+    db.flush()
 
 class ConversationService:
     def __init__(self, context):
@@ -43,10 +51,9 @@ class ConversationService:
             from personal_agent.channels.channel_bridge import mark_for_delivery
             from personal_agent.scheduling.schedules import is_unattended_run
             mark_for_delivery(self.db, message, task.id if task else None, reply_to, home=is_unattended_run(task))
-        session = self.db.get(ChatSession, chat_id)
-        session.message_count += 1
         from core.infra.time import utc_now
-        session.last_message_at = utc_now()
+        self.db.get(ChatSession, chat_id).last_message_at = utc_now()
+        count_messages(self.db, chat_id)
         if task:
             self.db.flush()
             from personal_agent.tasks.task_threads import sync_thread

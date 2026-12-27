@@ -58,6 +58,10 @@ def _seeded(ident):
         pass   # the next tick tries again; claim still runs on whatever is there
 
 
+# When nothing due could be claimed (another writer holds the memory), look again this much later.
+_UNCLAIMED_RETRY_SEC = 5
+
+
 async def tick(sessions=None, now=None, make_model=None):
     """Run every due agent's Dreaming once; returns when any agent is next due (or None).
 
@@ -65,6 +69,7 @@ async def tick(sessions=None, now=None, make_model=None):
     sessions = sessions or SessionLocal
     make_model = make_model or loop.build_model
     due, _later = await asyncio.to_thread(runs.plan, sessions, time.time() if now is None else now)
+    ran = False
     for ident in due:
         moment = time.time() if now is None else now
         # A workspace no turn has opened since an upgrade is still in the old layout: seed and
@@ -72,11 +77,13 @@ async def tick(sessions=None, now=None, make_model=None):
         await asyncio.to_thread(_seeded, ident)
         claimed = await asyncio.to_thread(runs.claim, sessions, ident, moment)
         if not claimed: continue
+        ran = True
         run_id, owner, _attempt = claimed
         await dream(sessions, ident, run_id, owner, moment, make_model)
     # Recomputed after the runs: one that finished may have left a continuation, or failed into a retry.
     _due, later = await asyncio.to_thread(runs.plan, sessions, time.time() if now is None else now)
-    return time.time() if _due else later
+    if not _due: return later
+    return time.time() + (0 if ran else _UNCLAIMED_RETRY_SEC)
 
 
 MAX_IDLE = 3600   # a missed wake-up (a lost notification, an agent created since) waits at most this long

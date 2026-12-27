@@ -162,6 +162,8 @@ class AutomationService:
         if not task:
             return False
         self._retire_task_chats(task_id, user_id)
+        # SQLite does not enforce the foreign key's cascade.
+        self.db.query(ScheduledTaskRun).filter(ScheduledTaskRun.task_id == task_id).delete(synchronize_session=False)
         self.db.delete(task)
         self._finish(commit=commit)
         return True

@@ -58,7 +58,7 @@ window.fetch = async (input, init) => {
 };
 const regenerate = (index) => {
   window.rerunCalls.push(index);
-  void requestChatRerun(chatId, index, new AbortController().signal);
+  void requestChatRerun(chatId, { index }, new AbortController().signal);
 };
 
 function Messages() {

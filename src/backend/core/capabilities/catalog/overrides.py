@@ -1,10 +1,12 @@
 """Catalog override business logic."""
 
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, List, Tuple
 from sqlalchemy.orm import Session
 
+from core.db.models import CatalogOverride
 from core.db.repository import CatalogRepository, AuditLogRepository
 from core.capabilities.constants import OVERRIDE_MARKET_INSTALLED
+from core.infra.time import utc_now
 
 
 def market_installed(override: Optional[Dict[str, Any]]) -> bool:
@@ -43,7 +45,29 @@ class CatalogService:
         config: Optional[Dict] = None
     ) -> Dict[str, Any]:
         override = self.repo.upsert_override(user_id, kind, item_id, enabled, config)
+        self._audit(user_id, kind, item_id, enabled, config)
+        return {
+            "kind": override.kind,
+            "item_id": override.item_id,
+            "enabled": override.enabled,
+            "config": override.config_data
+        }
 
+    def update_overrides(self, user_id: str, items: List[Tuple[str, str]], enabled: bool) -> None:
+        """Switch several ``(kind, id)`` items at once: all of them change, or none."""
+        for kind, item_id in items:
+            override = self.repo.get_override(user_id, kind, item_id)
+            if override is None:
+                self.db.add(CatalogOverride(
+                    user_id=user_id, kind=kind, item_id=item_id, enabled=enabled, config_data={},
+                ))
+            else:
+                override.enabled, override.updated_at = enabled, utc_now()
+        self.db.commit()
+        for kind, item_id in items:
+            self._audit(user_id, kind, item_id, enabled, None)
+
+    def _audit(self, user_id: str, kind: str, item_id: str, enabled: bool, config: Optional[Dict]) -> None:
         AuditLogRepository(self.db).create({
             "user_id": user_id,
             "action": f"catalog.{kind}.{'enabled' if enabled else 'disabled'}",
@@ -52,10 +76,3 @@ class CatalogService:
             "details": {"enabled": enabled, "config": config},
             "status": "success"
         })
-
-        return {
-            "kind": override.kind,
-            "item_id": override.item_id,
-            "enabled": override.enabled,
-            "config": override.config_data
-        }

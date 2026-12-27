@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 
 import pytest
+import requests
 from features.knowledge import index_queue, index_worker
 from features.knowledge.index_worker import KBIndexWorker, _concurrency
 from features.knowledge.models import KBDocument
-from features.knowledge.processing import update_document_status
+from features.knowledge.vector_client import VectorStoreUnavailableError
 from tests.features.knowledge.kb_vector_support import kb_document
 
 
@@ -31,6 +33,7 @@ class _FakeStorage:
 def snapshot():
     return {
         "document_id": "doc_a",
+        "claim": "claim-a",
         "kb_id": "kb_a",
         "title": "标题",
         "mime_type": "text/markdown",
@@ -83,12 +86,12 @@ def test_run_one_settles_the_document_when_the_source_cannot_be_read(
     settled = {}
     monkeypatch.setattr(
         'features.knowledge.index_queue.give_up_or_requeue',
-        lambda db, document_id, error: settled.update(id=document_id, error=error),
+        lambda db, document_id, claim, error: settled.update(id=document_id, claim=claim, error=error),
     )
 
     KBIndexWorker()._run_one(snapshot)
 
-    assert settled["id"] == "doc_a"
+    assert (settled["id"], settled["claim"]) == ("doc_a", "claim-a")
     assert "读取原文失败" in settled["error"]
 
 
@@ -121,7 +124,8 @@ async def test_worker_moves_on_without_waiting_for_the_next_poll(monkeypatch, me
         peak.append(len(running))
         time.sleep(0.02)
         running.discard(snapshot["document_id"])
-        update_document_status(snapshot["document_id"], "completed")
+        with memory_sessions() as db:
+            index_queue.complete(db, snapshot["document_id"], snapshot["claim"])
         finished.append(snapshot["document_id"])
 
     monkeypatch.setattr(KBIndexWorker, "_run_one", run_one)
@@ -144,3 +148,57 @@ async def test_worker_moves_on_without_waiting_for_the_next_poll(monkeypatch, me
     finally:
         await worker.stop()
     assert max(peak) <= 2
+
+
+@pytest.mark.parametrize("error, status", [
+    (requests.ConnectionError("embedding service is restarting"), "processing"),
+    (VectorStoreUnavailableError(), "processing"),
+    (ValueError("broken file"), "failed"),
+])
+def test_only_a_passing_outage_is_retried(monkeypatch, memory_sessions, error, status):
+    with memory_sessions() as db:
+        db.add(kb_document("doc_a", kb_id="kb_w", status="processing"))
+        db.commit()
+        snapshot = index_queue.claim_next(db, "w")
+    monkeypatch.setattr('core.files.storage.get_storage', lambda: _FakeStorage(payload=b"x"))
+
+    def boom(**_kwargs):
+        raise error
+
+    monkeypatch.setattr('features.knowledge.processing.vectorise_document_background', boom)
+    KBIndexWorker()._run_one(snapshot)
+    with memory_sessions() as db:
+        doc = db.get(KBDocument, "doc_a")
+        assert doc.indexing_status == status
+        assert ("indexing_error" in doc.extra_data) is (status == "failed")
+
+
+async def test_stopping_hands_running_documents_to_the_next_process(monkeypatch, memory_sessions):
+    """重启只要几十秒，心跳要 30 分钟才过期：停机时不退回，文档就一直停在「解析中」。"""
+    release = threading.Event()
+    monkeypatch.setattr(KBIndexWorker, "_run_one", lambda *_a: release.wait(5))
+    with memory_sessions() as db:
+        db.add(kb_document("doc_a", kb_id="kb_w", status="processing"))
+        db.commit()
+    worker = KBIndexWorker()
+    await worker.start()
+    try:
+        await _until(lambda: worker._inflight)
+        await worker.stop()
+        with memory_sessions() as db:
+            assert index_queue.claim_next(db, "next-process") is not None
+    finally:
+        release.set()
+
+
+async def test_stale_documents_are_looked_for_again_after_startup(monkeypatch, memory_sessions):
+    monkeypatch.setattr(index_worker, "_IDLE_BACKOFF_SECONDS", 0.01)
+    monkeypatch.setattr(index_worker, "_RELEASE_STALE_SECONDS", 0)
+    rounds = []
+    monkeypatch.setattr(KBIndexWorker, "_release_stale", lambda _self: rounds.append(1))
+    worker = KBIndexWorker()
+    await worker.start()
+    try:
+        await _until(lambda: len(rounds) >= 3)
+    finally:
+        await worker.stop()

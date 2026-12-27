@@ -213,7 +213,9 @@ async def validate_remote_mcp_url(
         raise BadRequestError(message="MCP 服务域名解析到了本机、内网或保留地址")
     if synthetic and not allow_private_network:
         public_addrs = await _resolve_public_dns_via_doh(parsed.hostname)
-        if not public_addrs or any(_is_forbidden_ip(addr) for addr in public_addrs):
+        if not public_addrs:  # the lookup failed, which says nothing about the address
+            raise McpHostResolutionError(message="MCP 服务域名公共 DNS 查询失败")
+        if any(_is_forbidden_ip(addr) for addr in public_addrs):
             raise BadRequestError(message="MCP 服务域名公共 DNS 安全复核失败")
 
 

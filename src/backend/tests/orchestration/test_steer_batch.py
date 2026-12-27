@@ -292,3 +292,14 @@ def test_batch_handoff_moves_every_waiting_steer_to_the_successor(sessions):
     assert first.message == "u1" and moved == 2
     assert [r.message for r in queue.claim_batch(first.applied_run_id, owner="w")] == ["u2", "u3"]
     assert [r.message for r in queue.list_for_run("r1") if r.status == "accepted"] == []
+
+
+def test_batch_handoff_frees_steers_the_finished_run_had_leased(sessions):
+    queue = _queue(sessions, _clock(), ["u1", "u2", "u3"])
+    assert len(queue.claim_batch("r1", owner="gone", lease_seconds=90)) == 3
+    with sessions() as db:
+        first = SteerQueue.consume_next_handoff_in_session(db, source_run_id="r1", root_run_id="r1", chat_id="chat-1")
+        moved = SteerQueue.retarget_waiting(db, chat_id="chat-1", from_runs={"r1"}, to_run=first.applied_run_id)
+        db.commit()
+    assert first.message == "u1" and moved == 2
+    assert [r.message for r in queue.claim_batch(first.applied_run_id, owner="w")] == ["u2", "u3"]

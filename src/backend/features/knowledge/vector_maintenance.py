@@ -94,7 +94,7 @@ class OrphanClassifier:
                 orphans[cid] = "space_deleted_or_missing"
             elif doc is None or doc[0] is not None:
                 orphans[cid] = "document_deleted_or_missing"
-            elif doc[1] == "processing":
+            elif doc[1] in ("processing", "indexing"):
                 continue  # an index job may be writing this document right now
             elif r.get("row_type") in ("chunk", "question") and r.get("parent_chunk_id") not in live_parents:
                 orphans[cid] = "stale_chunk"

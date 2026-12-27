@@ -26,7 +26,7 @@ const STEP_STATUS: Record<string, string> = {
 };
 
 export function MessageBody({ m, messageIndex, currentChatId }: { m: ChatMessage; messageIndex: number; currentChatId: string }) {
-  const handleCitationAction = useMessageCitation(m);
+  const handleCitationAction = useMessageCitation(m, currentChatId);
   const expandedThinking = useChatStore((s) => s.expandedThinking);
   const toggleThinking = useChatStore((s) => s.toggleThinking);
   const chatMode = useChatStore((s) => s.chatMode);

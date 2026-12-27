@@ -3,7 +3,7 @@ import { panelFromPath } from '../../routing/navigation';
 import { useCanvasStore,useChatStore } from '../../stores';
 import type { ChatMessage } from '../../types';
 import { stripMcpToolPrefix } from '../../utils/toolNames';
-import { normalizeArtifactOutput } from '../../utils/fileParser';
+import { applyDeliveredNames, normalizeArtifactOutput } from '../../utils/fileParser';
 import {
 appendStreamTextSegment,
 appendThinkingContentBeforeTrailingText
@@ -159,6 +159,7 @@ export function finalizeRunningTools(s: ChatStreamState) {
 export function appendArtifactsToStreamToolCalls(s: ChatStreamState, artifacts: unknown[]) {
     if (!Array.isArray(artifacts) || artifacts.length === 0)
         return false;
+    s.toolCalls = applyDeliveredNames(s.toolCalls, artifacts);
     const existingFileIds = new Set<string>();
     for (const tool of s.toolCalls) {
         if (!tool?.output || typeof tool.output !== 'object')

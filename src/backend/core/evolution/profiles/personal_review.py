@@ -6,13 +6,15 @@ from typing import Any, Dict, List, Optional
 
 from core.db.engine import SessionLocal
 from core.evolution.constants import (
-    DRAFT, EV_MEMORY_RETRIEVED, OWN_EVIDENCE_THRESHOLD, PRIVACY_PRIVATE, REPLAY_PASSED,
+    DRAFT, METADATA_KEY, OWN_EVIDENCE_THRESHOLD, PRIVACY_PRIVATE, REPLAY_PASSED,
 )
 from core.evolution.profiles import change_preview
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import load_only
 
 logger = logging.getLogger(__name__)
 
+_PAGE = 200
 _MEMORY_ACTION_LABELS = {"reweight": "调整这条记忆的权重", "merge": "合并这几条重复记忆"}
 
 
@@ -53,56 +55,80 @@ def personally_activated_ids(db, user_id: str, candidate_ids: List[str]) -> set:
     return out
 
 
-def pending_for_user(user_id: str, *, limit: int = 20) -> List[Dict[str, Any]]:
-    """Return candidates this user may approve for themselves."""
+def _offers(db, user_id: str, candidates: List[Any]) -> List[Dict[str, Any]]:
+    """Those of ``candidates`` (id, evidence) the user may approve, as the queue shows them."""
+    from core.db.models.evolution import EvolutionCandidate, EvolutionEpisode
+
+    refs_of = {c.candidate_id: {str(ref) for ref in c.evidence_refs or []} for c in candidates}
+    cited = set().union(*refs_of.values())
+    own_ids = {episode_id for (episode_id,) in db.query(EvolutionEpisode.episode_id).filter(
+        EvolutionEpisode.user_id == user_id, EvolutionEpisode.episode_id.in_(cited))} if cited else set()
+    mostly_own = [
+        cid for cid, refs in refs_of.items()
+        if refs and len(refs & own_ids) / len(refs) >= OWN_EVIDENCE_THRESHOLD
+    ]
+    if not mostly_own:
+        return []
+    already_mine = personally_activated_ids(db, user_id, mostly_own)
+    full = {c.candidate_id: c for c in db.query(EvolutionCandidate).filter(EvolutionCandidate.candidate_id.in_(mostly_own))}
+    out: List[Dict[str, Any]] = []
+    for candidate_id in mostly_own:
+        candidate = full.get(candidate_id)
+        if candidate is None or candidate_id in already_mine or (action := personal_action(candidate)) is None:
+            continue
+        preview = change_preview.change_preview(candidate)
+        if str(candidate.target_kind or "") == "skill":
+            if preview.get("type") == "skill_sequence":
+                if len(preview.get("steps") or []) < 2 and not (preview.get("ordering_constraints") or []):
+                    continue
+            elif preview.get("type") != "skill_document":
+                continue
+        refs = refs_of[candidate_id]
+        mine = refs & own_ids
+        out.append({
+            "candidate_id": candidate.candidate_id, "target_kind": candidate.target_kind,
+            "operation": candidate.operation, "summary": (candidate.hypothesis or "")[:140],
+            "status": candidate.status, "risk_tier": candidate.risk_tier,
+            "your_episodes": len(mine), "total_evidence": len(refs), "own_share": round(len(mine) / len(refs), 3),
+            "tool_sequence": change_preview.tool_sequence_of_ir(candidate.ir),
+            "action": action["action"], "action_label": action["label"], "action_effect": action["effect"],
+            "change": preview,
+            "created_at": candidate.created_at.isoformat() if candidate.created_at else None,
+        })
+    return out
+
+
+def pending_for_user(user_id: str, *, limit: int = 20, candidate_id: str = "") -> List[Dict[str, Any]]:
+    """Return candidates this user may approve for themselves (or just ``candidate_id``, if they may).
+
+    Reads every open candidate newest first, a page at a time, until ``limit`` are found: other
+    people's newer candidates must not push this user's out of reach.
+    """
     if not user_id:
         return []
     try:
-        from core.db.models.evolution import EvolutionCandidate, EvolutionEpisode
+        from core.db.models.evolution import EvolutionCandidate
 
         with SessionLocal() as db:
-            candidates = (
-                db.query(EvolutionCandidate)
+            open_candidates = (
+                db.query(EvolutionCandidate.candidate_id, EvolutionCandidate.evidence_refs, EvolutionCandidate.created_at)
                 .filter(EvolutionCandidate.status.in_((DRAFT, REPLAY_PASSED)))
-                .order_by(EvolutionCandidate.created_at.desc())
-                .limit(200)
-                .all()
+                .order_by(EvolutionCandidate.created_at.desc(), EvolutionCandidate.candidate_id.desc())
             )
-            cited = {str(ref) for c in candidates for ref in c.evidence_refs or []}
-            own_ids = {episode_id for (episode_id,) in db.query(EvolutionEpisode.episode_id).filter(
-                EvolutionEpisode.user_id == user_id, EvolutionEpisode.episode_id.in_(cited))} if cited else set()
-            if not own_ids:
-                return []
-            already_mine = personally_activated_ids(db, user_id, [c.candidate_id for c in candidates])
+            if candidate_id:
+                open_candidates = open_candidates.filter(EvolutionCandidate.candidate_id == candidate_id)
             out: List[Dict[str, Any]] = []
-            for candidate in candidates:
-                refs = set(candidate.evidence_refs or [])
-                if candidate.candidate_id in already_mine or not refs:
-                    continue
-                mine = refs & own_ids
-                share = len(mine) / len(refs)
-                if share < OWN_EVIDENCE_THRESHOLD or (action := personal_action(candidate)) is None:
-                    continue
-                preview = change_preview.change_preview(candidate)
-                if str(candidate.target_kind or "") == "skill":
-                    if preview.get("type") == "skill_sequence":
-                        if len(preview.get("steps") or []) < 2 and not (preview.get("ordering_constraints") or []):
-                            continue
-                    elif preview.get("type") != "skill_document":
-                        continue
-                out.append({
-                    "candidate_id": candidate.candidate_id, "target_kind": candidate.target_kind,
-                    "operation": candidate.operation, "summary": (candidate.hypothesis or "")[:140],
-                    "status": candidate.status, "risk_tier": candidate.risk_tier,
-                    "your_episodes": len(mine), "total_evidence": len(refs), "own_share": round(share, 3),
-                    "tool_sequence": change_preview.tool_sequence_of_ir(candidate.ir),
-                    "action": action["action"], "action_label": action["label"], "action_effect": action["effect"],
-                    "change": preview,
-                    "created_at": candidate.created_at.isoformat() if candidate.created_at else None,
-                })
-                if len(out) >= limit:
+            page = open_candidates.limit(_PAGE).all()
+            while page:
+                out.extend(_offers(db, user_id, page))
+                if len(out) >= limit or len(page) < _PAGE:
                     break
-            return out
+                last = page[-1]
+                page = open_candidates.filter(or_(
+                    EvolutionCandidate.created_at < last.created_at,
+                    and_(EvolutionCandidate.created_at == last.created_at, EvolutionCandidate.candidate_id < last.candidate_id),
+                )).limit(_PAGE).all()
+            return out[:limit]
     except Exception as exc:
         logger.warning("[evo-settings] pending candidates failed: %s", exc)
         return []
@@ -112,7 +138,7 @@ def approve_for_user(candidate_id: str, user_id: str) -> Dict[str, Any]:
     """Approve and activate a candidate for ``user_id`` only."""
     from core.evolution.cycle.activation import materialise_skill_candidate
 
-    row = {c["candidate_id"]: c for c in pending_for_user(user_id, limit=200)}.get(candidate_id)
+    row = next(iter(pending_for_user(user_id, limit=1, candidate_id=candidate_id)), None) if candidate_id else None
     if row is None:
         with SessionLocal() as db:
             if candidate_id in personally_activated_ids(db, user_id, [candidate_id]):
@@ -135,11 +161,12 @@ def summarise_contributions(user_id: str) -> Dict[str, Any]:
     if not user_id:
         return empty
     try:
-        from core.db.models.evolution import EvolutionCandidate, EvolutionEpisode, EvolutionTraceEvent
+        from core.db.models import ChatMessage
+        from core.db.models.evolution import EvolutionCandidate, EvolutionEpisode
 
         with SessionLocal() as db:
             episodes = (
-                db.query(EvolutionEpisode.episode_id, EvolutionEpisode.privacy_class)
+                db.query(EvolutionEpisode.episode_id, EvolutionEpisode.message_id, EvolutionEpisode.privacy_class)
                 .filter(EvolutionEpisode.user_id == user_id)
                 .order_by(EvolutionEpisode.created_at.desc())
                 .limit(500)
@@ -149,11 +176,11 @@ def summarise_contributions(user_id: str) -> Dict[str, Any]:
                 return empty
             episode_ids = {e.episode_id for e in episodes}
             contributed = sum(1 for e in episodes if e.privacy_class != PRIVACY_PRIVATE)
+            # What each turn's settlement says it wrote; retrieval counts are what it read.
             memory_written = sum(
-                int((payload or {}).get("injected") or 0)
-                for (payload,) in db.query(EvolutionTraceEvent.payload).filter(
-                    EvolutionTraceEvent.episode_id.in_(list(episode_ids)),
-                    EvolutionTraceEvent.event_type == EV_MEMORY_RETRIEVED)
+                gain or 0
+                for (gain,) in db.query(ChatMessage.extra_data[(METADATA_KEY, "gain")].as_integer()).filter(
+                    ChatMessage.message_id.in_([e.message_id for e in episodes]))
             )
             candidates = []
             for cand in db.query(EvolutionCandidate).options(load_only(

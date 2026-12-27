@@ -61,6 +61,10 @@ export interface ChatMessage {
   uid: string;
   /** 消息发生的时刻，只作时间用（展示、计时、滚动锚点），不承担身份。 */
   ts: number;
+  /** Sent into a turn that was already running, which read it and went on. */
+  steer?: boolean;
+  /** Uids of the stored answers this one was joined from for display (utils/steeredTurns). */
+  joinedUids?: string[];
   quotedFollowUp?: QuotedFollowUp;
   /** 这条消息发出时引用的历史会话。 */
   referencedChats?: ReferencedChatCard[];

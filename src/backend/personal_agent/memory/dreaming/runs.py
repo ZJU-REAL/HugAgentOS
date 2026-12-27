@@ -61,7 +61,7 @@ def schedule(config, now):
 
 
 def locked(db, ident):
-    return db.scalar(select(PersonalAgent).where(PersonalAgent.id == ident).with_for_update().execution_options(populate_existing=True))
+    return db.scalar(select(PersonalAgent).where(PersonalAgent.id == ident).with_for_update(key_share=True).execution_options(populate_existing=True))
 
 
 def _run_id(agent):
@@ -125,7 +125,7 @@ def create(db, agent, now, reason="scheduled"):
 
 def run_now(db, user_id, now=None):
     now = time.time() if now is None else now
-    agent = db.scalar(select(PersonalAgent).where(PersonalAgent.user_id == str(user_id)).with_for_update().execution_options(populate_existing=True))
+    agent = db.scalar(select(PersonalAgent).where(PersonalAgent.user_id == str(user_id)).with_for_update(key_share=True).execution_options(populate_existing=True))
     if agent is None: raise LookupError("Personal Agent not found")
     if agent.status != "ready": raise ValueError("Personal Agent is paused")
     row = current(db, agent)
@@ -242,7 +242,9 @@ def plan(sessions, now):
             data = states.get(_run_id(agent))
             at = due_at(agent, data is not None, data or {}, now)
             if at is None: continue
-            if at <= now: due.append(agent.id)
+            if at <= now:
+                # claim() refuses an owner without access; the loop would find it due again at once.
+                if access.allowed(db, agent.user_id): due.append(agent.id)
             elif later is None or at < later: later = at
     return due, later
 

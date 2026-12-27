@@ -29,6 +29,8 @@ authenticated users; EE additionally applies its account capability policy.
 - tools: model-facing tool adapters.
 - context.py: request-scoped AgentContext composed from identity, conversation and tasks.
 - background.py: lifecycle of the periodic loops, separate from task leases.
+- claim_signals.py: wakes the Router and the worker when a commit gives them something to claim;
+  both also look every 5 s for what no commit announces (an expired lease, a restored permission).
 - models.py: the shared tables, registered even with the runtime module off.
 - constants.py: every constant read by more than one module (stdlib imports only). The
   PERSONAL_AGENT_* environment variables are read in core/config/personal_agent_settings.py.
@@ -110,6 +112,18 @@ the earlier message. Results of tools started before the instruction update thei
 original tool cards. Split messages retain the run ID so completion reminders can
 identify the latest response. This affects new execution output; existing mixed
 transcripts cannot be reconstructed without their original event boundaries.
+
+## Row locks
+
+Every transaction takes its row locks in one order: agent, Assignment, task,
+conversation (a new message locks its conversation). Agent and task rows are
+locked FOR NO KEY UPDATE, so adding a row that references them never waits. No
+upload or model call runs while a row is locked. Reading and writing workspace
+files does (Dreaming, the memory migration, the proactive guard); the claim
+loops pass over an owner whose row is held.
+Coroutines reach the database only through `core.db.threads`.
+`tests/personal_agent/test_lock_order_postgres.py` checks the order on a
+throwaway PostgreSQL named by PA_LOCKS_TEST_DATABASE_URL.
 
 ## Task steering
 

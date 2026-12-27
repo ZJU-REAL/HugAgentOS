@@ -4,6 +4,7 @@ import json
 from sqlalchemy import create_engine, event, update
 from sqlalchemy.orm import Session
 from core.db.models import ChatSession, ChatMessage
+from core.db.repository.chat import ChatMessageRepository
 
 
 def test_display_page_bounds_transfer_and_cursor_is_stable(tmp_path):
@@ -47,18 +48,14 @@ def test_display_page_bounds_transfer_and_cursor_is_stable(tmp_path):
         db.commit()
         rows, has_more, cursor = history_page(db, "c", limit=2, before_seq=cursor)
         assert [r.chat_seq for r in rows] == [3, 4] and cursor == 3
-        db.execute(
-            update(ChatMessage)
-            .where(ChatMessage.message_id == "m3")
-            .values(tool_calls=[{"result": "updated"}])
-        )
+        db.get(ChatMessage, "m3").tool_calls = [{"result": "updated"}]
         db.commit()
         rows, _, _ = history_page(db, "c", limit=1, before_seq=4)
         assert rows[0].tool_calls == [{"result": "updated"}]
         assert len(db.get(ChatMessage, "m5").tool_calls[0]["result"]["text"]) == 1_000_000
 
 
-def test_display_projection_invalidates_on_other_updates_and_backfills(tmp_path):
+def test_display_projection_survives_other_updates_and_backfills_what_was_lost(tmp_path):
     from core.db.history_projection import backfill_display
 
     engine = create_engine(f"sqlite:///{tmp_path / 'backfill.db'}")
@@ -77,8 +74,19 @@ def test_display_projection_invalidates_on_other_updates_and_backfills(tmp_path)
             )
         )
         db.commit()
+        def preview():
+            db.expire_all()
+            return db.get(ChatMessage, "m").tool_calls_display
+
         db.execute(update(ChatMessage).values(content="changed"))
         db.commit()
-        assert db.get(ChatMessage, "m").tool_calls_display is None
+        db.get(ChatMessage, "m").extra_data = {"follow_up_questions": ["?"]}
+        db.commit()
+        ChatMessageRepository(db).update_extra_data("m", {"evaluation": 1})
+        assert preview()[0]["result_truncated"]
+
+        # Rows an earlier release emptied are derived again from the original.
+        db.execute(update(ChatMessage).values(tool_calls_display=None))
+        db.commit()
         assert backfill_display(db, batch_size=1) == 1
         assert db.get(ChatMessage, "m").tool_calls_display[0]["result_truncated"]

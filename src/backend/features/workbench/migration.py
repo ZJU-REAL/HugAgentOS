@@ -7,7 +7,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from features.workbench.migration_plan import plan
-from features.workbench.migration_snapshot import digest, read_snapshot, state, write_snapshot
+from features.workbench.migration_snapshot import digest, lasting, read_snapshot, state, write_snapshot
 from core.db.models import ContentBlock, UserShadow
 from core.infra.time import utc_now
 from features.workbench.constants import AUDIT_PREFIX, EXTERNAL_PREFIX, RECEIPT
@@ -49,7 +49,8 @@ def apply(db, snapshot_path, expected_digest, *, writes_frozen=False):
         if previous and previous["sourceDigest"] == expected_digest:
             raise ValueError("migration_new_inventory_required")
         source = state(db)
-        if digest(source) != digest(snapshot["source"]):
+        exported = {**snapshot["source"], "blocks": lasting(snapshot["source"]["blocks"])}
+        if digest(source) != digest(exported):
             raise ValueError("source_changed")
         conversion = plan(source)
         if conversion["report"]["authGaps"]:
@@ -163,6 +164,8 @@ def rollback(db, snapshot_path, expected_digest, delta_path, *, writes_frozen=Fa
         after = verified(Path(snapshot_path).with_name(name), receipt["afterDigest"])["source"]
         current = state(db)
         old = snapshot["source"]
+        # Snapshots written by earlier versions still hold the transient records.
+        after, old = ({**source, "blocks": lasting(source["blocks"])} for source in (after, old))
         delta, blockers, replay = legacy_delta(old, after, current)
         exported = {
             "schemaVersion": 1,
@@ -210,7 +213,8 @@ def clone_origin(db, snapshot_path, expected_digest, *, writes_frozen=False):
     try:
         configuration(db)
         db.expire_all()
-        if digest(state(db)) != digest(snapshot["source"]):
+        exported = {**snapshot["source"], "blocks": lasting(snapshot["source"]["blocks"])}
+        if digest(state(db)) != digest(exported):
             raise ValueError("source_changed")
         put(db, "workbench_origin_identity", {"id": uuid4().hex})
         db.commit()

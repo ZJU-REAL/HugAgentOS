@@ -161,7 +161,8 @@ async def invoke_gateway_tool(
         chunk = tool_result(result)
     chunk.metadata.setdefault("origin", "cloud")
     chunk.metadata.setdefault("mcp_server_id", str(resolved["server_id"]))
-    return guard_capability_content(
+    return await asyncio.to_thread(
+        guard_capability_content,
         str(resolved["user_id"]),
         chunk.model_dump(mode="json"),
         extra_secrets=_secrets_from_config(target),

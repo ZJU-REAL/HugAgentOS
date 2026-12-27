@@ -93,35 +93,37 @@ function skillReadsOf(tool: ToolRef): ToolRef[] {
   return refs;
 }
 
-export function collectTurnCapabilities(messages: ChatMessage[] | undefined, lookup: CapabilityLookup): Array<ToolCapability & { explicit: boolean }> {
-  const list = messages || [];
-  let start = -1;
-  for (let i = list.length - 1; i >= 0; i -= 1) if (list[i].role === 'user') { start = i; break; }
+/** Skills, plugins and connectors used anywhere in the conversation, in first-use order: earlier turns stay in the agent's context. */
+export function collectSessionCapabilities(messages: ChatMessage[] | undefined, lookup: CapabilityLookup): Array<ToolCapability & { explicit: boolean }> {
   const result = new Map<string, ToolCapability & { explicit: boolean }>();
   const add = (cap: ToolCapability | null, explicit: boolean) => {
     if (!cap?.name) return;
     const key = `${cap.kind}:${cap.id || cap.name}`;
-    if (!result.has(key)) result.set(key, { ...cap, explicit });
+    const existing = result.get(key);
+    // A capability the agent called first and the user picks later counts as picked, in its original position.
+    if (!existing || (explicit && !existing.explicit)) result.set(key, { ...cap, explicit });
   };
   const addPicked = (tool: ToolRef, token: string, name: string) => {
     const cap = lookup.resolveTool(tool);
     add(cap && cap.name === token ? { ...cap, name } : cap, true);
   };
+  const addTool = (tool: ToolRef) => {
+    add(lookup.resolveTool(tool), false);
+    for (const read of skillReadsOf(tool)) add(lookup.resolveTool(read), false);
+  };
 
-  const user = start >= 0 ? list[start] : undefined;
-  if (user?.skillName) { const token = user.skillId || user.skillName; addPicked({ name: 'load_skill', input: { skill_name: token } }, token, user.skillName); }
-  if (user?.pluginName) { const token = user.pluginId || user.pluginName; addPicked({ name: 'load_plugin', input: { plugin: token } }, token, user.pluginName); }
-  if (user?.connectorName) {
-    const bare = user.connectorName.replace(/\s*MCP$/i, '');
-    const conn = lookup.connectors.find((i) => i.id === user.connectorId) ?? lookup.connectors.find((i) => i.name === user.connectorName || i.name === bare);
-    add({ kind: 'connector', id: conn?.id || user.connectorId || user.connectorName, name: conn?.name || user.connectorName, icon: conn?.icon }, true);
-  }
-  for (const m of list.slice(start + 1)) {
+  for (const m of messages || []) {
+    if (m.role === 'user') {
+      if (m.skillName) { const token = m.skillId || m.skillName; addPicked({ name: 'load_skill', input: { skill_name: token } }, token, m.skillName); }
+      if (m.pluginName) { const token = m.pluginId || m.pluginName; addPicked({ name: 'load_plugin', input: { plugin: token } }, token, m.pluginName); }
+      if (m.connectorName) {
+        const bare = m.connectorName.replace(/\s*MCP$/i, '');
+        const conn = lookup.connectors.find((i) => i.id === m.connectorId) ?? lookup.connectors.find((i) => i.name === m.connectorName || i.name === bare);
+        add({ kind: 'connector', id: conn?.id || m.connectorId || m.connectorName, name: conn?.name || m.connectorName, icon: conn?.icon }, true);
+      }
+      continue;
+    }
     if (m.role !== 'assistant') continue;
-    const addTool = (tool: ToolRef) => {
-      add(lookup.resolveTool(tool), false);
-      for (const read of skillReadsOf(tool)) add(lookup.resolveTool(read), false);
-    };
     for (const tool of m.toolCalls || []) {
       addTool(tool);
       for (const step of tool.subSteps || []) if (step.kind === 'tool' && step.name) addTool(step as ToolRef);

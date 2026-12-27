@@ -12,6 +12,7 @@
 import asyncio
 import threading
 from datetime import datetime
+from types import SimpleNamespace
 
 import pytest
 from api.routes.v1 import artifacts as route
@@ -144,3 +145,27 @@ def test_incomplete_scan_does_not_claim_the_marker(user_with_history, monkeypatc
     route._run_backfill_once(USER_ID)
     shadow = db.query(UserShadow).filter_by(user_id=USER_ID).one()
     assert not shadow.extra_data.get(route._BACKFILL_MARKER)
+
+
+@pytest.mark.parametrize("registry_down", [False, True])
+def test_a_file_the_storage_no_longer_has_does_not_repeat_the_scan(user_with_history, monkeypatch, registry_down):
+    from core.files import storage
+    from core.files.artifacts import store
+
+    db = user_with_history
+    message = db.query(ChatMessage).filter_by(message_id="msg-1").one()
+    attachment = dict(message.extra_data["attachments"][0], storage_key="artifacts/hist-file-1")
+    message.extra_data = {"attachments": [attachment]}
+    db.commit()
+
+    def registered(file_id):
+        if registry_down:
+            raise ConnectionError("storage unreachable")
+        return None
+
+    monkeypatch.setattr(store, "get_artifact", registered)
+    monkeypatch.setattr(storage, "get_storage", lambda: SimpleNamespace(exists=lambda key: False))
+    monkeypatch.setattr(route, "SessionLocal", lambda: db)
+    route._run_backfill_once(USER_ID)
+    shadow = db.query(UserShadow).filter_by(user_id=USER_ID).one()
+    assert bool(shadow.extra_data.get(route._BACKFILL_MARKER)) is not registry_down

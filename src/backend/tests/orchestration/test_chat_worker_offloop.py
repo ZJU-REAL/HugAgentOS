@@ -140,3 +140,31 @@ async def test_outbox_worker_wakes_from_a_worker_thread(monkeypatch):
         assert len(drains) == 2
     finally:
         await worker.stop()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stop", [True, False])
+async def test_a_stop_leaves_the_chat_to_the_user(chat_run_env, monkeypatch, stop):
+    """A finished job wakes the chat after a turn, but not right after the user pressed stop."""
+    woken, streamed = [], asyncio.Event()
+
+    async def record(chat_id):
+        woken.append(chat_id)
+
+    async def workflow(**_kwargs):
+        yield {"type": "ai_message", "delta": "写了一半"}
+        streamed.set()
+        if stop:
+            await asyncio.Event().wait()
+
+    monkeypatch.setattr(worker_module, "_deliver_owed_wakes", record)
+    monkeypatch.setattr(runner, "astream_chat_workflow", workflow)
+    run = await start_test_run(admission)
+    worker = tasks.process_state().active_runs[run.run_id]
+    await asyncio.wait_for(streamed.wait(), timeout=5)
+    if stop:
+        assert await runtime.cancel_run(run.run_id, user_id="user-1") is True
+    with contextlib.suppress(asyncio.CancelledError):
+        await asyncio.wait_for(worker, timeout=5)
+    await asyncio.sleep(0)
+    assert bool(woken) is not stop

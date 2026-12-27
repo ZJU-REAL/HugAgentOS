@@ -12,6 +12,7 @@ from features.marketplace import agent_catalog, agent_submission_data, edition a
 from features.marketplace.agent_categories import validate_category
 from features.marketplace.constants import ADMIN_UPLOAD_OWNER
 from features.marketplace.models import AgentMarketSubmission
+import features.marketplace.versions.store as store
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -87,6 +88,7 @@ def delete_market_agent(db: Session, slug: str) -> Dict[str, Any]:
     if sub is None:
         raise ResourceNotFoundError("marketplace_agent", slug)
     db.delete(sub)
+    store.forget(db, "agent", slug)
     db.commit()
     logger.info("agent_market_deleted: slug=%s", slug)
     return {"slug": slug, "deleted": True}

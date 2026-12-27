@@ -112,7 +112,7 @@ async def _monitor(entry):
     last_settled = -1
     try:
         while True:
-            row = await run_db(state.snapshot, jid)
+            row = await run_db(state.watched, jid)
             if row["meta"].get("execution", {}).get("attempt_id") != attempt:
                 await execution.release()
                 return {"status": "interrupted", "error": "执行批次已转移"}
@@ -148,14 +148,17 @@ async def _monitor(entry):
                 touch = getattr(execution.provider, "touch_session", None)
                 if touch:
                     await asyncio.wait_for(touch(row["session_id"]), timeout=5)
+            wake = (
+                row["meta"].get("start_params", {}).get("progress_wake_sec", PROGRESS_WAKE_SECONDS)
+            )
+            wake_due = wake > 0 and current - last_wake >= wake
+            if wake_due or current - last_ui >= 5:
+                row = await run_db(state.snapshot, jid)
             if current - last_ui >= 5:
                 _emit_progress(row["chat_id"], f"作业进行中 done={row['stats']['done']}")
                 _emit_ui_progress(row["chat_id"], jid, row["name"], row["stats"])
                 last_ui = current
-            wake = (
-                row["meta"].get("start_params", {}).get("progress_wake_sec", PROGRESS_WAKE_SECONDS)
-            )
-            if wake > 0 and current - last_wake >= wake:
+            if wake_due:
                 last_wake = current
                 settled = row["stats"]["settled"]
                 _notify(

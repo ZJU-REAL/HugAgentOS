@@ -1,6 +1,6 @@
 """Conversation routing for one identity: web main plus isolated IM peers/rooms."""
 import hashlib
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import defer
 from core.db.models import ChatSession, ChatMessage
 from integrations.channels.models import ChannelConnection
@@ -90,8 +90,12 @@ def listing(svc):
     # Historical mixed transcripts are retained; each route starts an isolated history.
     from personal_agent.channels.channel_bridge import connected, unpack
     from personal_agent.identity.config import locked_agent
-    agent = locked_agent(svc.db, svc.user_id)
-    if not (agent.config or {}).get("channel_sessions_seeded"):
+    # Once per agent, so the row is locked only while that is still to do.
+    seeded = (agent.config or {}).get("channel_sessions_seeded")
+    if not seeded:
+        agent = locked_agent(svc.db, svc.user_id)
+        seeded = (agent.config or {}).get("channel_sessions_seeded")
+    if not seeded:
         known = set()
         rows = svc.db.scalars(select(ChatMessage.extra_data).where(
             ChatMessage.chat_id == agent.chat_id, ChatMessage.role == "user",
@@ -108,20 +112,22 @@ def listing(svc):
                 channel_session(svc.db, agent, conn, unpack(msg))
         agent.config = {**(agent.config or {}), "channel_sessions_seeded": True}
     svc.db.commit()
-    sessions = svc.db.scalars(select(ChatSession).where(
+    from personal_agent.conversation.service import shown_in_chat
+    preview = (select(func.substr(ChatMessage.content, 1, 100)).where(ChatMessage.chat_id == ChatSession.chat_id,
+        ChatMessage.role.in_(["user", "assistant"]), shown_in_chat()).order_by(ChatMessage.chat_seq.desc()).limit(1)
+        .correlate(ChatSession).scalar_subquery())
+    sessions = svc.db.execute(select(ChatSession, preview).where(
         ChatSession.user_id == svc.user_id, ChatSession.deleted_at.is_(None),
         ChatSession.extra_data[CHANNEL_MARKER].as_string() == agent.id)
         .order_by(ChatSession.last_message_at.desc().nullslast(), ChatSession.created_at.desc())).all()
-    from personal_agent.conversation.service import shown_in_chat
+    names = dict(svc.db.execute(select(ChannelConnection.channel_id, ChannelConnection.display_name).where(
+        ChannelConnection.channel_id.in_({session.channel_id for session, _ in sessions}))).all())
     result = []
-    for session in sessions:
-        last = svc.db.scalar(select(ChatMessage).where(ChatMessage.chat_id == session.chat_id,
-            ChatMessage.role.in_(["user", "assistant"]), shown_in_chat()).order_by(ChatMessage.chat_seq.desc()).limit(1))
-        conn = svc.db.get(ChannelConnection, session.channel_id)
+    for session, last in sessions:
         result.append({"chat_id": session.chat_id, "title": session.title,
             "channel_id": session.channel_id, "channel_type": (session.extra_data or {}).get("channel_type"),
             "chat_type": (session.extra_data or {}).get("channel_chat_type"),
-            "bot_name": conn.display_name if conn else "",
-            "preview": last.content[:100] if last else "",
+            "bot_name": names.get(session.channel_id, ""),
+            "preview": last or "",
             "last_message_at": session.last_message_at.isoformat() if session.last_message_at else None})
     return result

@@ -87,6 +87,8 @@ class RecordBatch(_StrictModel):
         encoded = [len(json.dumps(r, ensure_ascii=False, allow_nan=False).encode()) for r in self.rows]
         if max(encoded) > 16384 or sum(encoded) > 524288:
             raise ValueError("Rows are limited to 16 KiB; batches to 512 KiB")
+        if "\x00" in (self.request_key or ""):
+            raise ValueError("Invalid request key")
         return self
 
 

@@ -13,6 +13,7 @@ import time
 import uuid
 
 from sqlalchemy import and_, or_, select, update
+from sqlalchemy.exc import OperationalError
 
 from core.db.engine import SessionLocal
 from core.db.threads import run_in_session
@@ -156,11 +157,24 @@ async def _acknowledge(conn, msg, adapter):
         log.debug("Personal channel acknowledgement failed", exc_info=True)
         return None
 
+# A deadlock PostgreSQL broke, and a lock wait that ran out (SQLSTATE).
+_CONTENTION = {"40P01", "55P03"}
+
+async def _store(fn, *args):
+    """run_in_session, tried once more when it lost against another transaction: the platform does not send
+    the message again, and the user was already told that it arrived. Admission is idempotent by its key."""
+    try:
+        return await run_in_session(fn, *args)
+    except OperationalError as exc:
+        if getattr(exc.orig, "sqlstate", None) not in _CONTENTION: raise
+        log.warning("Personal channel message met a lock conflict; trying again (%s)", type(exc.orig).__name__)
+        return await run_in_session(fn, *args)
+
 async def admit_inbound(conn, msg, adapter):
     """Store the IM message in the Personal Agent conversation. The worker answers it later."""
     from integrations.channels.inbound_attachments import ingest_attachments as _ingest_attachments
     from integrations.channels.inbound_observation import speaker_label as _speaker_label
-    chat_id, verdict = await run_in_session(_channel_chat, conn, msg)
+    chat_id, verdict = await _store(_channel_chat, conn, msg)
     if verdict == "unlisted":
         log.info("Personal channel private message while no account is listed channel=%s", conn.channel_id)
         try:
@@ -178,8 +192,8 @@ async def admit_inbound(conn, msg, adapter):
         text = (msg.text or "").strip() or ("[发送了文件] " + names)
         origin = {"channel_id": conn.channel_id, "channel_type": conn.channel_type, "msg": pack(msg), "placeholder_id": None}
         log.info("Personal channel group message from a non-owner kept as context channel=%s", conn.channel_id)
-        await run_in_session(_record_context, conn.owner_user_id, chat_id,
-                             (_speaker_label(msg) + "：" + text)[:20000], key[:100], origin)
+        await _store(_record_context, conn.owner_user_id, chat_id,
+                     (_speaker_label(msg) + "：" + text)[:20000], key[:100], origin)
         return
     # Files download while the acknowledgement goes out; the message is admitted once both are known.
     async with asyncio.TaskGroup() as group:
@@ -191,8 +205,8 @@ async def admit_inbound(conn, msg, adapter):
     # "owner" lets messages nobody asked for (home_origin) go only to a conversation the owner wrote in.
     origin = {"channel_id": conn.channel_id, "channel_type": conn.channel_type, "msg": pack(msg),
               "placeholder_id": placeholder, "owner": True, "sender_keys": owner_binding.sender_keys(msg)}
-    await run_in_session(_admit_message, conn.owner_user_id, chat_id, text[:20000], key[:100],
-                         [item["file_id"] for item in files if item.get("file_id")][:10], origin, msg)
+    await _store(_admit_message, conn.owner_user_id, chat_id, text[:20000], key[:100],
+                 [item["file_id"] for item in files if item.get("file_id")][:10], origin, msg)
 
 def origin_of(db, task_id=None, message_id=None):
     """The IM conversation that started a task, or that sent one message."""

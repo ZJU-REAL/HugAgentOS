@@ -33,7 +33,7 @@ class UserGrantStorage(OAuthBundleStorage):
     def _persist(self) -> None:
         with SessionLocal() as db:
             # Update only: a refresh racing a sign-out must not bring the grant back.
-            grant = db.get(McpUserGrant, (self.server_id, self.user_id))
+            grant = db.get(McpUserGrant, (self.server_id, self.user_id), with_for_update=True)
             if grant is not None:
                 grant.bundle = _seal(self.bundle)
                 db.commit()

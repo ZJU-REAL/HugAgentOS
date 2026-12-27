@@ -3,7 +3,7 @@ import hashlib
 import uuid
 from datetime import timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import aliased, defer
 
 from core.infra.time import utc_now
@@ -63,9 +63,10 @@ def prune(db, now=None, batch=1000):
     cutoff = (now or utc_now()) - timedelta(days=KEEP_DAYS)
     newest = select(func.max(PersonalMemoryVersion.created_at)).where(
         PersonalMemoryVersion.agent_id == aliased_row.agent_id, PersonalMemoryVersion.path == aliased_row.path).scalar_subquery()
-    rows = db.scalars(select(aliased_row).where(aliased_row.created_at < cutoff, aliased_row.created_at < newest).limit(batch)).all()
-    for row in rows: db.delete(row)
-    return len(rows)
+    # By id: a row holds two whole texts, and none of them is needed to delete it.
+    idents = db.scalars(select(aliased_row.id).where(aliased_row.created_at < cutoff, aliased_row.created_at < newest).limit(batch)).all()
+    if idents: db.execute(delete(PersonalMemoryVersion).where(PersonalMemoryVersion.id.in_(idents)))
+    return len(idents)
 
 
 aliased_row = aliased(PersonalMemoryVersion)

@@ -50,7 +50,7 @@ def candidates():
 
 def resume(ident, lease_key):
     with SessionLocal() as db:
-        row = db.scalar(select(PersonalWorkItem).where(PersonalWorkItem.id == ident).with_for_update())
+        row = db.scalar(select(PersonalWorkItem).where(PersonalWorkItem.id == ident).with_for_update(key_share=True))
         if row is None: return
         state = dict(row.checkpoint or {})
         legacy = row.status == "waiting" and row.waiting_reason == BUSY_REASON and state.get("task_wait_reason") == BUSY_REASON

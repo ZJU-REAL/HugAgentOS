@@ -8,14 +8,39 @@ from typing import Any, Dict, Optional, TYPE_CHECKING
 
 from agentscope.tool import Toolkit
 from agentscope.tool._response import ToolChunk
+from fastapi import HTTPException
 
 from core.llm.factory.tools.definitions import function_tool
 from core.llm.tools._tool_helpers import resp_json
+from core.sandbox import SandboxError
 
 if TYPE_CHECKING:
+    from core.llm.tools.deliveries import Deliveries
     from core.projects.edition import ProjectScope
 
 logger = logging.getLogger(__name__)
+
+
+async def _reference_local(path: str, deliveries: "Deliveries") -> str:
+    from core.files.artifacts.local_reference import project_file_path, reference_local_file
+
+    physical = project_file_path(path, deliveries.scope, deliveries.user_id, deliveries.session_id)
+    item = await asyncio.to_thread(
+        reference_local_file, physical, scope=deliveries.scope,
+        user_id=deliveries.user_id or "", session_id=deliveries.session_id,
+    )
+    return item["file_id"]
+
+
+async def _register_sandbox_path(path: str, deliveries: "Deliveries") -> str:
+    from core.llm.tools._tool_helpers import validate_workspace_path
+    from core.sandbox.workspace.resolution import to_physical_path, workspace_directory
+
+    session = deliveries.session_id
+    physical = to_physical_path(path, deliveries.user_id, session_id=session)
+    if error := validate_workspace_path(physical, root=workspace_directory(session)):
+        raise ValueError(error)
+    return (await deliveries.register(physical))["file_id"]
 
 
 def register_pin_to_workspace(
@@ -32,10 +57,17 @@ def register_pin_to_workspace(
         不要分多次；单个也传列表。中间稿（编辑链里的临时文件、调试草图）不要 pin。
         重复调用会累加、已 pin 的自动去重，个别 ID 失败不影响其余文件交付。
 
-        **本机模式**：直接用 ``file_paths=["项目内相对路径或绝对路径"]`` 交付已生成的文件，无需先调用 sandbox_get_artifact。
-        项目和当前会话工作目录文件均展示原文件引用，不复制文件内容。
+        **交付后只有一份文件**：文件会放进用户的空间（项目会话则是项目目录），返回的
+        ``sandbox_path`` 就是它的位置，沙盒原路径变成指向它的链接。之后要修改，直接改其中
+        任一路径即可，用户打开原有附件看到的就是最新内容，不必重新登记或再次 pin。
+        要保留旧版时，先另存为新文件再改，然后交付新文件。
+        新生成的文件写在 ``/workspace/scratch/``，由本工具放进空间；不要自己写到 ``/myspace/``，
+        那里的同名文件是用户已有的，会被覆盖。只有用户要求修改某个空间文件时才直接改它。
+
+        **按路径交付**：用 ``file_paths=["相对路径或绝对路径"]`` 直接交付已生成的文件，无需先调用 sandbox_get_artifact。
+        本机项目和当前会话工作目录文件均展示原文件引用，不复制文件内容。
         已绑定项目时相对路径以项目目录为准，交付会话文件请传绝对路径。
-        其他模式用 ``file_ids``，不要把路径放进 ID 列表。ID 来源：
+        已有文件 ID 时用 ``file_ids``，不要把路径放进 ID 列表。ID 来源：
         沙盒文件先 ``sandbox_get_artifact`` 登记；word/ppt/excel/pdf-cli 直接返回；空间文件同样通过 ``sandbox_get_artifact`` 登记。
 
         Args:
@@ -43,117 +75,56 @@ def register_pin_to_workspace(
                 artifact 文件 ID 列表，取自前面工具返回的 ``file_id``，或用户上传
                 文件的 ``ua_*`` ID。只 pin 一个也要传列表（``["fid_xxx"]``）。
 
-            file_paths (`List[str]`): 本机项目或当前会话工作目录内的文件路径列表。仅本机模式可用，与 file_ids 可同时传入。
+            file_paths (`List[str]`): 沙盒或本机工作目录、空间或项目内的文件路径列表，与 file_ids 可同时传入。
 
         Returns:
-            JSON: ``{ok, pinned: [{file_id, name, already_pinned}], failed: [{file_id, error}], pinned_count}``。
+            JSON: ``{ok, pinned: [{file_id, name, already_pinned, sandbox_path?}], failed: [{file_id, error}], pinned_count}``。
             ``ok=false`` 表示本次没有成功交付文件；部分失败见 ``failed``。
-            ``space_failed`` 表示文件已交付到对话、但没能存进用户空间（如空间已满），需如实告知用户。
+            ``name`` 是文件在空间里的实际名字，重名时会带编号并附 ``note``；告诉用户时用这个名字。
+            空间已满等原因会使交付失败，需如实告知用户。
         """
-        from core.files.artifacts.store import get_artifact
-        from core.infra.logging import chat_id_var, user_id_var
+        from core.config.local_mode import local_mode_enabled
         from core.llm.runtime import workspace as _workspace
-        from fastapi import HTTPException
+        from core.llm.tools.deliveries import Deliveries
 
         _workspace.mark_active()
         if isinstance(file_ids, str):
-            raw_ids: list[Any] = [file_ids]
+            ids: list[Any] = [file_ids]
         elif isinstance(file_ids, list):
-            raw_ids = list(file_ids)
+            ids = list(file_ids)
         else:
             return resp_json({"ok": False, "error": "file_ids 必须是字符串列表"})
-        if not raw_ids and not file_paths:
+        if not ids and not file_paths:
             return resp_json({"ok": False, "error": "file_ids 不能为空列表"})
 
-        pinned_results: list[Dict[str, Any]] = []
-        failed_results: list[Dict[str, Any]] = []
-        to_persist: list[Dict[str, Any]] = []
-
-        if file_paths:
-            from core.files.artifacts.local_reference import project_file_path, reference_local_file
-
-            paths = file_paths if isinstance(file_paths, list) else [file_paths]
-            prepared_paths: set[str] = set()
-            for path in paths:
-                if not isinstance(path, str) or not path.strip():
-                    failed_results.append({"path": str(path), "error": "文件路径必须是非空字符串"})
-                    continue
-                try:
-                    physical = project_file_path(path, scope, user_id_var.get(), sandbox_session_id or chat_id_var.get())
-                    if physical in prepared_paths:
-                        continue
-                    item = await asyncio.to_thread(
-                        reference_local_file, physical, scope=scope,
-                        user_id=user_id_var.get() or "", session_id=sandbox_session_id or chat_id_var.get(),
-                    )
-                    raw_ids.append(item["file_id"])
-                    prepared_paths.add(physical)
-                except (HTTPException, OSError, ValueError) as exc:
-                    failed_results.append({"path": path, "error": str(getattr(exc, "detail", exc))})
-
-        processed_ids: set[str] = set()
-        for raw in raw_ids:
-            fid = raw.strip() if isinstance(raw, str) else ""
-            if not fid:
-                failed_results.append({"file_id": str(raw), "error": "file_id 为空或非字符串"})
+        deliveries = Deliveries.of_run(session_id=sandbox_session_id, scope=scope)
+        failed: list[Dict[str, Any]] = [
+            {"file_id": str(raw), "error": "file_id 为空或非字符串"} for raw in ids
+            if not isinstance(raw, str) or not raw.strip()
+        ]
+        ids = [raw.strip() for raw in ids if isinstance(raw, str) and raw.strip()]
+        reference = _reference_local if local_mode_enabled() else _register_sandbox_path
+        for path in dict.fromkeys(map(str, file_paths if isinstance(file_paths, list) else [file_paths])):
+            if not path.strip():
+                failed.append({"path": path, "error": "文件路径必须是非空字符串"})
                 continue
-            if fid in processed_ids:
-                continue
-            processed_ids.add(fid)
             try:
-                item = await asyncio.to_thread(get_artifact, fid)
-            except Exception as exc:
-                logger.warning("pin_to_workspace: get_artifact(%s) failed: %s", fid, exc)
-                item = None
-            if not item:
-                failed_results.append({"file_id": fid, "error": f"artifact {fid} 不存在或无权访问"})
-                continue
-            meta = item.get("metadata") or {}
-            if meta.get("source") == "local_project_reference" and meta.get("user_id") != user_id_var.get():
-                failed_results.append({"file_id": fid, "error": "无权访问本机项目文件"})
-                continue
-            pinned_results.append({
-                "file_id": fid, "name": item.get("name"), "already_pinned": fid in _workspace.get_pinned_file_ids(),
-            })
-            to_persist.append({
-                "file_id": fid, "name": item.get("name"), "mime_type": item.get("mime_type"),
-                "size": item.get("size"), "storage_key": item.get("storage_key"), "url": f"/files/{fid}",
-                "tool_name": "pin_to_workspace", "src_path": meta.get("src_path"), "local_path": item.get("path"),
-            })
+                ids.append(await reference(path, deliveries))
+            except (HTTPException, SandboxError, OSError, ValueError) as exc:
+                failed.append({"path": path, "error": str(getattr(exc, "detail", exc))})
 
-        space_failures: list[Dict[str, Any]] = []
-        try:
-            _uid, _cid = user_id_var.get() or "", chat_id_var.get() or ""
-            if _uid and to_persist:
-                from core.db.threads import run_in_session
-                from core.files.artifacts.service import copy_deliverables_to_space, persist_artifacts
-
-                inserted = await run_in_session(persist_artifacts, _uid, _cid or None, to_persist, scope=scope, strict=True)
-                if inserted:
-                    try:
-                        space_failures = await run_in_session(copy_deliverables_to_space, _uid, inserted, scope=scope)
-                    except Exception as exc:  # noqa: BLE001
-                        logger.warning("pin_to_workspace: space copy failed (%s)", type(exc).__name__)
-                        space_failures = [{"file_id": i["file_id"], "error": "保存到空间失败"} for i in inserted]
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("pin_to_workspace: eager DB persist failed (%s)", type(exc).__name__)
-            message = exc.detail if isinstance(exc, HTTPException) else "文件保存失败，请稍后重试"
-            failed_results.extend({"file_id": i["file_id"], "error": message} for i in to_persist)
-            pinned_results = []
-        else:
-            for item in to_persist:
-                _workspace.pin(
-                    file_id=item["file_id"], name=item.get("name"), mime_type=item.get("mime_type"),
-                    size=item.get("size"), url=item.get("url"), by_agent=True,
-                )
-
+        delivered, undelivered = await deliveries.deliver(ids, by_agent=True)
+        failed.extend(undelivered)
         result: Dict[str, Any] = {
-            "ok": bool(pinned_results), "pinned": pinned_results, "pinned_count": len(_workspace.get_pinned_file_ids()),
+            "ok": bool(delivered),
+            "pinned": [
+                {k: item[k] for k in ("file_id", "name", "already_pinned", "sandbox_path", "note") if item.get(k) is not None}
+                for item in delivered
+            ],
+            "pinned_count": len(_workspace.get_pinned_file_ids()),
         }
-        if failed_results:
-            result["failed"] = failed_results
-        if space_failures:
-            result["space_failed"] = space_failures
+        if failed:
+            result["failed"] = failed
         return resp_json(result)
 
     from core.sandbox.constants import READ

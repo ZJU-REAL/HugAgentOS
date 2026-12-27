@@ -97,10 +97,20 @@ class JobService:
         announce_ledger_change(self.db, job)
         self._commit()
 
+    def release_running_items(self, job_id: str) -> None:
+        """Put items a stopped job was working on back to ``pending``.
+
+        Nothing works on them any more, and only pending and failed items are resumed,
+        exported and counted in the reminders."""
+        self.db.query(JobItem).filter(
+            JobItem.job_id == job_id, JobItem.status == "running",
+        ).update({JobItem.status: "pending", JobItem.updated_at: _utcnow()}, synchronize_session=False)
+
     def finish(self, job_id: str, status: str, *, error: Optional[str] = None) -> None:
         job = self.get(job_id, lock=True)
         if job is None or job.status in ("completed", "failed", "cancelled"):
             return
+        self.release_running_items(job_id)
         if status == "completed":
             st = self.stats(job_id)
             if st["total"] > 0 and (st["done"] + st["not_found"] + st["needs_review"]) == 0:

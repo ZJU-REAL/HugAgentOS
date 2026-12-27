@@ -15,6 +15,7 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from core.db.engine import SessionLocal
+from core.db.json_merge import merge_json
 from core.evolution.constants import (
     ASSET_MEMORY,
     ASSET_SKILL,
@@ -107,13 +108,13 @@ def update_prefs(user_id: str, patch: Dict[str, Any]) -> Dict[str, Any]:
     from core.db.models import UserShadow
 
     with SessionLocal() as db:
-        row = db.query(UserShadow).filter(UserShadow.user_id == user_id).first()
+        # Locked while the new value is worked out, and only this key is written: permissions and
+        # other settings share the document.
+        row = db.query(UserShadow.extra_data).filter(UserShadow.user_id == user_id).with_for_update().first()
         if row is None:
             raise ValueError(f"user not found: {user_id}")
-        metadata = dict(getattr(row, "extra_data", None) or {})
-        merged = normalise({**(metadata.get(PREFS_KEY) or {}), **(patch or {})})
-        metadata[PREFS_KEY] = merged
-        row.extra_data = metadata
+        merged = normalise({**((row[0] or {}).get(PREFS_KEY) or {}), **(patch or {})})
+        merge_json(db, UserShadow.extra_data, UserShadow.user_id == user_id, {PREFS_KEY: merged})
         db.commit()
     return merged
 

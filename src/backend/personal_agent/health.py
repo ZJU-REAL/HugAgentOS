@@ -2,17 +2,19 @@
 
 A row is keyed by (name, owner). ``owner`` is the process identity, so two
 backend processes each keep their own rows and never write each other's.
-The loop writes ``beat`` every cycle, ``ok`` after a successful cycle and
-``error(detail)`` after a failed one. Three failures in a row turn the row to
+The loop calls ``beat`` every cycle, ``ok`` after a successful cycle and
+``error(detail)`` after a failed one. The beats of a process's loops are written
+together, each with the time its own loop gave it (:class:`_Beats`). Three failures in a row turn the row to
 ``error``; one success turns it back to ``ok``. A row whose beat is older than
 three intervals is reported as stale by :func:`board`, which catches a loop
 that stopped without raising.
 """
 import logging
+import threading
 import time
 from datetime import timedelta
 
-from sqlalchemy import Column, Float, Integer, String, delete, select
+from sqlalchemy import Column, Float, Integer, String, bindparam, delete, select, update
 
 from core.db import engine
 from core.db.engine import Base
@@ -22,7 +24,7 @@ from core.infra.time import utc_now
 log = logging.getLogger(__name__)
 FAILURES_FOR_ERROR = 3
 STALE_INTERVALS = 3
-# Fast loops (the worker polls every 0.3 s) beat at most this often.
+# Fast loops (the worker steps its tasks every second) beat at most this often.
 MIN_BEAT_SEC = 5.0
 
 
@@ -39,6 +41,35 @@ class PersonalRuntimeHealth(Base):
     updated_at = Column(UTCDateTime(timezone=True), default=utc_now, onupdate=utc_now)
 
 
+class _Beats:
+    """The beats of this process's loops that are not stored yet, written in one transaction.
+
+    About ten loops beat every few seconds. The beat that finds the last write MIN_BEAT_SEC old, or its own
+    row an interval old, writes what all of them left here since: one commit instead of one per loop. A loop that
+    stopped leaves nothing, so its row grows stale whatever the others write."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.pending = {}
+        self.written = 0.0
+
+    def add(self, entry):
+        """Keep the beat of an entry; the beats to store now, or none."""
+        now = time.monotonic()
+        with self.lock:
+            self.pending[entry.name, entry.owner] = (utc_now(), entry)
+            if now - self.written < MIN_BEAT_SEC and now - entry.stored < entry.interval: return []
+            due, self.pending, self.written = self.pending, {}, now
+            for _, waiting in due.values(): waiting.stored = now
+        return [{"loop": name, "process": owner, "at": at} for (name, owner), (at, _) in due.items()]
+
+    def drop(self, entry):
+        with self.lock: self.pending.pop((entry.name, entry.owner), None)
+
+
+_beats = _Beats()
+
+
 class HealthEntry:
     """The single writer of one HealthBoard row. Writes never raise into the loop."""
 
@@ -47,6 +78,8 @@ class HealthEntry:
         self.interval = max(float(interval), MIN_BEAT_SEC)
         self.failures = 0
         self.last_beat = 0.0
+        # When this row's beat was last stored.
+        self.stored = 0.0
         self.status = "ok"
 
     def register(self):
@@ -62,7 +95,7 @@ class HealthEntry:
             row.interval_sec, row.beat_at = self.interval, now
             db.merge(row)
         self._write(write)
-        self.last_beat = time.monotonic()
+        self.last_beat = self.stored = time.monotonic()
 
     @property
     def beat_due(self):
@@ -76,7 +109,13 @@ class HealthEntry:
         if not self.beat_due:
             return
         self.last_beat = time.monotonic()
-        self._update(beat_at=utc_now())
+        beats = _beats.add(self)
+        if not beats: return
+        # Only rows that exist: a row another process dropped as dead is not written again.
+        table = PersonalRuntimeHealth.__table__
+        self._write(lambda db: db.connection().execute(update(table).where(
+            table.c.name == bindparam("loop"), table.c.owner == bindparam("process"))
+            .values(beat_at=bindparam("at"), updated_at=utc_now()), beats))
 
     def ok(self):
         if not self.recovering:
@@ -95,6 +134,7 @@ class HealthEntry:
         self._update(**values)
 
     def unregister(self):
+        _beats.drop(self)
         self._write(lambda db: db.execute(delete(PersonalRuntimeHealth).where(
             PersonalRuntimeHealth.name == self.name, PersonalRuntimeHealth.owner == self.owner)))
 

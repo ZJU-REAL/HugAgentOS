@@ -11,7 +11,7 @@ from typing import Any, Dict, Optional, Sequence
 
 from core.db.engine import SessionLocal
 from core.db.models.evolution import EvolutionEpisode, EvolutionTraceEvent
-from core.evolution.constants import PRIVACY_TENANT
+from core.evolution.constants import PRIVACY_PRIVATE
 from core.evolution.contract import AssetBundle
 from core.evolution.evidence.trace_store import attach_episode
 from core.memory.preview import sanitized_preview
@@ -126,10 +126,13 @@ def assemble_episode(
     started_at: Optional[datetime] = None,
     completed_at: Optional[datetime] = None,
     latency_ms: Optional[int] = None,
-    privacy_class: str = PRIVACY_TENANT,
+    privacy_class: str = PRIVACY_PRIVATE,
     backfilled: bool = False,
 ) -> Optional[str]:
-    """Build or return the existing Episode for a run; never raises."""
+    """Build or return the existing Episode for a run; never raises.
+
+    It stays out of cross-user mining unless the caller says its user agreed.
+    """
     if not message_id:
         return None
     try:

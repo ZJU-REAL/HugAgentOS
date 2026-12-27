@@ -128,7 +128,6 @@ function RecordCard({ index, value, depth, path, ctx, bare }: { index?: number; 
     return <div className={bare ? 'jx-dv-fields' : 'jx-dv-card'}><ValueCell value={value} fragment={ctx.fragment} onHitRef={ctx.onHitRef} /></div>;
   }
   const title = firstTitle(value);
-  const citeId = typeof value.cite_id === 'string' ? value.cite_id : '';
   const focused = onFocusPath(ctx.focusPath, path);
   const hasHead = !!title || index !== undefined;
   return (
@@ -137,10 +136,9 @@ function RecordCard({ index, value, depth, path, ctx, bare }: { index?: number; 
         <div className="jx-dv-cardHead">
           {index !== undefined && <span className="jx-dv-cardIdx">{index + 1}</span>}
           {title && <span className="jx-dv-cardTitle">{title.text}</span>}
-          {citeId && <span className="jx-tr-citeTag">{citeId}</span>}
         </div>
       )}
-      <Fields data={value} depth={depth} path={path} ctx={ctx} skipKeys={hasHead ? [title?.key || '', citeId ? 'cite_id' : ''].filter(Boolean) : []} />
+      <Fields data={value} depth={depth} path={path} ctx={ctx} skipKeys={['cite_id', ...(hasHead && title ? [title.key] : [])]} />
     </div>
   );
 }

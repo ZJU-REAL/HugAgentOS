@@ -31,6 +31,10 @@ const destinations=[];
 const siteHandler=(req,res)=>{
   destinations.push(req.url);
   if(req.url==='/redirect-host'){res.writeHead(302,{Location:host});res.end();return;}
+  if(req.url==='/report.csv'){
+    res.writeHead(200,{'Content-Type':'text/csv','Content-Disposition':'attachment; filename="report.csv"'});
+    res.end('a,b\n1,2\n');return;
+  }
   const policy=req.url==='/xfo' ? {'X-Frame-Options':'DENY'} :
     req.url==='/csp' ? {'Content-Security-Policy':"frame-ancestors 'none'"} : {};
   if(req.url.startsWith('/forged')){
@@ -42,7 +46,10 @@ const siteHandler=(req,res)=>{
   const wrongOrigin=req.url==='/wrong-origin';
   const quiet=req.url==='/quiet';
   res.writeHead(200,{'Content-Type':'text/html',...policy});
-  res.end(`<!doctype html><h1>External test page</h1><script>
+  res.end(`<!doctype html><h1>External test page</h1>
+<a id="attachment" href="/report.csv">attachment</a><a id="blob" download="blob.txt">blob</a>
+<a id="blank" href="/report.csv" target="_blank">blank</a><a id="cross" href="http://localhost:5256/report.csv">cross</a><script>
+document.getElementById('blob').href=URL.createObjectURL(new Blob(['blob']));
 try{localStorage.setItem('external','only-external')}catch{}
 let denied=false; try{top.localStorage.getItem('host-secret')}catch{denied=true}
 window.hostDenied=denied;
@@ -97,6 +104,12 @@ await withHttpServer(siteHandler, { port: 5256 }, () => withHttpServer(siteHandl
  assert.equal(await remote.evaluate(()=>window.popup===null),true);
  assert.equal(await remote.evaluate(()=>document.referrer),'');
  assert.equal(context.pages().length,1);
+ // Downloads need the sandbox grant on both frames. New windows and other origins stay blocked.
+ for(const [id,name] of [['attachment','report.csv'],['blob','blob.txt'],['blank',null],['cross',null]]){
+  const download=page.waitForEvent('download',{timeout:name?10000:1500}).then(d=>d.suggestedFilename(),()=>null);
+  await remote.locator('#'+id).click();
+  assert.equal(await download,name,id);
+ }
  // Wrong source cannot claim ready. No plugin/native bridge is installed.
  await page.evaluate(()=>window.postMessage({type:'hugagent.external.ready',nonce:'spoof'},'*'));
  await page.getByRole('button',{name:'Close embed',exact:true}).click();
@@ -127,7 +140,7 @@ await withHttpServer(siteHandler, { port: 5256 }, () => withHttpServer(siteHandl
  assert.equal(await page.locator('iframe').count(),0);
  assert.ok(destinations.every(url=>!url.includes('must-never-leak')));
  assert.deepEqual(errors,[]);
- console.log('Embedded application: lazy load, readiness, storage and popup isolation, wrong source/origin/nonce, XFO, CSP and redirect blocked');
+ console.log('Embedded application: lazy load, readiness, downloads, storage and popup isolation, wrong source/origin/nonce, XFO, CSP and redirect blocked');
     });
   } finally { await server.stop(); await writeFile(resolve(scratch, 'http.log'), log); }
 }));

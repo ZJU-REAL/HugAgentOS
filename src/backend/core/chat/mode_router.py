@@ -128,17 +128,17 @@ def current_mode_slug(db: Session, chat_id: Optional[str], context: Dict[str, An
 
     current_message, current_run = str(context.get("message_id") or ""), str(context.get("run_id") or "")
     rows = (
-        db.query(ChatMessage.message_id, ChatMessage.extra_data)
+        db.query(
+            ChatMessage.message_id, ChatMessage.extra_data["run_id"].as_string(), ChatMessage.extra_data[ROUTE_KEY]
+        )
         .filter(ChatMessage.chat_id == chat_id, ChatMessage.role == "assistant")
         .order_by(ChatMessage.chat_seq.desc())
         .limit(8)
         .all()
     )
-    for message_id, extra in rows:
-        extra = extra if isinstance(extra, dict) else {}
-        if message_id == current_message or (current_run and extra.get("run_id") == current_run):
+    for message_id, run_id, route in rows:
+        if message_id == current_message or (current_run and run_id == current_run):
             continue
-        route = extra.get(ROUTE_KEY)
         slug = route.get("mode_slug") if isinstance(route, dict) else None
         return str(slug) if slug else None
     return None

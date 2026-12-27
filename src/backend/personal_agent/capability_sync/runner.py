@@ -38,25 +38,29 @@ def sync(db, user_id, *, sources=None):
         expected = isinstance(exc, (plans.CatalogUnavailable, WorkspaceUnavailable, OSError))
         (logger.warning if expected else logger.exception)("personal agent capability sync failed agent=%s: %s", agent_id, exc)
         db.rollback()
-        status = {"status": "failed", "skipped": [],
+        status = {"status": "failed", "skipped": [], "changed": False,
                   "error": plans.reason(exc) if expected else "Skills could not be copied to the workspace; try again"}
+    before = config.get("capability_sync") or {}
+    # synced_at is when the workspace came to be as it is: a sync that finds nothing to do writes nothing.
+    if not status["changed"] and all(before.get(key) == status[key] for key in ("status", "error", "skipped")): return before
     status = {"status": status["status"], "synced_at": time.time(), "error": status["error"], "skipped": status["skipped"]}
     update_config(db, owner, lambda config: config.update(capability_sync=status))
     return status
 
 
 def apply(agent_id, plan):
-    """Write the plan into the workspace. Returns {"status", "error", "skipped"}."""
-    errors, skipped = [], []
+    """Write the plan into the workspace. Returns {"status", "error", "skipped", "changed"}."""
+    errors, skipped, changed = [], [], False
     with store.agent_lock(agent_id):
         for kind, wanted in ((store.SKILLS, plan.skills), (store.PLUGINS, plan.plugins)):
             with store.opened(agent_id, kind) as fd:
                 store.sweep_staged(fd)
                 previous = store.read_manifest(fd, kind)
                 entries = _reconcile(fd, previous, wanted, errors, skipped)
+                changed = changed or entries != previous
                 if entries != previous or store.kind_of(fd, SYNC_MANIFEST) is None:
                     store.write_manifest(fd, kind, entries)
-    return {"status": "failed" if errors else "ok", "error": "; ".join(errors) or None, "skipped": skipped}
+    return {"status": "failed" if errors else "ok", "error": "; ".join(errors) or None, "skipped": skipped, "changed": changed}
 
 
 def _reconcile(fd, previous, wanted, errors, skipped):

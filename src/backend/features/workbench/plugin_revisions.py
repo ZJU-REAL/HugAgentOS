@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from hashlib import sha256
+import logging
 import time
 
 from features.workbench import catalog
@@ -17,6 +18,7 @@ from core.capabilities.plugins.resources.installation import Installation
 from features.workbench.installation_binding import exact as resolve
 from features.workbench.constants import PLUGIN_LEASE_PREFIX, PLUGIN_REVISION_PREFIX, PLUGIN_UPGRADE_PREFIX
 
+logger = logging.getLogger(__name__)
 LEASE_SECONDS = 90
 
 def lease_id(user_id, key, revision, instance_id):
@@ -182,7 +184,14 @@ def collect(db):
         if history.payload["revision"] in candidates:
             if history.payload.get("executionScope") == "local":
                 from features.desktop.capabilities import store
-                store.remove_revision("plugin", "local", history.payload["slug"], history.payload["revision"])
+                # Under the lock, before the row goes: afterwards the same revision could be
+                # installed again and lose its new files. If the commit fails, the next round
+                # finds nothing left to remove and drops the row.
+                try:
+                    store.remove_revision("plugin", "local", history.payload["slug"], history.payload["revision"])
+                except (OSError, ValueError) as error:
+                    logger.warning("Old plugin files stay until the next round: %s", type(error).__name__)
+                    continue
             db.delete(history)
     for revision in candidates:
         package = db.get(PluginResourcePackage, revision)

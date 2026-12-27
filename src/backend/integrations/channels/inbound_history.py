@@ -19,10 +19,7 @@ def history_state(session: ChatSession) -> Dict[str, Any]:
 
 
 def save_history_state(db, session: ChatSession, state: Dict[str, Any]) -> None:
-    meta = dict(session.extra_data or {})
-    meta["history_pull"] = state
-    session.extra_data = meta
-    db.commit()
+    inbound_sessions.update_metadata(db, session, {"history_pull": state})
 
 
 def _pull_state(db, chat_id: str) -> Dict[str, Any]:

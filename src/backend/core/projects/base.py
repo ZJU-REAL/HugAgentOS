@@ -11,6 +11,7 @@ from core.auth.edition import ProjectAccessInfo, ProjectPermissionLevel, resolve
 from core.db.models import Artifact, ChatSession, Project, ProjectFavorite, UserFolder, UserShadow
 from fastapi import HTTPException
 from sqlalchemy import and_, desc, func, or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from core.db.reserved_chats import ordinary_chat_filter
 
@@ -219,9 +220,18 @@ class BaseProjectService:
             **fields,
         )
         self.db.add(project)
-        self.db.commit()
+        self._commit_unique()
         self.db.refresh(project)
         return project
+
+    def _commit_unique(self) -> None:
+        """Commit; a name or folder another request took meanwhile gets the usual message."""
+        try:
+            self.db.commit()
+        except IntegrityError as exc:
+            self.db.rollback()
+            taken = "该文件夹已被其它项目挂钩" if "linked" in str(exc.orig) else "同名项目已存在"
+            raise HTTPException(status_code=400, detail=taken) from exc
 
     def create_personal(
         self,
@@ -407,7 +417,7 @@ class BaseProjectService:
             )
 
         project.updated_at = utc_now()
-        self.db.commit()
+        self._commit_unique()
         return self.get(project_id, user_id)
 
     def soft_delete(self, project_id: str, user_id: str) -> bool:

@@ -8,11 +8,16 @@ from __future__ import annotations
 from core.infra.time import utc_now
 
 import logging
+import time
 from typing import Any, Dict, Optional, Tuple
 from sqlalchemy import func
 from core.files.constants import SOURCE_AI_GENERATED, SOURCE_USER_UPLOAD
 
 logger = logging.getLogger(__name__)
+
+# A file that could not be parsed is not downloaded and parsed again for this long. Short, so
+# that fixing the parser settings shows soon.
+_PARSE_RETRY_SECONDS = 60
 
 
 # Variants treated as ai_generated (set by different tool pipelines).
@@ -82,7 +87,7 @@ def fetch_parsed_text(
     """Return the artifact's parsed text, populating Artifact.parsed_text on miss.
 
     Returns "" on any failure (missing, deleted, unauthorized, parse error). Parse errors
-    are persisted to Artifact.parse_error to avoid retry churn. ``prefetched_bytes`` saves
+    are persisted to Artifact.parse_error, and the same content is not tried again for a minute. ``prefetched_bytes`` saves
     callers that already downloaded the file (read_artifact's sheet/slide probes) a second
     storage round-trip.
     """
@@ -112,7 +117,7 @@ def fetch_parsed_text(
     with SessionLocal() as db:
         art = db.query(
             ArtifactModel.user_id, ArtifactModel.deleted_at, ArtifactModel.parsed_text,
-            ArtifactModel.storage_key, ArtifactModel.filename,
+            ArtifactModel.storage_key, ArtifactModel.filename, ArtifactModel.extra_data,
         ).filter(ArtifactModel.artifact_id == file_id).first()
     if art is None or art.deleted_at is not None:
         return ""
@@ -121,12 +126,27 @@ def fetch_parsed_text(
             f"artifact_reader: user {user_id} denied access to {file_id} (owner={art.user_id})"
         )
         return ""
-    if art.parsed_text:
+    from core.files.artifacts.space_files import is_space_key, object_stamp
+
+    stamp = None
+    if is_space_key(art.storage_key):
+        # The file keeps changing under the same key; a parse is good for the bytes it was made from.
+        from core.files.storage import get_storage
+
+        info = get_storage().stat_object(art.storage_key)
+        if info is None:
+            return ""
+        stamp = object_stamp(info)
+    if art.parsed_text and stamp == (art.extra_data or {}).get("parsed_stamp"):
         return art.parsed_text
+    failed = (art.extra_data or {}).get("parse_failed") or {}
+    if (failed.get("key") == art.storage_key and failed.get("stamp") == stamp
+            and 0 <= time.time() - failed.get("at", 0) < _PARSE_RETRY_SECONDS):
+        return ""
 
     # Downloading and parsing may take minutes; no connection is held meanwhile.
     filename = art.filename or "file"
-    parsed, error = "", None
+    parsed, error, unreadable = "", None, False
     try:
         from core.files.content.file_parser import parse_file
         from core.infra.exceptions import StorageError
@@ -140,36 +160,49 @@ def fetch_parsed_text(
         parsed = parse_file(file_bytes, filename) or ""
     except (StorageError, RuntimeError) as e:
         error = f"{type(e).__name__}: {e}"
+        unreadable = isinstance(e, StorageError)  # nothing learned about the file itself
         logger.warning(f"artifact_reader: parse failed for {filename} ({file_id}): {error}")
     except Exception as e:
         logger.warning(
             f"artifact_reader: unexpected parse error for {filename} ({file_id}): {e}"
         )
-    if parsed or error:
-        _save_parse_result(file_id, art.storage_key, parsed, error)
+    failed = None
+    if not parsed and not unreadable:
+        failed = {"key": art.storage_key, "stamp": stamp, "at": time.time()}
+    _save_parse_result(file_id, art.storage_key, parsed, error, stamp, failed)
     return parsed
 
 
-def _save_parse_result(file_id: str, storage_key: str, parsed: str, error: Optional[str]) -> None:
+def _save_parse_result(file_id: str, storage_key: str, parsed: str, error: Optional[str], stamp: Optional[str] = None,
+                       failed: Optional[Dict[str, Any]] = None) -> None:
     """Record a parse on the row, unless the file was replaced or deleted meanwhile."""
     from core.db.engine import SessionLocal
     from core.db.models import Artifact as ArtifactModel
     from core.files.artifacts.summary import build_summary_from_text
+    from sqlalchemy.orm.attributes import flag_modified
 
     with SessionLocal() as db:
         art = db.query(ArtifactModel).filter(
             ArtifactModel.artifact_id == file_id,
             ArtifactModel.storage_key == storage_key,
             ArtifactModel.deleted_at.is_(None),
-        ).first()
+        ).with_for_update().first()
         if art is None:
             return
+        if failed:
+            flag_modified(art, "updated_at")  # reading a file does not change it; editors compare this time
+            art.extra_data = {**(art.extra_data or {}), "parse_failed": failed}
+        elif "parse_failed" in (art.extra_data or {}) and parsed:
+            art.extra_data = {k: v for k, v in art.extra_data.items() if k != "parse_failed"}
         if error is not None:
             art.parse_error = error[:500]
-        else:
+        elif parsed:
             art.parsed_text = parsed
             art.parsed_at = utc_now()
             art.parse_error = None
+            if stamp:
+                art.extra_data = {**(art.extra_data or {}), "parsed_stamp": stamp}
+                art.summary = None
             if not art.summary:
                 try:
                     art.summary = build_summary_from_text(

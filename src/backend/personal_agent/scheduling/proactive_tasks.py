@@ -153,20 +153,32 @@ def expire(db, now=None):
     any other task."""
     from personal_agent.scheduling.schedules import is_proactive
     now = now or time.time()
-    rows = db.scalars(select(PersonalWorkItem).where(PersonalWorkItem.request_key.like(HEARTBEAT_KEY_PREFIX + "%"),
-        PersonalWorkItem.status == "waiting")
-        .with_for_update(skip_locked=True)).all()
-    cancelled = []
-    for task in rows:
+    waiting = (PersonalWorkItem.request_key.like(HEARTBEAT_KEY_PREFIX + "%"), PersonalWorkItem.status == "waiting")
+
+    def expired(task):
         pending = (task.checkpoint or {}).get("pending_approval")
-        if not pending or not is_proactive(task): continue
-        if now - (pending.get("at") or task.updated_at.timestamp()) < PENDING_MAX_SEC: continue
+        if not pending or not is_proactive(task): return None
+        return pending if now - (pending.get("at") or task.updated_at.timestamp()) >= PENDING_MAX_SEC else None
+
+    idents = [task.id for task in db.scalars(select(PersonalWorkItem).where(*waiting)) if expired(task)]
+    db.rollback()
+    count = 0
+    for ident in idents:
+        # One task, one transaction: ending it writes to its owner's conversation, and a transaction that
+        # went on to lock another task while holding that one could deadlock.
+        task = db.scalar(select(PersonalWorkItem).where(PersonalWorkItem.id == ident, *waiting)
+            .with_for_update(skip_locked=True, key_share=True).execution_options(populate_existing=True))
+        pending = expired(task) if task is not None else None
+        if not pending:
+            db.rollback()
+            continue
+        agent_id = task.agent_id
         _reject(task, pending)
         cancel(db, task, APPROVAL_EXPIRED)
-        cancelled.append(task.agent_id)
-    db.commit()
-    for agent_id in cancelled: settled(agent_id, "task_failed")
-    return len(cancelled)
+        db.commit()
+        settled(agent_id, "task_failed")
+        count += 1
+    return count
 
 def cancel(db, task, reason):
     """Stop the task as task_ops.control does, with nobody told. The caller commits and calls settled()."""

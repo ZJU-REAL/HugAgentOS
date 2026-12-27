@@ -3,10 +3,12 @@
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from core.db.models.evolution import EvolutionEpisode
 from core.evolution.cycle import loop as loop_module
 from core.evolution.cycle import trigger as T
 
 _NOW = datetime(2026, 7, 30, 12, 0, tzinfo=timezone.utc)
+_REAL_COUNT = T._episode_count
 
 
 @pytest.fixture(autouse=True)
@@ -20,35 +22,49 @@ def episode_count(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("total", "last_cycle", "due", "reason"),
+    ("new", "seconds_ago", "due", "reason"),
     [
         pytest.param(3, None, False, "insufficient_new_evidence", id="too_few_episodes"),
         pytest.param(12, None, True, "12_new_episodes", id="enough_episodes"),
-        pytest.param(100, (50, 5), False, "debounce", id="burst"),
-        pytest.param(100, (50, T.DEBOUNCE_SECONDS + 1), True, "50_new", id="debounce_expired"),
-        # The same corpus must not re-trigger after a cycle.
-        pytest.param(
-            50,
-            (50, T.DEBOUNCE_SECONDS + 1),
-            False,
-            "insufficient_new_evidence:0",
-            id="only_new_episodes_count",
-        ),
+        pytest.param(100, 5, False, "debounce", id="burst"),
+        pytest.param(50, T.DEBOUNCE_SECONDS + 1, True, "50_new", id="debounce_expired"),
     ],
 )
-def test_when_a_cycle_is_due(episode_count, total, last_cycle, due, reason):
-    episode_count(total)
-    if last_cycle:
-        seen, seconds_ago = last_cycle
-        T._mark_started(seen, now=_NOW - timedelta(seconds=seconds_ago))
+def test_when_a_cycle_is_due(episode_count, new, seconds_ago, due, reason):
+    episode_count(new)
+    if seconds_ago is not None:
+        T._mark_started(now=_NOW - timedelta(seconds=seconds_ago))
         T._mark_finished()
     got, why = T.should_trigger(now=_NOW)
     assert got is due and reason in why
 
 
+def test_only_minable_episodes_since_the_last_cycle_count(monkeypatch, db):
+    """Not the corpus: it must not re-trigger after a cycle, nor after a restart."""
+    monkeypatch.setattr(T, "_episode_count", _REAL_COUNT)
+    process_start = T.process_state().started_at
+
+    def episodes(prefix, count, created_at, privacy="tenant"):
+        db.add_all(
+            EvolutionEpisode(
+                episode_id=f"{prefix}{i}", message_id=f"m-{prefix}{i}", privacy_class=privacy, created_at=created_at
+            )
+            for i in range(count)
+        )
+        db.commit()
+
+    episodes("before", 9, process_start - timedelta(hours=1))
+    episodes("private", 9, process_start + timedelta(minutes=1), "private")
+    assert T._episode_count() == 0
+    episodes("new", 9, process_start + timedelta(minutes=1))
+    assert T._episode_count() == T.MIN_NEW_EPISODES  # counted no further than needed
+    T._mark_started(now=process_start + timedelta(minutes=2))
+    assert T._episode_count() == 0
+
+
 def test_a_running_cycle_blocks_another(episode_count):
     episode_count(100)
-    T._mark_started(0)
+    T._mark_started()
     assert T.should_trigger(now=_NOW) == (False, "cycle_already_running")
 
 

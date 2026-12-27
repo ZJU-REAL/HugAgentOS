@@ -57,3 +57,21 @@ def test_record_and_restore_direct_capabilities(sticky_env, monkeypatch):
     )
     assert restored.skill_ids == ["skill-a"]
     assert restored.mcp_ids == ["mcp-a"]
+
+
+def test_activation_leaves_the_other_keys_of_the_chat_alone(sticky_env):
+    from core.db.json_merge import merge_json
+    from sqlalchemy import event
+
+    # Another writer (plan progress, a loaded plugin) lands between the read and the write.
+    engine = sticky_env.Session.kw["bind"]
+    with sticky_env.Session() as db:
+        merge_json(db, ChatSession.extra_data, ChatSession.chat_id == CHAT, {"plan_progress": {"steps": 2}})
+        db.commit()
+    statements = []
+    event.listen(engine, "before_cursor_execute", lambda *args: statements.append(args[2]))
+    session_capabilities.record_session_capability_activation(CHAT, skill_ids=["skill-a"])
+    assert any("json_set" in statement for statement in statements)
+    with sticky_env.Session() as db:
+        assert db.get(ChatSession, CHAT).extra_data == {
+            "plan_progress": {"steps": 2}, "activated_skill_ids": ["skill-a"], "activated_mcp_ids": []}

@@ -6,6 +6,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Optional
 
 from sqlalchemy import and_, func, not_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from core.chat.constants import (
@@ -54,6 +55,40 @@ def message_evaluable(db: Session, message_id: str) -> bool:
 
 def legacy_rating(verdict: str) -> str:
     return "like" if verdict == ADOPT else "dislike"
+
+
+def save_feedback(
+    db: Session, *, message_id: str, chat_id: str, user_id: str, verdict: str, reasons: List[str],
+    comment: Optional[str],
+) -> MessageFeedback:
+    """Store the user's one evaluation of an answer, replacing an earlier one."""
+    values = {"rating": legacy_rating(verdict), "verdict": verdict, "reasons": reasons, "comment": comment}
+
+    def update() -> Optional[MessageFeedback]:
+        record = (
+            db.query(MessageFeedback)
+            .filter(MessageFeedback.message_id == message_id, MessageFeedback.user_id == user_id)
+            .first()
+        )
+        if record is not None:
+            for key, value in {**values, "updated_at": utc_now()}.items():
+                setattr(record, key, value)
+            db.flush()
+        return record
+
+    record = update()
+    if record is None:
+        try:
+            with db.begin_nested():
+                record = MessageFeedback(message_id=message_id, chat_id=chat_id, user_id=user_id, **values)
+                db.add(record)
+        except IntegrityError:
+            record = update()  # A double click: the other request stored its row first.
+            if record is None:
+                raise
+    db.commit()
+    db.refresh(record)
+    return record
 
 
 def normalize_verdict(value: Optional[str]) -> Optional[str]:

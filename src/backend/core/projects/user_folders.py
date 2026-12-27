@@ -1,20 +1,29 @@
-"""Personal project directory bindings and file operations."""
+"""Personal project directory bindings and file operations.
+
+A change to the tree holds the account's space lock from reading the folder to the commit, so
+two changes of one account never interleave. The account's row lock, which new artifacts and
+settings also wait for, is taken only for the database part, after the storage work.
+"""
 
 from __future__ import annotations
 
 import logging
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.db.models import UserFolder, UserShadow
 from core.db.repository import AuditLogRepository
+from core.db.personal_file_names import check_name, conflict
 from core.db.repository.folder import lock_folder_owner
 from core.files.personal_operations import PersonalFileOperations
 from core.files.spaces.files import SpaceFiles
+from core.files.spaces.leases import space_lock
 from core.files.storage import get_storage
 from core.infra.time import utc_now
 from core.projects.project_names import clean_folder_name
+from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
@@ -41,10 +50,19 @@ class UserFolderService(PersonalFileOperations):
         folder = self.get(folder_id)
         return folder if folder is not None and folder.user_id == user_id else None
 
-    def _lock_owned(self, folder_id: str, actor: str) -> Optional[UserFolder]:
-        lock_folder_owner(self.db, UserShadow, "user_id", actor)
-        folder = self.get(folder_id, lock=True)
-        return folder if folder is not None and folder.user_id == actor else None
+    @contextmanager
+    def _changing(self, actor: str):
+        with space_lock(actor, engine=self.db.get_bind()):
+            self.db.expire_all()
+            yield
+
+    def _lock_rows(self, user_id: str, *folder_ids: Optional[str]) -> List[UserFolder]:
+        """The live folders, write-locked behind their owner's row."""
+        lock_folder_owner(self.db, UserShadow, "user_id", user_id)
+        rows = [self.get(folder_id, lock=True) for folder_id in folder_ids if folder_id is not None]
+        if None in rows:
+            raise HTTPException(409, "文件夹已被修改，请刷新后重试")
+        return rows
 
     def _files(self, actor: str) -> SpaceFiles:
         return SpaceFiles(self.db, actor, get_storage())
@@ -115,9 +133,12 @@ class UserFolderService(PersonalFileOperations):
         ok, cleaned = clean_folder_name(name)
         if not ok:
             return FolderResult(False, cleaned)
-        lock_folder_owner(self.db, UserShadow, "user_id", user_id)
+        with self._changing(actor):
+            return self._create_folder(user_id, parent_folder_id, cleaned, actor)
+
+    def _create_folder(self, user_id: str, parent_folder_id: Optional[str], cleaned: str, actor: str) -> FolderResult:
         if parent_folder_id is not None:
-            parent = self.get(parent_folder_id, lock=True)
+            parent = self.get(parent_folder_id)
             if parent is None or parent.user_id != user_id:
                 return FolderResult(False, "父文件夹不存在或不属于该用户")
         if self._has_sibling(user_id, parent_folder_id, cleaned):
@@ -132,18 +153,21 @@ class UserFolderService(PersonalFileOperations):
         files = self._files(actor)
         info = files.storage.stat_object(files.grant("personal").key(path))
         if info is None:
-            files.mkdir("personal", path)
+            files._mkdir("personal", path)
         elif not info.is_directory:
-            from core.db.personal_file_names import conflict
-
             raise conflict()
+        self._lock_rows(user_id, parent_folder_id)
         self.db.add(folder)
         self.db.commit()
         self._audit_folder(actor, "user_folder.create", folder_id, {"user_id": user_id, "parent": parent_folder_id, "name": cleaned})
         return FolderResult(True, "文件夹已创建", folder_id=folder_id)
 
     def rename_folder(self, folder_id: str, name: str, actor: str) -> FolderResult:
-        folder = self._lock_owned(folder_id, actor)
+        with self._changing(actor):
+            return self._rename_folder(folder_id, name, actor)
+
+    def _rename_folder(self, folder_id: str, name: str, actor: str) -> FolderResult:
+        folder = self.get_owned(folder_id, actor)
         if folder is None:
             return FolderResult(False, "文件夹不存在")
         ok, cleaned = clean_folder_name(name)
@@ -153,19 +177,27 @@ class UserFolderService(PersonalFileOperations):
             return FolderResult(True, "文件夹未变更", folder_id=folder_id)
         if self._has_sibling(folder.user_id, folder.parent_folder_id, cleaned, exclude_id=folder_id):
             return FolderResult(False, "同级已有同名文件夹")
+        # The rule the commit applies, asked before any file moves.
+        check_name(self.db, actor, folder.parent_folder_id, cleaned, exclude_folder=folder_id)
 
         old_rel = self._folder_rel(folder)
         parent_path = old_rel.rpartition("/")[0]
         new_rel = f"{parent_path}/{cleaned}" if parent_path else cleaned
 
-        self._files(actor).move("personal", old_rel, new_rel)
-        folder.name, folder.updated_at = cleaned, utc_now()
-        self.db.commit()
+        def record():
+            row, *_ = self._lock_rows(actor, folder_id)
+            row.name, row.updated_at = cleaned, utc_now()
+
+        self._files(actor)._move("personal", old_rel, new_rel, record=record)
         self._audit_folder(actor, "user_folder.rename", folder_id, {"name": cleaned})
         return FolderResult(True, "已重命名", folder_id=folder_id)
 
     def move_folder(self, folder_id: str, new_parent_id: Optional[str], actor: str) -> FolderResult:
-        folder = self._lock_owned(folder_id, actor)
+        with self._changing(actor):
+            return self._move_folder(folder_id, new_parent_id, actor)
+
+    def _move_folder(self, folder_id: str, new_parent_id: Optional[str], actor: str) -> FolderResult:
+        folder = self.get_owned(folder_id, actor)
         if folder is None:
             return FolderResult(False, "文件夹不存在")
         if new_parent_id == folder.parent_folder_id:
@@ -173,7 +205,7 @@ class UserFolderService(PersonalFileOperations):
 
         parent = None
         if new_parent_id is not None:
-            parent = self.get(new_parent_id, lock=True)
+            parent = self.get(new_parent_id)
             if parent is None or parent.user_id != folder.user_id:
                 return FolderResult(False, "目标父文件夹不存在或跨用户")
             cur_id, seen = new_parent_id, set()
@@ -188,14 +220,17 @@ class UserFolderService(PersonalFileOperations):
 
         if self._has_sibling(folder.user_id, new_parent_id, folder.name, exclude_id=folder_id):
             return FolderResult(False, "目标位置已有同名文件夹")
+        check_name(self.db, actor, new_parent_id, folder.name, exclude_folder=folder_id)
 
         old_rel = self._folder_rel(folder)
         parent_path = self._folder_rel(parent) if parent is not None else ""
         new_rel = f"{parent_path}/{folder.name}" if parent_path else folder.name
 
-        self._files(actor).move("personal", old_rel, new_rel)
-        folder.parent_folder_id, folder.updated_at = new_parent_id, utc_now()
-        self.db.commit()
+        def record():
+            row, *_ = self._lock_rows(actor, folder_id, new_parent_id)
+            row.parent_folder_id, row.updated_at = new_parent_id, utc_now()
+
+        self._files(actor)._move("personal", old_rel, new_rel, record=record)
         self._audit_folder(actor, "user_folder.move", folder_id, {"new_parent_id": new_parent_id})
         return FolderResult(True, "已移动", folder_id=folder_id)
 
@@ -213,25 +248,31 @@ class UserFolderService(PersonalFileOperations):
         return ids
 
     def delete_folder(self, folder_id: str, actor: str) -> Tuple[FolderResult, int]:
-        folder = self._lock_owned(folder_id, actor)
+        with self._changing(actor):
+            return self._delete_folder(folder_id, actor)
+
+    def _delete_folder(self, folder_id: str, actor: str) -> Tuple[FolderResult, int]:
+        folder = self.get_owned(folder_id, actor)
         if folder is None:
             return FolderResult(False, "文件夹不存在"), 0
         ids_to_delete = self._collect_descendants(folder_id)
 
-        affected = int(self._files(actor).delete_tree("personal", self._folder_rel(folder)) or 0)
-        self.db.query(UserFolder).filter(
-            UserFolder.folder_id.in_(ids_to_delete), UserFolder.deleted_at.is_(None)
-        ).update({UserFolder.deleted_at: utc_now()}, synchronize_session=False)
-        self.db.commit()
+        def record():
+            lock_folder_owner(self.db, UserShadow, "user_id", actor)
+            self.db.query(UserFolder).filter(
+                UserFolder.folder_id.in_(ids_to_delete), UserFolder.deleted_at.is_(None)
+            ).update({UserFolder.deleted_at: utc_now()}, synchronize_session=False)
+
+        affected = self._files(actor)._delete_tree("personal", self._folder_rel(folder), record=record)
         self._audit_folder(actor, "user_folder.delete", folder_id, {"cascaded_folder_ids": ids_to_delete, "artifacts_affected": affected})
         return FolderResult(True, "文件夹已删除", folder_id=folder_id), affected
 
     def count_affected_artifacts(self, folder_id: str, user_id: str) -> int:
         from core.files.spaces.access import namespace
-        from core.files.spaces.tree import tree_entries
+        from core.files.spaces.tree import count_files
 
         folder = self.get_owned(folder_id, user_id)
         if folder is None:
             return 0
         prefix = namespace("users", user_id) + self._folder_rel(folder) + "/"
-        return sum(not item.is_directory for item in tree_entries(get_storage(), prefix))
+        return count_files(get_storage(), prefix)

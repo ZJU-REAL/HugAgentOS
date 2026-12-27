@@ -9,9 +9,10 @@ Trigger; see ReplyStream.groups.
 from sqlalchemy import select
 
 from core.db.engine import SessionLocal
-from core.db.models import ChatMessage, ChatSession
+from core.db.models import ChatMessage
 from core.db.repository.chat import ChatMessageRepository
 from personal_agent.conversation.router import kinds
+from personal_agent.conversation.service import count_messages
 from personal_agent.tasks.task_threads import StreamRecord
 
 # Events that change what a segment holds.
@@ -161,7 +162,7 @@ class ReplyStream:
         ident = self.ident(part.index)
         ChatMessageRepository(db).create({"message_id": ident, "chat_id": self.turn.chat_id, "role": "assistant",
             "content": "", "extra_data": self._extra(part)}, commit=False)
-        db.get(ChatSession, self.turn.chat_id).message_count += 1
+        count_messages(db, self.turn.chat_id)
         part.id = ident
 
     def store_row(self, row, part):
@@ -175,16 +176,23 @@ class ReplyStream:
     def _delete(self, db, row):
         if row is None: return
         db.delete(row)
-        session = db.get(ChatSession, row.chat_id)
-        session.message_count = max(0, session.message_count - 1)
+        count_messages(db, row.chat_id, -1)
 
     def flush(self):
         from personal_agent.conversation.router.turn import owned
+        before = [(part, part.id, part.dirty) for part in self.parts]
+        # A new row takes the conversation's lock: the Turn is locked first, as the tools of the turn do.
+        opens = any(part.dirty and part.id is None for part in self.parts)
         with SessionLocal() as db:
-            row = owned(db, self.turn)
-            self.write(db)
-            row.reply_ids = self.ids
-            db.commit()
+            try:
+                row = owned(db, self.turn, lock=opens)
+                self.write(db)
+                row.reply_ids = self.ids
+                db.commit()
+            except BaseException:
+                # Nothing was stored: the next write, or the settlement, writes it again.
+                for part, ident, dirty in before: part.id, part.dirty = ident, dirty
+                raise
 
     def final(self, db):
         """Write everything and make sure the final segment has a row, for its text or the fallback."""

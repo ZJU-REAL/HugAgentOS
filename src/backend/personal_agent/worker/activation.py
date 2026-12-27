@@ -153,7 +153,7 @@ def accept(db, act, owner):
     from core.chat.sequencer import ChatSequencer
     from core.chat.service import ChatService
     asg = db.get(PersonalAssignment, act.assignment_id)
-    task = db.scalar(select(PersonalWorkItem).where(PersonalWorkItem.id == act.task_id).with_for_update())
+    task = db.scalar(select(PersonalWorkItem).where(PersonalWorkItem.id == act.task_id).with_for_update(key_share=True))
     if asg is None or asg.status != "running" or asg.owner != owner or task.status != "running" or task.run_id != asg.id:
         db.rollback()
         return None

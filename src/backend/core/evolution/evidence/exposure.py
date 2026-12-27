@@ -13,9 +13,17 @@ hand-authored skill.
 from __future__ import annotations
 
 import logging
-from typing import Dict, Iterable, List, Sequence, Set
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Set
 
-from core.evolution.constants import ACTIVE, CANARY, EVOLUTION_PREFIX, SHADOW
+from core.evolution.constants import (
+    ACTIVE,
+    CANARY,
+    EVOLUTION_PREFIX,
+    SHADOW,
+    TRIAL_KEY,
+    TRIAL_SUFFIX,
+    UNDONE_STAGES,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -24,24 +32,34 @@ def is_evolved_skill_id(skill_id: str) -> bool:
     return str(skill_id or "").startswith(EVOLUTION_PREFIX)
 
 
-def _latest_releases_by_asset(db, asset_ids: Sequence[str]) -> Dict[str, object]:
-    """The most recent release per asset.
+def asset_of(skill_id: str) -> str:
+    """The skill an id belongs to: an upgrade under trial counts as the skill it would replace."""
+    sid = str(skill_id or "")
+    return sid.removesuffix(TRIAL_SUFFIX) if is_evolved_skill_id(sid) else sid
 
-    Only the newest row describes the current state: an older ``active`` row must
-    not resurrect a rolled-back skill.
-    """
+
+def _releases_by_asset(db, asset_ids: Sequence[str]) -> Dict[str, List[Any]]:
+    """Every release per asset, newest first, without the snapshots their guardrails carry."""
     from core.db.models.evolution import EvolutionRelease
 
     rows = (
-        db.query(EvolutionRelease)
+        db.query(
+            EvolutionRelease.target_asset_id, EvolutionRelease.release_id, EvolutionRelease.stage,
+            EvolutionRelease.traffic_percent, EvolutionRelease.scope_filter,
+            EvolutionRelease.rollback_version_id,
+            EvolutionRelease.guardrails[TRIAL_KEY].as_string().label(TRIAL_KEY),
+        )
         .filter(
             EvolutionRelease.target_kind == "skill",
             EvolutionRelease.target_asset_id.in_(list(asset_ids)),
         )
-        .order_by(EvolutionRelease.created_at.asc())
+        .order_by(EvolutionRelease.created_at.desc())
         .all()
     )
-    return {row.target_asset_id: row for row in rows}
+    releases: Dict[str, List[Any]] = {}
+    for row in rows:
+        releases.setdefault(row.target_asset_id, []).append(row)
+    return releases
 
 
 def _scope_permits(release, *, user_id: str, tenant_id: str) -> bool:
@@ -59,6 +77,38 @@ def _scope_permits(release, *, user_id: str, tenant_id: str) -> bool:
     return not tenant or tenant == (tenant_id or "default")
 
 
+def _reaches(release, *, user_id: str, tenant_id: str) -> bool:
+    from core.evolution.cycle.release import in_canary_bucket
+
+    if not _scope_permits(release, user_id=user_id, tenant_id=tenant_id):
+        return False
+    stage = str(release.stage or "")
+    return stage == ACTIVE or (
+        stage == CANARY
+        and in_canary_bucket(
+            release_id=release.release_id,
+            subject_id=user_id,
+            traffic_percent=int(release.traffic_percent or 0),
+        )
+    )
+
+
+def _served_id(asset_id: str, releases: Sequence[Any], **subject: str) -> Optional[str]:
+    """The skill row this subject gets for an asset, or ``None``. ``releases`` are newest first."""
+    for release in releases:
+        if release.stage in UNDONE_STAGES:
+            if not release.rollback_version_id:
+                return None  # nothing was live before it, so its undo restored nothing
+            continue
+        if release.trial_skill_id:
+            # An upgrade under trial: whoever it does not reach keeps the live version.
+            if _reaches(release, **subject):
+                return str(release.trial_skill_id)
+            continue
+        return asset_id if _reaches(release, **subject) else None
+    return None
+
+
 def visible_evolved_skill_ids(
     db,
     candidate_ids: Iterable[str],
@@ -66,38 +116,23 @@ def visible_evolved_skill_ids(
     user_id: str,
     tenant_id: str = "default",
 ) -> Set[str]:
-    """Of ``candidate_ids``, the evolved skill ids this subject may load."""
-    from core.evolution.cycle.release import in_canary_bucket
-
-    evolved = {sid for sid in candidate_ids if is_evolved_skill_id(sid)}
-    if not evolved:
+    """The evolved skill rows this subject may load for the assets among ``candidate_ids``."""
+    assets = sorted({asset_of(sid) for sid in candidate_ids if is_evolved_skill_id(sid)})
+    if not assets:
         return set()
 
     try:
-        latest = _latest_releases_by_asset(db, sorted(evolved))
+        releases = _releases_by_asset(db, assets)
     except Exception as exc:  # noqa: BLE001
         # Fail closed: without release state nothing shows the change was vetted.
         logger.warning("[exposure] release lookup failed, withholding evolved skills: %s", exc)
         return set()
 
-    visible: Set[str] = set()
-    for skill_id in sorted(evolved):
-        release = latest.get(skill_id)
-        if release is None:
-            continue
-        if not _scope_permits(release, user_id=user_id, tenant_id=tenant_id):
-            continue
-        stage = str(release.stage or "")
-        if stage == ACTIVE:
-            visible.add(skill_id)
-        elif stage == CANARY and in_canary_bucket(
-            release_id=release.release_id,
-            subject_id=user_id,
-            traffic_percent=int(release.traffic_percent or 0),
-        ):
-            visible.add(skill_id)
-        # Every other stage is not exposed.
-    return visible
+    served = (
+        _served_id(asset, releases.get(asset, ()), user_id=user_id, tenant_id=tenant_id)
+        for asset in assets
+    )
+    return {skill_id for skill_id in served if skill_id}
 
 
 def _applicable_by_manifest(db, skill_ids: Set[str], *, task_type: str) -> Set[str]:
@@ -134,7 +169,8 @@ def filter_skill_ids(
     task_type: str = "",
     db=None,
 ) -> List[str]:
-    """Drop evolved skills this subject is not entitled to; keep everything else.
+    """Drop evolved skills this subject is not entitled to, and swap in an upgrade they are trying;
+    keep everything else.
 
     Called on the request path, so it does nothing at all when the list contains
     no evolved ids — the common case, and one that must not cost a query.
@@ -166,12 +202,19 @@ def filter_skill_ids(
         logger.warning("[exposure] gate failed, withholding evolved skills: %s", exc)
         allowed = set()
 
-    return [sid for sid in ids if not is_evolved_skill_id(sid) or sid in allowed]
+    kept: List[str] = []
+    for sid in ids:
+        # A subject in the trial of an upgrade gets it in place of the live version.
+        served = f"{sid}{TRIAL_SUFFIX}" if f"{sid}{TRIAL_SUFFIX}" in allowed else sid
+        if (not is_evolved_skill_id(sid) or served in allowed) and served not in kept:
+            kept.append(served)
+    return kept
 
 
 def exposure_state(db, skill_id: str) -> Dict[str, object]:
     """Human-readable exposure of one evolved skill, for the console."""
-    release = _latest_releases_by_asset(db, [skill_id]).get(skill_id)
+    releases = _releases_by_asset(db, [skill_id]).get(skill_id, [])
+    release = next((r for r in releases if r.stage not in UNDONE_STAGES), releases[0] if releases else None)
     if release is None:
         return {"skill_id": skill_id, "stage": "none", "exposed_to": "nobody"}
     stage = str(release.stage or "")

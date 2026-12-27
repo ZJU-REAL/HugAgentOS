@@ -11,16 +11,16 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import date, datetime, timedelta
-from typing import Optional
+from typing import Iterable, Optional
 
 from core.config.settings import settings
 from core.infra.time import as_utc, utc_now
 
 logger = logging.getLogger(__name__)
 
-# Bounded per run: a sweep is a hygiene pass, not a migration. Whatever a run
-# doesn't reach, the next night's run will — expired entries are already hidden
-# from retrieval either way, so physical deletion has no urgency.
+# Deletions are bounded per run: a sweep is a hygiene pass, not a migration. What a run
+# leaves, the next night's run removes — expired entries are already hidden from
+# retrieval either way, so physical deletion has no urgency.
 DEFAULT_SCAN_LIMIT = 5000
 
 
@@ -68,6 +68,28 @@ def memory_entry_expired(item: dict) -> bool:
     return expiry is not None and expiry <= utc_now().date()
 
 
+def _expired_in(batches: Iterable[list], today: date, limit: int) -> tuple[int, list[str]]:
+    """Rows read, and the ids of up to ``limit`` of them that have expired."""
+    scanned, expired = 0, []
+    for batch in batches:
+        for row in batch or []:
+            scanned += 1
+            expiry = entry_expiry_date(row.get("metadata") or {})
+            if expiry is not None and expiry <= today and row.get("id"):
+                expired.append(str(row["id"]))
+        if len(expired) >= limit:
+            break
+    return scanned, expired[:limit]
+
+
+def _expired_in_milvus(store, today: date, limit: int) -> tuple[int, list[str]]:
+    """Read every L2 row: a capped query kept returning the same unexpired ones."""
+    from core.memory.vector_rebuild import drop_replaced_collection, iterate_rows
+
+    drop_replaced_collection(store.client)
+    return _expired_in(iterate_rows(store.client, store.collection_name, filter='metadata["layer"] == "L2"'), today, limit)
+
+
 async def sweep_expired_memories(scan_limit: int = DEFAULT_SCAN_LIMIT) -> dict:
     """Delete expired L2 entries. Returns ``{"scanned", "expired", "deleted"}``.
 
@@ -86,37 +108,23 @@ async def sweep_expired_memories(scan_limit: int = DEFAULT_SCAN_LIMIT) -> dict:
     if memory is None:
         return stats
 
-    # Candidate rows straight from Milvus: the metadata JSON field carries the
+    # Candidate rows straight from the store: the metadata JSON field carries the
     # whole mem0 payload. Scoped to L2 — L1 lives in the DB profile and TASK in
     # chat metadata; neither is swept here.
+    today = utc_now().date()
     try:
         from core.memory.pgvector_store import is_pgvector, expiry_candidates
         if is_pgvector(memory):
             rows = await loop.run_in_executor(
-                None, lambda: expiry_candidates(memory.vector_store, scan_limit, utc_now().date().isoformat()))
+                None, lambda: expiry_candidates(memory.vector_store, scan_limit, today.isoformat()))
+            stats["scanned"], expired_ids = _expired_in([rows], today, scan_limit)
         else:
-            rows = await loop.run_in_executor(
-                None,
-                lambda: memory.vector_store.client.query(
-                    collection_name=memory.vector_store.collection_name,
-                    filter='metadata["layer"] == "L2"',
-                    output_fields=["id", "metadata"],
-                    limit=scan_limit,
-                ),
-            )
+            stats["scanned"], expired_ids = await loop.run_in_executor(
+                None, _expired_in_milvus, memory.vector_store, today, scan_limit)
     except Exception as exc:
         logger.warning("[memory-ttl] candidate query failed: %s", exc)
         return stats
 
-    today = utc_now().date()
-    expired_ids: list[str] = []
-    for row in rows or []:
-        stats["scanned"] += 1
-        expiry = entry_expiry_date(row.get("metadata") or {})
-        if expiry is not None and expiry <= today:
-            row_id = row.get("id")
-            if row_id:
-                expired_ids.append(str(row_id))
     stats["expired"] = len(expired_ids)
 
     for memory_id in expired_ids:

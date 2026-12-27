@@ -1,14 +1,6 @@
-import React from 'react';
 import type { ToolCall } from '../../../types';
-import { t } from '../../../i18n';
 import { PREVIEW_LEN } from '../../../constants/tools';
 
-/** 条目自带 cite_id（后端中间件注入）时展示，让用户把正文里的 [锚文本](cite:e7) 与这里的条目对上。 */
-export function citeTag(item: unknown): React.ReactNode {
-  const cid = (item && typeof item === 'object') ? String((item as any).cite_id || '') : '';
-  if (!/^e\d+$/.test(cid)) return null;
-  return <span className="jx-tr-citeTag" title={t('引用锚点 {id}', { id: cid })}>{cid}</span>;
-}
 export const preview = (s: string) => s.length > PREVIEW_LEN ? s.slice(0, PREVIEW_LEN) + '…' : s;
 
 /** Resolve display-time tool status — 'running' counts only while the message still streams.

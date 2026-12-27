@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 
 from core.config.store.execution_options import code_capability_enabled
+from core.db.threads import run_db
 from core.harness.registry import NativeToolContext, install_tools
 from core.llm.factory.request import AgentRequest
 from core.llm.tools import (
@@ -37,7 +39,13 @@ async def native_tools(
     if request.profile:
         from core.harness.registry import agent_profile
 
-        agent_profile(request.profile).register_tools(toolkit, request, loader=loader)
+        # A profile's registration reads the database. What it binds in the context (the Personal Agent's
+        # execution fence) must hold for the run, so it is carried back from the worker thread.
+        context = contextvars.copy_context()
+        await run_db(context.run, agent_profile(request.profile).register_tools, toolkit, request, loader=loader)
+        for var, value in context.items():
+            if var.get(None) is not value:
+                var.set(value)
         return
 
     if (

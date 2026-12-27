@@ -14,7 +14,7 @@ import time
 import uuid
 from datetime import datetime, timedelta, timezone as utc_zone
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from core.config.personal_agent_settings import personal_agent_settings
@@ -535,16 +535,17 @@ def cleanup(db, now=None):
     """Remove the event rows of quiet checks after a day; their inbox rows go with them. Old drafts go too.
     Returns the number of event rows removed."""
     cutoff = (now or utc_now()) - timedelta(seconds=KEEP_QUIET_SEC)
-    rows = db.scalars(select(PersonalMessageInbox).where(PersonalMessageInbox.kind == HEARTBEAT_EVENT,
-        PersonalMessageInbox.status.in_(("done", "failed")), PersonalMessageInbox.created_at < cutoff).limit(500)).all()
-    removed = 0
-    for row in rows:
-        decision = row.decision or {}
-        if not decision.get("quiet") or decision.get("work_item_ids"): continue
-        message = db.get(ChatMessage, row.message_id)
+    # Only the rows to remove are asked for: the ones that stay (a check that told something or started a
+    # task) would otherwise fill the batch once there are enough of them, and nothing would go any more.
+    decision, tasks = PersonalMessageInbox.decision, PersonalMessageInbox.decision["work_item_ids"].as_string()
+    rows = db.execute(select(PersonalMessageInbox, ChatMessage).join(ChatMessage, ChatMessage.message_id == PersonalMessageInbox.message_id)
+        .where(PersonalMessageInbox.kind == HEARTBEAT_EVENT, PersonalMessageInbox.status.in_(("done", "failed")),
+        PersonalMessageInbox.created_at < cutoff, decision["quiet"].as_boolean().is_(True),
+        or_(tasks.is_(None), tasks == "[]")).limit(500)).all()
+    for row, message in rows:
         db.delete(row)
-        if message is not None: db.delete(message)
-        removed += 1
+        db.delete(message)
+    removed = len(rows)
     db.commit()
     try:
         sweep_drafts()

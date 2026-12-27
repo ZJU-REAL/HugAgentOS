@@ -132,6 +132,7 @@ export function createStreamRecovery(ctx: Pick<StreamingContext, 'abortControlle
       if (windDownStaleStreamingBubble(chatId, active?.status || 'completed')) {
         await reloadChatHistory(chatId);
       }
+      ctx.settleQueuedMessageAfterRun(chatId, undefined, false);
       return true;
     }
     // 用户按过停止的那一轮：后端可能还没落终态，但用户的意图是终局的，不许重挂
@@ -190,6 +191,11 @@ export function createStreamRecovery(ctx: Pick<StreamingContext, 'abortControlle
       cleanupZombieRunState(chatId, active.status);
       // 终态的行已经在库里定稿（正文、工具卡、错误或计划快照都在），拉一次就是最终样子。
       return await reloadChatHistory(chatId);
+    }
+
+    // The history loaded below already shows an instruction this run has read.
+    if (useChatStore.getState().queuedMessages[chatId]?.status === 'applied') {
+      useChatStore.getState().setQueuedMessage(chatId, null);
     }
 
     // Re-read state at the latest moment — user may have started a fresh send

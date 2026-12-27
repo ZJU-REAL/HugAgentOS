@@ -11,8 +11,13 @@ from datetime import datetime, timedelta, timezone
 
 from core.db.engine import SessionLocal
 from core.db.models import MemoryOutbox
+from core.infra.time import as_utc
 from core.memory.executor import run_effect
 from sqlalchemy import text
+
+
+_TURN_POLL_S = 1.0  # until a job behind an unfinished older one asks again
+_LOCK_POLL_S = 0.25
 
 
 class EffectLaneDeferred(RuntimeError):
@@ -39,7 +44,6 @@ def _oldest_nonterminal(db, scope_key: str):
         db.query(
             MemoryOutbox.id,
             MemoryOutbox.next_attempt_at,
-            MemoryOutbox.lease_expires_at,
         )
         .filter(
             MemoryOutbox.scope_key == scope_key,
@@ -65,11 +69,11 @@ class _Lane:
     def dialect(self) -> str:
         return self.db.bind.dialect.name if self.db.bind is not None else ""
 
-    def lock(self, scope_key: str) -> None:
-        self.db.execute(
-            text("SELECT pg_advisory_xact_lock(:lane_key)"),
+    def try_lock(self, scope_key: str) -> bool:
+        return bool(self.db.scalar(
+            text("SELECT pg_try_advisory_xact_lock(:lane_key)"),
             {"lane_key": _advisory_key(scope_key)},
-        )
+        ))
 
     def oldest(self, scope_key: str):
         return _oldest_nonterminal(self.db, scope_key)
@@ -103,14 +107,17 @@ async def ordered_l2_effect(scope_key: str, job_id: str):
             while not local.acquire(blocking=False):
                 await asyncio.sleep(0.05)
         else:
-            await run_effect(lane.lock, scope_key)
+            while not await run_effect(lane.try_lock, scope_key):
+                await run_effect(lane.rollback)  # Waiting must not keep a connection.
+                await asyncio.sleep(_LOCK_POLL_S)
         acquired = True
         oldest = await run_effect(lane.oldest, scope_key)
         if oldest is None or str(oldest[0]) != job_id:
-            retry_at = (oldest[1] or oldest[2]) if oldest is not None else None
-            if retry_at is None:
-                retry_at = datetime.now(timezone.utc) + timedelta(seconds=1)
-            raise EffectLaneDeferred(retry_at)
+            # A claimed row keeps the time it was due, which has passed: without a floor the
+            # jobs behind a crashed one would be claimed again and again until its lease ends.
+            now = datetime.now(timezone.utc)
+            due = as_utc(oldest[1]) if oldest is not None else None
+            raise EffectLaneDeferred(due if due is not None and due > now else now + timedelta(seconds=_TURN_POLL_S))
         try:
             yield
         except BaseException:

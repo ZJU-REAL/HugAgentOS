@@ -6,7 +6,7 @@ import base64
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from core.capabilities.constants import DEFAULT_BOOTSTRAP_MARKER_ID, DEFAULT_BOOTSTRAP_PLUGIN_SLUGS
 from core.capabilities.mcp import user_grants
@@ -165,8 +165,12 @@ def apply_normalized(
     source: str,
     created_by: Optional[str] = None,
     approved_revision: Optional[str] = None,
+    before_commit: Optional[Callable[[], None]] = None,
 ) -> Dict[str, Any]:
-    """Persist a NormalizedPlugin and return the installation result (including the import_report)."""
+    """Persist a NormalizedPlugin and return the installation result (including the import_report).
+
+    ``before_commit`` changes the installed rows further in the same transaction.
+    """
     from core.harness.registry.package_sources import package_upgrade_policy
 
     policy = package_upgrade_policy()
@@ -223,6 +227,9 @@ def apply_normalized(
         ui_contributions=np.ui,
     )
     action = _save_installation(db, existing, install_id, fields, created_by)
+    if before_commit is not None:
+        db.flush()
+        before_commit()
     db.commit()
     plugin_projection.refresh_after_change(owner_user_id, removed_skill_ids)
     plugin_projection._project_plugin_to_store(
@@ -339,6 +346,7 @@ def import_plugin(
     owner_user_id: Optional[str],
     secrets: Optional[Dict[str, str]] = None,
     created_by: Optional[str] = None,
+    before_commit: Optional[Callable[[], None]] = None,
 ) -> Dict[str, Any]:
     """Import an external plugin directory (native / Claude Code / Codex), persist it, and return the import_report."""
     np = normalize_plugin_dir(plugin_dir)
@@ -350,6 +358,7 @@ def import_plugin(
         secrets=secrets or {},
         source=source,
         created_by=created_by,
+        before_commit=before_commit,
     )
 
 

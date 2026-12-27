@@ -23,7 +23,7 @@ import { useToolCapabilityResolver } from '../../hooks/useToolCapability';
 import { useCatalogStore } from '../../stores/catalogStore';
 import { MonitorCard } from './MonitorCard';
 import { SideChatCard } from './SideChatCard';
-import { cachePerTool, collectFiles, collectSubagents, collectTurnCapabilities, countToolCalls, type MonitorSubagent } from './runMonitorData';
+import { cachePerTool, collectFiles, collectSubagents, collectSessionCapabilities, countToolCalls, type MonitorSubagent } from './runMonitorData';
 import { isLiveCommand, isLiveJob, useBackgroundTasks } from './useBackgroundTasks';
 import { useChatProject } from './useChatProject';
 import ProjectAbilityPane from '../projects/ProjectAbilityPane';
@@ -121,7 +121,7 @@ function CapabilityBindingCard({ messages }: { messages: ChatMessage[] }) {
   const resolver = useToolCapabilityResolver();
   const connectors = useCatalogStore((s) => s.catalog.mcp);
   const resolveTool = useMemo(() => cachePerTool(resolver), [resolver]);
-  const items = useMemo(() => collectTurnCapabilities(messages, { resolveTool, connectors }), [messages, resolveTool, connectors]);
+  const items = useMemo(() => collectSessionCapabilities(messages, { resolveTool, connectors }), [messages, resolveTool, connectors]);
   if (!items.length) return null;
   return (
     <MonitorCard title={t('能力绑定')} summary={<span className="jx-runMonitor-num">{items.length}</span>}>
@@ -129,7 +129,7 @@ function CapabilityBindingCard({ messages }: { messages: ChatMessage[] }) {
         const kind = item.kind === 'skill' ? t('技能') : item.kind === 'plugin' ? t('插件') : t('连接器');
         return (
           <div key={`${item.kind}:${item.id}`} className="jx-runMonitor-row"
-            title={item.explicit ? t('{kind}「{name}」：本轮手动指定', { kind, name: item.name }) : t('{kind}「{name}」：本轮由智能体调用', { kind, name: item.name })}>
+            title={item.explicit ? t('{kind}「{name}」：本会话中手动指定', { kind, name: item.name }) : t('{kind}「{name}」：本会话中由智能体调用', { kind, name: item.name })}>
             <span className="jx-runMonitor-lead"><ToolCapabilityIcon capability={item} size={20} /></span>
             <span className="jx-runMonitor-name">{item.name}</span>
             <span className="jx-runMonitor-meta">{item.explicit ? t('指定 · {kind}', { kind }) : kind}</span>
@@ -264,14 +264,14 @@ export function RunMonitorRail() {
         </MonitorCard>
       )}
       <SideChatCard chatId={chatId} activeTabId={activeTabId} />
-      {files.output.length > 0 && (
-        <MonitorCard title={t('产出文件')}>
-          {[...files.output].reverse().map((file) => <MonitorFileRow key={file.file_id} file={file} active={activeTabId === fileTabId(file)} />)}
-        </MonitorCard>
-      )}
       {files.input.length > 0 && (
         <MonitorCard title={t('输入文件')}>
           {files.input.map((file) => <MonitorFileRow key={file.file_id} file={file} active={activeTabId === fileTabId(file)} />)}
+        </MonitorCard>
+      )}
+      {files.output.length > 0 && (
+        <MonitorCard title={t('产出文件')}>
+          {[...files.output].reverse().map((file) => <MonitorFileRow key={file.file_id} file={file} active={activeTabId === fileTabId(file)} />)}
         </MonitorCard>
       )}
       <BackgroundTasksCard chatId={chatId} />

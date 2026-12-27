@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timedelta
 from threading import Barrier
 
 import core.agent_runtime.runner as runner
@@ -140,6 +140,11 @@ async def test_restart_recovery_releases_writer_slot(db_session, monkeypatch):
     first = _accept(db_session, "first")
     _bind_session(db_session, monkeypatch, stub_terminal=True)
 
+    # Just accepted: its worker, perhaps in another process, is about to take it.
+    assert await recovery.recover_orphan_runs() == 0
+    accepted = db_session.get(ChatRun, first.run.run_id)
+    accepted.created_at -= timedelta(minutes=5)
+    db_session.commit()
     assert await recovery.recover_orphan_runs() == 1
     db_session.expire_all()
     recovered = db_session.get(ChatRun, first.run.run_id)

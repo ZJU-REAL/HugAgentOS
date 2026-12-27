@@ -43,6 +43,7 @@ class MessageFeedback(Base):
             "rating IN ('like', 'dislike')", name="message_feedback_rating_check"
         ),
         Index("idx_message_feedback_message_id", "message_id"),
+        Index("ux_message_feedback_message_user", "message_id", "user_id", unique=True),
         Index("idx_message_feedback_chat_id", "chat_id"),
         Index("idx_message_feedback_user_id", "user_id"),
         Index("idx_message_feedback_updated_at", "updated_at"),

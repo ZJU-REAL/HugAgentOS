@@ -48,11 +48,12 @@ def record_session_capability_activation(
         return
     try:
         from core.db.engine import SessionLocal
+        from core.db.json_merge import merge_json
         from core.db.models import ChatSession
-        from sqlalchemy.orm.attributes import flag_modified
 
         with SessionLocal() as db:
-            row = db.query(ChatSession).filter(ChatSession.chat_id == chat_id).first()
+            where = ChatSession.chat_id == chat_id
+            row = db.query(ChatSession.extra_data).filter(where).with_for_update().first()
             if row is None:
                 return
             data = dict(row.extra_data or {})
@@ -62,10 +63,9 @@ def record_session_capability_activation(
             next_mcps = list(dict.fromkeys([*current_mcps, *mcps]))
             if next_skills == current_skills and next_mcps == current_mcps:
                 return
-            data[_ACTIVATED_SKILLS_KEY] = next_skills
-            data[_ACTIVATED_MCPS_KEY] = next_mcps
-            row.extra_data = data
-            flag_modified(row, "extra_data")
+            merge_json(db, ChatSession.extra_data, where, {
+                _ACTIVATED_SKILLS_KEY: next_skills, _ACTIVATED_MCPS_KEY: next_mcps,
+            })
             db.commit()
     except Exception as exc:  # noqa: BLE001
         logger.warning("[session-capabilities] activation persist failed: %s", exc)

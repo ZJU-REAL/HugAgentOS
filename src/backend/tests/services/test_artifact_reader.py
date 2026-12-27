@@ -179,3 +179,39 @@ def test_load_artifact_meta_unavailable(bind_row, row_overrides, kwargs):
 def test_infer_source(pairs):
     for overrides, expected in pairs:
         assert ar.infer_source(_make_artifact_row(**overrides)) == expected
+
+
+@pytest.mark.parametrize("outcome", ["error", "unexpected", "empty"])
+def test_a_file_that_cannot_be_parsed_is_not_fetched_on_every_read(monkeypatch, bind_row, outcome):
+    current = bind_row(_make_artifact_row(parsed_text=None))
+    fetched, clock = [], [1000.0]
+
+    def parse(data, name):
+        if outcome == "empty":
+            return ""
+        raise (RuntimeError if outcome == "error" else KeyError)("parser not configured")
+
+    monkeypatch.setattr(storage_mod, "get_storage",
+                        lambda: SimpleNamespace(download_bytes=lambda key: fetched.append(key) or b"raw"))
+    monkeypatch.setattr(file_parser, "parse_file", parse)
+    monkeypatch.setattr(ar.time, "time", lambda: clock[0])
+    assert [ar.fetch_parsed_text("ua_test123") for _ in range(3)] == ["", "", ""]
+    assert len(fetched) == 1
+    # The settings were fixed: the next try, a minute later, succeeds and clears the note.
+    monkeypatch.setattr(file_parser, "parse_file", lambda data, name: "text")
+    clock[0] += 61
+    assert ar.fetch_parsed_text("ua_test123") == "text"
+    assert current().parse_error is None and "parse_failed" not in current().extra_data
+
+
+def test_an_unreachable_storage_is_asked_again(monkeypatch, bind_row):
+    bind_row(_make_artifact_row(parsed_text=None))
+
+    def down(key):
+        raise StorageError(operation="download", error="timeout")
+
+    monkeypatch.setattr(storage_mod, "get_storage", lambda: SimpleNamespace(download_bytes=down))
+    assert ar.fetch_parsed_text("ua_test123") == ""
+    monkeypatch.setattr(storage_mod, "get_storage", lambda: SimpleNamespace(download_bytes=lambda key: b"raw"))
+    monkeypatch.setattr(file_parser, "parse_file", lambda data, name: "text")
+    assert ar.fetch_parsed_text("ua_test123") == "text"

@@ -20,16 +20,14 @@ logger = logging.getLogger(__name__)
 def _resolve_database_url() -> str:
     """Resolve database URL with a dev-safe fallback."""
     url = settings.db.url
-    if url.startswith("postgresql://"):
+    if settings.deploy.is_local and make_url(url).get_backend_name() == "postgresql":
         try:
-            import psycopg2  # type: ignore # noqa: F401
-        except ModuleNotFoundError:
+            make_url(url).get_dialect().import_dbapi()
+        except ModuleNotFoundError as error:
             fallback = settings.db.sqlite_fallback_url
-            logger.warning(
-                "psycopg2 is not installed, fallback to SQLite for local run. fallback=%s",
-                fallback,
-            )
+            logger.warning("%s is not installed, using SQLite for this local run: %s", error.name, fallback)
             return fallback
+    # A server without its driver must not start: it would collect its data in a scratch file.
     return url
 
 
@@ -69,6 +67,8 @@ DATABASE_URL = _resolve_database_url()
 engine_kwargs = {
     "pool_pre_ping": True,
     "echo": settings.db.echo,
+    # Statement values (password hashes, conversations) stay out of error messages and logs.
+    "hide_parameters": True,
 }
 
 if DATABASE_URL.startswith("sqlite://"):

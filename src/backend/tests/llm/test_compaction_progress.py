@@ -59,7 +59,7 @@ def coordinator(monkeypatch):
         replacement_history=HISTORY,
         source_rows=[],
         covered_seq=2,
-        source_hash="hash",
+        running_answer_id=None,
         base_checkpoint_version=0,
     )
     monkeypatch.setattr(subject, "_acquire", lambda: snapshot)

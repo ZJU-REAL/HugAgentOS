@@ -18,13 +18,14 @@ from features.sites.constants import MAX_SITE_FILE_BYTES, MAX_SITE_TOTAL_BYTES
 from features.sites.edition import (
     resolve_site_scope,
     site_management_permission,
-    site_scope_ref,
     site_scope_write_fields,
 )
 from features.sites.management import SiteManagementMixin
 from features.sites.models import Site
 from features.sites.repository import SiteRepository
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 
 logger = logging.getLogger(__name__)
 
@@ -102,10 +103,10 @@ class SiteService(SiteManagementMixin):
             if project_id and site.project_id != project_id:
                 raise BadRequestError("目标站点与当前源码项目不一致")
             if site_management_permission(self.db, site, user_id) != "admin":
-                title, description = site.title, site.description
+                title = description = ""  # keeps the site's own
             return self._publish_new_version(
-                site, cleaned, title=title, entry_file=entry_file, visibility=site.visibility,
-                description=description, scope_id=site_scope_ref(site), build_info=build_info,
+                site, user_id, cleaned, title=title, entry_file=entry_file,
+                description=description, build_info=build_info,
             )
 
         if self.repo.count_by_user(user_id) >= MAX_SITES_PER_USER:
@@ -119,38 +120,65 @@ class SiteService(SiteManagementMixin):
                 raise HTTPException(403, "无权在该项目发布站点")
 
         new_id, version = f"site_{uuid.uuid4().hex[:16]}", 1
+        slug = self._resolve_slug(slug)  # before the files go up: a taken address must leave none behind
+        self.db.commit()  # the upload can take seconds; hold no transaction meanwhile
         total_size = self._write_version_files(new_id, version, cleaned)
-        return self.repo.create({
-            "site_id": new_id, "slug": self._resolve_slug(slug), "user_id": user_id, "chat_id": chat_id,
-            **site_scope_write_fields(resolved_scope_id), "project_id": project_id or None,
-            "title": title, "description": description or None, "visibility": visibility,
-            "entry_file": entry_file, "current_version": version, "file_count": len(cleaned),
-            "total_size_bytes": total_size,
-            "extra_data": {
-                "versions": [self._version_meta(version, cleaned, total_size)],
-                **({"build": build_info} if build_info else {}),
-            },
-        })
+        try:
+            return self.repo.create({
+                "site_id": new_id, "slug": slug, "user_id": user_id, "chat_id": chat_id,
+                **site_scope_write_fields(resolved_scope_id), "project_id": project_id or None,
+                "title": title, "description": description or None, "visibility": visibility,
+                "entry_file": entry_file, "current_version": version, "file_count": len(cleaned),
+                "total_size_bytes": total_size,
+                "extra_data": {
+                    "versions": [self._version_meta(version, cleaned, total_size)],
+                    **({"build": build_info} if build_info else {}),
+                },
+            })
+        except Exception as exc:
+            self.db.rollback()
+            self._delete_version_files(new_id, version, cleaned)
+            if isinstance(exc, IntegrityError) and self.repo.get_by_slug(slug):
+                raise BadRequestError(f"slug '{slug}' 已被占用，请换一个") from exc
+            raise
 
     def _publish_new_version(
-        self, site: Site, cleaned: List[Tuple[str, bytes]], *, title: str, entry_file: str,
-        visibility: str, description: str, scope_id: Optional[str] = None, build_info: Optional[dict] = None,
+        self, site: Site, user_id: str, cleaned: List[Tuple[str, bytes]], *, title: str, entry_file: str,
+        description: str, build_info: Optional[dict] = None,
     ) -> Site:
-        meta = dict(site.extra_data or {})
-        if build_info:
-            meta["build"] = build_info
-        versions = list(meta.get("versions") or [])
-        version = max([int(site.current_version or 1), *(int(v.get("version") or 0) for v in versions)]) + 1
-        total_size = self._write_version_files(site.site_id, version, cleaned)
-        versions.append(self._version_meta(version, cleaned, total_size))
-        meta["versions"] = versions[-20:]
-        updated = self.repo.update(site.site_id, {
-            "title": title or site.title, "description": description or site.description,
-            "visibility": visibility or site.visibility, **site_scope_write_fields(scope_id),
-            "entry_file": entry_file, "current_version": version, "file_count": len(cleaned),
-            "total_size_bytes": total_size, "extra_data": meta,
-        })
-        self._prune_old_versions(site.site_id, version)
+        """Publish in three steps: take a version number under the row lock ``site`` was read with,
+        upload without any lock, then switch the site over. Visitors never wait for the upload."""
+        site_id, meta = site.site_id, dict(site.extra_data or {})
+        texts = {key: value for key, value in (("title", title), ("description", description)) if value}
+        version = 1 + max(
+            int(site.current_version or 1), int(meta.get("last_version") or 0),
+            *(int(v.get("version") or 0) for v in meta.get("versions") or []),
+        )
+        site.extra_data = {**meta, "last_version": version}
+        flag_modified(site, "updated_at")  # taking a number is not an edit
+        self.db.commit()
+        total_size = self._write_version_files(site_id, version, cleaned)
+        try:
+            site = self.get_owned(site_id, user_id, required="edit", for_update=True)
+            meta = dict(site.extra_data or {})
+            published = list(meta.get("versions") or [])
+            newest = all(int(v.get("version") or 0) < version for v in published)
+            published.append(self._version_meta(version, cleaned, total_size))
+            meta["versions"] = sorted(published, key=lambda v: int(v.get("version") or 0))[-20:]
+            data: Dict[str, Any] = {"extra_data": meta}
+            if newest:  # a publish that started later and finished first stays the live one
+                if build_info:
+                    meta["build"] = build_info
+                data.update(
+                    texts, entry_file=entry_file, current_version=version, file_count=len(cleaned),
+                    total_size_bytes=total_size,
+                )
+            updated = self.repo.update(site_id, data)
+        except Exception:
+            self.db.rollback()
+            self._delete_version_files(site_id, version, cleaned)
+            raise
+        self._prune_old_versions(site_id, version)
         return updated
 
     @staticmethod
@@ -206,10 +234,23 @@ class SiteService(SiteManagementMixin):
 
     def _write_version_files(self, site_id: str, version: int, cleaned: List[Tuple[str, bytes]]) -> int:
         storage, total = get_storage(), 0
-        for rel_path, content in cleaned:
-            storage.upload_bytes(content, f"sites/{site_id}/v{version}/{rel_path}")
-            total += len(content)
+        try:
+            for rel_path, content in cleaned:
+                storage.upload_bytes(content, f"sites/{site_id}/v{version}/{rel_path}")
+                total += len(content)
+        except Exception:
+            self._delete_version_files(site_id, version, cleaned)
+            raise
         return total
+
+    @staticmethod
+    def _delete_version_files(site_id: str, version: int, cleaned: List[Tuple[str, bytes]]) -> None:
+        """Take back the files of a version that never went live."""
+        for rel_path, _ in cleaned:
+            try:
+                get_storage().delete(f"sites/{site_id}/v{version}/{rel_path}")
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("site %s v%s 未发布文件清理失败: %s", site_id, version, exc)
 
     def _prune_old_versions(self, site_id: str, current_version: int) -> None:
         if os.getenv("STORAGE_TYPE", "local").lower() != "local":

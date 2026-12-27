@@ -25,9 +25,8 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy.orm.attributes import flag_modified
-
 from core.db.engine import SessionLocal
+from core.db.json_merge import merge_json
 from core.db.models import ChatSession
 
 logger = logging.getLogger(__name__)
@@ -52,20 +51,27 @@ def _normalize_steps(raw: Any) -> List[Dict[str, str]]:
     return steps
 
 
-def _write(chat_id: str, mutate) -> None:
-    """在会话 extra_data 上做一次小改写。计划栏的落库失败绝不能影响正在跑的那一轮。"""
+def _write(chat_id: str, change) -> None:
+    """只改会话 metadata 里计划这一个键：``change(当前计划)`` 返回新计划，``None`` = 删除，``False`` = 不写。
+
+    先锁行再读，因为收尾要在已存的计划上改。落库失败绝不能影响正在跑的那一轮。
+    """
     if not chat_id:
         return
     try:
         with SessionLocal() as db:
-            session = db.query(ChatSession).filter(ChatSession.chat_id == chat_id).first()
-            if session is None:
+            where = ChatSession.chat_id == chat_id
+            row = db.query(ChatSession.extra_data).filter(where).with_for_update().first()
+            if row is None:
                 return
-            meta = dict(session.extra_data or {})
-            if mutate(meta) is False:
+            plan = change((row[0] or {}).get(PLAN_KEY))
+            if plan is False:
                 return
-            session.extra_data = meta
-            flag_modified(session, "extra_data")
+            merge_json(
+                db, ChatSession.extra_data, where,
+                {} if plan is None else {PLAN_KEY: plan},
+                remove=(PLAN_KEY,) if plan is None else (),
+            )
             db.commit()
     except Exception as exc:  # noqa: BLE001
         logger.warning("[plan-progress] persist failed chat=%s: %s", chat_id, exc)
@@ -77,15 +83,13 @@ def save_plan_progress(chat_id: str, plan: Dict[str, Any], *, settled: bool = Fa
     if not steps:
         return
 
-    def _mutate(meta: Dict[str, Any]) -> None:
-        meta[PLAN_KEY] = {
-            "title": str(plan.get("title") or ""),
-            "steps": steps,
-            "settled": bool(settled),
-            "updated_at": datetime.now(timezone.utc).isoformat(),
-        }
-
-    _write(chat_id, _mutate)
+    stored = {
+        "title": str(plan.get("title") or ""),
+        "steps": steps,
+        "settled": bool(settled),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    _write(chat_id, lambda _current: stored)
 
 
 def settle_plan_progress(chat_id: str) -> None:
@@ -95,14 +99,12 @@ def settle_plan_progress(chat_id: str) -> None:
     settle 之后依然显示 2/5，只是不再转圈——**不能**在这里把剩下的步骤伪造成完成。
     """
 
-    def _mutate(meta: Dict[str, Any]):
-        plan = meta.get(PLAN_KEY)
+    def _settle(plan: Any):
         if not isinstance(plan, dict) or plan.get("settled"):
             return False  # 没有计划、或早就收过尾 → 不写库
-        plan["settled"] = True
-        plan["updated_at"] = datetime.now(timezone.utc).isoformat()
+        return {**plan, "settled": True, "updated_at": datetime.now(timezone.utc).isoformat()}
 
-    _write(chat_id, _mutate)
+    _write(chat_id, _settle)
 
 
 def chat_has_live_job(chat_id: str) -> bool:
@@ -133,12 +135,7 @@ def settle_unless_job_live(chat_id: str) -> None:
 def clear_plan_progress(chat_id: str) -> None:
     """用户发了新一轮消息 —— 上一段任务的计划栏就此作废（与前端发送时的清空对齐）。"""
 
-    def _mutate(meta: Dict[str, Any]):
-        if PLAN_KEY not in meta:
-            return False
-        del meta[PLAN_KEY]
-
-    _write(chat_id, _mutate)
+    _write(chat_id, lambda plan: False if plan is None else None)
 
 
 def load_plan_progress(chat_id: str, db=None) -> Optional[Dict[str, Any]]:

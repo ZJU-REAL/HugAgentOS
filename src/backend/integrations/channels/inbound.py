@@ -1,8 +1,10 @@
 """Channel inbound responsibilities."""
 from __future__ import annotations
 import asyncio
+import time
 from typing import Optional
 import core.chat.runtime.admission as admission
+from integrations.channels.constants import BUSY_POLL_S, BUSY_WAIT_S
 from integrations.channels.protocol import InboundMsg
 from integrations.channels.registry import current_relay_adapter, get_adapter
 from core.db.engine import SessionLocal
@@ -40,6 +42,13 @@ async def handle_inbound(msg: InboundMsg) -> None:
         return
     if not (msg.text or "").strip() and not msg.attachments:
         return
+    # A desktop's deliveries carry their own receipt (desktop_worker).
+    if msg.message_id and current_relay_adapter() is None:
+        try:
+            if not await run_in_session(inbound_sessions.claim_message, msg.channel_id, msg.message_id):
+                return
+        except Exception:  # noqa: BLE001 - better answered twice than not at all
+            logger.warning("[channels] 消息去重登记失败 channel_id=%s", msg.channel_id, exc_info=True)
     # Per-conversation serialization: until an in-progress run finishes, later messages in the same conversation queue up, avoiding history races/corruption.
     async with inbound_state.conv_locks[inbound_sessions.conv_key(msg)]:
         await process_inbound(msg)
@@ -248,6 +257,31 @@ async def process_inbound(msg: InboundMsg) -> None:
         await _answer(conn, adapter, msg, chat_id, placeholder)
 
 
+def _is_busy(db, chat_id: str) -> bool:
+    from core.chat.sequencer import ChatSequencer
+
+    return ChatSequencer(db).get_active_run(chat_id) is not None
+
+
+async def _admit_in_turn(msg: InboundMsg, chat_id: str, user_text: str, uploaded_files):
+    """Accept the run once the conversation is free.
+
+    ``conv_locks`` queues messages of this process only; another process (or the web page) may be
+    answering in the same conversation."""
+    from core.chat.sequencer import ChatBusyError
+
+    deadline = time.monotonic() + BUSY_WAIT_S
+    while True:
+        try:
+            return await run_in_session(_admit_run, msg, chat_id, user_text, uploaded_files)
+        except ChatBusyError:
+            if time.monotonic() >= deadline:
+                raise
+        await asyncio.sleep(BUSY_POLL_S)
+        while time.monotonic() < deadline and await run_in_session(_is_busy, chat_id):
+            await asyncio.sleep(BUSY_POLL_S)
+
+
 async def _send_placeholder(adapter, conn, msg: InboundMsg) -> Optional[str]:
     """Tell the user the message is being worked on; the id of that line when it can be replaced.
 
@@ -291,8 +325,8 @@ async def _answer(conn, adapter, msg: InboundMsg, chat_id: str, placeholder: asy
             if observed:
                 user_text = inbound_observation.render_observed_block(observed) + user_text
 
-        accepted_run, context, session_messages = await run_in_session(
-            _admit_run, msg, chat_id, user_text, uploaded_files
+        accepted_run, context, session_messages = await _admit_in_turn(
+            msg, chat_id, user_text, uploaded_files
         )
     except Exception:
         logger.exception("[channels] inbound 准备阶段失败 channel_id=%s", msg.channel_id)

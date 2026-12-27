@@ -1,6 +1,7 @@
 """Milvus row operations for private KB spaces: write, delete, child-chunk lookup, re-embed edited chunks."""
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
@@ -52,6 +53,11 @@ def delete_space_vectors(kb_id: str) -> None:
     """Delete every Milvus row of a KB space, whoever wrote it."""
     _delete(f"kb_id == {_lit(kb_id)}")
     logger.info("Deleted Milvus rows for kb_id=%s", kb_id)
+
+def delete_rows(row_ids: list[str], kb_id: str | None = None) -> None:
+    """Delete exactly these rows (what an indexing run wrote before it lost the document)."""
+    for batch in batched(list(row_ids)):
+        _delete(_scoped(f"chunk_id in {json.dumps(batch)}", kb_id))
 
 def get_children_for_parent(parent_chunk_id: str, kb_id: str | None = None) -> list[dict]:
     """Return the child-chunk rows of a given parent chunk in Milvus (for the "view chunks" parent→child display)."""
@@ -146,12 +152,13 @@ def reindex_chunk_content(
         "sparse_text": kb_vector.build_sparse_text(content, tags or []),
     }
     vector_client.get_or_create_collection()
-    # Drop the parent's other chunk rows (children); the representative row itself is upserted.
+    # The new row goes in first: if the next step fails, the paragraph stays searchable.
+    vector_client.upsert(vector_client.get_client(), [row])
+    # Drop the parent's other chunk rows (children), which still carry the old text.
     _delete(_scoped(
         f'parent_chunk_id == {_lit(chunk_id)} and row_type == "chunk" and chunk_id != {_lit(chunk_id)}',
         kb_id,
     ))
-    vector_client.upsert(vector_client.get_client(), [row])
 
 def build_question_rows(
     parent_chunk_id: str,

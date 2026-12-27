@@ -15,6 +15,7 @@ from typing import Any, AsyncIterator, Awaitable, Callable, Optional
 from agentscope.message import ToolResultState
 from agentscope.tool._response import ToolResponse
 
+from core.llm.constants import INTERRUPTED_BY_META_KEY, INTERRUPTED_BY_STEER
 from core.llm.context.rendering import render_text_block
 
 TOOL_INTERRUPTED_NOTICE = (
@@ -29,7 +30,7 @@ def interrupted_response() -> ToolResponse:
     return ToolResponse(
         content=[render_text_block(TOOL_INTERRUPTED_NOTICE)],
         state=ToolResultState.INTERRUPTED,
-        metadata={"interrupted_by": "user_steer"},
+        metadata={INTERRUPTED_BY_META_KEY: INTERRUPTED_BY_STEER},
     )
 
 

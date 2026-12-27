@@ -23,6 +23,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from core.db.models.column_types import JSONType
 
@@ -84,6 +85,12 @@ class EvolutionEpisode(Base):
         Index("idx_evolution_episodes_chat", "chat_id"),
         Index("idx_evolution_episodes_bundle", "asset_bundle_id"),
         Index("idx_evolution_episodes_created", "created_at"),
+        # Cross-user mining reads only these, and asks after every turn whether new ones came in.
+        Index(
+            "idx_evolution_episodes_shared", "created_at",
+            postgresql_where=text("privacy_class <> 'private'"),
+            sqlite_where=text("privacy_class <> 'private'"),
+        ),
     )
 
 
@@ -214,6 +221,10 @@ class EvolutionRelease(Base):
     rollback_kind = Column(String(16))
 
     approved_by = Column(String(64))
+    # When the current stage and traffic step began, and when the release first reached anyone
+    # (null while it has not). ``created_at`` answers neither for a release that was ramped.
+    stage_started_at = Column(UTCDateTime(timezone=True), default=utc_now)
+    exposed_at = Column(UTCDateTime(timezone=True))
     created_at = Column(UTCDateTime(timezone=True), default=utc_now, nullable=False)
     updated_at = Column(UTCDateTime(timezone=True), default=utc_now, onupdate=utc_now)
 
@@ -233,6 +244,11 @@ class EvolutionRelease(Base):
         ),
         Index("idx_evolution_releases_stage", "stage", "updated_at"),
         Index("idx_evolution_releases_asset", "target_kind", "target_asset_id", "stage"),
+        Index(
+            "uq_evolution_releases_in_flight", "target_kind", "target_asset_id", unique=True,
+            postgresql_where=text("stage IN ('draft', 'replay_passed', 'shadow', 'canary')"),
+            sqlite_where=text("stage IN ('draft', 'replay_passed', 'shadow', 'canary')"),
+        ),
     )
 
 

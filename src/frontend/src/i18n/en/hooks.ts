@@ -1,4 +1,5 @@
 export const HOOKS_DICT: Record<string, string> = {
+  '消息尚未同步，请刷新页面后重试': 'This message has not synced yet. Refresh the page and try again.',
   '运行位置已变化，请重新发送。': 'The execution location changed. Please send again.',
   '无法读取引用文件：{name}': 'Cannot read the referenced file: {name}',
   '文件上传失败，请重试': 'File upload failed. Please try again.',

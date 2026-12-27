@@ -26,6 +26,9 @@ _DELIVERY_MODE_ALIASES = {
     "next_run": "next_run",
 }
 
+# States of an input no model has seen yet.
+_UNAPPLIED = ("accepted", "claimed")
+
 
 class SteerQueueError(RuntimeError):
     pass
@@ -368,12 +371,14 @@ class SteerQueue:
 
     @staticmethod
     def retarget_waiting(db: Session, *, chat_id: str, from_runs, to_run: str) -> int:
-        """Point steers still waiting for ``from_runs`` at ``to_run``; returns how many moved."""
+        """Point steers the finished ``from_runs`` never applied at ``to_run``, free to
+        claim again; returns how many moved."""
         Q = ChatSteerQueueItem
         return (
             db.query(Q)
-            .filter(Q.chat_id == chat_id, Q.status == "accepted", Q.delivery_mode == "steer", Q.target_run_id.in_(list(from_runs)))
-            .update({Q.target_run_id: to_run}, synchronize_session=False)
+            .filter(Q.chat_id == chat_id, Q.status.in_(_UNAPPLIED), Q.delivery_mode == "steer", Q.target_run_id.in_(list(from_runs)))
+            .update({Q.target_run_id: to_run, Q.status: "accepted", Q.lease_owner: None,
+                     Q.lease_expires_at: None}, synchronize_session=False)
         )
 
     @staticmethod
@@ -387,6 +392,12 @@ class SteerQueue:
         applied_operation_seq: Optional[int] = None,
         now: Optional[datetime] = None,
     ) -> Optional[SteerRecord]:
+        """Take the oldest input the finished source run leaves, for its successor.
+
+        Called in the transaction that ends the source run. A steer that run had
+        leased but never applied is still ``claimed``: its claimer is gone with
+        the run, so it is handed over like one nobody claimed.
+        """
         applied_at = now or _utcnow()
         handoff_targets = {source_run_id, str(root_run_id or source_run_id)}
         Q = ChatSteerQueueItem
@@ -394,10 +405,13 @@ class SteerQueue:
             db.query(Q)
             .filter(
                 Q.chat_id == chat_id,
-                Q.status == "accepted",
                 or_(
-                    and_(Q.delivery_mode.in_(("steer", "follow_up")), Q.target_run_id.in_(handoff_targets)),
-                    Q.delivery_mode == "next_run",
+                    and_(
+                        Q.delivery_mode.in_(("steer", "follow_up")),
+                        Q.target_run_id.in_(handoff_targets),
+                        Q.status.in_(_UNAPPLIED),
+                    ),
+                    and_(Q.delivery_mode == "next_run", Q.status == "accepted"),
                 ),
             )
             .order_by(Q.steer_seq)
@@ -409,7 +423,7 @@ class SteerQueue:
         next_run_id = applied_run_id or f"run_{uuid.uuid5(uuid.NAMESPACE_URL, f'steer-handoff:{candidate.queue_id}').hex[:16]}"
         affected = (
             db.query(Q)
-            .filter(Q.queue_id == candidate.queue_id, Q.status == "accepted")
+            .filter(Q.queue_id == candidate.queue_id, Q.status.in_(_UNAPPLIED))
             .update(
                 {
                     Q.status: "applied",
@@ -417,6 +431,8 @@ class SteerQueue:
                     Q.applied_source_run_id: source_run_id,
                     Q.applied_operation_seq: applied_operation_seq,
                     Q.applied_at: applied_at,
+                    Q.lease_owner: None,
+                    Q.lease_expires_at: None,
                     Q.delivery_attempt: Q.delivery_attempt + 1,
                     Q.updated_at: applied_at,
                 },

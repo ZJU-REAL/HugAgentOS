@@ -19,6 +19,8 @@ import hashlib
 import logging
 from typing import List, Optional
 
+from sqlalchemy import func
+
 from core.db.engine import SessionLocal
 from core.db.models import MemoryRefShadow
 from core.memory.retrieval_types import MemoryRetrievalResult
@@ -113,29 +115,33 @@ def _shadow(
 
 
 def _record_seen(db, seen: List[MemoryRefShadow], episode_id: Optional[str]) -> None:
-    """Insert the refs not stored yet and count one more sighting of the others."""
+    """Insert the refs not stored yet and count one more sighting of the others.
+
+    One upsert per ref, in a fixed order: two turns surfacing the same new memory at once both
+    count, and neither waits for the other in a circle.
+    """
+    from sqlalchemy.dialects import postgresql, sqlite
+
     now = utc_now()
-    ids = {row.ref_id for row in seen}
-    known = {
-        row.ref_id: row
-        for row in db.query(MemoryRefShadow).filter(MemoryRefShadow.ref_id.in_(ids))
-    }
-    for new in seen:
-        row = known.get(new.ref_id)
-        if row is None:
-            new.first_seen_episode_id = episode_id
-            new.first_seen_at = new.last_seen_at = now
-            new.seen_count = 1
-            db.add(new)
-            known[new.ref_id] = new
-            continue
-        row.last_seen_at = now
-        row.seen_count = (row.seen_count or 0) + 1
-        # Track id churn: the newest external id wins, but the ref itself is stable.
-        if new.external_id and row.external_id != new.external_id:
-            row.external_id = new.external_id
-        if episode_id and not row.first_seen_episode_id:
-            row.first_seen_episode_id = episode_id
+    insert = (postgresql if db.get_bind().dialect.name == "postgresql" else sqlite).insert
+    for new in sorted(seen, key=lambda row: row.ref_id):
+        statement = insert(MemoryRefShadow).values(
+            ref_id=new.ref_id, layer=new.layer, user_id=new.user_id, workspace_id=new.workspace_id,
+            content_hash=new.content_hash, external_id=new.external_id, content_preview=new.content_preview,
+            first_seen_episode_id=episode_id, first_seen_at=now, last_seen_at=now, seen_count=1,
+        )
+        db.execute(statement.on_conflict_do_update(
+            index_elements=[MemoryRefShadow.ref_id],
+            set_={
+                "last_seen_at": now,
+                "seen_count": func.coalesce(MemoryRefShadow.seen_count, 0) + 1,
+                # Track id churn: the newest external id wins, but the ref itself is stable.
+                "external_id": func.coalesce(statement.excluded.external_id, MemoryRefShadow.external_id),
+                "first_seen_episode_id": func.coalesce(
+                    MemoryRefShadow.first_seen_episode_id, statement.excluded.first_seen_episode_id
+                ),
+            },
+        ))
 
 
 def resolve_ref(

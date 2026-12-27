@@ -9,7 +9,7 @@ from core.infra.time import utc_now
 from personal_agent.constants import HEARTBEAT_EVENT
 from personal_agent.conversation.conversations import light_messages
 from personal_agent.scheduling.proactive_list import checklist_items, read_checklist
-from personal_agent.scheduling.proactive_state import mutate
+from personal_agent.scheduling.proactive_state import change_in
 from personal_agent.scheduling.proactive_told import told_block
 
 _CHECKLIST_MAX_CHARS = 4000
@@ -35,8 +35,10 @@ _FOCUS = {
 _introduced = set()
 
 
-def first_summary_note(agent_id):
-    """One-time introductory sentence appended to an agent's first proactive summary."""
+def first_summary_note(db, agent_id):
+    """One-time introductory sentence appended to an agent's first proactive summary. That it was given is
+    written in the caller's transaction, with the summary. The caller holds the conversation already, so this
+    never waits for the agent's row: while somebody holds it, a later summary carries the sentence."""
     if agent_id in _introduced:
         return None
     news = "资讯" in checklist_items(read_checklist(agent_id))
@@ -47,12 +49,14 @@ def first_summary_note(agent_id):
         if not state.get("introduced"):
             hb["proactive"] = {**state, "introduced": True}
             note = _FIRST_NOTE + (_FIRST_NOTE_NEWS if news else "")
-        if len(_introduced) > 10000:
-            _introduced.clear()
-        _introduced.add(agent_id)
+        else:
+            # Only what is stored is remembered here: the caller's transaction may still fail.
+            if len(_introduced) > 10000:
+                _introduced.clear()
+            _introduced.add(agent_id)
         return note is not None, note
 
-    return mutate(agent_id, _apply, skip_locked=True)
+    return change_in(db, agent_id, _apply, skip_locked=True)
 
 
 def _alerts(db, chat_id, now=None):

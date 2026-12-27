@@ -6,7 +6,6 @@ Revision ID: ce_0036
 Revises: ce_0035
 """
 
-import sqlalchemy as sa
 from alembic import op
 
 from core.db.task_number_migration import downgrade_task_numbers, upgrade_task_numbers
@@ -18,9 +17,6 @@ depends_on = None
 
 
 def upgrade():
-    # CE's initial create_all may already contain the current model tables.
-    if "task_number_counters" in sa.inspect(op.get_bind()).get_table_names():
-        return
     upgrade_task_numbers(op)
 
 

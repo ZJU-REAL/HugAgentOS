@@ -262,3 +262,10 @@ class WorkflowRunLifecycle:
             with contextlib.suppress(asyncio.CancelledError):
                 await self.heartbeat
         await writer.expire_stream(self.run_id)
+        # A job that ended while this run kept the chat busy still owes its wake.
+        from core.chat.runtime.job_wakeup import deliver_owed_wakes
+
+        try:
+            await deliver_owed_wakes(self.chat_id)
+        except Exception as exc:  # noqa: BLE001 - this run is settled; the next one tries again
+            logger.warning("job_wake_after_run_failed", chat_id=self.chat_id, error=type(exc).__name__)

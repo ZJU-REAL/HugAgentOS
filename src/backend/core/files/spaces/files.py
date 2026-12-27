@@ -1,9 +1,20 @@
-"""File operations within an authenticated space grant."""
+"""File operations within an authenticated space grant.
+
+Moving and deleting also update the artifact rows that point at the files, and commit them.
+A move copies first, commits the rows and only then removes the source, so a failure at any
+point leaves the rows pointing at files that exist.
+"""
+import logging
+
 from fastapi import HTTPException
+from core.files.artifacts.space_files import follow_move, forget
 from core.files.spaces.access import require_grant
 from core.files.spaces.leases import authorized_operation
 from core.files.spaces.search import search_directory
-from core.files.spaces.tree import ensure_parents, tree_entries, copy_tree, remove_tree
+from core.files.spaces.tree import copy_tree, delete_all, ensure_parents, remove_tree, tree_entries
+
+logger = logging.getLogger(__name__)
+
 
 class SpaceFiles:
     def __init__(self, db, actor, storage):
@@ -77,6 +88,9 @@ class SpaceFiles:
 
     @authorized_operation
     def copy_from(self, space, path, source_key, size, *, check_quota=True):
+        return self._copy_from(space, path, source_key, size, check_quota=check_quota)
+
+    def _copy_from(self, space, path, source_key, size, *, check_quota=True):
         """Server-side copy of an object stored elsewhere (an upload snapshot); bytes never pass through us.
 
         ``check_quota=False`` only for a caller that already ran ``ensure_space_quota``.
@@ -110,6 +124,9 @@ class SpaceFiles:
 
     @authorized_operation
     def mkdir(self, space, path):
+        return self._mkdir(space, path)
+
+    def _mkdir(self, space, path):
         grant = self.grant(space, write=True)
         key = grant.key(path)
         if self.storage.stat_object(key) is not None:
@@ -120,6 +137,9 @@ class SpaceFiles:
 
     @authorized_operation
     def ensure_directories(self, space, paths):
+        self._ensure_directories(space, paths)
+
+    def _ensure_directories(self, space, paths):
         """Create the folders that do not exist yet; ValueError when a file is in the way."""
         grant = self.grant(space, write=True)
         checked = set()
@@ -143,40 +163,67 @@ class SpaceFiles:
                 raise HTTPException(409, "Directory is not empty") from exc
         else:
             self.storage.delete(key)
+            forget(self.db, grant, path)
+            self.db.commit()
 
     @authorized_operation
-    def move(self, space, source, destination):
+    def move(self, space, source, destination, *, record=None):
+        """``record()`` changes the caller's own rows (a renamed folder's name) in the move's
+        transaction, once the files are at ``destination``. When it raises, nothing has moved."""
+        return self._move(space, source, destination, record=record)
+
+    def _move(self, space, source, destination, *, record=None):
         grant = self.grant(space, write=True)
         src, dst = grant.key(source), grant.key(destination)
         if src == dst:
             return {"path": destination}
         info = self.storage.stat_object(src)
-        if self._is_directory(src, info):
-            return self._move_directory(grant, source, destination)
-        if info is None:
+        directory = self._is_directory(src, info)
+        if info is None and not directory:
             raise HTTPException(404, "Source file not found")
-        if self.storage.stat_object(dst) is not None or self.storage.list_directory(dst + "/", limit=1).entries:
-            raise HTTPException(409, "Destination exists")
-        ensure_parents(self.storage, dst)
-        self.storage.copy_object(src, dst)
-        self.storage.delete(src)
-        return {"path": destination}
-
-
-    def _move_directory(self, grant, source, destination):
-        src, dst = grant.key(source), grant.key(destination)
-        if dst.startswith(src + "/"):
+        if directory and dst.startswith(src + "/"):
             raise HTTPException(400, "A directory cannot be moved into itself")
         if self._taken(dst):
             raise HTTPException(409, "Destination exists")
         ensure_parents(self.storage, dst)
-        objects = tree_entries(self.storage, src + "/")
-        copy_tree(self.storage, src + "/", dst + "/", objects)
-        remove_tree(self.storage, src + "/", objects)
+        entries = tree_entries(self.storage, src + "/") if directory else []
+        try:
+            if directory:
+                copy_tree(self.storage, src + "/", dst + "/", entries)
+            else:
+                self.storage.copy_object(src, dst)
+            if record is not None:
+                record()
+            follow_move(self.db, grant, source, destination, directory=directory)
+            self.db.commit()
+        except BaseException:
+            self.db.rollback()
+            self._discard(dst, directory)
+            raise
+        try:
+            if directory:
+                remove_tree(self.storage, src + "/", entries)
+            else:
+                self.storage.delete(src)
+        except Exception:  # the rows already open the new copy; only a leftover stays behind
+            logger.warning("Moved files were not removed from their old place", exc_info=True)
         return {"path": destination}
+
+    def _discard(self, key, directory):
+        """Remove the copy of a move that did not happen; the source is untouched."""
+        try:
+            if directory:
+                delete_all(self.storage, key + "/")
+            else:
+                self.storage.delete(key)
+        except Exception:
+            logger.warning("Copy of an unfinished move was not removed", exc_info=True)
 
     @authorized_operation
     def copy(self, space, source, target_space, destination):
+        return self._copy(space, source, target_space, destination)
+
+    def _copy(self, space, source, target_space, destination):
         origin = self.grant(space)
         target = self.grant(target_space, write=True)
         src, dst = origin.key(source), target.key(destination)
@@ -214,17 +261,21 @@ class SpaceFiles:
         project = project_using(self.db, grant, prefix)
         if project is not None:
             raise HTTPException(409, f"该文件夹是项目「{project.name}」的工作目录，请在项目中删除")
-        entries = tree_entries(self.storage, prefix)
         marker = self.storage.stat_object(prefix) or self.storage.stat_object(key)
-        if not entries and (marker is None or not marker.is_directory):
+        if (marker is None or not marker.is_directory) and not self.storage.list_directory(prefix, limit=1).entries:
             raise HTTPException(404, "文件夹不存在")
-        remove_tree(self.storage, prefix, entries)
-        return sum(not item.is_directory for item in entries)
+        return self._delete_tree(space, path)
 
     @authorized_operation
     def delete_tree(self, space, path):
+        return self._delete_tree(space, path)
+
+    def _delete_tree(self, space, path, *, record=None):
+        """``record()`` changes the caller's own rows in the same transaction as the cards."""
         grant = self.grant(space, write=True)
-        prefix = grant.key(path) + "/"
-        entries = tree_entries(self.storage, prefix)
-        remove_tree(self.storage, prefix, entries)
-        return sum(not item.is_directory for item in entries)
+        count = delete_all(self.storage, grant.key(path) + "/")
+        if record is not None:
+            record()
+        forget(self.db, grant, path, directory=True)
+        self.db.commit()
+        return count

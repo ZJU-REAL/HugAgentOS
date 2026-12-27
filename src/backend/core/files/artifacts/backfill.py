@@ -3,11 +3,27 @@ from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from core.db.models import Artifact, ChatMessage, ChatSession
-from core.files.artifacts.refs import extract_file_refs, infer_artifact_type, require_artifact_storage_key
+from core.files.artifacts.refs import (
+    MissingArtifactObject,
+    extract_file_refs,
+    infer_artifact_type,
+    require_artifact_storage_key,
+)
 from core.files.edition import artifact_scope_fields
 
 logger = logging.getLogger(__name__)
 _BACKFILL_BATCH = 500
+
+def _registry_unreadable(file_id: str) -> bool:
+    """Key lookups treat a failed registry read as "not registered"; here the two differ."""
+    from core.files.artifacts.store import get_artifact
+
+    try:
+        get_artifact(file_id)
+    except Exception:
+        return True
+    return False
+
 
 def backfill_artifacts_from_messages(user_id: str, db: Session) -> int:
     """Scan historical messages for file references not yet in the Artifact table.
@@ -130,6 +146,12 @@ def backfill_artifacts_from_messages(user_id: str, db: Session) -> int:
             created += 1
         except IntegrityError:
             logger.debug("backfill skip dup %s", fid, exc_info=True)
+        except MissingArtifactObject:
+            # The storage answered that there is no such object: asking again on every start
+            # rescans the account's whole history for nothing.
+            if _registry_unreadable(fid):
+                unresolved = True
+            logger.warning("backfill file no longer exists artifact=%s", fid)
         except Exception:
             unresolved = True
             logger.warning("backfill storage reference remains unresolved artifact=%s", fid)

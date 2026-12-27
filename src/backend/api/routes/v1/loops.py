@@ -8,6 +8,7 @@ import orchestration.loops.admission as admission
 from core.auth.backend import UserContext, get_current_user
 from core.chat.service import ChatService
 from core.db.engine import get_db
+from core.db.reserved_chats import reserved_chat_owner, side_chat
 from core.db.threads import run_in_session
 from core.infra.logging import get_logger
 from core.infra.responses import sse_response, success_response
@@ -35,6 +36,25 @@ def _get_loop_or_404(svc: LoopService, loop_id: str, user_id: str):
     if not loop:
         raise HTTPException(status_code=404, detail="loop not found")
     return loop
+
+
+def _require_chat_writer(db: Session, chat_id: str, user_id: str) -> Optional[str]:
+    """The user's access level to an existing chat, None when no such chat exists yet.
+
+    Same rule as sending a message: the owner and members who may edit can write, a
+    read-only share, another user's chat and module-owned chats are refused.
+    """
+    if reserved_chat_owner(chat_id) or side_chat(chat_id):
+        raise HTTPException(status_code=403, detail="该会话不能运行自主循环")
+    chats = ChatService(db)
+    pair = chats.get_session_with_access(chat_id, user_id)
+    if pair is None:
+        if chats.session_repo.get_by_id(chat_id) is not None:
+            raise HTTPException(status_code=403, detail="会话归属校验失败，无法访问该会话。")
+        return None
+    if pair[1] not in ("admin", "edit"):
+        raise HTTPException(status_code=403, detail="只读共享会话不可写入消息")
+    return pair[1]
 
 
 class GoalSpecIn(BaseModel):
@@ -84,6 +104,8 @@ def _loop_dict(loop) -> Dict[str, Any]:
 @router.post("", summary="创建自主循环")
 def create_loop(req: CreateLoopReq, db: Session = Depends(get_db), user: UserContext = Depends(get_current_user)):
     _require_loop_cap(db, user.user_id)
+    if req.chat_id:
+        _require_chat_writer(db, req.chat_id, user.user_id)
     loop = LoopService(db).create_loop(
         user_id=user.user_id, title=req.title, goal_spec=req.goal_spec.model_dump(),
         budget=req.budget.model_dump(), chat_id=req.chat_id, project_id=req.project_id,
@@ -121,13 +143,14 @@ def _launch_params(db: Session, loop_id: str, req: StartLoopReq, user: UserConte
     svc = LoopService(db)
     loop = _get_loop_or_404(svc, loop_id, user.user_id)
     chat_id = loop.chat_id or f"loopchat_{loop_id}"
-    try:
-        ChatService(db).ensure_session(
+    # The owner's chat gets the loop's marks; a shared one keeps what its owner set.
+    if _require_chat_writer(db, chat_id, user.user_id) != "edit":
+        session = ChatService(db).ensure_session(
             chat_id=chat_id, user_id=user.user_id, title=f"[自主循环] {loop.title}",
             extra_data={"autonomous_loop": True, "loop_id": loop_id},
         )
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("ensure loop session failed: %s", exc)
+        if session is None:
+            raise HTTPException(status_code=403, detail="会话归属校验失败，无法访问该会话。")
     if not loop.chat_id:
         loop.chat_id = chat_id
         db.commit()

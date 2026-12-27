@@ -13,8 +13,12 @@ from sqlalchemy import (
     Index,
     String,
     Text,
+    text,
 )
 from core.db.models.column_types import JSONType
+
+_PERSONAL_LIVE = "kind = 'personal' AND deleted_at IS NULL"
+_LINKED_LIVE = "linked_folder_id IS NOT NULL AND deleted_at IS NULL"
 
 
 class Project(ProjectEditionFields, Base):
@@ -45,6 +49,15 @@ class Project(ProjectEditionFields, Base):
         *project_edition_table_args(),
         CheckConstraint(
             "length(name) >= 1 AND length(name) <= 120", name="ck_projects_name_length"
+        ),
+        Index(
+            "ux_projects_personal_name", "owner_user_id", "name", unique=True,
+            postgresql_where=text(_PERSONAL_LIVE), sqlite_where=text(_PERSONAL_LIVE),
+        ),
+        # A folder of My Space belongs to at most one project.
+        Index(
+            "uq_projects_linked_user_folder_active", "linked_folder_id", unique=True,
+            postgresql_where=text(_LINKED_LIVE), sqlite_where=text(_LINKED_LIVE),
         ),
         Index("idx_projects_owner", "owner_user_id"),
         Index("idx_projects_last_activity", "last_activity_at"),

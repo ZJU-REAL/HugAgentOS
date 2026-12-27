@@ -60,6 +60,13 @@ POLICY_TAIL = "tail"
 VISIBILITY_MODEL = "model"
 VISIBILITY_MANIFEST_ONLY = "manifest_only"
 
+# Tool-result metadata naming who stopped the call, and the value for a call a user
+# steer stopped: that run goes on, unlike one whose tool was cancelled with it
+# (chat/steer_hook and llm/runtime/tool_interrupt write it; llm/runtime
+# manifest_agent and stream_events read it).
+INTERRUPTED_BY_META_KEY = "interrupted_by"
+INTERRUPTED_BY_STEER = "user_steer"
+
 # Kinds counted as tool traffic (llm/context/ir, llm/context/usage).
 TOOL_KINDS = {KIND_TOOL_CALL, KIND_TOOL_RESULT}
 

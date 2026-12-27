@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from functools import partial
 
 from core.db.models import ChatRun
-from core.runs.constants import LIVE_STATUSES, NON_CHAT_RUN_KINDS, RECOVERABLE_PRE_MODEL_PHASES, RECOVERABLE_TOOL_PHASES, SAFE_STOP_ORPHAN_KINDS
+from core.runs.constants import LIVE_STATUSES, NON_CHAT_RUN_KINDS, RECOVERABLE_PRE_MODEL_PHASES, RECOVERABLE_TOOL_PHASES, RUN_LEASE_SECONDS, SAFE_STOP_ORPHAN_KINDS
+from core.infra.time import as_utc
 from core.runs.journal_domain import RecoveryDecision
 from sqlalchemy import or_
 from sqlalchemy.orm import undefer
@@ -15,6 +17,7 @@ class RunRecovery:
     def recover(self) -> list[RecoveryDecision]:
         """Classify claimable orphans from the last committed DB safe point."""
         now = self._clock()
+        accepted_before = as_utc(now) - timedelta(seconds=RUN_LEASE_SECONDS)
         decisions: list[RecoveryDecision] = []
         with self._sessions() as db:
             rows = (
@@ -29,7 +32,7 @@ class RunRecovery:
                     ),
                 )
                 .order_by(ChatRun.created_at, ChatRun.run_id)
-                .with_for_update()
+                .with_for_update(skip_locked=True)
                 .all()
             )
             for row in rows:
@@ -41,6 +44,8 @@ class RunRecovery:
                     and request_payload.get("kind") not in NON_CHAT_RUN_KINDS
                 )
                 snapshot_kind = snapshot.get("kind")
+                # Accepted, and its worker (perhaps in another process) is about to claim it.
+                just_accepted = row.lease_owner is None and as_utc(row.created_at) > accepted_before
                 decision = partial(
                     RecoveryDecision,
                     row.run_id,
@@ -52,6 +57,8 @@ class RunRecovery:
                     request_payload=request_payload,
                 )
                 if snapshot_kind in SAFE_STOP_ORPHAN_KINDS:
+                    if just_accepted:
+                        continue
                     self._append_needs_attention(
                         db,
                         row,
@@ -63,6 +70,8 @@ class RunRecovery:
                     decisions.append(decision("needs_attention"))
                     continue
                 if snapshot_kind != "chat" and row.writer_slot == "main" and phase == "accepted":
+                    if just_accepted:
+                        continue
                     reason = "server restarted before the accepted run was prepared"
                     self._append_locked(
                         db,

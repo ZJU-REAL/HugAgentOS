@@ -68,6 +68,7 @@ if (s.seed) {
 s.pendingStreamingUpdate = null;
 s.streamingUpdateTimer = null;
 s.lastStreamingCommitAt = 0;
+s.streamingCommitCost = 0;
 s.hookApi = {
     appendText: (txt: string) => appendTextSeg(s, txt),
     hasText: () => s.full.length > 0,

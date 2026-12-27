@@ -10,6 +10,7 @@ import json
 import secrets
 import struct
 
+from core.db.threads import run_db, run_in_session
 from core.infra.ephemeral import get_ephemeral_state
 from personal_agent.computer.human_control import keys, owner, refresh
 from personal_agent.computer.sandbox import controller
@@ -28,7 +29,7 @@ def stream_token(execd_secret):
 
 async def ticket(svc, token=None):
     """A single-use ticket for one WebSocket. A control ticket needs the live control session."""
-    agent = owner(svc)
+    agent = await run_db(owner, svc)
     if token:
         _, session = keys(agent.id, token)
         if await get_ephemeral_state().get(session) != svc.user_id: raise LookupError("Control session expired")
@@ -98,7 +99,6 @@ def _computer_target(db, grant):
 
 async def relay(websocket, value):
     import websockets
-    from core.db.threads import run_in_session
 
     state = get_ephemeral_state()
     raw = await state.take("pa:stream:" + value) if value else None

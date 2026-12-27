@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from core.infra.exceptions import StorageError
+from core.files.constants import READ_CHUNK_BYTES
 from core.files.storage.protocol import StorageBackend
 from core.files.storage.local_directory import LocalDirectoryOperations
 from core.files.storage.entries import validate_key
@@ -123,6 +124,22 @@ class LocalStorageBackend(LocalDirectoryOperations, StorageBackend):
         except Exception as e:
             logger.error(f"Failed to download bytes from local storage: {e}")
             raise StorageError(operation="download", error=str(e))
+
+    def open_range(self, storage_key: str, start: int, end: int):
+        reading = self._reading(storage_key)
+        stream = reading.__enter__()
+
+        def chunks():
+            try:
+                stream.seek(start)
+                left = end - start + 1
+                while left > 0 and (chunk := stream.read(min(left, READ_CHUNK_BYTES))):
+                    left -= len(chunk)
+                    yield chunk
+            finally:
+                reading.__exit__(None, None, None)
+
+        return chunks()
 
     def generate_presigned_url(self, storage_key: str, expires_in: int = 900) -> str:
         try:

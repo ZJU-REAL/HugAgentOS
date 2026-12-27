@@ -9,7 +9,8 @@ from core.llm.runtime.model_steps import canonical_steps
 def append(db, session, role, content, metadata=None, ident=None):
     row=ChatMessageRepository(db).create({"message_id":ident or "pa_msg_"+uuid.uuid4().hex,
         "chat_id":session.chat_id,"role":role,"content":content[:100000],"extra_data":metadata or {}},commit=False)
-    session.message_count+=1
+    from personal_agent.conversation.service import count_messages
+    count_messages(db,session.chat_id)
     return row
 
 def sync_thread(db, task, uid=None):
@@ -78,10 +79,14 @@ def terminal(db, task, shown, old):
 
 
 def history(svc, ident, before=None, limit=100):
-    task=svc.tasks.get(ident,lock=True);session=sync_thread(svc.db,task,svc.user_id)
-    old=legacy(svc.db,task)
-    if old:import_legacy(svc.db,task,session)
-    svc.db.commit()
+    task=svc.tasks.get(ident);old=legacy(svc.db,task)
+    session=svc.db.get(ChatSession,task.chat_id) if task.chat_id and not old else None
+    if session is None:
+        # First opened, or a task of the earlier loop: only this writes, so only this locks the task.
+        task=svc.tasks.get(ident,lock=True);session=sync_thread(svc.db,task,svc.user_id)
+        old=legacy(svc.db,task)
+        if old:import_legacy(svc.db,task,session)
+        svc.db.commit()
     query=select(ChatMessage).where(ChatMessage.chat_id==session.chat_id)
     if before is not None:query=query.where(ChatMessage.chat_seq<before)
     rows=list(svc.db.scalars(query.order_by(ChatMessage.chat_seq.desc()).limit(limit)));rows.reverse()

@@ -4,7 +4,7 @@ from datetime import timedelta
 from typing import Optional
 from core.db.models import ChatRun, ToolEffectLease, ToolEffectLedger
 from core.runs.constants import LIVE_STATUSES
-from sqlalchemy import and_, case
+from sqlalchemy import and_, case, null
 from core.runs.tool_effects import types
 from core.runs.tool_effects.intent_transactions import intent_query, locked_lease
 from core.infra.time import as_utc
@@ -18,10 +18,12 @@ def prune_settled(self, *, retention_days: int = 7) -> int:
     per-run journals (harness usage attempts, harness events, run
     operations); without this they grow without bound.
 
-    The run's own recovery columns go the same way: ``recovery_snapshot``
-    carries the whole conversation as of that turn, so a long chat stores
-    roughly its own history once per turn. Only crash recovery reads it, and
-    only for live runs, which the filters below exclude.
+    The run's ``recovery_snapshot`` goes the same way: it carries the whole
+    conversation as of that turn, so a long chat stores roughly its own history
+    once per turn. Only crash recovery reads it, and only for live runs, which
+    the filters below exclude. ``request_payload`` stays: where the run came
+    from, its kind and the question asked are read long after it ended. The
+    run's ``updated_at`` stays too, because a cleanup is not activity.
 
     ``needs_attention`` is kept ``ATTENTION_RETENTION_FACTOR`` times longer
     rather than exempted, in every tier above: nothing in the backend moves a
@@ -78,7 +80,7 @@ def prune_settled(self, *, retention_days: int = 7) -> int:
                 ChatRun.recovery_snapshot.isnot(None),
             )
             .update(
-                {ChatRun.recovery_snapshot: None, ChatRun.request_payload: None},
+                {ChatRun.recovery_snapshot: null(), ChatRun.updated_at: ChatRun.updated_at},
                 synchronize_session=False,
             )
         )
@@ -97,6 +99,8 @@ def settle_terminal_run_intent(self, effect_id: str) -> Optional[types.ToolInten
         intent = intent_query(db, effect_id).with_for_update().one_or_none()
         if intent is None or self._terminal_row(db, effect_id) is not None:
             return None
+        # Lease before run, like every other path that takes both.
+        lease = locked_lease(db, effect_id)
         run = (
             db.query(ChatRun)
             .filter(ChatRun.run_id == intent.run_id)
@@ -105,7 +109,6 @@ def settle_terminal_run_intent(self, effect_id: str) -> Optional[types.ToolInten
         )
         if run is None or run.status in (*LIVE_STATUSES, "needs_attention"):
             return None
-        lease = locked_lease(db, effect_id)
         terminal_status = str(run.status)
         self._append_event(
             db,

@@ -211,10 +211,9 @@ def _render_row(row: Dict[str, Any]) -> str:
 
 def _parent_rows(chat_service: Any, parent_id: str, anchor_seq: int) -> List[Dict[str, Any]]:
     """The parent's model-facing history up to ``anchor_seq``, checkpoint-aware."""
-    from core.chat.compaction.history import normalize_rows
-    from core.chat.compaction.service import _live_run_ids
+    from core.chat.compaction.history import checkpoint_covered_answer, normalize_rows
+    from core.chat.compaction.service import _live_run_ids, _rows_after_seq
     from core.config import settings as config_settings
-    from core.db.models import ChatMessage
 
     ckpt = chat_service.get_latest_compaction_checkpoint(parent_id) if config_settings.settings.compaction.enabled else None
     replacement: List[Dict[str, Any]] = []
@@ -226,13 +225,10 @@ def _parent_rows(chat_service: Any, parent_id: str, anchor_seq: int) -> List[Dic
         covered = chat_service._checkpoint_covered_seq(ckpt)
         if int(covered) > int(anchor_seq):
             replacement = [row for row in replacement if is_summary_row(row)]
-    rows = (
-        chat_service.db.query(ChatMessage)
-        .filter(ChatMessage.chat_id == parent_id, ChatMessage.chat_seq > int(covered), ChatMessage.chat_seq <= int(anchor_seq))
-        .order_by(ChatMessage.chat_seq)
-        .all()
+    rows = _rows_after_seq(chat_service, parent_id, covered, through_seq=anchor_seq, repair=False)
+    return replacement + normalize_rows(
+        rows, _live_run_ids(chat_service, rows), covered_answer=checkpoint_covered_answer(ckpt)
     )
-    return replacement + normalize_rows(rows, _live_run_ids(chat_service, rows))
 
 
 def parent_context_message(chat_service: Any, chat_id: str, user_id: str) -> Optional[Dict[str, Any]]:

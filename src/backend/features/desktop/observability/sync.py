@@ -10,13 +10,17 @@ import random
 import time
 from datetime import datetime
 
+import httpx
+
+from core.db.revision_commit import _statement_columns
 from core.db.models import (
     ChatMessage, ChatRun, ChatSession, HarnessUsageAttempt, SkillCallLog, SubAgentCallLog, ToolCallLog, UserShadow,
 )
 from features.desktop.models import DesktopOutbox, utc_now_iso
 from features.desktop.observability.projection import insert_for, key, public_payload
 from features.desktop.constants import FIELDS
-from sqlalchemy import event, func, or_, select, update
+from sqlalchemy import case, event, func, inspect, or_, select, update
+from sqlalchemy.exc import SQLAlchemyError
 
 logger = logging.getLogger(__name__)
 SOURCES = {
@@ -28,6 +32,11 @@ SOURCES = {
     "agent": (SubAgentCallLog, "id"),
     "usage": (HarnessUsageAttempt, "attempt_id"),
 }
+# What a run's upload is made of. ``updated_at`` is left out: every lease renewal moves it.
+_RUN_FIELDS = {"message_id", "status", "started_at", "completed_at", "error_message", "usage", "request_payload"}
+_BATCH_EVENTS = 32
+# The cloud refuses the content itself; sending the same batch again cannot succeed.
+_REJECTED_STATUSES = {400, 413, 422}
 capture_errors = 0
 # An idle worker sleeps this long unless a committed capture wakes it.
 IDLE_INTERVAL = 45.0
@@ -78,6 +87,14 @@ def owned_by(model, user_id):
 def outbox_id(identity, *parts):
     return key(identity["cloud_base"], identity["subject"], identity["device_id"], *parts)
 
+def next_revision():
+    """Microseconds, like the gateway's records.
+
+    A counter would restart at 1 when the queue starts over (the cloud address changed), and the
+    cloud ignores anything not newer than what it holds.
+    """
+    return time.time_ns() // 1000
+
 def enqueue(db, identity, local_user_id, kind, oid, *, deleted=False, initial=False):
     values = dict(
         id=outbox_id(identity, kind, oid),
@@ -87,7 +104,7 @@ def enqueue(db, identity, local_user_id, kind, oid, *, deleted=False, initial=Fa
         local_user_id=local_user_id,
         kind=kind,
         object_id=oid,
-        revision=1,
+        revision=next_revision(),
         pending=True,
         deleted=deleted,
         digest="",
@@ -100,13 +117,21 @@ def enqueue(db, identity, local_user_id, kind, oid, *, deleted=False, initial=Fa
         stmt = stmt.on_conflict_do_update(
             index_elements=["id"],
             set_={
-                "revision": DesktopOutbox.revision + 1,
+                "revision": case(
+                    (DesktopOutbox.revision < values["revision"], values["revision"]),
+                    else_=DesktopOutbox.revision + 1,
+                ),
                 "pending": True,
                 "deleted": deleted,
                 "updated_at": utc_now_iso(),
             },
         )
     db.execute(stmt)
+
+def _uploads_change(row):
+    """Whether a flushed run changed anything the cloud keeps; leases and counters do not count."""
+    attributes = inspect(row).attrs
+    return any(attributes[name].history.has_changes() for name in _RUN_FIELDS)
 
 def install_capture(factory, identity_provider):
     """One short reference write in the source transaction; no payload serialization or networking."""
@@ -143,6 +168,7 @@ def install_capture(factory, identity_provider):
             for row in (list(db.new) + list(db.dirty) + list(db.deleted))
             for kind, (model, pk) in SOURCES.items()
             if isinstance(row, model)
+            and (kind != "run" or row in db.new or row in db.deleted or _uploads_change(row))
         ]
         if not changes:
             return
@@ -180,6 +206,10 @@ def install_capture(factory, identity_provider):
         if not identity or not identity.get("device_id"):
             return state.invoke_statement()
         kind, model, pk = selected
+        if kind == "run" and state.is_update:
+            columns = _statement_columns(state.statement)
+            if columns is not None and not columns & _RUN_FIELDS:
+                return state.invoke_statement()
         db = state.session
         selected_ids = []
         try:
@@ -255,15 +285,35 @@ def payload_for(db, item):
         payload["capability_origin"] = "cloud" if "cloud" in source else "unknown"
     return public_payload(item.kind, payload)
 
-def prepare_batch(db, identity):
+def set_aside(db, item, reason):
+    """Stop offering a record that cannot be delivered, so that it does not block the ones behind it.
+
+    The daily reconciliation, or the next change of the record, offers it again.
+    """
+    logger.warning("desktop record not uploaded kind=%s object_id=%s reason=%s", item.kind, item.object_id, reason)
+    db.execute(
+        update(DesktopOutbox)
+        .where(DesktopOutbox.id == item.id, DesktopOutbox.revision == item.revision)
+        .values(pending=False, digest="")
+    )
+    db.commit()
+
+def prepare_batch(db, identity, limit=_BATCH_EVENTS):
     q = select(DesktopOutbox).where(*scope(identity), DesktopOutbox.pending.is_(True))
     pending = db.scalar(select(func.count()).select_from(q.subquery()))
-    items = db.scalars(q.order_by(DesktopOutbox.updated_at, DesktopOutbox.id).limit(32)).all()
+    items = db.scalars(q.order_by(DesktopOutbox.updated_at, DesktopOutbox.id).limit(limit)).all()
     events, size = [], 0
     for item in items:
-        payload = payload_for(db, item)
-        e = dict(kind=item.kind, object_id=item.object_id, revision=item.revision, payload=payload)
-        n = len(json.dumps(e, ensure_ascii=False).encode())
+        try:
+            payload = payload_for(db, item)
+            e = dict(kind=item.kind, object_id=item.object_id, revision=item.revision, payload=payload)
+            n = len(json.dumps(e, ensure_ascii=False).encode())
+        except SQLAlchemyError:
+            raise
+        except Exception as exc:
+            set_aside(db, item, type(exc).__name__)
+            pending -= 1
+            continue
         if events and size + n > 1024 * 1024:
             break
         events.append(e)
@@ -284,6 +334,14 @@ def acknowledge(db, identity, response):
         )
     db.commit()
 
+def _digest(db, item):
+    try:
+        return key(json.dumps(payload_for(db, item), sort_keys=True))
+    except SQLAlchemyError:
+        raise
+    except Exception:
+        return ""  # Still cannot be serialized: stays set aside.
+
 def backfill_step(db, identity, cursors):
     """Bounded historical reconciliation, outside task execution; resume on the next worker tick."""
     local_id = local_owner(db, identity)
@@ -300,10 +358,7 @@ def backfill_step(db, identity, cursors):
             current = db.get(DesktopOutbox, outbox_id(identity, kind, oid))
             if current is None:
                 enqueue(db, identity, local_id, kind, oid, initial=True)
-            elif (
-                not current.pending
-                and key(json.dumps(payload_for(db, current), sort_keys=True)) != current.digest
-            ):
+            elif not current.pending and _digest(db, current) != current.digest:
                 enqueue(db, identity, local_id, kind, oid)
         cursors[kind] = str(getattr(rows[-1], pk)) if len(rows) == 64 else None
         db.commit()
@@ -361,6 +416,8 @@ class DesktopSyncWorker:
         self.client = None
         self.client_key = None
         self.wake = None
+        # Halved while the cloud refuses a batch, down to the record it refuses.
+        self.batch_limit = _BATCH_EVENTS
 
     async def switch_account(self, account, identity):
         """Isolate per-account state; a persisted completed scan is not repeated."""
@@ -424,7 +481,7 @@ class DesktopSyncWorker:
                     if backfill_done(self.cursors):
                         mark_backfill_complete(db, identity)
                         self.reconciled_at = time.time()
-                batch = prepare_batch(db, identity)
+                batch = prepare_batch(db, identity, self.batch_limit)
                 batch["reconciling"] = not backfill_done(self.cursors)
                 return batch, progressed
         batch, progressed = await asyncio.to_thread(prepare)
@@ -438,7 +495,17 @@ class DesktopSyncWorker:
             # Nothing new to report: no upload.
             return more
         client = await self.http_client()
-        body = await deliver_batch(state, batch, client=client)
+        try:
+            body = await deliver_batch(state, batch, client=client)
+        except httpx.HTTPStatusError as exc:
+            status_code, events = exc.response.status_code, batch["events"]
+            # A single record is far below the cloud's size limit: a 413 for it comes from a proxy
+            # and passes, so the record stays queued.
+            if status_code not in _REJECTED_STATUSES or not events or (status_code == 413 and len(events) == 1):
+                raise
+            await asyncio.to_thread(self.narrow, identity, events, status_code)
+            return True
+        self.batch_limit = min(_BATCH_EVENTS, self.batch_limit * 2)
         bridge_identity.require_current_account(state)
         self.delivered, self.delivered_at = status, time.monotonic()
         result = body.get("data", {})
@@ -455,6 +522,17 @@ class DesktopSyncWorker:
                 acknowledge(db, identity, {"acknowledged": acks})
         await asyncio.to_thread(finish)
         return more or bool(batch["events"])
+
+    def narrow(self, identity, events, status):
+        if len(events) > 1:
+            self.batch_limit = len(events) // 2
+            return
+        with self.factory() as db:
+            event_ = events[0]
+            item = db.get(DesktopOutbox, outbox_id(identity, event_["kind"], event_["object_id"]))
+            if item is not None and item.revision == event_["revision"]:
+                set_aside(db, item, status)
+        self.batch_limit = _BATCH_EVENTS
 
     async def pause(self, delay, *, wakeable):
         if not wakeable:

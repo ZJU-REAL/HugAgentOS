@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent } from 'react';
 import { getPendingConfirm, getPendingUserQuestions, listPendingConfirms, listPendingUserQuestions, mergePendingUserQuestionRecovery } from '../api';
+import { isNewDraftChatId } from '../storage';
 import { isLocalDraftChat, useAuthStore, useUIStore } from '../stores';
 import type { UserQuestionRequest } from '../types';
 import { subscribeChatStatusPoll } from './chatStatusPoll';
@@ -15,6 +16,8 @@ export function useConversationRecovery(currentChatId: string, resumeRunIfAny: (
   // ── Resume: when switching/refreshing into a chat, re-subscribe if the backend still has a run in progress ──
   useEffect(() => {
     if (!authUserId || !currentChatId) return;
+    // A chat this page has just made up, with nothing sent yet, has no run on the server.
+    if (isNewDraftChatId(currentChatId) && isLocalDraftChat(currentChatId)) return;
     resumeCurrentRun(currentChatId);
   }, [currentChatId, authUserId]);
 

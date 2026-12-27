@@ -57,7 +57,8 @@ export async function externalCarrierDocument(launch: ExternalEmbedLaunch, hostO
 const config = ${config};
 const frame = document.createElement('iframe');
 frame.title = 'External application';
-frame.sandbox = 'allow-scripts' + (config.originStorage ? ' allow-same-origin' : '') +
+// Both nested frames need allow-downloads, or the browser drops the file.
+frame.sandbox = 'allow-scripts allow-downloads' + (config.originStorage ? ' allow-same-origin' : '') +
   (config.allowForms ? ' allow-forms' : '');
 frame.allow = ${JSON.stringify(externalPermissionsPolicy)};
 frame.referrerPolicy = 'no-referrer';

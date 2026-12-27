@@ -103,6 +103,29 @@ def test_relation_ref_shadow_records_the_graph_relation_id(monkeypatch):
         assert row.ref_id == refs[0]
 
 
+def test_two_turns_surfacing_the_same_new_memory_both_count(monkeypatch):
+    """The other turn stores a shared memory first; this turn's other memories must not be dropped."""
+    from sqlalchemy.orm import sessionmaker
+
+    import core.memory.ref_shadow as RS
+    from core.db.models import MemoryRefShadow
+
+    factory = sessionmaker(bind=memory_engine(tables=[MemoryRefShadow.__table__]))
+    monkeypatch.setattr(RS, "SessionLocal", factory)
+
+    def found(*rows):
+        return MemoryRetrievalResult(items=tuple(
+            build_memory_item({"id": ident, "memory": text}, rank=i) for i, (ident, text) in enumerate(rows, 1)
+        ))
+
+    RS.record_retrieved_refs(found(("m1", "shared")), user_id="u1")
+    refs = RS.record_retrieved_refs(found(("m1-renumbered", "shared"), ("m2", "own")), user_id="u1", episode_id="e")
+    assert len(refs) == 2
+    with factory() as db:
+        rows = {row.external_id: (row.seen_count, row.first_seen_episode_id) for row in db.query(MemoryRefShadow)}
+    assert rows == {"m1-renumbered": (2, "e"), "m2": (1, "e")}
+
+
 # ── Content hash / ref stability ─────────────────────────────────────────────
 
 

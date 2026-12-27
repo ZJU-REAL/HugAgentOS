@@ -5,7 +5,7 @@ import { useChatModeStore } from '../stores/chatModeStore';
 /** Reruns use the same current model and locked mode effort as a normal send. */
 export function requestChatRerun(
   chatId: string,
-  messageIndex: number,
+  target: { index: number; messageId?: string },
   signal: AbortSignal,
   newContent?: string,
 ): Promise<Response> {
@@ -23,7 +23,8 @@ export function requestChatRerun(
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...chatTargetHeaders(chatId) },
     body: JSON.stringify({
-      message_index: messageIndex,
+      message_index: target.index,
+      ...(target.messageId ? { message_id: target.messageId } : {}),
       ...(newContent === undefined ? {} : { new_content: newContent }),
       ...(caps.capabilities.user_model_switch_enabled && caps.selectedModelProviderId
         ? { model_provider_id: caps.selectedModelProviderId } : {}),

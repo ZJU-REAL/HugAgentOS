@@ -1,15 +1,16 @@
 """Capture the message snapshot a compaction summarises and hold its writer lease."""
 from __future__ import annotations
 
-import hashlib
-import json
 import logging
 from datetime import timedelta
 from typing import Optional
 
-from core.chat import compaction_types
-from core.db.models import ChatCompactionState, ChatMessage, ChatSession
+from core.chat import compaction_types, inflight
+from core.db.models import ChatCompactionState, ChatMessage, ChatRun, ChatSession
 from core.infra.time import as_utc, utc_now
+from core.llm.context.compaction import is_compact_command
+from core.runs.constants import LIVE_STATUSES
+from sqlalchemy import or_
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +85,40 @@ def acquire_compaction_snapshot(
         raise
 
 
+def _live_run_answers(db, chat_id: str) -> tuple[set, set]:
+    """The runs still writing into a chat: their ids, and the answers they were admitted with.
+
+    A cancelled run keeps its writer slot until its worker has stored the partial answer.
+    """
+    runs = (
+        db.query(ChatRun.run_id, ChatRun.message_id)
+        .filter(
+            ChatRun.chat_id == chat_id,
+            or_(ChatRun.status.in_(LIVE_STATUSES), ChatRun.writer_slot.is_not(None)),
+        )
+        .all()
+    )
+    return {run.run_id for run in runs}, {run.message_id for run in runs}
+
+
+def _split_running_answer(rows: list, live_run_ids: set, live_answer_ids: set) -> tuple[list, Optional[str]]:
+    """The rows before the first answer a live run is still writing, and that answer's id.
+
+    The row exists, empty, from the moment its run is admitted. Covering it would hide
+    everything the run writes into it afterwards, the final answer included. A ``/compact``
+    command's own reply is covered like the command: neither ever reaches the model.
+    """
+    in_command_turn = False
+    for index, row in enumerate(rows):
+        if row.role == "user":
+            in_command_turn = is_compact_command(row.content or "")
+        elif row.role == "assistant" and not in_command_turn:
+            owner = inflight.marker(row.extra_data)
+            if row.message_id in live_answer_ids or (owner and owner["run_id"] in live_run_ids):
+                return rows[:index], row.message_id
+    return rows, None
+
+
 def acquire_compaction_snapshot_impl(
     self, chat_id: str, *, owner: str, lease_seconds: int
 ) -> Optional[compaction_types.CompactionSnapshot]:
@@ -97,20 +132,35 @@ def acquire_compaction_snapshot_impl(
     now = utc_now()
 
     checkpoint = self.db.get(ChatMessage, state.active_checkpoint_id) if state.active_checkpoint_id else None
+    if checkpoint is None and state.covered_seq:
+        # The foreign key empties the pointer when its row is deleted. Without a checkpoint
+        # nothing is summarised, so nothing counts as covered either.
+        state.covered_seq = 0
+        self.db.flush()
     replacement_history = (
         tuple(dict(item) for item in ((checkpoint.extra_data or {}).get("replacement_history") or []))
         if checkpoint is not None
         else ()
     )
+    # Before the rows: a run that ends in between still counts as writing, so its row cannot
+    # be taken half-written for a finished answer.
+    live_run_ids, live_answer_ids = _live_run_answers(self.db, chat_id)
     candidates = (
-        self.db.query(ChatMessage)
+        self.db.query(
+            ChatMessage.message_id, ChatMessage.chat_seq, ChatMessage.role,
+            ChatMessage.content, ChatMessage.extra_data,
+        )
         .filter(ChatMessage.chat_id == chat_id, ChatMessage.chat_seq > int(state.covered_seq or 0))
         .order_by(ChatMessage.chat_seq)
         .all()
     )
-    source_models = tuple(
-        row for row in candidates
-        if not (row.role == "system" and (row.extra_data or {}).get("kind") == KIND_COMPACTION)
+    source_models, running_answer_id = _split_running_answer(
+        [
+            row for row in candidates
+            if not (row.role == "system" and (row.extra_data or {}).get("kind") == KIND_COMPACTION)
+        ],
+        live_run_ids,
+        live_answer_ids,
     )
     if not source_models:
         self.db.rollback()
@@ -122,7 +172,6 @@ def acquire_compaction_snapshot_impl(
             chat_seq=int(row.chat_seq or 0),
             role=row.role,
             content=row.content,
-            tool_calls=row.tool_calls,
             extra_data=dict(row.extra_data or {}),
         )
         for row in source_models
@@ -130,31 +179,6 @@ def acquire_compaction_snapshot_impl(
     covered_seq = max(row.chat_seq for row in source_rows)
     base_version = int(state.checkpoint_version or 0)
     base_covered_seq = int(state.covered_seq or 0)
-    canonical_source = [
-        {
-            "message_id": r.message_id,
-            "chat_seq": r.chat_seq,
-            "role": r.role,
-            "content": r.content,
-            "tool_calls": r.tool_calls,
-            "metadata": r.extra_data,
-        }
-        for r in source_rows
-    ]
-    source_hash = hashlib.sha256(
-        json.dumps(
-            {
-                "base_checkpoint_version": base_version,
-                "base_covered_seq": base_covered_seq,
-                "covered_seq": covered_seq,
-                "source": canonical_source,
-            },
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-            default=str,
-        ).encode("utf-8")
-    ).hexdigest()
 
     updated = (
         self.db.query(ChatCompactionState)
@@ -188,11 +212,11 @@ def acquire_compaction_snapshot_impl(
         base_checkpoint_version=base_version,
         base_covered_seq=base_covered_seq,
         covered_seq=covered_seq,
-        source_hash=source_hash,
         replacement_history=replacement_history,
         source_rows=source_rows,
         source_message_ids=tuple(row.message_id for row in source_rows),
         source_message_seqs=tuple(row.chat_seq for row in source_rows),
+        running_answer_id=running_answer_id,
     )
 
 

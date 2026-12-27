@@ -27,6 +27,12 @@ _FIRST_RESPONSE_KINDS = frozenset({
 })
 
 
+# Kinds whose dead workers the run journal's recovery does not settle.
+_OWNED_KINDS = (
+    run_constants.KIND_PLAN_EXECUTE, run_constants.KIND_AUTONOMOUS_LOOP, "personal_agent_turn",
+)
+
+
 def _ensure_utc(dt: Optional[datetime]) -> Optional[datetime]:
     return dt.replace(tzinfo=_datetime.timezone.utc) if dt is not None and dt.tzinfo is None else dt
 
@@ -114,14 +120,17 @@ def _chat_has_live_job(chat_id: Optional[str], now: datetime) -> bool:
 async def reap_stale_runs() -> int:
     """Periodic safety net: fail 'running' runs that are over-age+quiet or exceed hard cap."""
     from core.db.models import ChatSession
-    from sqlalchemy import func
+    from sqlalchemy import and_, func, or_
 
     now = clock._utcnow()
     cutoff = now - _datetime.timedelta(seconds=run_constants.STALE_RUN_MAX_AGE_SEC)
+    lost_before = now - _datetime.timedelta(seconds=run_constants.RUN_LEASE_SECONDS)
     hard_cutoff = now - _datetime.timedelta(seconds=run_constants.HARD_MAX_AGE_SEC)
 
     def _stale_candidates(db):
         began = func.coalesce(models.ChatRun.started_at, models.ChatRun.created_at)
+        kind = models.ChatRun.request_payload["kind"].as_string()
+        lost = models.ChatRun.lease_expires_at < lost_before
         return (
             db.query(
                 models.ChatRun.run_id, models.ChatRun.chat_id, models.ChatRun.request_payload,
@@ -129,7 +138,10 @@ async def reap_stale_runs() -> int:
                 began.label("began_at"),
             )
             .outerjoin(ChatSession, ChatSession.chat_id == models.ChatRun.chat_id)
-            .filter(models.ChatRun.status == "running", began < cutoff)
+            .filter(
+                models.ChatRun.status == "running",
+                or_(began < cutoff, and_(lost, kind.in_(_OWNED_KINDS))),
+            )
             .all()
         )
 
@@ -151,6 +163,12 @@ async def reap_stale_runs() -> int:
         payload = row.request_payload if isinstance(row.request_payload, dict) else {}
         task = tasks.process_state().active_runs.get(rid)
         task_alive = task is not None and not task.done()
+        # Its worker let the lease run out long ago; the journal's recovery leaves these kinds
+        # to their owners, so waiting for the age and quiet limits would only delay the news.
+        worker_lost = (
+            payload.get("kind") in _OWNED_KINDS
+            and lease_expires_at is not None and lease_expires_at < lost_before
+        )
 
         if hard_expired and payload.get("kind") == "autonomous_loop":
             if task_alive:
@@ -160,7 +178,7 @@ async def reap_stale_runs() -> int:
         if hard_expired and human_interaction.has_pending(cid):
             logger.info("chat_run_stale_skip_human_wait", run_id=rid, chat_id=cid)
             continue
-        if await run_db(_chat_has_live_job, cid, now):
+        if not worker_lost and await run_db(_chat_has_live_job, cid, now):
             logger.info("chat_run_stale_skip_live_job", run_id=rid, chat_id=cid)
             continue
 
@@ -168,11 +186,14 @@ async def reap_stale_runs() -> int:
             if task_alive:
                 logger.info("chat_run_stale_skip_inprocess", run_id=rid)
                 continue
-            last_ms = await _stream_last_write_ms(rid)
+            last_ms = None if worker_lost else await _stream_last_write_ms(rid)
             if last_ms is not None and (now_ms - last_ms) < run_constants.STALE_QUIET_SEC * 1000:
                 logger.info("chat_run_stale_skip_active", run_id=rid, quiet_sec=round((now_ms - last_ms) / 1000, 1))
                 continue
-            reason = "run stalled: no stream activity (stale watchdog)"
+            reason = (
+                "run worker disappeared (stale watchdog)" if worker_lost
+                else "run stalled: no stream activity (stale watchdog)"
+            )
         else:
             reason = "run exceeded hard max age (stale watchdog)"
 

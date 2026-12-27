@@ -42,20 +42,25 @@ class IdentityService:
                 if row is None: raise
         elif (row.config or {}).get("defaults_version", 1) < DEFAULTS_VERSION:
             # Upgrade older identities once. A later user choice is never overwritten.
-            config = dict(row.config or {})
-            if config.get("defaults_version", 1) < 4:
-                # Connectors are on by default; email still needs a connected account and approval to send.
-                config.update(email_enabled=True)
-            named = "name" not in config
-            if named: config["name"] = self._legacy_name(row.id)
-            if "capability_selection" not in config:
-                config.update({key: value for key, value in capabilities.default_capabilities(self.db, self.user_id).items() if value is not None})
-            config["defaults_version"] = DEFAULTS_VERSION
-            # Through store: the row is not locked here, and a config written back whole takes its times with it.
-            from personal_agent.scheduling.schedules import store
-            store(row, config)
-            self.db.commit()
-            if named: self._rename(row.id, config["name"])
+            # What is read is read before the row is locked; the lock keeps what other writers of the config add.
+            old = row.config or {}
+            name = None if "name" in old else self._legacy_name(row.id)
+            defaults = {} if "capability_selection" in old else capabilities.default_capabilities(self.db, self.user_id)
+
+            def upgrade(config):
+                if config.get("defaults_version", 1) >= DEFAULTS_VERSION: return None
+                if config.get("defaults_version", 1) < 4:
+                    # Connectors are on by default; email still needs a connected account and approval to send.
+                    config.update(email_enabled=True)
+                if "capability_selection" not in config:
+                    config.update({key: value for key, value in defaults.items() if value is not None})
+                config["defaults_version"] = DEFAULTS_VERSION
+                return config.setdefault("name", name) if name else None
+
+            from personal_agent.scheduling.schedules import update_timed
+            named = update_timed(self.db, self.user_id, upgrade)
+            row = self.agent()
+            if named: self._rename(row.id, named)
         self._schedule_proactive(row)
         self._sync_capabilities(row)
         from personal_agent import capability_sync

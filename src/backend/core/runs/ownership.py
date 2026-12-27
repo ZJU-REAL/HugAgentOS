@@ -7,7 +7,7 @@ import os
 import socket
 import typing as _typing
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Dict, Optional
 
 import core.db.engine as engine
@@ -17,9 +17,11 @@ import core.runs.events.writer as writer
 import core.runs.runtime as runtime
 from core.runs import constants as run_constants
 import core.runs.journal as run_journal
+import core.runs.tasks as tasks
 from core.db.models import ChatRun
 from core.infra.logging import get_logger
 from core.runs.journal import RunJournal
+from sqlalchemy import or_
 
 logger = get_logger(__name__)
 
@@ -114,8 +116,6 @@ def _update_live_run(run_id: str, fields: Dict[str, Any], *, require_expired_lea
             models.ChatRun.status.in_(run_constants.LIVE_STATUSES),
         )
         if require_expired_lease:
-            from sqlalchemy import or_
-
             now = clock._utcnow()
             query = query.filter(
                 or_(
@@ -205,6 +205,37 @@ def _acknowledge_never_started_terminal_writer(run_id: str) -> bool:
     the durable proof that there is no owning worker to wait for.
     """
     return _release_terminal_writer(run_id, models.ChatRun.started_at.is_(None))
+
+
+def release_abandoned_writers() -> int:
+    """Free the chats still held by a finished run whose worker is gone.
+
+    Only the worker gives the slot back, once it stopped writing. A worker that died, or a
+    run stopped when none was left, never does, and every later message is refused as busy.
+    A worker learns of an external verdict within one lease heartbeat, so a run that ended
+    a full lease ago without giving its slot back has nobody writing any more.
+    """
+    now = clock._utcnow()
+    local = [run_id for run_id, task in tasks.process_state().active_runs.items() if not task.done()]
+    with engine.SessionLocal() as db:
+        released = (
+            db.query(models.ChatRun)
+            .filter(
+                models.ChatRun.writer_slot.isnot(None),
+                models.ChatRun.status.in_(run_constants.TERMINAL_STATUSES),
+                models.ChatRun.updated_at <= now - timedelta(seconds=run_constants.RUN_LEASE_SECONDS),
+                or_(models.ChatRun.lease_expires_at.is_(None), models.ChatRun.lease_expires_at <= now),
+                models.ChatRun.run_id.notin_(local),
+            )
+            .update(
+                {"writer_slot": None, "updated_at": models.ChatRun.updated_at},
+                synchronize_session=False,
+            )
+        )
+        db.commit()
+    if released:
+        logger.warning("chat_run_abandoned_writers_released", count=released)
+    return released
 
 
 def create_run_record(

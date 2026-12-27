@@ -78,16 +78,13 @@ def filter_skill_ids_for_user(skill_ids: list[str], user_id: Optional[str]) -> l
             allowed = [sid for sid in skill_ids if owned.get(sid) in (None, user_id)]
             return filter_evolved(allowed, user_id=user_id or "", db=db)
     except Exception:
-        # Ownership filtering degrades to "keep what was asked for", as before.
-        # Exposure does not: an evolved skill whose release state we could not
-        # read is withheld, because the unsafe direction here is loading an
-        # unvetted self-authored capability.
-        try:
-            from core.evolution.evidence.exposure import is_evolved_skill_id
+        # Without the database nobody can tell whose skill it is or whether its release
+        # reached this user, so only the skills shipped with the product are kept.
+        logger.exception("[factory] skill ownership could not be read; private skills withheld")
+        from core.capabilities.skills.store.sources import builtin_ids
 
-            return [sid for sid in skill_ids if not is_evolved_skill_id(sid)]
-        except Exception:
-            return skill_ids
+        shipped = builtin_ids()
+        return [sid for sid in skill_ids if sid in shipped]
 
 
 def _filter_kb_ids_for_user(kb_ids: list[str], user_id: Optional[str]) -> list[str]:

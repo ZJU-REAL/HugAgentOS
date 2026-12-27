@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional
 
 from core.db.engine import SessionLocal
 from core.evolution.cycle import activation_policy, activation_types
+from core.evolution.cycle.undo import governs_same_runs
 
 logger = logging.getLogger(__name__)
 
@@ -14,11 +15,7 @@ logger = logging.getLogger(__name__)
 def _load_candidate_for_release(
     db: Any, candidate_id: str, approver: str, expected_kind: str, kind_label: str
 ) -> Any:
-    from core.db.models.evolution import EvolutionCandidate
-
-    candidate = db.get(EvolutionCandidate, candidate_id)
-    if candidate is None:
-        raise activation_types.ActivationError("candidate_not_found", f"候选不存在: {candidate_id}")
+    candidate = activation_policy.lock_candidate(db, candidate_id)
     if candidate.target_kind != expected_kind:
         raise activation_types.ActivationError(
             "unsupported_kind", f"该入口只处理{kind_label}候选，收到 {candidate.target_kind}"
@@ -64,14 +61,28 @@ def materialise_profile_candidate(
         if not ok:
             raise activation_types.ActivationError("profile_invalid", f"编排定义未通过校验: {problems}")
 
-        previous = db.get(EvolutionAgentProfile, profile.profile_id)
-        previous_payload = dict(previous.payload) if previous is not None else None
+        activation_policy.check_releasable(db, candidate, TARGET_KIND, profile.profile_id)
+        previous = db.get(EvolutionAgentProfile, profile.profile_id, with_for_update=True)
+        before: Dict[str, Any] = {"previous": None}
+        if previous is not None:
+            before = {
+                # The columns win over the payload wherever a profile is read, so they are what was in force.
+                "previous": {
+                    **previous.payload, "version": previous.version,
+                    "task_types": list(previous.task_types or []), "scope": dict(previous.scope or {}),
+                },
+                "previous_active": bool(previous.is_active),
+                "previous_candidate_id": previous.candidate_id,
+            }
+        previous_payload = before["previous"]
 
+        displaced: List[str] = []
         for row in db.query(EvolutionAgentProfile).filter(EvolutionAgentProfile.is_active.is_(True)).all():
             if row.profile_id == profile.profile_id:
                 continue
-            if set(row.task_types or []) == set(profile.task_types) and dict(row.scope or {}) == dict(profile.scope):
+            if governs_same_runs(row, task_types=profile.task_types, scope=profile.scope):
                 row.is_active = False
+                displaced.append(row.profile_id)
 
         row = previous or EvolutionAgentProfile(profile_id=profile.profile_id)
         row.version = profile.version
@@ -92,9 +103,10 @@ def materialise_profile_candidate(
             stage=_ACTIVE,
             traffic_percent=100,
             scope_filter=dict(profile.scope),
-            guardrails={"previous": previous_payload, "proposer": candidate.proposer or ""},
+            guardrails={**before, "displaced_profiles": displaced, "proposer": candidate.proposer or ""},
             rollback_version_id=(previous_payload or {}).get("version") or "builtin",
             approved_by=approver,
+            exposed_at=datetime.now(timezone.utc),
         )
         db.add(release)
         candidate.status = _ACTIVE

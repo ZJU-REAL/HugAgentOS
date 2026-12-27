@@ -18,8 +18,7 @@ def tool_calls_for_history(raw):
 
 
 def display_default(context):
-    # SQLAlchemy applies this to ORM AND Core/bulk writes. If a writer updates
-    # unrelated fields, invalidate rather than risk a stale display projection.
+    # Inserts only, ORM and Core/bulk alike; see ``refresh_tool_calls_display`` for updates.
     return tool_calls_for_history(context.get_current_parameters().get("tool_calls"))
 
 

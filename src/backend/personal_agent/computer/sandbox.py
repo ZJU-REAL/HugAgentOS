@@ -85,11 +85,14 @@ class PersonalSandboxProvider(OpenSandboxProvider):
         import secrets
         from core.infra.crypto import decrypt_secret, encrypt_secret
         with SessionLocal() as db:
-            row = db.scalar(select(PersonalAgent).where(PersonalAgent.id == ident).with_for_update())
-            if not row.execd_secret_enc:
-                row.execd_secret_enc = encrypt_secret(secrets.token_urlsafe(48))
+            stored = db.scalar(select(PersonalAgent.execd_secret_enc).where(PersonalAgent.id == ident))
+            if not stored:
+                # Only the first use writes it, so only the first use locks the row.
+                row = db.scalar(select(PersonalAgent).where(PersonalAgent.id == ident).with_for_update(key_share=True))
+                if not row.execd_secret_enc: row.execd_secret_enc = encrypt_secret(secrets.token_urlsafe(48))
+                stored = row.execd_secret_enc
                 db.commit()
-            token = decrypt_secret(row.execd_secret_enc)
+        token = decrypt_secret(stored)
         config = self._make_config()
         config.headers = {**config.headers, "X-EXECD-ACCESS-TOKEN": token}
         return config, token
@@ -137,7 +140,8 @@ class PersonalSandboxProvider(OpenSandboxProvider):
                 from opensandbox import Sandbox
                 sandbox = None
                 try:
-                    sandbox = await Sandbox.connect(sandbox_id, connection_config=self._computer_config(ident)[0], skip_health_check=True)
+                    config, _ = await run_db(self._computer_config, ident)
+                    sandbox = await Sandbox.connect(sandbox_id, connection_config=config, skip_health_check=True)
                     await self._check_alive(sandbox)
                 except Exception as exc:
                     if not _gone(exc): raise
@@ -226,9 +230,10 @@ class PersonalSandboxProvider(OpenSandboxProvider):
             raise ProvisionInProgress("Permanent computer is being provisioned; retry shortly")
         try:
             # Recheck after acquiring the cross-worker creation lock.
-            _, existing, _ = self._binding(session_id, user_id)
+            _, existing, _ = await run_db(self._binding, session_id, user_id)
             if existing:
-                sandbox = await Sandbox.connect(existing, connection_config=self._computer_config(ident)[0], skip_health_check=True)
+                config, _ = await run_db(self._computer_config, ident)
+                sandbox = await Sandbox.connect(existing, connection_config=config, skip_health_check=True)
                 await self._check_alive(sandbox)
                 return sandbox
             from opensandbox import SandboxManager
@@ -246,14 +251,15 @@ class PersonalSandboxProvider(OpenSandboxProvider):
                             await manager.kill_sandbox(found.id)
                             await self._sandbox_admission().release(str(found.id))
                             raise ComputerGone("Permanent computer stopped")
-                        sandbox = await Sandbox.connect(found.id, connection_config=self._computer_config(ident)[0], skip_health_check=True)
+                        config, _ = await run_db(self._computer_config, ident)
+                        sandbox = await Sandbox.connect(found.id, connection_config=config, skip_health_check=True)
                         await self._check_alive(sandbox)
                     except Exception as exc:
                         if not _gone(exc): raise
                         if sandbox is not None: await sandbox.close()
                         # Never adopt it again: start the next generation below.
                         await self._retire(ident, None)
-                        _, _, generation = self._binding(session_id, user_id)
+                        _, _, generation = await run_db(self._binding, session_id, user_id)
                     else:
                         return await self._bind(ident, sandbox)
             finally: await manager.close()
@@ -268,7 +274,7 @@ class PersonalSandboxProvider(OpenSandboxProvider):
             os.chmod(work, 0o700)
             # Persona files (AGENTS.md, SOUL.md, IDENTITY.md, USER.md ...) exist before the first task.
             from personal_agent.workspace.persona import ensure_seeded
-            ensure_seeded(ident)
+            await run_db(ensure_seeded, ident)
             # Workspace data survives sandbox replacement.
             volume = Volume(name="personal-workspace", host=Host(path=str(Path(root) / ident / "workspace")), mount_path="/workspace", read_only=False)
             desktop = Path(local_root) / ident / "desktop"
@@ -276,7 +282,7 @@ class PersonalSandboxProvider(OpenSandboxProvider):
                 desktop.mkdir(parents=True)
                 os.chmod(desktop, 0o700)
             desktop_volume = Volume(name="personal-desktop", host=Host(path=str(Path(root) / ident / "desktop")), mount_path=DESKTOP_HOME, read_only=False)
-            computer_config, access_token = self._computer_config(ident)
+            computer_config, access_token = await run_db(self._computer_config, ident)
             sandbox = await self._sandbox_admission().create(
                 lambda metadata: Sandbox.create(settings.image, connection_config=computer_config, env={"EXECD_ACCESS_TOKEN": access_token},
                     timeout=None, skip_health_check=False, volumes=[volume, desktop_volume],

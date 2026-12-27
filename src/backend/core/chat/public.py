@@ -5,6 +5,7 @@ from core.auth.public_identity import digest
 import uuid
 from datetime import datetime, timezone
 
+from core.db.json_merge import merge_json
 from core.db.models import ContentBlock, UserApiKey, UserShadow
 from core.infra.crypto import decrypt_secret, encrypt_secret
 from core.auth.api_keys import ApiKeyService
@@ -136,9 +137,9 @@ def claim_browser_conversations(db, user, browser_key):
     still holds that key could read those conversations, so presenting it once
     while signed in hands them to the account. Returns how many moved.
     """
-    import copy
     import re
     from core.auth.public_chat import public_session_matches
+    from core.db.models import ChatSession
 
     if not re.fullmatch(r"[A-Za-z0-9_-]{32,64}", browser_key or ""):
         return 0
@@ -147,14 +148,13 @@ def claim_browser_conversations(db, user, browser_key):
         return 0
     previous = user.model_copy(update={"public_chat_visitor": old})
     scope_name = _scope_name(user)
-    rows = visitor_sessions(db, previous).limit(500).all()
+    rows = visitor_sessions(db, previous).limit(500).with_for_update().populate_existing().all()
     moved = 0
     for row in rows:
         if not public_session_matches(row, previous):
             continue
-        extra = copy.deepcopy(row.extra_data)
-        extra[scope_name]["public_chat_visitor"] = user.public_chat_visitor
-        row.extra_data = extra
+        scope = {**row.extra_data[scope_name], "public_chat_visitor": user.public_chat_visitor}
+        merge_json(db, ChatSession.extra_data, ChatSession.chat_id == row.chat_id, {scope_name: scope})
         moved += 1
     preference = db.get(ContentBlock, visitor_preference_id(previous))
     if preference and not db.get(ContentBlock, visitor_preference_id(user)):
@@ -179,12 +179,14 @@ def set_visitor_approval_mode(db, user, mode):
     from core.sandbox.permissions.approval import normalize_approval_mode
 
     key = visitor_preference_id(user)
-    row = db.get(ContentBlock, key)
     payload = {"tool_approval_mode": normalize_approval_mode(mode)}
-    if row:
-        row.payload = {**row.payload, **payload}
-    else:
-        db.add(ContentBlock(id=key, payload=payload, updated_by=user.user_id))
+    if db.get(ContentBlock, key) is None:
+        try:
+            with db.begin_nested():
+                db.add(ContentBlock(id=key, payload=payload, updated_by=user.user_id))
+        except IntegrityError:
+            pass  # Another request of this visitor created it first; set the key on that row.
+    merge_json(db, ContentBlock.payload, ContentBlock.id == key, payload)
     db.commit()
 
 

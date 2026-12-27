@@ -58,6 +58,9 @@ def artifact_scope_fields(scope: Any) -> dict[str, Optional[str]]:
         )
     }
 
+def artifact_space_scope(grant: Any, scope: Any) -> Any:
+    return scope if scope is not None and scope.is_personal else None
+
 def artifact_scope_folder_id(scope: Any, artifact: Any) -> Optional[str]:
     return artifact.user_folder_id
 

@@ -8,7 +8,7 @@ from core.auth.backend import UserContext, get_current_user
 from core.auth.users import UserService
 from core.config.settings import settings as _jx_settings
 from core.db.engine import get_db
-from core.db.threads import run_in_session
+from core.db.threads import run_db, run_in_session
 from core.infra.responses import error_response, success_response
 from core.memory.access import authorized_memory_context
 from core.memory.context import MemoryContext
@@ -68,12 +68,19 @@ async def _finish_outbox_edit(job_id: str, payload: Dict[str, Any]):
     return success_response(data={**payload, "status": "succeeded", "job_id": job_id})
 
 
-def _finish_delete(ok: bool, handle: str, message_id: Optional[str]):
+async def _readable_message(message_id: Optional[str], user: UserContext) -> Optional[str]:
+    """The message whose card a memory change may also update; ignored when it is not the caller's to see."""
+    from core.evolution.settlement.settlement_store import readable_message_id
+
+    return await run_db(readable_message_id, message_id, str(user.user_id)) if message_id else None
+
+
+async def _finish_delete(ok: bool, handle: str, message_id: Optional[str], user: UserContext):
     if not ok:
         return error_response(code=50001, message="删除失败", status_code=500)
-    if message_id:
+    if message_id := await _readable_message(message_id, user):
         from core.evolution.settlement.settlement_store import drop_entry
-        drop_entry(message_id, handle)
+        await run_db(drop_entry, message_id, handle)
     return success_response(data={"deleted": handle})
 
 
@@ -183,9 +190,9 @@ async def edit_profile_field(body: ProfileFieldRequest, user: UserContext = Depe
 
     ctx = MemoryContext(
         user_id=str(user.user_id), workspace_id=body.workspace_id,
-        write_enabled=True, actor=str(user.user_id), message_id=body.message_id,
+        write_enabled=True, actor=str(user.user_id), message_id=await _readable_message(body.message_id, user),
     )
-    job_id = enqueue_profile_edit_job(ctx, body.key, body.text, operation_id=body.operation_id)
+    job_id = await run_db(enqueue_profile_edit_job, ctx, body.key, body.text, operation_id=body.operation_id)
     return await _finish_outbox_edit(job_id, {"key": body.key, "text": body.text})
 
 
@@ -197,7 +204,7 @@ async def remove_profile_field(
     user: UserContext = Depends(get_current_user),
 ):
     ctx = MemoryContext(user_id=str(user.user_id), workspace_id=workspace_id, write_enabled=True, actor=str(user.user_id))
-    return _finish_delete(await profile_delete_field(ctx, key), key, message_id)
+    return await _finish_delete(await profile_delete_field(ctx, key), key, message_id, user)
 
 
 @router.delete("/graph/{relation_id}", summary="删除单条图谱关系")
@@ -206,7 +213,8 @@ async def remove_graph_relation(
     message_id: Optional[str] = Query(None, description="上报该关系的消息 id"),
     user: UserContext = Depends(get_current_user),
 ):
-    return _finish_delete(await delete_graph_relation(relation_id, scope_user_id=str(user.user_id)), relation_id, message_id)
+    deleted = await delete_graph_relation(relation_id, scope_user_id=str(user.user_id))
+    return await _finish_delete(deleted, relation_id, message_id, user)
 
 
 @router.patch("/{memory_id}", summary="修改单条记忆")
@@ -216,7 +224,8 @@ async def edit_memory(memory_id: str, body: MemoryEditRequest, user: UserContext
     ctx = await authorized_memory_context(memory_id, str(user.user_id))
     if ctx is None:
         return error_response(code=40401, message="记忆不存在", status_code=404)
-    job_id = enqueue_memory_edit_job(replace(ctx, message_id=body.message_id), memory_id, body.text, operation_id=body.operation_id)
+    ctx = replace(ctx, message_id=await _readable_message(body.message_id, user))
+    job_id = await run_db(enqueue_memory_edit_job, ctx, memory_id, body.text, operation_id=body.operation_id)
     return await _finish_outbox_edit(job_id, {"id": memory_id, "text": body.text})
 
 
@@ -228,7 +237,7 @@ async def remove_memory(
 ):
     if await authorized_memory_context(memory_id, str(user.user_id)) is None:
         return error_response(code=40401, message="记忆不存在", status_code=404)
-    return _finish_delete(await delete_memory(memory_id), memory_id, message_id)
+    return await _finish_delete(await delete_memory(memory_id), memory_id, message_id, user)
 
 
 @router.get("/profile", summary="查询用户档案记忆")

@@ -1,6 +1,7 @@
 """Abstract base class for storage backends."""
 
 from abc import ABC, abstractmethod
+from typing import Iterator
 
 
 class StorageBackend(ABC):
@@ -25,6 +26,14 @@ class StorageBackend(ABC):
     def download_bytes(self, storage_key: str) -> bytes:
         """Download file content as bytes."""
         ...
+
+    def open_range(self, storage_key: str, start: int, end: int) -> Iterator[bytes]:
+        """The bytes ``start``..``end`` (inclusive) in pieces, all from one version of the object.
+
+        The object is opened before this returns, so a missing one raises here and not while a
+        response is already being sent.
+        """
+        raise NotImplementedError
 
     @abstractmethod
     def generate_presigned_url(self, storage_key: str, expires_in: int = 900) -> str:

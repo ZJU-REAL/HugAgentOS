@@ -3,7 +3,7 @@
 import hashlib
 import re
 import time
-from collections import Counter
+from collections import Counter, deque
 from uuid import uuid4
 
 from core.db.models import ContentBlock
@@ -44,6 +44,8 @@ CODES = {
 }
 EVENTS = {"directory", "launch", "handshake", "resource", "release", "probe"}
 logger = get_logger(__name__)
+# How long the latest successful directory reads of this process took, in ms.
+_directory_reads = deque(maxlen=1000)
 
 def opaque(value):
     return hashlib.sha256(str(value).encode()).hexdigest()[:24] if value else None
@@ -56,7 +58,11 @@ def code(value):
     return value if value in CODES else "launch_failed"
 
 def record(db, user_id, event, outcome, item=None, instance_id=None, duration_ms=0):
-    """Independent transaction never commits a caller's pending business changes."""
+    """Independent transaction never commits a caller's pending business changes.
+
+    A directory that loaded is only timed in this process: stored, those reads would fill the
+    window and push out the failures people look up by diagnostic id.
+    """
     item = item or {}
     binding = item.get("binding") or {}
     identity = uuid4().hex
@@ -78,11 +84,19 @@ def record(db, user_id, event, outcome, item=None, instance_id=None, duration_ms
         "durationMs": max(0, min(int(duration_ms), 60000)),
         "timestamp": utc_now().isoformat(),
     }
+    if value["event"] == "directory" and value["code"] == "ok":
+        _directory_reads.append(value["durationMs"])
+    else:
+        _store(db, user_id, value)
+    _log(user_id, value)
+    return value
+
+def _store(db, user_id, value):
     # Application keys only come from catalog projection, never raw client input.
     with Session(bind=db.get_bind()) as session:
         session.add(
             ContentBlock(
-                id=PREFIX + identity,
+                id=PREFIX + value["diagnosticId"],
                 payload={"owner": opaque(user_id), **value},
                 updated_at=utc_now(),
             )
@@ -100,6 +114,8 @@ def record(db, user_id, event, outcome, item=None, instance_id=None, duration_ms
                 synchronize_session=False
             )
         session.commit()
+
+def _log(user_id, value):
     trace_token = trace_id_var.set(value["traceId"])
     user_token = user_id_var.set(opaque(user_id) or "")
     chat_token = chat_id_var.set("")
@@ -113,7 +129,6 @@ def record(db, user_id, event, outcome, item=None, instance_id=None, duration_ms
         chat_id_var.reset(chat_token)
         user_id_var.reset(user_token)
         trace_id_var.reset(trace_token)
-    return value
 
 def recent(db, owner=None, limit=100):
     query = db.query(ContentBlock).filter(ContentBlock.id.startswith(PREFIX, autoescape=True))
@@ -135,6 +150,9 @@ def own(db, user_id, identity):
 def metrics(db):
     rows = recent(db, limit=1000)
     counts = Counter((r["event"], r["code"]) for r in rows)
+    loaded = list(_directory_reads)
+    if loaded:
+        counts["directory", "ok"] += len(loaded)
     columns = {c["name"] for c in inspect(db.get_bind()).get_columns("plugin_resources")}
     active = None
     if {"application_key", "instance_id"} <= columns:
@@ -167,7 +185,7 @@ def metrics(db):
             {"event": event, "code": outcome, "count": n}
             for (event, outcome), n in sorted(counts.items())
         ],
-        "directoryDurationMs": [r["durationMs"] for r in rows if r["event"] == "directory"],
+        "directoryDurationMs": loaded + [r["durationMs"] for r in rows if r["event"] == "directory"],
     }
 
 def optional_record(db, user_id, event, outcome, **context):

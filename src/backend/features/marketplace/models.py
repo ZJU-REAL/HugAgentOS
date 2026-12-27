@@ -146,6 +146,15 @@ class McpMarketSubmission(Base):
         Index("idx_mcp_market_submissions_status", "status", "created_at"),
         Index("idx_mcp_market_submissions_owner", "owner_user_id", "created_at"),
         Index("idx_mcp_market_submissions_slug", "slug"),
+        # One application per server waits for review at a time.
+        Index(
+            "uq_mcp_market_submissions_pending",
+            "source_server_id",
+            "owner_user_id",
+            unique=True,
+            postgresql_where=text("status = 'pending' AND deleted_at IS NULL"),
+            sqlite_where=text("status = 'pending' AND deleted_at IS NULL"),
+        ),
     )
 
 class McpMarketInstallation(Base):

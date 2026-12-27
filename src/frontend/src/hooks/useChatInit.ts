@@ -1,14 +1,16 @@
 import { useChatResourceRecovery } from './useChatResourceRecovery';
 import { useEffect } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { authFetch,chatTargetHeaders,checkSession,isHybridDual } from '../api';
+import { authFetch,checkSession,isHybridDual } from '../api';
 import { usePanel } from '../routing/usePanel';
 import { newDraftChatId } from '../storage';
 import { isLocalDraftChat,useAuthStore,useAutomationChatStore,useCatalogStore,useChatStore,useSettingsStore,useSidebarOrderStore,useUIStore } from '../stores';
 import { bootAppAuth } from '../stores/authStore';
 import { useDeploymentModeStore } from '../stores/deploymentModeStore';
 import type { ChatItem,UpdateEntry } from '../types';
-import { preservedChatsOnRebuild } from '../utils/sessionRebuild';
+import { isUnsavedChat, preservedChatsOnRebuild } from '../utils/sessionRebuild';
+import { getOpeningChatDetail } from './openingChat';
+import { fetchFirstSessions } from './sessionPages';
 import { inflightMsgLoads, msgLoadRetryCounts, reloadChatHistory, startHistoryPage } from './chatHistoryLoader';
 import { isLocalSidebarChat,mergeLocalSessions,sessionToChatItem } from './chatSessionMapping';
 import { API_BASE } from '../utils/apiBase';
@@ -137,11 +139,8 @@ export function useChatInit() {
     const fetchSessions = async () => {
       setChatsLoading(true);
       try {
-        const r = await authFetch(`${effectiveApiUrl}/v1/chats?page_size=100`);
-        if (!r.ok || cancelled) return;
-        const payload = await r.json();
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const items: any[] = payload?.data?.items || [];
+        const items = await fetchFirstSessions();
+        if (!items || cancelled) return;
         // 云端会话先上屏；双模式下本机会话由下面的就绪效应并入，不让侧边栏等本机启动。
         const chats: Record<string, ChatItem> = {};
         const order: string[] = [];
@@ -306,18 +305,12 @@ export function useChatInit() {
       if (state.backendSessionIds.has(chatId)) return true;
       // 只在浏览器里存在、还没发过一句话的新对话：服务端必然 404，别去问。
       if (isLocalDraftChat(chatId)) return false;
-      const localChat = state.store.chats[chatId];
-      if (localChat && localChat.messages.length > 0) {
-        // Local-only chat with content — don't hit backend
-        return false;
-      }
+      // Never saved (nothing in it has a server id): there is no row to look up. A saved chat is read
+      // from the database even when the browser still has a copy; the copy may be old and has no tool results.
+      if (isUnsavedChat(state.store.chats[chatId])) return false;
       try {
-        const sr = await authFetch(`${effectiveApiUrl}/v1/chats/${chatId}`, { headers: chatTargetHeaders(chatId) });
-        if (!sr.ok || cancelled) return false;
-        const sp = await sr.json();
-        const s = sp?.data;
-        if (!s || !s.chat_id) return false;
-        if (cancelled) return false;
+        const s = await getOpeningChatDetail(chatId);
+        if (cancelled || !s?.chat_id) return false;
         updateStore(prev => {
           const newChatItem = sessionToChatItem(s, prev.chats[s.chat_id]);
           return {
@@ -336,13 +329,15 @@ export function useChatInit() {
     // A chat whose session row still has to be looked up: request its first page alongside the
     // lookup (merged only once the row exists, see startHistoryPage) instead of after it.
     const needsLookup = !!chatId && !state.backendSessionIds.has(chatId) && !isLocalDraftChat(chatId)
-      && !(state.store.chats[chatId]?.messages.length);
+      && !isUnsavedChat(state.store.chats[chatId]);
     const discardEarlyPage = needsLookup ? startHistoryPage(chatId) : undefined;
 
     const fetchMessages = async () => {
       const hydrated = await hydrateSessionIfMissing();
       if (!hydrated || cancelled) {
-        discardEarlyPage?.();
+        // Cancelled with the chat still open means this effect ran again for it (the session list
+        // arrived): that run takes the page over.
+        if (!cancelled || useChatStore.getState().currentChatId !== chatId) discardEarlyPage?.();
         return;
       }
       // Take the in-flight lock; the "loaded" mark is set only once the messages are written. It drives the

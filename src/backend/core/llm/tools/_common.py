@@ -6,7 +6,6 @@ import asyncio
 import base64
 import json
 import logging
-import mimetypes
 import os
 from typing import Any, Optional
 
@@ -77,38 +76,6 @@ async def sandbox_exec_bash(
         return result.exit_code, result.stdout, result.stderr
     except SandboxError as exc:
         return -1, "", str(exc)
-
-
-def register_file_artifact(
-    *, user_id: str, chat_id: Optional[str], filename: str, content: bytes,
-) -> Optional[dict[str, Any]]:
-    """Create an immutable downloadable snapshot of a sandbox file."""
-    from core.files.artifacts.generated import store_generated_files as _store_generated_files
-
-    if not user_id or not filename:
-        return None
-    name = filename.rsplit("/", 1)[-1]
-    mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
-    refs = _store_generated_files(
-        [{"name": name, "size": len(content), "content_b64": base64.b64encode(content).decode("ascii"), "mime_type": mime}],
-        user_id=user_id, source="sandbox", extra_metadata={"chat_id": chat_id} if chat_id else None,
-    )
-    return dict(refs[0]) if refs else None
-
-
-def pin_artifact_to_workspace(ref: dict[str, Any]) -> None:
-    """Pin an artifact ref into the per-run workspace state."""
-    file_id = ref.get("file_id")
-    try:
-        from core.llm.runtime import workspace as _workspace
-
-        if _workspace.pin(
-            file_id=file_id, name=ref.get("name"), mime_type=ref.get("mime_type"),
-            size=ref.get("size"), url=ref.get("url"),
-        ):
-            _workspace.mark_active()
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("[artifact-sync] pin_to_workspace failed for %s: %s", file_id, exc)
 
 
 def make_unified_diff(path: str, old_content: str, new_content: str) -> str:

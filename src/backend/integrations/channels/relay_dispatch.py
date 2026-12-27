@@ -3,13 +3,17 @@
 import asyncio
 import logging
 import time
+from datetime import timedelta
 
 from features.desktop.auth.bridge import bridge_enabled
 from integrations.channels.protocol import InboundMsg
 from integrations.channels.registry import get_adapter
 from core.db.threads import run_db
+from core.infra.time import utc_now
+from integrations.channels.constants import RECEIPT_DAYS
 from integrations.channels.models import (
     ChannelConnection,
+    ChannelInboundReceipt,
     ChannelRelayDelivery,
     ChannelRelayOperation,
 )
@@ -112,6 +116,9 @@ def _purge_finished(factory) -> None:
                 )
             )
             db.delete(item)
+        db.execute(delete(ChannelInboundReceipt).where(
+            ChannelInboundReceipt.received_at < utc_now() - timedelta(days=RECEIPT_DAYS)
+        ))
         db.commit()
 
 

@@ -17,6 +17,7 @@ import core.runs.runtime as runtime
 from core.runs import constants as run_constants
 import core.runs.watchdog as watchdog
 import core.runs.journal as run_journal
+from core.infra.background import spawn
 from core.infra.logging import get_logger
 from core.runs.tool_effects import errors
 
@@ -226,6 +227,16 @@ async def _settle_error(turn, exc: Exception) -> None:
         await pauses._pause_for_tool_outcome(turn, unknown)
 
 
+async def _deliver_owed_wakes(chat_id: str) -> None:
+    """The chat may be free now: a background job that finished meanwhile gets its turn."""
+    from core.chat.runtime.job_wakeup import deliver_owed_wakes
+
+    try:
+        await deliver_owed_wakes(chat_id)
+    except Exception:  # noqa: BLE001 - the ended turn is not affected
+        logger.warning("job_wake_delivery_failed", chat_id=chat_id, exc_info=True)
+
+
 async def _run_workflow(
     *,
     run_id: str,
@@ -270,6 +281,7 @@ async def _run_workflow(
     # changed (see inflight_draft); ``turn.state_lock`` keeps the periodic one
     # from capturing a chunk half-applied, and is released while it lands.
     checkpoint_task: Optional[asyncio.Task] = None
+    stopped = False
     try:
         await opening.announce_run(turn, claimed_at=claimed_at, recovering=recovering)
         await opening.announce_compaction(turn)
@@ -287,6 +299,7 @@ async def _run_workflow(
         if lease_lost.is_set():
             await _settle_fenced(turn)
         else:
+            stopped = True
             await _settle_cancelled(turn)
     except run_journal.RunLeaseLost:
         # A takeover/cancel may race with any journal append.
@@ -303,3 +316,6 @@ async def _run_workflow(
         with contextlib.suppress(asyncio.CancelledError):
             await turn.lease_task
         await run_db(ownership._acknowledge_terminal_writer, turn.run_id)
+        # After a stop the chat is the user's: a finished job waits for the end of the next turn.
+        if not stopped:
+            spawn(_deliver_owed_wakes(turn.chat_id), name=f"job-wake:{turn.chat_id}")

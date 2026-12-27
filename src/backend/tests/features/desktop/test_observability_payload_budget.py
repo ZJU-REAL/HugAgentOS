@@ -23,4 +23,5 @@ def test_payload_that_cannot_reach_the_limit_still_returns():
     payload = {k: "😀" * 9000 for k in fields}
     result = _call_with_deadline(lambda: projection.public_payload("tool", payload))
     assert result["truncated"] is True
+    assert result.pop("duration_ms") is None  # not a number
     assert all(v.endswith("\n[truncated]") for k, v in result.items() if k not in {"chat_id", "message_id", "truncated"})

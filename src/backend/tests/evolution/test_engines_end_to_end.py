@@ -14,7 +14,7 @@ from core.db.models.evolution import (
 )
 from core.evolution.assessment import similarity as S
 from core.evolution.constants import OP_MERGE
-from core.evolution.cycle import episode_views, graph_candidates, skill_release
+from core.evolution.cycle import episode_views, graph_candidates, skill_release, undo
 from core.evolution.evidence import trace_assembler as TA
 from core.evolution.generators import memory_apply as MA
 from core.evolution.generators import skill_gen
@@ -200,7 +200,7 @@ def released(db, monkeypatch):
 
 def test_rollback_disables_a_new_skill_and_everything_that_depended_on_it(db, released):
     refreshes = released({})
-    outcome = skill_release.rollback_skill_activation("rel-9", actor="admin", reason="指标崩了")
+    outcome = undo.undo_release("rel-9", actor="admin", reason="指标崩了")
     assert _weights() == {}
     assert outcome["restored_memory_ops"], outcome
     assert outcome["invalidated_profiles"] == ["prof-1"]
@@ -222,7 +222,7 @@ def test_rollback_to_a_prior_version_keeps_dependent_profiles(db, released):
         "is_enabled": True,
     }
     released({"previous": previous})
-    outcome = skill_release.rollback_skill_activation("rel-9", actor="admin", reason="人工回滚")
+    outcome = undo.undo_release("rel-9", actor="admin", reason="人工回滚")
     assert _weights() == {}
     assert outcome["restored_previous"] is True and outcome["invalidated_profiles"] == []
     db.expire_all()

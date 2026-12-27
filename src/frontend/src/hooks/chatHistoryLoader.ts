@@ -120,6 +120,7 @@ function requestHistoryPage(chatId: string, signal?: AbortSignal): Promise<Respo
 interface EarlyPage {
   contextRequest: ReturnType<typeof captureContextState>;
   response: Promise<Response>;
+  discard: () => void;
 }
 
 const earlyPages = new Map<string, EarlyPage>();
@@ -130,21 +131,28 @@ const earlyPages = new Map<string, EarlyPage>();
  * up its session row, and merging has to wait for that row (a page for a chat the store does
  * not hold yet would be dropped) — but the download no longer has to. Returns a function that
  * discards the request if nobody has used it (the lookup found no session, or the user left).
+ * Asked again while that page is still unused, it hands over the same one.
  */
 export function startHistoryPage(chatId: string): () => void {
   const key = historyRequestKey(useAuthStore.getState().authUser?.user_id, chatId);
-  if (pendingReloads.has(key) || earlyPages.has(key)) return () => {};
+  if (pendingReloads.has(key)) return () => {};
+  const waiting = earlyPages.get(key);
+  if (waiting) return waiting.discard;
   const contextRequest = captureContextState(useChatStore.getState(), chatId);
   const abort = new AbortController();
   const response = requestHistoryPage(chatId, abort.signal);
   response.catch(() => { /* reported by the merge that uses it; an unused one is discarded */ });
-  const page = { contextRequest, response };
-  earlyPages.set(key, page);
-  return () => {
-    if (earlyPages.get(key) !== page) return;
-    earlyPages.delete(key);
-    abort.abort();
+  const page: EarlyPage = {
+    contextRequest,
+    response,
+    discard: () => {
+      if (earlyPages.get(key) !== page) return;
+      earlyPages.delete(key);
+      abort.abort();
+    },
   };
+  earlyPages.set(key, page);
+  return page.discard;
 }
 
 async function fetchAndMergeHistoryPage(chatId: string, userId: string | undefined, early?: EarlyPage): Promise<boolean> {

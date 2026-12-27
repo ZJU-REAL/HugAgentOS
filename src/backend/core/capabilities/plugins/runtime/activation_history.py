@@ -61,20 +61,23 @@ def record_plugin_activation(
     try:
         from core.db.engine import SessionLocal
         from core.db.models import ChatSession
-        from sqlalchemy.orm.attributes import flag_modified
+        from core.db.json_merge import merge_json
+        from core.projects.source import reserve_sqlite_writer
 
         with SessionLocal() as db:
-            row = db.query(ChatSession).filter(ChatSession.chat_id == chat_id).first()
+            # Plugins loaded side by side in one turn each add to the list; the rest of the
+            # document (plan progress, preferences) belongs to other writers.
+            reserve_sqlite_writer(db)
+            row = db.query(ChatSession).filter(ChatSession.chat_id == chat_id).with_for_update().first()
             if row is None:
                 return
-            data = dict(row.extra_data or {})
-            current = [s for s in (data.get(_ACTIVATED_KEY) or []) if isinstance(s, str)]
+            current = [s for s in ((row.extra_data or {}).get(_ACTIVATED_KEY) or []) if isinstance(s, str)]
             added = [i for i in dict.fromkeys(install_ids) if i and i not in current]
             if not added:
                 return
-            data[_ACTIVATED_KEY] = current + added
-            row.extra_data = data
-            flag_modified(row, "extra_data")
+            merge_json(
+                db, ChatSession.extra_data, ChatSession.chat_id == chat_id, {_ACTIVATED_KEY: current + added},
+            )
             db.commit()
     except Exception as exc:  # noqa: BLE001
         logger.warning("[plugin-loader] activation persist failed: %s", exc)

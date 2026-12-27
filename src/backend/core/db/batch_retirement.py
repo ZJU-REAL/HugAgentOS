@@ -11,6 +11,7 @@ from typing import Any
 
 import sqlalchemy as sa
 from core.db._sqlite_ddl import autoload_table_getter
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.engine import Connection
 
 _FLAGS = {"batch_chat", "batch_mode_active", "disable_batch_plan",
@@ -29,7 +30,17 @@ _CONFIG_COLUMNS = {
     "plan_steps": ("expected_tools",),
     "projects": ("metadata",),
 }
+# Rows read and rewritten, and values bound, per statement.
+_BATCH_ROWS = 200
 _CONTENT_IDS = {"app_config", "page_config", "docs_capabilities"}
+
+
+_JSON = sa.JSON().with_variant(postgresql.JSONB(), "postgresql")
+
+
+def _chunks(values):
+    for start in range(0, len(values), _BATCH_ROWS):
+        yield values[start:start + _BATCH_ROWS]
 
 
 def _clean(value: Any) -> Any:
@@ -54,25 +65,26 @@ def retire_batch_execution(bind: Connection) -> dict[str, int]:
     def delete_where(name: str, column: str, values: tuple[str, ...]):
         target = table(name)
         if target is not None and column in target.c:
-            report[name] = report.get(name, 0) + bind.execute(
-                target.delete().where(target.c[column].in_(values))
-            ).rowcount
+            report[name] = report.get(name, 0) + sum(
+                bind.execute(target.delete().where(target.c[column].in_(chunk))).rowcount
+                for chunk in _chunks(values)
+            )
 
     # Remove child execution state explicitly as well as via FK cascades.
     runs = table("chat_runs")
     batch_runs: list[str] = []
     if runs is not None:
-        for row in bind.execute(sa.select(runs.c.run_id, runs.c.request_payload)):
-            payload = row.request_payload
-            if isinstance(payload, dict) and payload.get("kind") == "batch_item":
-                batch_runs.append(row.run_id)
+        batch_runs = list(bind.execute(sa.select(runs.c.run_id).where(
+            sa.type_coerce(runs.c.request_payload, _JSON)["kind"].as_string() == "batch_item"
+        )).scalars())
     if batch_runs:
         ledger = table("tool_effect_ledger")
         effect_ids = []
         if ledger is not None:
-            effect_ids = list(bind.execute(sa.select(ledger.c.effect_id).where(
-                ledger.c.run_id.in_(batch_runs)
-            )).scalars())
+            for chunk in _chunks(batch_runs):
+                effect_ids.extend(bind.execute(sa.select(ledger.c.effect_id).where(
+                    ledger.c.run_id.in_(chunk)
+                )).scalars())
         if effect_ids:
             delete_where("tool_call_logs", "effect_id", tuple(effect_ids))
             delete_where("tool_effect_receipts", "effect_id", tuple(effect_ids))
@@ -99,20 +111,24 @@ def retire_batch_execution(bind: Connection) -> dict[str, int]:
         target = table(name)
         if target is None:
             continue
-        keys = list(target.primary_key.columns)
+        (key,) = target.primary_key.columns
         for column in columns:
             if column not in target.c:
                 continue
-            for row in bind.execute(sa.select(*keys, target.c[column])).mappings():
-                original = row[column]
-                if not isinstance(original, (dict, list)):
-                    continue
-                cleaned = _clean(original)
-                if cleaned != original:
-                    bind.execute(target.update().where(sa.and_(*[
-                        key == row[key.name] for key in keys
-                    ])).values({column: cleaned}))
-                    report[name + "." + column] = report.get(name + "." + column, 0) + 1
+            # Every retired name contains "batch", so the database picks the few rows worth
+            # loading; these columns hold whole conversations.
+            found = list(bind.execute(sa.select(key).where(
+                sa.cast(target.c[column], sa.Text).like("%batch%")
+            )).scalars())
+            for chunk in _chunks(found):
+                rows = bind.execute(sa.select(key, target.c[column]).where(key.in_(chunk))).all()
+                for ident, original in rows:
+                    if not isinstance(original, (dict, list)):
+                        continue
+                    cleaned = _clean(original)
+                    if cleaned != original:
+                        bind.execute(target.update().where(key == ident).values({column: cleaned}))
+                        report[name + "." + column] = report.get(name + "." + column, 0) + 1
 
     blocks = table("content_blocks")
     if blocks is not None:

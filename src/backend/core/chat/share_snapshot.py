@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 from typing import Any, Optional
+from uuid import uuid4
 
 from core.infra.exceptions import BadRequestError, ResourceNotFoundError
 from core.infra.text_bounds import bound_result_for_display
@@ -26,6 +27,7 @@ from core.infra.text_bounds import bound_result_for_display
 SHARE_STRING_MAX = 20_000
 SHARE_TOOL_TOTAL_MAX = 100_000
 SHARE_PAYLOAD_MAX_BYTES = 4 * 1024 * 1024
+_FROZEN_KEY = "storage_key"  # server-only field of a shared file: the copy the link serves
 _SHARE_NOTE = "分享页只保留了这一部分"
 
 # Fields of a stored tool call a visitor sees. Anything else the runtime adds to
@@ -89,7 +91,9 @@ def _message_references(row: Any) -> str:
 
 def _shared_file(db: Any, user_id: str, file_id: str, referenced: str) -> Optional[dict]:
     from core.files.artifacts.lookup import find_artifact_item
+    from core.files.artifacts.space_files import is_space_key
     from core.files.edition import can_access_artifact_metadata
+    from core.files.storage import get_storage
 
     # Substring, not a parsed walk: tool results are often JSON text inside a
     # string field. The access check below is the boundary; this only keeps the
@@ -107,12 +111,17 @@ def _shared_file(db: Any, user_id: str, file_id: str, referenced: str) -> Option
         return None
     if not can_access_artifact_metadata(db, str(user_id), metadata):
         return None
-    return {
+    entry = {
         "file_id": file_id,
         "name": str(item.get("name") or file_id),
         "mime_type": str(item.get("mime_type") or "application/octet-stream"),
         "size": int(item.get("size") or 0),
     }
+    if is_space_key(item.get("storage_key")):
+        # The file goes on changing in its space; a public link keeps what was shared.
+        entry[_FROZEN_KEY] = f"chat_share_files/{uuid4().hex}"
+        get_storage().copy_object(item["storage_key"], entry[_FROZEN_KEY])
+    return entry
 
 
 def build_share_extras(
@@ -172,6 +181,33 @@ def build_share_extras(
     if size > SHARE_PAYLOAD_MAX_BYTES:
         raise BadRequestError("分享内容太大，请少选几条记录，或不包含工具调用记录后再试")
     return out
+
+
+def visitor_items(items: Any) -> Any:
+    """The shared items as a visitor receives them: file entries without their storage keys."""
+    if not isinstance(items, list):
+        return items
+    return [
+        {**item, "files": [{k: v for k, v in entry.items() if k != _FROZEN_KEY} for entry in item["files"]]}
+        if isinstance(item, dict) and item.get("files") else item
+        for item in items
+    ]
+
+
+def frozen_file(entry: dict) -> Optional[dict]:
+    """What the link serves for a file frozen at sharing time; ``None`` when the stored file itself is served."""
+    if not entry.get(_FROZEN_KEY):
+        return None
+    return {**entry, "path": None}
+
+
+def delete_frozen_files(payload: Any) -> None:
+    from core.files.storage import get_storage
+
+    for item in (payload or {}).get("items") or []:
+        for entry in (item.get("files") if isinstance(item, dict) else None) or []:
+            if entry.get(_FROZEN_KEY):
+                get_storage().delete(entry[_FROZEN_KEY])
 
 
 def shared_file_entry(payload: dict, file_id: str) -> Optional[dict]:

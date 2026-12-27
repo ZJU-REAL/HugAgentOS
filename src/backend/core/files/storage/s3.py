@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from core.infra.exceptions import StorageError
+from core.files.constants import READ_CHUNK_BYTES
 from core.files.storage.protocol import StorageBackend
 from core.files.storage.s3_directory import S3DirectoryOperations, is_not_found
 
@@ -112,6 +113,20 @@ class S3StorageBackend(S3DirectoryOperations, StorageBackend):
             content = response['Body'].read()
             logger.info(f"Bytes downloaded from S3: {storage_key}")
             return content
+
+    def open_range(self, storage_key: str, start: int, end: int):
+        with self._errors("download", "Failed to open S3 object", "download", missing=("NoSuchKey", storage_key)):
+            body = self.s3_client.get_object(
+                Bucket=self.bucket, Key=storage_key, Range=f"bytes={start}-{end}",
+            )["Body"]
+
+        def chunks():
+            try:
+                yield from body.iter_chunks(READ_CHUNK_BYTES)
+            finally:
+                body.close()  # an unfinished read must not go back to the connection pool
+
+        return chunks()
 
     def generate_presigned_url(self, storage_key: str, expires_in: int = 900) -> str:
         with self._errors(

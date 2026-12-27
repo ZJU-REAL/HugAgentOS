@@ -26,9 +26,14 @@ def get_kb_asset(
     与检索结果里，故按 ID 直取，不经过库/文档路径。
     """
     from fastapi.responses import Response
-    from features.knowledge.models import KBAsset
+    from features.knowledge.models import KBAsset, KBDocument
     from features.knowledge.repository import KBRepository
-    asset = db.query(KBAsset).filter(KBAsset.asset_id == asset_id).first()
+    asset = (
+        db.query(KBAsset)
+        .join(KBDocument, KBDocument.document_id == KBAsset.document_id)
+        .filter(KBAsset.asset_id == asset_id, KBDocument.deleted_at.is_(None))
+        .first()
+    )
     if not asset:
         raise ResourceNotFoundError(resource_type="kb_asset", resource_id=asset_id)
     kb_space = KBRepository(db).get_space(asset.kb_id)

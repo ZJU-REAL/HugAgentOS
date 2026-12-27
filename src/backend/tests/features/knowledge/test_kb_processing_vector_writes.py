@@ -6,16 +6,20 @@ import time
 
 import pytest
 
+from core.infra.time import utc_now
 from core.models import embedding as vector_embedding
 from features.knowledge import (
     enrichment,
+    index_queue,
     kb_assets,
     kb_parser,
     processing,
     vector_client,
     vector_indexing,
 )
+from features.knowledge.models import KBChunk, KBDocument
 from features.knowledge.parser_types import ChildChunk, ParentChunk
+from tests.features.knowledge.kb_vector_support import kb_document
 
 
 @pytest.fixture
@@ -32,7 +36,7 @@ def run(monkeypatch, memory_sessions):
         enrichment, "generate_questions_llm", lambda content, n: [f"{content}?{k}" for k in range(n)]
     )
 
-    log: dict = {"embed": [], "deleted": [], "inserted": [], "status": []}
+    log: dict = {"embed": [], "deleted": [], "inserted": [], "removed": []}
 
     def embed(texts):
         log["embed"].append(list(texts))
@@ -47,25 +51,33 @@ def run(monkeypatch, memory_sessions):
         vector_indexing, "upsert_question_rows",
         lambda *a, **k: pytest.fail("questions must be written for the whole document at once"),
     )
-    monkeypatch.setattr(
-        processing, "update_document_status", lambda d, s, error=None: log["status"].append((s, error))
-    )
+    monkeypatch.setattr(vector_indexing, "delete_rows", lambda ids, kb_id=None: log["removed"].extend(ids))
+    with memory_sessions() as db:
+        db.add(kb_document("doc1", kb_id="kb1", status="processing"))
+        db.commit()
 
-    def _run(questions: int):
+    def _claim():
+        with memory_sessions() as db:
+            index_queue.enqueue(db, db.get(KBDocument, "doc1"), user_id="u1", chunk_method="semantic")
+            return index_queue.claim_next(db, "w")["claim"]
+
+    def _run(questions: int, claim=None):
         processing.vectorise_document_background(
-            document_id="doc1", kb_id="kb1", user_id="u1", title="T", file_bytes=b"x",
-            mime_type="text/plain", chunk_method="semantic", db_url="",
+            document_id="doc1", claim=claim or _claim(), kb_id="kb1", user_id="u1", title="T", file_bytes=b"x",
+            mime_type="text/plain", chunk_method="semantic",
             indexing_config={"auto_questions_count": questions}, index_modes=["rag"],
         )
         return log
 
+    _run.claim, _run.log, _run.sessions, _run.parents = _claim, log, memory_sessions, parents
     return _run
 
 
 def test_old_rows_are_cleared_then_chunks_and_questions_inserted_once_per_document(run):
     log = run(questions=2)
 
-    assert log["status"] == [("completed", None)]
+    with run.sessions() as db:
+        assert db.get(KBDocument, "doc1").indexing_status == "completed"
     assert log["deleted"] == [("doc1", "kb1")]
     assert len(log["inserted"]) == 2
     assert [r["chunk_id"] for r in log["inserted"][0]] == [f"p{i}_{j}" for i in range(3) for j in range(2)]
@@ -77,6 +89,41 @@ def test_old_rows_are_cleared_then_chunks_and_questions_inserted_once_per_docume
         (f"q_p{i}_{k}", f"p{i}", i) for i in range(3) for k in range(2)
     ]
     assert all(r["dense_embedding"] == [float(len(r["content"]))] for r in question_rows)
+
+
+def _chunk_ids(run):
+    with run.sessions() as db:
+        return sorted(chunk_id for (chunk_id,) in db.query(KBChunk.chunk_id))
+
+
+def test_indexing_again_replaces_the_chunks(run):
+    """崩溃后重跑、重新索引都会再写一遍；分块 id 每次随机，只加不删就会留下两份。"""
+    run(questions=0)
+    for index, parent in enumerate(run.parents):
+        parent.parent_id = f"again{index}"
+    run(questions=0)
+    assert _chunk_ids(run) == ["again0", "again1", "again2"]
+
+
+def test_a_run_overtaken_by_a_reindex_writes_nothing(run):
+    old = run.claim()
+    run.claim()  # 索引途中点了「重新解析」
+    with pytest.raises(index_queue.IndexClaimLost):
+        run(questions=0, claim=old)
+    assert _chunk_ids(run) == [] and run.log["inserted"] == []
+
+
+def test_rows_written_while_the_document_was_deleted_are_taken_back(run, monkeypatch):
+    def insert_then_delete(rows):
+        run.log["inserted"].append(list(rows))
+        with run.sessions() as db:
+            db.get(KBDocument, "doc1").deleted_at = utc_now()
+            db.commit()
+
+    monkeypatch.setattr(vector_indexing, "insert_rows", insert_then_delete)
+    with pytest.raises(index_queue.IndexClaimLost):
+        run(questions=0)
+    assert run.log["removed"] == [row["chunk_id"] for row in run.log["inserted"][0]]
 
 
 def test_enrichment_runs_in_parallel_but_bounded_and_keeps_chunk_order(monkeypatch):

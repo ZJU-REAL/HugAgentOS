@@ -55,6 +55,22 @@ def snapshot(jid):
         )
 
 
+def watched(jid):
+    """What the monitor checks every tick; script, ledger counts and budget come from
+    :func:`snapshot` when there is something to report."""
+    with SessionLocal() as db:
+        row = db.query(
+            Job.status, Job.name, Job.chat_id, Job.budget, Job.extra_data,
+            Job.sandbox_session_id.label("session_id"),
+        ).filter(Job.job_id == jid).first()
+        if row is None:
+            raise ValueError("job 不存在")
+        return dict(
+            status=row.status, name=row.name, chat_id=row.chat_id, session_id=row.session_id,
+            budget=dict(row.budget or {}), meta=dict(row.extra_data or {}),
+        )
+
+
 def save_execution(jid, attempt, *, require_owner=True, renew_lease=False, **changes):
     with SessionLocal() as db:
         row = locked(db, jid)
@@ -86,6 +102,7 @@ def begin_attempt(jid, user_id, *, resume=False):
         if resume and old.get("phase") not in ("exited", "not_started"):
             raise ValueError("原执行实例尚未确认退出，禁止重复续跑；请先取消并确认原进程停止")
         if resume:
+            JobService(db, commit=False).release_running_items(jid)  # left by an earlier version
             row.status = "pending"
             row.started_at = None
             row.completed_at = None

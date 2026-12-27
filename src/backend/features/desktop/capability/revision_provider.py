@@ -3,10 +3,10 @@ from features.desktop.capability import workcopies
 
 class CloudCapabilityRevisions:
     def model(self, db, kind, key):
-        return workcopies.get_model(db, kind, key)
+        return workcopies.get_model(db, kind, key, lock=True)
 
     def snapshot_in_session(self, db, user, kind, key):
-        return workcopies.snapshot_in_session(db, user, kind, key)
+        return workcopies.snapshot_in_session(db, user, kind, key, lock=True)
 
     def snapshot(self, user, kind, key):
         return workcopies.snapshot(user, kind, key)

@@ -1,26 +1,28 @@
 import React from 'react';
 import { Tag } from 'antd';
-import { CheckCircleOutlined } from '@ant-design/icons';
+import { Check } from 'lucide-react';
 import { renderRetrieveDatasetContent, renderRetrieveLocalKB, type SetDetailModal } from './renderers/KBRenderer';
 import { unwrapMcpResult } from '../../utils/mcpResult';
 import { renderInternetSearch } from './renderers/SearchRenderer';
 import { DataView } from './renderers/DataView';
 import { t } from '../../i18n';
-import { databaseToolSuffix } from '../../utils/databaseTools';
+import { databaseSourceName, databaseToolSuffix } from '../../utils/databaseTools';
+import { parseDatabaseResult } from '../../utils/databaseResult';
+import { DatabaseResult } from './renderers/DatabaseResult';
+import { ResultList } from './renderers/ResultList';
 import { MarkdownHtml } from '../common/MarkdownHtml';
 import { skillCardName } from '../../utils/skillToolLabel';
-
-interface SqlTable { columns: string[]; rows: unknown[][]; row_count?: number; truncated?: boolean; note?: string; affected_rows?: number; }
 
 const GENERIC_LIST_KEYS = ['items', 'results', 'events', 'pages', 'records', 'entries', 'data', 'list', 'rows', 'docs'];
 const GENERIC_TITLE_KEYS = ['title', '标题', '文件名称', '企业名称', '产品名称', 'name', '名称', 'document_name'];
 const GENERIC_SNIPPET_KEYS = ['content', '文件内容', 'snippet', '摘要', 'summary', 'description', 'abstract', 'text'];
 
 const okBadge = (label: React.ReactNode) => (
-  <div className="jx-tr-skillBadge"><CheckCircleOutlined style={{ color: '#02B589', fontSize: 14 }} /><span>{label}</span></div>
+  <div className="jx-tr-done"><Check size={14} aria-hidden /><span>{label}</span></div>
 );
-const dbBox = (header: React.ReactNode, children?: React.ReactNode, tone: 'success' | 'error' = 'success') => (
-  <div className="jx-tr-db"><div className={`jx-tr-dbHeader ${tone}`}>{header}</div>{children}</div>
+/** A result under one line saying how the call went; the line is left out when the row already says it. */
+const resultBlock = (header: React.ReactNode, children?: React.ReactNode, tone: 'success' | 'error' = 'success') => (
+  <div className="jx-tr-db">{header && <div className={`jx-tr-dbHeader ${tone}`}>{header}</div>}{children}</div>
 );
 
 function firstStr(item: Record<string, unknown>, keys: string[]): string {
@@ -81,7 +83,7 @@ function renderFilePreview(out: unknown): React.ReactNode {
   if (typeof extra.size_bytes === 'number') chips.push(t('{n} 字节', { n: extra.size_bytes.toLocaleString('zh-CN') }));
   if (typeof extra.error === 'string' && extra.error) chips.push(t('错误：{msg}', { msg: extra.error }));
 
-  return dbBox(t('文件已读取'), (
+  return resultBlock(null, (
     <div className="jx-tr-skillCard">
       <div className="jx-tr-skillHead"><span className="jx-tr-skillName">{name}</span></div>
       {path && <div className="jx-tr-filePath" title={path}>{path}</div>}
@@ -98,7 +100,7 @@ function renderLoadSkill(out: unknown): React.ReactNode {
   const version = String(data.version || '');
   const tags = Array.isArray(data.tags) ? data.tags.filter((v): v is string => typeof v === 'string' && !!v) : [];
   const detail = String(data.detail || '');
-  return dbBox(t('技能已加载'), (
+  return resultBlock(null, (
     <div className="jx-tr-skillCard">
       <div className="jx-tr-skillHead">
         <span className="jx-tr-skillName">{name}</span>
@@ -111,53 +113,7 @@ function renderLoadSkill(out: unknown): React.ReactNode {
   ));
 }
 
-function parseSqlTable(out: unknown): SqlTable | null {
-  let value = out;
-  if (Array.isArray(value) && value.every((b) => b && typeof b === 'object' && typeof (b as { text?: unknown }).text === 'string')) {
-    value = value.map((b) => (b as { text: string }).text).join('');
-  }
-  if (typeof value === 'string') { try { value = JSON.parse(value); } catch { return null; } }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const v = value as Record<string, unknown>;
-  if (!Array.isArray(v.columns) || !Array.isArray(v.rows) || !v.rows.every(Array.isArray)) return null;
-  return {
-    columns: v.columns.map(String),
-    rows: v.rows as unknown[][],
-    row_count: typeof v.row_count === 'number' ? v.row_count : undefined,
-    truncated: v.truncated === true,
-    note: typeof v.note === 'string' ? v.note : undefined,
-    affected_rows: typeof v.affected_rows === 'number' ? v.affected_rows : undefined,
-  };
-}
-
-function renderSqlTable(table: SqlTable): React.ReactNode {
-  const count = table.row_count ?? table.rows.length;
-  const parts = [
-    table.affected_rows !== undefined ? t('影响 {n} 行', { n: table.affected_rows }) : '',
-    table.columns.length ? (table.truncated ? t('{n} 行（已截断）', { n: count }) : t('{n} 行', { n: count })) : '',
-    table.note || '',
-  ].filter(Boolean);
-  return (
-    <div className="jx-tr-db">
-      {parts.length > 0 && <div className="jx-tr-dbHeader success">{parts.join(' · ')}</div>}
-      {table.columns.length > 0 && table.rows.length > 0 && (
-        <div className="jx-tr-tableWrap">
-          <table className="jx-tr-table">
-            <thead><tr>{table.columns.map((c, i) => <th key={i}>{c}</th>)}</tr></thead>
-            <tbody>
-              {table.rows.map((row, ri) => (
-                <tr key={ri}>{table.columns.map((_, ci) => <td key={ci}>{row[ci] == null ? '—' : typeof row[ci] === 'object' ? JSON.stringify(row[ci]) : String(row[ci])}</td>)}</tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </div>
-  );
-}
-
-
-export function renderToolOutputBody(toolName: string, out: unknown, setDetailModal: SetDetailModal): React.ReactNode {
+export function renderToolOutputBody(toolName: string, out: unknown, setDetailModal: SetDetailModal, input?: unknown): React.ReactNode {
   out = unwrapMcpResult(out);
   const empty = (msg: string) => <div className="jx-tr-empty">{msg}</div>;
 
@@ -165,12 +121,15 @@ export function renderToolOutputBody(toolName: string, out: unknown, setDetailMo
   if (toolName === 'load_plugin') {
     const obj = out && typeof out === 'object' ? (out as Record<string, unknown>) : null;
     const raw = typeof out === 'string' ? out : typeof obj?.result === 'string' ? obj.result : typeof obj?.text === 'string' ? obj.text : String(out ?? '');
-    return raw.trim() ? dbBox(t('插件已加载'), <MarkdownHtml className="jx-md jx-tr-skillBody" markdown={raw} />) : empty(t('暂无详情'));
+    return raw.trim() ? resultBlock(null, <MarkdownHtml className="jx-md jx-tr-skillBody" markdown={raw} />) : empty(t('暂无详情'));
   }
   if (toolName === 'view_text_file' || toolName === 'read_artifact' || toolName === 'Read') return renderFilePreview(out);
   if (databaseToolSuffix(toolName)) {
-    const table = parseSqlTable(out);
-    if (table) return renderSqlTable(table);
+    const table = parseDatabaseResult(out);
+    if (table) {
+      const enlarge = () => setDetailModal({ title: databaseSourceName(toolName), body: <DatabaseResult table={table} input={input} /> });
+      return <DatabaseResult table={table} input={input} onEnlarge={enlarge} />;
+    }
   }
   if (toolName === 'list_datasets') {
     const data = (out && typeof out === 'object' ? out : {}) as Record<string, unknown>;
@@ -203,7 +162,7 @@ export function renderToolOutputBody(toolName: string, out: unknown, setDetailMo
                       {docTitles.length > 0 && (
                         <div className="jx-tr-detailKVRow">
                           <span className="jx-tr-detailKVKey">{t('包含文档')}</span>
-                          <div className="jx-tr-detailKVValue">{docTitles.map((dt, i) => <div key={i} style={{ padding: '2px 0', borderBottom: '1px solid rgba(0,0,0,.06)' }}>{i + 1}. {dt}</div>)}</div>
+                          <div className="jx-tr-detailKVValue">{docTitles.map((dt, i) => <div key={i} style={{ padding: '2px 0', borderBottom: '1px solid var(--color-border)' }}>{i + 1}. {dt}</div>)}</div>
                         </div>
                       )}
                     </div></div>
@@ -214,7 +173,7 @@ export function renderToolOutputBody(toolName: string, out: unknown, setDetailMo
                     <td>{idx + 1}</td><td><strong>{name}</strong></td>
                     <td>{desc.length > 60 ? desc.slice(0, 60) + '…' : desc}</td>
                     <td style={{ textAlign: 'center' }}>{docCount}</td>
-                    <td style={{ fontSize: 12, color: '#808080' }}>{docDisplay}</td>
+                    <td style={{ fontSize: 12, color: 'var(--color-text-tertiary)' }}>{docDisplay}</td>
                   </tr>
                 );
               })}
@@ -246,7 +205,7 @@ export function renderToolOutputBody(toolName: string, out: unknown, setDetailMo
     const exitCode = typeof data.exit_code === 'number' ? data.exit_code : null;
     const isError = !!data.error || (exitCode !== null && exitCode !== 0);
     const displayText = data.error || (data.stdout || data.stderr ? `${data.stdout || ''}${data.stderr ? `\n--- stderr ---\n${data.stderr}` : ''}` : '') || (typeof out === 'string' ? out : '');
-    return dbBox(<>
+    return resultBlock(<>
       {isError ? t('命令执行失败') : t('命令执行完成')}
       {exitCode !== null && <span style={{ marginLeft: 8, fontSize: 12, opacity: .6 }}>(exit={exitCode})</span>}
       {typeof data.execution_time_ms === 'number' && <span style={{ marginLeft: 8, fontSize: 12, opacity: .6 }}>({(data.execution_time_ms / 1000).toFixed(2)}s)</span>}
@@ -255,10 +214,10 @@ export function renderToolOutputBody(toolName: string, out: unknown, setDetailMo
   if (toolName === 'sandbox_put_artifact' || toolName === 'sandbox_get_artifact') {
     const data = (out && typeof out === 'object' ? out : {}) as any;
     if (data.error || data.ok === false) {
-      return dbBox(toolName === 'sandbox_put_artifact' ? t('写入文件失败') : t('保存文件失败'), <DataView value={data.error || data} maxHeight={260} />, 'error');
+      return resultBlock(toolName === 'sandbox_put_artifact' ? t('写入文件失败') : t('保存文件失败'), <DataView value={data.error || data} maxHeight={260} />, 'error');
     }
     if (toolName === 'sandbox_put_artifact') return okBadge(t('已写入沙盒：{path}（{size} B）', { path: data.dest_path, size: data.size ?? 0 }));
-    return dbBox(t('已生成文件'), (
+    return resultBlock(t('已生成文件'), (
       <div style={{ padding: '8px 12px' }}>
         {data.url ? <a href={data.url} target="_blank" rel="noopener noreferrer">{data.name || t('下载文件')}</a> : <span>{data.name || ''}</span>}
         {typeof data.size === 'number' && <span style={{ marginLeft: 8, opacity: .6 }}>({data.size} B)</span>}
@@ -268,27 +227,33 @@ export function renderToolOutputBody(toolName: string, out: unknown, setDetailMo
 
   const genericItems = findGenericList(out);
   if (genericItems) {
-    return dbBox(t('工具执行完成'), (
-      <div className="jx-tr-kbList">
-        {genericItems.map((item, idx) => {
-          const title = firstStr(item, GENERIC_TITLE_KEYS) || t('第 {n} 条', { n: idx + 1 });
-          const snippet = firstStr(item, GENERIC_SNIPPET_KEYS);
-          const citeId = typeof item.cite_id === 'string' ? item.cite_id : '';
-          return (
-            <div key={idx} className="jx-tr-kbItem jx-tr-kbItem--clickable" title={t('点击查看详情')} onClick={() => setDetailModal({ title, body: <DataView value={item} maxHeight={520} /> })}>
-              <div className="jx-tr-kbDocName"><span className="jx-tr-kbIdx">{idx + 1}</span>{title}{citeId && <span className="jx-tr-citeTag">{citeId}</span>}</div>
-              {snippet && <div className="jx-tr-kbPreview"><div className="jx-tr-kbContent">{snippet.length > 90 ? snippet.slice(0, 90) + '…' : snippet}</div></div>}
-            </div>
-          );
-        })}
-      </div>
-    ));
+    return <ResultList items={genericItems.map((item, idx) => {
+      const title = firstStr(item, GENERIC_TITLE_KEYS) || t('第 {n} 条', { n: idx + 1 });
+      return {
+        title,
+        text: firstStr(item, GENERIC_SNIPPET_KEYS),
+        onOpen: () => setDetailModal({ title, body: <DataView value={item} maxHeight={520} /> }),
+      };
+    })} />;
   }
 
   const fallbackStr = typeof out === 'string' ? out : out && typeof out === 'object' ? JSON.stringify(out, null, 2) : String(out ?? '');
-  if (fallbackStr) {
-    const wholeCiteId = out && typeof out === 'object' && typeof (out as any).cite_id === 'string' ? String((out as any).cite_id) : '';
-    return dbBox(<>{t('工具执行完成')}{wholeCiteId && <span className="jx-tr-citeTag">{wholeCiteId}</span>}</>, <DataView value={out} />);
-  }
+  if (fallbackStr) return <DataView value={out} />;
   return okBadge(t('工具执行完成'));
+}
+
+/** Why a call failed, or '' when the result does not say it in words. */
+function failureText(out: unknown): string {
+  const value = unwrapMcpResult(out);
+  if (typeof value === 'string') return value.trim();
+  const record = value && typeof value === 'object' ? value as Record<string, unknown> : {};
+  const reason = [record.error, record.message, record.result].find((item): item is string => typeof item === 'string' && !!item.trim());
+  return reason ? reason.trim() : '';
+}
+
+/** Body of a failed call: the reason itself; a shell keeps its full output, which holds the reason. */
+export function renderToolFailure(toolName: string, out: unknown, setDetailModal: SetDetailModal, input?: unknown): React.ReactNode {
+  const isShell = (toolName === 'Bash' || toolName === 'bash') && !!out && typeof out === 'object' && ('stdout' in out || 'stderr' in out);
+  const reason = isShell ? '' : failureText(out);
+  return reason ? <div className="jx-tr-error">{reason}</div> : renderToolOutputBody(toolName, out, setDetailModal, input);
 }

@@ -57,7 +57,7 @@ def set_enabled(kind: str, item_id: str, enabled: bool) -> Dict[str, Any]:
         node.append(target)
     else:
         target["enabled"] = bool(enabled)
-    _write_catalog(cat)
+    _write_catalog(cat, kind=kind, item_id=item_id)
     return {"item": target, "catalog": cat}
 
 
@@ -78,5 +78,5 @@ def reorder_items(kind: str, ordered_ids: List[str]) -> Dict[str, Any]:
             seen.add(item_id)
     new_node.extend(x for x in node if isinstance(x, dict) and str(x.get("id")) not in seen)
     cat[kind] = new_node
-    _write_catalog(cat)
+    _write_catalog(cat, kind=kind)
     return {"catalog": cat}

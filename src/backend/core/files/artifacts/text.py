@@ -12,8 +12,8 @@ from sqlalchemy import update
 from core.auth.edition import resolve_artifact_access
 from core.db.models import Artifact
 from core.infra.time import utc_now
+from core.files.artifacts.space_files import is_space_key, locate
 from core.files.edition import artifact_access_metadata
-from core.projects.source import reserve_sqlite_writer
 from core.files.constants import EDITABLE_TEXT_EXTENSIONS, EDITABLE_TEXT_MAX_BYTES
 
 
@@ -34,14 +34,12 @@ class ArtifactTextService:
         self.db = db
 
     def _authorized(self, file_id, actor, *, write=False):
-        if write:
-            reserve_sqlite_writer(self.db)
-        query = (
+        artifact = (
             self.db.query(Artifact)
             .filter(Artifact.artifact_id == file_id, Artifact.deleted_at.is_(None))
             .populate_existing()
+            .first()
         )
-        artifact = (query.with_for_update() if write else query).first()
         metadata = artifact_access_metadata(artifact) if artifact else {}
         level = (
             resolve_artifact_access(
@@ -67,10 +65,13 @@ class ArtifactTextService:
 
     @staticmethod
     def _revision(artifact, data):
+        return ArtifactTextService._stamped(artifact.storage_key, artifact.updated_at or artifact.created_at, data)
+
+    @staticmethod
+    def _stamped(storage_key, changed_at, data):
         # Include storage generation to reject changes even when bytes match again.
-        stamp = str(artifact.updated_at or artifact.created_at)
         return hashlib.sha256(
-            artifact.storage_key.encode() + b"\0" + stamp.encode() + b"\0" + data
+            storage_key.encode() + b"\0" + str(changed_at).encode() + b"\0" + data
         ).hexdigest()
 
     def _document(self, artifact, level, data):
@@ -83,10 +84,24 @@ class ArtifactTextService:
             "can_edit": level in ("edit", "admin"),
         }
 
+    def _in_space(self, artifact, actor, operation):
+        """The row is a file of a space: edit that file, with the space's own checks."""
+        from core.files.spaces.files import SpaceFiles
+        from core.files.spaces.text import SpaceText
+        from core.files.storage import get_storage
+
+        file_id = artifact.artifact_id
+        self.db.commit()  # no transaction may stay open while waiting for the space's own lock
+        grant, path = locate(self.db, actor, artifact.storage_key)
+        document = operation(SpaceText(SpaceFiles(self.db, actor, get_storage())), grant.space_id, path)
+        return {"file_id": file_id, **document}
+
     def read(self, file_id, actor):
         from core.files.storage import get_storage
 
         artifact, level = self._authorized(file_id, actor)
+        if is_space_key(artifact.storage_key):
+            return self._in_space(artifact, actor, lambda text, space, path: text.read(space, path))
         try:
             data = get_storage().download_bytes(artifact.storage_key)
         except Exception as exc:
@@ -102,28 +117,32 @@ class ArtifactTextService:
             raise HTTPException(415, "在线编辑仅支持 UTF-8 文本") from exc
         decode_text(data)
         artifact, level = self._authorized(file_id, actor, write=True)
+        if is_space_key(artifact.storage_key):
+            return self._in_space(artifact, actor, lambda text, space, path: text.save(space, path, content, revision))
         storage = get_storage()
+        old_key, old_time, created = artifact.storage_key, artifact.updated_at, artifact.created_at
+        # The transfers hold neither a transaction nor a row lock: the UPDATE below only takes
+        # effect while the row is still the one that was read here.
+        self.db.commit()
         try:
-            previous = storage.download_bytes(artifact.storage_key)
+            previous = storage.download_bytes(old_key)
         except Exception as exc:
             raise HTTPException(503, "文件读取失败，请重试") from exc
         decode_text(previous)
-        if self._revision(artifact, previous) != revision:
+        if self._stamped(old_key, old_time or created, previous) != revision:
             raise HTTPException(409, "文件已被修改，请保留草稿并重新打开文件后合并")
-        old_key, old_time = artifact.storage_key, artifact.updated_at
         key = f"file_versions/{file_id}/{uuid.uuid4().hex}"
         try:
             url = storage.upload_bytes(data, key)
         except Exception as exc:
             raise HTTPException(503, "保存失败，请重试") from exc
-        # CAS also protects against writers that don't take row locks.
         changed = self.db.execute(
             update(Artifact)
             .where(
                 Artifact.artifact_id == file_id,
                 Artifact.deleted_at.is_(None),
                 Artifact.storage_key == old_key,
-                Artifact.updated_at == old_time,
+                Artifact.updated_at.is_not_distinct_from(old_time),
             )
             .values(
                 storage_key=key,
@@ -146,5 +165,8 @@ class ArtifactTextService:
                 record_best_effort_failure('core.files.artifacts.text:save', fallback_error)
             raise HTTPException(409, "文件已被修改，请保留草稿并重新打开文件后合并")
         self.db.commit()
+        from core.files.artifacts.service import discard_replaced
+
+        discard_replaced(self.db, storage, old_key)
         self.db.refresh(artifact)
         return self._document(artifact, level, data)

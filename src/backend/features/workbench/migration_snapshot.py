@@ -8,10 +8,25 @@ from pathlib import Path
 
 from core.db.models import AdminMcpServer, AdminSkill, CatalogOverride, ContentBlock, InstalledPlugin, UserShadow
 from sqlalchemy import or_
-from features.workbench.constants import RECEIPT
+from features.workbench.constants import EXTERNAL_PREFIXES, PLUGIN_LEASE_PREFIX, RECEIPT
 
 def digest(value):
     return sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()).hexdigest()
+
+# Records that expire on their own or only describe use. They appear whenever somebody opens a
+# page and carry nothing a downgrade could lose.
+_TRANSIENT_PREFIXES = (
+    "workbench_lock:",
+    "workbench_diagnostic:",
+    "workbench_activity:",
+    "workbench_approval:",
+    "workbench_budget:",
+    PLUGIN_LEASE_PREFIX,
+    *EXTERNAL_PREFIXES,
+)
+
+def lasting(blocks):
+    return {key: value for key, value in blocks.items() if not key.startswith(_TRANSIENT_PREFIXES)}
 
 def state(db):
     """Capture migration scope, not passwords, files or unrelated business tables."""
@@ -25,7 +40,7 @@ def state(db):
                 ContentBlock.id.startswith("workbench.", autoescape=True),
             ),
             ContentBlock.id.notin_([RECEIPT, "workbench_namespace_lock"]),
-            ~ContentBlock.id.startswith("workbench_lock:", autoescape=True),
+            *(~ContentBlock.id.startswith(prefix, autoescape=True) for prefix in _TRANSIENT_PREFIXES),
         )
         .order_by(ContentBlock.id)
     }

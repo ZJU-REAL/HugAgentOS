@@ -213,6 +213,9 @@ def test_artifact_store_uses_file_upload_for_oss(monkeypatch, tmp_path):
 
 
 async def test_sandbox_get_artifact_streams_then_removes_temp_file(monkeypatch):
+    from tests.db_support import memory_engine, session_factory, share_factory
+
+    share_factory(monkeypatch, session_factory(memory_engine()))
     import core.sandbox as sandbox_package
     from core.llm.tools import sandbox_tool
 
@@ -227,7 +230,7 @@ async def test_sandbox_get_artifact_streams_then_removes_temp_file(monkeypatch):
     def _store(file_path, **kwargs):
         captured["temp"] = Path(file_path)
         assert captured["temp"].read_bytes() == b"pdf-data"
-        return {"file_id": "fid-report", "url": "/files/fid-report", "size": 8, **kwargs}
+        return {**kwargs, "file_id": "fid-report", "url": "/files/fid-report", "size": 8}
 
     from core.config import settings as settings_module
 
@@ -240,7 +243,7 @@ async def test_sandbox_get_artifact_streams_then_removes_temp_file(monkeypatch):
     )
     monkeypatch.setenv("SANDBOX_TOOLS_ENABLED", "true")
     monkeypatch.setattr(sandbox_package, "get_sandbox_provider", lambda: _Provider())
-    monkeypatch.setattr("core.llm.tools.sandbox_artifact_tools._store_generated_file_path", _store)
+    monkeypatch.setattr("core.files.artifacts.generated.store_generated_file_path", _store)
     toolkit = _CaptureToolkit()
     sandbox_tool.register_sandbox_get_artifact(toolkit, chat_id="chat-1", user_id="user-1")
     response = await toolkit.function("/workspace/report.pdf", "报告.pdf")

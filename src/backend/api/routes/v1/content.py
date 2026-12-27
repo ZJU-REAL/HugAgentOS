@@ -48,16 +48,15 @@ def get_docs_content(db: Session = Depends(get_db)):
 @router.get("/docs/version", summary="获取各内容块最新更新时间（轻量轮询）")
 def get_docs_versions(db: Session = Depends(get_db)):
     """轻量轮询接口：仅返回各内容块的最新更新时间，供前端判断是否需要重新拉取正文。"""
-    rows = (
-        db.query(ContentBlock)
+    updated = dict(
+        db.query(ContentBlock.id, ContentBlock.updated_at)
         .filter(ContentBlock.id.in_(list(DOCS_BLOCK_MAP.values())))
         .all()
     )
-    row_map = {row.id: row for row in rows}
-    versions = {}
-    for alias, db_id in DOCS_BLOCK_MAP.items():
-        row = row_map.get(db_id)
-        versions[alias] = row.updated_at.isoformat() if row and row.updated_at else None
+    versions = {
+        alias: updated[db_id].isoformat() if updated.get(db_id) else None
+        for alias, db_id in DOCS_BLOCK_MAP.items()
+    }
     return success_response(data=versions)
 
 

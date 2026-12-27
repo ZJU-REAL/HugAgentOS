@@ -4,12 +4,11 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
-from core.chat import inflight
 from core.chat.compaction.coordinator import CompactionCoordinator
 from core.chat.compaction.service import _load_history
-from core.chat.constants import IN_FLIGHT_KEY
+from core.chat.sequencer import ChatSequencer
 from core.chat.service import ChatService
-from core.db.models import ChatSession
+from core.db.models import ChatRun, ChatSession
 from core.llm.context import budget
 from sqlalchemy.orm import sessionmaker
 from tests.db_support import share_factory
@@ -59,52 +58,32 @@ def test_only_a_matching_provider_measurement_replaces_the_estimate(change):
         assert budget.resolve_snapshot_active_tokens(stale, INPUTS, 200) == 200
 
 
-@pytest.mark.parametrize(
-    "phase, pending", [("mid_turn", True), ("post_turn", True), ("mid_turn", False)]
-)
-def test_finalizing_covered_assistant_fences_only_mid_turn_checkpoint(
-    db_session, monkeypatch, phase, pending
-):
+def test_answer_finished_after_a_mid_turn_summary_is_measured_and_summarised_next(db_session, monkeypatch):
+    """The covered part ends before the running answer, so its measurement drives the next summary."""
     db_session.add(ChatSession(chat_id=CHAT, user_id="u1", title="test"))
     db_session.commit()
     svc = ChatService(db_session)
-    question = {"message_id": "question", "chat_id": CHAT, "role": "user", "content": "original"}
-    svc.message_repo.create(question)
-    answer = svc.message_repo.create(
-        {
-            "message_id": "answer",
-            "chat_id": CHAT,
-            "role": "assistant",
-            "content": "before",
-            "extra_data": {IN_FLIGHT_KEY: inflight.mark("growth-run", "running")},
-        }
-    )
+    run = ChatSequencer(db_session).accept_main_run(
+        chat_id=CHAT, user_id="u1", user_content="original", request_payload={}
+    ).run
     checkpoint = svc.add_compaction_checkpoint(
         CHAT,
         summary_text="old summary",
         replacement_history=[{"role": "user", "content": "old summary"}],
-        covered_seq=answer.chat_seq,
-        replacement_manifest={"phase": phase},
+        covered_seq=run.user_chat_seq,
+        replacement_manifest={"phase": "mid_turn"},
     )
-    # The whole assistant row is covered by the checkpoint.
-    assert svc.acquire_compaction_snapshot(CHAT, owner="stale", lease_seconds=60) is None
-    captured_at_ms = int(checkpoint.created_at.timestamp() * 1000) + 1
+    # Nothing but the running answer is left to summarise.
+    assert svc.acquire_compaction_snapshot(CHAT, owner="early", lease_seconds=60) is None
     svc.upsert_message(
-        CHAT,
-        "assistant",
-        "after additional model step",
-        message_id="answer",
-        extra_data={"context_usage": {**USAGE, "captured_at_ms": captured_at_ms}},
-        commit=False,
-        invalidate_mid_turn_checkpoint=pending,
+        CHAT, "assistant", "after additional model step", message_id=run.message_id,
+        extra_data={"context_usage": {**USAGE, "captured_at_ms": int(checkpoint.created_at.timestamp() * 1000) + 1}},
     )
+    db_session.query(ChatRun).update({"status": "completed", "writer_slot": None})
     db_session.commit()
-    current = svc.get_latest_compaction_checkpoint(CHAT)
-    if phase == "post_turn" or not pending:
-        assert current.message_id == checkpoint.message_id
-        return
-    assert current is None
-    assert "after additional model step" in str(_load_history(svc, CHAT, repair=False))
+    assert svc.get_latest_compaction_checkpoint(CHAT).message_id == checkpoint.message_id
+    history = str(_load_history(svc, CHAT, repair=False))
+    assert "old summary" in history and "after additional model step" in history
 
     # The measured 40k crosses the limit although the few stored bytes would not.
     share_factory(monkeypatch, sessionmaker(bind=db_session.get_bind()))

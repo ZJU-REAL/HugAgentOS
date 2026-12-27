@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 
 import orchestration.loops.admission as _orchestration_loops_admission
-from core.infra.logging import get_logger
 from core.db.threads import run_in_session
+from core.infra.background import spawn
+from core.infra.logging import get_logger
+from core.infra.time import utc_now
+from core.runs import constants as run_constants
+from sqlalchemy import exists
 
 logger = get_logger(__name__)
 
@@ -23,7 +28,23 @@ def _mark_interrupted(db, loop_ids) -> None:
 async def resume_running_loops() -> int:
     """启动对账 + 按需自动续跑：进程重启后收养/归位孤儿自主循环。
 
-    进程刚起来时不存在任何活跃 task，因此 status='running' 的 loop 全是孤儿。
+    换主进程时也会执行，此时另一个进程里的循环可能还在跑，所以只处理运行租约已失效的
+    循环。刚退出的进程留下的租约要等到期才看得出来，因此租约仍有效时到期后再查一次。
+    """
+    resumed, still_leased = await _settle_orphans()
+    if still_leased:
+        spawn(_settle_later(), name="loop_recovery_recheck")
+    return resumed
+
+
+async def _settle_later() -> None:
+    await asyncio.sleep(run_constants.RUN_LEASE_SECONDS + 5)
+    await _settle_orphans()
+
+
+async def _settle_orphans() -> tuple[int, int]:
+    """归位没有有效运行租约的 running 循环，返回 (已续跑数, 仍持有租约的循环数)。
+
     对每一个孤儿：
 
     - ``LOOP_AUTO_RESUME=true`` → 用**持久化的启动参数**（agent_loops.extra_data.
@@ -34,14 +55,20 @@ async def resume_running_loops() -> int:
 
     'awaiting_human'/终态一律不动。
     """
-    from core.db.models import AgentLoop
+    from core.db.models import AgentLoop, ChatRun
 
     auto = os.getenv("LOOP_AUTO_RESUME", "false").strip().lower() in ("1", "true", "yes")
     resumed = 0
 
     def _running_loop_specs(db):
-        loops = db.query(AgentLoop).filter(AgentLoop.status == "running").all()
-        return [
+        leased = exists().where(
+            ChatRun.chat_id == AgentLoop.chat_id,
+            ChatRun.status.in_(run_constants.LIVE_STATUSES),
+            ChatRun.lease_expires_at > utc_now(),
+        )
+        running = db.query(AgentLoop).filter(AgentLoop.status == "running")
+        loops = running.filter(~leased).all()
+        return running.filter(leased).count(), [
             (
                 x.loop_id,
                 x.chat_id,
@@ -54,13 +81,13 @@ async def resume_running_loops() -> int:
             for x in loops
         ]
 
-    specs = await run_in_session(_running_loop_specs)
+    still_leased, specs = await run_in_session(_running_loop_specs)
 
     if not auto:
         if specs:
             await run_in_session(_mark_interrupted, [spec[0] for spec in specs])
             logger.info("[startup] orphan loops marked interrupted: %d", len(specs))
-        return 0
+        return 0, still_leased
 
     for loop_id, chat_id, user_id, goal_spec, budget, project_id, params in specs:
         if not chat_id:
@@ -87,4 +114,4 @@ async def resume_running_loops() -> int:
             logger.info("autonomous_loop_resumed", loop_id=loop_id)
         except Exception:  # noqa: BLE001
             logger.warning("autonomous_loop_resume_failed loop_id=%s", loop_id, exc_info=True)
-    return resumed
+    return resumed, still_leased

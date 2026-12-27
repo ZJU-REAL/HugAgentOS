@@ -10,7 +10,7 @@ from features.knowledge.wiki.config import WikiConfig
 from features.knowledge.wiki.llm import LLMBudget, WikiLLMError, call_llm
 from features.knowledge.wiki.prompts import INDEX_INTRO_PROMPT, append_business_instructions
 from features.knowledge.wiki.slug import extract_link_slugs, strip_links_except
-from features.knowledge.wiki.store import all_pages, get_page, prune_empty_folders, upsert_page
+from features.knowledge.wiki.store import all_pages, get_page, page_headers, prune_empty_folders, upsert_page
 from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
@@ -24,11 +24,13 @@ _DEFAULT_INTRO = "# 知识库索引\n\n本页汇总了知识库中已生成的�
 
 def finalize_kb_wiki(db: Session, kb_id: str, *, config: WikiConfig, budget: LLMBudget) -> Dict[str, int]:
     """跑完整的收尾流程，返回各步骤的处理计数。"""
+    # 导语要等模型：在改动任何页面之前先生成，等待期间不开着事务
+    intro = _existing_intro(db, kb_id) or _generate_intro(db, kb_id, config=config, budget=budget)
     pages = [p for p in all_pages(db, kb_id) if p.page_type != WIKI_PAGE_TYPE_INDEX]
     live_slugs: Set[str] = {p.slug for p in pages}
     dead_links_removed = _strip_dead_links(pages, live_slugs)
     _rebuild_backlinks(pages)
-    _rebuild_index_page(db, kb_id, pages, config=config, budget=budget)
+    _rebuild_index_page(db, kb_id, pages, intro)
     pruned = prune_empty_folders(db, kb_id)
     db.flush()
     stats = {"pages": len(pages), "dead_links_removed": dead_links_removed, "folders_pruned": pruned}
@@ -58,11 +60,11 @@ def _rebuild_backlinks(pages: List) -> None:
     for page in pages:
         page.in_links = backlinks.get(page.slug, [])
 
-def _rebuild_index_page(db: Session, kb_id: str, pages: List, *, config: WikiConfig, budget: LLMBudget) -> None:
+def _existing_intro(db: Session, kb_id: str) -> str:
     existing = get_page(db, kb_id, INDEX_SLUG)
-    intro = (existing.page_metadata or {}).get("intro") if existing else None
-    if not intro:
-        intro = _generate_intro(pages, config=config, budget=budget)
+    return ((existing.page_metadata or {}).get("intro") or "") if existing else ""
+
+def _rebuild_index_page(db: Session, kb_id: str, pages: List, intro: str) -> None:
     groups = _group_pages(pages)
     body_parts = [intro.strip()] if intro else []
     for page_type, items in groups:
@@ -100,12 +102,13 @@ def _group_pages(pages: List) -> List:
             grouped.append((page_type, items))
     return grouped
 
-def _generate_intro(pages: List, *, config: WikiConfig, budget: LLMBudget) -> str:
+def _generate_intro(db: Session, kb_id: str, *, config: WikiConfig, budget: LLMBudget) -> str:
     summaries = [
         f"- {p.title}：{p.summary}"
-        for p in pages
-        if p.page_type == WIKI_PAGE_TYPE_SUMMARY and (p.summary or "").strip()
+        for p in page_headers(db, kb_id, page_types=(WIKI_PAGE_TYPE_SUMMARY,))
+        if (p.summary or "").strip()
     ][:_MAX_INTRO_SUMMARIES]
+    db.commit()
     if not summaries:
         return _DEFAULT_INTRO
     prompt = INDEX_INTRO_PROMPT.format(document_summaries="\n".join(summaries), language=config.language)

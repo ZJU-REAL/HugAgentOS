@@ -22,23 +22,20 @@ def load_run_files(chat_id: str) -> List[Tuple[bytes, str, str]]:
     out: List[Tuple[bytes, str, str]] = []
     try:
         with SessionLocal() as db:
-            storage = get_storage()
-            rows = db.query(Artifact).filter(Artifact.chat_id == chat_id).all()
-            for row in rows:
-                if not row.storage_key:
-                    continue
-                try:
-                    content = storage.download_bytes(row.storage_key)
-                except Exception:  # noqa: BLE001
-                    logger.warning("[scheduler] 产物下载失败 %s", row.artifact_id, exc_info=True)
-                    continue
-                out.append(
-                    (
-                        content,
-                        row.filename or row.artifact_id,
-                        row.mime_type or "application/octet-stream",
-                    )
-                )
+            rows = db.query(
+                Artifact.artifact_id, Artifact.storage_key, Artifact.filename, Artifact.mime_type,
+            ).filter(Artifact.chat_id == chat_id).all()
+        # Downloads may take long; no connection is held meanwhile.
+        storage = get_storage()
+        for row in rows:
+            if not row.storage_key:
+                continue
+            try:
+                content = storage.download_bytes(row.storage_key)
+            except Exception:  # noqa: BLE001
+                logger.warning("[scheduler] 产物下载失败 %s", row.artifact_id, exc_info=True)
+                continue
+            out.append((content, row.filename or row.artifact_id, row.mime_type or "application/octet-stream"))
     except Exception:  # noqa: BLE001
         logger.warning("[scheduler] 加载 run 产物失败 chat_id=%s", chat_id, exc_info=True)
     return out

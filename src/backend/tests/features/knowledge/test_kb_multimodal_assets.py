@@ -17,11 +17,14 @@ from core.models import embedding as vector_embedding
 from features.knowledge import (
     asset_captions,
     asset_indexing,
+    index_queue,
     kb_assets,
     parser_extract,
     parser_types,
     vector_indexing,
 )
+from features.knowledge.models import KBAsset, KBDocument
+from tests.features.knowledge.kb_vector_support import kb_document
 
 _PNG_1PX = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
@@ -90,6 +93,9 @@ class _FakeStorage:
     def download_bytes(self, storage_key: str) -> bytes:
         return self.objects[storage_key]
 
+    def delete(self, storage_key: str) -> None:
+        del self.objects[storage_key]
+
 
 class _FakeSession:
     """Just enough Session surface for persist_assets/generate_captions."""
@@ -116,12 +122,19 @@ def _parent(parent_id: str, content: str):
     return parser_types.ParentChunk(parent_id=parent_id, content=content, children=[child])
 
 
-def _persist(parents) -> list:
+def _persist(sessions, parents) -> list:
     """Run persist_assets for one image extracted from the document."""
-    return kb_assets.persist_assets(
-        _FakeSession(), kb_id="kb1", document_id="doc1", user_id="u1", parents=parents,
-        assets=[parser_types.RawAsset(data=b"x" * 100, placeholder="images/x.jpg", mime_type="image/jpeg")],
-    )
+    with sessions() as db:
+        document = db.get(KBDocument, "doc1")
+        if document is None:
+            document = kb_document("doc1", kb_id="kb1")
+            db.add(document)
+        index_queue.enqueue(db, document, user_id="u1", chunk_method="semantic")
+        claim = index_queue.claim_next(db, "w")["claim"]
+        return kb_assets.persist_assets(
+            db, kb_id="kb1", document_id="doc1", claim=claim, user_id="u1", parents=parents,
+            assets=[parser_types.RawAsset(data=b"x" * 100, placeholder="images/x.jpg", mime_type="image/jpeg")],
+        )
 
 
 def _asset_row(**kwargs):
@@ -239,12 +252,12 @@ def test_rich_parse_failure_degrades_to_text(monkeypatch):
 
 
 
-def test_asset_lands_on_its_chunk_and_is_rewritten_in_parent_and_child(fake_storage, monkeypatch):
+def test_asset_lands_on_its_chunk_and_is_rewritten_in_parent_and_child(fake_storage, monkeypatch, memory_sessions):
     """挂错父块会回溯到别处的正文；只改父块会让入库正文与被向量化的文本分叉。"""
     monkeypatch.setattr(kb_assets, 'MIN_ASSET_BYTES', 0)
     parents = [_parent("p_first", "第一段没有图。"), _parent("p_second", "见 ![](images/x.jpg) 图。")]
 
-    (created,) = _persist(parents)
+    (created,) = _persist(memory_sessions, parents)
 
     assert created.chunk_id == "p_second"
     assert fake_storage.objects  # 字节确实落盘了
@@ -256,7 +269,7 @@ def test_asset_lands_on_its_chunk_and_is_rewritten_in_parent_and_child(fake_stor
 
 
 
-def test_storage_failure_skips_one_asset_not_the_document(monkeypatch):
+def test_storage_failure_skips_one_asset_not_the_document(monkeypatch, memory_sessions):
     monkeypatch.setattr(kb_assets, 'MIN_ASSET_BYTES', 0)
 
     class _BrokenStorage(_FakeStorage):
@@ -266,10 +279,19 @@ def test_storage_failure_skips_one_asset_not_the_document(monkeypatch):
     monkeypatch.setattr('core.files.storage.get_storage', lambda: _BrokenStorage())
     parents = [_parent("p1", "![](images/x.jpg)")]
 
-    created = _persist(parents)
+    created = _persist(memory_sessions, parents)
 
     assert created == []
     assert "images/x.jpg" in parents[0].content  # 没落盘就不该改写成死链
+
+
+def test_indexing_again_replaces_the_images_too(fake_storage, monkeypatch, memory_sessions):
+    monkeypatch.setattr(kb_assets, 'MIN_ASSET_BYTES', 0)
+    for _ in range(2):
+        (kept,) = _persist(memory_sessions, [_parent("p1", "![](images/x.jpg)")])
+    with memory_sessions() as db:
+        assert [row.asset_id for row in db.query(KBAsset)] == [kept.asset_id]
+    assert list(fake_storage.objects) == [kept.storage_key]
 
 
 def test_no_vision_model_is_a_degradation_not_a_failure(monkeypatch):

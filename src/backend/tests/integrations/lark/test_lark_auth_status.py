@@ -140,7 +140,8 @@ def _drive_device_flow(monkeypatch, status_stdout, login_rc=0):
         return status_stdout, "", 0
 
     monkeypatch.setattr(lark_process, 'run_lark', _fake_run)
-    monkeypatch.setattr(lark_login, 'update_connection', lambda uid, data: captured.update(data))
+    monkeypatch.setattr(lark_login, 'update_connection_in_session',
+                        lambda repo, uid, data, **_kw: captured.update(data) or True)
     asyncio.run(lark_login.device_complete_flow("u1", "dc_abc"))
     return captured
 

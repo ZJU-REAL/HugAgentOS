@@ -127,17 +127,22 @@ def hydrate_rows(rows: Sequence[Any]) -> List[Any]:
     if not pending:
         return list(rows)
 
-    digests = {str(block["source"]["sha256"]) for block in pending}
-    if missing := [d for d in digests if _cache_get(d) is None]:
+    # Held here for this call: together the history's images may exceed the cache, which
+    # then drops some of them before they are used below.
+    digests = {str(block["source"].get("sha256") or "") for block in pending}
+    media = {digest: data for digest in digests if (data := _cache_get(digest)) is not None}
+    if missing := [digest for digest in digests if digest not in media]:
         try:
-            for digest, data_b64 in _load(missing).items():
+            loaded = _load(missing)
+            media.update(loaded)
+            for digest, data_b64 in loaded.items():
                 _cache_put(digest, data_b64)
         except Exception as exc:  # noqa: BLE001
             logger.error("[tool-media] restore failed (%d refs): %s", len(missing), exc)
 
     def resolved(block: Mapping[str, Any]) -> Dict[str, Any]:
         digest = str(block["source"].get("sha256") or "")
-        if (data_b64 := _cache_get(digest)) is None:
+        if (data_b64 := media.get(digest)) is None:
             logger.error("[tool-media] blob missing sha256=%s", digest[:12])
             return unavailable_note(block)
         return _data_block(block, {"type": "base64", "media_type": media_type_of(block), "data": data_b64})

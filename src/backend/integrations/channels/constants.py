@@ -24,6 +24,13 @@ CONTENT_SUBTYPES = (None, "", "file_share", "thread_broadcast")
 MAX_INBOUND_FILE_BYTES = 50 * 1024 * 1024
 # Remembered message ids for duplicate delivery suppression (inbound_sessions).
 SEEN_MAX = 4096
+# How long a taken message is remembered across processes (inbound_sessions, relay_dispatch);
+# platforms give up pushing it again within hours.
+RECEIPT_DAYS = 7
+# A message that arrives while the conversation still answers another one waits for its turn
+# (inbound): how often it looks, and for how long at most.
+BUSY_POLL_S = 2
+BUSY_WAIT_S = 2 * 60 * 60
 # Observed (non-addressed) group messages kept per chat and their text cap (inbound_observation, inbound_history).
 OBSERVE_MAX = 60
 OBSERVE_TEXT_MAX = 500

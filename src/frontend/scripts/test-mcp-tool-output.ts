@@ -3,7 +3,7 @@
  * 「暂无搜索结果」。外壳要拆成工具自己的值，其它形状一律不动。
  */
 import assert from 'node:assert/strict';
-import { unwrapMcpResult } from '../src/utils/mcpResult';
+import { unwrapMcpResult, needsFullOutput } from '../src/utils/mcpResult';
 import { extractArtifactOutputs } from '../src/utils/fileParser';
 
 const envelope = (text: string, structuredContent?: unknown) => ({
@@ -31,4 +31,10 @@ for (const value of kept) assert.equal(unwrapMcpResult(value), value);
 
 const file = { file_id: 'f1', url: '/files/f1', name: 'a.docx' };
 assert.deepEqual(extractArtifactOutputs({ content: [], isError: false, structuredContent: { result: file } }).map((f) => f.file_id), ['f1']);
+// A chat restored from the browser cache has no results; a call that never got one has nothing to fetch.
+assert.equal(needsFullOutput({ status: 'success', output: undefined }), true);
+assert.equal(needsFullOutput({ status: 'success', output: undefined, outputLoaded: true }), false);
+assert.equal(needsFullOutput({ status: 'interrupted', output: undefined }), false);
+assert.equal(needsFullOutput({ status: 'success', output: 'x' }), false);
+assert.equal(needsFullOutput({ status: 'success', output: 'x', outputTruncated: true }), true);
 console.log('MCP tool output tests passed');

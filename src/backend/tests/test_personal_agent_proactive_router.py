@@ -50,8 +50,8 @@ def agent(sessions, monkeypatch, tmp_path):
         state["told"].append(list(refs))
         return remember(agent_id, refs, now, text=text)
 
-    def first_summary_note(agent_id):
-        state["noted"].append(note(agent_id))
+    def first_summary_note(db, agent_id):
+        state["noted"].append(note(db, agent_id))
         return state["noted"][-1]
     monkeypatch.setattr(proactive_told, "remember_told", remember_told)
     monkeypatch.setattr(proactive_text, "first_summary_note", first_summary_note)
@@ -480,7 +480,7 @@ def test_claiming_a_turn_never_waits_for_a_running_one(factory):
     from personal_agent.models import PersonalFrontTurn
 
     def sql(query): return " ".join(str(query.compile(dialect=postgresql.dialect())).split())
-    assert sql(scheduler.owner_lock("a")).endswith("FOR NO KEY UPDATE")
+    assert sql(scheduler.owner_lock("a")).endswith("FOR NO KEY UPDATE SKIP LOCKED")
     assert sql(scheduler.takeover_lock("t")).endswith("FOR UPDATE SKIP LOCKED")
     with factory() as db: entry = admit(AgentContext(db, "owner"), "在吗", "hi")["message_id"]
     turn_id, claimed = claim("w1")

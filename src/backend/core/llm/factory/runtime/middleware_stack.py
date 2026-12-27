@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 
+from core.db.threads import run_db
 from core.llm.runtime.agentscope_hook_adapter import AgentScopeHookAdapter
 from core.llm.factory.request import AgentRequest
 from core.llm.factory.runtime import evidence as factory_evidence_helpers
@@ -104,7 +105,7 @@ async def middleware_stack(
         from core.harness.registry import agent_profile
         selected_profile = agent_profile(request.profile)
         steering = selected_profile.steering(request)
-        for spec in selected_profile.hooks(request):
+        for spec in await run_db(selected_profile.hooks, request):
             adapter.bus.register(spec)
     steering = steering or create_steering_policy()
     for spec in steering.specs():
@@ -136,6 +137,10 @@ async def middleware_stack(
     from core.llm.context.workspace_hooks import workspace_pin_hooks, plan_hooks
     for spec in workspace_pin_hooks(allow_finish=_api_scope is None and _eval_scope is None):
         adapter.bus.register(spec)
+    if _api_scope is None and _eval_scope is None:
+        from core.llm.tools.deliveries import Deliveries
+        adapter.deliveries = Deliveries.of_run(
+            user_id=request.current_user_id, chat_id=request.chat_id, session_id=_sbx_sess, scope=_proj_scope)
     if _plan_tool_enabled:
         for spec in plan_hooks():
             adapter.bus.register(spec)

@@ -69,7 +69,7 @@ export const MessageBubble = memo(function MessageBubble({ m, messageIndex, curr
       <div className={`jx-msgInner${m.role === 'user' ? ' user' : ''}${shareSelectionMode && !m.isStreaming ? ` share-selectable${shareSelected ? '' : ' is-unselected'}` : ''}`}>
         {shareSelectionMode && !m.isStreaming && (
           <label className="jx-shareCheckboxWrap" aria-label={t('选择这条对话记录')}>
-            <Checkbox checked={shareSelected} onChange={() => toggleShareMessageUid(m.uid)} />
+            <Checkbox checked={shareSelected} onChange={() => (m.joinedUids ?? [m.uid]).forEach(toggleShareMessageUid)} />
           </label>
         )}
       <div

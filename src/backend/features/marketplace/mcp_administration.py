@@ -10,6 +10,7 @@ from core.infra.time import utc_now
 from features.marketplace import (
     edition as ml,
     mcp_credentials,
+    mcp_curated,
     mcp_listing,
     mcp_oauth_clients,
     mcp_validation,
@@ -17,6 +18,9 @@ from features.marketplace import (
 )
 from features.marketplace.models import McpMarketInstallation
 from sqlalchemy.orm import Session
+
+# AdminMcpServer.extra_config key: this installation was already off when its item got suspended.
+_OFF_BEFORE_SUSPENSION = "off_before_suspension"
 
 
 def set_market_enabled(db: Session, slug: str, enabled: bool, *, updated_by: Optional[str] = None) -> Dict[str, Any]:
@@ -109,7 +113,10 @@ def update_market_item(
         registration=oauth_registration, client_id=oauth_client_id,
         client_secret=oauth_client_secret, scopes=oauth_scopes, updated_by=updated_by,
     )
+    auth_changed = (list(version.auth_schema or []), dict(version.auth_config or {})) != (auth_schema, auth_config)
     version.auth_schema, version.auth_config = auth_schema, auth_config
+    if version.approved_by == "system-curated":
+        mcp_curated.note_admin_edits(item, version, auth_changed=auth_changed)
 
     admin_source = mcp_credentials.admin_credential_source(db, item, version)
     if admin_source is not None:
@@ -182,20 +189,10 @@ def set_suspended(db: Session, slug: str, *, suspended: bool, reason: str = "") 
     from features.marketplace import managed_items
 
     managed_items.refuse_admin_change(mcp_versions.version_for_item(db, item), "停用或启用")
-    now = utc_now()
     item.status = "suspended" if suspended else "active"
     item.status_reason = (reason or "").strip() if suspended else None
-    item.updated_at = now
-    installs = db.query(McpMarketInstallation).filter(McpMarketInstallation.slug == slug).all()
-    target = installs if suspended else [i for i in installs if i.status == "suspended"]
-    for inst in target:
-        inst.status, inst.updated_at = item.status, now
-    sids = [i.server_id for i in target]
-    affected = (
-        db.query(AdminMcpServer).filter(AdminMcpServer.server_id.in_(sids))
-        .update({AdminMcpServer.is_enabled: not suspended}, synchronize_session=False)
-        if sids else 0
-    )
+    item.updated_at = utc_now()
+    affected = suspend_installations(db, slug) if suspended else restore_installations(db, slug)
     db.commit()
     refresh_mcp_caches()
     return {
@@ -203,3 +200,38 @@ def set_suspended(db: Session, slug: str, *, suspended: bool, reason: str = "") 
         "disabled_installations": affected if suspended else 0,
         "restored_installations": affected if not suspended else 0,
     }
+
+
+def _installations(db: Session, slug: str, status: str):
+    """The slug's installations in ``status``, each with its locked server row."""
+    return (
+        db.query(McpMarketInstallation, AdminMcpServer)
+        .join(AdminMcpServer, AdminMcpServer.server_id == McpMarketInstallation.server_id)
+        .filter(McpMarketInstallation.slug == slug, McpMarketInstallation.status == status)
+        .populate_existing().with_for_update().all()
+    )
+
+
+def suspend_installations(db: Session, slug: str) -> int:
+    """Switch the slug's installations off, remembering which were off already. The caller commits."""
+    rows = _installations(db, slug, "active")
+    for inst, server in rows:
+        server.extra_config = {**(server.extra_config or {}), _OFF_BEFORE_SUSPENSION: not server.is_enabled}
+        inst.status, inst.updated_at, server.is_enabled = "suspended", utc_now(), False
+    return len(rows)
+
+
+def restore_installations(db: Session, slug: str, *, unrecorded_off: bool = False) -> int:
+    """Undo :func:`suspend_installations`; what its owner had switched off stays off. The caller commits.
+
+    Suspensions made by earlier releases did not record that. An administrator's decision switches
+    those on as it always did; the monitor passes ``unrecorded_off`` and leaves them to their owners.
+    """
+    restored = 0
+    for inst, server in _installations(db, slug, "suspended"):
+        config = dict(server.extra_config or {})
+        was_off = config.pop(_OFF_BEFORE_SUSPENSION, unrecorded_off)
+        inst.status, inst.updated_at = "active", utc_now()
+        server.is_enabled, server.extra_config = not was_off, config
+        restored += not was_off
+    return restored

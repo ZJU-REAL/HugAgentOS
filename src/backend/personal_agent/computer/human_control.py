@@ -6,6 +6,7 @@ import json
 import secrets
 import time
 
+from core.db.threads import run_db
 from core.infra.ephemeral import get_ephemeral_state
 from personal_agent.computer.computer import cloud_driver, desktop_lease
 from personal_agent.constants import COMPUTER_LEASE_TTL_S, COMPUTER_TOPIC
@@ -23,7 +24,7 @@ def keys(agent_id, token):
     return desktop_lease(agent_id), "pa:human:" + agent_id + ":" + token
 
 async def begin(svc):
-    agent = owner(svc)
+    agent = await run_db(owner, svc)
     token = secrets.token_urlsafe(32)
     lease, session = keys(agent.id, token)
     state = get_ephemeral_state()
@@ -39,7 +40,7 @@ async def refresh(agent_id, user_id, token):
             and await state.compare_exchange(session, user_id, user_id, ttl=COMPUTER_LEASE_TTL_S))
 
 async def end(svc, token):
-    agent = svc.identity.agent()
+    agent = await run_db(svc.identity.agent)
     if not agent: raise LookupError("Personal Agent not found")
     lease, session = keys(agent.id, token)
     state = get_ephemeral_state()
@@ -83,7 +84,7 @@ async def screen_changed(agent_id, user_id, image_base64=None):
 
 async def preview(svc):
     """A cached thumbnail. Read-only: it never takes the desktop lease, so the agent keeps working."""
-    agent = owner(svc)
+    agent = await run_db(owner, svc)
     state = get_ephemeral_state()
     key = _preview_key(agent.id)
     cached = await state.get(key)

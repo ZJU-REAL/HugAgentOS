@@ -169,3 +169,10 @@ def test_revise_counts_as_a_milder_negative_signal():
     assert feedback_value("adopt") == feedback_value("like") == 1.0
     assert feedback_value("reject") == -1.0
     assert -1.0 < feedback_value("revise") < 0
+
+
+def test_only_someone_who_can_open_the_chat_may_evaluate_its_answers(db, monkeypatch):
+    _answer(db, "a")
+    stranger = _client(db, monkeypatch, user_id="u2")
+    assert stranger.post("/v1/chats/messages/msg_a/feedback", json={"rating": "reject"}).status_code == 404
+    assert db.query(MessageFeedback).count() == 0

@@ -26,9 +26,10 @@ svg.lucide.jx-chevron{width:14px;height:14px;color:var(--color-text-tertiary);}
 .jx-strip-title{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .jx-strip-detail{flex:none;color:var(--color-text-tertiary);font-variant-numeric:tabular-nums;}
 .jx-strip-error{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--color-error-text);}
-.jx-strip-actions{/* layout-ok: short hover actions */display:inline-flex;align-items:center;gap:4px;flex:none;}
+.jx-strip-actions{/* layout-ok: short actions */display:inline-flex;align-items:center;gap:4px;flex:none;}
 .jx-strip-input.ant-input{padding:6px 14px 8px 40px;}
 .jx-queuedMessage:hover .jx-strip-row{border-radius:17px;background:var(--color-fill-hover);}
+.jx-queuedMessage .jx-strip-actions{margin-left:auto;}
 .jx-queuedMessage .jx-msgChipBadges{display:inline-flex;margin:0 6px 0 0;}
 .jx-queueEdit{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px 8px 6px 14px;}
 .jx-queueEdit>.jx-queuedMessage-editor{flex:1 1 220px;min-width:0;}

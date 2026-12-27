@@ -106,6 +106,9 @@ def record_failure(
     with _get_db_session_local()() as db:
         row = db.get(Job, chat_id)
         if row is None:
+            pointer = db.get(_get_snapshot_model(), chat_id) if attempt_snapshot_id else None
+            if pointer is not None and pointer.snapshot_id == attempt_snapshot_id:
+                return  # another process promoted it meanwhile: it is the restore point now
             row = Job(chat_id=chat_id, failures=0)
             db.add(row)
         elif row.snapshot_id != attempt_snapshot_id:

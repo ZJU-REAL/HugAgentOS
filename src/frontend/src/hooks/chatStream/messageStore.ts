@@ -74,7 +74,23 @@ function commitUpdate(s: ChatStreamState, streaming: boolean, cits?: CitationIte
         return { chats: { ...prev.chats, [s.chatId]: nextChat }, order: prev.order };
     });
 }
-function streamingCommitDelay(s: ChatStreamState) { return Math.min(250, Math.max(50, Math.round(s.full.length / 1000))); }
+/** Renders up to this long are not felt as lag; only slower ones space the updates out. */
+const _SMOOTH_RENDER_MS = 40;
+const _DELAY_PER_SLOW_MS = 8;
+/** Below the text reveal's 600 ms backlog (--jx-reveal-backlog), so the reveal does not run dry between updates. */
+const _MAX_COMMIT_DELAY_MS = 500;
+function streamingCommitDelay(s: ChatStreamState) {
+    const usual = Math.min(250, Math.max(50, Math.round(s.full.length / 1000)));
+    const slowBy = Math.max(0, s.streamingCommitCost - _SMOOTH_RENDER_MS);
+    return Math.min(_MAX_COMMIT_DELAY_MS, usual + slowBy * _DELAY_PER_SLOW_MS);
+}
+/** Commit, and note what rendering it cost: React flushes a store update in a microtask queued during the update,
+ *  so a microtask queued after it runs once the render is done. Averaged, so one slow frame does not cause a pause. */
+function commitMeasured(s: ChatStreamState, cits?: CitationItem[], persistedMessageId?: string) {
+    const startedAt = performance.now();
+    commitUpdate(s, true, cits, persistedMessageId);
+    queueMicrotask(() => { s.streamingCommitCost = (s.streamingCommitCost + performance.now() - startedAt) / 2; });
+}
 export function cancelStreamingUpdate(s: ChatStreamState) {
     if (s.streamingUpdateTimer != null) {
         clearTimeout(s.streamingUpdateTimer);
@@ -92,7 +108,7 @@ export function flushStreamingUpdate(s: ChatStreamState) {
     if (!pending)
         return;
     s.lastStreamingCommitAt = Date.now();
-    commitUpdate(s, true, pending.cits, pending.persistedMessageId);
+    commitMeasured(s, pending.cits, pending.persistedMessageId);
 }
 export function appendOrUpdate(s: ChatStreamState, streaming: boolean, cits?: CitationItem[], persistedMessageId?: string) {
     if (!streaming) {
@@ -142,6 +158,8 @@ export function applySteerBoundary(s: ChatStreamState, eventObj: Record<string, 
         appendOrUpdate(s, false, s.allCitations, previousAssistantMessageId);
     }
     let steerMessageTs = Date.now();
+    // The sent steer is already on screen (PendingSteerMessage); its stored row takes over without entering again.
+    const alreadyShown = (useChatStore.getState().queuedMessages[s.chatId]?.status ?? 'queued') !== 'queued';
     useChatStore.getState().updateStore((prev) => {
         const chat = prev.chats[s.chatId];
         if (!chat)
@@ -162,9 +180,10 @@ export function applySteerBoundary(s: ChatStreamState, eventObj: Record<string, 
             steerMessageTs = Math.max(Date.now(), s.bubbleStartedAt + 1);
             const userMessage: ChatMessage = {
                 role: 'user',
+                steer: true,
                 content: steerMessage,
                 isMarkdown: false,
-                uid: newMessageUid(true),
+                uid: newMessageUid(!alreadyShown),
                 ts: steerMessageTs,
                 messageId: steerMessageId,
             };
@@ -178,7 +197,7 @@ export function applySteerBoundary(s: ChatStreamState, eventObj: Record<string, 
             },
         };
     });
-    // The queue card has now become a real chronological user message.
+    // The pending steer has now become a real chronological user message.
     useChatStore.getState().setQueuedMessage(s.chatId, null);
     s.textSnapshotOffset = undefined;
     s.full = '';
