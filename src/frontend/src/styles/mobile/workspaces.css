@@ -1,2 +1,2 @@
 :root{--jx-safe-t:env(safe-area-inset-top, 0px); --jx-safe-r:env(safe-area-inset-right, 0px); --jx-safe-b:env(safe-area-inset-bottom, 0px); --jx-safe-l:env(safe-area-inset-left, 0px); --jx-touch-min:44px;}
-.jx-mobileHeader, .jx-mobileMenuBtn.jx-iconBtn.ant-btn, .jx-mobileNewChatBtn.jx-iconBtn.ant-btn, .jx-mobileSidebarBackdrop{display:none;}
+.jx-mobileHeader, .jx-mobileMenuBtn.jx-iconBtn.ant-btn, .jx-mobileNewChatBtn.jx-iconBtn.ant-btn{display:none;}

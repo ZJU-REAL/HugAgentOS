@@ -14,19 +14,20 @@ from contextlib import asynccontextmanager
 from datetime import timedelta
 
 import features.evaluation.sandbox_provider.binding as binding
+from core.sandbox.constants import EXECD_TOKEN_ENV
 from core.sandbox.errors import SandboxConnectError, SandboxError
 from core.sandbox.protocol import ProcessResult, SandboxAdminCapabilities
 
 
 async def connect_sandbox(sandbox_id):
     from core.config.settings import settings
-    from opensandbox import Sandbox
+    from core.sandbox.providers.opensandbox.access import connect
     from opensandbox.config import ConnectionConfig
 
     config = settings.sandbox
-    return await Sandbox.connect(
+    return await connect(
         sandbox_id,
-        connection_config=ConnectionConfig(
+        ConnectionConfig(
             domain=config.opensandbox_domain,
             api_key=config.opensandbox_api_key or None,
             use_server_proxy=True,
@@ -165,6 +166,7 @@ class EvaluationSandboxProvider:
                 working_directory="/workspace",
                 uid=0,
                 gid=0,
+                envs={EXECD_TOKEN_ENV: ""},
                 timeout=timedelta(seconds=duration),
             )
             try:

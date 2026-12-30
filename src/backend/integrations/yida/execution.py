@@ -2,18 +2,20 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
-import shutil
 import shlex
+import shutil
 import sys
-import hashlib
-from core.infra.proc import no_window_kwargs
 from pathlib import Path
 
+from core.infra.proc import no_window_kwargs
+from core.sandbox.errors import SandboxError
+
 from core.config.settings import settings
-from integrations.yida.constants import YIDA_WORKSPACE_MOUNT
+from integrations.yida.constants import YIDA_AUTH_MOUNT, YIDA_AUTH_SUBDIR, YIDA_WORKSPACE_MOUNT
 
 logger = logging.getLogger(__name__)
 _NO_WS_MARKER = "__JX_YIDA_NO_WS__"
@@ -27,25 +29,7 @@ def workspace_dir(user_id: str) -> Path:
     return yida_workspace_dir(user_id)
 
 
-def _utils_path() -> str | None:
-    executable = shutil.which("openyida")
-    if not executable:
-        return None
-    binary = Path(executable).resolve()
-    candidates = [
-        binary.parent.parent / "lib/node_modules/openyida",
-        binary.parent / "node_modules/openyida",
-        *[Path(root) / "openyida" for root in os.environ.get("NODE_PATH", "").split(os.pathsep) if root],
-        *binary.parents,
-    ]
-    for root in candidates:
-        utils = root / "lib/core/utils.js"
-        if root.name == "openyida" and utils.is_file():
-            return str(utils)
-    return None
-
-
-def bundled_cli() -> tuple[str, str, str] | None:
+def bundled_cli() -> tuple[str, str] | None:
     executable = Path(sys.executable).absolute()
     for root in (executable.parent.parent, executable.parent.parent.parent):
         manifest_path = root / "plugin-clis.json"
@@ -54,7 +38,7 @@ def bundled_cli() -> tuple[str, str, str] | None:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         if manifest.get("schema") != 1:
             raise RuntimeError("Bundled plugin CLI manifest is invalid")
-        paths = [manifest["node"], manifest["openyida"]["script"], manifest["openyida"]["utils"]]
+        paths = [manifest["node"], manifest["openyida"]["script"]]
         resolved = []
         for relative in paths:
             path = (root / relative).resolve()
@@ -68,33 +52,48 @@ def bundled_cli() -> tuple[str, str, str] | None:
     return None
 
 
-async def run_local(user_id: str, command: str, timeout: int) -> tuple[str, int]:
-    arguments = shlex.split(command)
-    env = os.environ.copy()
+_OAUTH_SCRIPT = Path(__file__).with_name("oauth.cjs")
+
+
+async def run_oauth(user_id: str, action: str, *arguments: str, timeout: int) -> dict:
+    script = _OAUTH_SCRIPT.read_text(encoding="utf-8")
+    if settings.deploy.is_local:
+        stdout, code = await run_local(user_id, script, (action, *arguments), timeout)
+    else:
+        argv = shlex.join((action, *arguments))
+        command = (
+            'command -v openyida >/dev/null || exit 127; '
+            f'OPENYIDA_AUTH_DIR={shlex.quote(YIDA_AUTH_MOUNT)} '
+            f'node -e {shlex.quote(script)} "$(command -v openyida)" {argv}'
+        )
+        try:
+            stdout, code = await run_sandbox(user_id, command, timeout)
+        except SandboxError:
+            return {"status": "unavailable"}
+    if code == 0:
+        try:
+            result = json.loads(stdout)
+            if isinstance(result, dict):
+                return result
+        except ValueError:
+            pass
+    return {"status": "unavailable"}
+
+
+async def run_local(
+    user_id: str, script: str, arguments: tuple[str, ...], timeout: int,
+) -> tuple[str, int]:
     try:
         private = bundled_cli()
     except (OSError, ValueError, KeyError, RuntimeError):
-        return json.dumps({"error": "随包宜搭运行时损坏，请修复或升级客户端。"}), 127
-    if private:
-        node, script, utils = private
-        if arguments[0] == "openyida":
-            arguments = [node, script, *arguments[1:]]
-        elif arguments[0] == "node":
-            arguments[0] = node
-        else:
-            raise ValueError("unsupported local Yida command")
-        env["HUGAGENT_OPENYIDA_UTILS"] = utils
-    else:
-        from core.sandbox.runner.runtime_tools import resolve_bash_executable
-        bash = resolve_bash_executable()
-        if not bash or not shutil.which("openyida"):
-            return json.dumps({"error": "本机缺少 OpenYida CLI，请升级完整客户端或准备运行依赖。"}), 127
-        arguments = [bash, "-c", "exec " + command]
-        utils = _utils_path()
-        if utils:
-            env["HUGAGENT_OPENYIDA_UTILS"] = utils
+        return "", 127
+    node, cli = private or (shutil.which("node"), shutil.which("openyida"))
+    if not node or not cli:
+        return "", 127
     workspace = workspace_dir(user_id)
     workspace.mkdir(parents=True, exist_ok=True, mode=0o700)
+    env = {**os.environ, "OPENYIDA_AUTH_DIR": str(workspace / YIDA_AUTH_SUBDIR)}
+    arguments = (node, "-e", script, cli, *arguments)
     process = await asyncio.create_subprocess_exec(
         *arguments, cwd=str(workspace), env=env,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
@@ -157,11 +156,6 @@ async def run_sandbox(user_id: str, sub_command: str, timeout: int) -> tuple[str
                 logger.warning("[yida] close_session 失败 user=%s: %s", user_id, exc)
             continue
         if rc != 0:
-            logger.info(
-                "[yida] 沙箱命令非零退出 user=%s rc=%s stderr=%.300s",
-                user_id,
-                rc,
-                err,
-            )
+            logger.info("[yida] 沙箱命令非零退出 user=%s rc=%s", user_id, rc)
         return out, rc
     return "", 97  # theoretically unreachable (the loop always returns); a fuse

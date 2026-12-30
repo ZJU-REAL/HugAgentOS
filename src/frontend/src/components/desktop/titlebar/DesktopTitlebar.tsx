@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { useLocation, useNavigationType } from 'react-router';
 import { ArrowLeft, ArrowRight, PanelLeft, Search, Cloud, Funnel, MessagesSquare } from 'lucide-react';
 import { usePageConfig } from '../../../hooks/usePageConfig';
@@ -16,6 +17,8 @@ import './titlebar.css';
  * The left half of the desktop title row: room for the traffic lights (macOS) or the product logo
  * (Windows/Linux), then sidebar, back, forward, the location filter (local + cloud mode only) and search. The conversation title and its tools
  * continue the same row from WorkspaceHeader, aligned with the content card.
+ * It sits at the end of the document: drag regions add up in tree order whatever the z-index, so the sidebar and the
+ * header under it would otherwise swallow the clicks on these buttons (see styles/desktop-window.css).
  */
 export function DesktopTitlebar({ platform, canCollapse }: { platform: DesktopPlatform; canCollapse: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -48,7 +51,7 @@ export function DesktopTitlebar({ platform, canCollapse }: { platform: DesktopPl
     };
   }, []);
 
-  return <div ref={ref} className="jx-desktopTitlebar">
+  return createPortal(<div ref={ref} className="jx-desktopTitlebar">
     {platform === 'macos' ? <span className="jx-desktopTitlebarLights" /> : <img className="jx-desktopTitlebarLogo" src={logo} alt="" />}
     <IconButton label={collapsed ? t('展开侧边栏') : t('收起侧边栏')} icon={<PanelLeft />} disabled={!canCollapse} onClick={() => setCollapsed(!collapsed)} />
     <span className="jx-desktopTitlebarGap" />
@@ -56,7 +59,7 @@ export function DesktopTitlebar({ platform, canCollapse }: { platform: DesktopPl
     <IconButton label={t('前进')} icon={<ArrowRight />} disabled={!forward} onClick={() => window.history.forward()} />
     {dual && <LocationFilterButton />}
     <IconButton label={t('搜索对话')} icon={<Search />} onClick={openSearch} />
-  </div>;
+  </div>, document.body);
 }
 
 /** The router numbers its own history entries (history.state.idx, 0 = where the app was entered), so Back stops

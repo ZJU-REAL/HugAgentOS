@@ -358,7 +358,6 @@ def test_ce_startup_seams_and_compose_defaults_are_ce_safe():
         "${JX_EDITION:-ce}",
         "${AUTH_MODE:-session}",
         "${SSO_LOGIN_MODE:-local}",
-        "${SSO_EXCHANGE_MODE:-local}",
         "${VITE_EDITION:-ce}",
     ):
         assert expected in compose

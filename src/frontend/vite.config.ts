@@ -100,7 +100,8 @@ export default defineConfig(({ mode }) => {
           changeOrigin: true,
           rewrite: (path) => path.replace(/^\/api/, ''),
         },
-        '/mock-sso': {
+        // The backend renders the login page and handles both form posts.
+        '^/(login|register)(\\?|$)': {
           target: proxyTarget,
           changeOrigin: true,
         },

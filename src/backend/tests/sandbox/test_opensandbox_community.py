@@ -5,6 +5,8 @@ import builtins
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+from opensandbox.config import ConnectionConfig
+
 from core.sandbox.constants import ADMISSION_TOKEN_KEY
 from core.sandbox.providers.opensandbox.provider import OpenSandboxProvider
 
@@ -24,7 +26,7 @@ def test_community_api_session_can_create_without_enterprise_modules(monkeypatch
     create = AsyncMock(return_value=sandbox)
     monkeypatch.setattr(opensandbox.Sandbox, "create", create)
     provider = OpenSandboxProvider.__new__(OpenSandboxProvider)
-    provider._make_config = lambda: object()
+    provider._make_config = lambda: ConnectionConfig(domain="controller:8080", api_key="k" * 64)
     provider._image = "community-runtime:test"
     provider._ttl_s = 3600
     provider._repoint_execd_direct = AsyncMock()

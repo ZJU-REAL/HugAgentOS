@@ -83,7 +83,7 @@ python -c "import asyncio; from core.chat.home_suggestions import generate_for_u
 
 登录用户可从左下角 `?` 菜单的「问题反馈」打开表单，提交类型、严重度、标题、详细描述及最多 8 张截图；支持选择、拖入与粘贴图片。用户端点为 `/v1/feedbacks`，截图在提交前可移除，提交后作为反馈证据保留。
 
-`/config` 的「问题处置」通过 `/v1/admin/feedbacks` 提供分页筛选、详情查看、驳回、审核通过和失败重试。管理员先绑定 `owner/repository` 与具备 Issues 写权限的 GitHub Fine-grained PAT；令牌只保存在服务端，读取时仅返回脱敏提示。审核通过后，系统按“问题描述 / 反馈信息 / 截图”标准结构创建 GitHub Issue，并在反馈记录中保存仓库、Issue 编号和链接；远端失败时保留 `approved + failed` 状态供重试，幂等标记用于避免超时重试产生重复 Issue。
+`/config` 的「问题处置」通过 `/v1/admin/feedbacks` 提供分页筛选、详情查看、驳回、审核通过和失败重试。管理员先绑定 `owner/repository` 与具备 Issues 写权限的 GitHub Fine-grained PAT；令牌只保存在服务端，读取时仅返回脱敏提示。审核通过后，系统按“问题描述 / 反馈信息 / 截图”标准结构创建 GitHub Issue，并在反馈记录中保存仓库、Issue 编号和链接；远端失败时保留 `approved + failed` 状态供重试，幂等标记用于避免超时重试产生重复 Issue。截图归提交人所有，管理员通过 `GET /v1/admin/feedbacks/{feedback_id}/screenshots/{file_id}` 查看；Issue 里的截图链接也指向这个接口，需要用有后台权限的账号登录平台后才能打开。
 
 GitHub 绑定默认在此面板维护，也可用 `FEEDBACK_GITHUB_*` 环境变量作为 DB 未配置时的部署兜底，见 [环境变量参考](../deployment/environment-variables.md)。
 
@@ -172,7 +172,7 @@ GitHub 绑定默认在此面板维护，也可用 `FEEDBACK_GITHUB_*` 环境变�
 
 按《开源与商业化产品方案》第四章与路由注册表对齐：
 
-- **社区版（CE）保留**：`content.py` 内容块管理（品牌可定制）、`models.py` 模型管理、登录基础设施（`auth.py` 会话端点、mock SSO）。
+- **社区版（CE）保留**：`content.py` 内容块管理（品牌可定制）、`models.py` 模型管理、登录基础设施（`auth.py` 会话端点、登录页）。
 - **商业版（EE）**：完整内容管理面板（问题反馈处置 / 技能 / 插件 / 草稿 / 市场 / 知识库 / 子智能体 / 提示词 / MCP / 沙盒依赖，`content_admin`）、系统配置面板（服务配置 + 安全台，`system_config`）、审计与会话审查（`audit`）、团队计费与用量（`billing`）、用户 / 团队 / 注册码（`multi_tenancy`）。
 - `config_license`、`config_verify`、`auth` 显式豁免 License 守卫，保证「402 → 换证」的逃生通道始终可达。
 

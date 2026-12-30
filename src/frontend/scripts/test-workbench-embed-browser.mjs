@@ -67,7 +67,7 @@ let log = '';
 await withHttpServer(siteHandler, { port: 5256 }, () => withHttpServer(siteHandler, { port: 5255 }, async () => {
   const server = await startUvicornFixture({
     python: workbenchTestPython(root), app: 'tests.features.workbench.workbench_embed_http_fixture:app', port: 5254, attempts: 200, onLog: (c) => { log += c; },
-    env: { ...process.env, PYTHONPATH: 'src/backend', AUTH_MODE: 'mock', CONFIG_TOKEN: 'wb14-test-config', DATABASE_URL: 'sqlite:///' + resolve(scratch, 'http.db'), STORAGE_PATH: resolve(scratch, 'storage'), TMPDIR: scratch, WB14_BROWSER_OUTPUT: output },
+    env: { ...process.env, PYTHONPATH: 'src/backend', AUTH_MODE: 'remote', CONFIG_TOKEN: 'wb14-test-config', DATABASE_URL: 'sqlite:///' + resolve(scratch, 'http.db'), STORAGE_PATH: resolve(scratch, 'storage'), TMPDIR: scratch, WB14_BROWSER_OUTPUT: output },
   });
   try {
     await withPage({ contextOptions: {} }, async ({ page, context, errors }) => {

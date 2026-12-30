@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any, Optional
 
-from core.sandbox.constants import SANDBOX_HOME
+from core.sandbox.constants import EXECD_TOKEN_ENV, SANDBOX_HOME
 from core.sandbox.workspace.paths import WORKSPACE
 
 # The sandbox user. Matches the backend container's appuser and the image's ubuntu
@@ -192,10 +192,14 @@ def claim_command(path: str, layout: WorkspaceLayout) -> Optional[str]:
 
 
 def as_user(**options: Any):
-    """``RunCommandOpts`` that run a command as the sandbox user."""
+    """``RunCommandOpts`` that run a command as the sandbox user.
+
+    execd passes its own environment on, so its access token is blanked here.
+    """
     from opensandbox.models.execd import RunCommandOpts
 
-    return RunCommandOpts(uid=_UID, gid=_GID, **options)
+    envs = {**(options.pop("envs", None) or {}), EXECD_TOKEN_ENV: ""}
+    return RunCommandOpts(uid=_UID, gid=_GID, envs=envs, **options)
 
 
 def sandbox_user() -> tuple[int, int]:

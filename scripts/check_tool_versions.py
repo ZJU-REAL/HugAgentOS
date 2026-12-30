@@ -12,6 +12,7 @@ Usage: python scripts/check_tool_versions.py
 
 from __future__ import annotations
 
+import json
 import re
 import sys
 from pathlib import Path
@@ -29,6 +30,7 @@ EXPECTED = {
         "HIMALAYA_VERSION",
         "OFFICECLI_VERSION",
         "PLAYWRIGHT_VERSION",
+        "OPENYIDA_VERSION",
     ],
     "docker/sandbox/Dockerfile.cube-sandbox": [
         "DWS_VERSION",
@@ -36,12 +38,14 @@ EXPECTED = {
         "HIMALAYA_VERSION",
         "OFFICECLI_VERSION",
         "PLAYWRIGHT_VERSION",
+        "OPENYIDA_VERSION",
     ],
     "docker/sandbox/Dockerfile.script-runner": [
         "LARK_CLI_VERSION",
         "HIMALAYA_VERSION",
         "OFFICECLI_VERSION",
         "PLAYWRIGHT_VERSION",
+        "OPENYIDA_VERSION",
     ],
 }
 DESKTOP_REQUIREMENTS = "desktop/requirements-desktop.txt"
@@ -98,6 +102,15 @@ def main() -> int:
                 f"{DESKTOP_REQUIREMENTS}: playwright=={match.group(1)}, "
                 f"expected {versions['PLAYWRIGHT_VERSION']}"
             )
+
+    desktop_plugins = ROOT / "desktop/plugin-clis/package.json"
+    if desktop_plugins.is_file():
+        actual = json.loads(desktop_plugins.read_text(encoding="utf-8"))["dependencies"]["openyida"]
+        lockfile = desktop_plugins.with_name("package-lock.json")
+        lock = json.loads(lockfile.read_text(encoding="utf-8"))
+        locked = lock["packages"]["node_modules/openyida"]["version"]
+        if actual != versions["OPENYIDA_VERSION"] or actual != locked:
+            errors.append(f"{desktop_plugins.relative_to(ROOT)}: OpenYida pin differs")
 
     if errors:
         print("Tool versions drift from docker/tool-versions.env:", file=sys.stderr)

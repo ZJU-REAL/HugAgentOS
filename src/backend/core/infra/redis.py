@@ -56,6 +56,7 @@ def _client_options() -> dict:
     # that stays well above any BLOCK we issue.
     return {
         "url": settings.redis.url,
+        "password": settings.redis.password or None,  # redis-py lets the URL's own password win
         "decode_responses": True,
         "socket_timeout": settings.redis.socket_timeout,
         "socket_keepalive": True,
@@ -63,13 +64,20 @@ def _client_options() -> dict:
     }
 
 
-def create_sync_client():
+def create_sync_client(**overrides):
     """A synchronous client of the configured Redis, for code that runs on its own
     thread outside every event loop (the per-loop pools of :func:`get_redis` cannot
-    serve it). The caller owns and closes it."""
+    serve it). ``overrides`` replace the shared connection options. The caller owns
+    and closes it."""
     import redis
 
-    return redis.Redis.from_url(**_client_options())
+    return redis.Redis.from_url(**{**_client_options(), **overrides})
+
+
+def _url_without_credentials() -> str:
+    """The configured address for logs: no userinfo, no query (redis-py also reads
+    ``?password=`` there)."""
+    return settings.redis.url.partition("?")[0].rpartition("@")[2]
 
 
 def _get_pooled(
@@ -87,7 +95,7 @@ def _get_pooled(
         pools[loop] = client
         logger.info(
             "redis_pool_created",
-            url=settings.redis.url.split("@")[-1],  # hide password
+            url=_url_without_credentials(),
             socket_timeout=settings.redis.socket_timeout,
             backend="redis",
             role=role,

@@ -692,9 +692,9 @@ SQLite 初始化、归档、代理 HTTP 路由及源码测试不代替原生安�
 
 ### 插件账号连接与宜搭运行时
 
-完整桌面包携带 OpenYida 2026.7.12-1 与 desktop/plugin-clis/package-lock.json 锁定的依赖，
+完整桌面包携带 OpenYida 2026.12.25 与 desktop/plugin-clis/package-lock.json 锁定的依赖，
 复用 Playwright 随包 Node。构建时由 plugin-cli-runtime.py 使用 npm ci --ignore-scripts
 准备依赖；安装激活前在隔离 HOME/PATH 中运行真实 agent-capabilities 和模块导入检查。
 清单、脚本和依赖锁计入运行时指纹，已有客户端升级时替换旧运行时。
-本机 API 与 Bash 的 openyida 入口使用同一份私有包；Cookie 保存在当前本机用户的持久目录。
+本机 API 与 Bash 的 openyida 入口使用同一份私有包；OAuth 授权保存在当前本机用户的持久目录。
 混合模式插件详情可分别管理本机和云端连接，凭据不随能力同步。

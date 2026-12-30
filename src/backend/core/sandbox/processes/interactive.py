@@ -10,6 +10,7 @@ import zipfile
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
+from core.sandbox.constants import EXECD_TOKEN_HEADER
 from core.sandbox.processes.completion import interrupt_process
 from core.sandbox.protocol import ProcessRequest
 
@@ -70,6 +71,8 @@ async def endpoint(provider, chat_id, user_id, port):
             remote, control = urlsplit(url), urlsplit(connection.get_base_url())
             if (remote.scheme, remote.netloc) == (control.scheme, control.netloc):
                 headers = {**connection.headers, **headers}
+                # This port is served by code inside the sandbox, which must not learn execd's token.
+                headers.pop(EXECD_TOKEN_HEADER, None)
                 if connection.get_api_key():
                     headers.setdefault("OPEN-SANDBOX-API-KEY", connection.get_api_key())
             return url, headers

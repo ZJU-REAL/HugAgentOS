@@ -57,7 +57,6 @@ export interface Endpoint {
 // Groups are displayed in the order they first appear here.
 const CATEGORY_RULES: Array<{ test: RegExp; group: string }> = [
   { test: /^\/(login|register|logout)\b/,                    group: '认证与会话' },
-  { test: /^\/mock-sso(\/|$)/,                               group: '认证与会话' },
   { test: /^\/v1\/auth(\/|$)/,                               group: '认证与会话' },
   { test: /^\/v1\/me(\/|$)/,                                 group: '用户与个人中心' },
   { test: /^\/v1\/users(\/|$)/,                              group: '用户与个人中心' },

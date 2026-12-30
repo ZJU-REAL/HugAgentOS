@@ -1,4 +1,9 @@
-"""File download and preview API routes."""
+"""File download and preview API routes.
+
+Every route here needs a signed-in caller, resolved before the file is looked up, so a
+refused request does not tell whether the file exists. Visitors without an account use
+routes with a credential of their own, such as a chat share (``v1/chat_share_files.py``).
+"""
 
 import logging
 import os
@@ -48,11 +53,9 @@ def _load_artifact_item(file_id: str, db: Session) -> dict[str, Any]:
 
 
 def _record_audit(
-    *, user: Optional[UserContext], db: Session, action: str, file_id: str,
+    *, user: UserContext, db: Session, action: str, file_id: str,
     item: dict[str, Any], status: str, details: Optional[dict[str, Any]] = None,
 ) -> None:
-    if not user:
-        return
     try:
         AuditLogRepository(db).create({
             "user_id": user.user_id, "action": action, "resource_type": "artifact",
@@ -63,13 +66,9 @@ def _record_audit(
 
 
 def _authorize_access(
-    *, item: dict[str, Any], file_id: str, user: Optional[UserContext], db: Session, denied_action: str,
+    *, item: dict[str, Any], file_id: str, user: UserContext, db: Session, denied_action: str,
 ) -> None:
     metadata = item.get("metadata") or {}
-    if not user:
-        if metadata.get("source") == "local_project_reference":
-            raise HTTPException(status_code=401, detail="请先登录")
-        return
     if can_access_artifact_metadata(db, str(user.user_id), metadata):
         return
 
@@ -240,7 +239,7 @@ def download_file(
     request: Request = None,
     mode: str = Query("direct", description="Download mode: direct or presigned"),
     inline: bool = Query(False, description="If true, serve for inline display (Content-Disposition: inline)"),
-    user: Optional[UserContext] = Depends(require_auth(required=False)),
+    user: UserContext = Depends(require_auth()),
     db: Session = Depends(get_db),
 ):
     """下载由 Agent 生成的附件文件（支持 direct 直接下载或 presigned 签名 URL）。"""
@@ -276,7 +275,7 @@ def preview_file(
     file_id: str,
     background_tasks: BackgroundTasks,
     format: str = Query("pdf", description="Preview format, currently only pdf is supported"),
-    user: Optional[UserContext] = Depends(require_auth(required=False)),
+    user: UserContext = Depends(require_auth()),
     db: Session = Depends(get_db),
 ):
     """将 Office 文件经 LibreOffice 转为可在浏览器内联预览的 PDF。"""

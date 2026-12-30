@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from core.infra.ephemeral import LocalEphemeralState
+from core.sandbox.constants import EXECD_TOKEN_ENV
 from core.sandbox.errors import SandboxError
 from core.sandbox.protocol import ProcessRequest
 from features.evaluation.sandbox_provider import binding, process_guard as evaluation_process_guard
@@ -40,7 +41,7 @@ async def test_connect_only_same_box_no_secret_environment(setup):
     result = await provider.start_process(_req(item.session_id, "echo ok"), yield_time_ms=0)
     assert result["exit_code"] == 0
     connect.assert_awaited_once_with("exact-box")
-    assert not sandbox.commands.run.call_args.kwargs["opts"].envs
+    assert sandbox.commands.run.call_args.kwargs["opts"].envs == {EXECD_TOKEN_ENV: ""}
     assert await provider.get_file(item.session_id, "/app/a", user_id="alice") == b"file"
     connect.assert_awaited_once()
 

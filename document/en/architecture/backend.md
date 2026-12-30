@@ -31,7 +31,7 @@ Dependencies are one-directional: `api → orchestration → core`; `extensions/
 
 | File | Responsibility |
 |---|---|
-| `backend.py` | Auth backend abstraction: `AUTH_MODE=mock/remote` switch |
+| `backend.py` | Auth backend abstraction: `AUTH_MODE=session/remote` switch |
 | `password.py` | Local-account password hashing (Argon2id) |
 | `roles.py` | Single source of truth for team role constants |
 | `permissions_iface.py` | Permission interface layer — CE/EE seam C3; the CE tree swaps in a single-tenant implementation via overlay |
@@ -39,7 +39,7 @@ Dependencies are one-directional: `api → orchestration → core`; `extensions/
 | `sso.py` (Enterprise Edition, EE) | Enterprise SSO ticket-exchange client |
 | `invite.py` (Enterprise Edition, EE) | Invite-code generation and atomic consumption |
 | `team_permissions.py` / `project_permissions.py` / `chat_share_permissions.py` (Enterprise Edition, EE) | Permission resolution for team folders / projects / in-team chat sharing |
-| `mock_ticket_store.py` | Dev-only mock-SSO ticket store |
+| `login_ticket_store.py` | One-time ticket store for local-account login |
 
 ### core/llm — agents and models
 
@@ -186,7 +186,7 @@ CE routes live under `api/routes/v1/`; physically split commercial routes live u
 | Chat and streaming | `chats.py` (the SSE streaming entry point), `chat_runs.py`, `chat_shares.py`, `summary.py`, `classify.py`, `memories.py` |
 | Content and files | `content.py`, `file_upload.py`, `file_parse.py`, `artifacts.py`, `myspace_folders.py`, `kb.py` (+ `kb_models.py`, Pydantic models only), `projects.py` |
 | Capabilities and config | `catalog.py`, `models.py`, `config.py`, `marketplace.py`, `me_capabilities.py` (self-service capability center), `agents.py`, `plans.py`, `automations.py`, `meta.py` (edition / feature probe, unauthenticated) |
-| Users and auth | `users.py`, `me.py`, `api_keys.py`, `mock_sso.py` (dev) |
+| Users and auth | `users.py`, `me.py`, `api_keys.py`, `login.py` (login / registration pages) |
 | Console content management (Enterprise Edition, EE; backend of `/config`) | `admin_skills.py`, `admin_kb.py`, `admin_agents.py`, `admin_mcp_servers.py`, `admin_marketplace.py`, `admin_skill_drafts.py`, `admin_sandbox.py`, `admin_logs.py`, `admin_usage_logs.py`, `admin_billing.py`, `admin_chat_history.py` |
 | Console system configuration (Enterprise Edition, EE; backend of `/config`) | `config_users.py`, `config_teams.py`, `config_invites.py`, `config_security.py`, `config_verify.py`, `config_license.py`, `service_configs.py` |
 | Other Enterprise Edition (EE) | `auth.py` (SSO ticket exchange), `audit.py`, `team_files.py`, `data_sources.py`, `db_metadata.py`, `gateway_admin.py`, `gateway_anthropic.py` |

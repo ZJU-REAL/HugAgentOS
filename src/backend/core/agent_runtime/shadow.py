@@ -36,6 +36,7 @@ from core.harness.hooks import (
     find_hook_paused,
 )
 from core.harness.events import freeze_value, thaw_value
+from core.harness.registry.backend_calls import runs_in_backend
 
 logger = logging.getLogger(__name__)
 
@@ -189,6 +190,8 @@ class ShadowTools:
             self.journal.append({"tool_name": name, "args": args, "source": "blocked"})
             return _response(_HIDDEN_CHAT_TEXT)
         self.journal.append({"tool_name": name, "args": args, "source": "live"})
+        if runs_in_backend(args):
+            self.sandbox_used = True
         if name == "Bash":
             self.sandbox_used = True
             if self._drafts and not self._installed:

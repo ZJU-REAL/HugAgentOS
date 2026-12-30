@@ -235,7 +235,9 @@ Full list in the [environment variable reference](../deployment/environment-vari
 
 Related docs: [Agent skills](agent-skills.md) · [MCP tool system](mcp-tools.md) · [Projects & My Space](projects-myspace.md) · [Editions & licensing](../editions/overview.md)
 
-Each Docker OpenSandbox instance has its own bridge, joined only by the trusted backend and controller, with no published sandbox host ports. User isolation checks cover personal mounts, session permissions, and blocked access to another sandbox's execd.
+Docker OpenSandbox instances share the controller's configured container network. execd, the command service inside a sandbox, runs commands as root, so every sandbox has an access token of its own (`providers/opensandbox/access.py`), derived from the controller key and the sandbox's admission id. The backend sends it with every call; sandboxes cannot call each other, and user commands inside a sandbox never see it. Instance ports are published on the host's `127.0.0.1` only. The backend reaches sandboxes over the container network and through the controller, so nothing needs those ports, on one machine or several.
+
+Sandboxes created before this change have no token and keep the port binding they were created with; recreate them to apply it.
 
 ### Ownership checks during object mount recovery
 

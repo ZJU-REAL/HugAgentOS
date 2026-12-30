@@ -2,8 +2,11 @@
 import hashlib
 import json
 import math
+from agentscope.message import TextBlock
 from agentscope.tool import ToolBase
+from agentscope.tool._response import ToolChunk
 from agentscope.permission import PermissionBehavior, PermissionDecision
+from core.harness.registry.backend_calls import BackendCallError, backend_call
 from core.llm.mcp.deadline import InvocationBudget
 from core.llm.mcp.callbacks import CURRENT_CALL
 from core.llm.mcp.results import describe_error, error_result, is_timeout, poisons_session, tool_result
@@ -126,7 +129,18 @@ class RemoteTool(SessionTool):
         return PermissionDecision(behavior=PermissionBehavior.ALLOW if self.is_read_only else PermissionBehavior.ASK,
                                   message="MCP operation is subject to the run execution policy")
 
+    async def _call_in_backend(self, handler, kwargs):
+        self._require_open()
+        try:
+            result = await handler(self.name, kwargs, self.resource.session.cfg.get("headers") or {},
+                                   self.resource.interactions)
+        except BackendCallError as exc:
+            return error_result(str(exc), server=self.mcp_name)
+        return ToolChunk(content=[TextBlock(text=json.dumps(result, ensure_ascii=False, default=str))])
+
     async def call(self, **kwargs):
+        if (handler := backend_call(kwargs, self.resource.session.cfg.get("url"))) is not None:
+            return await self._call_in_backend(handler, kwargs)
         from core.harness.tool_call_context import CURRENT_TOOL_CALL_ID
         tool_call_id = CURRENT_TOOL_CALL_ID.get()
         interactions = self.resource.interactions

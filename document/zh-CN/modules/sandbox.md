@@ -225,7 +225,9 @@ artifact 送入沙盒、`Bash` 执行后 `/myspace` 写回同步；backend 与 s
 
 相关文档：[技能系统](agent-skills.md) · [MCP 工具系统](mcp-tools.md) · [个人空间](projects-myspace.md) · [版本与许可](../editions/overview.md)
 
-Docker OpenSandbox 每个实例独占一个 bridge；仅受信任的后端与控制器接入，不发布实例宿主端口。用户隔离验收同时检查个人挂载、会话权限及跨沙盒 execd 不可达。
+Docker OpenSandbox 的实例共用控制器配置的容器网络。沙箱里的命令服务 execd 以 root 执行命令，因此每个沙箱有自己的访问令牌（`providers/opensandbox/access.py`）：由控制器密钥和该沙箱的准入编号派生，后端每次调用都带上，沙箱之间互相不能调用，沙箱内的用户命令也拿不到令牌。实例端口只发布到宿主的 `127.0.0.1`；后端经容器网络和控制器访问沙箱，不使用这些端口，单机和多机部署都是如此。
+
+升级前创建的沙箱没有令牌，端口也保持创建时的绑定，重新创建后才生效。
 
 ### 对象挂载恢复的用户归属校验
 

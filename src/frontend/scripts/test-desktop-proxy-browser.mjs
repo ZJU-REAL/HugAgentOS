@@ -9,7 +9,19 @@ import { resolve } from 'node:path';
 // desktop/src/main/proxy started with the proxy unit tests' fake session, local server and shell.
 import { SHARED_DIR, startHarness } from '../../../desktop/test/unit/proxy/helpers.ts';
 import { appBootApiData, loadChromium, defaultExecutablePath } from './lib/browser-harness.mjs';
+import { swallowedByDragRegion } from './lib/drag-regions.mjs';
 const requests = [];
+/** Opens every title-bar menu in turn; returns the entries the window drag region covers. */
+async function coveredMenuEntries(page) {
+  const covered = [];
+  for (const label of await page.locator('.tb-menuLabel').all()) {
+    await label.click();
+    await page.locator('.tb-menuGroup.open .tb-item').first().waitFor();
+    covered.push(...await page.evaluate(swallowedByDragRegion, '.tb-item'));
+    await label.click();
+  }
+  return covered;
+}
 function upstream(kind) {
   const server = http.createServer((req, res) => {
     const path = new URL(req.url, 'http://upstream.test').pathname;
@@ -28,7 +40,7 @@ const cloud = upstream('cloud'), local = upstream('local');
 let browser, proxy, scratchWebDir;
 try {
   for (const server of [cloud, local]) await new Promise((done, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', done); });
-  const webDir = resolve('dist');
+  const webDir = resolve(process.env.DIST_DIR || 'dist');
   const paths = Object.fromEntries(['configDir', 'localDataDir', 'cacheDir', 'localServerRoot', 'localServerDataDir', 'capsRoot', 'resourceDir', 'webDir', 'homeDir', 'electronUserData'].map(key => [key, webDir]));
   // Linux (UOS) in local + cloud mode: the Windows chrome, the cloud plane and the bridged local plane.
   const harness = await startHarness({
@@ -71,6 +83,32 @@ try {
   assert.ok(requests.some(r => r.kind === 'local' && r.bridge === 'synthetic-bridge' && !r.cookie));
   assert.ok(requests.filter(r => r.kind === 'cloud').every(r => !r.bridge), 'local bridge never reaches cloud');
   console.log('PASS: built UI, real proxy authentication, readiness 503 → real SSE → local/cloud projects in sidebar');
+
+  // Clicks over the title row reach what the user sees there; the free parts of the row still move the window.
+  assert.deepEqual(await coveredMenuEntries(page), [], 'title-bar menus');
+  assert.deepEqual(await page.evaluate(swallowedByDragRegion), [], 'title row with the sidebar open');
+  await page.getByRole('button', { name: '收起侧边栏' }).click();
+  await page.getByRole('button', { name: '展开侧边栏' }).waitFor();
+  assert.deepEqual(await page.evaluate(swallowedByDragRegion), [], 'title row with the sidebar collapsed');
+  await page.getByRole('button', { name: '展开侧边栏' }).click();
+  await page.setViewportSize({ width: 900, height: 640 });
+  await page.locator('.jx-mobileMenuBtn:visible').click();
+  await page.waitForFunction(() => { const box = document.querySelector('.jx-sider').getBoundingClientRect(); return box.left === 0 && box.width > 0; });
+  assert.deepEqual(await page.evaluate(swallowedByDragRegion), [], 'sidebar drawer of a narrow window');
+  assert.notEqual(await page.locator('.jx-sider').evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)', 'the drawer hides the page under it');
+  await page.locator('.jx-sider').getByRole('button', { name: '搜索对话' }).click();
+  await page.locator('.jx-searchModal input').click();
+  await page.keyboard.press('Escape');
+  await page.locator('.jx-searchModal').waitFor({ state: 'hidden' });
+  // Pressing the dimmed page beside the drawer, title row included, closes it.
+  await page.mouse.click(700, 50);
+  await page.locator('.jx-mobileSidebarBackdrop').waitFor({ state: 'detached' });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.locator('.jx-desktopTitlebar').waitFor();
+  for (const row of ['#hugagent-titlebar', '.jx-frameTop', '.jx-desktopTitlebar']) {
+    assert.equal(await page.locator(row).first().evaluate(el => getComputedStyle(el).getPropertyValue('-webkit-app-region')), 'drag', row + ' moves the window');
+  }
+  console.log('PASS: menus, title row buttons and the narrow drawer are clickable over the window drag regions');
 
   await page.goto(proxy.origin + '/c/e2e-existing-chat');
   await page.locator('.jx-newChatBtn').waitFor();

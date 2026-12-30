@@ -17,7 +17,8 @@ register_credentials()
 
 from api import lifecycle as _lifecycle
 from api.lifecycle import lifespan
-from api.openapi import _build_custom_openapi, _docs_title
+from api.openapi import _build_custom_openapi
+from api.docs_routes import router as docs_router
 from api.health import router as health_router
 from api.json_rendering import render_json_in_handlers
 from api.middleware.cors import setup_cors
@@ -31,7 +32,6 @@ from api.routes.v1 import (
     EE_ROUTERS,
     iter_edition_routers,
     login_router,
-    mock_sso_router,
 )
 from core.config.settings import settings
 from core.harness.registry import load_extensions
@@ -39,38 +39,24 @@ from core.harness.registry import routers as extension_routers
 from core.infra.logging import get_logger
 from features.installed import INSTALLED_FEATURES
 from fastapi import FastAPI
-from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
 
 logger = get_logger(__name__)
 
 # The brand is not hard-coded: the title defaults to the env brand, and _custom_openapi plus the
-# custom docs routes below (hence docs_url/redoc_url=None) override it live from the admin config.
+# docs routes in api/docs_routes.py override it live from the admin config. FastAPI's own docs and
+# schema routes stay off (the three *_url=None): they would answer without a login.
 app = FastAPI(
     title=f"{settings.branding.product_name} API",
     description="Multi-agent system with MCP integration",
     version="0.1.0",
     docs_url=None,
     redoc_url=None,
+    openapi_url=None,
     lifespan=lifespan,
 )
 
 app.openapi = _build_custom_openapi(app)  # type: ignore[assignment]
-
-
-@app.get("/docs", include_in_schema=False)
-async def custom_swagger_ui_html():
-    return get_swagger_ui_html(
-        openapi_url=app.openapi_url or "/openapi.json",
-        title=_docs_title(),
-    )
-
-
-@app.get("/redoc", include_in_schema=False)
-async def custom_redoc_html():
-    return get_redoc_html(
-        openapi_url=app.openapi_url or "/openapi.json",
-        title=_docs_title(),
-    )
+app.include_router(docs_router)
 
 
 # Registration order is the reverse of execution order (later registrations sit
@@ -147,15 +133,8 @@ for _router, _feature in extension_routers():
 # Register static site catch-all after specific application data routes.
 app.include_router(sites_serve_router)
 
-# Unified login entry points: /login + /register (always on, coexisting with mock-sso)
+# Unified login entry points: /login + /register
 app.include_router(login_router)
-
-# Mock SSO pages (/mock-sso/*): the primary login in mock mode and a debug fallback in local
-# mode; never registered in pure remote production.
-_sso_login_mode = settings.sso.effective_login_mode
-if _sso_login_mode in ("mock", "local"):
-    app.include_router(mock_sso_router)
-    logger.info("mock_sso_router_registered", login_mode=_sso_login_mode)
 
 # Docker-free local mode: the process also hosts the frontend. Must be registered **after all
 # API routes**: the catch-all `/{full_path:path}` only takes unmatched GETs.

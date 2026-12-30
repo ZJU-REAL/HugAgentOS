@@ -14,9 +14,13 @@ from pathlib import Path
 EXPECTED = {
     "api/lifecycle.py": "6d6f437db5fc2de9645021fc8afdcd980883e1178b2d57737a4c9cb87ae738ba",
     "api/proxy.py": "a0f22b64dd5e9f2a045d4d8e6a66a2b118cd9addb934550224945f48b67e317e",
+    "services/docker/networking.py": "4381dae957afc90233b3a52f0759d13d0e0890986213e14e40806f8457b176ee",
+    "services/docker/port_allocator.py": "5c75a073ca8e9d662a584f11aef1337e7cd1f8e9653acaddaab8645daadffd59",
     "services/docker/docker_service.py": "0cf2ab543c44705a7118e08135f945f732699f74a76946f419d1a91460fbcf9f",
 }
 _SERVICE = "services/docker/docker_service.py"
+_PORTS = "services/docker/port_allocator.py"
+_NETWORKING = "services/docker/networking.py"
 LOOKUP = '''    def _owns_sandbox(self, container):
         """Resolve the actual Docker network namespace before checking ownership."""
         networks = container.attrs.get("NetworkSettings", {}).get("Networks", {})
@@ -156,6 +160,7 @@ def patched_sources(root: Path) -> dict[str, str]:
     patch_shared_lifecycle(sources)
     patch_durable_expirations(sources)
     patch_namespace_mounts(sources)
+    patch_loopback_ports(sources)
 
     source = add_imports(sources[_SERVICE],
         "from .mount_recovery import EPOCH as MOUNT_EPOCH\n"
@@ -174,6 +179,16 @@ async def ensure_space_mounts(sandbox_id: str, request: RecoveryRequest):
     for name, source in sources.items():
         ast.parse(source, filename=name)
     return sources
+
+
+def patch_loopback_ports(sources):
+    """Publish sandbox ports on this host's loopback only. The backend reaches sandboxes over
+    the container network, through this controller, so no other machine needs those ports."""
+    sources[_PORTS] = replace_once(sources[_PORTS],
+        'DOCKER_PUBLISH_HOST = "0.0.0.0"', 'DOCKER_PUBLISH_HOST = "127.0.0.1"')
+    for port, name in (("44772", "host_execd_port"), ("8080", "host_http_port")):
+        sources[_NETWORKING] = replace_once(sources[_NETWORKING],
+            f'"{port}": ("0.0.0.0", {name})', f'"{port}": ("127.0.0.1", {name})')
 
 
 def patch_namespace_mounts(sources):

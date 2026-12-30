@@ -155,8 +155,6 @@ CE_DEFAULT_ADMIN_CAPABILITIES: Dict[str, Any] = {
     "allowed_apps": "*",
 }
 
-# Development mock bearer token (core/auth/bearer, core/auth/backend).
-MOCK_TOKEN = "mock_token"
 # extra_data key holding admin-edited profile overrides (core/auth/user_profile, local_users).
 ADMIN_PROFILE_KEY = "admin_profile"
 

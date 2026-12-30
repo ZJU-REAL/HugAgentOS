@@ -1,4 +1,4 @@
-"""Isolated real HTTP fixture. Real routes/policy/DB; AUTH_MODE=mock only here.
+"""Isolated real HTTP fixture. Real routes/policy/DB; the user center is a stub.
 
 The runner must supply isolated DATABASE_URL, STORAGE_PATH, TMPDIR and CONFIG_TOKEN.
 Never run against a business database. There is deliberately no production lifespan.
@@ -13,6 +13,7 @@ from core.db import models  # noqa: F401
 from core.db.engine import Base, engine
 from fastapi import FastAPI, Response
 from fastapi.staticfiles import StaticFiles
+from tests.user_center_stub import install_user_center_stub
 
 if (
     "workbench-03" not in os.environ["DATABASE_URL"]
@@ -21,6 +22,7 @@ if (
     raise RuntimeError("Expected workbench-03 isolated data directories")
 Base.metadata.create_all(engine)
 app = FastAPI()
+install_user_center_stub(app, anonymous_as="fixture")
 app.include_router(router, prefix="/api")
 app.include_router(content_router, prefix="/api")
 

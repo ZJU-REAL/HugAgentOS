@@ -275,7 +275,7 @@ openyida data query form \
 |------|------|------|
 | field is null | 字段 ID 不存在 | 检查字段 ID 是否正确 |
 | 暂时不支持其他类型Field | type 值错误 | 检查 type 是否为正确的值 |
-| csrf校验失败 | 登录态过期 | 重新登录获取新 Cookie |
+| csrf校验失败 | 登录态过期 | 从插件重新授权后再试 |
 | 平台未知异常 | 应用/表单不存在 | 检查 appType 和 formUuid |
 
 ---

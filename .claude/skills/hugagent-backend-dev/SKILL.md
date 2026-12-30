@@ -155,7 +155,7 @@ async def refresh(item_id: str, user: UserContext = Depends(get_current_user)):
 |---|---|---|
 | `require_system_settings` | CONFIG_TOKEN 或系统设置权限 | 系统级设置 |
 
-`get_current_user` 优先级：桌面桥接 → Cookie session → API Key（`sk-jx-...`）→ mock/remote Bearer（`core/auth/bearer.py` 异步校验 +
+`get_current_user` 优先级：桌面桥接 → Cookie session → API Key（`sk-jx-...`）→ remote Bearer（`core/auth/bearer.py` 异步校验 +
 共享 TTL 缓存；`AUTH_MODE=session` 时不接受 Bearer）。
 
 ---

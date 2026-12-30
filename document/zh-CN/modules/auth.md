@@ -1,26 +1,25 @@
 # 认证与权限
 
-> 最后更新：2026-07-21
+> 最后更新：2026-12-28
 
-HugAgentOS 的认证与权限体系覆盖三条互相独立的链路：**终端用户认证**（本地账号 / Mock SSO / 企业 SSO / 个人 API-Key）、**管理凭证**（`CONFIG_TOKEN` Bearer 令牌与 `can_system_config` 能力位）以及**资源级权限**（团队文件、项目、会话分享的细粒度访问控制）。整套实现集中在 `src/backend/core/auth/`，FastAPI 依赖注入入口在 `src/backend/api/deps.py`。
+HugAgentOS 的认证与权限体系覆盖三条互相独立的链路：**终端用户认证**（本地账号 / 企业 SSO / 个人 API-Key）、**管理凭证**（`CONFIG_TOKEN` Bearer 令牌与 `can_system_config` 能力位）以及**资源级权限**（团队文件、项目、会话分享的细粒度访问控制）。整套实现集中在 `src/backend/core/auth/`，FastAPI 依赖注入入口在 `src/backend/api/deps.py`。
 
 社区版（CE）以单用户 / 单租户为中心；团队、邀请码、企业 SSO 等组织级能力属**商业版（EE）**，通过路由注册表（`api/routes/v1/__init__.py`）与 License 能力位双重门控，详见 [版本与授权](../editions/overview.md)。
 
 ## 认证模式（AUTH_MODE）
 
-`AUTH_MODE` 环境变量决定后端如何校验请求身份，由 `core/auth/backend.py` 实现。实际支持**三种**模式（而非常见文档所写的两种）：
+`AUTH_MODE` 环境变量决定后端如何校验请求身份，由 `core/auth/backend.py` 实现。支持两种模式，其他值会拒绝启动：
 
 | 模式 | 适用场景 | 校验方式 |
 |---|---|---|
-| `mock`（默认） | 本地开发 | 任意 Bearer token 即视为该用户名登录；无 token 时注入默认开发用户（`AUTH_MOCK_USER_ID` / `AUTH_MOCK_USERNAME`） |
 | `remote` | 对接外部用户中心（历史模式） | 携带 Bearer token 调用 `{AUTH_API_URL}/verify` 远端校验，带重试（`AUTH_RETRY_COUNT`）与超时（`AUTH_API_TIMEOUT`） |
-| `session` | 生产主路径（SSO 票据登录） | 校验 `jx_session` Cookie 对应的 Redis 会话；**不接受**普通 Bearer token |
+| `session`（默认） | 本地账号与 SSO 票据登录 | 校验 `jx_session` Cookie 对应的 Redis 会话；**不接受**普通 Bearer token |
 
 `get_current_user`（`core/auth/backend.py`）的判定优先级在所有模式下一致：
 
 1. **Cookie 会话**（`jx_session` → Redis 查询）——任何模式下优先；Cookie 存在但会话过期时直接返回 401（code `30003`），不降级。
 2. **个人 API-Key**（`sk-jx-` 前缀 Bearer）——所有模式下有效；形似 API-Key 但校验失败时一律 401，绝不静默降级为匿名。
-3. **Bearer token**——`session` 模式下拒绝；`mock` / `remote` 模式下分别走 mock 校验 / 远端 `verify`。
+3. **Bearer token**——`session` 模式下拒绝；`remote` 模式下走远端 `verify`。
 
 401 响应统一携带 `login_url`（由 `settings.sso.effective_login_url` 按部署模式自动推导），前端据此跳转登录页。
 
@@ -28,13 +27,15 @@ HugAgentOS 的认证与权限体系覆盖三条互相独立的链路：**终端�
 
 ### 本地账号（社区版默认）
 
-`LOCAL_AUTH_ENABLED=true`（默认开启）时，`api/routes/v1/mock_sso.py` 中的 `login_router` 提供统一登录页。全新 CE 数据库只会创建一个本地管理员：默认账号和初始密码均为 `admin`，首次登录必须立即修改密码。如果一键安装已通过引导创建了自定义管理员，则保留该唯一账号，不再追加 `admin`。
+`LOCAL_AUTH_ENABLED=true`（默认开启）时，`api/routes/v1/login.py` 提供统一登录页。全新 CE 数据库只会创建一个本地管理员：默认账号和初始密码均为 `admin`，首次登录必须立即修改密码。如果一键安装已通过引导创建了自定义管理员，则保留该唯一账号，不再追加 `admin`。
 
 - `GET /login` — CE 仅渲染登录表单，不显示注册入口
 - `POST /login` — 账号密码登录提交
 - `POST /register` — CE 始终拒绝自助注册；其他版本可由 `page_config.auth.allow_register` 控制
 
-密码哈希在 `core/auth/password.py`，最小长度由 `PASSWORD_MIN_LENGTH`（默认 8）控制。本地账号存储于 `local_users` 表（`core/db/models` 的 `LocalUser`），与影子用户表一对一关联。CE 同时关闭已知 Mock 账号和 `?auto=` 免密捷径；它们只能在非 CE 且明确设置 `SSO_LOGIN_MODE=mock` 的开发环境使用。
+密码哈希在 `core/auth/password.py`，最小长度由 `PASSWORD_MIN_LENGTH`（默认 8）控制。本地账号存储于 `local_users` 表（`core/db/models` 的 `LocalUser`），与影子用户表一对一关联。登录或注册成功后，后端签发一次性票据（`core/auth/login_ticket_store.py`，5 分钟内有效、只能用一次），带 `?ticket=...` 跳回应用，应用再用它换取会话。`redirect` 参数只取路径，且只能是应用自己的页面：外部地址、已发布站点（`/site/`）、文件和接口路径都会改为回到首页，避免票据泄露。
+
+系统没有内置测试账号，也没有免密入口。开发环境同样需要登录：用 `CONFIG_TOKEN` 进入 `/config` 创建账号。
 
 ### CE 首次初始化
 
@@ -56,17 +57,6 @@ HugAgentOS 的认证与权限体系覆盖三条互相独立的链路：**终端�
 一键安装器的终端 `hugagent-server onboard` 已经完成账号和模型配置，因此成功结束时会写入
 同一个完成标记，不会再重复显示网页向导。
 
-### Mock SSO（开发联调）
-
-`SSO_MOCK_ENABLED=true` 时注册 `/mock-sso/*` 路由（`api/routes/v1/mock_sso.py`），模拟外部统一登录系统的完整票据流：
-
-```
-GET  /mock-sso/login            → 生成一次性 ticket 并带 ?ticket=... 重定向回应用
-POST /mock-sso/ticket/exchange  → 校验 ticket，返回用户信息
-```
-
-票据存储在进程内的 `core/auth/mock_ticket_store.py`，供 `edition_ee/auth/sso.py` 在 mock 模式下消费。手工验证流程：浏览器打开 `http://localhost:3001/mock-sso/login?redirect=/`。
-
 ### 企业 SSO（商业版 EE）
 
 生产 SSO 走 ticket 交换流程，由 `edition_ee/auth/sso.py` 实现，**受 License 能力位 `Feature.SSO` 门控**：
@@ -75,7 +65,7 @@ POST /mock-sso/ticket/exchange  → 校验 ticket，返回用户信息
 - `GET /v1/auth/sso/authorize-url` — 代理 SSO 提供方的 OAuth 授权地址，路由级挂 `requires_feature(Feature.SSO)`
 - `GET /v1/auth/session/check` / `POST /v1/auth/logout` — 会话检查与注销（基础设施，不受 License 限制）
 
-`SSO_EXCHANGE_MODE` 区分真实模式（`GET {SSO_TICKET_EXCHANGE_URL}?{callback_param}={credential}`）与 mock 模式；`SSO_CALLBACK_PARAM` 支持 `ticket`（旧版）与 `code`（OAuth2 风格的省级新版 SSO）两种参数名。
+本平台签发的登录票据在本地核销；其他凭据通过 `GET {SSO_TICKET_EXCHANGE_URL}?{callback_param}={credential}` 交换。`SSO_CALLBACK_PARAM` 支持 `ticket`（旧版）与 `code`（OAuth2 风格的省级新版 SSO）两种参数名。
 
 SSO 提供方响应必须是 JSON 对象，且成功码必须为有限数值 0（包括 0.0；布尔值不算成功码）。无效 JSON、响应结构或登录/注销地址结构返回受控错误。网络异常、响应正文和提供方错误消息不进入日志或浏览器响应；SSO 客户端日志不保留任何票据字节。此检查保留 ticket / code 交换及已支持的用户信息格式。
 
@@ -87,7 +77,7 @@ SSO 提供方响应必须是 JSON 对象，且成功码必须为有限数值 0�
 - TTL 由 `SESSION_TTL_HOURS` 控制（默认 8 小时）
 - `SESSION_STORE_TYPE=memory` 时可退化为进程内字典（无 Redis 的最小部署）
 
-> CE 派生树物理不含 `core/auth/session.py` 时，`backend.py` 的 Cookie 解析会安静短路到 Bearer / mock 路径（接缝 C5）。
+> CE 派生树物理不含 `core/auth/session.py` 时，`backend.py` 的 Cookie 解析会安静短路到 Bearer 路径（接缝 C5）。
 
 ## 用户体系
 
@@ -196,10 +186,10 @@ Key 形如 `sk-jx-...`，在**所有 AUTH_MODE 下**都可作为 Bearer 调用�
 
 | 主题 | 路径 |
 |---|---|
-| 认证后端（三种模式 + 判定优先级） | `src/backend/core/auth/backend.py` |
+| 认证后端（两种模式 + 判定优先级） | `src/backend/core/auth/backend.py` |
 | 会话管理（Redis） | `src/backend/core/auth/session.py` |
 | SSO 票据交换 | `src/backend/edition_ee/auth/sso.py`、`src/backend/edition_ee/routes/auth.py` |
-| Mock SSO / 本地登录注册页 | `src/backend/api/routes/v1/mock_sso.py`、`src/backend/core/auth/mock_ticket_store.py` |
+| 本地登录注册页 | `src/backend/api/routes/v1/login.py`、`src/backend/core/auth/login_ticket_store.py` |
 | 密码哈希 | `src/backend/core/auth/password.py` |
 | 权限接口层（CE/EE 接缝） | `src/backend/core/auth/personal_permissions_iface.py` |
 | 团队角色 / 文件权限（EE） | `src/backend/edition_ee/constants.py`、`src/backend/edition_ee/auth/roles.py`、`src/backend/edition_ee/auth/team_permissions.py` |

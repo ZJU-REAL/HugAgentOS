@@ -118,10 +118,11 @@
   .jx-moduleRail .jx-moduleButton{height:30px;}
 }
 
-/* 手机抽屉 */
+/* 手机抽屉。层级低于 antd 弹窗（1000），从抽屉里打开的搜索、设置和确认框才在它上面 */
+.jx-mobileSidebarBackdrop{display:none;}
 @media (max-width:960px){
-  .jx-mobileSidebarBackdrop{display:block;position:fixed;inset:0;z-index:1001;padding:0;border:0;background:rgba(0,0,0,.28);/* dark-ok: scrim is black in both themes */}
-  .jx-appShell>.jx-sider.ant-layout-sider{position:fixed;inset:0 auto 0 0;z-index:1002;width:min(320px,calc(100vw - 40px)) !important;min-width:0 !important;max-width:none !important;height:100dvh;padding:var(--jx-safe-t,0) 0 var(--jx-safe-b,0) var(--jx-safe-l,0);box-sizing:border-box;box-shadow:var(--shadow-floating);transition:transform var(--motion-duration-normal) var(--motion-ease-standard),visibility var(--motion-duration-normal);}
+  .jx-mobileSidebarBackdrop{display:block;position:fixed;inset:0;z-index:900;padding:0;border:0;background:rgba(0,0,0,.28);/* dark-ok: scrim is black in both themes */}
+  .jx-appShell>.jx-sider.ant-layout-sider{position:fixed;inset:0 auto 0 0;z-index:901;width:min(320px,calc(100vw - 40px)) !important;min-width:0 !important;max-width:none !important;height:100dvh;padding:var(--jx-safe-t,0) 0 var(--jx-safe-b,0) var(--jx-safe-l,0);box-sizing:border-box;box-shadow:var(--shadow-floating);transition:transform var(--motion-duration-normal) var(--motion-ease-standard),visibility var(--motion-duration-normal);}
   .jx-appShell>.jx-sider.ant-layout-sider-collapsed{transform:translateX(-100%);visibility:hidden;box-shadow:none;}
   .jx-moduleSidebarHeader{height:48px;}
   .jx-sider .jx-sideAction,.jx-sideFooter--row .jx-moduleButton{width:40px;height:40px;}

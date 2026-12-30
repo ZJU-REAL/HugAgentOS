@@ -60,7 +60,7 @@ The backend runs several parallel authentication mechanisms, each covering a dif
 |---|---|---|---|
 | **Session cookie** | `Cookie: jx_session=<token>` (set automatically on login) | All end-user-facing `/v1/*` endpoints (chats, projects, kb, memories, …) | `get_current_user`: cookie → Redis session lookup |
 | **Personal API key** | `Authorization: Bearer sk-jx-...` | Same user identity as a session cookie; intended for scripts / third-party integrations | Recognized by the `sk-jx-` prefix; plaintext returned only once at creation, DB stores SHA256 only (`core/auth/api_keys.py`); self-managed at `/v1/me/api-keys` |
-| **Bearer token (mock/remote mode)** | `Authorization: Bearer <token>` | `AUTH_MODE=mock` (development: any token, or none, resolves to the mock user) or `remote` (verified against the user center) | Fallback branch of `get_current_user`; not accepted under `AUTH_MODE=session` |
+| **Bearer token (remote mode)** | `Authorization: Bearer <token>` | `AUTH_MODE=remote` (verified against the user center) | Fallback branch of `get_current_user`; not accepted under `AUTH_MODE=session` |
 | **CONFIG_TOKEN** | `Authorization: Bearer <CONFIG_TOKEN>`, or a session cookie of a user with the `can_system_config` capability (implied by `super_admin`) | `/config` console backend: content management (`/v1/admin/skills`, `/v1/admin/kb`, …, content-block write endpoints, prompt snapshot export/import `/v1/content/prompts/export|import`) and system configuration (`/v1/config/*`, `/v1/models`, `/v1/service-configs`, `/v1/admin/*` observability endpoints) | `require_config` (env var `CONFIG_TOKEN`) |
 | **BACKEND_INTERNAL_TOKEN** | `Authorization: Bearer <token>` | Internal site, browser and security-tool service calls; requests are rejected when unset | `features/sites/api/internal_site_auth.py`, `internal_security.py` |
 
@@ -328,9 +328,8 @@ The last column is the license feature flag declared in `EE_ROUTERS`; `—` mean
 | Module | Prefix | Representative endpoints | Auth | Notes |
 |---|---|---|---|---|
 | `api/health.py` | `/` | `GET /health`, `/ready`, `/live` | Public | Health checks |
-| `api/routes/files.py` | `/files` | `GET /{file_id}` (download), `GET /{file_id}/preview` | Per file ownership | Generated-file delivery |
-| `api/routes/v1/mock_sso.py` (`login_router`) | `/` | `GET/POST /login`, `POST /register` | Public | Local account login/registration (always registered) |
-| `api/routes/v1/mock_sso.py` (`mock_sso_router`) | `/mock-sso` | `GET/POST /login`, `POST /ticket/exchange` | Public | Mock SSO pages; registered only in `mock`/`local` login modes |
+| `api/routes/files.py` | `/files` | `GET /{file_id}` (download), `GET /{file_id}/preview` | Signed in with access to the file (401 otherwise) | Generated-file delivery |
+| `api/routes/v1/login.py` | `/` | `GET/POST /login`, `POST /register` | Public | Local account login/registration (always registered) |
 
 ## Versioning & Compatibility
 

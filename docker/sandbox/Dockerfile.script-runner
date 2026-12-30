@@ -55,12 +55,9 @@ RUN npm install -g firecrawl-cli
 ARG LARK_CLI_VERSION=1.0.78
 RUN npm install -g @larksuite/cli@${LARK_CLI_VERSION} @larksuite/whiteboard-cli@^0.2.11
 
-# openyida（宜搭低代码平台官方 CLI）——yida 插件技能靠它运行（Bash(openyida *)）。
-# 登录态不烤进镜像：cookie 落工作目录 .cache/ 下，由 compose 把
-# ${HOST_STORAGE_PATH}/yida_cache/__shared__/workspace 挂到 /home/ubuntu/yida-workspace。
-# ⚠️ script-runner 是全部署共享容器，宜搭登录态为**整个部署共享**（单用户/开发环境适用；
-# 多用户生产请用 opensandbox/cube，两者按会话 user_id 隔离）。版本与 yida 技能包对齐。
-RUN npm install -g openyida@2026.7.12-1
+# OpenYida OAuth CLI. Canonical version: docker/tool-versions.env.
+ARG OPENYIDA_VERSION=2026.12.25
+RUN npm install -g --ignore-scripts openyida@${OPENYIDA_VERSION}
 
 # himalaya（电子邮箱 CLI）——email 插件的 email 技能靠它运行（Bash(himalaya *)）。
 # 静态二进制，无运行时依赖。凭据是用户自填的 config.toml，不烤进镜像。

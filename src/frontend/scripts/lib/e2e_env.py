@@ -33,7 +33,6 @@ def run_e2e_cli(
     conf = (
         f"server {{ listen 80; root /usr/share/nginx/html; index index.html; "
         f"location / {{ try_files $uri $uri/ /index.html; }} "
-        f"location /mock-sso/ {{ proxy_pass http://{backend_alias}:3001/mock-sso/; }} "
         f"location /login {{ proxy_pass http://{backend_alias}:3001; }} "
         f"location /api/ {{ proxy_pass http://{backend_alias}:3001/; proxy_buffering off; proxy_read_timeout 180s; client_max_body_size 50m; }} }}"
     )
@@ -66,9 +65,7 @@ def run_e2e_cli(
         _docker(*common, *model_extra_args, "--name", names[2], "--network-alias", "model", "--entrypoint", "python", "-v", f"{_ROOT / 'src/frontend/scripts' / model_script}:/tmp/model.py:ro", "hugagent-backend", "/tmp/model.py")
         env = {
             "DATABASE_URL": "sqlite:////app/storage/e2e.db", "AUTH_MODE": "session",
-            "LOCAL_AUTH_ENABLED": "false", "SSO_MOCK_ENABLED": "true",
-            "SSO_LOGIN_MODE": "mock", "SSO_EXCHANGE_MODE": "mock",
-            "MOCK_SSO_APP_BASE": f"http://localhost:{frontend_port}",
+            "LOGIN_APP_BASE": f"http://localhost:{frontend_port}",
             "SESSION_STORE": "memory", "SESSION_COOKIE_SECURE": "false",
             "REDIS_URL": "redis://redis:6379/0", "JX_EDITION": "ee",
             "JX_LICENSE_REQUIRED": "false", "MEM0_ENABLED": "false",
@@ -90,10 +87,13 @@ def run_e2e_cli(
             raise RuntimeError("Isolated backend did not become ready; inspect its logs.")
         seed = (
             "from core.db.engine import SessionLocal\n"
+            "from core.auth.local_users import LocalUserService\n"
             "from core.models.repository import create_provider, assign_role\n"
             "with SessionLocal() as db:\n"
             f"    provider = create_provider(db, display_name='Component E2E', provider_type='chat', base_url='http://model:8081/v1', api_key='e2e-placeholder', model_name={model_name!r}, extra_config={{'api_protocol':'chat_completions','supports_thinking':True,'context_length':32000}})\n"
             "    assert assign_role(db, 'main_agent', provider.provider_id, updated_by='component-e2e')\n"
+            "    created = LocalUserService(db).create_by_admin('e2e_user', 'e2e-Password-1')\n"
+            "    assert created.ok, created.message\n"
         )
         subprocess.run(["docker", "exec", "-i", names[1], "python", "-"], input=seed, text=True, check=True)
         _docker(*common, "--name", names[0], "-p", f"127.0.0.1:{frontend_port}:80", "--entrypoint", "nginx", "-v", f"{html_root}:/usr/share/nginx/html:ro", "-v", f"{work / 'nginx.conf'}:/etc/nginx/conf.d/default.conf:ro", "hugagent-frontend", "-g", "daemon off;")

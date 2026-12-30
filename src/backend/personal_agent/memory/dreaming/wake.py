@@ -12,7 +12,7 @@ import threading
 import time
 
 from core.config.settings import settings
-from core.infra.redis import get_redis, redis_configured
+from core.infra.redis import create_sync_client, get_redis, redis_configured
 
 KEY = "jx:pa_dreaming_wake"
 log = logging.getLogger(__name__)
@@ -29,8 +29,7 @@ def notify():
         except RuntimeError: pass   # a closed loop no longer waits
     if not redis_configured(): return
     try:
-        import redis
-        client = redis.Redis.from_url(settings.redis.url, socket_timeout=2, socket_connect_timeout=2)
+        client = create_sync_client(socket_timeout=2, socket_connect_timeout=2)
         try:
             client.rpush(KEY, "1")
             client.expire(KEY, 3600)

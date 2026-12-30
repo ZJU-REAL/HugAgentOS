@@ -48,13 +48,70 @@ OpenSandbox 保留会话文件与快照；每次 Python/JS 命令启动独立进
 
 | 服务 | 容器名 | 镜像 / 构建 | 端口（宿主→容器） | 作用 |
 |---|---|---|---|---|
-| `postgres` | hugagent-postgres | `postgres:15-alpine` | `${POSTGRES_HOST_PORT:-5432}:5432` | 主关系库（业务数据、content_blocks、用量日志） |
-| `redis` | hugagent-redis | `redis:7-alpine` | `${REDIS_HOST_PORT:-6380}:6379` | 会话存储、流式 follower（Redis Streams）、限流 |
-| `backend` | hugagent-backend | `docker/Dockerfile`（target `production`） | `${BACKEND_HOST_PORT:-3001}:${BACKEND_PORT:-3001}` | FastAPI 应用；启动时自动跑 alembic 迁移 |
+| `postgres` | hugagent-postgres | `postgres:15-alpine` | `${INTERNAL_BIND_IP:-127.0.0.1}:${POSTGRES_HOST_PORT:-5432}:5432` | 主关系库（业务数据、content_blocks、用量日志） |
+| `redis` | hugagent-redis | `redis:7-alpine` | `${INTERNAL_BIND_IP:-127.0.0.1}:${REDIS_HOST_PORT:-6380}:6379` | 会话存储、流式 follower（Redis Streams）、限流 |
+| `backend` | hugagent-backend | `docker/Dockerfile`（target `production`） | `${INTERNAL_BIND_IP:-127.0.0.1}:${BACKEND_HOST_PORT:-3001}:${BACKEND_PORT:-3001}` | FastAPI 应用；启动时自动跑 alembic 迁移 |
 | `mcp` | hugagent-mcp | `docker/Dockerfile`（target `mcp`） | 无对外端口 | CE 启动通用 MCP 进程；EE 另启动数据库查询等商业 MCP。backend 经 `http://mcp:91XX/mcp/` 调用 |
 | `frontend` | hugagent-frontend | `src/frontend/Dockerfile` | `${FRONTEND_PORT:-3002}:80` | nginx 托管前端静态资源 + `/api` 反代到 backend |
 
 `BACKEND_PORT` 是容器内的监听端口，nginx、MCP 和健康检查都依赖它，通常保持 `3001`。如果宿主机端口已被占用，只调整 `BACKEND_HOST_PORT`、`POSTGRES_HOST_PORT` 或 `REDIS_HOST_PORT`，不要改容器内端口。例如可将后端公开到 `13003`，同时保持容器内的 `3001`。
+
+### 宿主端口与 Redis 密码
+
+除前端外，所有宿主端口（PostgreSQL、Redis、后端、OpenSandbox、LiteLLM、Milvus、Neo4j）都绑定
+`INTERNAL_BIND_IP`，默认 `127.0.0.1`，即只有宿主机自己能连。浏览器、桌面客户端和 API 调用方走前端端口
+（`FRONTEND_PORT`，nginx 反代 `/api`），容器之间用服务名互访，都不依赖这些端口。
+
+以下情况默认绑定不可达，需要调整：
+
+| 谁要访问 | 做法 |
+|---|---|
+| 其他机器直连后端或数据库（例如 `VITE_API_BASE_URL` 指向 `:3001`） | 首选改走前端端口的 `/api`。必须直连时把 `INTERNAL_BIND_IP` 设为内网网卡的 IPv4 地址，并用防火墙限制来源 |
+| 不在 compose 网络里的容器或沙箱回连后端 | Linux 上宿主网关地址（`host.docker.internal`）到不了绑定在 `127.0.0.1` 的端口。用前端端口：`HOST_GATEWAY_API_URL` 默认已是 `http://host.docker.internal:${FRONTEND_PORT}/api`；沙箱解析不了该域名时设 `JOB_CALLBACK_URL=http://<宿主内网 IP>:3002/api` |
+| 远程沙箱里的个人智能体云电脑 | `PERSONAL_AGENT_CLI_SERVER=http://<应用机内网 IP>:3002/api` |
+| 应用机连接独立的数据机或沙箱机 | 在被连接的那台机器上设 `INTERNAL_BIND_IP=<内网 IP>`，防火墙只放行应用机 |
+
+`INTERNAL_BIND_IP` 对上述端口一起生效。只想放开其中一个时，把它写进叠加的 compose 文件，例如
+`ports: ["10.0.0.5:3001:3001"]`；compose 会合并端口列表，本机绑定仍然保留。
+
+Redis 存放登录会话，必须设置 `REDIS_PASSWORD`；为空时 `docker compose` 的命令会直接报错。
+后端和 MCP 单独接收该变量，连接时原样发送，密码含 `@`、`/`、`#` 等字符也不需要编码，不要再拼进
+`REDIS_URL`。在 `.env` 里，含 `$`、`#` 或空格的值要用单引号包住。使用外部 Redis 时设置
+`REDIS_URL`，并把 `REDIS_PASSWORD` 填成那个 Redis 的密码；如果 `REDIS_URL` 自带密码，以 URL
+里的为准，但 `REDIS_PASSWORD` 仍不能为空。
+
+#### 已有部署升级
+
+1. 生成密码并写入 `.env`（该行已存在时改为直接编辑）：
+
+   ```bash
+   echo "REDIS_PASSWORD=$(openssl rand -hex 32)" >> .env
+   ```
+
+2. 确认没有其他机器依赖 `3001`、`5432`、`6380`、`8910` 等端口；有的话按上表处理。
+   `VITE_API_BASE_URL` 指向后端端口的部署，改为留空后需要重新构建前端。
+
+3. 更新代码并重建受影响的容器。后端代码与 compose 配置要一起更新，旧版后端不识别 `REDIS_PASSWORD`：
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+   配置变化的 PostgreSQL、Redis、后端、MCP 和 OpenSandbox 会被重新创建，期间服务短暂中断，
+   正在进行的对话会被打断；请在空闲时段执行。
+
+4. 检查：
+
+   ```bash
+   docker compose exec redis env -u REDISCLI_AUTH redis-cli ping   # 应返回 NOAUTH
+   curl http://localhost:3002/api/ready                            # 应显示 "redis": true
+   docker compose ps                                               # 除前端外应为 127.0.0.1:…
+   ```
+
+用户不需要重新登录：会话保存在 `redis_data` 卷中，重建容器不会清除。以后更换密码也是修改 `.env` 后重复第 3 步。
+
+Redis 端口曾经暴露给不可信网络时，已有会话可能已经泄露。这种情况应在升级后清空 Redis，让所有用户重新登录：
+`docker compose exec redis redis-cli FLUSHALL`。它同时会清除进行中的对话流和已生成的分享链接。
 
 CE 在空数据库首次启动时会全局安装并启用 `automation`、
 `skill-manager` 和 `sites` 三个插件，所有用户可直接使用，无需分别前往
@@ -67,7 +124,7 @@ CE 在空数据库首次启动时会全局安装并启用 `automation`、
 |---|---|---|---|---|
 | `script-runner` | `script_runner` | hugagent-script-runner | `docker/sandbox/Dockerfile.script-runner` | 轻量沙箱：1 GB 内存 / 1 CPU / read-only rootfs + tmpfs，技能目录只读挂载到 `/workspace/skills` |
 | `opensandbox-config-init` | `opensandbox` | hugagent-opensandbox-config-init | `python:3.12-alpine` | 一次性 init：把 `docker/opensandbox-server/opensandbox-config.toml.tpl` 中的 `@@HOST_REPO_PATH@@` / `@@HOST_STORAGE_PATH@@` 渲染进 named volume `opensandbox_config` |
-| `opensandbox` | `opensandbox` | hugagent-opensandbox | `hugagent-opensandbox-server:v0.1.13-3` | CE / EE 共享控制器：经 Docker socket 管理沙盒；execd 执行命令并保留会话文件。CE 不映射宿主端口；全量仓库可配置调试端口 |
+| `opensandbox` | `opensandbox` | hugagent-opensandbox | `hugagent-opensandbox-server:v0.1.13-4` | CE / EE 共享控制器：经 Docker socket 管理沙盒；execd 执行命令并保留会话文件。CE 不映射宿主端口；全量仓库可配置调试端口 |
 
 ### mem0 记忆基础设施（profile `mem0`，可选）
 
@@ -75,8 +132,8 @@ CE 在空数据库首次启动时会全局安装并启用 `automation`、
 |---|---|---|---|---|
 | `etcd` | hugagent-etcd | `quay.io/coreos/etcd:v3.5.5` | 内部 | Milvus 元数据存储 |
 | `minio` | hugagent-minio | `minio/minio:RELEASE.2023-03-13...` | 内部 | Milvus 对象存储 |
-| `milvus` | hugagent-milvus | `milvusdb/milvus:v2.5.4` | `19530`、`9091` | 向量库（L2 向量记忆、自建知识库检索） |
-| `neo4j` | hugagent-neo4j | `neo4j:5.15-community` | `7474`、`7687` | 图数据库（L3 知识图谱记忆，可选） |
+| `milvus` | hugagent-milvus | `milvusdb/milvus:v2.5.4` | `19530`、`9091`（绑定 `INTERNAL_BIND_IP`） | 向量库（L2 向量记忆、自建知识库检索） |
+| `neo4j` | hugagent-neo4j | `neo4j:5.15-community` | `7474`、`7687`（绑定 `INTERNAL_BIND_IP`） | 图数据库（L3 知识图谱记忆，可选） |
 
 ### 依赖关系
 
@@ -227,7 +284,7 @@ make migrate-new msg="describe change"
 ### OpenSandbox 命令延迟与控制器镜像
 
 控制器使用 `docker/opensandbox-server/Dockerfile.opensandbox-server` 构建
-`hugagent-opensandbox-server:v0.1.13-3`。它基于固定的上游版本，对已知沙盒使用
+`hugagent-opensandbox-server:v0.1.13-4`。它基于固定的上游版本，对已知沙盒使用
 按名称 inspect 并校验归属标签，且在线程池中执行生命周期与代理的同步 Docker 查询，
 避免阻塞其它请求。构建时先校验上游源文件摘要并运行回归测试；升级上游版本时须重新审查补丁。
 离线交付必须包含此控制器镜像，不能仅携带原始 `opensandbox/server` 镜像。

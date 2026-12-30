@@ -28,7 +28,7 @@ def created(monkeypatch):
             assert asyncio.get_running_loop() is self.owner
             self.closed = True
 
-    redis = SimpleNamespace(url="redis://example.invalid:6379/0", socket_timeout=30)
+    redis = SimpleNamespace(url="redis://example.invalid:6379/0", password="", socket_timeout=30)
     monkeypatch.setattr(redis_module, "settings", SimpleNamespace(redis=redis))
     monkeypatch.setattr(
         redis_module.aioredis,

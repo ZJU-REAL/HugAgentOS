@@ -70,6 +70,7 @@ EVALUATION_GATE_ROLE_KEY = "evaluation_gate"
 # features/task_monitor, features/correction).
 ADOPT, REVISE, REJECT = "adopt", "revise", "reject"
 VERDICTS: tuple[str, ...] = (ADOPT, REVISE, REJECT)
+NEGATIVE_VERDICTS = (REVISE, REJECT)  # raise a correction ticket; features/correction, features/inspection
 VERDICT_LABELS: Dict[str, str] = {ADOPT: "满意", REVISE: "需修改", REJECT: "不满意"}
 
 # Preset reasons offered for revise / reject, in display order. ``accuracy`` and ``efficiency``

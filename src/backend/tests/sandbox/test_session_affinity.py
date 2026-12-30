@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from tests.sandbox.provider_test_support import patch_open_settings
+from tests.sandbox.provider_test_support import fake_sandbox_manager, patch_open_settings
 
 import asyncio
 import json
@@ -60,7 +60,9 @@ def _fake_opensandbox(monkeypatch):
             raise SandboxNotFoundError(f"sandbox {sandbox_id} not found")
         return sbx
 
-    module = SimpleNamespace(Sandbox=SimpleNamespace(connect=connect))
+    module = SimpleNamespace(
+        Sandbox=SimpleNamespace(connect=connect), SandboxManager=fake_sandbox_manager()
+    )
     monkeypatch.setitem(sys.modules, "opensandbox", module)
     yield
     _FakeSandbox.registry.clear()
@@ -83,7 +85,7 @@ def _worker(name: str):
 
     worker._get_session_lock = get_session_lock
     worker._maybe_schedule_renew = lambda session_id, sess: None
-    worker._make_config = lambda: None
+    worker._make_config = lambda: SimpleNamespace(get_base_url=lambda: "http://controller", headers={})
     worker._renew = AsyncMock()
     worker._repoint_execd_direct = AsyncMock(return_value=None)
     worker.created = []

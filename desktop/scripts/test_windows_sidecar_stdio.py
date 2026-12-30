@@ -40,7 +40,7 @@ asyncio.run(probe())
             env = {key: value for key, value in os.environ.items()
                    if key.upper() in ("SYSTEMROOT", "WINDIR", "PATH", "TEMP", "TMP")}
             env.update(PYTHONPATH=str(backend), HOME=folder, USERPROFILE=folder,
-                       DATABASE_URL="sqlite://", AUTH_MODE="mock",
+                       DATABASE_URL="sqlite://", AUTH_MODE="session",
                        SESSION_STORE="memory", JX_EDITION="ce",
                        PYTHONIOENCODING="utf-8")
             log_path = Path(folder) / "parent.log"

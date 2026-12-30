@@ -17,7 +17,7 @@ export function AccountGate({ children }: { children: ReactNode }) {
     return showAuthSkeleton ? <AppLoadingSkeleton /> : null;
   }
 
-  if (!authUser || window.location.pathname.startsWith('/mock-sso/login')) {
+  if (!authUser) {
     return authExpiredUrl ? <AuthExpiredModal /> : null;
   }
 

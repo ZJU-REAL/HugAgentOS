@@ -10,7 +10,11 @@ await mkdir(output,{recursive:true});
 const passed = [], stamp = String(Date.now()), attachmentName = 'customization-' + kind + '-' + stamp + '.txt';
 async function check(name, fn) { await fn(); passed.push(name); console.log('PASS', kind, name); }
 await withPage({ contextOptions: { viewport: { width: 1440, height: 1000 } } }, async ({ page, errors }) => { try {
- await page.goto(base+'/mock-sso/login?auto=0&redirect=/');
+ // The account chat-customization-environment.py seeds.
+ await page.goto(base+'/login?redirect=/');
+ await page.locator('#username').fill('e2e_user');
+ await page.locator('#password').fill('e2e-Password-1');
+ await page.locator('#password').press('Enter');
  const editor=page.locator('.jx-composerEditor');await editor.waitFor({timeout:60000});
  await check('selected UI is mounted',async()=>{
   assert.equal(await page.locator('[data-chat-customization]').getAttribute('data-chat-customization'),kind==='custom'?'customer-portal':'default');

@@ -23,7 +23,7 @@ logger = get_logger(__name__)
 # Backend path prefixes that must NEVER be served the SPA index.html — a miss
 # here is a real 404, not a client-side route.
 _API_PREFIXES = ("/v1", "/api", "/health", "/ready", "/live", "/docs", "/redoc",
-                 "/openapi.json", "/login", "/register", "/mock-sso", "/files",
+                 "/openapi.json", "/login", "/register", "/files",
                  "/site")
 
 

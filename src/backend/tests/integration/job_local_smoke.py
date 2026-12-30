@@ -39,7 +39,7 @@ def configure(root, backend_port, runner_port):
         DATABASE_URL="sqlite:///" + (data / "jobs.sqlite").as_posix(),
         REDIS_URL="",
         SESSION_STORE="memory",
-        AUTH_MODE="mock",
+        AUTH_MODE="session",
         PORT=str(backend_port),
         BACKEND_PORT=str(backend_port),
         BACKEND_INTERNAL_URL=f"http://127.0.0.1:{backend_port}",

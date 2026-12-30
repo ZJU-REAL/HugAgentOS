@@ -306,16 +306,6 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 
-    # Mock SSO proxy — backend serves the login page directly
-    # 前缀映射到自身（/mock-sso/ → /mock-sso/），变量上游直接透传完整 URI 即可。
-    location /mock-sso/ {
-        proxy_pass http://$backend:${BACKEND_PORT};
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-    }
-
     # 统一登录页：GET /login 渲染 HTML；POST /login、POST /register 表单提交
     # proxy_pass 上游含变量且带 URI 时 nginx 不自动透传 query，需显式拼 $is_args$args
     # （否则 ?error= / ?tab= 等回跳参数会被丢弃，登录失败提示无法显示）

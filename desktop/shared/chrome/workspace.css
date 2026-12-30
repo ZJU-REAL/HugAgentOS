@@ -23,5 +23,7 @@
   :root[data-desktop-platform] .jx-appShell > .jx-classicShell.ant-layout-sider{
     top:var(--hugagent-desktop-titlebar-height);
     height:calc(100dvh - var(--hugagent-desktop-titlebar-height))!important;
+    /* The drawer floats over the page, so it cannot share the shell's background. */
+    background:var(--color-bg-layout);
   }
 }

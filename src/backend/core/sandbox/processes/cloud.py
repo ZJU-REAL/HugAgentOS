@@ -47,7 +47,7 @@ def _command_envs(session_id) -> dict[str, str]:
     from core.sandbox.providers.account_env import _firecrawl_extra_envs
 
     if sandbox_route(str(session_id or "")) is not None:
-        return {**_COMMAND_ENVS, "EXECD_ACCESS_TOKEN": ""}
+        return dict(_COMMAND_ENVS)
     return {**_COMMAND_ENVS, **credential_environment(), **_firecrawl_extra_envs()}
 
 
@@ -171,27 +171,35 @@ class CloudProcesses:
                     provider, req, sess.sandbox.commands, execution.id,
                     launched_at=time.monotonic(), sandbox=sess.sandbox,
                 )
-        # Cube uses the E2B-compatible background command handle.
+        # Cube transfers credentials inside the registered command scope.
+        from core.sandbox.credential_dispatch import credential_command_scope
+
+        handle = CubeHandle(provider, req)
         async with await provider._get_session_lock(req.session_id):
-            sbx = await provider._acquire_persistent(req.session_id, req.user_id)
-            await provider._prepare_command(sbx, req)
-            command = provider._myspace_prefix(req.user_id) + command
-            handle = CubeHandle(provider, req)
-            handle.command = await sbx.commands.run(
-                command,
-                background=True,
-                cwd=WORKSPACE,
-                user="root",
-                envs=_command_envs(req.session_id),
-                stdin=False,
-                timeout=0,
-                request_timeout=provider._request_timeout_s,
-                on_stdout=handle.stdout,
-                on_stderr=handle.stderr,
-            )
-            handle.waiter = asyncio.create_task(handle.command.wait())
-            handle.sandbox = sbx
-            return handle
+            handle.credential_scope = credential_command_scope(req.user_id, req.script_content)
+            await handle.credential_scope.__aenter__()
+            try:
+                sbx = await provider._acquire_persistent(req.session_id, req.user_id)
+                await provider._prepare_command(sbx, req)
+                command = provider._myspace_prefix(req.user_id) + command
+                handle.command = await sbx.commands.run(
+                    command,
+                    background=True,
+                    cwd=WORKSPACE,
+                    user="root",
+                    envs=_command_envs(req.session_id),
+                    stdin=False,
+                    timeout=0,
+                    request_timeout=provider._request_timeout_s,
+                    on_stdout=handle.stdout,
+                    on_stderr=handle.stderr,
+                )
+                handle.waiter = asyncio.create_task(handle.command.wait())
+                handle.sandbox = sbx
+                return handle
+            except BaseException:
+                await handle.release_credentials(persist=False)
+                raise
 
 
 class CloudHandle:
@@ -325,6 +333,7 @@ class CubeHandle(CloudHandle):
         self.sandbox = None
         self.pending = ["", ""]
         self.output_size = 0
+        self.credential_scope = None
 
     def _append(self, index, data):
         self.pending[index] += data
@@ -356,24 +365,37 @@ class CubeHandle(CloudHandle):
                     raise
                 code = exc.exit_code
             self.finished = True
-            from core.sandbox.credential_dispatch import persist_credentials
-
-            await persist_credentials(
-                self.provider, self.sandbox, self.req.user_id, self.req.script_content
-            )
+            await self.release_credentials(persist=True)
         return out, err, code
+
+    async def release_credentials(self, *, persist):
+        lock, self.credential_scope = self.credential_scope, None
+        if lock is None:
+            return
+        try:
+            if persist:
+                from core.sandbox.credential_dispatch import persist_credentials
+
+                await persist_credentials(
+                    self.provider, self.sandbox, self.req.user_id, self.req.script_content
+                )
+        finally:
+            await lock.__aexit__(None, None, None)
 
     async def interrupt(self):
         if self.command:
             await self.command.kill()
 
     async def close(self):
-        if not self.finished:
-            await self.interrupt()
-        if self.waiter:
-            if not self.waiter.done():
-                self.waiter.cancel()
-            await asyncio.gather(self.waiter, return_exceptions=True)
+        try:
+            if not self.finished:
+                await self.interrupt()
+            if self.waiter:
+                if not self.waiter.done():
+                    self.waiter.cancel()
+                await asyncio.gather(self.waiter, return_exceptions=True)
+        finally:
+            await self.release_credentials(persist=self.sandbox is not None)
 
 
 def process_service(provider):

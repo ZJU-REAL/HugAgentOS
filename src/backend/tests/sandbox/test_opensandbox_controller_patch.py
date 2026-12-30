@@ -198,6 +198,14 @@ class ControllerTests(unittest.IsolatedAsyncioTestCase):
         fn(service)
         service._cleanup_egress_sidecar.assert_called_once_with("orphan")
 
+    def test_sandbox_ports_are_published_on_loopback_only(self):
+        sources = patch.patched_sources(SOURCE)
+        namespace = {}
+        exec(compile(sources["services/docker/port_allocator.py"], "<controller>", "exec"), namespace)
+        bindings = namespace["allocate_port_bindings"](["44772", "8080"])
+        self.assertEqual({host for host, _ in bindings.values()}, {"127.0.0.1"})
+        self.assertNotIn('("0.0.0.0", host_', sources["services/docker/networking.py"])
+
     def test_patch_rejects_upstream_drift_before_writing(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

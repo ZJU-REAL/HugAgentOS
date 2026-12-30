@@ -8,10 +8,17 @@ import { ApiCode } from './ApiCode';
 import { ApiDocDetail } from './ApiDocDetail';
 import { normalizeOpenApi, type Endpoint, type HttpMethod, type OpenApiSchema } from './apiDocModel';
 import { METHOD_OPTIONS } from '../../constants/routes';
+import { useAuthStore } from '../../stores/authStore';
 
 interface ApiDocPanelProps {
   /** 顶栏的刷新按钮通过它重新读取接口定义 */
   onReloadRef?: { current: (() => void) | null };
+}
+
+/** 接口定义只对登录用户开放；带上服务端给的登录地址，登录后回到本页。 */
+class SignInRequired extends Error {
+  readonly loginUrl: string;
+  constructor(loginUrl: string) { super('HTTP 401'); this.loginUrl = loginUrl; }
 }
 
 async function loadSchema(): Promise<OpenApiSchema> {
@@ -21,8 +28,15 @@ async function loadSchema(): Promise<OpenApiSchema> {
     try {
       const response = await fetch(url);
       if (response.ok) return await response.json();
+      if (response.status === 401) {
+        const body = await response.json().catch(() => null);
+        throw new SignInRequired(body?.data?.login_url || body?.detail?.data?.login_url || '');
+      }
       reason = `${url}: HTTP ${response.status}`;
-    } catch (error) { reason = `${url}: ${error instanceof Error ? error.message : String(error)}`; }
+    } catch (error) {
+      if (error instanceof SignInRequired) throw error;
+      reason = `${url}: ${error instanceof Error ? error.message : String(error)}`;
+    }
   }
   throw new Error(reason);
 }
@@ -34,14 +48,18 @@ const AUTO_OPEN_MAX = 60;
 export function ApiDocPanel({ onReloadRef }: ApiDocPanelProps) {
   const [spec, setSpec] = useState<OpenApiSchema | null>(null);
   const [error, setError] = useState('');
+  const [loginUrl, setLoginUrl] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [method, setMethod] = useState<HttpMethod | 'all'>('all');
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const [currentId, setCurrentId] = useState('');
   const read = useCallback(() => {
-    loadSchema().then(setSpec, reason => setError(reason instanceof Error ? reason.message : String(reason)));
+    loadSchema().then(setSpec, reason => {
+      if (reason instanceof SignInRequired) { setSpec(null); setLoginUrl(reason.loginUrl); }
+      else setError(reason instanceof Error ? reason.message : String(reason));
+    });
   }, []);
-  const load = useCallback(() => { setError(''); read(); }, [read]);
+  const load = useCallback(() => { setError(''); setLoginUrl(null); read(); }, [read]);
   useEffect(() => {
     read();
     if (onReloadRef) onReloadRef.current = load;
@@ -83,7 +101,8 @@ export function ApiDocPanel({ onReloadRef }: ApiDocPanelProps) {
         </List>;
       })}
     </nav>
-    {error && !spec ? <main><section><Blank inline error title={t('接口文档加载失败：{reason}', { reason: error })} onRetry={load} /></section></main>
+    {loginUrl !== null ? <main><section><Blank inline title={t('未登录')} action={<Button size="small" type="primary" onClick={() => useAuthStore.getState().triggerExpired(loginUrl)}>{t('登录')}</Button>} /></section></main>
+      : error && !spec ? <main><section><Blank inline error title={t('接口文档加载失败：{reason}', { reason: error })} onRetry={load} /></section></main>
       : !spec ? <main aria-busy="true"><section><ListSkeleton /></section></main>
       : filtered && !groups.length ? <main><section><Blank inline title={t('没有匹配的接口')} action={<Button size="small" onClick={() => { setQuery(''); setMethod('all'); }}>{t('清除筛选')}</Button>} /></section></main>
       : current ? <ApiDocDetail key={current.id} endpoint={current} components={spec.components || {}} /> : <AuthGuide />}

@@ -9,6 +9,7 @@ from core.db.engine import Base, engine
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse
+from tests.user_center_stub import install_user_center_stub
 
 for name in ("DATABASE_URL", "STORAGE_PATH", "WB14_BROWSER_OUTPUT"):
     if "workbench-14" not in os.environ.get(name, ""):
@@ -16,6 +17,7 @@ for name in ("DATABASE_URL", "STORAGE_PATH", "WB14_BROWSER_OUTPUT"):
 
 Base.metadata.create_all(engine)
 app = FastAPI()
+install_user_center_stub(app, anonymous_as="fixture")
 app.include_router(router, prefix="/api")
 
 

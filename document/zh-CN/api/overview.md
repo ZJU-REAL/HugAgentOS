@@ -60,7 +60,7 @@ HugAgentOS 后端是一个 FastAPI 应用，所有业务接口挂在 `/v1/*` 前
 |---|---|---|---|
 | **会话 Cookie** | `Cookie: jx_session=<token>`（登录后自动种下） | 所有面向最终用户的 `/v1/*` 接口（chats、projects、kb、memories…） | `get_current_user`：Cookie → Redis 会话查找 |
 | **个人 API-Key** | `Authorization: Bearer sk-jx-...` | 与会话 Cookie 等价的用户身份，适合脚本/第三方集成调用 | `sk-jx-` 前缀识别；明文仅创建时返回一次，DB 只存 SHA256（`core/auth/api_keys.py`）；在 `/v1/me/api-keys` 自助管理 |
-| **Bearer token（mock/remote 模式）** | `Authorization: Bearer <token>` | `AUTH_MODE=mock`（开发：任意 token / 缺省 token 均放行为 mock 用户）或 `remote`（对接用户中心校验） | `get_current_user` 的兜底分支；`AUTH_MODE=session` 下不接受 |
+| **Bearer token（remote 模式）** | `Authorization: Bearer <token>` | `AUTH_MODE=remote`（对接用户中心校验） | `get_current_user` 的兜底分支；`AUTH_MODE=session` 下不接受 |
 | **CONFIG_TOKEN** | `Authorization: Bearer <CONFIG_TOKEN>`，或拥有 `can_system_config` 能力（`super_admin` 隐含）的会话 Cookie | `/config` 管理台后端：内容管理（`/v1/admin/skills`、`/v1/admin/kb` 等及内容块写接口、提示词快照导入/导出 `/v1/content/prompts/export|import`）与系统配置（`/v1/config/*`、`/v1/models`、`/v1/service-configs`、`/v1/admin/*` 观测接口） | `require_config`（环境变量 `CONFIG_TOKEN`） |
 | **BACKEND_INTERNAL_TOKEN** | `Authorization: Bearer <token>` | 站点、浏览器与安全工具的内部服务调用；未配置时拒绝请求 | `features/sites/api/internal_site_auth.py`、`internal_security.py` |
 
@@ -309,9 +309,8 @@ curl http://localhost:3000/api/v1/chat-runs/run_9f8e7d/steers \
 | 模块 | 前缀 | 代表端点 | 鉴权 | 说明 |
 |---|---|---|---|---|
 | `api/health.py` | `/` | `GET /health`、`/ready`、`/live` | 公开 | 健康检查 |
-| `api/routes/files.py` | `/files` | `GET /{file_id}`（下载）、`GET /{file_id}/preview` | 视文件归属 | 生成文件分发 |
-| `api/routes/v1/mock_sso.py`（`login_router`） | `/` | `GET/POST /login`、`POST /register` | 公开 | 本地账号登录/注册（始终注册） |
-| `api/routes/v1/mock_sso.py`（`mock_sso_router`） | `/mock-sso` | `GET/POST /login`、`POST /ticket/exchange` | 公开 | Mock SSO 页面，仅 `mock`/`local` 登录模式注册 |
+| `api/routes/files.py` | `/files` | `GET /{file_id}`（下载）、`GET /{file_id}/preview` | 登录，且有权访问该文件（未登录返回 401） | 生成文件分发 |
+| `api/routes/v1/login.py` | `/` | `GET/POST /login`、`POST /register` | 公开 | 本地账号登录/注册（始终注册） |
 
 ## 版本与兼容性
 

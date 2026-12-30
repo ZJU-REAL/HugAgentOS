@@ -157,7 +157,7 @@ else:
         _val = os.getenv(_key)
         if _val:
             SAFE_ENV[_key] = _val
-for _key in ("NODE_PATH", "PLAYWRIGHT_BROWSERS_PATH", "JX_FONT_DIR", "PDF_SKILL_DIR", "HUGAGENT_RENDER_SOCKET"):
+for _key in ("NODE_PATH", "PLAYWRIGHT_BROWSERS_PATH", "JX_FONT_DIR", "PDF_SKILL_DIR", "HUGAGENT_RENDER_SOCKET", "OPENYIDA_AUTH_DIR"):
     _val = os.getenv(_key)
     if _val:
         SAFE_ENV[_key] = _val

@@ -106,7 +106,7 @@ describe('ui-shell', () => {
     await navigate('main', '/__desktop/cancel-login');
     await navigate('main', 'https://example.com/');
     await navigate('main', '/login');
-    await navigate('main', `${origin()}/mock-sso/x`);
+    await navigate('main', `${origin()}/login/x`);
     const names = await calls(t.app);
     assert.ok(names.includes('flows.startDeviceLogin'));
     assert.ok(names.includes('flows.cancelDeviceLogin'));

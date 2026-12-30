@@ -12,11 +12,12 @@ import core.sandbox.sessions.registry as session_registry
 from core.sandbox.errors import SandboxConnectError
 from core.sandbox.providers.opensandbox.provider import OpenSandboxProvider
 from core.sandbox.providers.opensandbox.volumes import _pool_metadata
+from tests.sandbox.provider_test_support import controller_config
 
 
 def creator():
     p = OpenSandboxProvider.__new__(OpenSandboxProvider)
-    p._make_config = lambda: None
+    p._make_config = controller_config
     p._session_expiry_s = lambda: 3600
     p._image = "image"
     p._additional_workspace_mounts = AsyncMock(return_value=([], {}))

@@ -7,7 +7,7 @@ host = "0.0.0.0"
 port = 8080
 max_sandbox_timeout_seconds = 86400
 
-# CE Docker initializes a shared controller/backend key.
+# Shared with the backend; opensandbox-config-init refuses an empty or short key.
 api_key = "@@OPENSANDBOX_API_KEY@@"
 
 [log]

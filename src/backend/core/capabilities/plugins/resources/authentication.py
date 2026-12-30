@@ -19,8 +19,8 @@ async def validate(context, user_id):
     from core.config.local_mode import local_mode_enabled
     headers = context.get("headers", {})
     if not headers:
-        # Local single-user mode and mock auth have no revocable credential.
-        if local_mode_enabled() or settings.auth.mode == "mock":
+        # Local single-user mode has no revocable credential.
+        if local_mode_enabled():
             return
         raise HTTPException(401, "viewer_authentication_required")
     request = Request({"type": "http", "method": context.get("method", "POST"),

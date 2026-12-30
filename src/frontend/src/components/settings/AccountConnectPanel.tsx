@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from 'react';
-import { Button, Radio, Spin, message } from 'antd';
+import { type ReactNode } from 'react';
+import { Button, Spin, message } from 'antd';
 import { Copy, RefreshCw } from 'lucide-react';
 import { t } from '../../i18n';
 import { copyToClipboard } from '../../utils/clipboard';
@@ -32,6 +32,7 @@ export function AccountConnectPanel({ name, loses, connected, checking, account,
     return <div className="jx-connected"><i className="jx-connectedDot" aria-hidden />
       <span>{t('已连接')}{account && <small>{account}</small>}</span>
       <Button size="small" onClick={() => confirmDanger({ title: t('断开{name}？', { name }), content: loses, okText: t('断开'), onOk: onDisconnect })}>{t('断开')}</Button>
+      {problem && <span role="status">{problem}</span>}
       <IconButton label={t('刷新状态')} icon={<RefreshCw />} onClick={onRefresh} />
     </div>;
   }
@@ -69,19 +70,5 @@ export function ScanCard({ title, qrAlt, image, link, code, problem, connecting,
       ? <div className="jx-accountScan">{image && <img src={image} alt={qrAlt} />}
         {code && <div className="jx-account"><code>{code}</code><IconButton label={t('复制')} icon={<Copy />} onClick={() => void copy()} /></div>}</div>
       : !problem && <div className="jx-account" role="status"><Spin size="small" />{t('正在获取二维码')}</div>}
-  </AskCard>;
-}
-
-/** 一个账号属于多个组织时，选用哪一个。 */
-export function OrganizationCard({ organizations, onPick, onCancel }: {
-  organizations: Array<{ corp_id: string; corp_name: string; main_org?: boolean }>; onPick: (id: string) => void; onCancel: () => void;
-}) {
-  const [picked, setPicked] = useState((organizations.find(item => item.main_org) ?? organizations[0])?.corp_id);
-  return <AskCard title={t('选择组织')} actions={<>
-    <Button type="primary" size="small" disabled={!picked} onClick={() => picked && onPick(picked)}>{t('确定')}</Button>
-    <Button type="text" size="small" onClick={onCancel}>{t('取消')}</Button>
-  </>}>
-    <Radio.Group vertical value={picked} onChange={event => setPicked(event.target.value)}
-      options={organizations.map(item => ({ value: item.corp_id, label: item.corp_name }))} />
   </AskCard>;
 }

@@ -1,10 +1,9 @@
-"""Authentication and authorization middleware (mock / remote / session / API-key)."""
+"""Authentication and authorization middleware (remote / session / API-key)."""
 
 import time
 from typing import Any, Dict, Optional
 
 from core.auth.bearer import verify_bearer
-from core.auth.constants import MOCK_TOKEN
 from core.auth.edition import AccountCapacityExceeded
 from core.auth.users import UserService
 from core.config.settings import settings
@@ -196,12 +195,8 @@ async def resolve_account_user(
     if auth_mode == "session":
         raise _auth_401(30001, "Authorization required")
     if credentials is None:
-        if auth_mode != "mock":
-            raise _auth_401(30001, "Authorization header required")
-        token = MOCK_TOKEN
-    else:
-        token = credentials.credentials
-    return await _resolve_bearer_user(token, audit=True)
+        raise _auth_401(30001, "Authorization header required")
+    return await _resolve_bearer_user(credentials.credentials, audit=True)
 
 
 def require_auth(required: bool = True):
@@ -230,11 +225,8 @@ def require_auth(required: bool = True):
         if auth_mode == "session":
             return None
         if not auth_header or not auth_header.startswith("Bearer "):
-            if auth_mode != "mock":
-                return None
-            token = MOCK_TOKEN
-        else:
-            token = auth_header.split(" ", 1)[1]
+            return None
+        token = auth_header.split(" ", 1)[1]
         try:
             return await _resolve_bearer_user(token, audit=False)
         except AccountCapacityExceeded:

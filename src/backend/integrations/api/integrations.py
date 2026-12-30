@@ -91,16 +91,6 @@ async def lark_disconnect(
     return success_response(data=data)
 
 
-# Yida: unlike DingTalk/Lark, the backend does not install Node; start/poll both run openyida inside that user's sandbox
-# (the sandbox pre-installs the CLI + mounts a persistent working directory); no DB table, the cookie file is the
-# source of truth for the connection. For multi-org accounts, poll returns corp_selection + organizations; the
-# frontend lets the user pick, then re-polls with corp_id.
-
-
-class _YidaPollRequest(BaseModel):
-    corp_id: Optional[str] = None
-
-
 @router.get("/yida/status", summary="查询宜搭连接状态")
 async def yida_status(
     probe: bool = Query(False, description="true 时向宜搭发起只读请求，实时核对登录态"),
@@ -117,14 +107,11 @@ async def yida_login(
     return success_response(data=data)
 
 
-@router.post("/yida/login/poll", summary="轮询宜搭扫码登录是否完成（多组织时带 corp_id 选组织）")
+@router.post("/yida/login/poll", summary="轮询宜搭钉钉设备授权")
 async def yida_login_poll(
-    body: Optional[_YidaPollRequest] = None,
     user: UserContext = Depends(get_current_user),
 ):
-    data = await YidaService().poll_login(
-        str(user.user_id), corp_id=(body.corp_id if body else None)
-    )
+    data = await YidaService().poll_login(str(user.user_id))
     return success_response(data=data)
 
 

@@ -56,6 +56,9 @@ function closeMenus(restoreLabel){
   if(restoreLabel)restoreLabel.focus();
 }
 function openMenu(group,focusIndex){
+  // 展开的下拉会盖住应用自己的拖动区。Electron 按文档顺序叠加拖动区、不看 z-index，后面的元素说了算，
+  // 所以展开前把标题栏移到最后，否则菜单第一行的点击会被当成拖窗口。
+  if(bar.nextElementSibling)document.body.appendChild(bar);
   closeMenus(false);group.classList.add('open');
   var label=group.querySelector('.tb-menuLabel');if(label)label.setAttribute('aria-expanded','true');
   var items=itemsFor(group);

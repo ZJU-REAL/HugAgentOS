@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import AbstractAsyncContextManager
 from typing import Any, Callable, Optional, Tuple, Type
 
 from core.harness.registry import SandboxCredentials, register_sandbox_credentials
@@ -16,6 +17,7 @@ def make_sandbox_credentials_hooks(
     prepare_order: int,
     environment: Optional[Callable[[], Any]] = None,
     with_persist: bool = False,
+    command_scope: Optional[Callable[[str, str], AbstractAsyncContextManager]] = None,
 ) -> Tuple[Callable[..., Any], ...]:
     """Build ``(state, prepare, [persist,] register)`` hooks for a CLI integration."""
 
@@ -35,6 +37,7 @@ def make_sandbox_credentials_hooks(
             "mounts": mounts_fn,
             "before_command": prepare,
             "prepare_order": prepare_order,
+            "command_scope": command_scope,
         }
         if environment is not None:
             kwargs["environment"] = environment

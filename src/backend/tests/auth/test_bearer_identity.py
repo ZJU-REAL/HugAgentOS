@@ -134,14 +134,6 @@ def test_login_is_audited_once_per_verification(db_session, user_center, login_a
     assert login_audits == ["auth.login.success", "auth.login.failed"]
 
 
-def test_mock_mode_never_calls_out_or_audits(db_session, auth_settings, login_audits, monkeypatch):
-    share_session(monkeypatch, db_session)
-    auth_settings(mode="mock")
-    user = asyncio.run(backend._resolve_bearer_user("bob", audit=True))
-    assert user.user_center_id == "bob"
-    assert login_audits == []
-
-
 def test_concurrent_requests_share_one_verification(user_center):
     async def burst():
         return await asyncio.gather(*[bearer.verify_bearer("good") for _ in range(10)])

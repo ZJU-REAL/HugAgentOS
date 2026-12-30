@@ -125,12 +125,12 @@ def test_ce_branding_repairs_persistent_page_config(db_session, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_login_page_renders_configured_branding_escaped(monkeypatch):
-    import api.routes.v1.mock_sso as mock_sso
+    import api.routes.v1.login as login
     from starlette.requests import Request
 
-    monkeypatch.setattr(mock_sso, "is_register_allowed", lambda: True)
+    monkeypatch.setattr(login, "is_register_allowed", lambda: True)
     monkeypatch.setattr(
-        mock_sso,
+        login,
         "get_branding_info",
         lambda: {
             "product_name": 'Acme "<b>\'',
@@ -140,7 +140,7 @@ async def test_login_page_renders_configured_branding_escaped(monkeypatch):
         },
     )
     request = Request({"type": "http", "method": "GET", "path": "/login", "headers": [], "query_string": b""})
-    html = (await mock_sso.mock_login_page(request, redirect="/", auto="0", error=None, tab=None, reg_error=None)).body.decode()
+    html = (await login.login_page(request, redirect="/", error=None, tab=None, reg_error=None)).body.decode()
 
     assert "hugagentos-logo.png" not in html and "mock-sso-bg-original.png" not in html
     assert 'src="/docs/page_config/logo_ccc.png"' in html
