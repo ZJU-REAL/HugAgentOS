@@ -1,2 +1,10 @@
+/* 桌面窗口的拖动区。Electron 按文档顺序叠加 drag / no-drag，不看 z-index：同一处排在后面的元素说了算，
+   落在拖动区里的点击只会拖窗口，页面收不到。所以会伸到标题这一行上的浮层必须自己标 no-drag，并且排在这些面之后。 */
 :root[data-desktop-platform]:not(.quickask) :is(.jx-desktopTitlebar, .jx-chatTopbar, .jx-frameTop, .jx-moduleSidebarHeader, .jx-sider>.ant-layout-sider-children, .jx-classicModuleShell>.ant-layout-sider-children){-webkit-app-region:drag;}
 :root[data-desktop-platform]:not(.quickask) :is(.jx-sider, .jx-classicModuleShell)>.ant-layout-sider-children>*, :root[data-desktop-platform]:not(.quickask) :is(.jx-desktopTitlebar, .jx-chatTopbar, .jx-frameTop, .jx-moduleSidebarHeader, .jx-sider>.ant-layout-sider-children, .jx-classicModuleShell>.ant-layout-sider-children) :is(button, a, input, textarea, select, label, [role=button], [role=tab], [role=menuitem], [contenteditable], .ant-segmented, .ant-select){-webkit-app-region:no-drag;}
+/* 弹窗、抽屉、下拉、提示和选区工具条都挂在 body 末尾。只标面板本身，遮罩那一条仍可拖动窗口。 */
+:root[data-desktop-platform] :is(.ant-modal-container, .ant-drawer-content-wrapper, .ant-dropdown, .ant-dropdown-menu-submenu-popup, .ant-select-dropdown, .ant-picker-dropdown, .ant-popover, .ant-message-notice, .ant-notification-notice, .ant-image-preview-close, .ant-image-preview-footer, .jx-selectionToolbar, .jx-selectionPopover, .jx-canvasPanelSlot){-webkit-app-region:no-drag;}
+/* 窄窗口的抽屉侧栏排在顶条之前，打开时顶条不再拖动。 */
+@media(max-width:960px){
+  :root[data-desktop-platform] .jx-mobileSidebarBackdrop~.jx-appMainLayout :is(.jx-chatTopbar, .jx-frameTop){-webkit-app-region:no-drag;}
+}

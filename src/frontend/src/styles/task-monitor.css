@@ -19,11 +19,7 @@
 @media (hover: none) { .jx-tmRowBtn.ant-btn.ant-btn { margin-right: 0; background: var(--color-raised); box-shadow: var(--shadow-control); color: var(--color-text); } }
 
 /* Toolbar */
-.jx-tmToolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 12px var(--con-pad); }
-.jx-tmToolbar-l { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .jx-tmToolbar .ant-select-outlined { border-color: transparent; border-radius: 16px; box-shadow: var(--shadow-control); }
-.jx-tmLive { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 8px; font-size: 0.8125rem; color: var(--color-text-secondary); }
-.jx-tmLive i { width: 6px; height: 6px; border-radius: 3px; background: var(--color-bar-strong); }
 .jx-tmRangeSelect { min-width: 112px; }
 .jx-tmListNote { padding: 8px var(--con-pad); border-top: 1px solid var(--color-border); }
 .jx-tmPager { padding: 8px var(--con-pad); }
@@ -35,6 +31,7 @@
 
 /* Blocks */
 .jx-tmBlock { display: flex; flex-direction: column; min-width: 0; border-top: 1px solid var(--color-border); }
+.jx-tm > .jx-tmBlock:first-child { border-top: 0; }
 .jx-tmBlock-h { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; box-sizing: border-box; min-height: 52px; padding: 10px var(--con-pad); }
 .jx-tmBlock-h > h2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; margin: 0; font-size: 0.9375rem; line-height: 24px; font-weight: 600; color: var(--color-text); }
 .jx-tmBlock-h small { font-size: 0.75rem; font-weight: 400; color: var(--color-text-tertiary); }

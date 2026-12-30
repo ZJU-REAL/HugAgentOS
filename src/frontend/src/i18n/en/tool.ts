@@ -97,6 +97,7 @@ export const TOOL_DICT: Record<string, string> = {
   '查看执行计划': 'Query Plan',
   '影响 {n} 行': '{n} rows affected',
   '{n} 行（已截断）': '{n} rows (truncated)',
+  '已存到沙盒文件 {path}，这里只显示前几行': 'Saved to the sandbox file {path}; only the first rows are shown here',
   '执行命令': 'Run Command',
   '写入沙盒文件': 'Write Sandbox File',
   '写入文件：': 'Write file: ',

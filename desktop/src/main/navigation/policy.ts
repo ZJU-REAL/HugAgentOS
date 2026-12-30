@@ -44,7 +44,7 @@ type NavigationDecision =
 
 function isLoginLanding(path: string): boolean {
   return !path.startsWith('/__desktop')
-    && (path === '/login' || path.startsWith('/login/') || path.startsWith('/mock-sso') || path.includes('/sso/'));
+    && (path === '/login' || path.startsWith('/login/') || path.includes('/sso/'));
 }
 
 /** Decision for a session window navigating from the page at `from` to `raw`. */

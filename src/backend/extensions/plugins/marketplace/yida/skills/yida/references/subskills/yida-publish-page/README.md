@@ -106,7 +106,7 @@ body { background-color: #f2f3f5; }
 
 ## 注意事项
 
-- 发布目标地址由 `.cache/cookies.json` 中的 `base_url` 决定
+- 发布目标地址由当前 OAuth 授权的 `base_url` 决定，可通过 `openyida auth status --json` 核对
 - 碰到组织 corpId 不匹配时，询问用户是否创建新应用发布
 - **编写源码前必须先加载对应页面子技能**：native 页面调用 `use_skill("yida-custom-page", "编写宜搭自定义页面 JSX")`；Code Canvas 页面调用 `use_skill("yida-canvas-custom-page", "编写 Code Canvas 自定义页面")`。原生 `renderJsx` 写法不要使用 Hooks，现代 native authoring 写法必须走 `.oyd.jsx` 兼容编译；Canvas 源码写成 `.canvas.jsx`
 

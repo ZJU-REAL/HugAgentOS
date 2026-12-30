@@ -34,7 +34,7 @@ class _OpenSandboxAdoptionMixin:
 
     async def _classify_and_adopt(self, mgr: Any, info: Any, stats: dict[str, int]) -> None:
         """Classify and adopt or retire one sandbox without aborting the batch on error."""
-        from opensandbox import Sandbox
+        from core.sandbox.providers.opensandbox.access import connect
 
         try:
             state = (getattr(info.status, "state", None) or "").lower()
@@ -72,7 +72,7 @@ class _OpenSandboxAdoptionMixin:
             if not await self._track_sandbox(str(info.id)):
                 return
             try:
-                sbx = await Sandbox.connect(info.id, connection_config=self._make_config())
+                sbx = await connect(info.id, self._make_config(), metadata=metadata)
             except Exception as exc:  # noqa: BLE001
                 logger.warning("[opensandbox] adopt: connect %s failed (%s), retaining container", info.id, exc)
                 await session_registry.untrack(str(info.id), self._tracking_owner_token())

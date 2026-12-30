@@ -1,19 +1,16 @@
-"""Mock SSO server for local development and testing.
+"""Login and registration pages for local accounts.
 
-Simulates the external unified login system: the login page issues a one-time ticket and
-redirects to the app, which exchanges the ticket for user info.
-
-Enable with:  SSO_MOCK_ENABLED=true  in .env
+A successful form POST issues a one-time ticket and redirects to the app, which exchanges the
+ticket for a session at ``/v1/auth/ticket/exchange``.
 """
 
 import json
-import os
 from html import escape
+from posixpath import normpath
 from typing import Any, Dict, Optional
-from urllib.parse import parse_qsl, quote, urlencode, urlparse, urlunparse
+from urllib.parse import SplitResult, parse_qsl, quote, unquote, urlencode, urlsplit, urlunsplit
 
-from core.auth.mock_ticket_store import consume_ticket
-from core.auth.mock_ticket_store import generate_ticket as _generate_ticket
+from core.auth.login_ticket_store import generate_ticket
 from core.db.threads import run_db
 from core.files.content.branding import get_branding_info, is_register_allowed
 from core.infra.logging import get_logger
@@ -22,41 +19,14 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 logger = get_logger(__name__)
 
-router = APIRouter(prefix="/mock-sso", tags=["Mock SSO"])
-login_router = APIRouter(tags=["Auth Login"])
+router = APIRouter(tags=["Auth Login"])
 
-# Predefined mock users (password is verified locally and never forwarded in user_info)
-MOCK_USERS = [
-    {
-        "user_center_id": "sso_zhangsan_001",
-        "username": "张三",
-        "email": "zhangsan@example.com",
-        "avatar_url": None,
-        "password": "zhangsan123",
-    },
-    {
-        "user_center_id": "sso_lisi_002",
-        "username": "李四",
-        "email": "lisi@example.com",
-        "avatar_url": None,
-        "password": "lisi@456",
-    },
-    {
-        "user_center_id": "sso_wangwu_003",
-        "username": "王五",
-        "email": "wangwu@example.com",
-        "avatar_url": None,
-        "password": "wangwu#789",
-    },
-    {
-        "user_center_id": "sso_gongxinyuan_004",
-        "username": "gongxinyuan",
-        "email": "gongxinyuan@example.com",
-        "avatar_url": None,
-        "password": "gongxinyuan123",
-    },
-]
-_USER_BY_NAME: Dict[str, Dict[str, Any]] = {u["username"]: u for u in MOCK_USERS}
+_HOME = SplitResult("", "", "/", "", "")
+# First path segments the server answers itself (published sites, files, API) rather than the app.
+_SERVER_PATHS = frozenset({
+    "api", "applications-mcp", "docs", "files", "gateway", "login", "openapi.json", "redoc",
+    "register", "site", "v1",
+})
 
 _SVG_ICONS: Dict[str, str] = {
     "shield": '<path d="M12 3l8 4v5c0 5-3.5 8.5-8 9c-4.5-.5-8-4-8-9V7l8-4z"></path>',
@@ -250,23 +220,6 @@ _LOGIN_EXTRA_CSS = """
     .lang-toggle:hover { color:var(--primary); border-color:rgba(18,109,255,0.36); background:rgba(255,255,255,0.94); transform:translateY(-1px); }
 """
 
-_LEGACY_EXTRA_CSS = """
-    .card { min-height:420px; padding:70px 40px 40px; } .title { margin:0 0 8px; }
-    .mock-badge { display:inline-flex; align-items:center; justify-content:center; margin:0 auto 10px; padding:3px 10px; border-radius:999px; background:rgba(255,243,224,0.86); color:#e67626; font-size:11px; letter-spacing:.04em; }
-    .username-field { position:relative; flex:1; height:100%; }
-    .username-input { width:100%; height:100%; display:flex; align-items:center; justify-content:flex-start; padding:0 38px 0 4px; font-size:14px; color:var(--text); border:none; background:transparent; cursor:pointer; user-select:none; position:relative; text-align:left; }
-    .username-caret { position:absolute; right:16px; top:50%; width:12px; height:12px; background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' stroke='%23333' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 12px 12px no-repeat; transform:translateY(-50%); transition:transform .24s cubic-bezier(.22,1,.36,1), opacity .2s ease; opacity:.82; pointer-events:none; transform-origin:center; }
-    .username-field.open .username-caret { transform:translateY(-50%) rotate(180deg); }
-    .username-value { display:block; width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
-    .username-menu { position:absolute; left:-1px; right:-1px; top:calc(100% + 8px); margin:0; padding:8px; list-style:none; border:1px solid rgba(18,109,255,0.14); border-radius:10px; background:rgba(255,255,255,0.98); box-shadow:0 16px 34px rgba(86,113,164,0.16), 0 2px 10px rgba(110,135,179,0.08); backdrop-filter:blur(12px); display:none; z-index:10; }
-    .username-field.open .username-menu { display:block; }
-    .username-option { display:flex; align-items:center; width:100%; min-height:40px; padding:0 14px; border:none; border-radius:8px; background:transparent; color:#243248; font-size:14px; line-height:1.45; text-align:left; cursor:pointer; transition:background .18s ease, color .18s ease; }
-    .username-option:hover { background:rgba(18,109,255,0.08); color:#1f4fd9; }
-    .username-option.active { background:rgba(18,109,255,0.10); color:#1650e6; font-weight:600; }
-    .username-option:focus-visible, .username-input:focus-visible { outline:none; box-shadow:0 0 0 2px rgba(18,109,255,0.12); }
-"""
-
-
 def _login_branding() -> Dict[str, str]:
     """Configured branding for the login pages, escaped for HTML, CSS and JS contexts."""
     brand = get_branding_info()
@@ -286,90 +239,42 @@ def _login_branding() -> Dict[str, str]:
     }
 
 
-def _user_info_without_password(user: Dict[str, Any]) -> Dict[str, Any]:
-    return {k: v for k, v in user.items() if k != "password"}
+def _app_page(redirect: str) -> SplitResult:
+    """The app page to return to; anything else becomes the home page.
 
-
-def _mock_account_shortcuts_enabled() -> bool:
-    """Allow known mock users and password-free shortcuts only in explicit dev mode."""
+    The address carries the login ticket, so only the app's own pages may receive it: never
+    another host, and never a same-origin path that serves other people's content.
+    """
     try:
-        from core.config.settings import settings as _settings
+        parsed = urlsplit(redirect or "/")
+    except ValueError:
+        return _HOME
+    # Browsers read "//host" and "/\host" as another site.
+    path = "/" + parsed.path.lstrip("/\\ ")
+    # Judge the path the way nginx routes it: decoded, dot segments and repeated slashes resolved.
+    first_segment = normpath(unquote(path)).lstrip("/").partition("/")[0]
+    if first_segment in _SERVER_PATHS:
+        return _HOME
+    return SplitResult("", "", path, parsed.query, parsed.fragment)
 
-        return _settings.edition.edition != "ce" and _settings.sso.effective_login_mode == "mock"
-    except Exception:
-        return False
 
-
-def _resolve_frontend_origin(request: Request, redirect: str) -> str:
-    """Resolve the frontend origin dynamically instead of hard-coding one port."""
-    configured = os.getenv("MOCK_SSO_APP_BASE", "").strip()
-    if configured:
-        return configured.rstrip("/")
-
-    for candidate in (
-        redirect or "",
-        (request.headers.get("origin") or "").strip(),
-        (request.headers.get("referer") or "").strip(),
-    ):
-        if not candidate:
-            continue
-        parsed = urlparse(candidate)
-        if parsed.scheme and parsed.netloc:
-            return f"{parsed.scheme}://{parsed.netloc}"
-
-    forwarded_host = (request.headers.get("x-forwarded-host") or "").strip()
-    forwarded_proto = (request.headers.get("x-forwarded-proto") or "").strip() or request.url.scheme
-    if forwarded_host:
-        return f"{forwarded_proto}://{forwarded_host}"
-
+def _build_redirect_target(redirect: str, ticket: str) -> str:
+    """Where a successful sign-in lands: a page of this site, or of LOGIN_APP_BASE when set."""
     from core.config.settings import settings as _settings
 
-    if _settings.deploy.is_local:
-        return f"{request.url.scheme}://{request.url.netloc}"
-    return f"http://localhost:{os.getenv('FRONTEND_PORT', '3000')}"
+    page = _app_page(redirect)
+    query = dict(parse_qsl(page.query, keep_blank_values=True))
+    query["ticket"] = ticket
+    query["redirect"] = page.path
+    target = urlunsplit(page._replace(query=urlencode(query)))
+    # Without a configured address the target stays relative, so the browser keeps the origin it
+    # is on. Request headers are not consulted: a caller can set them.
+    return f"{_settings.sso.login_app_base.rstrip('/')}{target}"
 
 
-def _build_redirect_target(request: Request, redirect: str, ticket: str) -> str:
-    """Redirect back to the frontend page that initiated the login flow."""
-    frontend_origin = urlparse(_resolve_frontend_origin(request, redirect))
-    parsed_redirect = urlparse(redirect or "/")
-    redirect_path = parsed_redirect.path or "/"
-    existing_query = dict(parse_qsl(parsed_redirect.query, keep_blank_values=True))
-    existing_query["ticket"] = ticket
-    existing_query["redirect"] = redirect_path
-    return urlunparse(
-        (
-            frontend_origin.scheme,
-            frontend_origin.netloc,
-            redirect_path,
-            "",
-            urlencode(existing_query, doseq=True),
-            parsed_redirect.fragment,
-        )
-    )
-
-
-async def _ticket_redirect(
-    request: Request, redirect: str, user_info: Dict[str, Any], *, status_code: int = 303
-) -> RedirectResponse:
-    ticket = await _generate_ticket(user_info)
-    return RedirectResponse(
-        url=_build_redirect_target(request, redirect, ticket), status_code=status_code
-    )
-
-
-async def _try_auto_login(
-    request: Request, redirect: str, auto: Optional[str]
-) -> Optional[RedirectResponse]:
-    """Dev-only auto-login shortcut (skips password when ?auto=<idx> is given in mock mode)."""
-    if auto is None or not _mock_account_shortcuts_enabled():
-        return None
-    try:
-        user = MOCK_USERS[int(auto)]
-    except (ValueError, IndexError):
-        user = MOCK_USERS[0]
-    user_info = _user_info_without_password(user)
-    return await _ticket_redirect(request, redirect, user_info, status_code=302)
+async def _ticket_redirect(redirect: str, user_info: Dict[str, Any]) -> RedirectResponse:
+    ticket = await generate_ticket(user_info)
+    return RedirectResponse(url=_build_redirect_target(redirect, ticket), status_code=303)
 
 
 def _render_field(
@@ -464,126 +369,15 @@ def _render_register_form(redirect: str, error_html: str) -> str:
     )
 
 
-def _render_legacy_mock_page(redirect: str, error: Optional[str]) -> str:
-    """Legacy Mock SSO login page: MOCK_USERS account dropdown + password input."""
-    redirect, error = escape(redirect), escape(error or "")
-    error_html = _render_error_row("formError", error)
-    first = MOCK_USERS[0] if MOCK_USERS else {"username": "", "email": ""}
-    option_items = "".join(
-        f'<li><button type="button" class="username-option{" active" if i == 0 else ""}" '
-        f'data-username="{u["username"]}" data-label="{u["username"]} ({u["email"]})" '
-        f'role="option" aria-selected="{"true" if i == 0 else "false"}">'
-        f'{u["username"]} ({u["email"]})</button></li>'
-        for i, u in enumerate(MOCK_USERS)
-    )
-    password_field = _render_field(
-        "password",
-        "password",
-        "password",
-        "密码",
-        "请输入密码",
-        "lock",
-        extra_attrs='autocomplete="current-password" required',
-        i18n=False,
-    )
-    card_body = f"""
-      <div style="text-align:center"><span class="mock-badge">Mock SSO</span></div>
-      <h1 class="title">统一身份认证登录</h1>
-      <p class="hint">开发测试环境，请选择账号并输入密码</p>
-      <form method="POST" action="/mock-sso/login" id="loginForm" novalidate>
-        <input type="hidden" name="redirect" value="{redirect}"/>
-        <div>
-          <label class="sr-only" for="username">账号</label>
-          <div class="field-shell username-shell">
-            <span class="field-icon" aria-hidden="true"><svg viewBox="0 0 24 24">{_SVG_ICONS['user']}</svg></span>
-            <div class="username-field" id="usernameField">
-              <input type="hidden" name="username" id="username" value="{first['username']}"/>
-              <button type="button" class="username-input" id="usernameTrigger" aria-haspopup="listbox" aria-expanded="false">
-                <span class="username-value" id="usernameValue">{first['username']} ({first['email']})</span>
-                <span class="username-caret" aria-hidden="true"></span>
-              </button>
-              <ul class="username-menu" id="usernameMenu" role="listbox">{option_items}</ul>
-            </div>
-          </div>
-        </div>
-        {password_field}{error_html}<button type="submit">登录</button>
-      </form>"""
-    script = """
-    (function() {
-      const $ = (id) => document.getElementById(id);
-      const [field, trigger, menu, valueEl, input, form, password, formError] =
-        ['usernameField','usernameTrigger','usernameMenu','usernameValue','username','loginForm','password','formError'].map($);
-      if (!field || !trigger || !menu || !valueEl || !input || !form || !password) return;
-      const options = Array.from(menu.querySelectorAll('.username-option'));
-      const setOpen = (open) => { field.classList.toggle('open', open); trigger.setAttribute('aria-expanded', open ? 'true' : 'false'); };
-      trigger.addEventListener('click', () => setOpen(!field.classList.contains('open')));
-      options.forEach((option) => option.addEventListener('click', () => {
-        input.value = option.getAttribute('data-username') || '';
-        valueEl.textContent = option.getAttribute('data-label') || '';
-        options.forEach(o => { o.classList.toggle('active', o === option); o.setAttribute('aria-selected', o === option ? 'true' : 'false'); });
-        setOpen(false);
-      }));
-      form.addEventListener('submit', (e) => {
-        if (!password.value.trim()) {
-          e.preventDefault();
-          if (formError) { formError.textContent = '请输入密码'; formError.hidden = false; }
-          password.focus();
-        }
-      });
-      document.addEventListener('click', (e) => { if (!field.contains(e.target)) setOpen(false); });
-      document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setOpen(false); });
-    })();"""
-    return _render_auth_shell(
-        lang="zh",
-        title="统一身份认证登录 · Mock",
-        brand=_login_branding(),
-        brand_href=f"/mock-sso/login?redirect={redirect}",
-        extra_css=_LEGACY_EXTRA_CSS,
-        card_body=card_body,
-        script=script,
-    )
-
-
-@router.get("/login", summary="Mock SSO 登录页（旧版：下拉账号 + 密码）")
-async def mock_legacy_login_page(
-    request: Request,
-    redirect: str = Query("/"),
-    auto: Optional[str] = Query(None),
-    error: Optional[str] = Query(None),
-):
-    """/mock-sso/login 专用：保留旧版 Mock 登录页样式（下拉 + 密码）。"""
-    auto_resp = await _try_auto_login(request, redirect, auto)
-    if auto_resp is not None:
-        return auto_resp
-    try:
-        from core.config.settings import settings as _settings
-
-        if _settings.sso.effective_login_mode == "local":
-            login_target = (
-                f"/login?redirect={_encode_query(redirect)}"
-                if redirect and redirect != "/"
-                else "/login"
-            )
-            return RedirectResponse(url=login_target, status_code=302)
-    except Exception:
-        pass
-    return HTMLResponse(content=await run_db(_render_legacy_mock_page, redirect, error))
-
-
-@login_router.get("/login", summary="统一登录页")
-async def mock_login_page(
+@router.get("/login", summary="统一登录页")
+async def login_page(
     request: Request,
     redirect: str = Query("/", description="登录成功后前端跳转路径"),
-    auto: Optional[str] = Query(None, description="自动登录的用户序号 (0/1/2)，跳过密码验证"),
     error: Optional[str] = Query(None, description="登录失败时的错误提示"),
     tab: Optional[str] = Query(None, description="默认显示的 Tab：login / register"),
     reg_error: Optional[str] = Query(None, description="注册失败时的错误提示"),
 ):
-    """Render a login page with tabs for login/register (local accounts) and a dev-only Mock account entry."""
-    auto_resp = await _try_auto_login(request, redirect, auto)
-    if auto_resp is not None:
-        return auto_resp
-
+    """Render the login page: a login tab and, when registration is open, a register tab."""
     try:
         from core.config.settings import settings as _settings
 
@@ -798,16 +592,15 @@ def _parse_remember(raw: Optional[str]) -> bool:
     return (raw or "").strip().lower() not in ("", "0", "false", "off", "no")
 
 
-@login_router.post("/login", summary="登录提交")
-@router.post("/login", summary="模拟 SSO 密码验证")
-async def mock_login_submit(
+@router.post("/login", summary="登录提交")
+async def login_submit(
     request: Request,
     username: str = Form(""),
     password: Optional[str] = Form(None),
     redirect: str = Form("/"),
     remember: Optional[str] = Form(None),
 ):
-    """提交账号密码登录（表单 POST）：依次尝试本地账号与 Mock 账号验证，成功 303 跳回 redirect。"""
+    """提交账号密码登录（表单 POST）：验证本地账号，成功 303 跳回 redirect。"""
     username = (username or "").strip()
     if not username or not password or not password.strip():
         return _back_to_login(request, redirect, "请输入账号和密码")
@@ -820,22 +613,14 @@ async def mock_login_submit(
         user_id = local_info.get("user_center_id")
         await run_db(_audit_local_login, request, username, success=True, user_id=user_id)
         local_info["remember"] = remember_flag
-        return await _ticket_redirect(request, redirect, local_info)
-
-    if _mock_account_shortcuts_enabled():
-        mock_user = _USER_BY_NAME.get(username)
-        if mock_user is not None and mock_user["password"] == password:
-            mock_info = _user_info_without_password(mock_user)
-            mock_info["remember"] = remember_flag
-            return await _ticket_redirect(request, redirect, mock_info)
+        return await _ticket_redirect(redirect, local_info)
 
     await run_db(_audit_local_login, request, username, success=False)
     return _back_to_login(request, redirect, "用户名或密码错误，请重试")
 
 
-@login_router.post("/register", summary="注册提交")
-@router.post("/register", summary="本地账号注册")
-async def mock_register_submit(
+@router.post("/register", summary="注册提交")
+async def register_submit(
     request: Request,
     code: str = Form(""),
     username: str = Form(""),
@@ -889,13 +674,4 @@ async def mock_register_submit(
     if not result.ok or not result.user_info:
         return _bounce(result.message or "注册失败")
 
-    return await _ticket_redirect(request, redirect, result.user_info)
-
-
-@router.post("/ticket/exchange", summary="模拟 ticket 换取用户信息")
-async def mock_ticket_exchange(body: dict):
-    """Simulate the SSO ticket exchange endpoint."""
-    user_info = await consume_ticket(body.get("ticket", ""))
-    if user_info is None:
-        return {"code": 401, "message": "Invalid or expired ticket", "data": None}
-    return {"code": 0, "message": "ok", "data": user_info}
+    return await _ticket_redirect(redirect, result.user_info)

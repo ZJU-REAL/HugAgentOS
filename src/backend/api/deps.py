@@ -171,17 +171,10 @@ def _user_has_meta_flag(db: Session, user_id: str, flag: str) -> bool:
 def user_can_manage_system_settings(db: Session, user_id: Optional[str]) -> bool:
     """Whether the user may manage model access, service config and other delegated settings.
 
-    1. Capability flag ``can_system_config`` (implied by ``super_admin``): the admin created by
-       ``hugagent onboard`` in local mode, and EE-authorized users;
-    2. CE + ``AUTH_MODE=mock``: any authenticated user. Every mock request resolves to the same
-       default user, so there is no identity boundary and a stricter gate would only lock the
-       sole user out.
+    Capability flag ``can_system_config`` (implied by ``super_admin``): the admin created by
+    ``hugagent onboard`` in local mode, and EE-authorized users.
     """
-    if not user_id:
-        return False
-    if _user_has_meta_flag(db, user_id, "can_system_config"):
-        return True
-    return settings.edition.edition == "ce" and settings.auth.mode == "mock"
+    return bool(user_id) and _user_has_meta_flag(db, user_id, "can_system_config")
 
 
 def _authorize_delegated(

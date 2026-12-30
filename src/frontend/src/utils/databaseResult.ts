@@ -56,6 +56,16 @@ export function parseDatabaseResult(output: unknown): DatabaseTable | null {
     return metadataTable(mappings.flatMap(([index, items]) => items.map((item) => ({ ...item, index }))),
       mappings.length > 1 ? [[t('索引'), 'index'], ...fields] : fields);
   }
+  // A result saved to a sandbox file (`save_as`) carries its path and first rows only.
+  if (typeof value.path === 'string' && Array.isArray(value.columns) && Array.isArray(value.preview) && value.preview.every(Array.isArray)) {
+    return {
+      columns: value.columns.map(String),
+      rows: value.preview as unknown[][],
+      rowCount: typeof value.row_count === 'number' ? value.row_count : value.preview.length,
+      truncated: value.truncated === true,
+      note: t('已存到沙盒文件 {path}，这里只显示前几行', { path: value.path }),
+    };
+  }
   if (!Array.isArray(value.columns) || !Array.isArray(value.rows) || !value.rows.every(Array.isArray)) return null;
   return {
     columns: value.columns.map(String),

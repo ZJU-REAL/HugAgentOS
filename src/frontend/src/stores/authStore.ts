@@ -33,19 +33,14 @@ function isSessionExpiredError(error: unknown): boolean {
   return error instanceof Error && error.message === 'Session expired';
 }
 
-function isMockLoginUrl(url?: string | null): boolean {
-  const value = (url || '').trim();
-  return !value || value.includes('/mock-sso/login');
-}
-
 /** 登录完该回到哪一页。 */
 function currentReturnPath(): string {
   return window.location.pathname + window.location.search;
 }
 
 function fallbackLoginUrl(): string {
-  if (SSO_LOGIN_URL && !isMockLoginUrl(SSO_LOGIN_URL)) return SSO_LOGIN_URL;
-  return `${window.location.origin}${withReturnPath('/mock-sso/login')}`;
+  if (SSO_LOGIN_URL) return SSO_LOGIN_URL;
+  return `${window.location.origin}${withReturnPath('/login')}`;
 }
 
 /** 服务端 401 给回来的登录地址是裸的 `/login`。带上当前地址，登录完能回到原来那一页
@@ -61,18 +56,18 @@ function withReturnPath(url: string): string {
 }
 
 /** Resolve the redirect-to-login URL.
- * Priority: 1) non-mock URL from 401 body  2) cached `/v1/auth/sso/authorize-url`
- * 3) `SSO_LOGIN_URL` env / mock-SSO landing.
+ * Priority: 1) URL from 401 body  2) cached `/v1/auth/sso/authorize-url`
+ * 3) `SSO_LOGIN_URL` env / the local login page.
  */
 async function resolveLoginUrl(serverUrl?: string | null): Promise<string> {
-  if (serverUrl && !isMockLoginUrl(serverUrl)) return withReturnPath(serverUrl);
+  if (serverUrl) return withReturnPath(serverUrl);
 
   if (!authorizeUrlPromise) {
     authorizeUrlPromise = getSsoAuthorizeUrl().catch(() => undefined);
   }
   const authorizeUrl = await authorizeUrlPromise;
-  if (authorizeUrl && !isMockLoginUrl(authorizeUrl)) return authorizeUrl;
-  // The provider lookup failed (or returned a mock URL); reset so a future
+  if (authorizeUrl) return authorizeUrl;
+  // The provider lookup failed; reset so a future
   // call can retry instead of being stuck with the cached failure.
   authorizeUrlPromise = null;
 
@@ -127,7 +122,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       set({
         authUser: null,
         authChecking: false,
-        authExpiredUrl: loginUrl && !isMockLoginUrl(loginUrl)
+        authExpiredUrl: loginUrl
           ? loginUrl
           : fallbackLoginUrl(),
       });
@@ -159,7 +154,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       const params = new URLSearchParams(window.location.search);
       const code = params.get('code');
       const ticket = params.get('ticket');
-      // Real OAuth2 uses ?code=, local mock-SSO uses ?ticket=; both are submitted to the backend as code.
+      // Real OAuth2 uses ?code=, the local login page uses ?ticket=; both are submitted to the backend as code.
       const credentialBody = code ? { code } : ticket ? { code: ticket } : null;
 
       if (credentialBody) {

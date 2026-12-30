@@ -14,6 +14,7 @@ This reference is sourced from `.env.example` and `src/backend/core/config/setti
 |---|---|---|---|
 | `BACKEND_PORT` | `3001` | Backend listen port + Docker port mapping; also becomes `PORT` inside the container | CE |
 | `FRONTEND_PORT` | `3002` | Frontend nginx host port (80 inside the container) | CE |
+| `INTERNAL_BIND_IP` | `127.0.0.1` | IPv4 address that every host port except the frontend's binds to (PostgreSQL, Redis, backend, OpenSandbox, LiteLLM, Milvus, Neo4j). To admit other machines, set an internal interface address and configure a firewall; see [Host ports and the Redis password](docker-compose.md#host-ports-and-the-redis-password) | CE |
 | `VITE_API_BASE_URL` | (empty) | API base URL baked into the frontend JS bundle at build time; **leave empty to use the nginx `/api` proxy (recommended)** | CE |
 | `MCP_OAUTH_PUBLIC_BASE_URL` | (empty) | Browser-visible API base for MCP OAuth callbacks; leave empty for the same-origin nginx/Vite `/api` proxy, or set a cross-origin base such as `https://app.example.com/api`. An HTTPS value also enables OAuth client ID metadata documents (CIMD); authorization servers must be able to reach it | CE |
 | `ENVIRONMENT` | `dev` | Deployment environment name: prefixes object-storage keys (uploads, avatars, KB files, spaces, skills) and selects the `.env.<name>` file; falls back to `ENV` when unset. Keep the two equal when both are set | CE |
@@ -60,10 +61,9 @@ This reference is sourced from `.env.example` and `src/backend/core/config/setti
 
 | Variable | Default | Description | Edition |
 |---|---|---|---|
-| `AUTH_MODE` | `mock` (compose default) | `mock` (development) / `remote` (external user center) | CE / remote is EE |
+| `AUTH_MODE` | `session` | `session` (sign in at `/login`) / `remote` (external user center); any other value refuses to start | CE / remote is EE |
 | `AUTH_API_URL` | (empty) | User-center API URL (remote mode) | EE |
 | `AUTH_API_TIMEOUT` / `AUTH_RETRY_COUNT` | `5` / `2` | User-center call timeout (s) / retries | EE |
-| `AUTH_MOCK_USER_ID` / `AUTH_MOCK_USERNAME` | `dev_user_001` / `Developer` | Fixed user in mock mode | CE |
 | `LOCAL_AUTH_ENABLED` | `true` (code default) | Local account system (sign-up / sign-in) | CE |
 | `PASSWORD_MIN_LENGTH` | `8` (code default) | Minimum local-account password length | CE |
 | `INVITE_CODE_DEFAULT_TTL_HOURS` | `168` (code default) | Default invite-code validity (hours) | EE |
@@ -73,20 +73,20 @@ This reference is sourced from `.env.example` and `src/backend/core/config/setti
 
 > **Upgrade note (`ADMIN_TOKEN` removed)**: `ADMIN_TOKEN` has been removed and the `/admin` console merged into `/config`. Earlier versions encrypted email authorization codes and plugin resource credentials with `ADMIN_TOKEN` when `EMAIL_SECRET_KEY` was unset. If your deployment never set `EMAIL_SECRET_KEY`, set `EMAIL_SECRET_KEY` to your former `ADMIN_TOKEN` value **before upgrading**; otherwise previously stored email connection authorization codes cannot be decrypted and users must bind them again.
 
+> **Upgrade note (mock authentication removed)**: `AUTH_MODE=mock` let requests without a login through as a development user, so it has been deleted. A deployment that still sets it refuses to start and says why. Before upgrading, set `AUTH_MODE` to `session` and make sure a local account exists (otherwise create one in `/config` with `CONFIG_TOKEN`). `AUTH_MOCK_*`, `SSO_MOCK_ENABLED` and `SSO_EXCHANGE_MODE` are no longer read and can be removed. `MOCK_SSO_APP_BASE` is now `LOGIN_APP_BASE`; Compose still picks up the old variable.
+
 ### SSO single sign-on (Enterprise Edition)
 
 | Variable | Default | Description |
 |---|---|---|
-| `SSO_LOGIN_MODE` | (empty → auto local/mock) | Login-page mode: `local` / `mock` / `remote` |
-| `SSO_EXCHANGE_MODE` | `mock` (compose default) | Credential exchange mode; only `remote` calls the real exchange endpoint |
-| `SSO_MOCK_ENABLED` | `false` | Legacy mock switch |
+| `SSO_LOGIN_MODE` | (empty → `local`) | Login-page mode: `local` / `remote` |
 | `SSO_TICKET_EXCHANGE_URL` | (empty) | code/ticket → userInfo+token exchange endpoint |
 | `SSO_CALLBACK_PARAM` | `ticket` | Callback parameter name (`code` for OAuth2) |
 | `SSO_LOGIN_PROVIDER_URL` | (empty) | Login provider endpoint returning `{data:{authorizeUrl}}` |
 | `SSO_LOGIN_URL` | (empty) | 401 fallback redirect URL |
 | `SSO_LOGOUT_URL` | (empty) | External logout endpoint |
 | `SSO_TIMEOUT_SECONDS` | `5` | SSO call timeout (s) |
-| `MOCK_SSO_APP_BASE` | (empty) | Mock-SSO return base URL |
+| `LOGIN_APP_BASE` | (empty) | Frontend address to return to after sign-in, such as `https://hugagent.example.com`; empty returns to the site that served the login page. Set it only when the frontend and the login page have different addresses |
 
 ### Session cookies
 
@@ -121,7 +121,8 @@ These variables are deployment-level fallbacks for the GitHub binding under `/co
 | `DB_ECHO` | `false` | SQLAlchemy SQL echo | CE |
 | `WORKER_THREADS` | `40` | Threads per process for blocking work; the database connection pool is derived from it. The former `DB_POOL_SIZE` / `DB_POOL_MAX_OVERFLOW` are retired and have no effect | CE |
 | `DB_POOL_TIMEOUT` | `30` | Connection acquire timeout (s) | CE |
-| `REDIS_URL` | `redis://redis:6379/0` (compose default) | Redis connection string | CE |
+| `REDIS_URL` | `redis://redis:6379/0` (compose default) | Redis connection string; the password goes in `REDIS_PASSWORD` | CE |
+| `REDIS_PASSWORD` | (empty; **required** by compose) | Redis password: the bundled Redis starts with it, the backend and MCP connect with it. Sent as is, no encoding needed; a password inside `REDIS_URL` takes precedence. Generate with `openssl rand -hex 32`; the CE initializer does so itself | CE |
 | `REDIS_SOCKET_TIMEOUT` | `30` (code default) | Socket read timeout (s); must exceed the streaming XREAD BLOCK 5 s | CE |
 
 ## Storage
@@ -191,7 +192,7 @@ the database has no value.
 | `COMPANY_API_URL` / `COMPANY_AUTH_TOKEN` | (empty) | Company-profile API | EE (industry tool) |
 | `BACKEND_INTERNAL_URL` | `http://backend:3001` | Internal address for MCP servers (e.g. site and browser tools) to call back into the backend; also the first probed candidate for background-job callbacks | CE |
 | `FRONTEND_INTERNAL_API_URL` | `http://frontend/api` | Frontend nginx `/api` proxy on the compose network; second probed candidate for background-job callbacks | CE |
-| `HOST_GATEWAY_API_URL` | `http://host.docker.internal:3000/api` | Backend address through the Docker host gateway for sandboxes outside the compose network; third probed candidate for background-job callbacks | CE |
+| `HOST_GATEWAY_API_URL` | `http://host.docker.internal:${FRONTEND_PORT}/api` (compose default) | Backend address through the Docker host gateway for sandboxes outside the compose network; third probed candidate for background-job callbacks | CE |
 | `JOB_CALLBACK_URL` | (empty) | Manual override of the background-job callback base; no probing when set | CE |
 | `BACKEND_INTERNAL_TOKEN` | (**required for internal service calls**) | MCP → backend callback token | CE |
 
@@ -214,11 +215,11 @@ the database has no value.
 | Variable | Default | Description |
 |---|---|---|
 | `OPENSANDBOX_DOMAIN` | `http://opensandbox:8080` | OpenSandbox server address |
-| `OPENSANDBOX_API_KEY` | Generated by CE initialization | Shared by backend and controller; never logged |
+| `OPENSANDBOX_API_KEY` | (**required**, at least 32 characters) | Shared by backend and controller; every sandbox's own access token is derived from it. CE initialization and the installers generate it. The controller does not start with an empty or short key; changing it means recreating existing sandboxes; never logged |
 | `OPENSANDBOX_IMAGE` | `hugagent-opensandbox-custom:latest` (compose default; code fallback `opensandbox/code-interpreter:v1.0.2`) | Sandbox runtime image; the custom image pre-installs all project dependencies (`docker/sandbox/Dockerfile.opensandbox`) |
 | `OPENSANDBOX_READY_TIMEOUT_S` | `90` | Maximum wait for sandbox readiness (s) |
 | `OPENSANDBOX_REQUEST_TIMEOUT_S` | `120` | Per-HTTP-call timeout (s) |
-| `OPENSANDBOX_PORT` | Full repository: `8910`; CE: no mapping | Controller uses 8080 inside the network |
+| `OPENSANDBOX_PORT` | Full repository: `8910` (bound to `INTERNAL_BIND_IP`); CE: no mapping | Controller uses 8080 inside the network |
 | `OPENSANDBOX_POOL_JUPYTER_MIN_IDLE` / `MAX_IDLE` | `.env.example` 1/3; compose defaults 2/3 | User session pool (historical setting name); CE minimum is 0 |
 | `OPENSANDBOX_POOL_MAX_TOTAL` | CE: `4`; full: `20` | Deployment-wide sandbox capacity (all workers, warm, active and evaluation instances), enforced by the backend's shared admission ledger; read by the backend only |
 | `OPENSANDBOX_CREATE_CONCURRENCY` | `4` | Concurrent creations sent to the controller; protects the Docker daemon |

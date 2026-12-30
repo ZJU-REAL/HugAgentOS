@@ -8,7 +8,7 @@ import type { HttpMethod } from '../components/apidoc/apiDocModel';
 // ── 取值词表 ──
 
 /** 这些 slug 不能和服务端自己占着的路径撞车（nginx 把 `/docs`、`/login`、`/register`、
- *  `/redoc`、`/site/`、`/mock-sso/` 直接转给后端，前端根本收不到），所以文档面板用
+ *  `/redoc`、`/site/` 直接转给后端，前端根本收不到），所以文档面板用
  *  `/help` 而不是 `/docs`。
  *  消费方：routing/navigation。 */
 export const PANEL_SLUGS: Partial<Record<PanelKey, string>> = {

@@ -94,10 +94,10 @@ class _OpenSandboxLifecycleMixin(_OpenSandboxBindingMixin, _OpenSandboxTrackingM
         ``setup_done`` stays False: the layout and ownership step (core/sandbox/ownership.py)
         is idempotent, so it simply runs once before the first command here.
         """
-        from opensandbox import Sandbox
+        from core.sandbox.providers.opensandbox.access import connect
 
         try:
-            sbx = await Sandbox.connect(sandbox_id, connection_config=self._make_config(), skip_health_check=True)
+            sbx = await connect(sandbox_id, self._make_config(), skip_health_check=True)
         except Exception as exc:  # noqa: BLE001
             logger.info("[opensandbox] attach sandbox_id=%s failed (%s)", sandbox_id, exc)
             if self._is_stale_error(exc):

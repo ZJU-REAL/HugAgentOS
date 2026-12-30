@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Optional
 
 from core.auth.capabilities import page_admin_flags, resolve_capabilities
-from core.auth.mock_ticket_store import consume_ticket
+from core.auth.login_ticket_store import consume_ticket
 from core.auth.session import (
     create_session,
     expires_at_iso,

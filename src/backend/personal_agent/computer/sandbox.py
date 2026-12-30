@@ -13,6 +13,7 @@ from sqlalchemy import select
 from core.db.engine import SessionLocal
 from core.sandbox.providers.opensandbox.provider import OpenSandboxProvider
 from core.sandbox.providers.opensandbox.models import SandboxSessionRecord as _Session
+from core.sandbox.constants import EXECD_TOKEN_ENV, EXECD_TOKEN_HEADER
 from core.sandbox.errors import SandboxError
 from personal_agent.models import PersonalAgent
 from core.db.threads import off_loop, run_db, run_in_session
@@ -94,7 +95,7 @@ class PersonalSandboxProvider(OpenSandboxProvider):
                 db.commit()
         token = decrypt_secret(stored)
         config = self._make_config()
-        config.headers = {**config.headers, "X-EXECD-ACCESS-TOKEN": token}
+        config.headers = {**config.headers, EXECD_TOKEN_HEADER: token}
         return config, token
 
     async def _repoint_execd_direct(self, sandbox):
@@ -284,7 +285,7 @@ class PersonalSandboxProvider(OpenSandboxProvider):
             desktop_volume = Volume(name="personal-desktop", host=Host(path=str(Path(root) / ident / "desktop")), mount_path=DESKTOP_HOME, read_only=False)
             computer_config, access_token = await run_db(self._computer_config, ident)
             sandbox = await self._sandbox_admission().create(
-                lambda metadata: Sandbox.create(settings.image, connection_config=computer_config, env={"EXECD_ACCESS_TOKEN": access_token},
+                lambda metadata: Sandbox.create(settings.image, connection_config=computer_config, env={EXECD_TOKEN_ENV: access_token},
                     timeout=None, skip_health_check=False, volumes=[volume, desktop_volume],
                     metadata=metadata, entrypoint=["/bin/bash", "/opt/personal-agent/start.sh"]),
                 metadata={"hugagent-owner": "personal-agent", "hugagent-user-id": user_id, "personal-agent-id": ident, "generation": str(generation)})
@@ -337,7 +338,7 @@ finally: os.close(fd)
         command = SANDBOX_PYTHON + " -c " + shlex.quote(code) + " " + shlex.quote(path)
         if source: command += " " + shlex.quote(source)
         result = await sess.sandbox.commands.run(command, opts=RunCommandOpts(uid=1000, gid=1000,
-            working_directory="/workspace", envs={"EXECD_ACCESS_TOKEN": ""}, timeout=timedelta(seconds=30)))
+            working_directory="/workspace", envs={EXECD_TOKEN_ENV: ""}, timeout=timedelta(seconds=30)))
         if result.error: raise SandboxError("Workspace file operation failed")
         return json.loads("".join(str(item.text) for item in result.logs.stdout))
 

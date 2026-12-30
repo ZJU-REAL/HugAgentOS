@@ -55,6 +55,13 @@ for (const theme of ['light', 'dark']) await withPage({ contextOptions: { viewpo
   await toggle.click();
   assert.equal(await page.locator('.jx-tmStep').count(), 0);
 
+  // 抽屉开着时会定时刷新，刷新几次时间线都只有一条
+  if (theme === 'light') {
+    for (let refresh = 0; refresh < 3; refresh += 1) await page.waitForResponse(response => response.url().endsWith('/trace'), { timeout: 15_000 });
+    await page.waitForTimeout(300);
+    assert.equal(await toggle.count(), 1, 'refreshing the trace keeps a single timeline');
+  }
+
   // 跳到对话里的那一问，工具调用折叠成一行
   const inView = async text => {
     const target = page.locator('.jx-con-recordTarget', { hasText: text });
@@ -90,4 +97,4 @@ for (const theme of ['light', 'dark']) await withPage({ contextOptions: { viewpo
 
   assert.deepEqual(errors.filter(error => !/500|夹具/.test(String(error))), []);
 });
-console.log('PASS: timeline folded by default, chat link lands on the question, tool calls folded, back keeps the trace open.');
+console.log('PASS: timeline folded by default, single after refreshes, chat link lands on the question, tool calls folded, back keeps the trace open.');

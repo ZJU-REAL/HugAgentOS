@@ -530,7 +530,7 @@ NSIS 默认保留业务数据和顶层 `skills`、`plugins`、`agents`、`mcp.js
 
 依赖指纹覆盖 Python 锁文件、原生工具清单、运行时构建/归档/自检脚本和许可证。
 修改这些输入后，下次构建及客户端安装不会复用旧运行时；只改业务源码仍可复用未变更的依赖。
-完整包同时携带 Pandoc 3.11 与 LibreOffice 26.2.6。Pandoc 位于私有 Python 可执行目录，
+完整包同时携带 Pandoc 3.11 与 LibreOffice 26.2.7。Pandoc 位于私有 Python 可执行目录，
 LibreOffice 的完整程序、字体和资源位于运行时的 native/libreoffice；后端优先按运行时清单
 查找它们。用户安装客户端时离线解压这些工具，无需另装 Pandoc 或 LibreOffice。
 截图仍需要 Chromium。
@@ -692,9 +692,9 @@ SQLite 初始化、归档、代理 HTTP 路由及源码测试不代替原生安�
 
 ### 插件账号连接与宜搭运行时
 
-完整桌面包携带 OpenYida 2026.7.12-1 与 desktop/plugin-clis/package-lock.json 锁定的依赖，
+完整桌面包携带 OpenYida 2026.12.25 与 desktop/plugin-clis/package-lock.json 锁定的依赖，
 复用 Playwright 随包 Node。构建时由 plugin-cli-runtime.py 使用 npm ci --ignore-scripts
 准备依赖；安装激活前在隔离 HOME/PATH 中运行真实 agent-capabilities 和模块导入检查。
 清单、脚本和依赖锁计入运行时指纹，已有客户端升级时替换旧运行时。
-本机 API 与 Bash 的 openyida 入口使用同一份私有包；Cookie 保存在当前本机用户的持久目录。
+本机 API 与 Bash 的 openyida 入口使用同一份私有包；OAuth 授权保存在当前本机用户的持久目录。
 混合模式插件详情可分别管理本机和云端连接，凭据不随能力同步。

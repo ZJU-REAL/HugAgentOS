@@ -27,7 +27,7 @@ _TEST_ENV = {
     "PLUGIN_ASSET_CACHE_DIR": f"{SESSION_DB_DIR}/plugin-assets",
     # The suite reads no .env / .env.dev: results must not depend on whose checkout this is.
     "PYTHON_DOTENV_DISABLED": "1",
-    "AUTH_MODE": "mock",
+    "AUTH_MODE": "session",
     # No Redis: the built-in default (redis://redis:6379) names a server the suite must not
     # depend on. Tests of the Redis paths install fakeredis or start their own redis-server.
     "REDIS_URL": "",

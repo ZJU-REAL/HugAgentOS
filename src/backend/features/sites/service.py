@@ -35,7 +35,7 @@ RESERVED_PATH_PREFIX = "__api"
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$")
 RESERVED_SLUGS = {
     "api", "assets", "admin", "config", "docs", "files", "gateway", "health", "home",
-    "login", "logout", "mock-sso", "openapi", "redoc", "register", "share", "site", "sites", "static", "www",
+    "login", "logout", "openapi", "redoc", "register", "share", "site", "sites", "static", "www",
 }
 _EXTRA_MIME = {
     ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".json": "application/json",

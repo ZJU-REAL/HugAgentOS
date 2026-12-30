@@ -70,39 +70,54 @@
     }
   },
   "libreoffice": {
-    "version": "26.2.6",
+    "version": "26.2.7",
     "license": "MPL-2.0",
     "source": "https://www.libreoffice.org/download/download-libreoffice/",
     "targets": {
       "windows-x86_64": {
-        "url": "https://downloadarchive.documentfoundation.org/libreoffice/old/26.2.6.3/win/x86_64/LibreOffice_26.2.6.3_Win_x86-64.msi",
-        "size": 373252096,
-        "sha256": "f9877032fd908beb9c0ddf06df4af5c2e85f419c42e14876c4cce5aae5fb2660",
-        "format": "msi"
+        "url": "https://download.documentfoundation.org/libreoffice/stable/26.2.7/win/x86_64/LibreOffice_26.2.7_Win_x86-64.msi",
+        "size": 373121024,
+        "sha256": "480fecf759fc6393bd614fbf43753eb95a8198fc1a065d41b727e3b664cd1e59",
+        "format": "msi",
+        "fallback_urls": [
+          "https://ftp.gwdg.de/pub/tdf/libreoffice/stable/26.2.7/win/x86_64/LibreOffice_26.2.7_Win_x86-64.msi"
+        ]
       },
       "darwin-aarch64": {
-        "url": "https://downloadarchive.documentfoundation.org/libreoffice/old/26.2.6.3/mac/aarch64/LibreOffice_26.2.6.3_MacOS_aarch64.dmg",
-        "size": 297798926,
-        "sha256": "94bb3248df074c225490a8a6d1d9dc87c7d6783dbb7a8e9f0d0c3d94348552af",
-        "format": "dmg"
+        "url": "https://download.documentfoundation.org/libreoffice/stable/26.2.7/mac/aarch64/LibreOffice_26.2.7_MacOS_aarch64.dmg",
+        "size": 297813809,
+        "sha256": "58601808ae2b919c82dc7c4d6a26389de0e167f344ca48e5b6c9189218eb95ae",
+        "format": "dmg",
+        "fallback_urls": [
+          "https://ftp.gwdg.de/pub/tdf/libreoffice/stable/26.2.7/mac/aarch64/LibreOffice_26.2.7_MacOS_aarch64.dmg"
+        ]
       },
       "darwin-x86_64": {
-        "url": "https://downloadarchive.documentfoundation.org/libreoffice/old/26.2.6.3/mac/x86_64/LibreOffice_26.2.6.3_MacOS_x86-64.dmg",
-        "size": 308308875,
-        "sha256": "135b8a95b8133396d54bf8e726dbc0066145efa0d785963fc3d4592acbfcfe5b",
-        "format": "dmg"
+        "url": "https://download.documentfoundation.org/libreoffice/stable/26.2.7/mac/x86_64/LibreOffice_26.2.7_MacOS_x86-64.dmg",
+        "size": 308070986,
+        "sha256": "26a830205c617cc624b2a83783ef46434a4d6c337c3a873f79c43012171f83de",
+        "format": "dmg",
+        "fallback_urls": [
+          "https://ftp.gwdg.de/pub/tdf/libreoffice/stable/26.2.7/mac/x86_64/LibreOffice_26.2.7_MacOS_x86-64.dmg"
+        ]
       },
       "linux-x86_64": {
-        "url": "https://downloadarchive.documentfoundation.org/libreoffice/old/26.2.6.3/deb/x86_64/LibreOffice_26.2.6.3_Linux_x86-64_deb.tar.gz",
-        "size": 217285735,
-        "sha256": "fd0e8f8f2408dd2e5b90286e60f3f97cf566ba441cd48cfc5bcc68067303e0bc",
-        "format": "deb-tar"
+        "url": "https://download.documentfoundation.org/libreoffice/stable/26.2.7/deb/x86_64/LibreOffice_26.2.7_Linux_x86-64_deb.tar.gz",
+        "size": 218569368,
+        "sha256": "8cd04a88396a9230264ff784ec89cc090cbfd0960c192483ba2b80fa53939416",
+        "format": "deb-tar",
+        "fallback_urls": [
+          "https://ftp.gwdg.de/pub/tdf/libreoffice/stable/26.2.7/deb/x86_64/LibreOffice_26.2.7_Linux_x86-64_deb.tar.gz"
+        ]
       },
       "linux-aarch64": {
-        "url": "https://downloadarchive.documentfoundation.org/libreoffice/old/26.2.6.3/deb/aarch64/LibreOffice_26.2.6.3_Linux_aarch64_deb.tar.gz",
-        "size": 207165540,
-        "sha256": "f8e8b1d30abde0d530d727ce1b26909ccbedc3d76bcf75d93b3dd5fcd5b8d278",
-        "format": "deb-tar"
+        "url": "https://download.documentfoundation.org/libreoffice/stable/26.2.7/deb/aarch64/LibreOffice_26.2.7_Linux_aarch64_deb.tar.gz",
+        "size": 207217464,
+        "sha256": "d871da75fe387f9dab5acb7569d46d1098835c25b53695c89152f5194ad34411",
+        "format": "deb-tar",
+        "fallback_urls": [
+          "https://ftp.gwdg.de/pub/tdf/libreoffice/stable/26.2.7/deb/aarch64/LibreOffice_26.2.7_Linux_aarch64_deb.tar.gz"
+        ]
       }
     }
   },

@@ -110,9 +110,7 @@ class SandboxSettings:
     # or .env. See internal design docs.
     email_creds_bind_mount_enabled: bool = bool_setting("EMAIL_CREDS_BIND_MOUNT_ENABLED", True)
 
-    # openyida (Yida): plain cookie files under ~/yida-workspace/.cache. Login completes
-    # inside the chat (openyida login --agent-qr, scanned with DingTalk), so there is no
-    # backend login, DB connection table or system-config key.
+    # OpenYida persists OAuth profiles in the user workspace mount.
     yida_creds_bind_mount_enabled: bool = bool_setting("YIDA_CREDS_BIND_MOUNT_ENABLED", True)
 
     # cube (Tencent CubeSandbox, E2B-compatible MicroVM on an external node)

@@ -22,7 +22,7 @@ services:
     - postgres_data:/var/lib/postgresql/data
     - ./src/backend/scripts/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql
     ports:
-    - ${POSTGRES_HOST_PORT:-5432}:5432
+    - ${INTERNAL_BIND_IP:-127.0.0.1}:${POSTGRES_HOST_PORT:-5432}:5432
     healthcheck:
       test:
       - CMD-SHELL
@@ -39,16 +39,25 @@ services:
     logging: *id001
     environment:
       TZ: ${TZ:-Asia/Shanghai}
-    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env (generate one with openssl rand -hex 32)}
+    command:
+    - redis-server
+    - --appendonly
+    - 'yes'
+    - --maxmemory
+    - 256mb
+    - --maxmemory-policy
+    - allkeys-lru
+    - --requirepass
+    - ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env (generate one with openssl rand -hex 32)}
     volumes:
     - redis_data:/data
     ports:
-    - ${REDIS_HOST_PORT:-6380}:6379
+    - ${INTERNAL_BIND_IP:-127.0.0.1}:${REDIS_HOST_PORT:-6380}:6379
     healthcheck:
       test:
-      - CMD
-      - redis-cli
-      - ping
+      - CMD-SHELL
+      - redis-cli ping | grep -qx PONG
       interval: 10s
       timeout: 5s
       retries: 5
@@ -70,6 +79,8 @@ services:
       DATABASE_URL: postgresql://hugagent_user:${DB_PASSWORD:-hugagent_dev_password}@postgres:5432/hugagent
       WORKER_THREADS: ${WORKER_THREADS:-40}
       DB_POOL_TIMEOUT: ${DB_POOL_TIMEOUT:-30}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env (generate one with openssl rand -hex 32)}
       STORAGE_TYPE: ${STORAGE_TYPE:-s3}
       STORAGE_PATH: /app/storage
       S3_BUCKET: ${S3_BUCKET:-}
@@ -99,9 +110,6 @@ services:
       AUTH_API_URL: ${AUTH_API_URL:-}
       AUTH_API_TIMEOUT: ${AUTH_API_TIMEOUT:-5}
       AUTH_RETRY_COUNT: ${AUTH_RETRY_COUNT:-2}
-      AUTH_MOCK_USER_ID: ${AUTH_MOCK_USER_ID:-dev_user_001}
-      AUTH_MOCK_USERNAME: ${AUTH_MOCK_USERNAME:-Developer}
-      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       SESSION_STORE: ${SESSION_STORE:-redis}
       SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-8}
       SESSION_COOKIE_NAME: ${SESSION_COOKIE_NAME:-jx_session}
@@ -110,15 +118,13 @@ services:
       SESSION_COOKIE_SAMESITE: ${SESSION_COOKIE_SAMESITE:-lax}
       SESSION_COOKIE_DOMAIN: ${SESSION_COOKIE_DOMAIN:-}
       SSO_LOGIN_MODE: ${SSO_LOGIN_MODE:-local}
-      SSO_EXCHANGE_MODE: ${SSO_EXCHANGE_MODE:-local}
-      SSO_MOCK_ENABLED: ${SSO_MOCK_ENABLED:-false}
       SSO_TICKET_EXCHANGE_URL: ${SSO_TICKET_EXCHANGE_URL:-}
       SSO_LOGIN_URL: ${SSO_LOGIN_URL:-}
       SSO_LOGIN_PROVIDER_URL: ${SSO_LOGIN_PROVIDER_URL:-}
       SSO_LOGOUT_URL: ${SSO_LOGOUT_URL:-}
       SSO_CALLBACK_PARAM: ${SSO_CALLBACK_PARAM:-ticket}
       SSO_TIMEOUT_SECONDS: ${SSO_TIMEOUT_SECONDS:-5}
-      MOCK_SSO_APP_BASE: ${MOCK_SSO_APP_BASE-}
+      LOGIN_APP_BASE: ${LOGIN_APP_BASE:-${MOCK_SSO_APP_BASE:-}}
       OA_SSO_ENABLED: ${OA_SSO_ENABLED:-false}
       OA_SSO_SIGN_SECRET: ${OA_SSO_SIGN_SECRET:-}
       OA_SSO_SIGN_TTL_SECONDS: ${OA_SSO_SIGN_TTL_SECONDS:-300}
@@ -171,6 +177,8 @@ services:
       HOME_SUGGESTIONS_TZ: ${HOME_SUGGESTIONS_TZ:-Asia/Shanghai}
       HOME_SUGGESTIONS_MAX_USERS: ${HOME_SUGGESTIONS_MAX_USERS:-500}
       MCP_HOST: ${MCP_HOST:-mcp}
+      HOST_GATEWAY_API_URL: ${HOST_GATEWAY_API_URL:-http://host.docker.internal:${FRONTEND_PORT:-3002}/api}
+      JOB_CALLBACK_URL: ${JOB_CALLBACK_URL:-}
       SANDBOX_PROVIDER: ${SANDBOX_PROVIDER:-opensandbox}
       SANDBOX_FILE_TRANSFER_TIMEOUT_S: ${SANDBOX_FILE_TRANSFER_TIMEOUT_S:-120}
       SANDBOX_TOOLS_ENABLED: ${SANDBOX_TOOLS_ENABLED:-false}
@@ -228,7 +236,7 @@ services:
     group_add:
     - ${DOCKER_GID:-999}
     ports:
-    - ${BACKEND_HOST_PORT:-3001}:${BACKEND_PORT:-3001}
+    - ${INTERNAL_BIND_IP:-127.0.0.1}:${BACKEND_HOST_PORT:-3001}:${BACKEND_PORT:-3001}
     extra_hosts:
     - host.docker.internal:host-gateway
     depends_on:
@@ -267,6 +275,8 @@ services:
       DATABASE_URL: postgresql://hugagent_user:${DB_PASSWORD:-hugagent_dev_password}@postgres:5432/hugagent
       WORKER_THREADS: ${WORKER_THREADS:-40}
       DB_POOL_TIMEOUT: ${DB_POOL_TIMEOUT:-30}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env (generate one with openssl rand -hex 32)}
       STORAGE_TYPE: ${STORAGE_TYPE:-s3}
       STORAGE_PATH: /app/storage
       S3_BUCKET: ${S3_BUCKET:-}
@@ -375,7 +385,7 @@ services:
   opensandbox:
     profiles:
     - opensandbox
-    image: hugagent-opensandbox-server:v0.1.13-3
+    image: hugagent-opensandbox-server:v0.1.13-4
     build:
       context: .
       dockerfile: docker/opensandbox-server/Dockerfile.opensandbox-server
@@ -507,8 +517,8 @@ services:
     volumes:
     - milvus_data:/var/lib/milvus
     ports:
-    - 19530:19530
-    - 9091:9091
+    - ${INTERNAL_BIND_IP:-127.0.0.1}:19530:19530
+    - ${INTERNAL_BIND_IP:-127.0.0.1}:9091:9091
     depends_on:
       etcd:
         condition: service_healthy
@@ -541,8 +551,8 @@ services:
     - neo4j_data:/data
     - neo4j_logs:/logs
     ports:
-    - 7474:7474
-    - 7687:7687
+    - ${INTERNAL_BIND_IP:-127.0.0.1}:7474:7474
+    - ${INTERNAL_BIND_IP:-127.0.0.1}:7687:7687
     healthcheck:
       test:
       - CMD

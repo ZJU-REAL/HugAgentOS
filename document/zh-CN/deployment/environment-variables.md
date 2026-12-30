@@ -14,6 +14,7 @@
 |---|---|---|---|
 | `BACKEND_PORT` | `3001` | 后端监听端口 + Docker 端口映射；容器内同时作为 `PORT` | CE |
 | `FRONTEND_PORT` | `3002` | 前端 nginx 对外端口（容器内 80） | CE |
+| `INTERNAL_BIND_IP` | `127.0.0.1` | 除前端外所有宿主端口绑定的 IPv4 地址（PostgreSQL、Redis、后端、OpenSandbox、LiteLLM、Milvus、Neo4j）；需要其他机器直连时设为内网网卡地址并配置防火墙，见 [宿主端口与 Redis 密码](docker-compose.md#宿主端口与-redis-密码) | CE |
 | `VITE_API_BASE_URL` | （空） | 构建期烧进前端 JS 包的 API 基址；**留空走 nginx `/api` 反代（推荐）** | CE |
 | `MCP_OAUTH_PUBLIC_BASE_URL` | （空） | MCP 浏览器 OAuth 的外部 API 基址；同源 nginx/Vite `/api` 反代留空，跨域部署填写如 `https://app.example.com/api`；设为 HTTPS 时同时启用 OAuth 客户端元数据文档（CIMD），授权服务器需能访问该地址 | CE |
 | `ENVIRONMENT` | `dev` | 部署环境名：对象存储键前缀（上传、头像、知识库文件、空间、技能）和 `.env.<名称>` 加载都用它；未设置时取 `ENV`。两个都设置时请保持一致 | CE |
@@ -60,10 +61,9 @@
 
 | 变量 | 默认值 | 说明 | 版本 |
 |---|---|---|---|
-| `AUTH_MODE` | `mock`（compose 默认） | `mock`（开发）/ `remote`（对接用户中心） | CE / remote 为 EE |
+| `AUTH_MODE` | `session` | `session`（在 `/login` 登录）/ `remote`（对接用户中心）；其他值拒绝启动 | CE / remote 为 EE |
 | `AUTH_API_URL` | （空） | 用户中心 API 地址（remote 模式） | EE |
 | `AUTH_API_TIMEOUT` / `AUTH_RETRY_COUNT` | `5` / `2` | 用户中心调用超时（秒）/ 重试次数 | EE |
-| `AUTH_MOCK_USER_ID` / `AUTH_MOCK_USERNAME` | `dev_user_001` / `Developer` | mock 模式固定用户 | CE |
 | `LOCAL_AUTH_ENABLED` | `true`（代码默认） | 本地账号体系（注册 / 登录） | CE |
 | `PASSWORD_MIN_LENGTH` | `8`（代码默认） | 本地账号密码最小长度 | CE |
 | `INVITE_CODE_DEFAULT_TTL_HOURS` | `168`（代码默认） | 邀请码默认有效期（小时） | EE |
@@ -73,20 +73,20 @@
 
 > **升级提示（移除 `ADMIN_TOKEN`）**：`ADMIN_TOKEN` 已删除，`/admin` 管理台并入 `/config`。旧版本在未配置 `EMAIL_SECRET_KEY` 时会用 `ADMIN_TOKEN` 加密邮箱授权码与插件资源凭据。若部署从未设置 `EMAIL_SECRET_KEY`，**升级前**请把 `EMAIL_SECRET_KEY` 设为原 `ADMIN_TOKEN` 的值，否则已保存的邮箱连接授权码将无法解密，需要用户重新绑定。
 
+> **升级提示（移除 mock 认证）**：`AUTH_MODE=mock` 会让未登录的请求直接以开发用户身份通过，已删除；仍配置它的部署会拒绝启动并给出提示。升级前请把 `AUTH_MODE` 改为 `session`，并确认已有可登录的本地账号（没有时，用 `CONFIG_TOKEN` 进入 `/config` 创建）。`AUTH_MOCK_*`、`SSO_MOCK_ENABLED`、`SSO_EXCHANGE_MODE` 不再读取，可以删除。`MOCK_SSO_APP_BASE` 改名为 `LOGIN_APP_BASE`，Compose 仍会沿用旧变量的值。
+
 ### SSO 单点登录（商业版 EE）
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|
-| `SSO_LOGIN_MODE` | （空 → 自动判定 local/mock） | 登录页模式：`local` / `mock` / `remote` |
-| `SSO_EXCHANGE_MODE` | `mock`（compose 默认） | 凭据交换模式，`remote` 才会调真实交换端点 |
-| `SSO_MOCK_ENABLED` | `false` | 兼容旧配置的 mock 开关 |
+| `SSO_LOGIN_MODE` | （空 → `local`） | 登录页模式：`local` / `remote` |
 | `SSO_TICKET_EXCHANGE_URL` | （空） | code/ticket → userInfo+token 交换端点 |
 | `SSO_CALLBACK_PARAM` | `ticket` | 回调参数名（OAuth2 用 `code`） |
 | `SSO_LOGIN_PROVIDER_URL` | （空） | 返回 `{data:{authorizeUrl}}` 的登录提供方接口 |
 | `SSO_LOGIN_URL` | （空） | 401 兜底跳转 URL |
 | `SSO_LOGOUT_URL` | （空） | 外部登出端点 |
 | `SSO_TIMEOUT_SECONDS` | `5` | SSO 调用超时（秒） |
-| `MOCK_SSO_APP_BASE` | （空） | mock SSO 回跳基址 |
+| `LOGIN_APP_BASE` | （空） | 登录成功后回跳的前端地址，如 `https://hugagent.example.com`；留空时回到登录页所在的站点。只有前端和登录页不在同一地址时才需要设置 |
 
 ### 会话 Cookie
 
@@ -121,7 +121,8 @@
 | `DB_ECHO` | `false` | SQLAlchemy SQL 回显 | CE |
 | `WORKER_THREADS` | `40` | 每个进程处理阻塞工作的线程数；数据库连接池大小由它推导。旧的 `DB_POOL_SIZE` / `DB_POOL_MAX_OVERFLOW` 已停用，设置了也不生效 | CE |
 | `DB_POOL_TIMEOUT` | `30` | 取连接超时（秒） | CE |
-| `REDIS_URL` | `redis://redis:6379/0`（compose 默认） | Redis 连接串 | CE |
+| `REDIS_URL` | `redis://redis:6379/0`（compose 默认） | Redis 连接串；密码填在 `REDIS_PASSWORD` | CE |
+| `REDIS_PASSWORD` | （空，compose **必填**） | Redis 密码：内置 Redis 用它启动，后端和 MCP 用它连接。原样发送，无需编码；`REDIS_URL` 自带密码时以 URL 为准。用 `openssl rand -hex 32` 生成；CE 初始化脚本自动生成 | CE |
 | `REDIS_SOCKET_TIMEOUT` | `30`（代码默认） | socket 读超时（秒），须大于流式 XREAD BLOCK 5s | CE |
 
 ## 存储
@@ -189,7 +190,7 @@ Config 管理台会分别保存 Dify、FastGPT、WeKnora 的 URL、API Key 与�
 | `COMPANY_API_URL` / `COMPANY_AUTH_TOKEN` | （空） | 企业画像 API | EE（行业工具） |
 | `BACKEND_INTERNAL_URL` | `http://backend:3001` | 站点、浏览器等 MCP 回调后端的内部地址；也是后台作业回调的首个探测候选 | CE |
 | `FRONTEND_INTERNAL_API_URL` | `http://frontend/api` | compose 网络内前端 nginx 的 `/api` 反代地址，后台作业回调的第二个探测候选 | CE |
-| `HOST_GATEWAY_API_URL` | `http://host.docker.internal:3000/api` | 不在 compose 网络里的沙箱经宿主网关访问后端的地址，后台作业回调的第三个探测候选 | CE |
+| `HOST_GATEWAY_API_URL` | `http://host.docker.internal:${FRONTEND_PORT}/api`（compose 默认） | 不在 compose 网络里的沙箱经宿主网关访问后端的地址，后台作业回调的第三个探测候选 | CE |
 | `JOB_CALLBACK_URL` | （空） | 后台作业回调基址的手动覆盖；设置后不再探测 | CE |
 | `BACKEND_INTERNAL_TOKEN` | （内部服务调用必填） | MCP → 后端回调令牌 | CE |
 
@@ -212,11 +213,11 @@ Config 管理台会分别保存 Dify、FastGPT、WeKnora 的 URL、API Key 与�
 | 变量 | 默认值 | 说明 |
 |---|---|---|
 | `OPENSANDBOX_DOMAIN` | `http://opensandbox:8080` | OpenSandbox server 地址 |
-| `OPENSANDBOX_API_KEY` | CE 初始化生成 | 控制器与后端使用相同密钥；不在日志中输出 |
+| `OPENSANDBOX_API_KEY` | （**必填**，至少 32 个字符） | 控制器与后端使用相同密钥，每个沙箱的独立访问令牌由它派生；CE 初始化和安装脚本会自动生成。留空或过短时控制器不启动；更换后已有沙箱需要重新创建；不在日志中输出 |
 | `OPENSANDBOX_IMAGE` | `hugagent-opensandbox-custom:latest`（compose 默认；代码兜底 `opensandbox/code-interpreter:v1.0.2`） | 沙盒运行时镜像；自建镜像预装项目全部依赖（`docker/sandbox/Dockerfile.opensandbox`） |
 | `OPENSANDBOX_READY_TIMEOUT_S` | `90` | 等沙盒就绪上限（秒） |
 | `OPENSANDBOX_REQUEST_TIMEOUT_S` | `120` | 单次 HTTP 调用超时（秒） |
-| `OPENSANDBOX_PORT` | 全量仓库 `8910`；CE 不映射 | 控制器容器内固定 8080 |
+| `OPENSANDBOX_PORT` | 全量仓库 `8910`（绑定 `INTERNAL_BIND_IP`）；CE 不映射 | 控制器容器内固定 8080 |
 | `OPENSANDBOX_POOL_JUPYTER_MIN_IDLE` / `MAX_IDLE` | `.env.example` 1/3；compose 默认 2/3 | 用户会话池（历史配置名）；CE 最小预热数为 0 |
 | `OPENSANDBOX_POOL_MAX_TOTAL` | CE: `4`; full: `20` | 部署级沙箱名额（所有 worker、预热、使用中与评测实例），由 backend 共享名额账本执行；仅 backend 读取 |
 | `OPENSANDBOX_CREATE_CONCURRENCY` | `4` | 同时向控制器发起的创建数，保护 Docker daemon |

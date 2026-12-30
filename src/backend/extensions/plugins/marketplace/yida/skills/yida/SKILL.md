@@ -4,7 +4,7 @@ description: >
   宜搭（钉钉低代码平台）AI 应用开发与管理总入口技能。通过沙箱内 openyida CLI 操作宜搭：
   创建应用/表单/流程/自定义页面、发布页面、增删改查表单数据、配置公式与业务规则、生成报表/图表/数据大屏、管理应用与表单权限等。
   当用户提到"宜搭"、"yida"、"低代码"、"创建应用"、"创建表单"、"发布页面"、"搭建"、"系统"等关键词时，使用此技能；以下情况不要触发：只是讨论通用前端/后端代码、非宜搭平台产品、或只需要解释概念而不操作宜搭资源。
-cli_version: ">=2026.7.12"
+cli_version: ">=2026.12.25"
 allowed_tools: bash, sandbox_get_artifact, sandbox_put_artifact
 ---
 
@@ -14,13 +14,12 @@ allowed_tools: bash, sandbox_get_artifact, sandbox_put_artifact
 
 ## 运行环境与登录（本宿主必读，优先级最高）
 
-1. **固定工作目录**：所有 `openyida` 命令**必须**在 `/home/ubuntu/yida-workspace` 目录下执行（每条 bash 命令以 `cd /home/ubuntu/yida-workspace && ` 开头）。该目录是持久卷：登录 cookie（`.cache/cookies-*.json`）、环境配置与项目产物（`prd/`、schema cache）都落在这里、跨会话存活。**在其它目录执行 openyida 会导致登录态丢失、产物散落，严禁。**本文其余部分提到的「项目根目录 / projectRoot / workspace 根」一律指该目录。
-2. **登录流程（对话内扫码）**：用户也可在「插件 → 宜搭低代码平台」详情页扫码连接（与本流程写同一份登录态）；命令报未登录 / 401 / Cookie 失效时，先建议用户去插件详情页扫码，或直接在对话内走以下流程：
-   - 执行 `cd /home/ubuntu/yida-workspace && openyida login --agent-qr`，从返回 JSON 中取 `qr_image_markdown`，**原样输出给用户**并请其用钉钉 App 扫码确认；
-   - 用户答复已扫码后，执行返回 JSON 中的 `poll_command` 等待登录完成；
-   - 若返回 `need_corp_selection`，把组织列表转述给用户选择，然后按子技能 `yida-login` 的降级路径用 `--corp-id <corpId>` 完成组织选择；
-   - **不要**使用 `openyida login --browser`（沙箱无桌面浏览器），**不要**手动编造或写入 Cookie。
-3. 登录成功后先跑任意只读命令（如 `openyida env --json`）验证 Cookie 可用，再做真实资源操作。
+1. 所有命令均从宜搭工作目录执行。
+   `cd /home/ubuntu/yida-workspace && export OPENYIDA_AUTH_DIR="$PWD/.openyida-auth"`。
+   在一次调用中先运行这两条命令，再运行所需的 `openyida` 命令。
+2. 首次使用或授权失效时，请用户在「插件 → 宜搭低代码平台」发起授权，并在钉钉授权页选择目标组织。完成后核对插件显示的组织。
+3. 使用 `openyida auth status --json` 检查当前组织和到期信息。OpenYida 在业务接口拒绝访问令牌时按需续期。若已知令牌临近到期，可在写入前运行 `openyida auth refresh --json`，再用只读查询验证。
+4. 如果明确需要重新授权，停止本次宜搭操作并告知用户。网络暂不可用时报告错误。写入结果不确定时，先查询实际结果。
 
 ---
 
@@ -29,7 +28,7 @@ allowed_tools: bash, sandbox_get_artifact, sandbox_put_artifact
 - 本宿主**没有** `use_skill` / `search_skills`。下文所有「加载子技能 `<技能名>`」一律理解为：**读取本技能目录下 `references/subskills/<技能名>/README.md`**（用文件读取工具）。
 - 每个阶段只读取当前唯一需要的一个子技能文档；禁止并发批量读取多个子技能、禁止预读未来阶段技能。
 - `references/` 下的其它辅助文件只能在已读取对应子技能后按需读取。
-- 文中若提到 `skills-index.json` 或 OpenYida MCP 工具（如 `select_yida_login_organization`），本宿主不支持，忽略并走文档给出的降级路径。
+- 文中若提到 `skills-index.json` 或 OpenYida MCP 工具（如 `select_yida_login_organization`），本宿主不支持，以本宿主的插件授权流程为准。
 
 ---
 
@@ -39,13 +38,11 @@ allowed_tools: bash, sandbox_get_artifact, sandbox_put_artifact
 
 **怎么做**：优先跑一次 `openyida agent-capabilities --json`。该命令一次返回 version、cwd、AI 工具环境、推荐工作目录、登录态摘要、commands、command count、sideEffects 和默认 `fast_build` 契约，避免反复 `which openyida`、`openyida --version`、`openyida --help`、`openyida env`、`login --check-only`。
 
-若当前 OpenYida 版本还没有 `agent-capabilities`，退回跑 `openyida env --json` 和 `openyida login --check-only --json`。旧版本地 agent 不需要认识 `skills-index.json`，也不需要支持 `agent-capabilities` 才能继续执行。
-
 | 检测结果 | 处理 |
 |---------|------|
 | 命令跑不了（`command not found`） | 异常：openyida 应已随沙箱镜像预装。**不要**自行 `npm install`，直接报告用户"沙箱镜像缺少 openyida，请联系管理员重建沙箱镜像" |
 | Node/npm 版本不达标 | 同上，属镜像问题，报告用户，不要自行升级 |
-| `login.status` 不是 `ok` 且 `login.can_auto_use` 不是 true | 未登录 → 按顶部「运行环境与登录」的 `--agent-qr` 扫码流程处理 |
+| `login.status` 不是 `ok` 且 `login.can_auto_use` 不是 true | 未登录 → 按顶部说明从插件进入钉钉授权 |
 | `active.projectRootExists` 为 false | 在 `/home/ubuntu/yida-workspace` 下跑 `openyida copy` 初始化 |
 
 **👉 环境异常、登录失败等特殊分支 → [references/setup-and-env.md](references/setup-and-env.md)。正常 `agent-capabilities` 通过时不要默认读取该 reference。**
@@ -156,7 +153,7 @@ allowed_tools: bash, sandbox_get_artifact, sandbox_put_artifact
 ### 致命规则（FATAL，违反即失败/报错）
 
 1. **技能加载唯一入口**：执行任何子技能前，必须先读取 `references/subskills/<技能名>/README.md` 获取该子技能的命令与参数格式，不凭记忆猜参数格式、不跳过文档直接执行。
-2. **corpId 一致性检查**：创建页面前对比 prd 与 `.cache/cookies.json` 的 corpId，不一致必须询问用户（重新登录 or 当前组织新建）。
+2. **corpId 一致性检查**：创建页面前对比 prd 的 corpId 与 `openyida auth status --json` 的 `corp_id`，不一致必须询问用户（重新登录 or 当前组织新建）。
 3. **发布前本地校验**：native `.oyd.jsx` / `.jsx` 页面发布前跑 `openyida check-page` + `openyida compile`；Code Canvas `.canvas.jsx` 不跑这两个 native 检查，改由 `openyida publish` 的 Canvas 编译阶段或 `compileCanvasLocal` 快检校验；JSON 配置写盘后先解析校验，再调用平台命令。
 4. **命令输入文件禁止 shell 写入**：当 OpenYida 命令需要 JSON/YAML/CSV/config/script 文件参数时，先使用当前 agent 运行时提供的结构化文件写入工具（如 create_file / Write / file edit tool）创建文件，再把路径传给命令；禁止用 shell heredoc、`cat`/`echo`/`printf`/`tee` 加输出重定向，或把命令 stdout 重定向成业务文件。
 

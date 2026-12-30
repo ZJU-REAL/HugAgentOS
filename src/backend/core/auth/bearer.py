@@ -1,8 +1,7 @@
-"""Bearer identities for AUTH_MODE=mock / remote.
+"""Bearer identities for AUTH_MODE=remote.
 
-Verifying a token is a round trip to the user center (remote) or a pure function of the
-token (mock); it must stay asynchronous, or one slow user center stalls every stream the
-worker is serving.
+Verifying a token is a round trip to the user center; it must stay asynchronous, or one slow
+user center stalls every stream the worker is serving.
 
 A verified token is remembered for ``VERIFIED_TOKEN_TTL_SECONDS`` in the shared TTL
 keyspace, so the user center sees one request per token per window. That window is also how
@@ -27,7 +26,6 @@ from core.infra.ephemeral import get_ephemeral_state
 from core.infra.failures import record_best_effort_failure
 from core.infra.loop_local import loop_local
 from fastapi import HTTPException
-from core.auth.constants import MOCK_TOKEN
 
 VERIFIED_TOKEN_TTL_SECONDS = 60
 _CACHE_PREFIX = "auth:bearer:"
@@ -37,23 +35,6 @@ _IDENTITY_FIELDS = ("user_center_id", "username", "email", "avatar_url")
 # Per event loop, the verification already in flight for each token: a burst of
 # requests carrying one uncached token shares a single call to the user center.
 _in_flight = loop_local(dict)
-
-
-def mock_identity(token: str) -> dict[str, Any]:
-    """Mock authentication for development: the token names the user."""
-    if token and token != MOCK_TOKEN:
-        return {
-            "user_center_id": token,
-            "username": token,
-            "email": f"{token}@mock.local",
-            "avatar_url": None,
-        }
-    return {
-        "user_center_id": settings.auth.mock_user_id,
-        "username": settings.auth.mock_username,
-        "email": "dev@example.com",
-        "avatar_url": None,
-    }
 
 
 def _identity(payload: Any) -> Optional[dict[str, Any]]:
@@ -105,14 +86,12 @@ async def _ask_user_center(token: str) -> Optional[dict[str, Any]]:
 
 
 async def verify_bearer(token: str) -> tuple[Optional[dict[str, Any]], bool]:
-    """Verify a Bearer token under the configured mode.
+    """Verify a Bearer token with the user center.
 
     Returns ``(identity, checked)``: ``identity`` is None when the token is
     rejected, and ``checked`` is True only for the one call that asked the user
     center, which is what a login audit records.
     """
-    if settings.auth.mode == "mock":
-        return mock_identity(token), False
     key = _CACHE_PREFIX + hashlib.sha256(token.encode()).hexdigest()
     state = get_ephemeral_state()
     try:

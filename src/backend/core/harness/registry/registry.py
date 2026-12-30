@@ -7,6 +7,7 @@ so an unregistered module leaves those code paths exactly as they were.
 
 from __future__ import annotations
 
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Optional
 
@@ -109,6 +110,7 @@ class SandboxCredentials:
     before_command: Optional[Callable[[Any, Any, str, str], Awaitable[None]]] = None
     after_command: Optional[Callable[[Any, Any, str, str], Awaitable[None]]] = None
     prepare_order: int = 0
+    command_scope: Optional[Callable[[str, str], AbstractAsyncContextManager]] = None
 
 
 def register_sandbox_credentials(provider: SandboxCredentials) -> None:

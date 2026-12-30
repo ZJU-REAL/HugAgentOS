@@ -115,6 +115,21 @@ def _fake_paginator(items):
     return p
 
 
+def controller_config():
+    """A connection to a controller nobody listens on, with the key sandbox tokens derive from."""
+    from opensandbox.config import ConnectionConfig
+
+    return ConnectionConfig(domain="http://controller:8080", api_key="k" * 64)
+
+
+def fake_sandbox_manager():
+    """``SandboxManager`` whose controller knows no metadata for any sandbox."""
+    manager = SimpleNamespace(
+        get_sandbox_info=AsyncMock(return_value=SimpleNamespace(metadata={})), close=AsyncMock()
+    )
+    return SimpleNamespace(create=AsyncMock(return_value=manager))
+
+
 def patch_open_settings(monkeypatch, value):
     """Isolate the configuration of the concrete OpenSandbox components under test."""
     for name in ("creation", "lifecycle", "snapshots", "volumes", "tracking", "reclamation"):

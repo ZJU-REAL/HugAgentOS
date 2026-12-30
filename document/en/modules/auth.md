@@ -1,26 +1,25 @@
 # Authentication & Permissions
 
-> Last updated: July 21, 2026
+> Last updated: December 28, 2026
 
-The authentication and permission system in HugAgentOS covers three independent tracks: **end-user authentication** (local accounts / mock SSO / enterprise SSO / personal API keys), **administrative credentials** (the `CONFIG_TOKEN` Bearer token and the `can_system_config` capability), and **resource-level permissions** (fine-grained access control over team files, projects, and chat shares). The implementation lives in `src/backend/core/auth/`, with the FastAPI dependency-injection entry points in `src/backend/api/deps.py`.
+The authentication and permission system in HugAgentOS covers three independent tracks: **end-user authentication** (local accounts / enterprise SSO / personal API keys), **administrative credentials** (the `CONFIG_TOKEN` Bearer token and the `can_system_config` capability), and **resource-level permissions** (fine-grained access control over team files, projects, and chat shares). The implementation lives in `src/backend/core/auth/`, with the FastAPI dependency-injection entry points in `src/backend/api/deps.py`.
 
 The Community Edition (CE) is built around a single-user / single-tenant model; organization-scale capabilities such as teams, invite codes, and enterprise SSO belong to the **Enterprise Edition (EE)** and are double-gated by the route registry (`api/routes/v1/__init__.py`) and license feature flags — see [Editions & Licensing](../editions/overview.md).
 
 ## Authentication modes (AUTH_MODE)
 
-The `AUTH_MODE` environment variable determines how the backend verifies request identity, implemented in `core/auth/backend.py`. **Three** modes are actually supported (not the two often quoted in docs):
+The `AUTH_MODE` environment variable determines how the backend verifies request identity, implemented in `core/auth/backend.py`. Two modes are supported; any other value refuses to start:
 
 | Mode | Use case | Verification |
 |---|---|---|
-| `mock` (default) | Local development | Any Bearer token is treated as a login under that username; without a token, a default dev user is injected (`AUTH_MOCK_USER_ID` / `AUTH_MOCK_USERNAME`) |
 | `remote` | External user-center integration (legacy) | Bearer token is verified against `{AUTH_API_URL}/verify` with retries (`AUTH_RETRY_COUNT`) and timeout (`AUTH_API_TIMEOUT`) |
-| `session` | Production main path (SSO ticket login) | Validates the `jx_session` cookie against a Redis session; plain Bearer tokens are **not** accepted |
+| `session` (default) | Local accounts and SSO ticket login | Validates the `jx_session` cookie against a Redis session; plain Bearer tokens are **not** accepted |
 
 The resolution priority in `get_current_user` (`core/auth/backend.py`) is the same across all modes:
 
 1. **Cookie session** (`jx_session` → Redis lookup) — tried first in every mode; a present-but-expired cookie returns a hard 401 (code `30003`) without fallback.
 2. **Personal API key** (Bearer token with the `sk-jx-` prefix) — valid in all modes; anything that looks like an API key but fails validation is rejected with 401, never silently downgraded to anonymous.
-3. **Bearer token** — rejected in `session` mode; in `mock` / `remote` mode it goes through mock verification or the remote `verify` call respectively.
+3. **Bearer token** — rejected in `session` mode; in `remote` mode it goes through the remote `verify` call.
 
 401 responses always carry a `login_url` (derived automatically per deployment by `settings.sso.effective_login_url`) that the frontend uses to redirect to the login page.
 
@@ -28,13 +27,15 @@ The resolution priority in `get_current_user` (`core/auth/backend.py`) is the sa
 
 ### Local accounts (Community Edition default)
 
-With `LOCAL_AUTH_ENABLED=true` (default), the `login_router` in `api/routes/v1/mock_sso.py` serves a unified login page. A fresh CE database creates exactly one local administrator: both the default username and initial password are `admin`, and the password must be changed immediately after the first sign-in. If one-click onboarding already created a custom administrator, CE preserves that sole account and does not add `admin`.
+With `LOCAL_AUTH_ENABLED=true` (default), `api/routes/v1/login.py` serves a unified login page. A fresh CE database creates exactly one local administrator: both the default username and initial password are `admin`, and the password must be changed immediately after the first sign-in. If one-click onboarding already created a custom administrator, CE preserves that sole account and does not add `admin`.
 
 - `GET /login` — renders only the login form in CE, with no registration entry point
 - `POST /login` — username/password login
 - `POST /register` — always rejects self-service registration in CE; other editions can control it with `page_config.auth.allow_register`
 
-Password hashing lives in `core/auth/password.py`; the minimum length is controlled by `PASSWORD_MIN_LENGTH` (default 8). Local accounts are stored in the `local_users` table (`LocalUser` in `core/db/models`), linked one-to-one to the shadow user table. CE also disables the known mock accounts and the password-free `?auto=` shortcut; those are available only outside CE when `SSO_LOGIN_MODE=mock` is explicitly configured for development.
+Password hashing lives in `core/auth/password.py`; the minimum length is controlled by `PASSWORD_MIN_LENGTH` (default 8). Local accounts are stored in the `local_users` table (`LocalUser` in `core/db/models`), linked one-to-one to the shadow user table. After a successful sign-in or registration the backend issues a one-time ticket (`core/auth/login_ticket_store.py`, valid for 5 minutes and one use) and redirects to the app with `?ticket=...`; the app exchanges it for a session. Only the path of the `redirect` parameter is used, and only for pages of the app itself: another host is ignored, and published sites (`/site/`), files and API paths become the home page, so the ticket never reaches someone else's page.
+
+There are no built-in test accounts and no password-free entry. Development needs a login too: open `/config` with `CONFIG_TOKEN` and create an account.
 
 ### CE first-run setup
 
@@ -64,17 +65,6 @@ The terminal-based `hugagent-server onboard` command already configures the acco
 and model. After it finishes successfully, it writes the same completion
 marker so the browser doesn't repeat the setup.
 
-### Mock SSO (development)
-
-With `SSO_MOCK_ENABLED=true`, the `/mock-sso/*` routes (`api/routes/v1/mock_sso.py`) are registered, simulating the full ticket flow of an external unified login system:
-
-```
-GET  /mock-sso/login            → generates a one-time ticket and redirects back with ?ticket=...
-POST /mock-sso/ticket/exchange  → validates the ticket and returns user info
-```
-
-Tickets are stored in the in-process `core/auth/mock_ticket_store.py`, consumed by `edition_ee/auth/sso.py` in mock mode. To test manually, open `http://localhost:3001/mock-sso/login?redirect=/` in a browser.
-
 ### Enterprise SSO (Enterprise Edition)
 
 Production SSO uses a ticket-exchange flow implemented in `edition_ee/auth/sso.py`, **gated by the license feature `Feature.SSO`**:
@@ -83,7 +73,7 @@ Production SSO uses a ticket-exchange flow implemented in `edition_ee/auth/sso.p
 - `GET /v1/auth/sso/authorize-url` — proxies the SSO provider's OAuth authorize URL; guarded at the route level with `requires_feature(Feature.SSO)`
 - `GET /v1/auth/session/check` / `POST /v1/auth/logout` — session check and logout (infrastructure, never license-gated)
 
-`SSO_EXCHANGE_MODE` switches between real mode (`GET {SSO_TICKET_EXCHANGE_URL}?{callback_param}={credential}`) and mock mode; `SSO_CALLBACK_PARAM` supports both `ticket` (legacy) and `code` (the OAuth2-style provincial SSO) parameter names.
+Login tickets this platform issued are redeemed locally; any other credential is exchanged through `GET {SSO_TICKET_EXCHANGE_URL}?{callback_param}={credential}`. `SSO_CALLBACK_PARAM` supports both `ticket` (legacy) and `code` (the OAuth2-style provincial SSO) parameter names.
 
 The SSO provider must return a JSON object with finite numeric success code 0 (including 0.0; Boolean values are not success codes). Invalid JSON, response shapes, or authorization/logout address shapes produce controlled errors. SSO client logs and browser errors exclude network exception text, provider bodies/messages, and credential bytes. The supported ticket / code exchange and identity formats remain unchanged.
 
@@ -95,7 +85,7 @@ The SSO provider must return a JSON object with finite numeric success code 0 (i
 - TTL controlled by `SESSION_TTL_HOURS` (default 8 hours)
 - `SESSION_STORE_TYPE=memory` degrades to an in-process dict (minimal deployments without Redis)
 
-> When the CE-derived tree physically lacks `core/auth/session.py`, the cookie resolution in `backend.py` quietly short-circuits to the Bearer / mock path (seam C5).
+> When the CE-derived tree physically lacks `core/auth/session.py`, the cookie resolution in `backend.py` quietly short-circuits to the Bearer path (seam C5).
 
 ## User system
 
@@ -204,10 +194,10 @@ Key authentication events all land in the audit table (`audit_logs`): login succ
 
 | Topic | Path |
 |---|---|
-| Auth backend (three modes + resolution priority) | `src/backend/core/auth/backend.py` |
+| Auth backend (two modes + resolution priority) | `src/backend/core/auth/backend.py` |
 | Session management (Redis) | `src/backend/core/auth/session.py` |
 | SSO ticket exchange | `src/backend/edition_ee/auth/sso.py`, `src/backend/edition_ee/routes/auth.py` |
-| Mock SSO / local login & registration page | `src/backend/api/routes/v1/mock_sso.py`, `src/backend/core/auth/mock_ticket_store.py` |
+| Local login & registration page | `src/backend/api/routes/v1/login.py`, `src/backend/core/auth/login_ticket_store.py` |
 | Password hashing | `src/backend/core/auth/password.py` |
 | Permission interface layer (CE/EE seam) | `src/backend/core/auth/personal_permissions_iface.py` |
 | Team roles / file permissions (EE) | `src/backend/edition_ee/constants.py`, `src/backend/edition_ee/auth/roles.py`, `src/backend/edition_ee/auth/team_permissions.py` |

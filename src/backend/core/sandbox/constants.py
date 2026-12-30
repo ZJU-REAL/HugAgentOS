@@ -200,6 +200,10 @@ METADATA_SKILLS_LAYOUT_KEY = "hugagent-skills-layout"
 METADATA_SKILLS_LAYOUT_VALUE = "object-mounts"
 # Sandbox metadata key carrying the admission ledger token (opensandbox ledger.py, admission.py).
 ADMISSION_TOKEN_KEY = "hugagent-admission-token"
+# How execd receives its access token, and how callers present it (opensandbox access.py,
+# ownership.py, interactive.py, personal_agent/computer/sandbox.py). Names are execd's own.
+EXECD_TOKEN_ENV = "EXECD_ACCESS_TOKEN"
+EXECD_TOKEN_HEADER = "X-EXECD-ACCESS-TOKEN"
 
 # ── Limits and timeouts ──────────────────────────────────────────────────────
 

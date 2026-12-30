@@ -59,10 +59,9 @@ def _patch_edition(monkeypatch, *, edition: str, auth_mode: str):
     "user_id,edition,auth_mode,allowed",
     [
         ("user_root", "ee", "session", True),
-        ("user_plain", "ee", "mock", False),
-        ("user_plain", "ce", "mock", True),  # CE without login is a single trust domain
+        ("user_plain", "ee", "session", False),
         ("user_plain", "ce", "session", False),
-        (None, "ce", "mock", False),
+        (None, "ce", "session", False),
     ],
 )
 def test_system_settings_gate(

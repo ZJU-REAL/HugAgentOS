@@ -10,14 +10,17 @@ from core.files.content.office import find_libreoffice_binary
 from core.files.content.office_preview_cache import cached_office_pdf
 from fastapi import BackgroundTasks, FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from tests.http_support import make_user
 
 
 def _preview(monkeypatch, name):
-    item = {"name": name, "mime_type": "", "size": 1024, "metadata": {}}
+    item = {"name": name, "mime_type": "", "size": 1024, "metadata": {"user_id": "alice"}}
     monkeypatch.setattr(file_routes, "_load_artifact_item", lambda file_id, db: item)
+    monkeypatch.setattr(file_routes, "_record_audit", lambda **_: None)
     tasks = BackgroundTasks()
     response = file_routes.preview_file(
-        file_id="file_1", background_tasks=tasks, format="pdf", user=None, db=SimpleNamespace(commit=lambda: None)
+        file_id="file_1", background_tasks=tasks, format="pdf", user=make_user("alice"),
+        db=SimpleNamespace(commit=lambda: None),
     )
     return response, tasks
 

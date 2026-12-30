@@ -49,13 +49,74 @@ Preserve their workspaces and volumes before a separate migration. Do not restar
 
 | Service | Container | Image / build | Ports (host→container) | Role |
 |---|---|---|---|---|
-| `postgres` | hugagent-postgres | `postgres:15-alpine` | `${POSTGRES_HOST_PORT:-5432}:5432` | Primary relational DB (business data, content_blocks, usage logs) |
-| `redis` | hugagent-redis | `redis:7-alpine` | `${REDIS_HOST_PORT:-6380}:6379` | Session store, streaming follower (Redis Streams), rate limiting |
-| `backend` | hugagent-backend | `docker/Dockerfile` (target `production`) | `${BACKEND_HOST_PORT:-3001}:${BACKEND_PORT:-3001}` | FastAPI app; runs alembic migrations automatically at startup |
+| `postgres` | hugagent-postgres | `postgres:15-alpine` | `${INTERNAL_BIND_IP:-127.0.0.1}:${POSTGRES_HOST_PORT:-5432}:5432` | Primary relational DB (business data, content_blocks, usage logs) |
+| `redis` | hugagent-redis | `redis:7-alpine` | `${INTERNAL_BIND_IP:-127.0.0.1}:${REDIS_HOST_PORT:-6380}:6379` | Session store, streaming follower (Redis Streams), rate limiting |
+| `backend` | hugagent-backend | `docker/Dockerfile` (target `production`) | `${INTERNAL_BIND_IP:-127.0.0.1}:${BACKEND_HOST_PORT:-3001}:${BACKEND_PORT:-3001}` | FastAPI app; runs alembic migrations automatically at startup |
 | `mcp` | hugagent-mcp | `docker/Dockerfile` (target `mcp`) | none exposed | CE starts the general MCP processes; EE also starts commercial MCP servers such as database query. The backend calls them at `http://mcp:91XX/mcp/` |
 | `frontend` | hugagent-frontend | `src/frontend/Dockerfile` | `${FRONTEND_PORT:-3002}:80` | nginx serving the frontend static bundle + `/api` reverse proxy to the backend |
 
 `BACKEND_PORT` is the container-internal listen port used by nginx, MCP, and the health check, and should normally remain `3001`. If host ports are occupied, adjust only `BACKEND_HOST_PORT`, `POSTGRES_HOST_PORT`, or `REDIS_HOST_PORT`; do not change the container-internal ports. For example, publish the backend on `13003` while keeping its internal port at `3001`.
+
+### Host ports and the Redis password
+
+Every host port except the frontend's (PostgreSQL, Redis, backend, OpenSandbox, LiteLLM, Milvus, Neo4j) binds
+`INTERNAL_BIND_IP`, `127.0.0.1` by default, so only the host itself can connect. Browsers, desktop clients and API
+callers use the frontend port (`FRONTEND_PORT`, where nginx proxies `/api`), and containers reach each other by
+service name; none of them needs these ports.
+
+The default binding is unreachable in these cases:
+
+| Who connects | What to do |
+|---|---|
+| Another machine connecting straight to the backend or a database (for example `VITE_API_BASE_URL` pointing at `:3001`) | Prefer `/api` on the frontend port. If a direct connection is required, set `INTERNAL_BIND_IP` to the IPv4 address of an internal interface and restrict the sources by firewall |
+| A container or sandbox outside the compose network calling the backend | On Linux the host gateway address (`host.docker.internal`) cannot reach a port bound to `127.0.0.1`. Use the frontend port: `HOST_GATEWAY_API_URL` already defaults to `http://host.docker.internal:${FRONTEND_PORT}/api`; if the sandbox cannot resolve that name, set `JOB_CALLBACK_URL=http://<host internal IP>:3002/api` |
+| A Personal Agent computer in a remote sandbox | `PERSONAL_AGENT_CLI_SERVER=http://<app host internal IP>:3002/api` |
+| An app server connecting to a separate data or sandbox server | Set `INTERNAL_BIND_IP=<internal IP>` on the server being connected to and let only the app server through its firewall |
+
+`INTERNAL_BIND_IP` applies to all of these ports together. To open a single one, publish it in an overlay compose
+file, for example `ports: ["10.0.0.5:3001:3001"]`; compose merges the port lists and keeps the loopback binding.
+
+Redis holds login sessions, so `REDIS_PASSWORD` is mandatory: `docker compose` commands fail while it is empty.
+The backend and MCP receive it as its own variable and send it as is. A password containing `@`, `/` or `#` needs
+no encoding and does not belong in `REDIS_URL`. In `.env`, single-quote a value containing `$`, `#` or spaces. For
+an external Redis, set `REDIS_URL` and put that server's password in `REDIS_PASSWORD`. A password inside
+`REDIS_URL` takes precedence, but `REDIS_PASSWORD` must still not be empty.
+
+#### Upgrading an existing deployment
+
+1. Generate a password into `.env` (edit the line instead if it already exists):
+
+   ```bash
+   echo "REDIS_PASSWORD=$(openssl rand -hex 32)" >> .env
+   ```
+
+2. Make sure no other machine depends on ports such as `3001`, `5432`, `6380` or `8910`; otherwise follow the table
+   above. A deployment whose `VITE_API_BASE_URL` points at the backend port needs a frontend rebuild after emptying it.
+
+3. Update the code and recreate the affected containers. Backend code and compose configuration must be updated
+   together, because an older backend does not know `REDIS_PASSWORD`:
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+   PostgreSQL, Redis, the backend, MCP and OpenSandbox are recreated because their configuration changed. Service is
+   briefly interrupted and running conversations are cut off, so pick a quiet time.
+
+4. Check:
+
+   ```bash
+   docker compose exec redis env -u REDISCLI_AUTH redis-cli ping   # expect NOAUTH
+   curl http://localhost:3002/api/ready                            # expect "redis": true
+   docker compose ps                                               # expect 127.0.0.1:… except for the frontend
+   ```
+
+Users do not have to log in again: sessions live in the `redis_data` volume and survive the recreation. To change the
+password later, edit `.env` and repeat step 3.
+
+If the Redis port was reachable from an untrusted network, existing sessions may have leaked. In that case clear Redis
+after the upgrade so that everyone logs in again: `docker compose exec redis redis-cli FLUSHALL`. This also removes
+running conversation streams and existing share links.
 
 On the first startup with an empty database, CE globally installs and enables
 the `automation`, `skill-manager`, and `sites` plugins. Every user can use them
@@ -70,7 +131,7 @@ Enterprise Edition (EE).
 |---|---|---|---|---|
 | `script-runner` | `script_runner` | hugagent-script-runner | `docker/sandbox/Dockerfile.script-runner` | Lightweight sandbox: 1 GB RAM / 1 CPU / read-only rootfs + tmpfs; skill directory mounted read-only at `/workspace/skills` |
 | `opensandbox-config-init` | `opensandbox` | hugagent-opensandbox-config-init | `python:3.12-alpine` | One-shot init: renders `@@HOST_REPO_PATH@@` / `@@HOST_STORAGE_PATH@@` in `docker/opensandbox-server/opensandbox-config.toml.tpl` into the named volume `opensandbox_config` |
-| `opensandbox` | `opensandbox` | hugagent-opensandbox | `hugagent-opensandbox-server:v0.1.13-3` | Shared CE / EE controller: manages containers through Docker socket; execd runs commands and session files persist. CE publishes no host port; the full repository has a configurable debug port |
+| `opensandbox` | `opensandbox` | hugagent-opensandbox | `hugagent-opensandbox-server:v0.1.13-4` | Shared CE / EE controller: manages containers through Docker socket; execd runs commands and session files persist. CE publishes no host port; the full repository has a configurable debug port |
 
 ### mem0 memory infrastructure (profile `mem0`, optional)
 
@@ -78,8 +139,8 @@ Enterprise Edition (EE).
 |---|---|---|---|---|
 | `etcd` | hugagent-etcd | `quay.io/coreos/etcd:v3.5.5` | internal | Milvus metadata store |
 | `minio` | hugagent-minio | `minio/minio:RELEASE.2023-03-13...` | internal | Milvus object storage |
-| `milvus` | hugagent-milvus | `milvusdb/milvus:v2.5.4` | `19530`, `9091` | Vector DB (L2 vector memory, self-hosted KB retrieval) |
-| `neo4j` | hugagent-neo4j | `neo4j:5.15-community` | `7474`, `7687` | Graph DB (L3 knowledge-graph memory, optional) |
+| `milvus` | hugagent-milvus | `milvusdb/milvus:v2.5.4` | `19530`, `9091` (bound to `INTERNAL_BIND_IP`) | Vector DB (L2 vector memory, self-hosted KB retrieval) |
+| `neo4j` | hugagent-neo4j | `neo4j:5.15-community` | `7474`, `7687` (bound to `INTERNAL_BIND_IP`) | Graph DB (L3 knowledge-graph memory, optional) |
 
 ### Dependency graph
 
@@ -232,7 +293,7 @@ make migrate-new msg="describe change"
 ### OpenSandbox command latency and controller image
 
 The controller is built from `docker/opensandbox-server/Dockerfile.opensandbox-server` as
-`hugagent-opensandbox-server:v0.1.13-3`. Based on a pinned upstream release,
+`hugagent-opensandbox-server:v0.1.13-4`. Based on a pinned upstream release,
 it inspects known sandboxes by name and verifies ownership labels. Synchronous
 Docker lookups in lifecycle and proxy routes run in a thread pool so other requests
 remain responsive. Builds verify upstream source hashes and run regression tests;

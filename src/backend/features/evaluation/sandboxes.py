@@ -6,6 +6,7 @@ from datetime import timedelta
 from pathlib import PurePosixPath
 
 from core.config.settings import settings
+from core.sandbox.constants import EXECD_TOKEN_ENV
 from core.sandbox.errors import SandboxError
 from core.db.threads import run_in_session
 
@@ -38,13 +39,11 @@ async def _owned(lease_id, owner, *, allow_expired=False):
 
 @asynccontextmanager
 async def _connection(lease_id, owner, *, allow_expired=False, allow_closed=False):
-    from opensandbox import Sandbox
+    from core.sandbox.providers.opensandbox.access import connect
     binding = await _owned(lease_id, owner, allow_expired=allow_expired)
     if binding.phase == "closed" and not allow_closed:
         raise SandboxError("evaluation_closed")
-    sandbox = await Sandbox.connect(
-        binding.sandbox_id, connection_config=connection_config(), skip_health_check=True
-    )
+    sandbox = await connect(binding.sandbox_id, connection_config(), skip_health_check=True)
     try:
         yield sandbox
     finally:
@@ -71,19 +70,20 @@ def _safe_attempt_id(attempt_id: str) -> str:
 async def create(owner, *, image, attempt_id="", ttl_seconds=7200, cpu_count=2, memory_mb=4096):
     import features.evaluation.sandbox_provider.binding as bindings
     from features.evaluation.sandbox_provider.process_guard import capture_baseline
+    from core.sandbox.providers.opensandbox.access import authorize
     from core.sandbox.providers.opensandbox.admission import opensandbox_admission
     from opensandbox import Sandbox
     from opensandbox.models.execd import RunCommandOpts
     if settings.sandbox.provider != "opensandbox":
         raise SandboxError("opensandbox_required")
-    admission = opensandbox_admission()
+    admission, config = opensandbox_admission(), connection_config()
     sandbox = await admission.create(
         lambda metadata: Sandbox.create(
-            image, connection_config=connection_config(),
+            image, connection_config=config,
             timeout=timedelta(seconds=ttl_seconds),
             resource={"cpu": str(cpu_count), "memory": f"{memory_mb}Mi"},
             entrypoint=["bash", "-lc", "exec sleep infinity"],
-            metadata=metadata, volumes=None, env=None, skip_health_check=False,
+            metadata=metadata, volumes=None, env=authorize(config, metadata), skip_health_check=False,
         ),
         metadata={"hugagent-evaluation": "true", "attempt-id": _safe_attempt_id(attempt_id)},
     )
@@ -128,7 +128,7 @@ async def execute(lease_id, owner, *, argv, cwd="/attempt/workspace", env=None, 
             sandbox.commands.run(
                 shlex.join(argv),
                 opts=RunCommandOpts(
-                    working_directory=cwd, envs=dict(env or {}), uid=0, gid=0,
+                    working_directory=cwd, envs={**(env or {}), EXECD_TOKEN_ENV: ""}, uid=0, gid=0,
                     timeout=timedelta(seconds=timeout_seconds),
                 ),
             ),

@@ -5,14 +5,14 @@ from dataclasses import dataclass, field
 from typing import Optional
 from .environment import _env, bool_setting, int_setting, str_setting
 
+_AUTH_MODES = ("session", "remote")
+
 @dataclass(frozen=True)
 class AuthSettings:
-    mode: str = str_setting("AUTH_MODE", "mock")
+    mode: str = field(default_factory=lambda: _env("AUTH_MODE").strip().lower() or "session")
     api_url: str = str_setting("AUTH_API_URL")
     api_timeout: int = int_setting("AUTH_API_TIMEOUT", 5)
     retry_count: int = int_setting("AUTH_RETRY_COUNT", 2)
-    mock_user_id: str = str_setting("AUTH_MOCK_USER_ID", "dev_user_001")
-    mock_username: str = str_setting("AUTH_MOCK_USERNAME", "Developer")
     config_token: str = str_setting("CONFIG_TOKEN")
 
     # Local user system (self-managed accounts + invite codes + teams)
@@ -20,12 +20,21 @@ class AuthSettings:
     password_min_length: int = int_setting("PASSWORD_MIN_LENGTH", 8)
     invite_code_default_ttl_hours: int = int_setting("INVITE_CODE_DEFAULT_TTL_HOURS", 168)
 
+    def __post_init__(self) -> None:
+        # Refuse to start rather than guess: a removed or mistyped mode must never decide who gets in.
+        if self.mode not in _AUTH_MODES:
+            raise ValueError(
+                f"AUTH_MODE={self.mode!r} is not supported; set AUTH_MODE to one of: "
+                f"{', '.join(_AUTH_MODES)}. The former 'mock' mode was removed because it let "
+                "requests in without a login; use 'session' and sign in with a local account."
+            )
+
 @dataclass(frozen=True)
 class SSOSettings:
     login_url: str = str_setting("SSO_LOGIN_URL")
+    # Where the login page returns to when the app is served from another address; empty = same site.
+    login_app_base: str = str_setting("LOGIN_APP_BASE", strip=True)
     login_mode: str = field(default_factory=lambda: _env("SSO_LOGIN_MODE", "").lower())
-    mock_enabled: bool = bool_setting("SSO_MOCK_ENABLED", False)
-    exchange_mode: str = field(default_factory=lambda: _env("SSO_EXCHANGE_MODE", "").lower())
     ticket_exchange_url: str = str_setting("SSO_TICKET_EXCHANGE_URL")
     login_provider_url: str = str_setting("SSO_LOGIN_PROVIDER_URL")
     logout_url: str = str_setting("SSO_LOGOUT_URL")
@@ -36,26 +45,16 @@ class SSOSettings:
 
     @property
     def effective_login_mode(self) -> str:
-        """Normalized login-page mode: local / mock / remote.
-
-        When unset, SSO_MOCK_ENABLED=true (old configs) means mock, otherwise local.
-        """
-        mode = (self.login_mode or "").strip().lower()
-        if mode in ("local", "mock", "remote"):
-            return mode
-        return "mock" if self.mock_enabled else "local"
+        """Normalized login-page mode: remote, or local for anything else."""
+        return "remote" if (self.login_mode or "").strip().lower() == "remote" else "local"
 
     @property
     def effective_login_url(self) -> str:
         """The URL the frontend redirects to on 401; an explicit SSO_LOGIN_URL wins."""
         if self.login_url:
             return self.login_url
-        mode = self.effective_login_mode
-        if mode == "local":
-            return "/login"
-        if mode == "mock":
-            return "/mock-sso/login"
-        return ""  # remote without a URL: the caller handles it
+        # remote without a URL: the caller handles it
+        return "/login" if self.effective_login_mode == "local" else ""
 
 @dataclass(frozen=True)
 class SessionSettings:

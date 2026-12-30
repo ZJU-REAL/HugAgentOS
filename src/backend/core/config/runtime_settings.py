@@ -179,6 +179,8 @@ class SchedulerSettings:
 @dataclass(frozen=True)
 class RedisSettings:
     url: str = str_setting("REDIS_URL", "redis://redis:6379/0")
+    # Sent as is, so it needs no percent-encoding; a password inside ``url`` takes precedence.
+    password: str = str_setting("REDIS_PASSWORD")
     # Socket read timeout (seconds). MUST stay well above the longest blocking command:
     # the chat-stream follower uses `XREAD BLOCK 5000`, and redis-py 8.0's own default
     # (5s) fires just as the nil reply arrives, a spurious "Timeout reading from redis"

@@ -1,101 +1,134 @@
-"""Integration-owned ephemeral sandbox credential handling."""
-
+"""Transfer the OpenYida OAuth store for Cube sandboxes without shared mounts."""
 from __future__ import annotations
 
+import asyncio
 import base64
-import glob
 import io
-import logging
+import os
+import shlex
 import tarfile
-from pathlib import Path
-from typing import Any, Optional
+from contextlib import asynccontextmanager
+from pathlib import Path, PurePosixPath
+from tempfile import NamedTemporaryFile
+from uuid import uuid4
 
+from core.infra.file_lock import LockTimeout, locked
+from core.sandbox.errors import SandboxError
+from core.sandbox.workspace.identity import safe_user_id
 from integrations.cli_connection.cube_credentials import BaseCubeCredentials, pack_tar_b64
+from integrations.yida.constants import YIDA_AUTH_SUBDIR, YIDA_WORKSPACE_MOUNT
+from integrations.yida.storage import yida_workspace_dir
 
-logger = logging.getLogger(__name__)
+_STATE_ROOTS = (YIDA_AUTH_SUBDIR, ".cache/openyida")
+_MAX_ARCHIVE = 1024 * 1024
+_LOCK_TIMEOUT = 30
+
+
+@asynccontextmanager
+async def command_lock(user_id: str | None, script: str):
+    """Hold the user's file lock across injection, execution and write-back."""
+    if "openyida" not in script or not user_id:
+        yield
+        return
+    if not safe_user_id(user_id) or user_id in {".", ".."}:
+        raise SandboxError("宜搭用户标识无效。")
+    path = yida_workspace_dir(user_id).parent / "oauth.lock"
+    lock = locked(path, timeout=0)
+    try:
+        async with asyncio.timeout(_LOCK_TIMEOUT):
+            while True:
+                try:
+                    lock.__enter__()
+                    break
+                except LockTimeout:
+                    await asyncio.sleep(0.1)
+                    lock = locked(path, timeout=0)
+    except TimeoutError as exc:
+        raise SandboxError("宜搭授权正在其他会话中使用，请稍后重试。") from exc
+    try:
+        yield
+    finally:
+        lock.__exit__(None, None, None)
+
+
+def _state_files(workspace: Path) -> dict[str, Path]:
+    resolved = workspace.resolve()
+    files = {}
+    for root in _STATE_ROOTS:
+        for path in (workspace / root).rglob("*.json"):
+            if not path.is_symlink() and path.is_file() and path.resolve().is_relative_to(resolved):
+                files[path.relative_to(workspace).as_posix()] = path
+    return files
+
+
+def _allowed(path: PurePosixPath) -> bool:
+    return (
+        ".." not in path.parts and path.suffix == ".json"
+        and any(PurePosixPath(root) in path.parents for root in _STATE_ROOTS)
+    )
 
 
 class CubeCredentials(BaseCubeCredentials):
-    _YIDA_STATE_GLOB = ".cache/*.json"
-    _YIDA_STATE_MAX_B64 = 1024 * 1024
-
-    def _build_yida_state_b64(self, user_id: str) -> Optional[str]:
-        from integrations.yida.storage import yida_workspace_dir
-
-        ws = yida_workspace_dir(user_id)
-        paths = sorted(glob.glob(str(ws / ".cache" / "*.json")))
-        if not paths:
-            return None
-        return pack_tar_b64([(Path(p), f".cache/{Path(p).name}") for p in paths])
-
-    async def ensure(self, sbx: Any, user_id: str) -> None:
-        async def _inject(sandbox: Any, uid: str) -> bool:
-            from integrations.yida.constants import YIDA_WORKSPACE_MOUNT
-
-            bundle = self._build_yida_state_b64(uid)
-            if not bundle:
-                await self._run_root(sandbox, f"mkdir -p {YIDA_WORKSPACE_MOUNT}", timeout=30)
-                return False
-            await sandbox.files.write("/tmp/.yida-state.tar.b64", bundle)
-            await self._run_root(
-                sandbox,
-                f"mkdir -p {YIDA_WORKSPACE_MOUNT} && "
-                f"base64 -d /tmp/.yida-state.tar.b64 | tar -xf - -C {YIDA_WORKSPACE_MOUNT} && "
-                f"chmod -R go-rwx {YIDA_WORKSPACE_MOUNT}/.cache 2>/dev/null; "
-                "rm -f /tmp/.yida-state.tar.b64",
+    async def ensure(self, sandbox, user_id: str) -> None:
+        workspace = yida_workspace_dir(user_id)
+        files = _state_files(workspace)
+        bundle = pack_tar_b64([(path, name) for name, path in files.items()]) if files else None
+        if bundle and len(bundle) > _MAX_ARCHIVE:
+            raise SandboxError("宜搭授权存储超出沙盒同步限额。")
+        # Clear stale credentials on a reused sandbox, including after logout.
+        roots = shlex.join(_STATE_ROOTS)
+        command = (
+            f"mkdir -p {YIDA_WORKSPACE_MOUNT} && cd {YIDA_WORKSPACE_MOUNT} "
+            f"&& rm -rf -- {roots}"
+        )
+        if bundle:
+            upload = f"/tmp/openyida-{uuid4().hex}.b64"
+            await sandbox.files.write(upload, bundle)
+            command = (
+                f"trap 'rm -f -- {upload}' EXIT; set -o pipefail; umask 077; "
+                f"{command} && base64 -d {upload} | tar -xf -"
             )
-            return True
-
-        await self._run_once(sbx, user_id, label="宜搭登录态", inject_fn=_inject)
+        await self._run_root(sandbox, f"bash -c {shlex.quote(command)}")
 
     @staticmethod
-    def extract_state(raw_b64: str, dest_ws: Path) -> int:
-        """Safely extract the base64 tar sent back from the sandbox into the host working directory."""
-        data = base64.b64decode(raw_b64)
-        count = 0
-        with tarfile.open(fileobj=io.BytesIO(data), mode="r") as tar:
-            for m in tar.getmembers():
-                name = m.name
-                while name.startswith("./"):
-                    name = name[2:]
-                base = name[len(".cache/"):]
-                if (
-                    not m.isreg()
-                    or not name.startswith(".cache/")
-                    or "/" in base
-                    or not base.endswith(".json")
-                ):
+    def extract_state(raw: str, workspace: Path) -> int:
+        payload = base64.b64decode(raw, validate=True)
+        received: dict[str, bytes] = {}
+        with tarfile.open(fileobj=io.BytesIO(payload), mode="r:") as archive:
+            for member in archive:
+                relative = PurePosixPath(member.name)
+                if not member.isreg() or not _allowed(relative):
                     continue
-                f = tar.extractfile(m)
-                if f is None:
-                    continue
-                target = dest_ws / ".cache" / base
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(f.read())
-                try:
-                    target.chmod(0o600)
-                except OSError:
-                    pass
-                count += 1
-        return count
+                file = archive.extractfile(member)
+                if file:
+                    received[relative.as_posix()] = file.read()
+        previous = _state_files(workspace)
+        for name, data in received.items():
+            target = workspace / name
+            if not target.resolve().is_relative_to(workspace.resolve()):
+                raise SandboxError("宜搭授权存储路径无效。")
+            target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with NamedTemporaryFile(dir=target.parent, delete=False) as temporary:
+                temporary.write(data)
+            try:
+                os.replace(temporary.name, target)
+            finally:
+                Path(temporary.name).unlink(missing_ok=True)
+        for name in previous.keys() - received.keys():
+            previous[name].unlink(missing_ok=True)
+        return len(received)
 
-    async def persist(self, sbx: Any, user_id: str) -> None:
-        try:
-            from integrations.yida.constants import YIDA_WORKSPACE_MOUNT
-            from integrations.yida.storage import yida_workspace_dir
-
-            res = await self._run_root(
-                sbx,
-                f"cd {YIDA_WORKSPACE_MOUNT} 2>/dev/null && "
-                f"ls {self._YIDA_STATE_GLOB} >/dev/null 2>&1 && "
-                f"tar -cf - {self._YIDA_STATE_GLOB} | base64 -w0 || true",
-                timeout=30,
-            )
-            raw = (getattr(res, "stdout", "") or "").strip()
-            if not raw or len(raw) > self._YIDA_STATE_MAX_B64:
-                return
-            n = self.extract_state(raw, yida_workspace_dir(user_id))
-            if n:
-                logger.debug("[cube] 已回传宜搭登录态 user=%s files=%d", user_id, n)
-        except Exception as e:  # noqa: BLE001
-            logger.warning("[cube] 回传宜搭登录态失败 user=%s: %s", user_id, str(e)[:160])
+    async def persist(self, sandbox, user_id: str) -> None:
+        roots = shlex.join(_STATE_ROOTS)
+        # NUL-delimited regular files only. An empty archive represents logout.
+        command = (
+            f"set -o pipefail; cd {YIDA_WORKSPACE_MOUNT} && "
+            f"{{ for root in {roots}; do "
+            '[ ! -d "$root" ] || find "$root" -type f -name "*.json" -print0 || exit; '
+            "done; } | tar --null -T - -cf - | base64 -w0"
+        )
+        result = await self._run_root(sandbox, f"bash -c {shlex.quote(command)}", timeout=30)
+        raw = (result.stdout or "").strip()
+        if not raw or len(raw) > _MAX_ARCHIVE:
+            raise SandboxError("无法同步宜搭 OAuth 授权存储。")
+        self.extract_state(raw, yida_workspace_dir(user_id))

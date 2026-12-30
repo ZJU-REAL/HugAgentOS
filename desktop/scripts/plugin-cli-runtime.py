@@ -10,7 +10,6 @@ import subprocess
 import sys
 import tempfile
 
-VERSION = "2026.7.12-1"
 PROCESS_FLAGS = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
 
 
@@ -26,11 +25,20 @@ def member(root, relative):
     return path
 
 
+def locked_version(path):
+    lock = json.loads(path.read_text(encoding="utf-8"))
+    return lock["packages"]["node_modules/openyida"]["version"]
+
+
 def check(root):
     root = Path(root).resolve()
     manifest = json.loads((root / "plugin-clis.json").read_text(encoding="utf-8"))
-    if manifest.get("schema") != 1 or manifest["openyida"]["version"] != VERSION:
-        raise RuntimeError("Bundled plugin CLI version is invalid")
+    lock = root / "native/plugin-clis/package-lock.json"
+    version = locked_version(lock)
+    if manifest.get("schema") != 1 or manifest["openyida"]["version"] != version:
+        raise RuntimeError("Bundled OpenYida CLI version is invalid")
+    if manifest["lock_sha256"] != digest(lock):
+        raise RuntimeError("Bundled OpenYida CLI lockfile integrity check failed")
     node = member(root, manifest["node"])
     script = member(root, manifest["openyida"]["script"])
     utils = member(root, manifest["openyida"]["utils"])
@@ -46,11 +54,11 @@ def check(root):
                                 cwd=temp, env=env, capture_output=True, text=True,
                                 encoding="utf-8", timeout=45, check=True, **PROCESS_FLAGS)
         data = json.loads(result.stdout)
-        if not isinstance(data, dict) or data.get("openyida", {}).get("version") != VERSION:
+        if not isinstance(data, dict) or data.get("openyida", {}).get("version") != version:
             raise RuntimeError("OpenYida capability probe did not return JSON")
         subprocess.run([str(node), "-e", "require(process.argv[1])", str(utils)],
                        cwd=temp, env=env, capture_output=True, timeout=30, check=True, **PROCESS_FLAGS)
-    return {"openyida": VERSION}
+    return {"openyida": version}
 
 
 def install(root, source):
@@ -75,13 +83,14 @@ def install(root, source):
     # Invoke JavaScript directly so Windows paths need no cmd.exe quoting.
     subprocess.run([str(node), str(npm_cli), "ci", "--ignore-scripts", "--no-audit", "--no-fund",
                     "--prefix", str(destination)], check=True, timeout=300, **PROCESS_FLAGS)
+    version = locked_version(source / "package-lock.json")
     package = destination / "node_modules/openyida"
-    if json.loads((package / "package.json").read_text(encoding="utf-8"))["version"] != VERSION:
+    if json.loads((package / "package.json").read_text(encoding="utf-8"))["version"] != version:
         raise RuntimeError("Locked OpenYida package version differs")
     script = package / "bin/yida.js"
     manifest = {"schema": 1, "node": node.relative_to(root).as_posix(),
                 "lock_sha256": digest(source / "package-lock.json"),
-                "openyida": {"version": VERSION, "script": script.relative_to(root).as_posix(),
+                "openyida": {"version": version, "script": script.relative_to(root).as_posix(),
                              "utils": (package / "lib/core/utils.js").relative_to(root).as_posix(),
                              "sha256": digest(script)}}
     (root / "plugin-clis.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")

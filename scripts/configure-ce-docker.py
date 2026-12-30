@@ -18,6 +18,7 @@ def configure(root: Path, project: str, storage: Path) -> Path:
         "COMPOSE_PROJECT_NAME": project,
         "HOST_REPO_PATH": str(root),
         "HOST_STORAGE_PATH": str(storage),
+        "REDIS_PASSWORD": secrets.token_hex(32),
         "OPENSANDBOX_API_KEY": secrets.token_urlsafe(32),
         "S3_ACCESS_KEY": secrets.token_hex(16),
         "S3_SECRET_KEY": secrets.token_urlsafe(48),

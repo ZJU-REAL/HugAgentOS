@@ -83,6 +83,7 @@ prompts = ["config/*.json", "prompt_text/**/*.md"]
 "personal_agent.memory" = ["templates/*.md", "prompts/*.md"]
 "personal_agent.skills" = ["*/**/*"]
 "core.sandbox.oslayer" = ["profiles/*"]
+"integrations.yida" = ["*.cjs"]
 
 [tool.setuptools.exclude-package-data]
 "*" = ["**/__pycache__/*", "**/*.pyc", "**/node_modules/**", "**/.git/**"]

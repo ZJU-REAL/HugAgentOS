@@ -2,8 +2,8 @@
 
 import asyncio
 import importlib.util
-import json
 import sys
+import time
 import uuid
 
 import pytest
@@ -157,34 +157,72 @@ async def test_session_grant_cascades_and_resolves_concurrent_registration(chat)
             assert await receiver.get_all_pending_shared(chat) == []
 
 
-async def test_yida_qr_and_organization_selection_cross_workers(tmp_path, monkeypatch):
+@pytest.fixture
+def yida_workers(monkeypatch):
+    """Two workers' Yida services over one scripted OpenYida CLI, and the actions it ran."""
     from integrations.yida import service as original
 
+    actions, replies = [], {}
+
+    async def run_oauth(user_id, action, *arguments, timeout):
+        actions.append(action)
+        return await replies[action]()
+
     second = worker_copy(original)
-    for module in [original, second]:
-        monkeypatch.setattr(module, "_host_workspace_dir", lambda uid: tmp_path / uid)
-    owner, receiver = original.YidaService(), second.YidaService()
-    qr = {"status": "need_qr_scan", "session_file": ".cache/qr.json", "qr_url": "https://e.com/l"}
-    corps = [{"corp_id": "corp-1", "corp_name": "One"}]
-    commands = []
+    for module in (original, second):
+        monkeypatch.setattr(module, "run_oauth", run_oauth)
 
-    async def start(*args, **kwargs):
-        return json.dumps(qr), 0
+    async def start():
+        return {"status": "device_code_issued", "verification_url": "https://login.example/verify",
+                "expires_at": (time.time() + 60) * 1000}
 
-    async def poll(uid, command, **kwargs):
-        commands.append(command)
-        if "--agent-select" in command:
-            return json.dumps({"status": "ok", "corp_id": "corp-1"}), 0
-        return json.dumps({"status": "need_corp_selection", "organizations": corps}), 0
+    replies["start"] = start
+    return original.YidaService(), second.YidaService(), actions, replies
 
-    monkeypatch.setattr(owner, "_run_in_sandbox", start)
-    monkeypatch.setattr(receiver, "_run_in_sandbox", poll)
-    assert (await owner.start_login("cross-worker-user"))["status"] == "pending"
-    assert (await receiver.poll_login("cross-worker-user"))["status"] == "corp_selection"
-    # The selection state must survive switching worker again.
-    monkeypatch.setattr(owner, "_run_in_sandbox", poll)
-    assert (await owner.poll_login("cross-worker-user", corp_id="corp-1"))["status"] == "connected"
-    assert "--agent-select" in commands[-1]
+
+async def test_yida_login_continues_on_other_worker(yida_workers):
+    owner, receiver, actions, replies = yida_workers
+    outcomes = iter([{"status": "device_timeout"}, {"status": "connected", "corp_id": "org"}])
+
+    async def poll():
+        return next(outcomes)
+
+    async def status():
+        return {"status": "connected", "corp_id": "org"}
+
+    replies.update(poll=poll, status=status)
+    pending = await owner.start_login("user")
+    assert pending["status"] == "pending"
+    # The other worker shows the same link without asking the CLI.
+    assert await receiver.get_status("user") == pending
+    assert actions == ["start"]
+    assert await receiver.poll_login("user") == pending
+    assert (await receiver.poll_login("user"))["status"] == "connected"
+    # The first worker must not go on showing the finished login as pending.
+    assert (await owner.get_status("user"))["status"] == "connected"
+    assert actions == ["start", "poll", "poll", "status"]
+
+
+async def test_yida_workers_never_run_the_login_cli_at_once(yida_workers):
+    owner, receiver, actions, replies = yida_workers
+    polling, finish = asyncio.Event(), asyncio.Event()
+
+    async def poll():
+        polling.set()
+        await finish.wait()
+        return {"status": "connected", "corp_id": "org"}
+
+    replies["poll"] = poll
+    pending = await owner.start_login("user")
+    async with running(receiver.poll_login("user")) as [waiting]:
+        await asyncio.wait_for(polling.wait(), 1)
+        for call in (owner.poll_login, owner.start_login, owner.probe_status):
+            assert await asyncio.wait_for(call("user"), 1) == pending
+        assert actions == ["start", "poll"]
+        finish.set()
+        assert (await asyncio.wait_for(waiting, 1))["status"] == "connected"
+    # The lock is free again, so a new login can start on either worker.
+    assert (await owner.start_login("user"))["status"] == "pending"
 
 
 async def test_answer_and_cancel_race_has_one_winner(chat):

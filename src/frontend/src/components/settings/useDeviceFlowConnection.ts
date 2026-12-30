@@ -32,7 +32,11 @@ export function useDeviceFlowConnection<S extends DeviceFlowStatusBase, P = void
 
   const refresh = useCallback(async (probe = false, silent = false) => {
     if (!silent) setLoading(true);
-    try { setStatus(await apiRef.current.getStatus(probe)); }
+    const gen = generation.current;
+    try {
+      const next = await apiRef.current.getStatus(probe);
+      if (gen === generation.current) setStatus(next);
+    }
     catch { if (!silent) message.error(optionsRef.current.messages.loadFailed); }
     finally { if (!silent) setLoading(false); }
   }, []);
@@ -66,7 +70,11 @@ export function useDeviceFlowConnection<S extends DeviceFlowStatusBase, P = void
 
   const disconnect = useCallback(async () => {
     generation.current += 1;
-    try { setStatus(await apiRef.current.disconnect()); message.success(optionsRef.current.messages.disconnected); }
+    try {
+      const next = await apiRef.current.disconnect();
+      setStatus(next);
+      if (next.status === 'disconnected') message.success(optionsRef.current.messages.disconnected);
+    }
     catch { message.error(optionsRef.current.messages.disconnectFailed); }
   }, []);
 

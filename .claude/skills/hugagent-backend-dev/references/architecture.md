@@ -93,7 +93,7 @@ features/<name>/
 4. `register_product_tools()` / `register_catalog_options()` / `register_package_sources()` / `register_resource_owners()`
 5. `load_extensions(INSTALLED_FEATURES)`：先 `load_models`，再逐个 `<pkg>.extension.setup()`；然后挂
    `core.harness.registry.routers()` 里登记的模块路由
-6. `sites_serve_router`（静态站点兜底）→ 登录路由 → mock SSO（按登录模式）→ 本地模式前端静态托管（最后）
+6. `sites_serve_router`（静态站点兜底）→ 登录路由 → 本地模式前端静态托管（最后）
 
 注册表规则：
 

@@ -71,6 +71,9 @@ function createAuthDownload(storageKey: string, expiredEvent: string) {
 
 const configRequest = createAuthRequest(CONFIG_STORAGE_KEY, CONFIG_AUTH_EXPIRED_EVENT);
 export const configFetch = createAuthFetch(CONFIG_STORAGE_KEY, CONFIG_AUTH_EXPIRED_EVENT);
+/** Bytes of a console file; media elements cannot send the console token themselves. */
+export const configBlob = async (token: string, path: string, signal?: AbortSignal): Promise<Blob> =>
+  (await configRequest(token, path, { signal })).blob();
 export const configDownload = createAuthDownload(CONFIG_STORAGE_KEY, CONFIG_AUTH_EXPIRED_EVENT);
 
 export const fetchContent = (token: string) => configFetch(token, '/v1/content/docs');

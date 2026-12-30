@@ -83,7 +83,7 @@ The community edition ships the endpoints and the job but has no page-configurat
 
 Signed-in users open "Problem Feedback" from the lower-left `?` menu and submit a category, severity, title, detailed description, and up to eight screenshots. Images can be selected, dragged in, or pasted. User endpoints live under `/v1/feedbacks`; screenshots can be removed before submission and are retained as evidence afterward.
 
-The "Problem Review" panel under `/config` uses `/v1/admin/feedbacks` for paginated filtering, details, rejection, approval, and failed-publication retry. An administrator first binds an `owner/repository` and a GitHub fine-grained PAT with Issues write access. The token stays server-side and reads expose only a masked hint. Approval creates a structured GitHub Issue with Problem Description, Feedback Details, and Screenshots sections, then records the repository, Issue number, and URL. Remote failures remain `approved + failed` for retry, while an idempotency marker prevents a timeout retry from creating a duplicate Issue.
+The "Problem Review" panel under `/config` uses `/v1/admin/feedbacks` for paginated filtering, details, rejection, approval, and failed-publication retry. An administrator first binds an `owner/repository` and a GitHub fine-grained PAT with Issues write access. The token stays server-side and reads expose only a masked hint. Approval creates a structured GitHub Issue with Problem Description, Feedback Details, and Screenshots sections, then records the repository, Issue number, and URL. Remote failures remain `approved + failed` for retry, while an idempotency marker prevents a timeout retry from creating a duplicate Issue. Screenshots belong to the reporter, so administrators read them through `GET /v1/admin/feedbacks/{feedback_id}/screenshots/{file_id}`; the screenshot links in an Issue point there too and open only for someone signed in to the platform with console access.
 
 The binding is normally maintained in this panel. `FEEDBACK_GITHUB_*` environment variables provide deployment fallbacks while the DB fields are empty; see [Environment Variables](../deployment/environment-variables.md).
 
@@ -172,7 +172,7 @@ There is also an API-oriented global audit query at `/v1/audit` (`api/routes/v1/
 
 Aligned with chapter 4 of the productization plan and the route registry:
 
-- **Community Edition (CE) keeps**: `content.py` content-block management (rebrandable), `models.py` model management, and login infrastructure (`auth.py` session endpoints, mock SSO).
+- **Community Edition (CE) keeps**: `content.py` content-block management (rebrandable), `models.py` model management, and login infrastructure (`auth.py` session endpoints, login page).
 - **Enterprise Edition (EE)**: the full content management panels (feedback review / skills / plugins / drafts / marketplace / KB / sub-agents / prompts / MCP / sandbox dependencies, `content_admin`), the system configuration panels (service configs + security console, `system_config`), audit & chat review (`audit`), team billing & usage (`billing`), and users / teams / invite codes (`multi_tenancy`).
 - `config_license`, `config_verify`, and `auth` are explicitly exempt from the license guard so the "402 → replace license" escape hatch is always reachable.
 

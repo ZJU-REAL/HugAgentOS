@@ -1,7 +1,7 @@
-"""One-time ticket store for local-account and mock-SSO login.
+"""One-time ticket store for local-account login.
 
 It lives in core so edition authentication can validate tickets without importing an
-API route module; the unified login route and the mock SSO route both use it.
+API route module.
 
 The ticket is issued by ``POST /login`` and redeemed by a *separate* request (the
 frontend posts it to ``/v1/auth/ticket/exchange``), possibly on another uvicorn worker:
@@ -26,7 +26,7 @@ logger = get_logger(__name__)
 
 TICKET_KEY_PREFIX = "jx:login_ticket:"
 TICKET_TTL = 300  # seconds
-TICKET_PREFIX = "mock_ticket_"
+TICKET_PREFIX = "login_ticket_"
 
 
 def _hash(token: str) -> str:
@@ -95,12 +95,12 @@ async def consume_ticket(ticket: str) -> Optional[Dict[str, Any]]:
 
 
 @dataclass
-class MockTicketStoreState:
+class LoginTicketStoreState:
     MEMORY_TICKETS: Dict[str, Dict[str, Any]] = field(default_factory=lambda: {})
 
 
-_STATE = MockTicketStoreState()
+_STATE = LoginTicketStoreState()
 
 
-def process_state() -> MockTicketStoreState:
+def process_state() -> LoginTicketStoreState:
     return _STATE

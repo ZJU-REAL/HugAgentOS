@@ -4,8 +4,7 @@ from importlib import import_module
 
 from api.edition import EE_ROUTERS
 
-from .mock_sso import login_router
-from .mock_sso import router as mock_sso_router
+from .login import router as login_router
 
 CE_ROUTERS: tuple[tuple[str, str], ...] = (
     ("chats", "router"),
@@ -111,5 +110,4 @@ __all__ = [
     "EE_ROUTERS",
     "iter_edition_routers",
     "login_router",
-    "mock_sso_router",
 ]

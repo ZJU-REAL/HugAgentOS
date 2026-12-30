@@ -18,7 +18,7 @@ services:
       - personal_agent_config:/out
     command: ["python", "/render.py"]
   personal-agent-opensandbox:
-    image: hugagent-opensandbox-server:v0.1.13-1
+    image: hugagent-opensandbox-server:v0.1.13-4
     build:
       context: .
       dockerfile: docker/opensandbox-server/Dockerfile.opensandbox-server

@@ -186,26 +186,21 @@ export const connectEmail = (body: { email_address: string; secret: string; disp
 export const disconnectEmail = (target?: RequestTarget) =>
   integrationCall('/v1/integrations/email/disconnect', coerceEmailStatus, { method: 'POST' }, target);
 
-interface YidaOrganization { corp_id: string; corp_name: string; main_org: boolean; }
 export interface YidaStatus {
-  status: 'disconnected' | 'pending' | 'connected' | 'error' | 'corp_selection';
+  status: 'disconnected' | 'pending' | 'connected' | 'error' | 'reauthorization_required';
   corp_id: string | null; base_url: string | null; qr_data_uri: string | null; qr_url: string | null;
-  organizations: YidaOrganization[]; error: string | null; message: string | null;
+  corp_name: string | null; error: string | null;
 }
 
 const coerceYidaStatus = (d: JsonObject): YidaStatus => ({
   status: (d?.status as YidaStatus['status']) || 'disconnected',
   corp_id: strOrNull(d?.corp_id), base_url: strOrNull(d?.base_url),
   qr_data_uri: strOrNull(d?.qr_data_uri), qr_url: strOrNull(d?.qr_url),
-  organizations: Array.isArray(d?.organizations) ? (d.organizations as YidaOrganization[]) : [],
-  error: strOrNull(d?.error), message: strOrNull(d?.message),
+  corp_name: strOrNull(d?.corp_name), error: strOrNull(d?.error),
 });
 
-export const getYidaStatus = (probe = false, target?: RequestTarget) =>
-  integrationCall(`/v1/integrations/yida/status${probe ? '?probe=true' : ''}`, coerceYidaStatus, undefined, target);
-export const startYidaLogin = (target?: RequestTarget) =>
-  integrationCall('/v1/integrations/yida/login', coerceYidaStatus, { method: 'POST' }, target);
-export const pollYidaLogin = (corpId?: string, target?: RequestTarget) =>
-  integrationCall('/v1/integrations/yida/login/poll', coerceYidaStatus, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpId ? { corp_id: corpId } : {}) }, target);
-export const disconnectYida = (target?: RequestTarget) =>
-  integrationCall('/v1/integrations/yida/disconnect', coerceYidaStatus, { method: 'POST' }, target);
+const yida = createOAuthIntegration('yida', coerceYidaStatus);
+export const getYidaStatus = yida.getStatus;
+export const startYidaLogin = yida.startLogin;
+export const pollYidaLogin = yida.pollLogin;
+export const disconnectYida = yida.disconnect;

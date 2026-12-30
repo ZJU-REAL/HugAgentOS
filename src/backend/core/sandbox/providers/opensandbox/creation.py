@@ -12,6 +12,7 @@ import core.sandbox.sessions.registry as session_registry
 from core.config.settings import settings
 from core.sandbox.credential_dispatch import credential_mounts
 from core.sandbox.errors import SandboxCapacityExhausted, SandboxConnectError
+from core.sandbox.providers.opensandbox.access import authorize
 from core.sandbox.providers.opensandbox.models import SandboxSessionRecord as _Session
 from core.sandbox.providers.opensandbox.runtime import logger
 from core.sandbox.providers.opensandbox.volumes import _pool_metadata
@@ -122,9 +123,12 @@ class _OpenSandboxCreationMixin:
     ) -> bool:
         """Poll direct execd reachability until any HTTP response arrives or budget expires."""
         client, deadline = self._get_http_client(), time.monotonic() + budget_s
+        request = client.build_request("GET", f"http://{hostport}/", timeout=1.5)
+        # The shared client carries the controller key; a sandbox must never see it.
+        request.headers.pop("OPEN-SANDBOX-API-KEY", None)
         while True:
             try:
-                await client.get(f"http://{hostport}/", timeout=1.5)
+                await client.send(request)
                 return True
             except Exception:  # noqa: BLE001
                 if time.monotonic() >= deadline:
@@ -216,10 +220,15 @@ class _OpenSandboxCreationMixin:
 
         async with session_registry.creation_guard() as token:
             metadata = {**(kwargs.pop("metadata", None) or {}), "hugagent-creation-token": token}
-            sandbox = await self._sandbox_admission().create(
-                lambda admitted: Sandbox.create(*args, metadata=admitted, **kwargs),
-                metadata=metadata,
-            )
+            config, env = kwargs.pop("connection_config"), kwargs.pop("env", None) or {}
+
+            def launch(admitted: dict[str, str]) -> Any:
+                return Sandbox.create(
+                    *args, metadata=admitted, connection_config=config,
+                    env={**env, **authorize(config, admitted)}, **kwargs,
+                )
+
+            sandbox = await self._sandbox_admission().create(launch, metadata=metadata)
             await self._repoint_execd_direct(sandbox)
             if not await self._track_sandbox(str(sandbox.id)):
                 raise SandboxConnectError("sandbox ownership was acquired elsewhere")

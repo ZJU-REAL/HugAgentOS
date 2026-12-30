@@ -44,7 +44,7 @@ describe('navigation policy', () => {
     assert.deepEqual(decide(`${o}/chat/1`), { kind: 'allow' });
     assert.deepEqual(decide(`${o}/__desktop/login?waiting=1`), { kind: 'allow' });
     for (const sentinel of SENTINELS) assert.equal(decide(`${o}${sentinel}?x=1`).kind, 'sentinel', sentinel);
-    for (const landing of ['/login', '/login/x', '/mock-sso', '/api/sso/callback']) assert.equal(decide(`${o}${landing}`).kind, 'logout', landing);
+    for (const landing of ['/login', '/login/x', '/api/sso/callback']) assert.equal(decide(`${o}${landing}`).kind, 'logout', landing);
     for (const external of ['https://example.com/', `http://127.0.0.1:${port + 1}/`, 'http://localhost:4321/']) assert.equal(decide(external).kind, 'logout', external);
     const menu = decide(`${o}/__desktop/menu?action=new_window`);
     assert.ok(menu.kind === 'sentinel' && menu.query.get('action') === 'new_window');
