@@ -374,7 +374,7 @@ Local project references read the current original contents on subsequent access
 Full desktop runtimes include pinned OfficeCLI 1.0.157, available through the local `bash` tool as `officecli --version`.
 The release builder downloads and verifies its SHA-256 before bundling it; first installation requires no additional download.
 Native tool manifests and runtime build/smoke scripts participate in the dependency fingerprint, so changes replace old runtimes.
-Full desktop runtimes also bundle Pandoc 3.11 and LibreOffice 26.2.6 in private application directories.
+Full desktop runtimes also bundle Pandoc 3.11 and LibreOffice 26.2.7 in private application directories.
 The builder verifies pinned upstream sizes and SHA-256 hashes and extracts the native ZIP/TAR, MSI administrative
 image, or DMG without a system installation. Linux builders require dpkg-deb and LibreOffice's system libraries.
 Users need no separate Pandoc or LibreOffice installation. Build and activation checks exercise a DOCX text roundtrip

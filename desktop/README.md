@@ -530,7 +530,7 @@ NSIS 默认保留业务数据和顶层 `skills`、`plugins`、`agents`、`mcp.js
 
 依赖指纹覆盖 Python 锁文件、原生工具清单、运行时构建/归档/自检脚本和许可证。
 修改这些输入后，下次构建及客户端安装不会复用旧运行时；只改业务源码仍可复用未变更的依赖。
-完整包同时携带 Pandoc 3.11 与 LibreOffice 26.2.6。Pandoc 位于私有 Python 可执行目录，
+完整包同时携带 Pandoc 3.11 与 LibreOffice 26.2.7。Pandoc 位于私有 Python 可执行目录，
 LibreOffice 的完整程序、字体和资源位于运行时的 native/libreoffice；后端优先按运行时清单
 查找它们。用户安装客户端时离线解压这些工具，无需另装 Pandoc 或 LibreOffice。
 截图仍需要 Chromium。
