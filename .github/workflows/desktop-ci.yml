@@ -58,7 +58,7 @@ jobs:
         run: |
           python3 -m pip install pytest "$(grep -E '^pymilvus==' desktop/requirements-desktop.txt)" \
             "$(grep -E '^milvus-lite==' desktop/requirements-desktop.txt)"
-          python3 -m pytest -p no:cacheprovider -o addopts="" -o python_files="test*.py" desktop/scripts
+          PYTHONPATH=src/backend python3 -m pytest -p no:cacheprovider -o addopts="" -o python_files="test*.py" desktop/scripts
 
   platform-tests:
     name: ${{ matrix.name }}

@@ -7,6 +7,7 @@ import { test, type TestContext } from 'node:test';
 import { readBody, serveHttp as serve, tempDir, testClient } from '../_helpers.ts';
 import {
   bridgeUserJson,
+  fetchCloudUser,
   fetchModelPayload,
   loadOrCreateBridgeSecret,
   loadOrCreateDeviceId,
@@ -25,7 +26,9 @@ test('bridge secret is persistent and hex', (t) => {
   const second = loadOrCreateBridgeSecret({ configDir });
   assert.equal(first, second);
   assert.match(first, /^[0-9a-f]{64}$/);
-  assert.equal(fs.statSync(path.join(configDir, 'bridge.secret')).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(path.join(configDir, 'bridge.secret')).mode & 0o777, 0o600);
+  }
 });
 
 test('device identity is stable and separate from bridge secret', (t) => {
@@ -116,6 +119,31 @@ test('renewal failure keeps synced capabilities available', () => {
   const first = emptyBridgeSync();
   renewalFailed(first, 'offline');
   assert.ok(!first.capabilities_ready && !first.models_ready);
+});
+
+test('stalled control response releases session write budget', { timeout: 10_000 }, async (t) => {
+  let notifyArrival!: () => void;
+  const arrived = new Promise<void>((resolve) => { notifyArrival = resolve; });
+  const fx = await serve(() => notifyArrival());
+  const session = createSessionState('alice');
+  const client = testClient(t);
+  const requestWithBudget = client.request.bind(client);
+  const observed = t.mock.method(client, 'request', (url: string, options: Parameters<typeof requestWithBudget>[1]) =>
+    requestWithBudget(url, { ...options, timeoutMs: 750 }),
+  );
+  try {
+    const request = session.epoch.localWrite.run(() => fetchCloudUser(client, fx.base, 'session', 'alice'));
+    const outcome = assert.rejects(request);
+    await arrived;
+    session.epoch.advance();
+    const release = await session.epoch.localWrite.lock();
+    release();
+    assert.equal(observed.mock.calls[0]?.arguments[1]?.timeoutMs, 15_000);
+    await outcome;
+  } finally {
+    client.destroy();
+    await fx.close();
+  }
 });
 
 function channel() {

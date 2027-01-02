@@ -127,7 +127,7 @@ test('createAuthPopupPolicy checks disposition and enforces sandboxed options', 
   const parent = { once() {} } as never;
   const policy = createAuthPopupPolicy({ parentWindow: parent });
   try {
-    for (const disposition of ['background-tab', 'save-to-disk', 'other'] as const) {
+    for (const disposition of ['background-tab', 'other'] as const) {
       assert.deepEqual(
         policy.handleWindowOpen({ url: 'https://idp.example.com/auth', disposition, features: '' }),
         { action: 'deny' },

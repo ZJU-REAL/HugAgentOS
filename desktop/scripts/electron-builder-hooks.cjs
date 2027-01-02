@@ -12,6 +12,9 @@ exports.sign = async function sign({ app }) {
   const { macosSigningPolicy } = await import("./macos-signing.mjs");
   const policy = macosSigningPolicy(process.env, "darwin");
   const build = path.join(__dirname, "..", "build", "macos");
+  const { appId } = require("../electron-builder.config.cjs");
+  const selfSigned = policy.mode === "self-signed";
+  const entitlementSuffix = selfSigned ? ".self-signed.plist" : ".plist";
   const { signAsync } = require("@electron/osx-sign");
   console.log(`[desktop] Signing ${path.basename(app)} (${policy.mode})`);
   await signAsync({
@@ -22,9 +25,21 @@ exports.sign = async function sign({ app }) {
     identityValidation: false,
     preAutoEntitlements: false,
     strictVerify: policy.identity !== "-",
+    ...(selfSigned ? { timestamp: "none" } : {}),
+    // The enclosing bundle signature seals these data files. Only nested code needs its own signature.
+    ignore: (file) => {
+      const relative = path.relative(app, file);
+      return relative.startsWith("Contents/Resources/web/") ||
+        relative.startsWith("Contents/Resources/shared/") ||
+        relative.endsWith(".pak") ||
+        /^(Contents\/Resources\/)(server-ce\.zip|runtime-core\.tar\.gz|[^/]+\.json)$/.test(relative);
+    },
     optionsForFile: (file) => ({
       hardenedRuntime: policy.identity !== "-",
-      entitlements: path.join(build, file === app ? "entitlements.mac.plist" : "entitlements.mac.inherit.plist"),
+      ...(selfSigned && file === app ? {
+        requirements: `=designated => identifier ${JSON.stringify(appId)} and certificate leaf = H"${policy.certificateSha1}"`,
+      } : {}),
+      entitlements: path.join(build, (file === app ? "entitlements.mac" : "entitlements.mac.inherit") + entitlementSuffix),
     }),
   });
   if (policy.mode !== "developer-id" || !policy.release) return;
