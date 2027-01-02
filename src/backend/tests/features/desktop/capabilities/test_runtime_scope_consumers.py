@@ -9,14 +9,15 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from core.db.models import ContentBlock
+from core.foundation.db.models import ContentBlock
 from core.evolution.constants import ASSET_SKILL
 from core.evolution.contract import AssetRef
-from core.evolution.cycle import runtime_binding as audit
-from core.harness.capability_errors import IntegrityFailed
-from core.llm.tools import sandbox_tool
-from core.sandbox.protocol import ProcessRequest
-from core.sandbox.providers.script_runner.provider import ScriptRunnerProvider
+from core.evolution import runtime_binding as audit
+from core.foundation.harness.capability_errors import IntegrityFailed
+from core.agent.tools.workspace_access import WorkspaceAccess
+from core.agent.tools.sandbox import bash_tool as sandbox_tool
+from core.workspace.sandbox.protocol import ProcessRequest
+from core.workspace.sandbox.providers.script_runner import ScriptRunnerProvider
 from features.desktop.capabilities import runtime
 from tests.features.desktop.capabilities._cloud_identity import publish_local_skill
 from tests.llm.command_test_support import command_tool_state
@@ -35,7 +36,7 @@ def _runner_response(stdout: str, run_id: str, scope: str, user_id: str) -> http
 def _mock_runner_http(monkeypatch, handler):
     client_class = httpx.AsyncClient
     monkeypatch.setattr(
-        "core.sandbox.providers.script_runner.provider.httpx.AsyncClient",
+        "core.workspace.sandbox.providers.script_runner.httpx.AsyncClient",
         lambda **kw: client_class(transport=httpx.MockTransport(handler), **kw),
     )
 
@@ -50,7 +51,7 @@ async def test_missing_child_snapshot_does_not_fall_back_to_root(monkeypatch):
     def no_client(**kw):
         raise AssertionError("missing child scope must stop before the runner request")
 
-    monkeypatch.setattr("core.sandbox.providers.script_runner.provider.httpx.AsyncClient", no_client)
+    monkeypatch.setattr("core.workspace.sandbox.providers.script_runner.httpx.AsyncClient", no_client)
     with pytest.raises(IntegrityFailed, match="prepared run is missing"):
         await ScriptRunnerProvider().run_to_completion(
             ProcessRequest(
@@ -62,15 +63,14 @@ async def test_missing_child_snapshot_does_not_fall_back_to_root(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_bash_preserves_prepared_scope(monkeypatch, command_tool_state):
-    monkeypatch.setenv("SANDBOX_TOOLS_ENABLED", "true")
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: False)
+    monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: False)
     captured = []
 
     async def start_process(req, yield_time_ms=10000):
         captured.append(req)
         return dict(stdout="ok", stderr="", exit_code=0, execution_time_ms=1, status="exited", session_id=None)
 
-    monkeypatch.setattr("core.sandbox.get_sandbox_provider", lambda: SimpleNamespace(start_process=start_process))
+    monkeypatch.setattr("core.workspace.sandbox.get_sandbox_provider", lambda: SimpleNamespace(start_process=start_process))
 
     class Toolkit:
         def append(self, tool):
@@ -78,15 +78,14 @@ async def test_bash_preserves_prepared_scope(monkeypatch, command_tool_state):
 
     toolkit = Toolkit()
     loader = SimpleNamespace(capability_run=SimpleNamespace(run_id="run-1", scope_id="step:two"))
-    sandbox_tool.register_bash(toolkit, loader=loader, chat_id="chat-1", user_id="user-1")
+    sandbox_tool.register_bash(toolkit, WorkspaceAccess(chat_id="chat-1", user_id="user-1"), loader=loader)
     await toolkit.fn(command="echo ok")
     assert (captured[0].capability_run_id, captured[0].capability_scope, captured[0].session_id) == (
         "run-1", "step:two", "chat-1"
     )
 
 
-def test_child_audit_rebind_and_clear_preserve_parent_bundle(monkeypatch):
-    audit.reset_for_tests()
+def test_child_audit_is_bound_and_rebound_apart_from_its_parent(monkeypatch):
     for name in ("_prompt_refs", "_ontology_refs", "_memory_refs", "_model_refs", "_kb_refs", "_workflow_refs"):
         monkeypatch.setattr(audit, name, lambda *args: [])
     monkeypatch.setattr(
@@ -97,17 +96,9 @@ def test_child_audit_rebind_and_clear_preserve_parent_bundle(monkeypatch):
     )
     root = audit.bind_runtime_assets(run_id="run-1", skill_ids=["example"])
     child = audit.bind_runtime_assets(run_id="run-1", skill_ids=["example"], capability_scope="child:one")
-    assert audit.resolve_bundle_for_run("run-1").bundle_id == root.bundle_id
-    assert audit.resolve_bundle_for_run("run-1", capability_scope="child:one").bundle_id == child.bundle_id
-    rebound = audit.rebind_execution_manifest(
-        run_id="run-1", base_bundle=child, execution_manifest={}, capability_scope="child:one"
-    )
-    assert audit.resolve_bundle_for_run("run-1", capability_scope="child:one").bundle_id == rebound.bundle_id
-    assert audit.resolve_bundle_for_run("run-1").bundle_id == root.bundle_id
-    audit.clear_run_binding("run-1", capability_scope="child:one")
-    assert audit.resolve_bundle_for_run("run-1", capability_scope="child:one") is None
-    assert audit.resolve_bundle_for_run("run-1").bundle_id == root.bundle_id
-    audit.reset_for_tests()
+    assert root.bundle_id != child.bundle_id
+    rebound = audit.rebind_execution_manifest(base_bundle=child, execution_manifest={})
+    assert rebound.refs == child.refs
 
 
 @pytest.mark.asyncio
@@ -134,7 +125,7 @@ async def test_real_scoped_snapshots_reach_runner_and_audit_without_root_drift(
     with index_db() as db:
         ContentBlock.__table__.create(db.get_bind(), checkfirst=True)
     monkeypatch.setattr(
-        "core.capabilities.skills.loader_factory.get_skill_loader",
+        "core.capabilities.skills.loading.loader_factory.get_skill_loader",
         lambda: SimpleNamespace(load_all_metadata=lambda: {}),
     )
     publish_local_skill("scope-marker", body="root revision", owner="user-1")

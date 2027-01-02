@@ -2,12 +2,13 @@
 import uuid
 
 import pytest
-from core.db.engine import Base
-from core.db.models import Artifact, ChatSession
-from core.files.artifacts import service as artifact_service
-from core.files.artifacts.text import ArtifactTextService
-from core.files.storage.factory import process_state as storage_state
-from core.infra.exceptions import StorageError
+from core.foundation.db.engine import Base
+from core.foundation.db.models import Artifact, ChatSession
+from core.foundation.infra.exceptions import StorageError
+from core.workspace.files.artifacts import service as artifact_service
+from core.workspace.files.artifacts.names import free_artifact_name
+from core.workspace.files.artifacts.text import ArtifactTextService
+from core.workspace.files.storage.factory import process_state as storage_state
 from features.knowledge.models import KBDocument, KBSpace
 from sqlalchemy import event
 from sqlalchemy.orm import Session
@@ -61,7 +62,7 @@ def test_a_rejected_upload_leaves_nothing_behind(client, storage, tmp_path):
 
 def test_bytes_travel_without_the_accounts_row_lock(client, storage, monkeypatch):
     """Settings and every other new file of the account wait for that row."""
-    from core.db.repository import folder
+    from core.foundation.db import write_locks as folder
 
     held = []
     for name in ("upload_bytes", "copy_object"):
@@ -99,7 +100,7 @@ def test_numbered_names_are_picked_without_asking_for_each(client, storage):
         db.commit()
         statements = []
         event.listen(db.get_bind(), "before_cursor_execute", lambda *a: statements.append(a[2]))
-        assert artifact_service._free_artifact_name(db, "owner", {"user_folder_id": None}, "a.txt", set()) == "a (60).txt"
+        assert free_artifact_name(db, "owner", {"user_folder_id": None}, "a.txt", set()) == "a (60).txt"
     assert len(statements) < 6
 
 

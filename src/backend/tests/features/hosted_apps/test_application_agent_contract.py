@@ -23,7 +23,7 @@ def test_mcp_exposes_typed_application_payload():
 
 def test_internal_validation_returns_field_errors_without_values(hosted, monkeypatch):
     from features.hosted_apps.api import application_transports
-    from core.db.engine import get_db
+    from core.foundation.db.engine import get_db
 
     client, _ = hosted
     client.app.include_router(application_transports.internal_router)

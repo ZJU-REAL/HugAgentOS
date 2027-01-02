@@ -6,7 +6,7 @@ import json
 import httpx
 import pytest
 from core.models.constants import PROTOCOL_CHAT, PROTOCOL_RESPONSES
-from core.models.providers.protocol_probe import detect_api_protocol
+from core.models.probing.protocol_probe import detect_api_protocol
 
 _CONSUMED = {"output": [{"type": "message", "content": [{"type": "output_text", "text": "口令是 KQ7413"}]}]}
 _IGNORED = {

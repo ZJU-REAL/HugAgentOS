@@ -1,17 +1,17 @@
 """Repository template — data access only, no business rules.
 
 Replace ${Feature}, ${feature} with actual names.
-Feature module: features/${feature}/repository.py. Core domain: core/db/repository/<domain>.py.
+Feature module: features/${feature}/repository.py. Core domain: core/foundation/db/repository/<domain>.py.
 
 Rules:
-  - Synchronous; takes a Session. Called from sync routes or inside core.db.threads.run_in_session
+  - Synchronous; takes a Session. Called from sync routes or inside core.foundation.db.threads.run_in_session
   - Every read filters deleted_at IS NULL
-  - Time via core.infra.time.utc_now
+  - Time via core.foundation.infra.time.utc_now
 """
 
 from typing import Any, Dict, List, Optional, Tuple
 
-from core.infra.time import utc_now
+from core.foundation.infra.time import utc_now
 from features.${feature}.models import ${Feature}
 from sqlalchemy import desc
 from sqlalchemy.orm import Session

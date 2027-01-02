@@ -5,10 +5,10 @@ from dataclasses import replace
 import pytest
 from api.routes import files
 from api.routes.v1 import projects
-from core.auth.backend import get_current_user
-from core.config import settings as settings_module
-from core.db.models import Artifact, Project, UserShadow
-from core.files.storage import factory
+from core.foundation.auth.backend import get_current_user
+from core.foundation.config import settings as settings_module
+from core.foundation.db.models import Artifact, Project, UserShadow
+from core.workspace.files.storage import factory
 from fastapi import HTTPException, Request
 from fastapi.testclient import TestClient
 from tests.http_support import make_api_app, make_user

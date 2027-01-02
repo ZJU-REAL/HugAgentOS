@@ -5,16 +5,15 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 
+import core.agent.mcp.lifetime as mcp_pool
 import core.capabilities.catalog.resolver as catalog_resolver
-import core.llm.mcp.lifetime as mcp_pool
 import pytest
-from core.capabilities.mcp.service import McpServerConfigService
-from core.capabilities.plugins import runtime as plugin_loader
-from core.capabilities.skills import loader_factory as loader_factory_module
-from core.db.models import ChatSession, InstalledPlugin, UserShadow
-from core.llm.factory.tools.definitions import ToolAssembly
-from core.llm.tools import plugin_activation
-from core.sandbox.permissions.tool_specs import ToolPermissionRegistry
+from core.agent.assembly.tools.definitions import ToolAssembly
+from core.agent.tools import plugin_activation
+from core.capabilities.mcp.configured_servers import McpServerConfigService
+from core.capabilities.plugins import progressive_loading as plugin_loader
+from core.capabilities.skills.loading import loader_factory as loader_factory_module
+from core.foundation.db.models import ChatSession, InstalledPlugin, UserShadow
 from tests.db_support import file_engine, session_factory, share_factory
 
 USER = "ppl_user"
@@ -92,26 +91,19 @@ def _set_activated(env, plugins: list[str], *, extra_plugin: InstalledPlugin | N
 
 
 def _make_runtime(env, toolkit, **overrides):
-    rt = {
+    return plugin_activation.PluginRuntime(**{
         "request": SimpleNamespace(current_user_id=USER, chat_id=CHAT, capability_scope="", isolated=False),
         "agent": SimpleNamespace(),
-        "activated_slugs": set(),
-        "connected_keys": set(),
         "toolkit": toolkit,
         "permission_context": SimpleNamespace(allow_rules={}),
-        "permission_registry": ToolPermissionRegistry(),
         "close_list": [],
         "loader": env.loader,
         "chat_id": CHAT,
         "user_id": USER,
         "enabled_kb_ids": [],
-        "channel_origin": None,
-        "reranker_enabled": False,
-        "approval_available": False,
         "ontology_runtime": {},
-    }
-    rt.update(overrides)
-    return rt
+        **overrides,
+    })
 
 
 def _resp_text(resp) -> str:
@@ -120,7 +112,7 @@ def _resp_text(resp) -> str:
 
 async def _discover(key, cfg, *, interactions, scope):
     from agentscope.tool import FunctionTool
-    from core.llm.mcp.lifetime import MCPResource
+    from core.agent.mcp.lifetime import MCPResource
 
     assert interactions.agent is not None and interactions.request.chat_id == CHAT and scope == (USER, CHAT, "")
 
@@ -174,11 +166,11 @@ def test_directory_section_stable_and_empty_safe(ppl_env):
 
 @pytest.mark.asyncio
 async def test_load_plugin_tool_activates_in_place(ppl_env, tmp_path, monkeypatch):
-    from core.agent_runtime.budget import _compaction_budget_inputs
+    from core.agent.loop.compacting_agent import bind_prompt_surface
+    from core.agent.loop.toolkit import OntologyFilteredToolkit
+    from core.agent.turn.preparation.budget import compaction_budget_inputs
     from core.chat.compaction import service as compaction
     from core.chat.service import ChatService
-    from core.llm.factory.runtime.evidence import cache_compaction_execution_surface
-    from core.llm.tools.ontology_toolkit import OntologyFilteredToolkit
 
     monkeypatch.setattr(mcp_pool, "discover", _discover)
     skill_dir = tmp_path / "crawler-scrape-a1"
@@ -190,7 +182,7 @@ async def test_load_plugin_tool_activates_in_place(ppl_env, tmp_path, monkeypatc
     collector = ToolAssembly()
     tk = OntologyFilteredToolkit(tools=[], mcps=[])
     budget_agent = SimpleNamespace()
-    tk.set_execution_surface_listener(lambda surface: cache_compaction_execution_surface(budget_agent, "base system prompt", surface))
+    tk.set_execution_surface_listener(lambda surface: bind_prompt_surface(budget_agent, "base system prompt", surface))
     initial_surface = await tk.freeze_execution_surface()
     runtime = _make_runtime(ppl_env, tk, connected_keys={"internet_search"}, allowed_skill_dirs=[])
 
@@ -201,10 +193,10 @@ async def test_load_plugin_tool_activates_in_place(ppl_env, tmp_path, monkeypatc
     assert "已加载" in text and "crawl_url" in text and "crawler-scrape-a1" in text
 
     basic = tk.tool_groups[0]
-    assert len(basic.tools) == 2 and len(runtime["close_list"]) == 1
-    assert set(runtime["permission_context"].allow_rules) == {"crawl_url", "crawl_site"}
-    assert runtime["permission_registry"].names == frozenset() and len(basic.skills_or_loaders) == 1
-    assert runtime["allowed_skill_dirs"] == [str(skill_dir)] and "crawler" in runtime["activated_slugs"]
+    assert len(basic.tools) == 2 and len(runtime.close_list) == 1
+    assert set(runtime.permission_context.allow_rules) == {"crawl_url", "crawl_site"}
+    assert len(basic.skills_or_loaders) == 1
+    assert runtime.allowed_skill_dirs == [str(skill_dir)] and "crawler" in runtime.activated_slugs
     assert plugin_loader.load_activated_plugin_slugs(CHAT) == ["crawler@global"]
 
     # Callable in this turn, before the next model request re-freezes.
@@ -219,16 +211,16 @@ async def test_load_plugin_tool_activates_in_place(ppl_env, tmp_path, monkeypatc
     async def fake_summary(history, *, timeout):
         return "plugin-aware summary"
 
-    monkeypatch.setattr("core.chat.compaction.summary._summarize", fake_summary)
+    monkeypatch.setattr("core.chat.compaction.summary.summarize", fake_summary)
     with ppl_env.Session() as db:
         ChatService(db).add_message(CHAT, "user", "earlier context " * 20000)
         ChatService(db).add_message(CHAT, "assistant", "Earlier response.")
         ChatService(db).add_message(CHAT, "user", "compact after plugin load")
-    assert await compaction.run_post_turn_compaction(CHAT, budget_inputs=_compaction_budget_inputs(budget_agent, 4096))
+    assert await compaction.run_post_turn_compaction(CHAT, budget_inputs=compaction_budget_inputs(budget_agent, 4096))
     with ppl_env.Session() as db:
         estimate = ChatService(db).get_latest_compaction_checkpoint(CHAT).extra_data["replacement_manifest"]["budget_estimate"]
     assert estimate["tool_schema_tokens"] > 0
-    assert estimate["system_prompt_tokens"] > compaction.C.approx_token_count("base system prompt")
+    assert estimate["system_prompt_tokens"] > compaction.rules.approx_token_count("base system prompt")
 
     assert "无需重复调用" in _resp_text(await tool._func(plugin="crawler")) and len(basic.tools) == 2
     text3 = _resp_text(await tool._func(plugin="nope"))
@@ -255,7 +247,7 @@ def test_load_plugin_no_persist_for_subagent_runtime(ppl_env, tmp_path, monkeypa
     plugin_activation.register_load_plugin(collector, res.deferred_by_slug(), runtime)
     tool = next(t for t in collector if t.name == "load_plugin")
     assert "已加载" in _resp_text(asyncio.run(tool._func(plugin="crawler")))
-    assert "crawler" in runtime["activated_slugs"] and plugin_loader.load_activated_plugin_slugs(CHAT) == []
+    assert "crawler" in runtime.activated_slugs and plugin_loader.load_activated_plugin_slugs(CHAT) == []
 
 
 def test_components_shared_with_an_eager_plugin_are_not_withheld(ppl_env):
@@ -271,3 +263,45 @@ def test_components_shared_with_an_eager_plugin_are_not_withheld(ppl_env):
     res = _resolve(ppl_env)
     assert [p.slug for p in res.deferred] == ["reporter"] and res.activated_slugs == ["crawler"]
     assert res.deferred_skill_ids == set() and res.deferred_mcp_ids == set()
+
+
+@pytest.mark.parametrize("broken", [None, "b"])
+async def test_a_plugins_servers_connect_together_and_all_or_nothing(monkeypatch, broken):
+    """All connects are under way at once; tools keep the plugin's order whoever answers first."""
+    from core.capabilities.plugins.progressive_loading.models import DeferredPlugin
+
+    started, closed = [], []
+    everyone = asyncio.Event()
+
+    async def discover(key, cfg, **_kwargs):
+        started.append(key)
+        if len(started) == 3:
+            everyone.set()
+        await everyone.wait()
+        await asyncio.sleep({"a": 0.03, "b": 0.01, "c": 0}[key])
+        if key == broken:
+            raise ConnectionError(key)
+
+        async def close():
+            closed.append(key)
+
+        return SimpleNamespace(tools=[SimpleNamespace(name=f"{key}_tool")], close=close)
+
+    monkeypatch.setattr(mcp_pool, "discover", discover)
+    monkeypatch.setattr(plugin_activation, "_configured_servers", lambda user_id: dict.fromkeys("abc", {}))
+    monkeypatch.setattr(plugin_activation, "inject_runtime_headers", lambda servers, **_kwargs: servers)
+    live = SimpleNamespace(tools=[], skills_or_loaders=[])
+    runtime = plugin_activation.PluginRuntime(
+        "u", "c", None, toolkit=SimpleNamespace(tool_groups=[live]), close_list=[], persist=False
+    )
+    plugins = {"p": DeferredPlugin("p@global", "p", "P", "", mcp_ids=["a", "b", "c"])}
+    work = asyncio.wait_for(plugin_activation.activate_plugin(plugins, runtime, "p"), 5)
+    if broken:
+        with pytest.raises(RuntimeError, match="插件 MCP 服务不可用：b"):
+            await work
+        assert live.tools == [] and sorted(closed) == ["a", "c"]
+        assert not runtime.close_list and not runtime.activated_slugs
+    else:
+        await work
+        assert [tool.name for tool in live.tools] == ["a_tool", "b_tool", "c_tool"]
+        assert closed == [] and len(runtime.close_list) == 3

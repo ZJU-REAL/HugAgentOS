@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 
-from core.config.settings import settings
+from core.foundation.config.settings import settings
 from orchestration.workers._worker_base import DailyCronScheduler, acquire_day_lock
 
 logger = logging.getLogger(__name__)
@@ -25,7 +25,7 @@ class MemoryTtlScheduler(DailyCronScheduler):
     async def _fire_once(self) -> None:
         if not await acquire_day_lock(_REDIS_LOCK_PREFIX, timezone=CRON_TIMEZONE, log_tag=self.log_tag):
             return
-        from core.memory.ttl_sweeper import sweep_expired_memories
+        from core.memory.vector.expiry import sweep_expired_memories
 
         stats = await sweep_expired_memories()
         logger.info(

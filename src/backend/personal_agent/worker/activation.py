@@ -1,6 +1,6 @@
 """One activation of a Worker: a core ChatRun on the task's own ChatSession.
 
-It is admitted the way ``core.sandbox.commands.delivery.prepare`` admits a command
+It is admitted the way ``core.chat.worker.command_wakeup.prepare`` admits a command
 wake: ``ChatSequencer.accept_main_run`` commits the input and the pending run, then
 ``admission.start_run`` launches it with the Worker profile in its context. The
 context travels in the run's recovery snapshot, so core's steer handoffs and command
@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 
 from sqlalchemy import select
 
-from core.db.models import ChatMessage, ChatRun
+from core.foundation.db.models import ChatMessage, ChatRun
 from personal_agent.models import PersonalAgent, PersonalAssignment, PersonalWorkItem
 from personal_agent.worker import inputs
 from personal_agent.constants import CONTEXT_ONLY, INPUTS_BATCH
@@ -142,15 +142,14 @@ class Accepted:
     content: str
     history: list
     context: dict
-    payload: dict
 
 
 def accept(db, act, owner):
     """Commit the activation's rows and its pending ChatRun; None when the Assignment moved on.
 
     Raises ``ChatBusyError`` when a run is already live on the session."""
-    from core.chat.operations.session_context import load_session_messages
-    from core.chat.sequencer import ChatSequencer
+    from core.chat.admission.session_context import load_session_messages
+    from core.chat.admission.sequencer import ChatSequencer
     from core.chat.service import ChatService
     asg = db.get(PersonalAssignment, act.assignment_id)
     task = db.scalar(select(PersonalWorkItem).where(PersonalWorkItem.id == act.task_id).with_for_update(key_share=True))
@@ -177,22 +176,15 @@ def accept(db, act, owner):
         extra["hidden_in_chat"] = True
     accepted = ChatSequencer(db).accept_main_run(chat_id=act.chat_id, user_id=act.user_id,
         user_content=act.content, user_extra_data=extra, request_payload=payload, on_accept=admitted)
+    db.expunge(accepted.run)  # The launch reads it without a session.
     history = load_session_messages(ChatService(db), act.chat_id, act.user_id)
-    db.refresh(accepted.run)
-    db.expunge(accepted.run)
-    return Accepted(accepted.run, act.chat_id, act.user_id, act.content, history, context, payload)
+    return Accepted(accepted.run, act.chat_id, act.user_id, act.content, history, context)
 
 
 async def start(accepted):
     """Launch an accepted Worker run on the core chat runtime."""
-    import core.chat.runtime.admission as admission
-    from core.chat.sequencer import ChatSequencer
-    from core.db.threads import run_in_session
-    try:
-        await admission.start_run(accepted_run=accepted.run, chat_id=accepted.chat_id, user_id=accepted.user_id,
-            session_messages=accepted.history, effective_user_message=accepted.content,
-            raw_user_message=accepted.content, context=accepted.context, request_payload=accepted.payload)
-    except BaseException as exc:
-        await run_in_session(lambda db: ChatSequencer(db).abandon_pending_run(
-            accepted.run.run_id, reason=str(exc) or type(exc).__name__))
-        raise
+    from core.chat.worker import launch
+    from core.chat.worker.turn_state import TurnInput
+    await launch.start_run(
+        accepted.run, TurnInput(accepted.history, accepted.content, accepted.content, accepted.context)
+    )

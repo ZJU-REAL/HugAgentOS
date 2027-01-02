@@ -4,9 +4,9 @@ import asyncio
 import contextvars
 
 from agentscope.tool import Toolkit
-from core.llm.factory.tools.definitions import ToolAssembly
-from core.llm.runtime import workspace
-from core.llm.tools.pin_tool import register_pin_to_workspace
+from core.agent.assembly.tools.definitions import ToolAssembly
+from core.agent.loop import pinned_files as workspace
+from core.agent.tools.sandbox.pin_tool import register_pin_to_workspace
 from tests.llm.conftest import tool_payload
 from tests.db_support import memory_engine, session_factory, share_factory
 
@@ -46,7 +46,7 @@ def test_scope_restores_outer_state():
 
 async def test_pin_to_workspace_tool_accepts_list(monkeypatch):
     store = {"fid_a": {"name": "a.docx", "size": 100}, "fid_b": {"name": "b.xlsx", "size": 200}}
-    monkeypatch.setattr("core.files.artifacts.lookup.get_artifact", store.get)
+    monkeypatch.setattr("core.workspace.files.artifacts.lookup.get_artifact", store.get)
     share_factory(monkeypatch, session_factory(memory_engine()))
     workspace.init_state()
     tools = ToolAssembly()

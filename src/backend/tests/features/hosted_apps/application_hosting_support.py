@@ -1,12 +1,12 @@
 """Disposable application and platform stores shared by hosting API contracts."""
-from core.files.storage.factory import process_state as state_core_files_storage_factory
+from core.workspace.files.storage.factory import process_state as state_core_files_storage_factory
 
 import os
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from core.auth.backend import get_current_user
+from core.foundation.auth.backend import get_current_user
 from features.hosted_apps.store import initialize_store
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -43,14 +43,14 @@ def hosted(tmp_path, monkeypatch, request):
     )
     monkeypatch.setattr('features.hosted_apps.data.application_engine', lambda: engine)
     monkeypatch.setattr('features.hosted_apps.deployments.application_engine', lambda: engine)
-    from core.db.engine import get_db
+    from core.foundation.db.engine import get_db
     from sqlalchemy.orm import sessionmaker
 
     platform_engine = create_engine(
         "sqlite:///" + str(tmp_path / "platform.db"), connect_args={"check_same_thread": False}
     )
-    from core.db.engine import Base
-    from core.db.models import UserShadow
+    from core.foundation.db.engine import Base
+    from core.foundation.db.models import UserShadow
 
     Base.metadata.create_all(platform_engine)
     platform_sessions = sessionmaker(platform_engine)

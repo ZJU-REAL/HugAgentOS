@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """streamable-http MCP server：对话建站发布（把沙箱静态站目录发布为平台托管站点）。
 
-身份 / 会话经 HTTP 头注入（由后端 agent_factory 对所有 MCP 统一设置）：
+身份 / 会话经 HTTP 头注入（由后端 core.agent.assembly 对所有 MCP 统一设置）：
     X-Current-User-Id     当前用户（站点归属，缺失则拒绝）
     X-Chat-Id             当前会话 id（web 主对话的沙箱会话键，取回站点目录）
     X-Conversation-Id     外部渠道会话 id（钉钉等才有值；作 X-Chat-Id 的兜底）
@@ -25,7 +25,7 @@ from pydantic import BaseModel
 mcp = MCPServer("hugagent-site-publish")
 
 def _identity(ctx: Optional[Context]) -> Dict[str, str]:
-    """身份/会话取自 agent_factory 对所有 MCP 统一注入的运行时头。"""
+    """身份/会话取自 core.agent.assembly 对所有 MCP 统一注入的运行时头。"""
     return {
         "user_id": header(ctx, HDR_USER) or "",
         "chat_id": header(ctx, HDR_CHAT) or header(ctx, HDR_CONV) or "",

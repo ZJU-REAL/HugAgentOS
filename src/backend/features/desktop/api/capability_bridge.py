@@ -4,9 +4,9 @@ from fastapi import APIRouter
 from features.desktop.gateway.observability import ObservedGatewayRoute
 router = APIRouter(prefix="/v1/desktop/capability", tags=["Desktop Capability"], route_class=ObservedGatewayRoute)
 import asyncio
-from core.auth.backend import UserContext, get_current_user
-from core.infra.logging import quiet_access_log
-from core.infra.responses import success_response
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.infra.logging import quiet_access_log
+from core.foundation.infra.responses import success_response
 from fastapi import Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 import logging

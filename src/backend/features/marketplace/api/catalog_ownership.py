@@ -9,7 +9,7 @@ def _load_owned_capability_items(db, user_id: str) -> tuple:
     """Load a user's self-added private skills / MCPs as catalog items (owner='self')."""
     from core.capabilities.catalog.details import resolve_skill_detail
     from core.capabilities.skills.icons import get_skill_icons
-    from core.db.models import AdminMcpServer, AdminSkill
+    from core.foundation.db.models import AdminMcpServer, AdminSkill
     from features.marketplace.models import McpMarketInstallation
     from sqlalchemy.orm import defer
 
@@ -58,7 +58,7 @@ def _load_owned_capability_items(db, user_id: str) -> tuple:
 
 def _plugin_component_ids(db) -> tuple:
     """Skill / MCP id sets belonging to plugin components (DB source_plugin + builtin bundle scan)."""
-    from core.db.models import AdminMcpServer, AdminSkill
+    from core.foundation.db.models import AdminMcpServer, AdminSkill
 
     skill_ids, mcp_ids = set(), set()
     try:
@@ -78,7 +78,7 @@ def _plugin_component_ids(db) -> tuple:
 
 def _is_owned_capability(db, user_id: str, kind: str, item_id: str) -> bool:
     """Whether the item is a private skill/mcp self-added by the current user."""
-    from core.db.models import AdminMcpServer, AdminSkill
+    from core.foundation.db.models import AdminMcpServer, AdminSkill
 
     target = {"skill": (AdminSkill, AdminSkill.skill_id), "mcp": (AdminMcpServer, AdminMcpServer.server_id)}.get(kind)
     if target is None:

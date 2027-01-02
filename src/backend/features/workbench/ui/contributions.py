@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional
 
-from core.db.models import InstalledPlugin
+from core.foundation.db.models import InstalledPlugin
 from core.capabilities.plugins.management import queries as plugin_queries
 from core.capabilities.plugins.packaging import sources as plugin_sources
 from features.workbench.ui.contract import public_contributions

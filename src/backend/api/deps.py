@@ -4,10 +4,10 @@ import hmac
 import os
 from typing import Optional
 
-from core.auth.backend import UserContext, require_auth
-from core.config.settings import settings
-from core.db.repository import AuditLogRepository
-from core.db.threads import run_in_session
+from core.foundation.auth.backend import UserContext, require_auth
+from core.foundation.config.settings import settings
+from core.foundation.db.repository import AuditLogRepository
+from core.foundation.db.threads import run_in_session
 from fastapi import Depends, Header, HTTPException, Request
 from sqlalchemy.orm import Session
 
@@ -58,7 +58,7 @@ def _require_token_or_flag(
         # Host identity (desktop bridge): the shell-injected cloud identity is
         # accepted when it carries the same flag. Deployments without a host
         # resolver, or requests it does not claim, skip this without any I/O.
-        from core.harness.registry.authentication import host_user_resolver
+        from core.foundation.harness.registry.host_identity import host_user_resolver
 
         resolver = host_user_resolver(request)
         host_user = resolver(request, db) if resolver is not None else None
@@ -110,7 +110,7 @@ def _audit_grant(
     try:
         if request.method.upper() not in _AUDIT_GRANT_METHODS:
             return
-        from core.infra.logging import trace_id_var
+        from core.foundation.infra.logging import trace_id_var
 
         AuditLogRepository(db).create(
             {
@@ -140,7 +140,7 @@ require_config = _require_token_or_flag(
 async def _resolve_session_user_id(request: Request) -> Optional[str]:
     """The user_id behind the session cookie (same source as ``/v1/auth/session/check``)."""
     try:
-        from core.auth.session import validate_session
+        from core.foundation.auth.login.session import validate_session
 
         token = request.cookies.get(settings.session.cookie_name)
         if token:
@@ -163,7 +163,7 @@ async def console_actor(request: Request) -> str:
 
 def _user_has_meta_flag(db: Session, user_id: str, flag: str) -> bool:
     """Whether the user holds a page-level console flag (super_admin implies everything)."""
-    from core.auth.capabilities import user_has_capability
+    from core.foundation.auth.capabilities import user_has_capability
 
     return user_has_capability(db, user_id, flag)
 
@@ -225,7 +225,7 @@ async def require_system_settings(
 
     Accepts the static CONFIG_TOKEN (scripts / ops) or a user passing
     ``user_can_manage_system_settings``. Unlike ``require_config`` it resolves the user via the
-    full ``get_current_user`` chain: the CE tree has no ``core/auth/session.py``, so the
+    full ``get_current_user`` chain: the CE tree has no ``core/foundation/auth/login/session.py``, so the
     cookie-validation path always fails there.
     """
     return await run_in_session(

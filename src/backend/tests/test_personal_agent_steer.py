@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.db.models import ChatSteerQueueItem
+from core.foundation.db.models import ChatSteerQueueItem
 from personal_agent.context import AgentContext
 from tests.personal_agent_db_support import patch_pa_db
 from tests.test_personal_agent import personal_agent_on, sessions, start_run  # noqa: F401
@@ -54,14 +54,14 @@ def test_execution_guard_keeps_cancellation_and_ownership(sessions, monkeypatch,
 
 
 async def test_steered_attachments_are_staged_and_cumulative_limit_is_atomic(world, monkeypatch):
-    from core.db.models import Artifact
+    from core.foundation.db.models import Artifact
     staged = []
 
     class Sandbox:
         async def put_file(self, box, path, content, user_id):
             staged.append(path)
     monkeypatch.setattr("personal_agent.computer.sandbox.get_personal_sandbox_provider", lambda: Sandbox())
-    monkeypatch.setattr("core.files.storage.get_storage", lambda: SimpleNamespace(download_bytes=lambda key: b"file"))
+    monkeypatch.setattr("core.workspace.files.storage.get_storage", lambda: SimpleNamespace(download_bytes=lambda key: b"file"))
     task_id, asg_id, run_id = await launched(world, "Read files", "initial")
     with world.sessions() as db:
         for i in range(12):

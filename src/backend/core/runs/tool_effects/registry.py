@@ -1,7 +1,11 @@
 """Recovery policy for each tool; unknown tools are never replayed."""
+
 from __future__ import annotations
+
+import inspect
 from typing import Any, Awaitable, Callable, Optional, cast
-from core.runs.constants import RECOVERY_POLICIES
+
+from core.runs.constants import RECOVERY_POLICIES, SCHEDULED_TASK_TOOLS
 from core.runs.tool_effects import types
 
 
@@ -35,14 +39,20 @@ class ToolRecoveryRegistry:
         return self._policies.get(str(tool_name), types.ToolPolicy("never_replay"))
 
 
+async def call_adapter(handler: Optional[Callable[[types.ToolIntent], Any]], intent) -> Any:
+    """Run a recovery adapter, plain or async; an absent one proves nothing."""
+    value = handler(intent) if handler is not None else None
+    return await value if inspect.isawaitable(value) else value
+
+
 async def default_replayer(intent: types.ToolIntent) -> Any:
-    from core.runs.tool_effect_recovery import replay_tool_intent
+    from core.runs.tool_effects.adapters import replay_tool_intent
 
     return await replay_tool_intent(intent)
 
 
 async def scheduled_task_reconciler(intent: types.ToolIntent) -> types.ReconciliationResult:
-    from core.runs.tool_effect_recovery import reconcile_scheduled_task_intent
+    from core.runs.tool_effects.adapters import reconcile_scheduled_task_intent
 
     return cast(types.ReconciliationResult, await reconcile_scheduled_task_intent(intent))
 
@@ -78,11 +88,7 @@ def build_default_tool_recovery_registry() -> ToolRecoveryRegistry:
         "load_plugin",
     ):
         registry.register(name, "never_replay")
-    for name in (
-        "create_scheduled_task",
-        "update_scheduled_task",
-        "delete_scheduled_task",
-    ):
+    for name in SCHEDULED_TASK_TOOLS:
         registry.register(
             name,
             "reconcile",

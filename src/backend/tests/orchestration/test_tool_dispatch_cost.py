@@ -8,12 +8,12 @@ import pytest
 from agentscope.message import TextBlock, ToolCallBlock, ToolResultState
 from agentscope.tool._response import ToolChunk, ToolResponse
 
-from core.infra.time import as_utc
-from core.llm.runtime.tool_execution_adapter import DurableToolDispatch
+from core.foundation.infra.time import as_utc
+from core.agent.loop.hooks.tool_execution_adapter import DurableToolDispatch
 from core.runs.tool_effects.errors import ToolIntentCommitError
 from core.runs.tool_effects.journal import ToolEffectJournal
-from core.runs.tool_effects.types import ToolExecutionOutcome
-from core.db.models import ToolEffectLease, ToolEffectLedger
+from core.runs.tool_effects.types import ToolCall, ToolExecutionOutcome
+from core.foundation.db.models import ToolEffectLease, ToolEffectLedger
 from tests.orchestration.tool_effect_support import MutableClock, effect_env  # noqa: F401
 
 
@@ -23,12 +23,14 @@ def test_execute_decision_holds_a_fresh_claim(effect_env):
     clock = MutableClock()
     journal = ToolEffectJournal(sessions, clock=clock)
     decision = journal.begin_intent(
-        run_id="run-claim",
-        owner="worker",
+        ToolCall(
+            run_id="run-claim",
+            owner="worker",
+            tool_call_id="call-claim",
+            tool_name="Read",
+            args={"path": "/a"},
+        ),
         claim_owner="claim-a",
-        tool_call_id="call-claim",
-        tool_name="Read",
-        args={"path": "/a"},
         recovery_policy="replay_safe",
         lease_seconds=60,
     )
@@ -43,12 +45,14 @@ def test_execute_decision_holds_a_fresh_claim(effect_env):
     # as the separate claim transaction used to do.
     clock.advance(30)
     again = journal.begin_intent(
-        run_id="run-claim",
-        owner="worker",
+        ToolCall(
+            run_id="run-claim",
+            owner="worker",
+            tool_call_id="call-claim",
+            tool_name="Read",
+            args={"path": "/a"},
+        ),
         claim_owner="claim-a",
-        tool_call_id="call-claim",
-        tool_name="Read",
-        args={"path": "/a"},
         recovery_policy="replay_safe",
         lease_seconds=60,
     )
@@ -64,12 +68,14 @@ def test_admission_refuses_a_run_whose_lease_is_lost(effect_env):
     clock.advance(10_000)
     with pytest.raises(ToolIntentCommitError):
         ToolEffectJournal(sessions, clock=clock).begin_intent(
-            run_id="run-lost",
-            owner="worker",
+            ToolCall(
+                run_id="run-lost",
+                owner="worker",
+                tool_call_id="call-lost",
+                tool_name="write",
+                args={},
+            ),
             claim_owner="claim-a",
-            tool_call_id="call-lost",
-            tool_name="write",
-            args={},
             recovery_policy="never_replay",
         )
     with sessions() as db:
@@ -94,8 +100,8 @@ class _InlineGateway:
 
 def _dispatch():
     dispatch = DurableToolDispatch.__new__(DurableToolDispatch)
-    dispatch._gateway = _InlineGateway()
-    dispatch._usage_ledger = None
+    dispatch.gateway = _InlineGateway()
+    dispatch.usage_ledger = None
     return dispatch
 
 

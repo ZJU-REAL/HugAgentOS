@@ -1,5 +1,5 @@
 """Prompting for Personal Agent."""
-from core.llm import prompt_rendering as prompt_rendering_module
+from core.agent.prompt_pool import rendering as prompt_rendering_module
 from personal_agent.constants import (
     BOOTSTRAP_FILE, CONTEXT_FILES, CONTEXT_FILE_MAX_CHARS, CONTEXT_TOTAL_MAX_CHARS, FILE_ROLES,
     INDEX_HEAD_MAX_CHARS, MEMORY_FILE, MEMORY_INDEX_FILE, PINNED_MAX_CHARS, PROMPT_DIR, PROMPT_KIND,
@@ -25,7 +25,7 @@ MEMORY_GUIDE = """## Memory
 - 写入被拒绝时按返回的原因改正后再写；写主题页时提示“记忆正在整理”就不用重试，这次对话会在下次整理时补进记忆。"""
 
 def prompt_spec():
-    from core.llm.prompt_kinds import KindSpec
+    from core.agent.prompt_pool.kinds import KindSpec
     return KindSpec((PROMPT_KIND,), "independent", "个人智能体", "default - 个人智能体",
                     "个人智能体的平台规则与工作区文件模板。模板只在新建工作区时写入一次；"
                     "{name} 为运行时变量，{task_id} 统一渲染为 <task_id>（真实 ID 写在任务消息里，各任务共享缓存前缀）；"
@@ -105,7 +105,7 @@ def _untrusted(ident, texts):
     Without the write log (a database that cannot answer) the prompt is still built."""
     import logging
     from sqlalchemy.exc import SQLAlchemyError
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
     from personal_agent.memory import inject
     try:
         with SessionLocal() as db:
@@ -125,7 +125,7 @@ def render(items):
 
 def capability_sections(ident, grants):
     """A task's "Available skills" list and its plugin directory, read from the workspace."""
-    from core.capabilities.plugins.runtime.resolution import build_plugin_directory_section
+    from core.capabilities.plugins.progressive_loading.resolution import build_plugin_directory_section
     from personal_agent.identity.capabilities import task_plugins, task_skills
     listed = ["- `" + sid + "`: " + path + (" — " + text if text else "") for sid, path, text in task_skills(ident, grants)]
     out = [{"kind": "platform", "title": "Available Skills",
@@ -135,7 +135,7 @@ def capability_sections(ident, grants):
     return out
 
 def task_system_prompt(task_id):
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
     from personal_agent.identity.capabilities import runtime_config
     from personal_agent.models import PersonalAgent, PersonalWorkItem
     with SessionLocal() as db:

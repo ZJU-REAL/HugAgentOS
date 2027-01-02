@@ -8,7 +8,7 @@ import sys
 def _engine_url(tmp_path, **env):
     code = (
         "import sys; sys.modules['psycopg'] = None; sys.modules['psycopg2'] = None\n"
-        "from core.db.engine import engine; print(engine.url.get_backend_name())"
+        "from core.foundation.db.engine import engine; print(engine.url.get_backend_name())"
     )
     return subprocess.run(
         [sys.executable, "-c", code], capture_output=True, text=True, check=False,

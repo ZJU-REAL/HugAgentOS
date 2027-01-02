@@ -4,7 +4,8 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from core.sandbox.commands.runtime import CommandRuntime
+from core.workspace.sandbox.commands.runtime import CommandRuntime
+from tests.orchestration.command_test_support import CommandProvider
 from tests.orchestration.test_background_commands import command_db, request
 
 
@@ -14,7 +15,7 @@ async def test_worker_initialization_survives_first_call_from_temporary_thread(c
     async def poll(pid, **kwargs):
         return {"status":"exited","exit_code":130} if kwargs["chars"] else {
             "status":"running","session_id":"p"}
-    provider = SimpleNamespace(name="test", touch_session=AsyncMock(), write_stdin=poll,
+    provider = CommandProvider(touch_session=AsyncMock(), write_stdin=poll,
         start_process=AsyncMock(return_value={"status":"running","session_id":"p"}))
     monkeypatch.setattr(commands, "runtime", runtime)
     monkeypatch.setattr(commands, "get_sandbox_provider", lambda: provider)
@@ -36,7 +37,7 @@ async def test_worker_initialization_survives_first_call_from_temporary_thread(c
 async def test_lifespan_starts_and_stops_commands_in_each_worker(command_db, monkeypatch):
     from api import lifecycle
     from api.startup import commands
-    from core.infra import leader
+    from core.foundation.infra.concurrency import leader
     from features.desktop.gateway import observability as desktop_gateway_observability
     actual = next(row for row in lifecycle._startup_steps() if row[0] is lifecycle.startup_commands)
     assert actual[4] == lifecycle._PER_WORKER

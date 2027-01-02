@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.memory.pgvector_store import prepare_collection, receipt_rows, vector_config
+from core.memory.vector.pgvector import prepare_collection, receipt_rows, vector_config
 
 
 def test_vector_config_uses_single_pg_database_without_driver_suffix():

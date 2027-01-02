@@ -6,10 +6,10 @@ from fastapi import HTTPException
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from core.db.engine import Base
-from core.db.models import ChatRun, UserApiKey, UserShadow
-from core.auth.api_key_runs import cancel_key_runs, require_admission_key
-from core.runs.journal import RunJournal
+from core.foundation.db.engine import Base
+from core.foundation.db.models import ChatRun, UserApiKey, UserShadow
+from core.foundation.auth.scoped_access.api_key_runs import cancel_key_runs, require_admission_key
+from core.runs.journal.run_journal import RunJournal
 
 
 def test_ce_revocation_cancels_only_bound_runs_and_blocks_admission(tmp_path):
@@ -39,15 +39,15 @@ def test_ce_revocation_cancels_only_bound_runs_and_blocks_admission(tmp_path):
 def test_ce_project_credentials_keep_scope_and_register_http_routes(tmp_path, monkeypatch):
     from api.app import app
     from core.chat.schemas import ChatRequest
-    from core.auth.backend import UserContext
-    from core.db.models import ChatSession, Project
-    from core.auth.api_keys import ApiKeyService
-    from core.projects.api import prepare_project_api_request
+    from core.foundation.auth.backend import UserContext
+    from core.foundation.db.models import ChatSession, Project
+    from core.foundation.auth.scoped_access.api_keys import ApiKeyService
+    from core.workspace.projects.api import prepare_project_api_request
 
     paths = app.openapi()["paths"]
     assert "/v1/projects/{project_id}/api-keys" in paths
     assert "/v1/file/{file_id}/text" in paths
-    monkeypatch.setattr("core.infra.crypto.encrypt_secret", lambda _: "encrypted")
+    monkeypatch.setattr("core.foundation.infra.crypto.encrypt_secret", lambda _: "encrypted")
     engine = create_engine(f"sqlite:///{tmp_path / 'project-credentials.db'}")
     Base.metadata.create_all(engine)
     with sessionmaker(bind=engine)() as db:
@@ -70,7 +70,7 @@ def test_ce_project_credentials_keep_scope_and_register_http_routes(tmp_path, mo
 def test_ce_desktop_legacy_constraints_upgrade_preserves_rows(tmp_path):
     from sqlalchemy import text
     from sqlalchemy.exc import IntegrityError
-    from core.db.schema_reconcile import _patch_file_edit_constraints_sqlite
+    from core.foundation.db.upgrades.schema_reconcile import _patch_file_edit_constraints_sqlite
 
     engine = create_engine(f"sqlite:///{tmp_path / 'legacy-checks.db'}")
     with engine.begin() as connection:

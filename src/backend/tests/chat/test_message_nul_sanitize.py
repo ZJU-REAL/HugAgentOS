@@ -7,8 +7,8 @@ update_extra_data 是消息写库唯一收口，须在此剥离。SQLite 测试�
 拒绝 NUL，所以断言的是「存进去的值已被清洗」。
 """
 
-from core.db.models import ChatSession
-from core.db.repository.chat import ChatMessageRepository
+from core.foundation.db.models import ChatSession
+from core.foundation.db.repository.chat import ChatMessageRepository
 
 
 def _repo(db_session) -> ChatMessageRepository:

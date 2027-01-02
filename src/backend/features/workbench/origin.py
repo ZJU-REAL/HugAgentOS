@@ -3,9 +3,9 @@
 import re
 from uuid import uuid4
 
-from core.config import local_mode
-from core.db.models import ContentBlock
-from core.infra.time import utc_now
+from core.foundation.config import local_mode
+from core.foundation.db.models import ContentBlock
+from core.foundation.infra.time import utc_now
 from fastapi import HTTPException
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert

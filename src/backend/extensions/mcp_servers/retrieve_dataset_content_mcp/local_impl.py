@@ -10,9 +10,9 @@ from typing import Any
 
 from features.knowledge.edition import get_accessible_local_kb_ids, is_shared_visibility
 from orchestration.configuration import register_configuration
-from core.config.constants import KB_DETAIL_MAX_CHARS_DEFAULT
+from core.foundation.config.constants import KB_DETAIL_MAX_CHARS_DEFAULT
 register_configuration()
-from core.config.store.runtime_env import get_runtime_value
+from core.foundation.config.store.mcp_server_env import get_runtime_value
 
 
 def _read_int_env(name: str, default: int) -> int:
@@ -68,7 +68,7 @@ def _drop_deleted_document_hits(hits: list[dict]) -> list[dict]:
     if not doc_ids:
         return hits
     try:
-        from core.db.engine import SessionLocal
+        from core.foundation.db.engine import SessionLocal
         from features.knowledge.models import KBDocument
 
         with SessionLocal() as db:
@@ -90,7 +90,7 @@ def _fetch_parent_contents(parent_ids: list[str]) -> dict[str, str]:
     if not parent_ids:
         return {}
     try:
-        from core.db.engine import SessionLocal
+        from core.foundation.db.engine import SessionLocal
         from features.knowledge.models import KBChunk
 
         db = SessionLocal()
@@ -121,7 +121,7 @@ def _build_runtime_local_kb_section() -> str:
     # Try to fetch KB names from DB
     kb_names: dict[str, str] = {}
     try:
-        from core.db.engine import SessionLocal
+        from core.foundation.db.engine import SessionLocal
         from features.knowledge.models import KBSpace
 
         db = SessionLocal()
@@ -187,7 +187,7 @@ def retrieve_local_kb(
     # HTTP 模式必有 X-Current-User-Id）。
     if not allowed:
         try:
-            from core.db.engine import SessionLocal
+            from core.foundation.db.engine import SessionLocal
             from features.knowledge.models import KBSpace
 
             with SessionLocal() as _db:
@@ -228,7 +228,7 @@ def retrieve_local_kb(
     public_ids: list[str] = []
     private_ids: list[str] = list(search_kb_ids)
     try:
-        from core.db.engine import SessionLocal
+        from core.foundation.db.engine import SessionLocal
         from features.knowledge.models import KBSpace
 
         with SessionLocal() as _db:
@@ -262,7 +262,7 @@ def retrieve_local_kb(
 
     # ── Embed query ──────────────────────────────────────────────────────────
     try:
-        from core.models.embedding import embed_text
+        from core.models.retrieval.embedding import embed_text
         from features.knowledge.kb_vector import hybrid_search
 
         query_vec = embed_text(query, timeout=_remaining_stage_timeout())
@@ -294,7 +294,7 @@ def retrieve_local_kb(
     # Build KB metadata for the response
     kb_meta: list[dict[str, str]] = []
     try:
-        from core.db.engine import SessionLocal
+        from core.foundation.db.engine import SessionLocal
         from features.knowledge.models import KBSpace
 
         with SessionLocal() as _db:
@@ -331,7 +331,7 @@ def retrieve_local_kb(
     )
     if (_reranker_flag or "").lower() in ("true", "1"):
         try:
-            from core.models.reranking import is_reranker_configured, rerank
+            from core.models.retrieval.reranking import is_reranker_configured, rerank
 
             if is_reranker_configured() and top_hits:
                 contents = [hit.get("content", "") for hit in top_hits]
@@ -454,7 +454,7 @@ def retrieve_public_local_kb(
     reranker_enabled: str | None = None,
 ) -> dict:
     """Search only accessible shared local spaces through the public tool."""
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
     from features.knowledge.models import KBSpace
 
     user_id = (current_user_id or _get_current_user_id()).strip()

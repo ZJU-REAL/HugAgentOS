@@ -9,13 +9,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.agent_runtime import runner, turn_resources
-from core.agent_runtime.integrations import evolution, memory
-from core.agent_runtime.integrations import memory_identity as memory_identity_module
-from core.agent_runtime.integrations import memory_session as memory_session_module
-from core.chat import plan_progress
-from core.harness.hooks import HookPaused
-from core.llm.mcp.manager import close_clients
+from core.agent.turn import main_turn as runner
+from core.agent.turn.wrap_up import turn_resources
+from core.agent.turn.wrap_up import evolution
+from core.agent.turn.memory import retrieval as memory
+from core.agent.turn.memory import identity as memory_identity_module
+from core.agent.turn.memory import session as memory_session_module
+from core.chat.plans import progress as plan_progress
+from core.foundation.harness.hooks import HookPaused
+from core.agent.mcp.cleanup import close_clients
 from tests.orchestration.conftest import drain_background, stub_turn_runtime
 
 
@@ -45,11 +47,11 @@ def turn_env(monkeypatch):
         loop_thread=threading.get_ident(),
     )
 
-    async def create(**kwargs):
+    async def create(request, inputs=None):
         clients = [FakeClient(env.released), FakeClient(env.released)]
         env.clients.extend(clients)
         agent = SimpleNamespace(
-            state=SimpleNamespace(ontology_runtime=kwargs.get("ontology_runtime")), model=None
+            state=SimpleNamespace(ontology_runtime=request.ontology_runtime), model=None
         )
         return agent, clients
 
@@ -259,7 +261,7 @@ async def test_mode_switch_close_is_bounded_and_finishes_in_background(monkeypat
     clients = [FakeClient(released), FakeClient(released, delay=0.3)]
 
     started = time.monotonic()
-    await turn_resources.close_clients_within_grace(clients)
+    await turn_resources.release_agent(SimpleNamespace(mcp_clients=clients))
     assert time.monotonic() - started < 0.25, "a slow close held the reassembly"
     assert len(released) == 1  # the quick lease is back before reassembly
     await asyncio.sleep(0.4)

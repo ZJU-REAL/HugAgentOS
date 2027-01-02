@@ -10,10 +10,10 @@ from posixpath import normpath
 from typing import Any, Dict, Optional
 from urllib.parse import SplitResult, parse_qsl, quote, unquote, urlencode, urlsplit, urlunsplit
 
-from core.auth.login_ticket_store import generate_ticket
-from core.db.threads import run_db
-from core.files.content.branding import get_branding_info, is_register_allowed
-from core.infra.logging import get_logger
+from core.foundation.auth.login.tickets import issue_login_ticket
+from core.foundation.db.threads import run_db
+from core.foundation.infra.logging import get_logger
+from core.workspace.site_content.branding import get_branding_info, is_register_allowed
 from fastapi import APIRouter, Form, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
@@ -23,10 +23,21 @@ router = APIRouter(tags=["Auth Login"])
 
 _HOME = SplitResult("", "", "/", "", "")
 # First path segments the server answers itself (published sites, files, API) rather than the app.
-_SERVER_PATHS = frozenset({
-    "api", "applications-mcp", "docs", "files", "gateway", "login", "openapi.json", "redoc",
-    "register", "site", "v1",
-})
+_SERVER_PATHS = frozenset(
+    {
+        "api",
+        "applications-mcp",
+        "docs",
+        "files",
+        "gateway",
+        "login",
+        "openapi.json",
+        "redoc",
+        "register",
+        "site",
+        "v1",
+    }
+)
 
 _SVG_ICONS: Dict[str, str] = {
     "shield": '<path d="M12 3l8 4v5c0 5-3.5 8.5-8 9c-4.5-.5-8-4-8-9V7l8-4z"></path>',
@@ -220,6 +231,7 @@ _LOGIN_EXTRA_CSS = """
     .lang-toggle:hover { color:var(--primary); border-color:rgba(18,109,255,0.36); background:rgba(255,255,255,0.94); transform:translateY(-1px); }
 """
 
+
 def _login_branding() -> Dict[str, str]:
     """Configured branding for the login pages, escaped for HTML, CSS and JS contexts."""
     brand = get_branding_info()
@@ -260,7 +272,7 @@ def _app_page(redirect: str) -> SplitResult:
 
 def _build_redirect_target(redirect: str, ticket: str) -> str:
     """Where a successful sign-in lands: a page of this site, or of LOGIN_APP_BASE when set."""
-    from core.config.settings import settings as _settings
+    from core.foundation.config.settings import settings as _settings
 
     page = _app_page(redirect)
     query = dict(parse_qsl(page.query, keep_blank_values=True))
@@ -273,7 +285,7 @@ def _build_redirect_target(redirect: str, ticket: str) -> str:
 
 
 async def _ticket_redirect(redirect: str, user_info: Dict[str, Any]) -> RedirectResponse:
-    ticket = await generate_ticket(user_info)
+    ticket = await issue_login_ticket(user_info)
     return RedirectResponse(url=_build_redirect_target(redirect, ticket), status_code=303)
 
 
@@ -379,7 +391,7 @@ async def login_page(
 ):
     """Render the login page: a login tab and, when registration is open, a register tab."""
     try:
-        from core.config.settings import settings as _settings
+        from core.foundation.config.settings import settings as _settings
 
         local_enabled = bool(_settings.auth.local_enabled)
         default_lang = "en" if _settings.edition.edition == "ce" else "zh-CN"
@@ -529,12 +541,12 @@ def _encode_query(value: str) -> str:
 def _try_local_login(username: str, password: str) -> Optional[Dict[str, Any]]:
     """Try local-account authentication. Returns user_info (password stripped) on success."""
     try:
-        from core.config.settings import settings as _settings
+        from core.foundation.config.settings import settings as _settings
 
         if not _settings.auth.local_enabled:
             return None
-        from core.auth.local_users import LocalUserService
-        from core.db.engine import SessionLocal
+        from core.foundation.auth.accounts.local_users import LocalUserService
+        from core.foundation.db.engine import SessionLocal
     except Exception as exc:
         logger.warning("local auth unavailable: %s", exc)
         return None
@@ -553,8 +565,8 @@ def _audit_local_login(
 ) -> None:
     """Audit local login success/failure; best-effort — never blocks login."""
     try:
-        from core.db.engine import SessionLocal
-        from core.db.repository import AuditLogRepository
+        from core.foundation.db.engine import SessionLocal
+        from core.foundation.db.repository import AuditLogRepository
 
         with SessionLocal() as db:
             AuditLogRepository(db).create(
@@ -638,7 +650,7 @@ async def register_submit(
         return _back_to_login(request, redirect, msg, error_param="tab=register&reg_error")
 
     try:
-        from core.config.settings import settings as _settings
+        from core.foundation.config.settings import settings as _settings
 
         if not _settings.auth.local_enabled or not await run_db(is_register_allowed):
             return _back_to_login(request, redirect, "注册已关闭")
@@ -649,8 +661,8 @@ async def register_submit(
         return _bounce("两次输入的密码不一致")
 
     try:
-        from core.auth.local_users import LocalUserService
-        from core.db.threads import run_in_session
+        from core.foundation.auth.accounts.local_users import LocalUserService, NewAccount
+        from core.foundation.db.threads import run_in_session
     except Exception as exc:
         logger.warning("local auth module unavailable: %s", exc)
         return _bounce("注册服务暂不可用")
@@ -658,13 +670,15 @@ async def register_submit(
     try:
         result = await run_in_session(
             lambda db: LocalUserService(db).register(
-                code=code,
-                username=username,
-                nickname=nickname,
-                email=email,
-                password=password,
-                real_name=real_name,
-                phone=phone,
+                code,
+                NewAccount(
+                    username=username,
+                    nickname=nickname,
+                    email=email,
+                    password=password,
+                    real_name=real_name,
+                    phone=phone,
+                ),
             )
         )
     except Exception as exc:  # noqa: BLE001

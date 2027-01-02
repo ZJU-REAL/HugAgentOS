@@ -4,8 +4,8 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict
 
-from core.db.threads import run_db
-from core.infra.time import utc_now
+from core.foundation.db.threads import run_db
+from core.foundation.infra.time import utc_now
 from integrations.lark import parsing as lark_parsing
 from integrations.lark import process as lark_process
 from integrations.lark import state as lark_state
@@ -38,7 +38,7 @@ def _login_succeeded(user_id: str, device_code: str, data: Dict[str, Any]) -> bo
 
 
 def _is_disconnected(user_id: str) -> bool:
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
 
     with SessionLocal() as db:
         row = LarkConnectionRepository(db).get(user_id)

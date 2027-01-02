@@ -16,7 +16,7 @@ ROOT = "/v1/workbench/admin/applications"
 @pytest.fixture()
 def boundary(monkeypatch, tmp_path):
     from features.workbench.ui import data_proxy
-    from core.config.store.system_config import SystemConfigService
+    from core.foundation.config.store.system_config import SystemConfigService
 
     monkeypatch.setenv("PLUGIN_RESOURCE_SECRET_KEY", "isolated-app-config-key")
     monkeypatch.setenv("EMAIL_SECRET_KEY", "isolated-api-key-encryption")
@@ -187,7 +187,7 @@ def test_other_install_origin_revision_and_untrusted_target_cannot_inherit(bound
 
 def test_private_manifest_cannot_read_or_trust_global_platform_fields(boundary):
     clients, upstream, calls = boundary
-    from core.config.store.system_config import SystemConfigService
+    from core.foundation.config.store.system_config import SystemConfigService
     service = SystemConfigService.get_instance()
     service.get("firecrawl.api_key")  # Seed only the platform's own built-in schema.
     response = clients["admin"].put("/v1/service-configs", json={"items": [

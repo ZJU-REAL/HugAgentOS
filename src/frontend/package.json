@@ -54,6 +54,7 @@
     "test:project-instructions": "node scripts/run-ts-test.mjs --react --split test-project-instructions.ts",
     "test:tool-approval": "node scripts/run-ts-test.mjs test-tool-approval.ts",
     "test:desktop-task-routing": "node scripts/run-ts-test.mjs test-desktop-task-routing.ts",
+    "test:move-chat-project": "node scripts/run-ts-test.mjs --react --split --zh test-move-chat-project.ts",
     "test:message-identity": "node scripts/run-ts-test.mjs --react --split test-message-identity.ts",
     "test:conversation-navigation": "node scripts/run-ts-test.mjs --css test-conversation-navigation.ts",
     "test:local-sites": "node scripts/run-ts-test.mjs test-local-site-editing.ts",

@@ -1,13 +1,13 @@
 """Isolated project-instruction fixtures."""
 
 from __future__ import annotations
-from core.files.storage.factory import process_state as state_core_files_storage_factory
+from core.workspace.files.storage.factory import process_state as state_core_files_storage_factory
 
 import pytest
-from core.db.models import UserShadow
-from core.projects.edition import ProjectService
+from core.foundation.db.models import UserShadow
+from core.workspace.projects.edition import ProjectService
 from sqlalchemy.orm import sessionmaker
-from core.db.engine import Base  # noqa: F401 (re-exported to tests)
+from core.foundation.db.engine import Base  # noqa: F401 (re-exported to tests)
 from sqlalchemy import create_engine  # noqa: F401 (re-exported to tests)
 from tests.db_support import file_engine, share_factory
 
@@ -21,7 +21,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("STORAGE_TYPE", "local")
     monkeypatch.setenv("STORAGE_PATH", str(tmp_path / "storage"))
     monkeypatch.setattr(state_core_files_storage_factory(), 'storage_instance', None)
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: True)
+    monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: True)
     with factory() as db:
         db.add_all(
             [UserShadow(user_id=u, username=u, email=f"{u}@example.com") for u in ("alice", "bob")]

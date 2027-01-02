@@ -3,8 +3,8 @@
 import asyncio
 
 import pytest
-from core.db.models import UserShadow
-from core.infra.time import utc_now
+from core.foundation.db.models import UserShadow
+from core.foundation.infra.time import utc_now
 from integrations.dingtalk import service as dingtalk
 from integrations.dingtalk.repository import DingTalkConnectionRepository
 from integrations.lark import login as lark_login

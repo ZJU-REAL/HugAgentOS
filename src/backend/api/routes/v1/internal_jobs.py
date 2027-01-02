@@ -14,11 +14,11 @@ import time
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Dict, Optional
 
-from core.db.engine import SessionLocal
-from core.db.threads import run_db, run_in_session
-from core.infra.json_output import json_candidates
-from core.infra.responses import success_response
-from core.jobs.agent import run_derived_agent, run_with_job_fence
+from core.foundation.db.engine import SessionLocal
+from core.foundation.db.threads import run_db, run_in_session
+from core.foundation.infra.responses import success_response
+from core.foundation.infra.text.json_output import json_candidates
+from core.jobs.execution.agent import DerivedRun, run_derived_agent, run_with_job_fence
 from core.jobs.store import JobService
 from fastapi import APIRouter, Header, HTTPException
 
@@ -173,7 +173,7 @@ async def job_agent(
     async with _GLOBAL_GATE, _gate(job_id, left.get("concurrency", 8)):
         await run_db(_auth, job_id, x_job_token)
         try:
-            from core.runs.journal import durable_run_binding
+            from core.runs.binding import durable_run_binding
 
             async with durable_run_binding(
                 user_id=ctx["user_id"],
@@ -205,15 +205,17 @@ async def job_agent(
                 last_text, infra_failed = await run_with_job_fence(
                     run_derived_agent(
                         prompt,
-                        parent_runtime=ctx["parent_runtime"],
-                        tools=tools if declared else None,
-                        user_id=ctx["user_id"],
-                        chat_id=binding.chat_id,
-                        run_id=binding.run_id,
-                        journal_owner=binding.owner,
-                        model_name=body.model or ctx["model_name"],
-                        model_provider_id=ctx["model_provider_id"],
-                        project_ctx=ctx.get("project_ctx"),
+                        DerivedRun(
+                            parent_runtime=ctx["parent_runtime"],
+                            tools=tools if declared else None,
+                            user_id=ctx["user_id"],
+                            chat_id=binding.chat_id,
+                            run_id=binding.run_id,
+                            journal_owner=binding.owner,
+                            model_name=body.model or ctx["model_name"],
+                            model_provider_id=ctx["model_provider_id"],
+                            project_ctx=ctx.get("project_ctx"),
+                        ),
                     ),
                     validate_execution,
                 )

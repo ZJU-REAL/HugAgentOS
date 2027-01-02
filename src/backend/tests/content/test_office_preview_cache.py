@@ -8,7 +8,7 @@ import time
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 
-import core.files.content.office_preview_cache as cache
+import core.workspace.files.content.office_preview_cache as cache
 import pytest
 
 

@@ -2,7 +2,7 @@
 from __future__ import annotations
 from typing import Any, Dict, List, Optional, Tuple
 from integrations.channels.protocol import HistoryItem, InboundMsg
-from core.db.models import ChatSession
+from core.foundation.db.models import ChatSession
 from integrations.channels.models import ChannelConnection
 import logging
 from integrations.channels.constants import OBSERVE_FILE_INDEX_MAX, OBSERVE_MAX, OBSERVE_TEXT_MAX

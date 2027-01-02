@@ -2,11 +2,11 @@
 
 import pytest
 from agentscope.message import UserMsg
-from core.harness.execution_manifest import PromptManifestBuilder, stable_hash
-from core.llm.context.compaction import build_compacted_history
-from core.llm.runtime.manifest_agent import ManifestBoundAgent
-from core.llm.runtime.message_compat import session_to_msgs
-from core.llm.tools.ontology_toolkit import OntologyFilteredToolkit
+from core.agent.context.compaction import build_compacted_history
+from core.agent.context.messages.history import session_to_msgs
+from core.agent.loop.manifest_agent import ManifestBoundAgent
+from core.agent.loop.toolkit import OntologyFilteredToolkit
+from core.foundation.harness.execution_manifest import PromptManifestBuilder, stable_hash
 from tests.llm.conftest import CaptureModel
 from tests.llm.context_test_support import CountingSkillLoader, request_message
 
@@ -35,7 +35,10 @@ async def test_frozen_surface_is_enumerated_once_and_replayed_via_public_reply()
     assert loader.calls == 1
     assert reply.get_text_content() == "done"
     assert model_input["tools"] == snapshot.tool_schemas
-    assert model_input["messages"][0].get_text_content() == "base-system-prompt\n" + snapshot.skill_instructions
+    assert (
+        model_input["messages"][0].get_text_content()
+        == "base-system-prompt\n" + snapshot.skill_instructions
+    )
     assert model_input["tools"][0]["function"]["name"] == toolkit.builtin_skill_viewer.tool.name
 
 
@@ -43,7 +46,12 @@ async def test_frozen_surface_is_enumerated_once_and_replayed_via_public_reply()
 async def test_public_reply_assembles_context_and_binds_request_manifest():
     builder = PromptManifestBuilder(context={"workspace_id": "ws-1"})
     builder.add_prompt_section(
-        "system/base", "base-system-prompt", origin="prompt:test", trust="platform", priority=1000, cache_class="stable"
+        "system/base",
+        "base-system-prompt",
+        origin="prompt:test",
+        trust="platform",
+        priority=1000,
+        cache_class="stable",
     )
     base_manifest = builder.build(final_prompt="base-system-prompt")
     seen = []
@@ -92,7 +100,9 @@ async def test_public_reply_assembles_context_and_binds_request_manifest():
         ),
     ],
 )
-async def test_public_reply_preserves_history_order_before_current_user(name, history, expected_tail):
+async def test_public_reply_preserves_history_order_before_current_user(
+    name, history, expected_tail
+):
     agent, model = _make_agent(name)
     agent.state.context.extend(session_to_msgs(history))
     await agent.reply(request_message(agent.state.context, "current question"))
@@ -112,6 +122,8 @@ async def test_public_reply_manifest_accounts_for_every_over_budget_history_cand
 
     manifest = agent.request_context_manifest
     decisions = [*manifest["included"], *manifest["excluded"]]
-    history_ids = {entry["item_id"] for entry in decisions if entry["item_id"].startswith("session:")}
+    history_ids = {
+        entry["item_id"] for entry in decisions if entry["item_id"].startswith("session:")
+    }
     assert history_ids == {f"session:{i}:block:0" for i in range(4)}
     assert manifest["excluded"]

@@ -42,14 +42,14 @@ def _load(path: Path, name: str):
 @pytest.mark.asyncio
 async def test_ce_audit_stub_accepts_positional_calls_like_the_real_impl(ce_audit):
     ctx = SimpleNamespace(user_id="u1", workspace_id=None)
-    # Same positional call style as core/memory/profile.py::_audit_sync_safe.
+    # Same positional call style as core/memory/profile/service.py::_audit_sync_safe.
     ce_audit.record_sync(ctx, "write", "L1", content="v", reason=None)
     await ce_audit.record_batch(ctx, [{"action": "write", "layer": "L2"}])
 
 
 def test_ce_models_facade_exports_evolution_and_ref_shadow_tables():
-    from core.db import models
-    from core.db.personal_schema import ce_metadata
+    from core.foundation.db import models
+    from core.foundation.db.upgrades.personal_schema import ce_metadata
     metadata = ce_metadata()
     required = [
         "EvolutionAgentProfile",
@@ -82,10 +82,8 @@ def ce_audit(monkeypatch):
     enabled = Mock(wraps=policy.audit_enabled)
     monkeypatch.setattr(edition, "audit_enabled", enabled)
     monkeypatch.setattr(audit, "settings", SimpleNamespace(memory=SimpleNamespace(enabled=True)))
-    single, batch = Mock(), Mock()
-    monkeypatch.setattr(audit, "_sync_insert_one", single)
-    monkeypatch.setattr(audit, "_sync_insert_many", batch)
+    insert = Mock()
+    monkeypatch.setattr(audit, "_insert", insert)
     yield audit
     assert enabled.call_count == 2
-    single.assert_not_called()
-    batch.assert_not_called()
+    insert.assert_not_called()

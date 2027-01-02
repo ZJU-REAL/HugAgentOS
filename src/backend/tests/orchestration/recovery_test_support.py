@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import core.db.engine as db_engine
+import core.foundation.db.engine as db_engine
 import core.runs.events.store as store
 import core.runs.events.store as run_event_stream
 import core.runs.tasks as tasks
 import pytest
-from core.db.models import ChatSession
-from core.db.engine import Base  # noqa: F401 (re-exported to tests)
+from core.foundation.db.models import ChatSession
+from core.foundation.db.engine import Base  # noqa: F401 (re-exported to tests)
 from sqlalchemy import create_engine  # noqa: F401 (re-exported to tests)
 from sqlalchemy.orm import sessionmaker  # noqa: F401 (re-exported to tests)
 from tests.db_support import file_engine, session_factory, share_factory

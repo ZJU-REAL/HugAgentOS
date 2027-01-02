@@ -1,8 +1,14 @@
 """Retired chart and batch configuration is removed without touching anything else."""
 
-from core.db.batch_retirement import retire_batch_execution
-from core.db.models import AdminMcpServer, AdminSkill, ChatRun, ChatSession, ToolEffectLedger
-from core.db.retire_chart_mcp import retire_chart_mcp
+from core.foundation.db.models import (
+    AdminMcpServer,
+    AdminSkill,
+    ChatRun,
+    ChatSession,
+    ToolEffectLedger,
+)
+from core.foundation.db.upgrades.batch_retirement import retire_batch_execution
+from core.foundation.db.upgrades.retire_chart_mcp import retire_chart_mcp
 from core.models import repository
 
 _SKILL = "---\nname: analyst\nmcp_servers: generate_chart_tool, internet_search\n---\nMention generate_chart_tool here.\n"

@@ -1,6 +1,6 @@
 """Construct the real framework adapter with selected neutral policies."""
-from core.harness.hooks import HookBus
-from core.llm.runtime.agentscope_hook_adapter import AgentScopeHookAdapter
+from core.foundation.harness.hooks import HookBus
+from core.agent.loop.hooks.agentscope_hook_adapter import AgentScopeHookAdapter
 
 
 def make_adapter(*specs, **options):
@@ -12,8 +12,8 @@ def make_adapter(*specs, **options):
 
 async def inject_vision_context(state, image_files, user_id):
     from types import SimpleNamespace
-    from core.llm.context.attachment_hook import vision_evidence, payload
-    from core.llm.runtime.context_hook_adapter import append_hook_context
+    from core.agent.context.additions.attachment_hook import vision_evidence, payload
+    from core.agent.loop.hooks.context_hook_adapter import append_hook_context
     text = await vision_evidence(image_files, user_id, getattr(state, "vision_evidence_text", ""))
     if text:
         append_hook_context(SimpleNamespace(state=state), SimpleNamespace(data={"context_items": [
@@ -22,7 +22,7 @@ async def inject_vision_context(state, image_files, user_id):
 
 async def run_permission(service, input_kwargs, next_handler):
     from types import SimpleNamespace
-    from core.llm.tool_permissions.hook import ToolPermissionHook
+    from core.agent.tools.permissions.hook import ToolPermissionHook
     policy = ToolPermissionHook(service)
     adapter = make_adapter(policy.spec(), permission_policy=policy)
     agent = SimpleNamespace(state=SimpleNamespace(context=[], run_id="permission-test"))
@@ -31,7 +31,7 @@ async def run_permission(service, input_kwargs, next_handler):
 
 
 async def inject_attachments(agent):
-    from core.llm.context.attachment_hook import attachment_context_hook
+    from core.agent.context.additions.attachment_hook import attachment_context_hook
     adapter = make_adapter(attachment_context_hook())
     async def handler(**kwargs):
         if False:
@@ -41,13 +41,13 @@ async def inject_attachments(agent):
 
 
 def permission_adapter(service):
-    from core.llm.tool_permissions.hook import ToolPermissionHook
+    from core.agent.tools.permissions.hook import ToolPermissionHook
     policy = ToolPermissionHook(service)
     return make_adapter(policy.spec(), permission_policy=policy)
 
 
 def durable_adapter(session_factory):
-    from core.llm.runtime.tool_execution_adapter import DurableToolDispatch
+    from core.agent.loop.hooks.tool_execution_adapter import DurableToolDispatch
     adapter = make_adapter()
     adapter.tool_dispatch = DurableToolDispatch(session_factory=session_factory)
     return adapter

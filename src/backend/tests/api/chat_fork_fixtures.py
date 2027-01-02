@@ -1,10 +1,10 @@
 """Fork contract through HTTP and the normal history replay boundary."""
 
 import pytest
-from core.auth.backend import UserContext, get_current_user
-from core.db.engine import get_db
-from core.db.models import ChatCompactionState, ChatMessage, ChatRun, ChatSession, ContentBlock, Project, TaskNumberCounter
-from core.db.models.command import CommandTask
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.db.engine import get_db
+from core.foundation.db.models import ChatCompactionState, ChatMessage, ChatRun, ChatSession, ContentBlock, Project, TaskNumberCounter
+from core.foundation.db.models.command import CommandTask
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import sessionmaker

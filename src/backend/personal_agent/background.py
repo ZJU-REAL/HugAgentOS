@@ -4,9 +4,9 @@ import asyncio
 import logging
 import time
 from sqlalchemy import select
-from core.db.engine import SessionLocal
+from core.foundation.db.engine import SessionLocal
 from personal_agent.models import PersonalAgent
-from core.db.threads import run_in_session
+from core.foundation.db.threads import run_in_session
 from personal_agent.health import HealthEntry
 
 log = logging.getLogger(__name__)

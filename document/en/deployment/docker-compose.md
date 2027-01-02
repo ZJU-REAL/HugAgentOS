@@ -272,7 +272,7 @@ Manual operations (when developing a new migration):
 # Run migrations inside the container
 docker exec hugagent-backend alembic upgrade head
 
-# Generate a new migration (locally, after editing models under core/db/models/)
+# Generate a new migration (locally, after editing models under core/foundation/db/models/)
 make migrate-new msg="describe change"
 ```
 

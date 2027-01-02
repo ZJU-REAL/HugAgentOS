@@ -9,10 +9,10 @@ import sys
 from pathlib import Path
 
 import pytest
-from core.sandbox.oslayer import AccessMode
-from core.sandbox.permissions import os_gate
-from core.sandbox.permissions.dispatch_models import LocalCommandAuthorization
-from core.sandbox.runner import desktop_workspace, server
+from core.workspace.sandbox.oslayer import AccessMode
+from core.workspace.sandbox.permissions import os_gate
+from core.workspace.sandbox.permissions.tickets import LocalCommandAuthorization
+from core.workspace.sandbox.runner import desktop_workspace, server
 from tests.sandbox.test_process_sessions import runner  # noqa: F401
 
 needs_seatbelt = pytest.mark.skipif(

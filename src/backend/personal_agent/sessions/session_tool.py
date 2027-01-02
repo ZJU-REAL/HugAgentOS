@@ -8,7 +8,7 @@ like any other external action.
 """
 import asyncio
 
-from core.db.threads import run_db, run_in_session
+from core.foundation.db.threads import run_db, run_in_session
 import hashlib
 import json
 import time
@@ -18,7 +18,7 @@ from fastapi import HTTPException
 from hugagent_cli.contract import (
     FIELDS, GUIDE, READS, STATUS_COMPLETED, STATUS_FAILED, STATUS_NOT_EXECUTED, STATUS_OUTCOME_UNKNOWN,
 )
-from core.db.engine import SessionLocal
+from core.foundation.db.engine import SessionLocal
 from core.runs.constants import TERMINAL_STATUSES
 from personal_agent.constants import RECONCILED, SESSION_DEADLINE_S, SESSION_OUTPUT_CHARS, SESSION_TOOL_KEY_PREFIX
 
@@ -65,8 +65,8 @@ def describe(writes):
     return "\n".join(lines)
 
 def owner(db, uid):
-    from core.auth.backend import UserContext
-    from core.db.models import UserShadow
+    from core.foundation.auth.backend import UserContext
+    from core.foundation.db.models import UserShadow
     row = db.get(UserShadow, uid)
     if row is None: raise PermissionError("Owner unavailable")
     return UserContext(user_id=row.user_id, user_center_id=row.user_center_id or "", username=row.username)

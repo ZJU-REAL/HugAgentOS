@@ -2,7 +2,7 @@
 
 import pytest
 from api.middleware.agent_api_scope import AgentApiScopeMiddleware
-from core.auth import backend
+from core.foundation.auth import backend
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 

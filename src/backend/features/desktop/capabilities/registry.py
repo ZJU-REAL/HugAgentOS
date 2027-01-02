@@ -10,7 +10,7 @@ import uuid
 from contextlib import contextmanager
 from typing import Any, Dict, Iterator, List, Optional
 
-from core.db.engine import SessionLocal
+from core.foundation.db.engine import SessionLocal
 from features.desktop.models import DeviceCapabilityComponent, DeviceCapabilityInstallation, DeviceCapabilityNamePreference, DeviceCapabilityTransaction
 from sqlalchemy import event, func
 from sqlalchemy.orm import Session

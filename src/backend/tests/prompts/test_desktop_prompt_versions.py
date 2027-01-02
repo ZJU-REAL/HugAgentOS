@@ -1,12 +1,12 @@
 """Desktop versions use real CRUD; previews never activate drafts."""
-from core.llm import prompt_versions as prompt_versions_module
+from core.agent.prompt_pool import versions as prompt_versions_module
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 from sqlalchemy.orm import Session
-from core.db.prompt_pool_upgrade import create_prompt_pool_tables
-from core.db.models import ContentBlock
-from core.llm import prompt_storage as pvs
+from core.foundation.db.upgrades.prompt_pool_upgrade import create_prompt_pool_tables
+from core.foundation.db.models import ContentBlock
+from core.agent.prompt_pool import storage as pvs
 from prompts.desktop_templates import render_desktop_part, desktop_version
 from tests.db_support import share_factory
 
@@ -26,7 +26,7 @@ def db(monkeypatch):
 def test_seed_clone_activate_disable_and_preserve(db, monkeypatch):
     from prompts.prompt_runtime import build_system_prompt, invalidate_prompt_cache
     from prompts.prompt_config import PromptConfig
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: True)
+    monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: True)
     prompt_versions_module.seed_from_filesystem(db=db)
     assert prompt_versions_module.get_active_version("desktop", db=db)["id"] == "default"
     original = render_desktop_part("guidance")
@@ -54,7 +54,7 @@ def test_seed_clone_activate_disable_and_preserve(db, monkeypatch):
 @pytest.mark.asyncio
 async def test_full_preview_does_not_activate_version(db, monkeypatch):
     from api.routes.v1.prompt_management import desktop_preview, DesktopPreviewRequest
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: False)
+    monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: False)
     prompt_versions_module.seed_from_filesystem(db=db)
     prompt_versions_module.upsert_version("desktop", "draft", from_id="default", db=db)
     data = (await desktop_preview(DesktopPreviewRequest(version_id="draft")))["data"]
@@ -77,7 +77,7 @@ def test_database_failure_uses_filesystem(monkeypatch):
 @pytest.mark.asyncio
 async def test_preview_unsaved_parts_and_snapshot_roundtrip(db, monkeypatch):
     from api.routes.v1 import prompt_management as api
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: False)
+    monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: False)
     prompt_versions_module.seed_from_filesystem(db=db)
     before = api.export_snapshot(db=db)["data"]
     data = (await api.desktop_preview(api.DesktopPreviewRequest(version_id="default", parts=[

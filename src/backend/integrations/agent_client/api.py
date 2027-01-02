@@ -6,13 +6,13 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.orm import Session
-from core.auth.backend import UserContext, get_current_user
-from core.config.local_mode import local_mode_enabled
-from core.db.engine import get_db
-from core.db.models import ChatSession, ChatRun, Project
-from core.db.threads import run_in_session
-from core.infra.background import spawn
-from core.infra.responses import success_response
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.config.local_mode import local_mode_enabled
+from core.foundation.db.engine import get_db
+from core.foundation.db.models import ChatSession, ChatRun, Project
+from core.foundation.db.threads import run_in_session
+from core.foundation.infra.concurrency.background import spawn
+from core.foundation.infra.responses import success_response
 from integrations.agent_client import registry
 
 router = APIRouter(prefix="/v1/client-sessions", tags=["Client sessions"])

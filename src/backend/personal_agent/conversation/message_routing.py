@@ -5,7 +5,7 @@ Trigger of the agent's turn (see router/). The agent answers it directly or uses
 tools to start, change or stop background tasks.
 """
 from sqlalchemy import select
-from core.db.models import ChatMessage
+from core.foundation.db.models import ChatMessage
 from personal_agent.context import AgentContext
 from personal_agent.models import PersonalMessageInbox
 from personal_agent.conversation.router.triggers import enqueue, inbox_view  # noqa: F401

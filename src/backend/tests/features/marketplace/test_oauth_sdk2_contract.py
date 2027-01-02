@@ -1,26 +1,30 @@
 """OAuth SDK 2 callback integrity and interactive discovery budgets."""
+
 import asyncio
 import json
 from types import SimpleNamespace
-from urllib.parse import parse_qs, urlparse
 from unittest.mock import AsyncMock
+from urllib.parse import parse_qs, urlparse
 
 import pytest
-from mcp.shared.auth import OAuthMetadata
-
-from core.capabilities.mcp import oauth, management
+from core.capabilities.mcp import probe
+from core.capabilities.mcp.oauth import install_flow as oauth
 from features.marketplace.api.mcp_marketplace import oauth_callback
+from mcp.shared.auth import OAuthMetadata
 from tests.db_support import share_session
 from tests.features.marketplace.mcp_marketplace_support import MemoryState
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("cross_worker", [False, True])
-@pytest.mark.parametrize("issuer,accepted", [
-    ("https://issuer.example.test/", True),
-    ("https://attacker.example.test/", False),
-    (None, False),
-])
+@pytest.mark.parametrize(
+    "issuer,accepted",
+    [
+        ("https://issuer.example.test/", True),
+        ("https://attacker.example.test/", False),
+        (None, False),
+    ],
+)
 async def test_callback_issuer_reaches_sdk_validation(monkeypatch, cross_worker, issuer, accepted):
     """Exercise the actual route, flow callbacks and SDK authorization grant."""
     state = MemoryState()
@@ -29,20 +33,39 @@ async def test_callback_issuer_reaches_sdk_validation(monkeypatch, cross_worker,
     monkeypatch.setattr(oauth, "decrypt_secret", lambda value: value.removeprefix("encrypted:"))
     share_session(monkeypatch, SimpleNamespace(rollback=lambda: None, close=lambda: None))
     monkeypatch.setattr(oauth, "validate_remote_mcp_url", AsyncMock())
-    monkeypatch.setattr(oauth, "materialize_mcp_http_connection", lambda url, headers: (url, headers))
-    version = SimpleNamespace(auth_config={}, auth_schema=[], url="https://mcp.example.test/mcp", transport="streamable_http")
-    monkeypatch.setattr(oauth, "get_version", lambda db, slug: (SimpleNamespace(display_name="OAuth test", description=""), version))
+    monkeypatch.setattr(
+        oauth, "materialize_mcp_http_connection", lambda url, headers: (url, headers)
+    )
+    version = SimpleNamespace(
+        auth_config={},
+        auth_schema=[],
+        url="https://mcp.example.test/mcp",
+        transport="streamable_http",
+    )
     installed = AsyncMock(return_value={"installed": True})
     catalog = SimpleNamespace(
+        mcp_version=lambda db, slug: (
+            SimpleNamespace(display_name="OAuth test", description=""),
+            version,
+        ),
         normalize_auth_config=lambda *args: {"methods": [{"id": "oauth", "scopes": []}]},
         installation_secrets=lambda *args, **kwargs: {},
         install_market_item=installed,
-        mcp_oauth_install_policy=lambda *args: {"admin_client": None, "allow_private_network": False},
+        mcp_oauth_install_policy=lambda *args: {
+            "admin_client": None,
+            "allow_private_network": False,
+        },
     )
     monkeypatch.setattr(oauth, "marketplace_catalog", lambda: catalog)
     flow = oauth.OAuthInstallFlow(
-        flow_id="issuer-test", slug="test", owner_user_id="owner", installed_by="owner",
-        auth_method="oauth", credentials={}, callback_url="https://app.example.test/callback", client_id="client",
+        flow_id="issuer-test",
+        slug="test",
+        owner_user_id="owner",
+        installed_by="owner",
+        auth_method="oauth",
+        credentials={},
+        callback_url="https://app.example.test/callback",
+        client_id="client",
     )
     monkeypatch.setattr(oauth, "process_state", lambda: SimpleNamespace(flows=flows))
     flows = {flow.flow_id: flow}
@@ -63,8 +86,14 @@ async def test_callback_issuer_reaches_sdk_validation(monkeypatch, cross_worker,
             authorization_state = parse_qs(urlparse(flow.authorization_url).query)["state"][0]
             if cross_worker:
                 flows.clear()
-            await oauth_callback(flow_id=flow.flow_id, code="authorization-code", state=authorization_state,
-                                 iss=issuer, error="", error_description="")
+            await oauth_callback(
+                flow_id=flow.flow_id,
+                code="authorization-code",
+                state=authorization_state,
+                iss=issuer,
+                error="",
+                error_description="",
+            )
 
         callback = asyncio.create_task(deliver_callback())
         try:
@@ -88,16 +117,20 @@ async def test_callback_issuer_reaches_sdk_validation(monkeypatch, cross_worker,
 
 @pytest.mark.asyncio
 async def test_connectivity_probe_passes_interactive_budget_and_releases_resource(monkeypatch):
-    from core.capabilities.mcp.service import McpServerConfigService
-    from core.harness.registry import mcp_clients
-    cfg = {"transport": "streamable_http", "url": "https://mcp.example.test/mcp", "transport_timeout": 17}
-    monkeypatch.setattr(McpServerConfigService, "get_instance", lambda: SimpleNamespace(_row_to_config=lambda row: dict(cfg)))
+    cfg = {
+        "transport": "streamable_http",
+        "url": "https://mcp.example.test/mcp",
+        "transport_timeout": 17,
+    }
+    monkeypatch.setattr(probe, "server_config", lambda row: dict(cfg))
     resource = SimpleNamespace(descriptors=[], close=AsyncMock())
     discover = AsyncMock(return_value=resource)
-    monkeypatch.setattr(mcp_clients, "discover_tools", discover)
+    monkeypatch.setattr(probe, "discover_tools", discover)
     provider = object()
     row = SimpleNamespace(server_id="oauth", transport="streamable_http")
-    assert await management.probe_mcp_connectivity(row, oauth_provider=provider, timeout_seconds=300) == (True, "")
+    assert await probe.probe_mcp_connectivity(
+        row, oauth_provider=provider, timeout_seconds=300
+    ) == (True, "")
     passed = discover.await_args.args[1]
     assert passed["discovery_timeout"] == 300
     assert passed["transport_timeout"] == 17

@@ -1,10 +1,10 @@
 """Desktop installation indexes and durable observation delivery records."""
 from sqlalchemy import JSON, BigInteger, Boolean, Column, Index, Integer, String, Text
 
-from core.db.engine import Base
-from core.db.models import JSONType
-from core.db.utc_datetime import UTCDateTime
-from core.infra.time import utc_now
+from core.foundation.db.engine import Base
+from core.foundation.db.models import JSONType
+from core.foundation.db.utc_datetime import UTCDateTime
+from core.foundation.infra.time import utc_now
 
 class DeviceCapabilityInstallation(Base):
     """One (profile, kind, key) on this device: intent, resolved revision and state."""

@@ -5,7 +5,7 @@ from datetime import timedelta
 import pytest
 
 import personal_agent.workspace.files as _pa_files
-from core.infra.time import utc_now
+from core.foundation.infra.time import utc_now
 from personal_agent.memory import inject, lint, store, versions
 from personal_agent.memory.models import PersonalMemoryVersion
 from personal_agent.models import PersonalAgent

@@ -6,8 +6,8 @@ import json
 
 import pytest
 
-from core.capabilities.plugins.resources import crypto
-from core.capabilities.plugins.resources.configuration import PLUGIN_READABLE_ENV, runtime_configuration
+from core.capabilities.plugin_resources import crypto
+from core.capabilities.plugin_resources.workers.configuration import PLUGIN_READABLE_ENV, runtime_configuration
 from extensions.paths import PLUGINS_DIR
 
 
@@ -44,7 +44,7 @@ def local_key(tmp_path, monkeypatch):
     monkeypatch.delenv("PLUGIN_RESOURCE_SECRET_KEY", raising=False)
     monkeypatch.delenv("EMAIL_SECRET_KEY", raising=False)
     monkeypatch.setenv("HUGAGENT_HOME", str(tmp_path))
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: True)
+    monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: True)
     return tmp_path / ".plugin-resource-key"
 
 

@@ -29,7 +29,7 @@ def _use_test_database(monkeypatch, db_session):
 
 def _allow_model_switch(monkeypatch, allowed):
     monkeypatch.setattr(
-        "core.auth.model_selection.user_can_switch_model", lambda _db, _uid: allowed
+        "core.foundation.auth.model_selection.user_can_switch_model", lambda _db, _uid: allowed
     )
 
 

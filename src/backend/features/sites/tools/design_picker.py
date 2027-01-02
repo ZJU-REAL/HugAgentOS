@@ -1,9 +1,9 @@
 """choose_design tool: the user picks one of several site designs.
 
-The tool coroutine waits (through ``core.llm.tools.confirmation``) for the click on the frontend
+The tool coroutine waits (through ``core.agent.interaction.confirmation``) for the click on the frontend
 DesignPickerCard. Registered only in chats with the site-builder skill enabled.
 """
-from core.llm.factory.tools.definitions import function_tool
+from core.agent.assembly.tools.definitions import function_tool
 
 import logging
 from typing import Any, Dict, List, Optional
@@ -11,8 +11,8 @@ from typing import Any, Dict, List, Optional
 from agentscope.tool import Toolkit
 from agentscope.tool._response import ToolChunk
 
-from core.llm.tools import confirmation as _mc
-from core.llm.tools._common import resp_json
+from core.agent.interaction import confirmation as _mc
+from core.agent.tools.results import resp_json
 
 logger = logging.getLogger(__name__)
 
@@ -90,8 +90,8 @@ def register_choose_design(
         if not isinstance(options, list) or not (_MIN_OPTIONS <= len(options) <= _MAX_OPTIONS):
             return _err(f"options 必须是 {_MIN_OPTIONS}-{_MAX_OPTIONS} 个方案的列表（推荐 3 个）")
 
-        from core.db.threads import run_in_session
-        from core.files.artifacts.lookup import find_artifact_item
+        from core.foundation.db.threads import run_in_session
+        from core.workspace.files.artifacts.lookup import find_artifact_item
 
         normalized: List[Dict[str, Any]] = []
         seen_ids: set[str] = set()
@@ -107,8 +107,8 @@ def register_choose_design(
             if image_path:
                 import asyncio
                 from fastapi import HTTPException
-                from core.infra.logging import user_id_var
-                from core.files.artifacts.local_reference import (
+                from core.foundation.infra.logging import user_id_var
+                from core.workspace.files.artifacts.local_reference import (
                     project_file_path, reference_local_file,
                 )
 
@@ -189,12 +189,12 @@ def register_choose_design(
             }
         return resp_json(payload)
 
-    from core.sandbox.permissions.dispatch_models import ToolPermissionSpec
-    from core.sandbox.constants import READ
-    from core.sandbox.permissions.tool_specs import local_path_tool
+    from core.workspace.sandbox.permissions.tickets import ToolPermissionSpec
+    from core.workspace.sandbox.constants import READ
+    from core.workspace.sandbox.permissions.tool_specs import local_path_tool
 
     def resolve_image_paths(args, runtime):
-        from core.files.artifacts.local_reference import project_file_path
+        from core.workspace.files.artifacts.local_reference import project_file_path
 
         intents = []
         for option in args.get("options") or []:
@@ -233,5 +233,5 @@ async def install_design_tool(toolkit, context):
 
 
 def register_native_contribution():
-    from core.harness.registry import register_tool
+    from core.foundation.harness.registry import register_tool
     register_tool("choose_design", install_design_tool, design_tool_enabled, stage="after_sandbox")

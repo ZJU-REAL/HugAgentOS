@@ -10,18 +10,18 @@ def test_evaluation_factory_and_child_share_one_native_surface(tmp_path):
 import asyncio
 from types import SimpleNamespace
 from unittest.mock import patch
-import core.db.models
-import core.sandbox
-import core.sandbox.factory
-from core.db.engine import Base, engine, SessionLocal
-from core.db.models import UserShadow
+import core.foundation.db.models
+import core.workspace.sandbox
+import core.workspace.sandbox.factory
+from core.foundation.db.engine import Base, engine, SessionLocal
+from core.foundation.db.models import UserShadow
 from core.models.repository import create_provider, assign_role
 from features import register_product_tools, register_run_capabilities
 register_product_tools()
 from features.evaluation.extension import setup
 setup()
 register_run_capabilities()
-from core.llm.factory import create_agent_executor
+from core.agent.assembly import AgentRequest, create_agent_executor
 from core.capabilities.agents.builtin import build_builtin_runtime_profile, get_builtin_subagent
 
 Base.metadata.create_all(engine)
@@ -42,12 +42,12 @@ class Sandbox:
 sandbox = Sandbox()
 
 async def run():
-    with patch.object(core.sandbox, "get_sandbox_provider", return_value=sandbox), patch.object(
-        core.sandbox.factory, "get_sandbox_provider", return_value=sandbox
+    with patch.object(core.workspace.sandbox, "get_sandbox_provider", return_value=sandbox), patch.object(
+        core.workspace.sandbox.factory, "get_sandbox_provider", return_value=sandbox
     ):
         for chat_id, sandbox_session, isolated in ((session, None, False), (None, session, True)):
             profile = build_builtin_runtime_profile(get_builtin_subagent("builtin.worker"), {}) if isolated else None
-            agent, clients = await create_agent_executor(
+            agent, clients = await create_agent_executor(AgentRequest(
                 current_user_id="owner", chat_id=chat_id, sandbox_session_id=sandbox_session,
                 user_agent=profile,
                 memory_enabled=True, enabled_mcp_ids=["private"], enabled_skill_ids=["private"],
@@ -55,7 +55,7 @@ async def run():
                 visible_subagents=[{"agent_id": "private", "name": "OWNER_OTHER_AGENT_SENTINEL"},
                                    {"agent_id": "builtin.worker", "name": "Worker"}],
                 top_level_chat=True, isolated=isolated, max_iters=1,
-            )
+            ))
             assert clients == []
             schemas = {item["function"]["name"]: item["function"] for item in agent._jx_compaction_tool_schemas}
             assert {"Bash", "Read", "Write", "Edit", "Glob", "Grep"} <= schemas.keys(), schemas.keys()

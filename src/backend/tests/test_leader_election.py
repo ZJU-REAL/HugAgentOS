@@ -1,12 +1,12 @@
-"""多进程下，哪些启动工作只能发生一次（背景见 core/infra/leader.py）。"""
+"""多进程下，哪些启动工作只能发生一次（背景见 core/foundation/infra/concurrency/leader.py）。"""
 
 from __future__ import annotations
 
 import asyncio
 
 import pytest
-from core.infra import leader
-from core.infra.ephemeral import LocalEphemeralState
+from core.foundation.infra.concurrency import leader
+from core.foundation.infra.ephemeral import LocalEphemeralState
 from tests.clock_support import FakeClock
 
 
@@ -21,7 +21,7 @@ def shared_store(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_a_lapsed_lease_moves_the_role_to_the_next_process(shared_store, monkeypatch):
-    clock = FakeClock().install(monkeypatch, "core.infra.ephemeral")
+    clock = FakeClock().install(monkeypatch, "core.foundation.infra.ephemeral")
     holder = leader.Leadership("backend", lease_seconds=1)
     successor = leader.Leadership("backend", lease_seconds=1)
     assert await holder._hold() is True

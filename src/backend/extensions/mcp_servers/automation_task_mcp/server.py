@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """streamable-http MCP server：定时任务管理（创建/查看/修改/暂停/恢复/删除）。
 
-用户身份与渠道上下文经 HTTP 头注入（由后端 agent_factory 设置）：
+用户身份与渠道上下文经 HTTP 头注入（由后端 core.agent.assembly 设置）：
     X-Current-User-Id     当前用户（所有操作按它归属，缺失则拒绝）
     X-Channel-Id          当前渠道会话的 channel_id（渠道 run 才有，用于 deliver_to="here"）
     X-Conversation-Id     当前渠道会话的 conversation_id

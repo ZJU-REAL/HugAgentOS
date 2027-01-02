@@ -1,7 +1,7 @@
 """Read-only inventory of unregistered skill folders. Installation is explicit."""
 import re
 from core.capabilities import archive as archive
-from core.harness.capability_errors import CapabilityError
+from core.foundation.harness.capability_errors import CapabilityError
 from features.desktop.capabilities.paths import capabilities_enabled, kind_root, assert_managed_path
 from core.capabilities.constants import SKILL_MD_NAME
 

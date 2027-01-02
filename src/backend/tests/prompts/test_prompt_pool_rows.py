@@ -6,10 +6,12 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from core.db.models import ContentBlock
-from core.db.prompt_pool_upgrade import create_prompt_pool_tables
-from core.files.content.content_blocks import build_prompt_snapshot, import_prompt_snapshot
-from core.llm import prompt_kinds, prompt_storage, prompt_versions
+from core.foundation.db.models import ContentBlock
+from core.foundation.db.upgrades.prompt_pool_upgrade import create_prompt_pool_tables
+from core.workspace.site_content.snapshots import build_prompt_snapshot, import_prompt_snapshot
+from core.agent.prompt_pool import kinds as prompt_kinds
+from core.agent.prompt_pool import storage as prompt_storage
+from core.agent.prompt_pool import versions as prompt_versions
 from tests.db_support import share_factory
 
 

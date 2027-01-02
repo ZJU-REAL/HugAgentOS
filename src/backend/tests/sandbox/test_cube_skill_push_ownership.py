@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from core.sandbox.providers.cube.provider import CubeSandboxProvider
+from core.workspace.sandbox.providers.cube.provider import CubeSandboxProvider
 
 OWNERS = {"shared-skill": None, "alice-market-6533a8": "alice", "bob-market-991dc1": "bob"}
 

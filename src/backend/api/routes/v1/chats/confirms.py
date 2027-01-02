@@ -2,11 +2,11 @@
 
 import core.chat.operations.schemas as chat_models
 import api.routes.v1.chats.pending_access as chat_pending_access
-import core.auth.backend as auth_backend
-from core.auth.backend import UserContext
-from core.infra.responses import success_response
+import core.foundation.auth.backend as auth_backend
+from core.foundation.auth.backend import UserContext
+from core.foundation.infra.responses import success_response
 from fastapi import APIRouter, Depends, HTTPException
-from core.sandbox.constants import KIND_DESIGN_PICK
+from core.workspace.sandbox.constants import KIND_DESIGN_PICK
 
 router = APIRouter()
 
@@ -23,16 +23,14 @@ async def list_pending_confirms(
     注意：本路由必须声明在 ``GET /{chat_id}`` **之前**，否则会被 path
     参数路由吞掉（FastAPI 按声明顺序匹配）。
     """
-    from core.llm.tools import confirmation as _mc
+    from core.agent.interaction import confirmation as _mc
 
     items = []
-    pending = await _mc.list_pending_chat_ids_shared()
-    for cid in await chat_pending_access.owned_pending_chat_ids(pending, user.user_id):
+    pending = await _mc.pending_by_chat_shared()
+    for cid in await chat_pending_access.owned_pending_chat_ids(list(pending), user.user_id):
         # The latest one alone could be a design_pick masking an earlier
         # write-confirm, whose blue dot would then never light up: prefer the latest write-confirm.
-        pendings = await _mc.get_all_pending_shared(cid)
-        if not pendings:
-            continue
+        pendings = pending[cid]
         confirms = [p for p in pendings if p.get("kind") != KIND_DESIGN_PICK]
         rec = confirms[-1] if confirms else pendings[-1]
         items.append({"chat_id": cid, **rec})
@@ -47,7 +45,7 @@ async def get_pending_confirm(
     """前端刷新/切回该会话时恢复确认条（§13）。无待确认项时 pendings=[]。"""
     await chat_pending_access.require_owned_pending_chat(chat_id, user.user_id)
 
-    from core.llm.tools import confirmation as _mc
+    from core.agent.interaction import confirmation as _mc
 
     # Parallel tool calls can register several confirmations; the frontend restores the whole queue.
     return success_response(data={"pendings": await _mc.get_all_pending_shared(chat_id)})
@@ -66,7 +64,7 @@ async def file_confirm(
     """
     await chat_pending_access.require_owned_pending_chat(chat_id, user.user_id)
 
-    from core.llm.tools import confirmation as _mc
+    from core.agent.interaction import confirmation as _mc
 
     res = await _mc.set_decision_shared(
         chat_id, body.confirm_id, body.decision, option_id=body.option_id

@@ -7,8 +7,7 @@ from pathlib import Path
 import pytest
 
 from core.capabilities.skills.backends import CompositeBackend, FilesystemBackend
-from core.capabilities.skills.config import get_default_skill_sources
-from core.capabilities.skills.loader import MultiSourceSkillLoader
+from core.capabilities.skills.loading.loader import MultiSourceSkillLoader
 from extensions.paths import SKILLS_DIR
 
 BUILTIN_DIR = SKILLS_DIR / "default"
@@ -39,11 +38,13 @@ def test_default_sources_and_priorities(monkeypatch):
     monkeypatch.delenv("HUGAGENT_CAPS_ROOT", raising=False)
     for name in ("HUGAGENT_USER_SKILLS_DIR", "HUGAGENT_PROJECT_SKILLS_DIR", "HUGAGENT_ADMIN_SKILLS_DIR"):
         monkeypatch.setenv(name, "/ignored")
-    sources = {src.name: src for src in get_default_skill_sources()}
+    loader = MultiSourceSkillLoader()
+    sources = {source.source_name: source for source in loader._backend._backends}
 
     assert {name: src.priority for name, src in sources.items()} == {"built-in": 0, "admin": 75}
-    assert sources["built-in"].root_dir == BUILTIN_DIR.resolve()
-    assert sources["built-in"].enabled is True
+    assert {info.file_path.parent.parent for info in sources["built-in"].list_skill_files()} == {
+        BUILTIN_DIR.resolve()
+    }
 
 
 def test_every_builtin_skill_loads_a_full_spec(builtin_loader):

@@ -1,6 +1,6 @@
 """自主循环驱动器的行为回归：全部外部依赖用桩替换，不跑真实模型、沙箱和 git。"""
 from __future__ import annotations
-from core.ontology import runtime_policy
+from core.ontology.enforcement import runtime_policy
 
 import asyncio
 from types import SimpleNamespace

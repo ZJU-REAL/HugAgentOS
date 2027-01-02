@@ -10,7 +10,7 @@ import asyncio
 import time
 
 import pytest
-from core.db.models import AdminMcpServer
+from core.foundation.db.models import AdminMcpServer
 from features.desktop.capability import service as cap
 from features.desktop.capability import configs as configs
 from features.desktop.capability import mcp as mcp_cap
@@ -52,14 +52,14 @@ def _mcp_row(server_id, **fields):
 
 
 def _issue_test_token(monkeypatch, ttl_s=600):
-    from core.auth import session
+    from core.foundation.auth.login import session
 
     monkeypatch.setattr(session.process_state(), 'MEMORY_SESSIONS', {})
     monkeypatch.setattr(session, "_use_memory_store", lambda: True)
     cookie = asyncio.run(
         session.create_session({"user_id": "user-1", "user_center_id": "center-1"})
     )
-    digest = session._hash_token(cookie)
+    digest = session.hash_token(cookie)
     return cap.issue_capability_token(
         "user-1",
         ttl_s=ttl_s,
@@ -263,11 +263,11 @@ def test_resolve_gateway_tool_rejects_a_stale_schema(monkeypatch, db_session):
 
 
 def test_fresh_manifests_bypass_worker_mcp_caches(monkeypatch, db_session):
-    from core.capabilities.mcp import service as mcp_service
+    from core.capabilities.mcp import configured_servers
 
     _use_test_database(monkeypatch, db_session)
-    monkeypatch.setattr(mcp_service, "SessionLocal", sessionmaker(bind=db_session.get_bind()))
-    workers = [mcp_service.McpServerConfigService(), mcp_service.McpServerConfigService()]
+    monkeypatch.setattr(configured_servers, "SessionLocal", sessionmaker(bind=db_session.get_bind()))
+    workers = [configured_servers.McpServerConfigService(), configured_servers.McpServerConfigService()]
     row = _mcp_row("shared-new")
     db_session.add(row)
     db_session.commit()
@@ -276,17 +276,17 @@ def test_fresh_manifests_bypass_worker_mcp_caches(monkeypatch, db_session):
     db_session.delete(row)
     db_session.commit()
     for worker in workers:
-        monkeypatch.setattr(mcp_service.McpServerConfigService, "_instance", worker)
+        monkeypatch.setattr(configured_servers.McpServerConfigService, "_instance", worker)
         assert [s["server_id"] for s in cap.build_user_capability_manifest("user-1", use_cache=False)["servers"]] == ["hugagent-space-files"]
 
 
 def test_other_users_private_connector_does_not_change_manifest(monkeypatch, db_session):
-    from core.capabilities.mcp import service as mcp_service
+    from core.capabilities.mcp import configured_servers
 
     _use_test_database(monkeypatch, db_session)
-    monkeypatch.setattr(mcp_service, "SessionLocal", sessionmaker(bind=db_session.get_bind()))
+    monkeypatch.setattr(configured_servers, "SessionLocal", sessionmaker(bind=db_session.get_bind()))
     monkeypatch.setattr(
-        mcp_service.McpServerConfigService, "_instance", mcp_service.McpServerConfigService()
+        configured_servers.McpServerConfigService, "_instance", configured_servers.McpServerConfigService()
     )
     before = cap.build_user_capability_manifest("user-1", use_cache=False)
     db_session.add(_mcp_row("other-private", owner_user_id="user-2"))

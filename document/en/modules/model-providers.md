@@ -9,7 +9,7 @@ In Config → Model Management (EE), use the switch in the provider list's Statu
 
 ## Configuring models: providers + roles
 
-Two tables (`core/db/models/`): `model_providers` (base_url / api_key / model_name / extra_config / is_active) and `model_role_assignments` (role_key → provider_id). Roles are defined in `core/models/repository.py::ROLE_DEFINITIONS`:
+Two tables (`core/foundation/db/models/`): `model_providers` (base_url / api_key / model_name / extra_config / is_active) and `model_role_assignments` (role_key → provider_id). Roles are defined in `core/models/repository.py::ROLE_DEFINITIONS`:
 
 | role_key | Purpose | Type |
 |---|---|---|
@@ -53,7 +53,7 @@ An explicit choice made in the "wire protocol" field of the model form always wi
 
 For endpoints driven over chat completions, saving also probes which field carries thinking (`reasoning_content` or `reasoning`) and records it in `extra_config.reasoning_field`: one short request with the default thinking switch, disconnected at the first thinking chunk. A tool-calling round must hand the model's own thinking back under its own field name; the model is built with this value, so nothing is decided during a chat. An answer arriving first records an empty string (no thinking under that switch); a failed request records nothing, and pre-existing providers are filled in at startup. Without a recorded field, thinking is handed back as `reasoning_content`.
 
-Saving a chat model also settles how to turn its thinking off, recorded in `extra_config.thinking_off` (`core/models/thinking_off.py`). Endpoints disagree on the switch, so it is observed, never guessed from the model name: one short request (`max_tokens` 32) on the endpoint's own wire with no switch; a reply without thinking (no `reasoning_content` / `reasoning` text, no non-empty `<think>` block, no counted reasoning tokens) records `not_thinking`. Otherwise the candidates are tried in order and the first whose reply carries no thinking is recorded: `chat_template_kwargs` (`{"enable_thinking": false}`, what every endpoint used to receive), `enable_thinking` (top-level `false`), `reasoning_effort_none` / `reasoning_effort_minimal` (`reasoning_effort`, or `reasoning.effort` on the Responses wire), `no_think_prompt` (`/no_think` ahead of the latest user message). A 400/422 means that candidate is refused; nothing working records `unavailable`. Auth, network and 5xx failures record nothing. Only OpenAI-wire endpoints are probed (Azure's transport strips extra fields). Changing the endpoint, model, vendor or wire protocol clears the value so the next save probes again.
+Saving a chat model also settles how to turn its thinking off, recorded in `extra_config.thinking_off` (`core/models/thinking/thinking_off.py`). Endpoints disagree on the switch, so it is observed, never guessed from the model name: one short request (`max_tokens` 32) on the endpoint's own wire with no switch; a reply without thinking (no `reasoning_content` / `reasoning` text, no non-empty `<think>` block, no counted reasoning tokens) records `not_thinking`. Otherwise the candidates are tried in order and the first whose reply carries no thinking is recorded: `chat_template_kwargs` (`{"enable_thinking": false}`, what every endpoint used to receive), `enable_thinking` (top-level `false`), `reasoning_effort_none` / `reasoning_effort_minimal` (`reasoning_effort`, or `reasoning.effort` on the Responses wire), `no_think_prompt` (`/no_think` ahead of the latest user message). A 400/422 means that candidate is refused; nothing working records `unavailable`. Auth, network and 5xx failures record nothing. Only OpenAI-wire endpoints are probed (Azure's transport strips extra fields). Changing the endpoint, model, vendor or wire protocol clears the value so the next save probes again.
 
 Pre-existing chat providers are filled in at startup after the protocol and thinking field. A row still unsettled at first use is probed once then (an auxiliary call waits at most its own timeout; a model build never waits and settles in the background) and the answer is written back to the row; until then requests send what they sent before (`chat_template_kwargs` on chat completions; nothing for auxiliary calls on Responses). The value is read wherever a caller wants thinking off: "fast"/"turbo" mode and the loops and plans that run in it, title summaries, follow-up questions, compaction summaries, knowledge-base descriptions and the other single-turn auxiliary calls. Turning thinking off stays the caller's intent; only its translation to the wire comes from this value. The memory extractor reads its model's facts too: thinking is read from the recorded `reasoning_field`, and the 3000-token reasoning headroom is added only when the facts say the model thinks (or nothing has been probed yet).
 
@@ -78,7 +78,7 @@ Two safety boundaries:
 
 ### Embedding dimensions
 
-Two facts about an embedding model are recorded, never guessed: its native output width, and whether the endpoint honours the OpenAI `dimensions` parameter (matryoshka truncation; qwen3-family endpoints reject it, some others accept and ignore it). When an embedding model is saved or tested, the backend sends two tiny `/embeddings` requests: one without the parameter to measure the native width, and one with `dimensions` (the configured target, or half the native width when none is set). Support counts only when the reply is exactly the requested width. The result is stored in `extra_config` (`embedding_native_dim`, `embedding_accepts_dimensions`, `embedding_probed_for`); all reading and writing lives in `core/models/embedding_facts.py`.
+Two facts about an embedding model are recorded, never guessed: its native output width, and whether the endpoint honours the OpenAI `dimensions` parameter (matryoshka truncation; qwen3-family endpoints reject it, some others accept and ignore it). When an embedding model is saved or tested, the backend sends two tiny `/embeddings` requests: one without the parameter to measure the native width, and one with `dimensions` (the configured target, or half the native width when none is set). Support counts only when the reply is exactly the requested width. The result is stored in `extra_config` (`embedding_native_dim`, `embedding_accepts_dimensions`, `embedding_probed_for`); all reading and writing lives in `core/models/retrieval/embedding_facts.py`.
 
 - The form's "Dimensions" field (`extra_config.dimensions`) is an optional target. It is sent, and used for vectors and collections, only when the endpoint supports it; otherwise it is omitted, vectors keep the native width, and a warning is logged. Leave it empty to use the native width.
 - The facts are bound to endpoint + model name + target. Changing any of them makes them stale and triggers a new probe; editing other fields does not. An inconclusive probe (unreachable upstream, rejected credentials, 5xx) writes nothing.
@@ -129,7 +129,7 @@ Resolution order:
 
 Every model configuration write commits a database revision in the same transaction. Each worker reads that revision at most once a second and, when it moved, reloads roles, providers, and failover candidates from one SQL snapshot. A change committed in the same process applies on the next lookup; one from another process within a second. No restart is required. Model instances are isolated per event loop; running tasks retain their starting model.
 
-## Model factory (core/models/chat_models.py)
+## Model factory (core/models/chat/factory.py)
 
 Runtime model instances are built by `make_chat_model()`, which dispatches on the provider spec (`get_spec(provider)`): the `native` engine uses the native provider implementation, the `litellm` engine goes through LiteLLM, and everything else (azure_openai and all OpenAI-compatible presets) uses `OpenAICompatChatModel`, switching to the Responses protocol when required. It always returns an AgentScope 2.0 `ChatModelBase`.
 
@@ -141,7 +141,7 @@ Retry policy: the model layer runs with `max_retries=0`; the agent layer's `Mode
 
 ## Dynamic model switching (chat_mode)
 
-Each frontend message may carry `chat_mode` (`turbo / fast / medium / high / max`); before the reply starts, `core/llm/runtime/` (`on_reply`) hot-swaps `agent.model`:
+Each frontend message may carry `chat_mode` (`turbo / fast / medium / high / max`); before the reply starts, `core/agent/loop/hooks/` (`on_reply`) hot-swaps `agent.model`:
 
 ```
 chat_mode → hooks._resolve_chat_mode(agent.state)
@@ -151,32 +151,32 @@ chat_mode → hooks._resolve_chat_mode(agent.state)
    high/max → reasoning_effort=high/max (endpoint must declare support)
 ```
 
-Legacy clients that only send `enable_thinking` are mapped to medium / fast. This is the AgentScope 2.0 incarnation of the old 1.x "pre_reply dynamic-model hook" — the hook factories were refactored into middlewares, and `core/harness/hooks.py` now only hosts pure-function helpers.
+Legacy clients that only send `enable_thinking` are mapped to medium / fast. This is the AgentScope 2.0 incarnation of the old 1.x "pre_reply dynamic-model hook" — the hook factories were refactored into middlewares, and `core/foundation/harness/hooks.py` now only hosts pure-function helpers.
 
 ## Environment variables and MCP subprocess injection
 
 | Variable | Status |
 |---|---|
-| `MODEL_URL` / `API_KEY` / `BASE_MODEL_NAME` | No longer read by the main path; kept in `core/config/settings.py` and a few legacy paths (e.g. `kb_processing.py`) as fallbacks |
-| MCP subprocesses | `ModelConfigService.get_mcp_env_overlay()` maps the `main_agent` / `embedding` / `reranker` roles back to the legacy variable names (`MODEL_URL`, `OPENAI_API_KEY`, `MEM0_EMBED_*`, `RERANKER_*`, …); long-lived MCP containers use `core/config/runtime_env.py::get_runtime_value()` to consult the DB first and fall back to env, so console model changes reach MCP tools immediately |
+| `MODEL_URL` / `API_KEY` / `BASE_MODEL_NAME` | No longer read by the main path; kept in `core/foundation/config/settings.py` and a few legacy paths (e.g. `features/knowledge/enrichment.py`) as fallbacks |
+| MCP subprocesses | `core.models.mcp_env.mcp_env_overlay()` maps the `main_agent` / `embedding` / `reranker` roles back to the legacy variable names (`MODEL_URL`, `OPENAI_API_KEY`, `MEM0_EMBED_*`, `RERANKER_*`, …); long-lived MCP containers use `core/foundation/config/store/mcp_server_env.py::get_runtime_value()` to consult the DB first and fall back to env, so console model changes reach MCP tools immediately |
 
 Full variable list: [Environment Variables](../deployment/environment-variables.md).
 
 ## Personal API keys
 
-Users can issue personal keys for programmatic access to the platform API (`api/routes/v1/api_keys.py` + `core/auth/api_keys.py`):
+Users can issue personal keys for programmatic access to the platform API (`api/routes/v1/api_keys.py` + `core/foundation/auth/scoped_access/api_keys.py`):
 
 - Plaintext keys look like `sk-jx-<random>` and are **returned exactly once at creation**; the DB stores only a SHA256 hash + prefix. Expiry options 7/30/90/180/365 days or never; enable/disable and revoke supported.
-- Usage: `Authorization: Bearer sk-jx-...`; the auth layer (`core/auth/backend.py`) recognizes the prefix and resolves the key to a user context via `resolve_api_key`, checking enabled/unrevoked/unexpired.
+- Usage: `Authorization: Bearer sk-jx-...`; the auth layer (`core/foundation/auth/backend.py`) recognizes the prefix and resolves the key to a user context via `resolve_api_key`, checking enabled/unrevoked/unexpired.
 - Gated by the `can_use_api_key` permission flag (`users_shadow.metadata`). The Community Edition simply switches it on; **centralized per-user governance by an organization administrator is Enterprise Edition (EE)**.
 
 Endpoints: `GET/POST /v1/me/api-keys`, `PATCH /v1/me/api-keys/{id}` (toggle), `DELETE /v1/me/api-keys/{id}` (revoke).
 
 ## Billing and usage
 
-Token usage is accumulated into the end-of-stream `meta.usage` (`core/llm/runtime/streaming.py` sums `ModelCallEndEvent`s) and persisted with the message. Two console report groups sit on top (`CONFIG_TOKEN`):
+Token usage is accumulated into the end-of-stream `meta.usage` (`core/agent/loop/streaming/streaming_agent.py` sums `ModelCallEndEvent`s) and persisted with the message. Two console report groups sit on top (`CONFIG_TOKEN`):
 
-- **Usage logs** `api/routes/v1/admin_usage_logs.py`: `GET /v1/admin/usage-logs` (detail), `/summary` (aggregate), `/models` (distinct model names).
+- **Usage logs** `api/routes/v1/admin_usage_logs.py`: `GET /v1/admin/usage-logs` (detail), `/counts` (run and token totals), `/models` (distinct model names).
 - **Billing reports** `api/routes/v1/admin_billing.py` (**Enterprise Edition (EE)** — part of the full admin console): `GET /v1/admin/billing/summary` (cost aggregated by user/model), model pricing CRUD (`/pricing`, input/output unit prices, currency), `GET /v1/admin/billing/export` (CSV cost export).
 
 Community Edition users can see their own token usage; organization-level billing aggregation, pricing management, and cost export belong to EE, with quota enforcement on the EE roadmap.
@@ -185,13 +185,13 @@ Community Edition users can see their own token usage; organization-level billin
 
 | Topic | Path |
 |---|---|
-| Model factory | `src/backend/core/models/chat_models.py` |
+| Model factory | `src/backend/core/models/chat/factory.py` |
 | Role resolution service (DB + cache) | `src/backend/core/models/config.py` |
 | Role definitions / provider repository | `src/backend/core/models/repository.py` |
 | Management API | `src/backend/api/routes/v1/models.py` |
-| Dynamic-model middleware | `src/backend/core/llm/runtime/`, helpers in `core/harness/hooks.py` |
-| MCP env injection | `src/backend/core/models/config.py::get_mcp_env_overlay`, `core/config/runtime_env.py` |
-| Personal API keys | `src/backend/api/routes/v1/api_keys.py`, `core/auth/api_keys.py`, `core/auth/backend.py` |
+| Model selection by chat mode | `src/backend/core/models/selection_hook.py`, hook contract in `core/foundation/harness/hooks.py` |
+| MCP env injection | `src/backend/core/models/mcp_env.py::mcp_env_overlay`, `core/foundation/config/store/mcp_server_env.py` |
+| Personal API keys | `src/backend/api/routes/v1/api_keys.py`, `core/foundation/auth/scoped_access/api_keys.py`, `core/foundation/auth/backend.py` |
 | Usage logs / billing | `src/backend/api/routes/v1/admin_usage_logs.py`, `api/routes/v1/admin_billing.py` |
 | Fail-fast on missing main model | `src/backend/api/routes/v1/chats/__init__.py::_ensure_main_model_configured` |
 

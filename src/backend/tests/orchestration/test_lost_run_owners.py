@@ -8,10 +8,10 @@ import core.runs.tasks as tasks
 import core.runs.watchdog as watchdog
 import orchestration.loops.recovery as loop_recovery
 import pytest
-from core.db.models import AgentLoop, ChatRun, ChatSession
-from core.infra.time import utc_now
+from core.foundation.db.models import AgentLoop, ChatRun, ChatSession
+from core.foundation.infra.time import utc_now
 from core.runs import constants as run_constants
-from core.runs.journal import RunJournal
+from core.runs.journal.run_journal import RunJournal
 from tests.db_support import file_engine, session_factory, share_factory
 
 _LONG_AGO = utc_now() - timedelta(minutes=10)
@@ -26,7 +26,7 @@ def sessions(tmp_path, monkeypatch):
     async def silent(*args, **kwargs):
         return None
 
-    monkeypatch.setattr(watchdog.writer, "_write_terminal_to_stream", silent)
+    monkeypatch.setattr(watchdog.writer, "write_terminal_to_stream", silent)
     yield factory
     engine.dispose()
 

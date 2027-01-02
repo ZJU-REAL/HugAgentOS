@@ -5,7 +5,7 @@
 """
 
 import pytest
-from core.llm.tools.plan_update import (
+from core.agent.tools.plan_update import (
     apply_plan_update,
     apply_wrap_up,
     close_plan_at_turn_end,

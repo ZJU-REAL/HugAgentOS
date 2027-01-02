@@ -12,8 +12,8 @@ import logging
 import threading
 import time
 
-from core.infra import ephemeral
-from core.infra.redis import get_redis
+from core.foundation.infra import ephemeral
+from core.foundation.infra.redis import get_redis
 
 log = logging.getLogger(__name__)
 IMAGE_TTL = 600

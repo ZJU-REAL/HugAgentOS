@@ -4,11 +4,11 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
-import core.config.settings as config
+import core.foundation.config.settings as config
 import httpx
 import pytest
-from core.llm.factory.tools.mcp_config import inject_runtime_headers
-from core.llm.mcp.invocation import verify
+from core.agent.assembly.tools.mcp_config import inject_runtime_headers
+from core.capabilities.mcp.invocation import verify
 from fastapi import HTTPException
 from features.desktop.bridge import resource_plugins as resources
 from features.desktop.capabilities import dependency, device_catalog, store

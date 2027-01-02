@@ -4,16 +4,16 @@ from types import SimpleNamespace
 from sqlalchemy import create_engine, select
 from sqlalchemy.pool import NullPool
 
-from core.config import constants as config_constants
-from core.db.engine import Base
-from core.db.models import ChatSession, SystemConfig, UserShadow
+from core.foundation.config import constants as config_constants
+from core.foundation.db.engine import Base
+from core.foundation.db.models import ChatSession, SystemConfig, UserShadow
 from personal_agent.identity.service import IdentityService
 from tests.db_support import session_factory
 
 
 def test_first_identity_allows_catalog_seed_on_another_connection(tmp_path, monkeypatch):
     from core.capabilities.catalog import resolver as catalog_resolver
-    from core.config.store import system_config
+    from core.foundation.config.store import system_config
     from personal_agent.identity import capabilities
 
     # Separate physical connections expose SQLite's writer lock; an in-memory
@@ -26,7 +26,7 @@ def test_first_identity_allows_catalog_seed_on_another_connection(tmp_path, monk
     factory = session_factory(engine)
     Base.metadata.create_all(engine)
     config = system_config.SystemConfigService()
-    monkeypatch.setattr("core.db.system_configuration.SessionLocal", factory)
+    monkeypatch.setattr("core.foundation.db.repository.system_configuration.SessionLocal", factory)
     monkeypatch.setattr(config_constants, 'SEED_CONFIGS', [
         ("pa.cold_start", "seeded", "Cold start", "", "test", False),
     ])

@@ -6,10 +6,10 @@ import asyncio
 import os
 
 import orchestration.loops.admission as _orchestration_loops_admission
-from core.db.threads import run_in_session
-from core.infra.background import spawn
-from core.infra.logging import get_logger
-from core.infra.time import utc_now
+from core.foundation.db.threads import run_in_session
+from core.foundation.infra.concurrency.background import spawn
+from core.foundation.infra.logging import get_logger
+from core.foundation.infra.time import utc_now
 from core.runs import constants as run_constants
 from sqlalchemy import exists
 
@@ -55,7 +55,7 @@ async def _settle_orphans() -> tuple[int, int]:
 
     'awaiting_human'/终态一律不动。
     """
-    from core.db.models import AgentLoop, ChatRun
+    from core.foundation.db.models import AgentLoop, ChatRun
 
     auto = os.getenv("LOOP_AUTO_RESUME", "false").strip().lower() in ("1", "true", "yes")
     resumed = 0

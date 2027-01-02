@@ -32,22 +32,22 @@ def test_local_section_describes_real_folder_instructions_and_no_upload():
 
 
 def _bash_description(**ctx):
-    from core.llm.tools.sandbox_tool import register_bash
+    from core.agent.tools.workspace_access import WorkspaceAccess
+    from core.agent.tools.sandbox.bash_tool import register_bash
 
     tools = []
-    register_bash(tools, loader=None, **ctx)
+    register_bash(tools, WorkspaceAccess(**ctx), loader=None)
     return next(t._func.__doc__ for t in tools if t._func.__name__ == "Bash")
 
 
 def test_desktop_prompt_and_bash_describe_effective_session(monkeypatch):
     from prompts.prompt_config import PromptConfig
     from prompts.prompt_runtime import build_system_prompt
-    from core.sandbox.workspace.paths import session_root
+    from core.workspace.sandbox.path_rules.paths import session_root
 
     root = "/tmp/中文 workspace"
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: True)
-    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", root)
-    monkeypatch.setenv("SANDBOX_TOOLS_ENABLED", "true")
+    monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: True)
+    monkeypatch.setattr("core.workspace.sandbox.path_rules.paths.WORKSPACE", root)
     ctx = {"chat_id": "display-chat", "sandbox_session_id": "effective-session"}
     prompt = build_system_prompt(PromptConfig(), ctx)
     description = _bash_description(**ctx)
@@ -60,9 +60,8 @@ def test_desktop_prompt_and_bash_describe_effective_session(monkeypatch):
 
 def test_cloud_bash_description_keeps_container_paths(monkeypatch):
 
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: False)
-    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", "/workspace")
-    monkeypatch.setenv("SANDBOX_TOOLS_ENABLED", "true")
+    monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: False)
+    monkeypatch.setattr("core.workspace.sandbox.path_rules.paths.WORKSPACE", "/workspace")
     doc = _bash_description(chat_id="cloud-chat")
     assert "工作目录默认 /workspace" in doc
     assert "/workspace/skills" in doc

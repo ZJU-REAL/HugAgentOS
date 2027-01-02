@@ -6,8 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 from api.routes import files as file_routes
-from core.files.content.office import find_libreoffice_binary
-from core.files.content.office_preview_cache import cached_office_pdf
+from core.workspace.files.content.office import find_libreoffice_binary
+from core.workspace.files.content.office_preview_cache import cached_office_pdf
 from fastapi import BackgroundTasks, FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from tests.http_support import make_user

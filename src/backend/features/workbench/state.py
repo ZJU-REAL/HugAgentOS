@@ -8,8 +8,8 @@ import re
 from copy import deepcopy
 from hashlib import sha256
 from features.workbench import catalog, external
-from core.db.models import ContentBlock
-from core.infra.time import utc_now
+from core.foundation.db.models import ContentBlock
+from core.foundation.infra.time import utc_now
 
 PREFIX = "workbench_application_state:"
 SECRET_KEY = re.compile(

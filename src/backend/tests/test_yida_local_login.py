@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from core.config.settings import settings
+from core.foundation.config.settings import settings
 from integrations.yida import execution
 
 

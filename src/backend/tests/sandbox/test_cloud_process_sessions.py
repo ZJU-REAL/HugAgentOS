@@ -9,12 +9,13 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from core.harness.capability_errors import IntegrityFailed
-from core.sandbox.errors import SandboxError
-from core.sandbox.processes.cloud import CloudProcesses
-from core.sandbox.processes.completion import CompletionMixin
-from core.sandbox.protocol import ProcessRequest
-from core.sandbox.providers.script_runner.provider import ScriptRunnerProvider
+from core.foundation.harness.capability_errors import IntegrityFailed
+from core.workspace.sandbox.errors import SandboxError
+from core.workspace.sandbox.processes.cloud import CloudProcesses
+from core.workspace.sandbox.processes.completion import CompletionMixin
+from core.workspace.sandbox.protocol import ProcessRequest
+from core.workspace.sandbox.providers.opensandbox.commands import CommandsMixin
+from core.workspace.sandbox.providers.script_runner import ScriptRunnerProvider
 from tests.sandbox.provider_test_support import install_session_scope
 
 
@@ -50,6 +51,7 @@ async def _opensandbox_service(
         touch_session=AsyncMock(return_value=True),
     )
     install_session_scope(provider)
+    provider.launch_command = lambda req: CommandsMixin.launch_command(provider, req)
     service = CloudProcesses(provider)
     try:
         yield service, provider, commands
@@ -60,12 +62,12 @@ async def _opensandbox_service(
 def _patch_runner_transport(monkeypatch, handler, *, skip_refresh: bool = False):
     client_type = httpx.AsyncClient
     monkeypatch.setattr(
-        "core.sandbox.providers.script_runner.provider.httpx.AsyncClient",
+        "core.workspace.sandbox.providers.script_runner.httpx.AsyncClient",
         lambda **kwargs: client_type(transport=httpx.MockTransport(handler), **kwargs),
     )
     if skip_refresh:
         monkeypatch.setattr(
-            "core.sandbox.providers.script_runner.provider._refresh_skill_view", lambda *a: None
+            "core.workspace.sandbox.providers.script_runner._refresh_skill_view", lambda *a: None
         )
 
 
@@ -109,6 +111,7 @@ async def test_opensandbox_final_logs_and_nonzero_exit_are_not_lost():
 
 
 async def test_cube_uses_background_without_connection_deadline_and_bounds_lifetime():
+    CubeCommandsMixin = pytest.importorskip("core.workspace.sandbox.providers.cube.commands").CubeCommandsMixin
     command = SimpleNamespace(wait=AsyncMock(return_value=SimpleNamespace(exit_code=0)), kill=AsyncMock())
 
     async def run(cmd, **kwargs):
@@ -123,11 +126,12 @@ async def test_cube_uses_background_without_connection_deadline_and_bounds_lifet
         _request_timeout_s=30,
         _get_session_lock=AsyncMock(return_value=asyncio.Lock()),
         _acquire_persistent=AsyncMock(return_value=sandbox),
-        _prepare_command=AsyncMock(),
+        _sync_inputs=AsyncMock(),
+        _materialize_referenced_skills=AsyncMock(),
         _myspace_prefix=lambda uid: "",
         touch_session=AsyncMock(return_value=True),
     )
-    install_session_scope(provider)
+    provider.launch_command = lambda req: CubeCommandsMixin.launch_command(provider, req)
     service = CloudProcesses(provider)
     try:
         result = await service.start(
@@ -205,7 +209,7 @@ async def test_cloud_script_resources_arguments_and_json_stdin(tmp_path, monkeyp
         if language == "python"
         else "const fs=require('fs'); console.log(process.argv[2]); console.log(JSON.parse(fs.readFileSync(0,'utf8')).value); console.log(require('./helper').VALUE); console.log(fs.readFileSync(require('path').join(__dirname,'sibling.txt'),'utf8'));"
     )
-    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path))
+    monkeypatch.setattr("core.workspace.sandbox.path_rules.paths.WORKSPACE", str(tmp_path))
 
     async def run(command, opts):
         proc = await asyncio.create_subprocess_exec(

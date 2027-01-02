@@ -8,8 +8,8 @@ import httpx
 import pytest
 from sqlalchemy import create_engine, select, update
 
-from core.db.models import ChatRun, ChatSession, ToolCallLog
-from core.infra.time import utc_now
+from core.foundation.db.models import ChatRun, ChatSession, ToolCallLog
+from core.foundation.infra.time import utc_now
 from features.desktop.models import DesktopOutbox, DesktopRecord, DesktopSyncDevice
 from features.desktop.observability import sync
 from features.desktop.observability.projection import ingest, public_payload, remove_user_records

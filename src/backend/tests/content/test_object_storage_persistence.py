@@ -1,6 +1,5 @@
 """Durability without an application volume, including remote-write failures."""
 
-import copy
 import hashlib
 import json
 import os
@@ -9,10 +8,10 @@ from pathlib import Path
 
 import pytest
 from api.routes.v1.content import router
-from core.capabilities.catalog import api, common, loader
-from core.files.artifacts import store
-from core.files.content import public_assets
-from core.files.storage.entries import StorageEntry
+from core.capabilities.catalog import loader, switches
+from core.workspace.files.artifacts import lookup, store
+from core.workspace.files.storage.entries import StorageEntry
+from core.workspace.site_content import public_assets
 from fastapi import HTTPException
 from sqlalchemy.orm import sessionmaker
 from tests.db_support import share_factory
@@ -65,7 +64,7 @@ def objects(tmp_path, monkeypatch):
     monkeypatch.setenv("STORAGE_TYPE", "s3")
     monkeypatch.setattr(store, "_STORE_DIR", tmp_path / "records")
     monkeypatch.setattr(store.process_state(), "known_buckets", set())
-    monkeypatch.setattr(store, "_get_oss_storage", lambda: backend)
+    monkeypatch.setattr("core.workspace.files.storage.get_storage", lambda: backend)
     monkeypatch.setattr(public_assets, "get_storage", lambda: backend)
     monkeypatch.setattr(public_assets, "_cache_root", lambda: tmp_path / "asset-cache")
     return backend
@@ -84,20 +83,20 @@ def _publish(content, kind="manual", name="manual.pdf"):
 def test_failed_record_write_is_reported_and_keeps_the_last_durable_record(objects):
     objects.fail = True
     with pytest.raises(ConnectionError):
-        store._record_artifact({"file_id": "aa11", "name": "old", "storage_key": "artifacts/aa11"})
+        store.write_record({"file_id": "aa11", "name": "old", "storage_key": "artifacts/aa11"})
     assert not store._record_path("aa11").exists()
     objects.fail = False
-    store._record_artifact({"file_id": "aa11", "name": "old", "storage_key": "artifacts/aa11"})
+    store.write_record({"file_id": "aa11", "name": "old", "storage_key": "artifacts/aa11"})
     objects.fail = True
     with pytest.raises(ConnectionError):
-        store._record_artifact({"file_id": "aa11", "name": "new", "storage_key": "artifacts/aa11"})
-    assert store._read_record("aa11")["name"] == "old"
+        store.write_record({"file_id": "aa11", "name": "new", "storage_key": "artifacts/aa11"})
+    assert store.read_local_record("aa11")["name"] == "old"
 
 
 def test_artifact_record_recovers_in_a_new_empty_container(objects, tmp_path, monkeypatch):
     result = store.save_artifact_bytes(content=b"durable bytes", name="test.txt", extension="txt")
     monkeypatch.setattr(store, "_STORE_DIR", tmp_path / "new-container")
-    restored = store.get_artifact(result["file_id"])
+    restored = lookup.get_artifact(result["file_id"])
     assert restored == result
     assert objects.download_bytes(restored["storage_key"]) == b"durable bytes"
 
@@ -105,12 +104,12 @@ def test_artifact_record_recovers_in_a_new_empty_container(objects, tmp_path, mo
 def test_cold_read_propagates_outage_and_rejects_wrong_record_identity(objects):
     objects.fail = True
     with pytest.raises(ConnectionError):
-        store.get_artifact("aa11")
+        lookup.get_artifact("aa11")
     objects.fail = False
     objects.stored[store._record_oss_key("aa11")] = json.dumps({"file_id": "../escape"}).encode()
     with pytest.raises(ValueError):
-        store.get_artifact("aa11")
-    assert store.get_artifact("../escape") is None
+        lookup.get_artifact("aa11")
+    assert lookup.get_artifact("../escape") is None
 
 
 def test_public_asset_ranges_reuse_one_download_until_the_object_changes(objects, client, tmp_path):
@@ -187,7 +186,7 @@ def absent_catalog(tmp_path, monkeypatch):
     """Object storage deployments have no catalog file."""
     monkeypatch.setenv("STORAGE_TYPE", "s3")
     path = tmp_path / "absent.json"
-    monkeypatch.setattr(common, "CATALOG_PATH", path)
+    monkeypatch.setattr(loader, "_CATALOG_PATH", path)
     loader.invalidate_catalog_cache()
     yield path
     loader.invalidate_catalog_cache()
@@ -197,9 +196,9 @@ def test_catalog_choices_survive_cache_and_local_file_loss(db_session, absent_ca
     share_factory(monkeypatch, sessionmaker(bind=db_session.get_bind()))
     skills = [{"id": "a", "enabled": True}, {"id": "b", "enabled": True}]
     defaults = {"skills": skills, "agents": [], "mcp": [], "kb": []}
-    monkeypatch.setattr(loader, "_default_catalog", lambda: copy.deepcopy(defaults))
-    api.set_enabled("skills", "a", False)
-    api.reorder_items("skills", ["b", "a"])
+    monkeypatch.setattr(loader, "_repository_defaults", lambda: (defaults, True))
+    switches.set_enabled("skills", "a", False)
+    switches.reorder_items("skills", ["b", "a"])
     loader.invalidate_catalog_cache()
     listed = loader.load_catalog(include_runtime_details=False)["skills"]
     assert [(item["id"], item["enabled"]) for item in listed] == [("b", True), ("a", False)]
@@ -212,5 +211,5 @@ def test_catalog_db_outage_does_not_fall_back_to_ephemeral_write(absent_catalog,
 
     share_factory(monkeypatch, unavailable)
     with pytest.raises(ConnectionError):
-        loader._write_catalog({"skills": []})
+        loader.write_catalog({"skills": []})
     assert not absent_catalog.exists()

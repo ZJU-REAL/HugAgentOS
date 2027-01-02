@@ -6,9 +6,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from core.capabilities.constants import SECRETS_FILENAME
 from core.capabilities.skills import zip_reader
-from core.capabilities.skills.registry import load_skill_metadata_from_str
-from core.infra.exceptions import BadRequestError, ResourceNotFoundError
-from core.infra.time import utc_now
+from core.capabilities.skills.skill_spec import load_skill_metadata_from_str
+from core.foundation.infra.exceptions import BadRequestError, ResourceNotFoundError
+from core.foundation.infra.time import utc_now
 from core.ontology.build_validator import ensure_ontology_build_valid
 from features.marketplace import skill_metadata, skill_submission_data
 from features.marketplace.constants import ADMIN_UPLOAD_OWNER

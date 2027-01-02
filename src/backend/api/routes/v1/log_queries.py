@@ -8,8 +8,8 @@ module: those are dropped from the CE tree.
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from core.db.models import ChatSession, SkillCallLog, SubAgentCallLog, ToolCallLog
-from core.infra.responses import paginated_response
+from core.foundation.db.models import ChatSession, SkillCallLog, SubAgentCallLog, ToolCallLog
+from core.foundation.infra.responses import paginated_response
 from core.models.labels import load_model_labels
 from fastapi import HTTPException
 from sqlalchemy import desc

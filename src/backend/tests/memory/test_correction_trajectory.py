@@ -3,9 +3,9 @@
 from datetime import datetime, timedelta
 
 import pytest
-from core.db.models import ChatMessage, ChatSession, UserShadow
-from core.db.repository import ChatMessageRepository
-from core.memory.trajectory import is_verified_correction
+from core.foundation.db.models import ChatMessage, ChatSession, UserShadow
+from core.foundation.db.repository import ChatMessageRepository
+from core.memory.writing.trajectory import is_verified_correction
 
 
 @pytest.mark.parametrize(

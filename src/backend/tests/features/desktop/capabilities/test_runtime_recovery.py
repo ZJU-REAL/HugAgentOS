@@ -111,7 +111,7 @@ def test_prepare_failure_retains_previous_ready_revision(index_db, caps_root, mo
 
 def test_switch_during_download_cannot_publish_old_account(index_db, caps_root, monkeypatch):
     from features.desktop.capabilities import store
-    from core.harness.capability_errors import CloudUnavailable
+    from core.foundation.harness.capability_errors import CloudUnavailable
 
     st, inst = _intent(monkeypatch)
 

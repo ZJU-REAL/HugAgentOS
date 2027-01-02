@@ -6,15 +6,15 @@ Incident: age-only reaping killed a live 35-minute run, and its worker later ove
 import asyncio
 from datetime import datetime, timedelta, timezone
 
-import core.llm.runtime.human_interaction as human_interaction
+import core.agent.interaction.human_interaction as human_interaction
 import core.runs.events.store as run_event_stream
 import core.runs.ownership as ownership
-import core.runs.runtime as runtime
 import core.runs.tasks as tasks
 import core.runs.watchdog as watchdog
 import pytest
-from core.db.models import ChatRun, Job
+from core.foundation.db.models import ChatRun, Job
 from core.runs import constants as run_constants
+from core.runs import control
 from sqlalchemy.orm import sessionmaker
 from tests.db_support import memory_engine, share_factory
 from tests.orchestration.conftest import FakeStreamRedis
@@ -134,11 +134,11 @@ async def test_reaper_cas_cannot_kill_a_worker_claimed_after_candidate_scan(
     session_factory, _ = reaper_env
     _insert_run(session_factory, "run_claim_race", age_sec=run_constants.STALE_RUN_MAX_AGE_SEC + 300)
 
-    async def claim_during_activity_probe(_run_id):
+    async def claim_during_activity_probe(_run_id, _now):
         assert ownership.journal().claim("run_claim_race", owner="new-worker", lease_seconds=60)
         return None
 
-    monkeypatch.setattr(watchdog, "_stream_last_write_ms", claim_during_activity_probe)
+    monkeypatch.setattr(watchdog, "_quiet_seconds", claim_during_activity_probe)
 
     assert await watchdog.reap_stale_runs() == 0
     run = _get_run(session_factory, "run_claim_race")
@@ -202,7 +202,7 @@ async def test_in_process_task_reaping_rules(
         if not task_done:
             assert not task.cancelled()
         if check_is_cancelled:
-            assert runtime.is_run_cancelled(run_id) is True
+            assert control.is_run_cancelled(run_id) is True
         if not task_done:
             task.cancel()
 
@@ -216,10 +216,7 @@ async def test_late_worker_completion_cannot_overwrite_reaped_run(reaper_env):
     _insert_run(session_factory, "run_late", age_sec=run_constants.STALE_RUN_MAX_AGE_SEC + 300)
     assert await watchdog.reap_stale_runs() == 1
 
-    won = ownership._finalize_run(
-        "run_late", status="completed", completed_at=datetime.now(timezone.utc)
-    )
-    assert won is False
+    assert ownership.request_run_stop("run_late", status="completed") is False
     run = _get_run(session_factory, "run_late")
     assert run.status == "failed"
     assert "stalled" in run.error_message

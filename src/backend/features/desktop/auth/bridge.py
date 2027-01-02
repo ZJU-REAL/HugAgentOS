@@ -6,7 +6,7 @@ import json
 import os
 from typing import Any, Dict, Optional
 
-from core.infra.logging import get_logger
+from core.foundation.infra.logging import get_logger
 from fastapi import Request
 from sqlalchemy.orm import Session
 from features.desktop.constants import BRIDGE_SECRET_ENV
@@ -57,7 +57,7 @@ def _ensure_bridge_capabilities(db: Session, shadow) -> None:
     meta = dict(shadow.extra_data or {})
     if meta.get(_BRIDGE_META_FLAG):
         return
-    from core.auth.constants import CE_DEFAULT_ADMIN_CAPABILITIES
+    from core.foundation.auth.constants import CE_DEFAULT_ADMIN_CAPABILITIES
     meta.update(CE_DEFAULT_ADMIN_CAPABILITIES)
     meta["auth_source"] = "desktop_bridge"
     meta[_BRIDGE_META_FLAG] = True
@@ -100,8 +100,8 @@ def resolve_bridge_user(request: Request, db: Session):
         # 壳送来的是按云端地址加了命名空间的标识；本机侧从凭据推出同样的标识再比对。
         if not identity or identity.get("shell_user_center_id") != info["user_center_id"]:
             return None
-    from core.auth.backend import UserContext
-    from core.auth.users import UserService
+    from core.foundation.auth.backend import UserContext
+    from core.foundation.auth.accounts.users import UserService
     shadow = UserService(db).get_or_create_user_shadow(
         user_center_id=info["user_center_id"],
         username=info["username"],

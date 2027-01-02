@@ -8,8 +8,8 @@ from uuid import uuid4
 
 from features.workbench.migration_plan import plan
 from features.workbench.migration_snapshot import digest, lasting, read_snapshot, state, write_snapshot
-from core.db.models import ContentBlock, UserShadow
-from core.infra.time import utc_now
+from core.foundation.db.models import ContentBlock, UserShadow
+from core.foundation.infra.time import utc_now
 from features.workbench.constants import AUDIT_PREFIX, EXTERNAL_PREFIX, RECEIPT
 
 def inventory(db, snapshot_path):

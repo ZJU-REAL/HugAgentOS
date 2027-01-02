@@ -1,6 +1,6 @@
 """Bound desktop screenshots in plain model-context snapshots."""
-from core.harness.events import thaw_value
-from core.harness.hooks import Decision, FailureMode, HookSpec, HookStage
+from core.foundation.harness.events import thaw_value
+from core.foundation.harness.hooks import Decision, FailureMode, HookSpec, HookStage
 
 KEEP = 2
 PLACEHOLDER = "[An older screenshot was removed. Use the latest read or act result.]"

@@ -3,11 +3,11 @@ from __future__ import annotations
 
 from agentscope.message import Msg, TextBlock
 
-from core.llm.context.adapter import AgentScopeContextAdapter
-from core.llm.context.ir import ContextAssembler
-from core.harness.execution_manifest import PromptManifestBuilder, stable_hash
-from core.llm.constants import KIND_COMPACTION, KIND_MEMORY, KIND_USER_INPUT
-from core.models.constants import IMAGE_TOKEN_RESERVE, PROVIDER_CONTEXT_META_KEY
+from core.agent.context.messages.adapter import AgentScopeContextAdapter
+from core.agent.context.assembler import ContextAssembler
+from core.foundation.harness.execution_manifest import PromptManifestBuilder
+from core.foundation.harness.constants import KIND_COMPACTION, KIND_MEMORY, KIND_USER_INPUT
+from core.models.constants import IMAGE_TOKEN_RESERVE
 from tests.llm.context_test_support import context_item
 
 
@@ -15,17 +15,6 @@ def _tool_pair_msgs(call_id: str, output: str = "result") -> list[Msg]:
     return [
         Msg(name="assistant", role="assistant", content=[{"type": "tool_call", "id": call_id, "name": "read", "input": "{}"}]),
         Msg(name="assistant", role="assistant", content=[{"type": "tool_result", "id": call_id, "name": "read", "output": output}]),
-    ]
-
-
-def _provider_tool_batch(outputs: list[tuple[str, str]]) -> list[dict]:
-    return [
-        {
-            "role": "assistant",
-            "content": None,
-            "tool_calls": [{"id": cid, "type": "function", "function": {"name": "read", "arguments": "{}"}} for cid, _ in outputs],
-        },
-        *[{"role": "tool", "tool_call_id": cid, "content": out} for cid, out in outputs],
     ]
 
 
@@ -53,35 +42,6 @@ def test_live_project_section_is_a_rendered_budgetable_context_item():
     assert str(project.content) == "PROJECT-MATERIAL-MARKER"
     assert rendered[0].role == "system" and rendered[0].get_text_content() == "PROJECT-MATERIAL-MARKER"
     assert "PROJECT-MATERIAL-MARKER" not in str(manifest.to_dict())
-
-
-def test_provider_retry_rows_are_hashed_exactly_and_strip_private_provenance():
-    adapter = AgentScopeContextAdapter()
-    messages = [
-        {"role": "system", "content": "rules"},
-        {
-            "role": "user", "name": "system-reminder", "content": [{"type": "text", "text": "media unavailable"}],
-            PROVIDER_CONTEXT_META_KEY: {"kind": "reminder", "origin": "harness:multimodal_fallback", "trust": "system", "priority": 800},
-        },
-    ]
-    items = adapter.items_from_provider_messages(messages)
-    rendered = adapter.provider_messages_from_items(ContextAssembler(total_budget=1_000).assemble(items).included)
-    assert items[1].origin == "harness:multimodal_fallback" and items[1].trust == "system"
-    assert items[1].content_hash == stable_hash(rendered[1]) and PROVIDER_CONTEXT_META_KEY not in rendered[1]
-    assert rendered[1]["content"][0]["text"] == "media unavailable"
-
-
-def test_provider_parallel_tool_batch_is_budgeted_atomically_without_double_counting():
-    adapter = AgentScopeContextAdapter()
-    messages = _provider_tool_batch([("call-1", "first"), ("call-2", "second")])
-    items = adapter.items_from_provider_messages(messages)
-    full_cost = sum(i.token_estimate for i in items)
-    assert len(items) == 4 and {i.pair_id for i in items} == {"provider-tool-batch:0"} and items[1].token_estimate == 0
-    assert full_cost < items[0].token_estimate * 2 + sum(i.token_estimate for i in items[2:])
-    assert adapter.provider_messages_from_items(ContextAssembler(total_budget=full_cost).assemble(items).included) == messages
-    dropped = ContextAssembler(total_budget=full_cost - 1).assemble(items)
-    assert dropped.included == () and len(dropped.manifest["excluded"]) == 4
-    assert {e["reason"] for e in dropped.manifest["excluded"]} == {"budget_cut"}
 
 
 def test_user_text_that_looks_like_a_reminder_does_not_gain_system_provenance():

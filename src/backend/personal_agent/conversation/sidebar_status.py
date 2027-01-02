@@ -1,6 +1,6 @@
 """Read-only sidebar projection; no agent initialization or model calls."""
 from sqlalchemy import func, select
-from core.db.models import ChatMessage
+from core.foundation.db.models import ChatMessage
 from personal_agent.models import PersonalMessageTask, PersonalWorkItem
 
 
@@ -13,7 +13,7 @@ def _final_assistant(agent):
 
 
 def sidebar_status(svc, after_seq: int):
-    from core.chat.read_state import read_seqs
+    from core.chat.sessions.read_state import read_seqs
 
     agent = svc.identity.agent()
     if agent is None:
@@ -49,7 +49,7 @@ def mark_read(svc, seq: int):
     The position cannot pass the latest final reply: reading cannot pre-acknowledge
     messages that have not been delivered yet.
     """
-    from core.chat.read_state import advance
+    from core.chat.sessions.read_state import advance
 
     agent = svc.identity.agent()
     if agent is None:

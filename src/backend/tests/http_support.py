@@ -10,8 +10,8 @@ from typing import Any
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from core.auth.backend import UserContext, get_current_user
-from core.db.engine import get_db
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.db.engine import get_db
 from tests.db_support import empty_all_tables, share_session
 
 
@@ -110,7 +110,7 @@ def app_client(
 @contextmanager
 def session_auth():
     """Real cookie sessions kept in this process, whatever AUTH_MODE the suite runs with."""
-    from core.config.settings import settings
+    from core.foundation.config.settings import settings
 
     auth, store = settings.auth, settings.session
     object.__setattr__(settings, "auth", replace(auth, mode="session"))
@@ -131,10 +131,10 @@ def _session_clients(
 ):
     """Signed-in TestClient(app) per user over isolated engine tables + MEMORY_SESSIONS."""
     from api.app import app
-    from core.auth import session
-    from core.config.settings import settings
-    from core.db.engine import Base, SessionLocal, engine
-    from core.db.models import UserShadow
+    from core.foundation.auth.login import session
+    from core.foundation.config.settings import settings
+    from core.foundation.db.engine import Base, SessionLocal, engine
+    from core.foundation.db.models import UserShadow
 
     if check_empty_overrides:
         assert not app.dependency_overrides

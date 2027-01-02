@@ -72,6 +72,6 @@ Frontend entry: the **"Autonomous loop" toggle in the chat input** (`components/
 ## Related code
 
 - Driver `orchestration/loops/driver.py`, planner `orchestration/loops/planner.py`, reviewer `orchestration/loops/reviewer.py`
-- ChatRun integration `core/chat/runtime/` (`start_autonomous_loop_run` / startup reconciliation `resume_running_loops`)
+- ChatRun integration `orchestration/loops/` (`start_autonomous_loop_run` / startup reconciliation `resume_running_loops`)
 - Service `orchestration/loops/run.py` (ledger mirror / start params / steering queue), API `api/routes/v1/loops.py`
 - Tables `agent_loops` / `loop_iterations`

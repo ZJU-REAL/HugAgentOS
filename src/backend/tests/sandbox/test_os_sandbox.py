@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from core.sandbox.oslayer import (
+from core.workspace.sandbox.oslayer import (
     AccessMode,
     FileSystemEntry,
     FileSystemPolicy,
@@ -28,10 +28,11 @@ from core.sandbox.oslayer import (
     get_platform_backend,
     windows_runtime,
 )
-from core.sandbox.oslayer.bwrap import BubblewrapBackend, resolve_bwrap
-from core.sandbox.oslayer.seatbelt import SeatbeltBackend
-from core.sandbox.oslayer.windows_runtime import TEMP_ENV_KEYS, LabeledRoots, child_environment, root_key
-from core.sandbox.oslayer.windows_token import WindowsLowIntegrityBackend, build_plan, scratch_directory
+from core.workspace.sandbox.oslayer.bwrap import BubblewrapBackend, resolve_bwrap
+from core.workspace.sandbox.oslayer.paths import parents_between
+from core.workspace.sandbox.oslayer.seatbelt import SeatbeltBackend
+from core.workspace.sandbox.oslayer.windows_runtime import TEMP_ENV_KEYS, LabeledRoots, child_environment, root_key
+from core.workspace.sandbox.oslayer.windows_token import WindowsLowIntegrityBackend, build_plan, scratch_directory
 
 needs_seatbelt = pytest.mark.skipif(
     sys.platform != "darwin" or not os.path.exists("/usr/bin/sandbox-exec"),
@@ -61,7 +62,7 @@ def _roots(policy, tmp_path, access):
 
 def _bwrap_args(tmp_path, *, network=NetworkPolicy.ENABLED, sockets=(), **policy):
     policy.setdefault("writable_temp", False)
-    with patch("core.sandbox.oslayer.bwrap.resolve_bwrap", return_value="bwrap"):
+    with patch("core.workspace.sandbox.oslayer.bwrap.resolve_bwrap", return_value="bwrap"):
         launch = BubblewrapBackend().build(
             SandboxPolicy(filesystem=build_filesystem_policy(**policy), network=network),
             _context(tmp_path, local_sockets=tuple(sockets)),
@@ -95,12 +96,12 @@ def _seatbelt_for(tmp_path, *, network=NetworkPolicy.RESTRICTED, sockets=(), **p
 
 def _install_win_label_stub(monkeypatch, *, on_writable=None):
     calls: list[tuple[str, str]] = []
-    stub = types.ModuleType("core.sandbox.oslayer.win32.label")
+    stub = types.ModuleType("core.workspace.sandbox.oslayer.win32.label")
     for name in ("label_writable", "label_read_only", "label_readable", "label_no_read", "remove_label"):
         setattr(stub, name, lambda path, _name=name: calls.append((_name, path)))
     if on_writable is not None:
         stub.label_writable = on_writable
-    monkeypatch.setitem(sys.modules, "core.sandbox.oslayer.win32.label", stub)
+    monkeypatch.setitem(sys.modules, "core.workspace.sandbox.oslayer.win32.label", stub)
     monkeypatch.setattr(windows_runtime.process_state(), "IN_USE", Counter())
     return calls
 
@@ -202,7 +203,7 @@ def test_bwrap_hides_every_other_socket_when_the_network_is_restricted(tmp_path,
     render, docker, hidden = root / "render.sock", root / "docker.sock", state / "db.sock"
     for path in (render, docker, hidden):
         path.write_text("")
-    monkeypatch.setattr("core.sandbox.oslayer.bwrap._listening_sockets", lambda: [str(p) for p in (render, docker, hidden)])
+    monkeypatch.setattr("core.workspace.sandbox.oslayer.bwrap._listening_sockets", lambda: [str(p) for p in (render, docker, hidden)])
     grant = dict(writable_roots=[str(root / "ws")], denied_paths=[str(state)], sockets=[str(render)])
     args = _bwrap_args(tmp_path, network=NetworkPolicy.RESTRICTED, **grant)
     assert _mount_of(args, docker)[1:] == ("--ro-bind", "/dev/null")
@@ -213,7 +214,7 @@ def test_bwrap_hides_every_other_socket_when_the_network_is_restricted(tmp_path,
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc/net/unix")
 def test_listening_sockets_finds_a_bound_socket():
-    from core.sandbox.oslayer.bwrap import _listening_sockets
+    from core.workspace.sandbox.oslayer.bwrap import _listening_sockets
 
     server, path = _socket_server()
     try:
@@ -224,8 +225,8 @@ def test_listening_sockets_finds_a_bound_socket():
 
 def test_bwrap_prefers_the_system_copy_and_refuses_when_neither_exists(tmp_path):
     bundled = tmp_path / "bundled-bwrap"
-    which = patch("core.sandbox.oslayer.bwrap.shutil.which", return_value=None)
-    with which as found, patch("core.sandbox.oslayer.bwrap.bundled_bwrap_path", return_value=str(bundled)):
+    which = patch("core.workspace.sandbox.oslayer.bwrap.shutil.which", return_value=None)
+    with which as found, patch("core.workspace.sandbox.oslayer.bwrap.bundled_bwrap_path", return_value=str(bundled)):
         with pytest.raises(SandboxUnavailableError):
             BubblewrapBackend().build(SandboxPolicy(), PolicyContext())
         bundled.write_text("#!/bin/sh\n", encoding="utf-8")
@@ -406,7 +407,7 @@ def _capability_store(tmp_path):
 
 
 def test_only_skill_directories_of_the_capability_store_are_reopened(tmp_path, monkeypatch):
-    from core.sandbox.permissions import os_gate
+    from core.workspace.sandbox.permissions import os_gate
 
     caps, plugin_skill = _capability_store(tmp_path)
     monkeypatch.setenv("HUGAGENT_CAPS_ROOT", str(caps))
@@ -580,3 +581,10 @@ def test_every_supported_platform_has_a_backend(platform, expected):
 def test_an_unknown_platform_raises_rather_than_running_unconfined():
     with pytest.raises(SandboxUnavailableError):
         build_launch(SandboxPolicy(), PolicyContext(), platform="plan9")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="// is a network share on Windows")
+def test_a_path_with_a_double_leading_slash_has_a_finite_list_of_parents():
+    # normpath keeps ``//``, whose parent is itself and never the ``/`` the walk stops at.
+    assert parents_between("//srv/x", "/") == ("//", "//srv")
+    assert parents_between("/a/b/c", "/a") == ("/a/b",)

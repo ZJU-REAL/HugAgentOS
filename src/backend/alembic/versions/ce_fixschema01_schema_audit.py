@@ -16,8 +16,8 @@ import logging
 import sqlalchemy as sa
 from alembic import op
 
-from core.db.concurrent_indexes import create_indexes, drop_indexes
-from core.db.json_null_upgrade import clear_json_nulls
+from core.foundation.db.upgrades.concurrent_indexes import create_indexes, drop_indexes
+from core.foundation.db.upgrades.json_null_upgrade import clear_json_nulls
 
 revision = "ce_fixschema01"
 down_revision = "ce_0060"

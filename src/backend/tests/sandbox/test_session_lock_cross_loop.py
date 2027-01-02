@@ -9,7 +9,7 @@
 import asyncio
 
 import pytest
-from core.sandbox.providers.session_locks import SessionLockMixin
+from core.workspace.sandbox.providers.base import SessionLockMixin
 
 
 class _Provider(SessionLockMixin):
@@ -51,6 +51,6 @@ def test_each_event_loop_can_take_the_lock_and_is_serialized_by_it():
     [("opensandbox", "OpenSandboxProvider"), ("cube", "CubeSandboxProvider")],
 )
 def test_providers_use_the_shared_session_locks(module_name, class_name):
-    module = pytest.importorskip(f"core.sandbox.providers.{module_name}.provider")
+    module = pytest.importorskip(f"core.workspace.sandbox.providers.{module_name}.provider")
     provider = getattr(module, class_name)
     assert provider._get_session_lock is SessionLockMixin._get_session_lock

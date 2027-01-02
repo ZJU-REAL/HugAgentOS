@@ -11,7 +11,7 @@ from typing import Any, Dict, Optional, Protocol
 
 from sqlalchemy.orm import Session
 
-from core.infra.exceptions import BadRequestError, ResourceNotFoundError
+from core.foundation.infra.exceptions import BadRequestError, ResourceNotFoundError
 from core.capabilities.constants import KIND_MCP
 
 

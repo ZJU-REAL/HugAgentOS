@@ -211,6 +211,8 @@ export interface ChatState {
    *  doesn't exist, making chat.projectId the single source of truth — the next message is sent
    *  with project_id automatically. */
   bindChatProject: (chatId: string, projectId: string, projectName: string) => void;
+  /** 用户给对话换项目（null = 移出）：已开聊的先存到服务端，成功后才更新界面并提示。 */
+  moveChatToProject: (chatId: string, project: { projectId: string; projectName: string } | null) => Promise<void>;
   /** 混合架构：设置对话运行位置（'local' 本机 / undefined 云端）。仅未开聊的对话可改。 */
   setChatRunTarget: (chatId: string, target: 'local' | undefined) => void;
   unbindChatProject: (chatId: string) => void;

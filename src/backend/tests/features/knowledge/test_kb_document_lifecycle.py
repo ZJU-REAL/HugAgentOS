@@ -7,10 +7,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.auth.backend import UserContext
-from core.db.models import Artifact, UserShadow
-from core.infra.exceptions import BadRequestError, ResourceNotFoundError, ServiceUnavailableError
-from core.infra.time import utc_now
+from core.foundation.auth.backend import UserContext
+from core.foundation.db.models import Artifact, UserShadow
+from core.foundation.infra.exceptions import BadRequestError, ResourceNotFoundError, ServiceUnavailableError
+from core.foundation.infra.time import utc_now
 from features.knowledge import index_queue, vector_indexing
 from features.knowledge.api import kb_assets as asset_api
 from features.knowledge.api import kb_operations as ops
@@ -39,7 +39,7 @@ class _Storage:
 @pytest.fixture
 def storage(monkeypatch):
     storage = _Storage()
-    monkeypatch.setattr("core.files.storage.get_storage", lambda: storage)
+    monkeypatch.setattr("core.workspace.files.storage.get_storage", lambda: storage)
     monkeypatch.setattr(ops, "get_storage", lambda: storage)
     monkeypatch.setattr(asset_api, "get_storage", lambda: storage)
     return storage

@@ -15,19 +15,20 @@ from typing import Any, Optional
 from urllib.parse import quote
 
 from api.routes.file_archive import router as archive_router
-from core.auth.backend import UserContext, require_auth
-from core.config.local_mode import local_mode_enabled
-from core.db.engine import get_db
-from core.db.repository import AuditLogRepository
-from core.files.artifacts.lookup import find_artifact_item
-from core.files.content.office import find_libreoffice_binary
-from core.files.content.office_preview_cache import cached_office_pdf
-from core.files.edition import can_access_artifact_metadata
-from core.files.storage import get_storage
-from core.files.storage.local import LocalStorageBackend
-from core.files.storage.ranged import stored_file_response
-from core.infra.exceptions import StorageError
-from core.infra.proc import no_window_kwargs
+from core.foundation.auth.backend import UserContext, require_auth
+from core.foundation.config.local_mode import local_mode_enabled
+from core.foundation.db.engine import get_db
+from core.foundation.db.repository import AuditLogRepository
+from core.foundation.infra.exceptions import StorageError
+from core.foundation.infra.host_os.proc import no_window_kwargs
+from core.workspace.files.artifacts.local_reference import is_registered_reference
+from core.workspace.files.artifacts.lookup import find_artifact_item
+from core.workspace.files.content.office import find_libreoffice_binary
+from core.workspace.files.content.office_preview_cache import cached_office_pdf
+from core.workspace.files.edition import can_access_artifact_metadata
+from core.workspace.files.storage import get_storage
+from core.workspace.files.storage.local import LocalStorageBackend
+from core.workspace.files.storage.ranged import stored_file_response
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from features.desktop.api.local_file_actions import router as local_actions_router
@@ -94,7 +95,7 @@ def local_file_location(file_id: str, user: UserContext = Depends(require_auth()
     if meta.get("deleted"):
         raise HTTPException(status_code=404, detail="文件已移动或删除")
     _authorize_access(item=item, file_id=file_id, user=user, db=db, denied_action="file.open.denied")
-    if meta.get("source") == "local_project_reference":
+    if is_registered_reference(item):
         path = Path(item["path"])
         return {"path": str(path), "folder_path": str(path.parent)}
     storage = get_storage()

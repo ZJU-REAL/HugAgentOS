@@ -4,7 +4,7 @@ budgets, one-shot handoffs) get either one from deployment config."""
 import fakeredis.aioredis
 import pytest
 
-from core.infra.ephemeral import LocalEphemeralState, RedisEphemeralState
+from core.foundation.infra.ephemeral import LocalEphemeralState, RedisEphemeralState
 from tests.clock_support import FAKEREDIS_CLOCK_MODULE, FakeClock
 
 pytestmark = pytest.mark.asyncio
@@ -13,7 +13,7 @@ pytestmark = pytest.mark.asyncio
 @pytest.fixture
 def clock(monkeypatch):
     """Both backends judge TTLs by this clock, so a lapse needs no real wait."""
-    return FakeClock().install(monkeypatch, "core.infra.ephemeral", FAKEREDIS_CLOCK_MODULE)
+    return FakeClock().install(monkeypatch, "core.foundation.infra.ephemeral", FAKEREDIS_CLOCK_MODULE)
 
 
 @pytest.fixture(params=["local", "redis"])
@@ -21,8 +21,8 @@ def state(request, monkeypatch):
     if request.param == "local":
         return LocalEphemeralState()
     client = fakeredis.aioredis.FakeRedis(decode_responses=True, protocol=2)
-    monkeypatch.setattr("core.infra.ephemeral.get_redis", lambda **_kwargs: client)
-    monkeypatch.setattr("core.infra.ephemeral.redis_configured", lambda: True)
+    monkeypatch.setattr("core.foundation.infra.ephemeral.get_redis", lambda **_kwargs: client)
+    monkeypatch.setattr("core.foundation.infra.ephemeral.redis_configured", lambda: True)
     return RedisEphemeralState()
 
 

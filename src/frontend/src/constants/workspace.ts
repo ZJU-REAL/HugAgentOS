@@ -20,6 +20,6 @@ export const SORT_MAP: Record<SortKey, string> = {
 
 // ── 限制与超时 ──
 
-/** 我的空间列表每页条数（资源、收藏、文件夹内容）。后端对应 core/db/paging.py 的 DEFAULT_PAGE_SIZE；
+/** 我的空间列表每页条数（资源、收藏、文件夹内容）。后端对应 core/foundation/db/paging.py 的 DEFAULT_PAGE_SIZE；
  *  消费方：stores/mySpaceStore.ts。 */
 export const LIST_PAGE_SIZE = 20;

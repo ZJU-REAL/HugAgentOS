@@ -5,7 +5,7 @@ import hashlib
 import json
 
 import pytest
-from core.llm.tools import glob_scan
+from core.agent.tools.files import glob_scan
 
 
 def test_cursor_visits_each_file_once_without_reopening_finished_subtrees(tmp_path, monkeypatch):

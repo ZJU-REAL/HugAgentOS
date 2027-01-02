@@ -4,7 +4,7 @@
 
 > 本文是 Docker Compose 部署的全量环境变量参考。**无 Docker 一键安装**的本地模式变量（`DEPLOY_PROFILE=local` 等）由安装脚本自动写入，另见 [无 Docker 一键安装](quick-install.md) 与 `.env.example` 末尾的「无 Docker 本地模式」段。
 
-本文以 `.env.example` 与 `src/backend/core/config/settings.py` 为准，逐组列出全部环境变量。后端在进程启动时一次性读取环境（`settings` 单例），`.env` / `.env.<ENV>` 文件按「进程环境 > 环境专属文件 > 基础 `.env`」的优先级合并加载。`docker-compose.yml` 把 `.env` 变量注入各容器，部分变量在 compose 层另有默认值。
+本文以 `.env.example` 与 `src/backend/core/foundation/config/settings.py` 为准，逐组列出全部环境变量。后端在进程启动时一次性读取环境（`settings` 单例），`.env` / `.env.<ENV>` 文件按「进程环境 > 环境专属文件 > 基础 `.env`」的优先级合并加载。`docker-compose.yml` 把 `.env` 变量注入各容器，部分变量在 compose 层另有默认值。
 
 「版本」列：**CE** = 社区版即可用；**EE** = 商业版能力相关（功能边界见 [版本对比](../editions/overview.md)）。默认值列为 `.env.example` 示例值或代码内兜底值（标注「代码默认」）。
 
@@ -222,7 +222,6 @@ Config 管理台会分别保存 Dify、FastGPT、WeKnora 的 URL、API Key 与�
 | `OPENSANDBOX_POOL_MAX_TOTAL` | CE: `4`; full: `20` | 部署级沙箱名额（所有 worker、预热、使用中与评测实例），由 backend 共享名额账本执行；仅 backend 读取 |
 | `OPENSANDBOX_CREATE_CONCURRENCY` | `4` | 同时向控制器发起的创建数，保护 Docker daemon |
 | `OPENSANDBOX_ADMISSION_WAIT_S` | `30` | 交互式创建等待空闲名额的上限（秒）；对账后仍满才报“沙箱资源已满” |
-| `OPENSANDBOX_USER_HEADROOM` | `2` | 预热永不占用的名额数（不超过名额减 1） |
 | `OPENSANDBOX_SNAPSHOT_ENABLED` | `true` | 快照持久化总开关（idle 时 snapshot+kill，重连恢复） |
 | `OPENSANDBOX_SNAPSHOT_RETENTION_DAYS` | `7` | 快照保留天数（GC 周期清理） |
 
@@ -326,9 +325,9 @@ License 细节见 [License 机制](../editions/license.md)。
 | 功能 | 文件 |
 |---|---|
 | 变量样例（部署起点） | `.env.example` |
-| 集中式设置读取（唯一入口） | `src/backend/core/config/settings.py` |
+| 集中式设置读取（唯一入口） | `src/backend/core/foundation/config/settings.py` |
 | compose 层注入与默认值 | `docker-compose.yml`、`docker/sandbox/compose.cube.yml` |
-| 沙箱 provider 选择 | `src/backend/core/sandbox/`、`settings.py::SandboxSettings` |
+| 沙箱 provider 选择 | `src/backend/core/workspace/sandbox/`、`settings.py::SandboxSettings` |
 | 记忆设置 | `settings.py::MemorySettings`、`src/backend/core/memory/`（service.py / pipeline.py） |
 | 问题反馈 GitHub 配置 | `src/backend/edition_ee/services/system_config.py`、`feedback_service.py` |
 | License / 版本门面 | `settings.py::LicenseSettings / EditionSettings` |

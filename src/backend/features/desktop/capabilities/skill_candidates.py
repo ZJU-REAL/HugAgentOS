@@ -42,7 +42,7 @@ def builtin_candidates() -> List[Candidate]:
 def installation_candidate(inst: registry_types.Installation) -> Candidate:
     path = None
     if inst.ready:
-        from core.harness.capability_errors import CapabilityError
+        from core.foundation.harness.capability_errors import CapabilityError
         try:
             comp = store.get(KIND_SKILL, inst.profile_id, inst.key, inst.resolved_revision or "")
         except (CapabilityError, OSError):

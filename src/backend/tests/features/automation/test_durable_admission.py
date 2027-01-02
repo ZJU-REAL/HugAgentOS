@@ -7,7 +7,7 @@ from sqlalchemy import create_engine, event, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 
-from core.db.engine import Base
+from core.foundation.db.engine import Base
 from features.automation.admission import admit
 from features.automation.models import ScheduledTaskRun
 from features.automation.service import AutomationService

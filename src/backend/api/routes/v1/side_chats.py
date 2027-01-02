@@ -3,11 +3,11 @@
 from typing import Optional
 from uuid import UUID
 
-from core.auth.backend import UserContext, get_current_user
 from core.chat.schemas import QuotedFollowUpItem
-from core.chat.side_chats import SideChatError, SideChatService
-from core.db.engine import get_db
-from core.infra.responses import created_response, success_response
+from core.chat.sessions.side_chats import SideChatError, SideChatService
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.db.engine import get_db
+from core.foundation.infra.responses import created_response, success_response
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session

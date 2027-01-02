@@ -2,7 +2,7 @@
 import importlib.util
 from pathlib import Path
 from uuid import uuid4
-from core.infra.time import utc_now
+from core.foundation.infra.time import utc_now
 from features.automation.models import ScheduledTaskRun
 
 

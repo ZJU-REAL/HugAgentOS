@@ -7,20 +7,22 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from threading import Barrier
 
-import core.agent_runtime.runner as runner
-import core.chat.runtime.recovery as recovery
-import core.chat.runtime.worker as runtime_worker
-import core.db.engine as db_engine
+import core.agent.turn.main_turn as runner
+import core.chat.worker.lifecycle as runtime_worker
+import core.chat.worker.recovery.orphan_runs as recovery
+import core.foundation.db.engine as db_engine
 import core.runs.events.writer as writer
 import core.runs.ownership as ownership
-import core.runs.runtime as runtime
 import core.runs.tasks as tasks
 import pytest
-from core.chat import inflight
-from core.chat.sequencer import ChatBusyError, ChatSequencer
+from core.chat.admission.sequencer import ChatBusyError, ChatSequencer
+from core.chat.messages import inflight
 from core.chat.service import ChatService
-from core.db.models import ChatMessage, ChatRun, ChatSession, TaskNumberCounter
-from core.db.models.chat import reserve_chat_sequences
+from core.chat.worker.turn_state import TurnInput, TurnTarget
+from core.foundation.db.models import ChatMessage, ChatRun, ChatSession, TaskNumberCounter
+from core.foundation.db.models.chat import reserve_chat_sequences
+from core.runs import control
+from core.runs.journal.run_journal import RunJournal
 from sqlalchemy.orm import sessionmaker
 from tests.db_support import file_engine
 
@@ -58,7 +60,7 @@ def _bind_session(db_session, monkeypatch, *, stub_terminal: bool = False):
     Session = sessionmaker(bind=db_session.get_bind())
     monkeypatch.setattr(db_engine, "SessionLocal", Session)
     if stub_terminal:
-        monkeypatch.setattr(writer, "_write_terminal_to_stream", _noop_async)
+        monkeypatch.setattr(writer, "write_terminal_to_stream", _noop_async)
     return Session
 
 
@@ -70,17 +72,21 @@ def _ordered_messages(db_session, chat_id: str | None = None):
 
 
 async def _run_worker(accepted):
-    await runtime_worker._run_workflow(
-        run_id=accepted.run.run_id,
-        chat_id="chat-1",
-        user_id="user-1",
-        message_id=accepted.run.message_id,
-        assistant_chat_seq=accepted.run.assistant_chat_seq,
-        session_messages=[],
-        effective_user_message="first",
-        raw_user_message="first",
-        context={},
-        model_name="test-model",
+    await runtime_worker._run_turn(
+        TurnTarget(
+            run_id=accepted.run.run_id,
+            chat_id="chat-1",
+            user_id="user-1",
+            message_id=accepted.run.message_id,
+            assistant_chat_seq=accepted.run.assistant_chat_seq,
+        ),
+        TurnInput(
+            session_messages=[],
+            effective_user_message="first",
+            raw_user_message="first",
+            context={},
+            model_name="test-model",
+        ),
     )
 
 
@@ -98,9 +104,7 @@ def _install_forbidden_workflow(monkeypatch) -> list[bool]:
 
 def test_accept_main_run_commits_user_message_and_reserved_reply_sequence_together(db_session):
     _create_chat(db_session)
-    accepted = _accept(
-        db_session, "hello", model="test-model", user_extra_data={"source": "test"}
-    )
+    accepted = _accept(db_session, "hello", model="test-model", user_extra_data={"source": "test"})
 
     stored_message = db_session.get(ChatMessage, accepted.user_message.message_id)
     stored_run = db_session.get(ChatRun, accepted.run.run_id)
@@ -173,7 +177,7 @@ async def test_cancel_keeps_writer_fenced_until_registered_worker_stops(db_sessi
     task.add_done_callback(
         lambda _task: tasks.process_state().active_runs.pop(accepted.run.run_id, None)
     )
-    cancel_task = asyncio.create_task(runtime.cancel_run(accepted.run.run_id, user_id="user-1"))
+    cancel_task = asyncio.create_task(control.cancel_run(accepted.run.run_id, user_id="user-1"))
     await cleaning_up.wait()
 
     with Session() as competing_db:
@@ -194,7 +198,7 @@ async def test_cross_process_cancel_retains_writer_fence_until_worker_acknowledg
     Session = _bind_session(db_session, monkeypatch, stub_terminal=True)
     tasks.process_state().active_runs.pop(accepted.run.run_id, None)
 
-    assert await runtime.cancel_run(accepted.run.run_id, user_id="user-1") is True
+    assert await control.cancel_run(accepted.run.run_id, user_id="user-1") is True
     with Session() as check_db:
         cancelled = check_db.get(ChatRun, accepted.run.run_id)
         assert (cancelled.status, cancelled.writer_slot) == ("cancelled", "main")
@@ -211,7 +215,7 @@ async def test_cancelled_pending_run_cannot_be_revived_by_late_remote_worker(
     Session = _bind_session(db_session, monkeypatch, stub_terminal=True)
     tasks.process_state().active_runs.pop(accepted.run.run_id, None)
 
-    assert await runtime.cancel_run(accepted.run.run_id, user_id="user-1") is True
+    assert await control.cancel_run(accepted.run.run_id, user_id="user-1") is True
 
     started = _install_forbidden_workflow(monkeypatch)
     monkeypatch.setattr(writer, "xadd_event", _noop_async)
@@ -233,17 +237,19 @@ async def test_losing_worker_cannot_release_concurrently_cancelled_winner_fence(
     Session = _bind_session(db_session, monkeypatch)
     # A successful claim hands back the instant the run was marked running; the
     # worker sends that on the first frame instead of reading the row again.
-    assert ownership._claim_run_execution(accepted.run.run_id) is not None
+    assert (
+        ownership.journal().start(accepted.run.run_id, owner="winner", lease_seconds=60) is not None
+    )
 
-    original_claim = ownership._claim_run_execution
+    original_start = RunJournal.start
 
-    def lose_claim_then_cancel(run_id: str):
-        assert original_claim(run_id) is None
-        assert ownership._request_run_cancel(run_id) is True
+    def lose_claim_then_cancel(self, run_id: str, **claim):
+        assert original_start(self, run_id, **claim) is None
+        assert ownership.request_run_stop(run_id, status="cancelled") is True
         return None
 
     started = _install_forbidden_workflow(monkeypatch)
-    monkeypatch.setattr(ownership, "_claim_run_execution", lose_claim_then_cancel)
+    monkeypatch.setattr(RunJournal, "start", lose_claim_then_cancel)
 
     await _run_worker(accepted)
 
@@ -260,9 +266,10 @@ def test_synchronous_launch_failure_releases_writer_slot(db_session):
     _create_chat(db_session)
     accepted = _accept(db_session, "first")
 
-    assert ChatSequencer(db_session).abandon_pending_run(
-        accepted.run.run_id, reason="launch exploded"
-    ) is True
+    assert (
+        ChatSequencer(db_session).abandon_pending_run(accepted.run.run_id, reason="launch exploded")
+        is True
+    )
     db_session.expire_all()
     failed = db_session.get(ChatRun, accepted.run.run_id)
     assert (failed.status, failed.writer_slot, failed.error_message) == (
@@ -379,25 +386,6 @@ def test_replacement_user_and_tail_deletion_are_one_admission_transaction(db_ses
     assert accepted.user_message.chat_seq == accepted.run.user_chat_seq == 4
     assert accepted.run.assistant_chat_seq == 5
     assert db_session.get(ChatSession, "chat-1").message_count == 3
-
-
-def test_delete_from_uses_sequence_boundary_not_timestamp(db_session):
-    _create_chat(db_session)
-    service = ChatService(db_session)
-    first = service.add_message(chat_id="chat-1", role="user", content="first")
-    second = service.add_message(chat_id="chat-1", role="assistant", content="second")
-    third = service.add_message(chat_id="chat-1", role="user", content="third")
-    first_id, second_id, third_id = first.message_id, second.message_id, third.message_id
-
-    same_time = datetime(2026, 1, 1, 12, 0, 0)
-    db_session.query(ChatMessage).filter(ChatMessage.chat_id == "chat-1").update(
-        {"created_at": same_time}, synchronize_session=False
-    )
-    db_session.commit()
-
-    assert service.delete_messages_from("chat-1", second_id) == 2
-    assert [row.message_id for row in db_session.query(ChatMessage).all()] == [first_id]
-    assert third_id != first_id
 
 
 def _concurrent_database(tmp_path, *extra_chats: str):

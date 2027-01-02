@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from features.knowledge.models import KBDocument, KBSpace
-from core.db.models import UserShadow
+from core.foundation.db.models import UserShadow
 from features.knowledge import index_queue
 from tests.features.knowledge.kb_vector_support import kb_document
 

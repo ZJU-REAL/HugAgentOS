@@ -10,9 +10,9 @@ The whole system honors one core promise: **no memory I/O ever blocks the SSE ho
 
 | Layer | Name | Storage | Injection point | Implementation |
 |---|---|---|---|---|
-| L1 | Profile | DB (bounded markdown, 1500-char default cap) | Frozen into context at session start | `core/memory/profile.py` |
-| L2 | Procedures | Milvus vector store (collection `hugagent_memories`) | Top-K similarity retrieval at session start | `core/memory/service.py` (mem0 wrapper) |
-| L3 | Graph | Neo4j (optional, `MEM0_GRAPH_ENABLED=true`) | Entity-aware on-demand retrieval | `core/memory/graph.py` (local Neo4j adapter) |
+| L1 | Profile | DB (bounded markdown, 1500-char default cap) | Frozen into context at session start | `core/memory/profile/service.py` |
+| L2 | Procedures | Milvus vector store (collection `hugagent_memories`) | Top-K similarity retrieval at session start | `core/memory/vector/` (mem0 wrapper) |
+| L3 | Graph | Neo4j (optional, `MEM0_GRAPH_ENABLED=true`) | Entity-aware on-demand retrieval | `core/memory/graph/store.py` (local Neo4j adapter) |
 | — | Session working set | `chats.metadata.session_memory` | Within a single session | per-session task working set |
 | — | Audit side channel (Enterprise Edition, EE) | DB table `memory_audit` | Side-recorded on every read/write | `core/memory/audit.py` |
 
@@ -27,13 +27,13 @@ api/routes/v1/chats/__init__.py
   · project chats read projects.metadata instead (team projects scope = "team:<team_id>")
   │
   ▼
-orchestration/workflow.py
+core/agent/turn/main_turn.py
   ├─► open_session_memory()                ← session-scoped: when this chat already
   │     │                                     has a frozen block, **no search is issued**
   │     └─ first turn only: launch_memory_retrieval() background task, returns immediately
-  │          └─ core/memory/service.retrieve_memories()
+  │          └─ core/memory/recall/retrieve.retrieve_memories_structured()
   │               ├─ mem0.Memory.search() → Milvus vector search
-  │               └─ core/memory/graph.py → optional Neo4j relation search
+  │               └─ core/memory/graph/store.py → optional Neo4j relation search
   │
   ├─► resolve_session_memory()             ← later turns replay the stored snapshot;
   │     │                                     only the first turn assembles a block
@@ -58,7 +58,7 @@ orchestration/workflow.py
   │
   ▼  after SSE closes (the user never waits)
 save_memories_background()
-  └─ core/memory/pipeline.schedule_post_response_tasks()
+  └─ core/memory/writing/pipeline.schedule_post_response_tasks()
        · commits a MemoryOutbox pipeline row before returning
        · leased worker resumes pending/retry rows after restart; failures retry/quarantine
        · global semaphore caps worker concurrency (default 8)
@@ -68,11 +68,11 @@ save_memories_background()
        · sanitizer gate → write L1/L2/L3/session → audit side channel
 ```
 
-The integration layer for retrieval and injection lives in `src/backend/core/agent_runtime/integrations/memory.py`. mem0's LLM / embedder / Milvus / reranker configuration is assembled in `src/backend/core/memory/service.py`, while Neo4j graph reads and writes live in `src/backend/core/memory/graph.py`. Model configs are resolved from the DB roles `memory` / `embedding` first, falling back to environment variables.
+The integration layer for retrieval and injection lives in `src/backend/core/agent/turn/memory/retrieval.py`. mem0's LLM / embedder / Milvus / reranker configuration is assembled in `src/backend/core/memory/vector/client.py`, while Neo4j graph reads and writes live in `src/backend/core/memory/graph/store.py`. Model configs are resolved from the DB roles `memory` / `embedding` first, falling back to environment variables.
 
 ## Write pipeline and extractors
 
-Writes happen only when the user has explicitly enabled `memory_write_enabled` (first gate in `save_memories_background()`, second gate inside `schedule_post_response_tasks()`). Pipeline properties (`core/memory/pipeline.py`):
+Writes happen only when the user has explicitly enabled `memory_write_enabled` (first gate in `save_memories_background()`, second gate inside `schedule_post_response_tasks()`). Pipeline properties (`core/memory/writing/pipeline.py`):
 
 - **Durable admission**: `schedule_post_response_tasks()` is synchronous and commits a database Outbox row before returning; the low-latency path only wakes the lifecycle-owned worker, while startup owns recovery;
 - **Lease and idempotency**: Outbox states are `pending/processing/succeeded/retry/quarantined`; `message_id + layer + candidate_hash` deduplicates admission. L2/L3 persist the candidate id as an effect receipt. L2 recovery uses an exact Strong-consistency JSON receipt query instead of a capped `top_k` scan; database advisory lanes order external L2 effects per scope, and receipts from multiple rules in one candidate are merged locally. Crash replay therefore cannot append or reinforce twice; expired leases are reclaimable and failures use backoff;
@@ -80,15 +80,15 @@ Writes happen only when the user has explicitly enabled `memory_write_enabled` (
 - **One long-term write seam**: post-response writes, profile compaction, and interactive L1/L2 edits all commit Outbox rows before touching long-term storage;
 - **Bounded concurrency**: a global `asyncio.Semaphore` (`MEMORY_BG_MAX_CONCURRENCY`, default 8);
 - **Milvus circuit breaker**: after N consecutive failures (default 3) the breaker opens for 60 seconds; retrieval and write paths share the same `milvus_breaker`;
-- **Extractor routing** (`core/memory/extractors/router.py`): keyword cues keep short `identity` and `preference` statements from being missed, while substantive turns nominate both as well; `task` remains gated by explicit task cues; **`procedural` has no keyword gate** and runs on every substantive turn (user ≥ 8 chars, assistant ≥ 30 chars) — a convention is stated in whatever words the user happened to use, so a regex deciding "no procedure here" before the model reads the turn drops them silently and invisibly. An empty classification skips all LLM calls entirely.
-- **Multi-turn correction retention** (`core/memory/trajectory.py`): the post-response pipeline reads at most eight recent messages from the current chat. Both “explicit assistant failure → user method change → later success” and “assistant produced a result → user explicitly corrected the prior method → later success” deterministically retain the `procedural` candidate. The LLM gate cannot erase these result-verified lessons; if the general procedure extractor still returns empty, only this rare signal gets one focused failure-recovery extraction retry. Bare retries, assistant-only “lessons,” and suggestions without success evidence do not trigger it.
+- **Extractor routing** (`core/memory/writing/router.py`): keyword cues keep short `identity` and `preference` statements from being missed, while substantive turns nominate both as well; `task` remains gated by explicit task cues; **`procedural` has no keyword gate** and runs on every substantive turn (user ≥ 8 chars, assistant ≥ 30 chars) — a convention is stated in whatever words the user happened to use, so a regex deciding "no procedure here" before the model reads the turn drops them silently and invisibly. An empty classification skips all LLM calls entirely.
+- **Multi-turn correction retention** (`core/memory/writing/trajectory.py`): the post-response pipeline reads at most eight recent messages from the current chat. Both “explicit assistant failure → user method change → later success” and “assistant produced a result → user explicitly corrected the prior method → later success” deterministically retain the `procedural` candidate. The LLM gate cannot erase these result-verified lessons; if the general procedure extractor still returns empty, only this rare signal gets one focused failure-recovery extraction retry. Bare retries, assistant-only “lessons,” and suggestions without success evidence do not trigger it.
 - **Gate failure is not approval**: explicit “remember” requests and verified corrections bypass the LLM judge. Other candidates retry on timeout or malformed output and become `quarantined` after the configured limit instead of failing open into broader writes.
 - **Profile CAS and effect receipts**: each L1 commit increments `revision`; normal updates and compaction compare revisions, and a conflicting compaction reloads and recomputes from the newest profile instead of overwriting concurrent fields. The result of each Outbox effect is stored atomically with the profile, so crash recovery does not mutate it or call the compaction model twice.
 - **L2 stores procedures, not facts**: a fact starts decaying the moment it is written, so remembering it makes the system confidently recall a stale number instead of looking the current one up. What survives repetition — and what a skill can be compiled from — is how work gets done. There is no fact extractor and no fallback path.
 - **L3 stores stable relationships, not procedures**: its extractor accepts user-asserted or user-confirmed affiliation, responsibility, dependency, use, composition, alias, and classification relationships. Volatile measurements, status, news, and one-off instructions never enter the graph. Repeated observations reinforce the same edge by increasing `seen_count` and refreshing `last_seen_at` instead of creating duplicates.
 - **Writes bypass mem0's own inference**: every write passes `infer=False`. By default mem0 re-judges the text with its generic fact-extraction prompt and can silently discard an already-distilled rule, which surfaces as "the write succeeded and stored nothing" — no error in the log, no entry on the card.
 
-> mem0ai 2.x removed graph-store support from the open-source `Memory` class. The project no longer passes an ignored `graph_store` configuration to mem0; `core/memory/graph.py` uses the existing `neo4j` driver for L3 persistence, retrieval, exact-edge reinforcement, and deletion.
+> mem0ai 2.x removed graph-store support from the open-source `Memory` class. The project no longer passes an ignored `graph_store` configuration to mem0; `core/memory/graph/store.py` uses the existing `neo4j` driver for L3 persistence, retrieval, exact-edge reinforcement, and deletion.
 
 ## Sanitizer gate
 
@@ -99,7 +99,7 @@ Everything destined for memory storage first passes through `core/memory/sanitiz
 | `CLASSIFIED_TERMS` | **Write rejected** (the whole entry is dropped) | 机密 / 秘密 / 绝密 / 内部资料 / Confidential / NDA, etc. |
 | `REDACT_PATTERNS` | Replaced with `[REDACTED:<name>]` but still written | national ID, phone number, email, bank card, API keys, JWTs, official document numbers, customer IDs, intranet URLs |
 
-Rules are runtime-extensible: the DB table `memory_sanitizer_rules` (ORM: `core/db/models/memory.py::MemorySanitizerRule`) supports adding / disabling rules with `rule_type` of `redact` / `classified` / `disable_redact` / `disable_classified`, behind a 5-minute TTL cache; admin changes take effect immediately via `invalidate_rules_cache()`. If the DB is unavailable the system falls back silently to the hardcoded rules.
+Rules are runtime-extensible: the DB table `memory_sanitizer_rules` (ORM: `core/foundation/db/models/memory.py::MemorySanitizerRule`) supports adding / disabling rules with `rule_type` of `redact` / `classified` / `disable_redact` / `disable_classified`, behind a 5-minute TTL cache; admin changes take effect immediately via `invalidate_rules_cache()`. If the DB is unavailable the system falls back silently to the hardcoded rules.
 
 ## Memory auditing (Enterprise Edition, EE)
 
@@ -140,7 +140,7 @@ Two independent toggles, both stored in `users_shadow.metadata` (ORM column `ext
 | `memory_enabled` | Persistent memory **read**: inject the frozen block at session start | `false` |
 | `memory_write_enabled` | **Write**: extract and save memories after each conversation | `false` |
 
-Project chats get their own scope: personal projects and the default workspace use the real `user_id`, while team projects use `scope_user_id = "team:<team_id>"` — all team members write into the same mem0 bucket for shared recall, with the real author preserved in `metadata.author_user_id` (see `core/agent_runtime/integrations/memory.py::save_memories_background` and `api/routes/v1/memories.py::list_memories`). Project-level toggles live in `projects.metadata` (`memory_enabled` / `memory_write_enabled`, defaulting to `true` inside a project); see [Projects & MySpace](./projects-myspace.md).
+Project chats get their own scope: personal projects and the default workspace use the real `user_id`, while team projects use `scope_user_id = "team:<team_id>"` — all team members write into the same mem0 bucket for shared recall, with the real author preserved in `metadata.author_user_id` (see `core/agent/turn/memory/retrieval.py::save_memories_background` and `api/routes/v1/memories.py::list_memories`). Project-level toggles live in `projects.metadata` (`memory_enabled` / `memory_write_enabled`, defaulting to `true` inside a project); see [Projects & MySpace](./projects-myspace.md).
 
 ## Frontend memory center
 
@@ -211,30 +211,30 @@ RERANKER_MODEL=...
 RERANKER_API_KEY=...
 ```
 
-See the [environment variable reference](../deployment/environment-variables.md) for the full list. Settings are defined in `src/backend/core/config/settings.py::MemorySettings`.
+See the [environment variable reference](../deployment/environment-variables.md) for the full list. Settings are defined in `src/backend/core/foundation/config/settings.py::MemorySettings`.
 
 ## Source map
 
 | Path | Responsibility |
 |---|---|
 | `src/backend/core/memory/__init__.py` | Layered memory package entry and public API |
-| `src/backend/core/memory/service.py` | mem0 config and async wrappers (Milvus / reranker), plus L3 retrieval merge |
-| `src/backend/core/memory/graph.py` | L3 Neo4j relation persistence, reinforcement, retrieval, and deletion |
-| `src/backend/core/memory/profile.py` | L1 profile: get / patch / compact / delete |
-| `src/backend/core/memory/profile_store.py` | L1 revision CAS and effect-receipt store |
+| `src/backend/core/memory/vector/client.py`, `src/backend/core/memory/recall/retrieve.py` | mem0 config and async wrappers (Milvus / reranker), plus L3 retrieval merge |
+| `src/backend/core/memory/graph/store.py` | L3 Neo4j relation persistence, reinforcement, retrieval, and deletion |
+| `src/backend/core/memory/profile/service.py` | L1 profile: get / patch / compact / delete |
+| `src/backend/core/memory/profile/store.py` | L1 revision CAS and effect-receipt store |
 | `src/backend/core/memory/outbox/__init__.py` | Durable admission, leases, retry/quarantine, extraction checkpoints, atomic settlement |
-| `src/backend/core/memory/effect_lane.py` | Per-scope L2 ordering via PostgreSQL advisory locks / SQLite local locks |
-| `src/backend/core/memory/executor.py` | Cancellation-safe bridge that waits for real threaded effects before lease release |
-| `src/backend/core/memory/pipeline.py` | Outbox admission seam, semaphore, Milvus circuit breaker |
-| `src/backend/core/memory/trajectory.py` | Bounded recent chat trajectory and failure → method change → success detection |
-| `src/backend/core/memory/extractors/` | identity / preference / task / procedural / graph extractors + router |
+| `src/backend/core/memory/outbox/effect_lane.py` | Per-scope L2 ordering via PostgreSQL advisory locks / SQLite local locks |
+| `src/backend/core/foundation/infra/concurrency/background.py` | Cancellation-safe bridge that waits for real threaded effects before lease release |
+| `src/backend/core/memory/writing/pipeline.py` | Outbox admission seam, semaphore, Milvus circuit breaker |
+| `src/backend/core/memory/writing/trajectory.py` | Bounded recent chat trajectory and failure → method change → success detection |
+| `src/backend/core/memory/writing/extractors/` | identity / preference / task / procedural / graph extractors + router |
 | `src/backend/core/memory/sanitizer.py` | Sanitizer gate (hardcoded + DB-managed rules) |
 | `src/backend/core/memory/audit.py` | Audit side channel (Enterprise Edition, EE) |
 | `src/backend/core/memory/context.py` | `MemoryContext` and workspace / layer resolution |
-| `src/backend/core/agent_runtime/integrations/memory.py` | Retrieval launch, frozen-block assembly and injection, save delegation |
-| `src/backend/core/agent_runtime/runner.py` | Main orchestration: memory hook wiring |
+| `src/backend/core/agent/turn/memory/retrieval.py` | Retrieval launch, frozen-block assembly and injection, save delegation |
+| `src/backend/core/agent/turn/main_turn.py` | Main orchestration: memory hook wiring |
 | `src/backend/api/routes/v1/memories.py` | `/v1/memories` management API |
-| `src/backend/core/db/models/memory.py` | `ProfileMemory`, `MemoryOutbox`, and `MemorySanitizerRule` ORM |
+| `src/backend/core/foundation/db/models/memory.py` | `ProfileMemory`, `MemoryOutbox`, and `MemorySanitizerRule` ORM |
 | `src/backend/edition_ee/db/models/memory.py` | `MemoryAudit` ORM (EE only) |
 | `src/frontend/src/components/memory/MemoryMenu.tsx` | Memory switches and clear menu |
 | `src/frontend/src/components/memory/FactsList.tsx` | L2 procedure list component (editable) |

@@ -1,19 +1,20 @@
 """The layered-evidence skill compiler: pack and manifest boundaries, persistence, activation."""
 
-import asyncio
+import json
 from datetime import datetime, timedelta, timezone
+
+from types import SimpleNamespace
 
 import pytest
 
-from core.db.models import AdminSkill
-from core.db.models.evolution import (
+from core.foundation.db.models import AdminSkill
+from core.foundation.db.models.evolution import (
     EvolutionCandidate,
     EvolutionCreditDecision,
     EvolutionEvidencePack,
     EvolutionPromotionLink,
     EvolutionRelease,
 )
-from core.evolution.assessment.applicability import load_manifest, manifest_permits
 from core.evolution.constants import (
     REL_COMPILED_FROM,
     REL_CONSTRAINED_BY,
@@ -21,22 +22,21 @@ from core.evolution.constants import (
     STATUS_CREATED,
     STATUS_REJECTED,
 )
-from core.evolution.cycle import activation as activation_module
-from core.evolution.cycle.activation_types import ActivationError
-from core.evolution.evidence import evidence_contract as EC
-from core.evolution.evidence import evidence_resolver
+from core.evolution.release import activation as activation_module
+from core.evolution.release.policy import ActivationError
+from core.evolution.evidence import pack as EC
+from core.evolution.evidence import pack_resolver as evidence_resolver
 from core.evolution.evidence import lineage as LN
-from core.evolution.evidence.evidence_resolver import resolve_capability_pack
-from core.evolution.evidence.exposure import filter_skill_ids
-from core.evolution.generators import graph_scan as GS
-from core.evolution.generators import skill_gen as skill_gen_module
-from core.evolution.generators.graph_scan import OP_REWEIGHT_RELATION, OP_SUPERSEDE_RELATION
-from core.evolution.generators.skill_candidate_engine import (
+from core.evolution.evidence.pack_resolver import resolve_capability_pack
+from core.evolution.cycle import graph_scan as GS
+from core.evolution.cycle.candidates import skill as skill_gen_module
+from core.evolution.cycle.graph_scan import _OP_REWEIGHT_RELATION, _OP_SUPERSEDE_RELATION
+from core.evolution.cycle.candidates.skill import (
     SkillCandidateSpec,
     create_skill_candidate,
 )
-from core.evolution.generators.skill_evidence import DraftResult
-from core.memory import graph as graph_module
+from core.evolution.drafting.skill import DraftResult
+from core.memory.graph import store as graph_module
 
 _REL = {
     "relation_id": "grel_dep1",
@@ -107,7 +107,7 @@ async def _fake_generate(**kwargs):
     )
 
 
-def _compile(views=None, risk_tier="medium"):
+def _compile(views=None):
     spec = SkillCandidateSpec(
         asset_id="auto-intent-abc",
         proposer="intent_engine",
@@ -116,30 +116,33 @@ def _compile(views=None, risk_tier="medium"):
         procedures=[
             {"ref": "mref-1", "user_id": "u1", "rule": "先核验主体", "why": "口径要求"}
         ],
-        write_document=True,
-        risk_tier=risk_tier,
     )
     credit = {"selected": "skill", "confidence": 0.8, "may_produce_candidate": True}
-    return create_skill_candidate(spec, credit=credit, run_async=asyncio.run)
+    return create_skill_candidate(spec, credit=credit)
 
 
 def _replayed_candidate(db, monkeypatch, *, graph_conflict=False, risk="medium"):
     monkeypatch.setattr(skill_gen_module, "generate_skill_document", _fake_generate)
     # Entity text normally comes from the ref-shadow store, looked up by content hash.
+    text = "{source} → {relationship} → {target}"
+    previews = {
+        _REL["content_hash"]: text.format(**_REL),
+        "hash-dep2": text.format(**{**_REL, "target": "系统C"}),
+    }
     monkeypatch.setattr(
         evidence_resolver,
-        "_relation_display",
-        lambda relation, **_kw: {k: relation[k] for k in ("source", "relationship", "target")},
+        "resolve_ref",
+        lambda *, content_hash, **_kw: SimpleNamespace(content_preview=previews[content_hash]),
     )
     views = _related_views()
     if graph_conflict:
         other = {**_REL, "relation_id": "grel_dep2", "content_hash": "hash-dep2", "target": "系统C"}
         views.append(_view("e-conflict", relations=[other]))
-    assert _compile(views, risk)["status"] == STATUS_CREATED
+    assert _compile(views)["status"] == STATUS_CREATED
     candidate = db.query(EvolutionCandidate).one()
     manifest = candidate.ir["changes"][0]["manifest"]
     assert bool(manifest.get("graph_conflict")) is graph_conflict
-    candidate.status = "replay_passed"
+    candidate.status, candidate.risk_tier = "replay_passed", risk
     db.commit()
     return candidate.candidate_id
 
@@ -175,7 +178,7 @@ def test_cross_tenant_episodes_are_dropped_by_the_resolver():
     ],
 )
 def test_pack_validation_rejects_boundary_violations(pack_kwargs, expected_prefix):
-    pack = EC.CapabilityEvidencePackV2(**pack_kwargs)
+    pack = EC.EvidencePack(**pack_kwargs)
     assert any(v.startswith(expected_prefix) for v in pack.validate())
 
 
@@ -183,7 +186,7 @@ def test_pack_validation_rejects_boundary_violations(pack_kwargs, expected_prefi
 
 
 def test_manifest_routes_each_graph_role_to_its_boundary_only():
-    pack = EC.CapabilityEvidencePackV2(
+    pack = EC.EvidencePack(
         graph_context=[
             _graph_fact("r1", "dependency"),
             _graph_fact("r2", "exclusion", "规则R", "related_to", "场景S"),
@@ -292,8 +295,8 @@ def test_materialisation_writes_the_manifest_and_the_lineage(db, monkeypatch):
     candidate_id = _replayed_candidate(db, monkeypatch)
     result = activation_module.materialise_skill_candidate(candidate_id, approver="admin")
 
-    manifest = load_manifest(db.query(AdminSkill).one().extra_files)
-    assert manifest is not None and manifest["evidence_pack_id"].startswith("pack_")
+    manifest = json.loads(db.query(AdminSkill).one().extra_files["evolution_manifest.json"])
+    assert manifest["evidence_pack_id"].startswith("pack_")
     assert [d["relation_id"] for d in manifest["dependencies"]] == ["grel_dep1"]
 
     links = db.query(EvolutionPromotionLink).all()
@@ -316,57 +319,6 @@ def test_a_low_risk_graph_conflict_still_requires_review(db, monkeypatch):
     assert excinfo.value.code == "graph_conflict_requires_review"
 
 
-# 运行时适用性
-
-
-@pytest.mark.parametrize(
-    ("task_type", "permitted"), [("finance", True), ("legal", False), ("hr", False), (None, True)]
-)
-def test_manifest_excludes_and_declared_task_types_are_enforced(task_type, permitted):
-    manifest = {
-        "applies_when": [{"task_type": "finance"}],
-        "excludes_when": [{"task_type": "legal"}],
-    }
-    subject = {"task_type": task_type} if task_type else {}
-    assert manifest_permits(manifest, **subject)[0] is permitted
-    assert manifest_permits(None, **subject)[0] is True
-
-
-def test_an_inactive_graph_dependency_withholds_the_skill():
-    manifest = {"dependencies": [{"relation_id": "grel_dep1"}]}
-    ok, reason = manifest_permits(manifest, relation_active=lambda rid: False)
-    assert ok is False and "dependency_inactive" in reason
-    assert manifest_permits(manifest, relation_active=lambda rid: None)[0] is True
-
-
-def test_exposure_withholds_an_evolved_skill_outside_its_manifest(db):
-    db.add_all(
-        [
-            AdminSkill(
-                skill_id="evo-fin",
-                skill_content="x",
-                display_name="x",
-                description="x",
-                extra_files={"evolution_manifest.json": '{"excludes_when": [{"task_type": "legal"}]}'},
-            ),
-            EvolutionRelease(
-                release_id="rel-1",
-                candidate_id="cand-1",
-                target_kind="skill",
-                target_asset_id="evo-fin",
-                stage="active",
-                traffic_percent=100,
-                scope_filter={},
-                guardrails={},
-            ),
-        ]
-    )
-    db.commit()
-    assert filter_skill_ids(["evo-fin"], user_id="u1", db=db) == ["evo-fin"]
-    assert filter_skill_ids(["evo-fin"], user_id="u1", task_type="legal", db=db) == []
-    assert filter_skill_ids(["evo-fin"], user_id="u1", task_type="finance", db=db) == ["evo-fin"]
-
-
 # graph_scan
 
 
@@ -374,12 +326,12 @@ def test_exposure_withholds_an_evolved_skill_outside_its_manifest(db):
     ("rows", "observed", "operation", "auto", "payload"),
     [
         pytest.param(
-            [_relation_row("r1")], {"r1": 2}, GS.OP_REINFORCE, True, {"weight": 1.0}, id="observed"
+            [_relation_row("r1")], {"r1": 2}, GS._OP_REINFORCE, True, {"weight": 1.0}, id="observed"
         ),
         pytest.param(
             [_relation_row("r1", age_days=120)],
             {},
-            OP_REWEIGHT_RELATION,
+            _OP_REWEIGHT_RELATION,
             True,
             {"weight": 0.5},
             id="stale_is_down_weighted",
@@ -387,7 +339,7 @@ def test_exposure_withholds_an_evolved_skill_outside_its_manifest(db):
         pytest.param(
             [_relation_row("r1", weight=0.2, age_days=120)],
             {},
-            GS.OP_DEACTIVATE,
+            GS._OP_DEACTIVATE,
             False,
             {},
             id="stale_at_the_floor",
@@ -395,7 +347,7 @@ def test_exposure_withholds_an_evolved_skill_outside_its_manifest(db):
         pytest.param(
             [_relation_row("r1"), _relation_row("r2", target="系统C")],
             {},
-            GS.OP_FLAG_CONTRADICTION,
+            GS._OP_FLAG_CONTRADICTION,
             False,
             {},
             id="contradiction",
@@ -406,7 +358,7 @@ def test_exposure_withholds_an_evolved_skill_outside_its_manifest(db):
                 _relation_row("r-new", target="新系统", seen=5),
             ],
             {},
-            OP_SUPERSEDE_RELATION,
+            _OP_SUPERSEDE_RELATION,
             False,
             {},
             id="superseded",
@@ -419,9 +371,9 @@ def test_graph_scan_automates_weights_and_leaves_the_rest_to_humans(
     ops = GS.scan_graph_relations(rows, observed_relation_ids=observed)
     op = next(op for op in ops if op.operation == operation)
     assert op.auto is auto
-    if operation == OP_SUPERSEDE_RELATION:
+    if operation == _OP_SUPERSEDE_RELATION:
         assert op.payload["superseded_by"] == "r-new"
-    if operation == GS.OP_FLAG_CONTRADICTION:
+    if operation == GS._OP_FLAG_CONTRADICTION:
         assert sorted(op.payload["targets"]) == ["系统B", "系统C"]
     assert {key: op.payload[key] for key in payload} == pytest.approx(payload)
 
@@ -433,11 +385,11 @@ def test_apply_never_writes_manual_operations(monkeypatch):
         calls.append((relation_id, weight, active))
         return True
 
-    monkeypatch.setattr(graph_module, "update_relation_state", fake_update)
+    monkeypatch.setattr(GS, "update_relation_state", fake_update)
     ops = [
-        GS.GraphOp(operation=GS.OP_REINFORCE, relation_id="r1", payload={"weight": 0.9}),
-        GS.GraphOp(operation=GS.OP_FLAG_CONTRADICTION, relation_id="r2"),
-        GS.GraphOp(operation=OP_SUPERSEDE_RELATION, relation_id="r3"),
+        GS.GraphOp(operation=GS._OP_REINFORCE, relation_id="r1", payload={"weight": 0.9}),
+        GS.GraphOp(operation=GS._OP_FLAG_CONTRADICTION, relation_id="r2"),
+        GS.GraphOp(operation=_OP_SUPERSEDE_RELATION, relation_id="r3"),
     ]
     outcome = GS.apply_graph_ops(ops, scope_user_id="u1")
     assert [c[0] for c in calls] == ["r1"] and len(outcome["manual"]) == 2

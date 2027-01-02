@@ -1,17 +1,17 @@
 """Resolve and freeze user-selected capability revisions."""
 
 from __future__ import annotations
-from features.desktop.capabilities import skill_account
-from features.desktop.capabilities import skill_hashes
-from features.desktop.capabilities import skills
 
 import copy
 
 from core.capabilities import archive as archive
-from features.desktop.capabilities import registry
-from features.desktop.capabilities import store
-from core.harness.capability_errors import CapabilityError, IntegrityFailed, PackageMissing
 from core.capabilities.constants import BUILTIN_PROFILE, INVENTORY_NAME, KIND_SKILL, LOCAL_PROFILE
+from core.foundation.harness.capability_errors import (
+    CapabilityError,
+    IntegrityFailed,
+    PackageMissing,
+)
+from features.desktop.capabilities import registry, skill_account, skill_hashes, skills, store
 from features.desktop.capabilities.paths import revision_for_hash
 from features.desktop.capabilities.runtime import state as runtime
 

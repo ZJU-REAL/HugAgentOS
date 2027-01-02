@@ -3,7 +3,7 @@
 import pytest
 
 from core.evolution.constants import ACTION_RETRY
-from core.evolution.generators.memory_ops import MemoryOp, partition_by_approval
+from core.evolution.release.memory_ops import MemoryOp, partition_by_approval
 from core.evolution.profiles import profile_selection
 from core.evolution.profiles.agent_profile import (
     UNBOUNDED_REACT_TURNS,

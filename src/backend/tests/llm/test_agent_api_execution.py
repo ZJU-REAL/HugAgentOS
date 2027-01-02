@@ -28,13 +28,13 @@ def _scenario():
 
 
 async def _run(url, requests):
-    import core.sandbox
-    import core.sandbox.factory
+    import core.workspace.sandbox
+    import core.workspace.sandbox.factory
     from agentscope.message import UserMsg
-    from core.db.engine import SessionLocal
-    from core.db.models import ProfileMemory, UserAgent, UserShadow
-    from core.evolution.cycle import runtime_binding
-    from core.llm.factory import create_agent_executor
+    from core.agent.assembly import AgentRequest, create_agent_executor
+    from core.evolution import runtime_binding
+    from core.foundation.db.engine import SessionLocal
+    from core.foundation.db.models import ProfileMemory, UserAgent, UserShadow
     from tests.llm.test_agent_api_runtime import scope
 
     with SessionLocal() as db:
@@ -73,22 +73,24 @@ async def _run(url, requests):
     sandbox = SimpleNamespace(name="opensandbox", runs_on_host=False, put_file=put_file)
     bind_assets = runtime_binding.bind_runtime_assets
     with (
-        patch.object(core.sandbox, "get_sandbox_provider", return_value=sandbox),
-        patch.object(core.sandbox.factory, "get_sandbox_provider", return_value=sandbox),
+        patch.object(core.workspace.sandbox, "get_sandbox_provider", return_value=sandbox),
+        patch.object(core.workspace.sandbox.factory, "get_sandbox_provider", return_value=sandbox),
         patch.object(runtime_binding, "bind_runtime_assets", wraps=bind_assets) as bind,
     ):
         agent, clients = await create_agent_executor(
-            user_agent=profile,
-            current_user_id="owner",
-            chat_id="api_chat",
-            agent_api_scope=scope(),
-            memory_enabled=True,
-            model_provider_id=main_id,
-            chat_mode="fast",
-            isolated=True,
-            max_iters=2,
-            project_ctx={"project_name": "OWNER_PRIVATE_PROJECT"},
-            visible_subagents=[{"agent_id": "ua_other", "name": "OWNER_OTHER_AGENT"}],
+            AgentRequest(
+                user_agent=profile,
+                current_user_id="owner",
+                chat_id="api_chat",
+                agent_api_scope=scope(),
+                memory_enabled=True,
+                model_provider_id=main_id,
+                chat_mode="fast",
+                isolated=True,
+                max_iters=2,
+                project_ctx={"project_name": "OWNER_PRIVATE_PROJECT"},
+                visible_subagents=[{"agent_id": "ua_other", "name": "OWNER_OTHER_AGENT"}],
+            )
         )
         assert bind.call_args.kwargs["memory_enabled"] is False
         assert agent.state.model_name == "bound-api-agent"

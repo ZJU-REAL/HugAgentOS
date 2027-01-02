@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from datetime import datetime
 
-from core.capabilities.plugins.resources.installation import Installation, resolve
+from core.capabilities.plugin_resources.installation import Installation, resolve
 from fastapi import HTTPException
 
 @dataclass(frozen=True)
@@ -17,7 +17,7 @@ class DeviceRecord:
 def device_records(db, user_id):
     from features.desktop.capabilities import device_catalog, plugins, store
     from features.desktop.capabilities.local_plugin_runtime import enabled_for
-    from core.harness.registry.run_capabilities import has_run_capabilities
+    from core.foundation.harness.registry.run_capabilities import has_run_capabilities
     if not has_run_capabilities():
         return []
     result = []
@@ -31,7 +31,7 @@ def device_records(db, user_id):
             manifest = plugins.load_manifest(component)
         except (OSError, ValueError):
             continue
-        from core.db.models import InstalledPlugin
+        from core.foundation.db.models import InstalledPlugin
         represented = inst.payload.get("db_install_id")
         row = db.get(InstalledPlugin, represented) if represented else None
         stamp = row.created_at if row is not None else inst.created_at
@@ -57,7 +57,7 @@ def listed(db, user_id, records):
     resolution of the user's runtime capabilities. Package archives are not read: only
     whether they exist decides here, and :func:`exact` still verifies the bytes on use.
     """
-    from core.harness.registry.run_capabilities import has_run_capabilities
+    from core.foundation.harness.registry.run_capabilities import has_run_capabilities
     if not has_run_capabilities():
         return _listed_rows(db, user_id, records)
     from features.desktop.capabilities import device_catalog
@@ -74,7 +74,7 @@ def listed(db, user_id, records):
 
 def _listed_rows(db, user_id, rows):
     from core.capabilities.plugins.packaging.sources import resolve_plugin_dir
-    from core.db.models.plugin_resource import PluginResourcePackage
+    from core.foundation.db.models.plugin_resource import PluginResourcePackage
     from features.workbench.ui.workspace_enabled import enabled_ids
     enabled = enabled_ids(db, rows, user_id)
     enabled |= _component_enabled_ids(db, [row for row in rows if row.install_id not in enabled], user_id)
@@ -129,7 +129,7 @@ def exact(db, slug, user_id, install_id, *, installations=None):
     from features.desktop.capabilities import device_catalog, plugins, store
     from features.desktop.capabilities.dependency import component_hash
     from features.desktop.capabilities.local_plugin_runtime import enabled_for
-    from core.harness.registry.run_capabilities import has_run_capabilities
+    from core.foundation.harness.registry.run_capabilities import has_run_capabilities
     # Legacy resolver also accepts aliases. Workbench has no alias authority.
     if has_run_capabilities():
         candidates = [

@@ -48,7 +48,7 @@ def path_errors(root: Path, manifest: dict, tracked: list[str]) -> list[str]:
         if not (root / source).exists():
             errors.append(f"renames: missing source {source}")
     # CE overlays must not restore old aggregate exports after ownership moves.
-    for relative in ("src/backend/core/db/models/__init__.py", "src/backend/core/db/repository/__init__.py"):
+    for relative in ("src/backend/core/foundation/db/models/__init__.py", "src/backend/core/foundation/db/repository/__init__.py"):
         path = overlay / relative
         if not path.is_file():
             continue

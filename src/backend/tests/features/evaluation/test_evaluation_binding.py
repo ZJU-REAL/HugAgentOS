@@ -1,9 +1,9 @@
 import asyncio
 import pytest
 
-from core.infra.ephemeral import LocalEphemeralState
+from core.foundation.infra.ephemeral import LocalEphemeralState
 import features.evaluation.sandbox_provider.binding as binding
-from core.sandbox.errors import SandboxError
+from core.workspace.sandbox.errors import SandboxError
 
 
 @pytest.fixture(autouse=True)

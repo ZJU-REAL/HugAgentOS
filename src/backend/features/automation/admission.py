@@ -3,7 +3,7 @@ import uuid
 
 from sqlalchemy import and_, or_
 
-from core.infra.time import utc_now
+from core.foundation.infra.time import utc_now
 from features.automation.models import ScheduledTask, ScheduledTaskRun
 from features.automation import scheduling
 

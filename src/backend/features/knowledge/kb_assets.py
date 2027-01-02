@@ -5,7 +5,7 @@ from typing import Iterable, Optional, Sequence
 from features.knowledge.parser_types import RawAsset
 from features.knowledge.parser_extract import image_extension_for_mime
 import logging
-from core.config.environment import deployment_environment
+from core.foundation.config.environment import deployment_environment
 logger = logging.getLogger(__name__)
 from features.knowledge.constants import ASSET_ROW_PREFIX
 
@@ -69,7 +69,7 @@ def persist_assets(
     """Store asset bytes, replace the document's ``kb_assets`` rows, and link them to parent chunks."""
     from features.knowledge import index_queue
     from features.knowledge.models import KBAsset
-    from core.files.storage import generate_storage_key, get_storage
+    from core.workspace.files.storage import generate_storage_key, get_storage
     env = deployment_environment()
     created: list = []
     urls: list[tuple[str, str]] = []
@@ -140,7 +140,7 @@ def delete_stored_files(storage_keys: Iterable[str]) -> None:
     keys = list(storage_keys)
     if not keys:
         return
-    from core.files.storage import get_storage
+    from core.workspace.files.storage import get_storage
     for key in keys:
         try:
             get_storage().delete(key)
@@ -155,7 +155,7 @@ def fetch_assets_for_chunks(chunk_ids: Iterable[str], *, max_per_chunk: int = 4)
     direct = [c for c in ids if not c.startswith(ASSET_ROW_PREFIX)]
     orphan_asset_ids = [c[len(ASSET_ROW_PREFIX) :] for c in ids if c.startswith(ASSET_ROW_PREFIX)]
     try:
-        from core.db.engine import SessionLocal
+        from core.foundation.db.engine import SessionLocal
         from features.knowledge.models import KBAsset
         from sqlalchemy import or_
         with SessionLocal() as db:

@@ -53,7 +53,7 @@ Protocol errors omit backend logs and credentials. Logging redacts MCP URL query
 
 ## Development and verification
 
-Product modules: `packages/cli/src/acp/`, `packages/cli/src/modes/acp.ts`; backend leases and API: `integrations/agent_client/` (an installed module that registers its route and lease provider at startup); core reaches leases only through the `core/harness/registry/client_sessions.py` port.
+Product modules: `packages/cli/src/acp/`, `packages/cli/src/modes/acp.ts`; backend leases and API: `integrations/agent_client/` (an installed module that registers its route and lease provider at startup); core reaches leases only through the `core/foundation/harness/registry/client_sessions.py` port.
 
 ```bash
 (cd packages/cli && npm test)

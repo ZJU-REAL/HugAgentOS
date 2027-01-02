@@ -31,7 +31,7 @@ def invalidate_user_cache(user_id: Optional[str], *, source: str) -> None:
 def require_cap(db, user_id: str, cap: str, *, source: str) -> Optional[Dict[str, Any]]:
     """能力位校验。缺权限返回错误 dict，否则 None。"""
     try:
-        from core.auth.capabilities import resolve_user_capabilities
+        from core.foundation.auth.capabilities import resolve_user_capabilities
 
         if not resolve_user_capabilities(db, user_id).get(cap):
             return {

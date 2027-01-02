@@ -2,7 +2,7 @@
 
 from typing import Annotated, Any, Dict, List, Literal, Optional, Union
 
-from core.config.constants import DEFAULT_CHAT_MODEL_ALIAS
+from core.foundation.config.constants import DEFAULT_CHAT_MODEL_ALIAS
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 from core.chat.constants import MESSAGE_CONTENT_MAX
 
@@ -56,7 +56,7 @@ class ReferencedChatItem(BaseModel):
     """用户为本轮显式引用的一段历史会话。
 
     只带 ID：标题、时间、概览等名片信息一律由后端按当前权限现查（见
-    ``core.chat.references``），前端传什么都不作数——否则任何人都能伪造
+    ``core.chat.sessions.references``），前端传什么都不作数——否则任何人都能伪造
     一段"来自另一个会话"的内容塞进模型。
     """
 
@@ -72,6 +72,8 @@ class ChatRequest(BaseModel):
     _resolved_mcp_ids: List[str] = PrivateAttr(default_factory=list)
     _resolved_plugin_skill_ids: List[str] = PrivateAttr(default_factory=list)
     _resolved_plugin_mcp_ids: List[str] = PrivateAttr(default_factory=list)
+    _resolved_agent_profile: Optional[str] = PrivateAttr(default=None)
+    _resolved_mention_agent_profile: Optional[str] = PrivateAttr(default=None)
 
     client_session_id: Optional[str] = Field(None, min_length=32, max_length=32, exclude=True, repr=False)
     chat_id: str = Field(..., description="会话ID，用于维持对话上下文", max_length=100)

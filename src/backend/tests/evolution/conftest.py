@@ -2,6 +2,7 @@
 
 import pytest
 
+from core.evolution.cycle import loop, personal
 from core.evolution.cycle import readiness as R
 
 
@@ -9,20 +10,18 @@ from core.evolution.cycle import readiness as R
 def ready_by_default(request, monkeypatch):
     """The real probe calls a live embedding endpoint; only tests about it opt out."""
     if not request.node.get_closest_marker("real_readiness"):
-        monkeypatch.setattr(
-            R,
-            "check_readiness",
-            lambda **_kw: R.Readiness(
-                ready=True,
-                requirements=[
-                    R.Requirement(R.REQUIREMENT_EMBEDDING, "向量模型（embedding）", True, "stub"),
-                    R.Requirement(R.REQUIREMENT_GENERATOR, "生成模型", True, "stub"),
-                ],
-            ),
+        ready = R.Readiness(
+            ready=True,
+            requirements=[
+                R.Requirement(R.REQUIREMENT_EMBEDDING, "向量模型（embedding）", True, "stub"),
+                R.Requirement(R.REQUIREMENT_GENERATOR, "生成模型", True, "stub"),
+            ],
         )
-    R.reset_cache()
+        for module in (R, loop, personal):
+            monkeypatch.setattr(module, "check_readiness", lambda: ready)
+    R.process_state().cached = None
     yield
-    R.reset_cache()
+    R.process_state().cached = None
 
 
 def pytest_configure(config):
@@ -35,19 +34,18 @@ def pytest_configure(config):
 # Modules that hold their own reference to ``SessionLocal``.
 _SESSION_OWNERS = (
     "core.evolution.backfill",
-    "core.evolution.cycle.activation",
-    "core.evolution.cycle.candidate_records",
+    "core.evolution.release.activation",
+    "core.evolution.cycle.candidates.records",
     "core.evolution.cycle.episode_views",
-    "core.evolution.cycle.profile_release",
-    "core.evolution.cycle.skill_release",
+    "core.evolution.release.profile_release",
+    "core.evolution.release.skill_release",
     "core.evolution.cycle.trigger",
-    "core.evolution.cycle.undo",
+    "core.evolution.release.undo",
     "core.evolution.evidence.trace_assembler",
-    "core.evolution.evidence.trace_store",
-    "core.evolution.profiles.personal",
-    "core.evolution.profiles.personal_review",
-    "core.evolution.profiles.prefs",
-    "core.evolution.profiles.user_settings",
+    "core.evolution.evidence.events",
+    "core.evolution.cycle.personal",
+    "core.evolution.release.personal_review",
+    "core.evolution.prefs",
     "core.evolution.settlement.settlement_store",
 )
 
@@ -55,11 +53,11 @@ _SESSION_OWNERS = (
 @pytest.fixture
 def db_factory(monkeypatch):
     """Session factory over an in-memory SQLite that every evolution module opens."""
-    import core.db.models as models
-    import core.db.models.evolution as evolution_models
-    from core.db import capability_revision
+    import core.foundation.db.models as models
+    import core.foundation.db.models.evolution as evolution_models
+    from core.foundation.db.revisions import capability_revision
     from core.evolution.profiles import profile_selection
-    from core.memory import weights
+    from core.memory.recall import weights
     from tests.db_support import memory_engine, patch_session_local, session_factory
 
     tables = [

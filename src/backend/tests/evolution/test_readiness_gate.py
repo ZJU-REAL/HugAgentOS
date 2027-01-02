@@ -4,8 +4,8 @@ import pytest
 
 from core.evolution.cycle import loop as loop_module
 from core.evolution.cycle import readiness as R
-from core.evolution.profiles import personal as PE
-from core.models import embedding as vector_embedding
+from core.evolution.cycle import personal as PE
+from core.models.retrieval import embedding as vector_embedding
 
 
 @pytest.mark.parametrize(
@@ -21,7 +21,8 @@ def test_a_cycle_refuses_rather_than_running_degraded(monkeypatch, run_cycle):
             R.Requirement(R.REQUIREMENT_GENERATOR, "生成模型", True, "ok"),
         ],
     )
-    monkeypatch.setattr(R, "check_readiness", lambda **_kw: not_ready)
+    for module in (loop_module, PE):
+        monkeypatch.setattr(module, "check_readiness", lambda: not_ready)
     report = run_cycle()
     assert (report["skipped"], report["candidates"]) == ("not_ready", [])
     assert report["readiness"]["blocking"] == ["embedding"]
@@ -54,6 +55,6 @@ def test_the_probe_is_cached_until_reset(monkeypatch):
     R.check_readiness()
     R.check_readiness()
     assert len(calls) == 1
-    R.reset_cache()
+    R.process_state().cached = None
     R.check_readiness()
     assert len(calls) == 2

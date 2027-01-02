@@ -31,7 +31,7 @@ export const DESKTOP_RUNTIME_INPUT_FILES = Object.freeze([
   "desktop/scripts/plugin-cli-runtime.py",
   "desktop/plugin-clis/package.json",
   "desktop/plugin-clis/package-lock.json",
-  "src/backend/core/sandbox/runner/runtime_tools.py",
+  "src/backend/core/workspace/sandbox/runner/runtime_tools.py",
   "desktop/scripts/create-runtime-archive.py",
 ]);
 

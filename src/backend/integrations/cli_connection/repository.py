@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable, Dict, Generic, Optional, Type, TypeVar
 
-from core.infra.time import utc_now
+from core.foundation.infra.time import utc_now
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -78,7 +78,7 @@ def update_connection_in_session(
     """Update a connection record in an independent DB session (for background tasks).
 
     False when nothing was written: ``when`` did not hold, or the update failed (logged)."""
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
 
     try:
         with SessionLocal() as db:

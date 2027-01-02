@@ -58,7 +58,7 @@ def migrate(ident, sessions=None):
         if not files.local_workspace(ident).is_dir(): return False
     except files.WorkspaceUnavailable:
         return False
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
     from personal_agent.models import PersonalAgent
     from sqlalchemy.exc import SQLAlchemyError
     try:

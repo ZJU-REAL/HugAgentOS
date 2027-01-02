@@ -6,7 +6,7 @@ from fastapi import HTTPException
 def package_root(installed):
     revision = (installed.get("import_report") or {}).get("package_revision")
     if revision:
-        from core.db.engine import SessionLocal
+        from core.foundation.db.engine import SessionLocal
         from core.capabilities.plugins.packaging.runtime_assets import materialize
         with SessionLocal() as db:
             return materialize(db, revision)
@@ -47,14 +47,14 @@ def package_files(installed):
     return files, native
 
 def local_config(server, user_id, profile):
-    from core.config.settings import settings
+    from core.foundation.config.settings import settings
     if not settings.deploy.is_local:
         return None
     from features.desktop.capabilities import device_catalog, store
     from features.desktop.capabilities.plugins import load_manifest
     from features.desktop.capabilities.dependency import component_hash
     from features.desktop.capabilities.local_plugin_runtime import enabled_for
-    from core.config.mcp_config import mcp_http_url as _mcp_http_url
+    from core.foundation.config.mcp_config import mcp_http_url as _mcp_http_url
     from extensions.mcp_servers._ports import PORTS
     for inst in device_catalog.installations("plugin", user_id=user_id):
         if inst.profile_id != profile or server["server_id"] not in inst.payload.get("components", {}).get("mcp", []):

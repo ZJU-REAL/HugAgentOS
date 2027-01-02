@@ -7,17 +7,14 @@ import uuid
 from typing import Any, Dict, List, Optional
 
 from core.capabilities.constants import KIND_MCP
-from core.capabilities.mcp.management import (
-    decrypt_mcp_headers,
-    mcp_oauth_bundle_storage_key,
-    probe_mcp_connectivity,
-    tool_snapshot_hash,
-    validate_remote_mcp_url,
-)
-from core.db.models import AdminMcpServer
-from core.db.threads import run_in_session
-from core.infra.exceptions import BadRequestError, ResourceNotFoundError
-from core.infra.time import utc_now
+from core.capabilities.mcp.tool_metadata import tool_snapshot_hash
+from core.capabilities.mcp.probe import probe_mcp_connectivity
+from core.capabilities.mcp.network import validate_remote_mcp_url
+from core.capabilities.mcp.connection import decrypt_mcp_headers, mcp_oauth_bundle_storage_key
+from core.foundation.db.models import AdminMcpServer
+from core.foundation.db.threads import run_in_session
+from core.foundation.infra.exceptions import BadRequestError, ResourceNotFoundError
+from core.foundation.infra.time import utc_now
 from features.marketplace import edition as ml, mcp_oauth_clients, mcp_validation, mcp_versions
 from features.marketplace.models import McpMarketInstallation, McpMarketItem, McpMarketSubmission
 from sqlalchemy.exc import IntegrityError

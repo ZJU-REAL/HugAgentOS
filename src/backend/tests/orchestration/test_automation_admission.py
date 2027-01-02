@@ -3,11 +3,11 @@ from tests.orchestration.automation_test_support import execute_queued
 
 import asyncio
 
-import core.agent_runtime.runner as runner
-import core.chat.runtime.admission as admission
-import core.runs.runtime as runtime
+import core.agent.turn.main_turn as runner
+import core.chat.worker.launch as admission
+from core.runs import control
 import pytest
-from core.db.models import ChatRun
+from core.foundation.db.models import ChatRun
 from features.automation.service import AutomationService
 from orchestration.automations.automation_scheduler import AutomationScheduler
 
@@ -20,11 +20,11 @@ async def test_interrupted_launch_releases_the_accepted_writer(live_env, monkeyp
     factory, _, task_id = live_env
     accepted = []
 
-    async def broken_launch(*, accepted_run, **kwargs):
-        accepted.append(accepted_run.run_id)
+    def broken_launch(target, *_args, **_kwargs):
+        accepted.append(target.run_id)
         raise error
 
-    monkeypatch.setattr(admission, "start_run", broken_launch)
+    monkeypatch.setattr(admission.lifecycle, "start", broken_launch)
     if isinstance(error, asyncio.CancelledError):
         with pytest.raises(asyncio.CancelledError):
             await execute_queued(AutomationScheduler(), task_id, "owner")
@@ -34,7 +34,7 @@ async def test_interrupted_launch_releases_the_accepted_writer(live_env, monkeyp
         run = db.get(ChatRun, accepted[0])
         assert run.status == "failed"
         assert run.writer_slot is None
-        assert runtime.get_active_run_for_chat(run.chat_id, "owner") is None
+        assert control.get_active_run_for_chat(run.chat_id, "owner") is None
 
 
 @pytest.mark.asyncio
@@ -75,15 +75,15 @@ async def test_scheduler_passes_explicit_agents_through_main_runtime_context(liv
 
 
 async def test_child_acceptance_already_contains_parent_link_and_recovery(live_env, monkeypatch):
-    from core.db.models import ChatRun
+    from core.foundation.db.models import ChatRun
     from features.automation.models import ScheduledTaskRun
     from orchestration.automations import automation_conversation
 
     factory, _, task_id = live_env
     observed = []
 
-    async def crash_before_launch(**kwargs):
-        child_id = kwargs["accepted_run"].run_id
+    async def crash_before_launch(run, _turn_input):
+        child_id = run.run_id
         with factory() as db:
             child = db.get(ChatRun, child_id)
             parent = db.query(ScheduledTaskRun).filter_by(task_id=task_id).one()
@@ -95,7 +95,7 @@ async def test_child_acceptance_already_contains_parent_link_and_recovery(live_e
             observed.append(child_id)
         raise RuntimeError("worker died after durable acceptance")
 
-    monkeypatch.setattr(automation_conversation.admission, "start_run", crash_before_launch)
+    monkeypatch.setattr(automation_conversation.launch, "start_run", crash_before_launch)
     await execute_queued(AutomationScheduler(), task_id, "owner")
     assert len(observed) == 1
 
@@ -103,7 +103,7 @@ async def test_child_acceptance_already_contains_parent_link_and_recovery(live_e
 @pytest.mark.asyncio
 async def test_unconfigured_task_runs_with_defaults_as_available_not_invoked(live_env, monkeypatch):
     """Regression: defaults written as per-turn invocations failed project-bound runs (403)."""
-    from core.agent_runtime import skills
+    from core.agent.turn.preparation import skills
 
     factory, _, task_id = live_env
     captured = {}
@@ -123,6 +123,6 @@ async def test_unconfigured_task_runs_with_defaults_as_available_not_invoked(liv
     assert captured.get("mcp_ids") is None
     assert captured.get("skill_ids") is None
     # No explicit invocation means no "load every SKILL.md" message either.
-    assert skills._build_skill_injection(captured) is None
+    assert skills.build_skill_injection(captured) is None
     with factory() as db:
         assert AutomationService(db).get_task_runs(task_id, "owner")[0].status == "success"

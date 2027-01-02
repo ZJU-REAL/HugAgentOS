@@ -4,9 +4,9 @@ from features.workbench.constants import MODULE_CSP
 from features.workbench import catalog
 from features.workbench.plugin_revisions import resolve_revision
 from features.workbench.workspace_page import render
-from core.auth.backend import UserContext, require_auth
-from core.db.engine import get_db
-from core.capabilities.plugins.resources.installation import safe_path
+from core.foundation.auth.backend import UserContext, require_auth
+from core.foundation.db.engine import get_db
+from core.capabilities.plugin_resources.installation import safe_path
 from features.sites.service import guess_site_mime
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi import APIRouter, Depends, HTTPException, Query

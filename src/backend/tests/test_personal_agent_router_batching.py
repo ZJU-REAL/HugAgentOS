@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
 
-from core.db.models import Artifact, ChatMessage
+from core.foundation.db.models import Artifact, ChatMessage
 from personal_agent.context import AgentContext
 from personal_agent.conversation.message_routing import admit, pending
 from personal_agent.conversation.router import context
@@ -41,7 +41,7 @@ def assistant_rows(factory):
 
 def platform_row(factory, ident, role, content, extra, trigger=None):
     """A message the platform wrote into the agent's conversation; with a trigger kind, it waits for a turn."""
-    from core.db.repository.chat import ChatMessageRepository
+    from core.foundation.db.repository.chat import ChatMessageRepository
     with owned(factory) as (db, svc):
         svc.identity.ensure(); agent = svc.identity.agent()
         row = ChatMessageRepository(db).create({"message_id": ident, "chat_id": agent.chat_id, "role": role,

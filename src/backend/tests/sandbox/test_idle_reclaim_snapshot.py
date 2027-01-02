@@ -11,15 +11,15 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-import core.sandbox.providers.opensandbox.execution as exec_mod
-import core.sandbox.providers.opensandbox.snapshot_store as snapshot_store
-import core.sandbox.sessions.registry as session_registry
-import core.db.engine as db_engine
-from core.db.models import ChatSandboxSnapshot, ChatSandboxSnapshotJob
-from core.infra.time import utc_now
-from core.sandbox.errors import SandboxError
-from core.sandbox.providers.opensandbox.execution import _OpenSandboxExecMixin
-from core.sandbox.providers.opensandbox.provider import OpenSandboxProvider
+import core.workspace.sandbox.providers.opensandbox.execution as exec_mod
+import core.workspace.sandbox.providers.opensandbox.instances.snapshot_store as snapshot_store
+import core.workspace.sandbox.sessions.registry as session_registry
+import core.foundation.db.engine as db_engine
+from core.foundation.db.models import ChatSandboxSnapshot, ChatSandboxSnapshotJob
+from core.foundation.infra.time import utc_now
+from core.workspace.sandbox.errors import SandboxError
+from core.workspace.sandbox.providers.opensandbox.execution import ExecutionMixin
+from core.workspace.sandbox.providers.opensandbox.provider import OpenSandboxProvider
 from tests.sandbox.provider_test_support import patch_open_settings
 from tests.sandbox.test_session_affinity import _age
 
@@ -32,7 +32,7 @@ def _settings(**overrides):
 async def test_a_restore_point_wins_over_a_warm_sandbox(monkeypatch, snapshot_id, expected):
     patch_open_settings(monkeypatch, _settings())
     provider = OpenSandboxProvider.__new__(OpenSandboxProvider)
-    provider._lookup_snapshot = AsyncMock(return_value=snapshot_id)
+    monkeypatch.setattr(snapshot_store, "restore_point", lambda chat_id: snapshot_id)
     warm, restored = (
         AsyncMock(return_value=SimpleNamespace(sandbox=SimpleNamespace(id=name)))
         for name in ("warm", "restored")
@@ -52,16 +52,16 @@ class _Controller:
         self.deleted: list[str] = []
         self.delete_errors = 0
 
-    async def take(self, sandbox_id):
+    async def take_snapshot(self, sandbox_id):
         snapshot_id = f"snap-{len(self.started) + 1}"
         self.started.append(sandbox_id)
         self.states[snapshot_id] = "Creating"
         return snapshot_id
 
-    async def state(self, snapshot_id):
+    async def snapshot_state(self, snapshot_id):
         return self.states.get(snapshot_id, "Missing")
 
-    async def delete(self, snapshot_id):
+    async def delete_snapshot(self, snapshot_id):
         if self.delete_errors:
             self.delete_errors -= 1
             raise SandboxError("HTTP 409 SNAPSHOT::DELETE_CONFLICT")
@@ -90,9 +90,7 @@ def _parker(monkeypatch, chats=("chat-1",)):
     provider._discover_idle_sessions = AsyncMock()
     provider._renew = AsyncMock()
     provider._destroy_session = AsyncMock(side_effect=destroy)
-    provider._take_snapshot = controller.take
-    provider._snapshot_state = controller.state
-    provider._delete_snapshot = controller.delete
+    provider._controller = controller
     return provider, controller
 
 
@@ -273,9 +271,9 @@ async def test_an_accepted_snapshot_is_recorded_even_if_the_start_is_cancelled(m
     async def slow_take(sandbox_id):
         accepted.set()
         await release.wait()
-        return await controller.take(sandbox_id)
+        return await take(sandbox_id)
 
-    provider._take_snapshot = slow_take
+    take, controller.take_snapshot = controller.take_snapshot, slow_take
     await _idle("chat-1")
     task = asyncio.create_task(provider._start_snapshot("chat-1", provider._sessions["chat-1"]))
     await accepted.wait()
@@ -306,11 +304,10 @@ async def test_scan_snapshots_idle_and_stale_chats_but_not_fresh_ones(
 
 async def test_pool_reaper_never_touches_chat_sessions(monkeypatch):
     monkeypatch.setattr(exec_mod, "settings", _settings())
-    provider = _OpenSandboxExecMixin()
+    provider = ExecutionMixin()
     provider._sessions = {"chat-1": SimpleNamespace(last_active_ts=0.0)}
     provider._destroy_session = AsyncMock()
     provider._reconcile_sessions = AsyncMock(return_value=0)
-    provider._pool = SimpleNamespace(sweep_and_refill=AsyncMock(return_value=0))
     provider._jupyter_user_pool = SimpleNamespace(reap_idle=AsyncMock(return_value=2))
 
     assert await provider.reap_idle_sessions() == 2

@@ -9,7 +9,7 @@ from pathlib import Path
 
 
 def instance_location():
-    from core.config.local_mode import local_mode_enabled
+    from core.foundation.config.local_mode import local_mode_enabled
     return "local" if local_mode_enabled() else "cloud"
 
 
@@ -24,8 +24,8 @@ def references_host_path(prompt):
 
 
 def execution_metadata(db, user_id, *, location=None, project_id=None, prompt=""):
-    from core.db.models import Project
-    from core.auth.edition import resolve_project_permission
+    from core.foundation.db.models import Project
+    from core.foundation.auth.edition import resolve_project_permission
 
     actual = instance_location()
     location = location or actual
@@ -65,7 +65,7 @@ def execution_metadata(db, user_id, *, location=None, project_id=None, prompt=""
 
 
 def task_execution_context(db, task):
-    from core.projects.edition import build_project_ctx
+    from core.workspace.projects.edition import build_project_ctx
 
     saved = dict(task.extra_data or {})
     # Legacy tasks belong to the backend where they were stored.
@@ -79,7 +79,7 @@ def task_execution_context(db, task):
     if not saved.get("project_id"):
         return {}
     if location == "local":
-        from core.sandbox.workspace.mounts import ensure_local_project_link
+        from core.workspace.sandbox.path_rules.local_projects import ensure_local_project_link
         if saved.get("project_local_slug") != current.get("project_local_slug"):
             raise ValueError("项目目录绑定已变更，请重新创建定时任务")
         ensure_local_project_link(current.get("project_local_slug"), current["project_local_path"])

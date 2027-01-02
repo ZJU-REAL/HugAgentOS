@@ -6,7 +6,7 @@ import uuid
 from contextlib import asynccontextmanager
 
 import pytest
-from core.llm.tools import user_questions as uq
+from core.agent.interaction import user_questions as uq
 from mcp import types
 from mcp.server.mcpserver import Context, MCPServer
 from starlette.applications import Starlette

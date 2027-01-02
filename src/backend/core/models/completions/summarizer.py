@@ -6,16 +6,16 @@ import logging
 from dataclasses import dataclass
 from typing import Dict, List, Optional
 
-from core.config.settings import settings
-from core.models.completions.single_turn import Endpoint, complete
+from core.foundation.config.settings import settings
+from core.models.completions.endpoint import Endpoint
+from core.models.completions.single_turn import complete
+from core.models.config import ModelConfigService
 
 _LOGGER = logging.getLogger(__name__)
 
 
 def _resolve_summarizer_endpoint() -> Optional[Endpoint]:
     try:
-        from core.models.config import ModelConfigService
-
         cfg = ModelConfigService.get_instance().resolve("summarizer")
         if cfg and cfg.base_url and cfg.api_key and cfg.model_name:
             return Endpoint.from_resolved(cfg)

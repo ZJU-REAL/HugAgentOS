@@ -1,15 +1,15 @@
 """Process tools owned by an evaluation lease, without ordinary-chat state."""
-from core.llm.factory.tools.definitions import function_tool
-from core.llm.tools._tool_helpers import resp_json as _resp_json
+from core.agent.assembly.tools.definitions import function_tool
+from core.agent.tools.results import resp_json as _resp_json
+from core.foundation.config.settings import settings
 
 def register_evaluation_process_tools(toolkit, scope):
     """An evaluation controller owns completion and destroys its task sandbox."""
-    import os
-    if os.getenv("SANDBOX_TOOLS_ENABLED", "true").lower() != "true":
+    if not settings.sandbox.enabled:
         return
     async def Bash(command: str, timeout: int | None = None,
                    yield_time_ms: int = 60000):
-        from core.sandbox import ProcessRequest, get_sandbox_provider
+        from core.workspace.sandbox import ProcessRequest, get_sandbox_provider
         if not command.strip():
             return _resp_json({"error":"command 不能为空"})
         if timeout is not None and timeout <= 0:
@@ -22,7 +22,7 @@ def register_evaluation_process_tools(toolkit, scope):
 
     async def write_stdin(session_id: str, chars: str = "",
                           yield_time_ms: int = 60000):
-        from core.sandbox import get_sandbox_provider
+        from core.workspace.sandbox import get_sandbox_provider
         result = await get_sandbox_provider().write_stdin(session_id,
             sandbox_session_id=scope.session_id, user_id=scope.owner_user_id,
             chars=chars, yield_time_ms=yield_time_ms)

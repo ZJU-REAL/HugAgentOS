@@ -13,7 +13,7 @@ depends_on = None
 
 
 def upgrade() -> None:
-    from core.db.model_steps_upgrade import canonicalize_stored_model_steps
+    from core.foundation.db.upgrades.model_steps_upgrade import canonicalize_stored_model_steps
 
     canonicalize_stored_model_steps(op.get_bind())
 

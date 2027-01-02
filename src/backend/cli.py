@@ -1,6 +1,6 @@
 """HugAgentOS no-Docker local server CLI (``hugagent-server`` console entry).
 
-Sets local-profile env before importing anything that reads ``core.config.settings``,
+Sets local-profile env before importing anything that reads ``core.foundation.config.settings``,
 so all heavy imports stay lazy inside command functions.
 """
 
@@ -48,7 +48,7 @@ def _status(message: str, *, file=None, **kwargs) -> None:
 
 @contextlib.contextmanager
 def _db_session():
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
 
     db = SessionLocal()
     try:
@@ -60,7 +60,7 @@ def _db_session():
 # ── Data dir & environment ────────────────────────────────────────────────────
 
 def data_dir() -> Path:
-    from core.config.runtime_env import local_data_dir
+    from core.foundation.config.data_dir import local_data_dir
 
     return local_data_dir()
 
@@ -141,7 +141,7 @@ def apply_local_env(port: int) -> dict:
     for k, v in defaults.items():
         os.environ.setdefault(k, v)
 
-    # Must run after setdefault above so core.config.settings snapshots DEPLOY_PROFILE=local.
+    # Must run after setdefault above so core.foundation.config.settings snapshots DEPLOY_PROFILE=local.
     from orchestration.configuration import register_configuration
     from features import register_model_credentials, register_run_capabilities
     from integrations import register_credentials
@@ -192,11 +192,11 @@ def _prompt(msg: str, default: str = "") -> str:
 
 def bootstrap_admin(username: str, password: str) -> str:
     """Create the local admin account and elevate it to super_admin."""
-    from core.auth.local_users import LocalUserService
-    from core.auth.users import UserService
+    from core.foundation.auth.accounts.local_users import LocalUserService, NewAccount
+    from core.foundation.auth.accounts.users import UserService
 
     with _db_session() as db:
-        res = LocalUserService(db).create_by_admin(username=username, password=password)
+        res = LocalUserService(db).create_by_admin(NewAccount(username, password))
         if not res.ok or not res.user_id:
             raise RuntimeError(res.message)
         UserService(db).update_user_metadata(res.user_id, {"role": "super_admin"})
@@ -218,13 +218,14 @@ def configure_model(
     from core.models.constants import ROLE_DEFINITIONS
 
     if test:
-        from core.models.endpoint_checks import check_connection
+        from core.models.probing.endpoint_checks import check_connection
+        from core.models.probing.target import ProbeTarget
 
         result = asyncio.run(
-            check_connection(
+            check_connection(ProbeTarget(
                 provider="openai_compatible", provider_type=provider_type,
                 base_url=base_url, api_key=api_key, model_name=model_name,
-            )
+            ))
         )
         if not result.get("success"):
             raise RuntimeError(result.get("error") or "连通性测试失败")
@@ -247,8 +248,8 @@ def configure_model(
 
 def mark_web_onboarding_complete(user_id: str) -> None:
     """Avoid repeating the browser setup after the terminal wizard succeeds."""
-    from core.auth.constants import CE_ONBOARDING_VERSION
-    from core.auth.users import UserService
+    from core.foundation.auth.constants import CE_ONBOARDING_VERSION
+    from core.foundation.auth.accounts.users import UserService
 
     with _db_session() as db:
         UserService(db).update_user_metadata(
@@ -350,7 +351,7 @@ def _select_plugins_interactively(available: list) -> list:
 
 
 def _bulk_set_onboard_configs(items: list[dict]) -> None:
-    from core.config.store.system_config import SystemConfigService
+    from core.foundation.config.store.system_config import SystemConfigService
 
     svc = SystemConfigService.get_instance()
     svc.get_all_configs()  # touch cache so seed rows exist before set()
@@ -399,7 +400,7 @@ def report_site_template() -> bool:
 
 def _probe_host_tools() -> dict:
     import shutil
-    from core.files.content.office import find_libreoffice_binary
+    from core.workspace.files.content.office import find_libreoffice_binary
 
     return {
         "node": shutil.which("node") or shutil.which("nodejs"),
@@ -411,7 +412,7 @@ def _probe_host_tools() -> dict:
 
 
 def _os_sandbox_status() -> tuple[str, str]:
-    from core.sandbox.permissions.os_gate import backend_name, confinement_unavailable_reason
+    from core.workspace.sandbox.permissions.os_gate import backend_name, confinement_unavailable_reason
 
     return backend_name(), confinement_unavailable_reason()
 
@@ -724,7 +725,7 @@ def _remove_ready_file(path: Path) -> None:
 
 
 def _try_engine_lock(path: Path, timeout: float = 0.0):
-    from core.infra.file_lock import LockTimeout, locked
+    from core.foundation.infra.host_os.file_lock import LockTimeout, locked
 
     stack = contextlib.ExitStack()
     try:
@@ -735,7 +736,7 @@ def _try_engine_lock(path: Path, timeout: float = 0.0):
 
 
 def _engine_admin_user_id() -> Optional[str]:
-    from core.db.models import LocalUser, UserShadow
+    from core.foundation.db.models import LocalUser, UserShadow
 
     with _db_session() as db:
         rows = (
@@ -753,9 +754,9 @@ def _engine_admin_user_id() -> Optional[str]:
 
 def issue_engine_token(user_id: str) -> str:
     """Mint this start's ``hugagent-cli`` personal key and revoke earlier ones."""
-    from core.auth.api_keys import ApiKeyService
-    from core.auth.users import UserService
-    from core.db.models import UserShadow
+    from core.foundation.auth.scoped_access.api_keys import ApiKeyService
+    from core.foundation.auth.accounts.users import UserService
+    from core.foundation.db.models import UserShadow
 
     with _db_session() as db:
         shadow = db.query(UserShadow).filter(UserShadow.user_id == user_id).one()
@@ -840,7 +841,7 @@ def _engine_monitor(
     _status(f"HugAgentOS engine ready at {url} (pid {os.getpid()}, ready file {ready_file})")
     if idle_timeout <= 0:
         return
-    from core.runs.runtime import has_local_runs
+    from core.runs.tasks import has_local_runs
 
     while not stopped.wait(min(5.0, max(0.5, idle_timeout / 4))):
         if tracker.idle_for() >= idle_timeout and not has_local_runs():
@@ -851,7 +852,7 @@ def _engine_monitor(
 
 
 def cmd_engine(args) -> int:
-    from core.infra.time import utc_now
+    from core.foundation.infra.time import utc_now
 
     started_at = utc_now().isoformat(timespec="seconds")
     home = data_dir().resolve()

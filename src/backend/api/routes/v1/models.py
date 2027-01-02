@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import uuid
+from dataclasses import replace
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
@@ -13,14 +14,15 @@ from sqlalchemy.orm import Session
 
 from api.deps import require_config, require_system_settings
 from api.routes.v1.model_reasoning import router as reasoning_router
-from core.auth.backend import UserContext, require_auth
-from core.auth.model_selection import user_can_switch_model
-from core.config.settings import settings
-from core.db.engine import get_db
-from core.db.threads import run_in_session
-from core.models.endpoint_checks import autofill_endpoint_facts, check_connection
-from core.models.embedding_facts import autofill_embedding_facts, settle_saved_embedding_facts
-from core.infra.responses import success_response
+from core.foundation.auth.backend import UserContext, require_auth
+from core.foundation.auth.model_selection import user_can_switch_model
+from core.foundation.config.settings import settings
+from core.foundation.db.engine import get_db
+from core.foundation.db.threads import run_in_session
+from core.models.probing.endpoint_checks import autofill_endpoint_facts, check_connection
+from core.models.probing.target import ProbeTarget
+from core.models.retrieval.embedding_facts import autofill_embedding_facts, settle_saved_embedding_facts
+from core.foundation.infra.responses import success_response
 from core.models.config import ModelConfigService
 from core.models.constants import ROLE_DEFINITIONS
 from core.models.repository import (
@@ -96,8 +98,9 @@ class ImportRequest(BaseModel):
 def _invalidate_model_caches() -> None:
     """Reset runtime singletons built from model config (e.g. mem0 client)."""
     try:
-        from core.memory import service as memory_service
-        memory_service.reset_runtime()
+        from core.memory.vector.client import reset_runtime
+
+        reset_runtime()
     except Exception as exc:
         logger.warning("[models] memory runtime reset failed (ignored): %s", exc)
 
@@ -131,14 +134,14 @@ def _pricing_enabled() -> bool:
 def _pricing_map(db) -> dict:
     if not _pricing_enabled():
         return {}
-    from core.db.models import ModelPricing
+    from core.foundation.db.models import ModelPricing
     return {r.model_name: r for r in db.query(ModelPricing).all()}
 
 
 def _get_pricing(db, model_name: str):
     if not _pricing_enabled():
         return None
-    from core.db.models import ModelPricing
+    from core.foundation.db.models import ModelPricing
     return db.query(ModelPricing).filter(ModelPricing.model_name == model_name).first()
 
 
@@ -149,7 +152,7 @@ def _upsert_pricing(
 ) -> None:
     if not _pricing_enabled():
         return
-    from core.db.models import ModelPricing
+    from core.foundation.db.models import ModelPricing
 
     row = _get_pricing(db, model_name)
     if row is None:
@@ -170,14 +173,18 @@ def _normalize_base_url(base_url: str) -> str:
     return (base_url or "").strip().rstrip("/")
 
 
-async def _validate_provider_config(
-    base_url: str, api_key: str, model_name: str, provider_type: str,
-    provider: str = "openai_compatible", extra_config: Optional[dict] = None,
-) -> None:
-    normalized_url = _normalize_base_url(base_url)
-    if provider_type == "audio" and not normalized_url:
+def _submitted_target(body: TestConnectionRequest) -> ProbeTarget:
+    """The model a form describes; probes write what they find into its ``extra_config``."""
+    return ProbeTarget(
+        provider=body.provider, provider_type=body.provider_type, base_url=_normalize_base_url(body.base_url),
+        api_key=body.api_key, model_name=body.model_name, extra=body.extra_config,
+    )
+
+
+async def _validate_provider_config(target: ProbeTarget) -> None:
+    if target.provider_type == "audio" and not target.base_url:
         return
-    result = await check_connection(provider, provider_type, normalized_url, api_key, model_name, extra_config or {})
+    result = await check_connection(target)
     if not result["success"]:
         raise HTTPException(
             status_code=400,
@@ -195,8 +202,8 @@ def get_main_capabilities(
     db: Session = Depends(get_db),
     user: Optional[UserContext] = Depends(require_auth(False)),
 ):
-    from core.llm.constants import ATTACHMENT_HANDLE_EST_CHARS
-    from core.models.reasoning_effort import reasoning_capabilities
+    from core.agent.constants import ATTACHMENT_HANDLE_EST_CHARS
+    from core.models.thinking.reasoning_effort import reasoning_capabilities
     from core.models.vision import model_supports_vision, resolve_vision_config
 
     cfg = ModelConfigService.get_instance().resolve("main_agent")
@@ -240,27 +247,15 @@ async def create_provider_endpoint(body: ProviderCreateRequest, _: None = Depend
 
     if err := validate_payload(body.provider, body.provider_type, body.extra_config):
         raise HTTPException(status_code=400, detail=err)
-    normalized_url = _normalize_base_url(body.base_url)
-    await _validate_provider_config(
-        normalized_url, body.api_key, body.model_name, body.provider_type,
-        provider=body.provider, extra_config=body.extra_config,
-    )
-    await autofill_endpoint_facts(
-        body.provider,
-        body.provider_type,
-        normalized_url,
-        body.api_key,
-        body.model_name,
-        body.extra_config,
-    )
-    await autofill_embedding_facts(
-        body.provider_type, normalized_url, body.api_key, body.model_name, body.extra_config
-    )
+    target = _submitted_target(body)
+    await _validate_provider_config(target)
+    await autofill_endpoint_facts(target)
+    await autofill_embedding_facts(target)
 
     def save(db: Session) -> dict:
         provider = create_provider(
             db, display_name=body.display_name, provider_type=body.provider_type, provider=body.provider,
-            base_url=normalized_url, api_key=body.api_key, model_name=body.model_name,
+            base_url=target.base_url, api_key=body.api_key, model_name=body.model_name,
             gateway_group=body.gateway_group, weight=body.weight, priority=body.priority,
             extra_config=body.extra_config, is_active=body.is_active,
         )
@@ -305,15 +300,18 @@ async def update_provider_endpoint(
     if err := validate_payload(new_provider, new_type, new_extra):
         raise HTTPException(status_code=400, detail=err)
 
-    if any(k in fields for k in ("base_url", "api_key", "model_name", "provider", "extra_config")):
-        new_url = _normalize_base_url(new_url)
-        await _validate_provider_config(
-            new_url, new_key, new_model, new_type, provider=new_provider, extra_config=new_extra,
+    def target(extra: dict) -> ProbeTarget:
+        return ProbeTarget(
+            provider=new_provider, provider_type=new_type, base_url=_normalize_base_url(new_url),
+            api_key=new_key, model_name=new_model, extra=extra,
         )
-        fields["base_url"] = new_url
+
+    if any(k in fields for k in ("base_url", "api_key", "model_name", "provider", "extra_config")):
+        await _validate_provider_config(target(new_extra))
+        fields["base_url"] = _normalize_base_url(new_url)
 
     if "extra_config" in fields:
-        from core.models.thinking_off import forget_control
+        from core.models.thinking.thinking_off import forget_control
 
         # The thinking field and the thinking-off control are facts about this endpoint:
         # re-probe only when it changed. The control is observed on the endpoint's wire,
@@ -330,22 +328,13 @@ async def update_provider_endpoint(
             existing.extra_config or {}
         ).get("api_protocol"):
             forget_control(fields["extra_config"])
-        await autofill_endpoint_facts(
-            new_provider,
-            new_type,
-            _normalize_base_url(new_url),
-            new_key,
-            new_model,
-            fields["extra_config"],
-        )
+        await autofill_endpoint_facts(target(fields["extra_config"]))
     if new_type == "embedding" and any(
         k in fields for k in ("base_url", "model_name", "provider_type", "extra_config")
     ):
         # Facts follow the endpoint/model/target; an unchanged trio keeps them without a probe.
         fields["extra_config"] = dict(fields.get("extra_config", new_extra) or {})
-        await autofill_embedding_facts(
-            new_type, _normalize_base_url(new_url), new_key, new_model, fields["extra_config"]
-        )
+        await autofill_embedding_facts(target(fields["extra_config"]))
 
     def save(db: Session) -> dict:
         provider = update_provider(db, provider_id, **fields)
@@ -377,10 +366,8 @@ async def test_saved_provider(provider_id: str, _: None = Depends(require_system
     provider = await run_in_session(get_provider, provider_id)
     if provider is None:
         raise HTTPException(status_code=404, detail="Provider not found")
-    result = await check_connection(
-        getattr(provider, "provider", "openai_compatible"), provider.provider_type,
-        _normalize_base_url(provider.base_url), provider.api_key, provider.model_name, provider.extra_config or {},
-    )
+    target = ProbeTarget.from_row(provider)
+    result = await check_connection(replace(target, base_url=_normalize_base_url(target.base_url)))
     await run_in_session(set_provider_test_result, provider_id, result["success"])
     if result["success"] and provider.provider_type == "embedding":
         await settle_saved_embedding_facts(provider_id)
@@ -389,16 +376,13 @@ async def test_saved_provider(provider_id: str, _: None = Depends(require_system
 
 @router.post("/providers/test", summary="测试未保存配置连通性（预检）")
 async def test_unsaved_provider(body: TestConnectionRequest, _: None = Depends(require_system_settings)):
-    result = await check_connection(
-        body.provider, body.provider_type, _normalize_base_url(body.base_url),
-        body.api_key, body.model_name, body.extra_config,
-    )
+    result = await check_connection(_submitted_target(body))
     return success_response(data=result)
 
 
 @router.post("/providers/detect-context", summary="自动探测模型上下文窗口")
 async def detect_context_length(body: DetectContextRequest, _: None = Depends(require_system_settings)):
-    from core.models.providers.context_probe import discover_context_length
+    from core.models.probing.context_probe import discover_context_length
 
     api_key = body.api_key
     if not api_key and body.provider_id:

@@ -1,8 +1,8 @@
 """智能体读取历史会话的两个工具（list_related_chats / read_chat）。"""
 
 import pytest
-from core.db.models import ChatMessage, ChatSession
-from core.llm.tools.chat_history_tool import register_chat_history_tools
+from core.agent.tools.reading.chat_history_tool import register_chat_history_tools
+from core.foundation.db.models import ChatMessage, ChatSession
 from tests.db_support import file_engine, session_factory, share_factory
 from tests.llm.conftest import FakeToolkit, tool_payload
 
@@ -89,7 +89,7 @@ async def test_digest_is_generated_once_then_served_from_cache(tools, monkeypatc
     async def summarize(_history, *, timeout):
         return summaries.pop(0)
 
-    monkeypatch.setattr("core.chat.compaction.summary._summarize", summarize)
+    monkeypatch.setattr("core.chat.compaction.summary.summarize", summarize)
     failed, first, second = [
         await tools("read_chat", chat_id="past", mode="digest") for _ in range(3)
     ]

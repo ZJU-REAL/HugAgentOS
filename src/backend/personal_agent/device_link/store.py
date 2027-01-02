@@ -12,7 +12,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Optional
 
-from core.config.runtime_env import local_data_dir
+from core.foundation.config.data_dir import local_data_dir
 
 
 @dataclass

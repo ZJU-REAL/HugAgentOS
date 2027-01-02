@@ -16,8 +16,8 @@ from types import SimpleNamespace
 
 import pytest
 from api.routes.v1 import artifacts as route
-from core.auth.backend import UserContext
-from core.db.models import Artifact, ChatMessage, ChatSession, UserShadow
+from core.foundation.auth.backend import UserContext
+from core.foundation.db.models import Artifact, ChatMessage, ChatSession, UserShadow
 from tests.db_support import share_session
 
 USER_ID = "u-backfill"
@@ -94,7 +94,7 @@ def test_marker_survives_a_restart(user_with_history, monkeypatch):
 def test_listing_never_runs_the_scan_on_the_request(user_with_history, monkeypatch):
     """列表必须立刻返回：扫描既不能在事件循环上跑，也不能占用请求线程池。
 
-    后者是仓库明文约定（见 core/kb/index_queue.py 开头的复盘）：``BackgroundTasks``
+    后者是仓库明文约定（见 features/knowledge/index_queue.py 开头的复盘）：``BackgroundTasks``
     的同步任务会吃掉 anyio 请求线程池的令牌，而每个请求都要经 ``get_db`` 拿一个。
     """
     release = threading.Event()
@@ -149,8 +149,8 @@ def test_incomplete_scan_does_not_claim_the_marker(user_with_history, monkeypatc
 
 @pytest.mark.parametrize("registry_down", [False, True])
 def test_a_file_the_storage_no_longer_has_does_not_repeat_the_scan(user_with_history, monkeypatch, registry_down):
-    from core.files import storage
-    from core.files.artifacts import store
+    from core.workspace.files import storage
+    from core.workspace.files.artifacts import lookup
 
     db = user_with_history
     message = db.query(ChatMessage).filter_by(message_id="msg-1").one()
@@ -163,7 +163,7 @@ def test_a_file_the_storage_no_longer_has_does_not_repeat_the_scan(user_with_his
             raise ConnectionError("storage unreachable")
         return None
 
-    monkeypatch.setattr(store, "get_artifact", registered)
+    monkeypatch.setattr(lookup, "get_artifact", registered)
     monkeypatch.setattr(storage, "get_storage", lambda: SimpleNamespace(exists=lambda key: False))
     monkeypatch.setattr(route, "SessionLocal", lambda: db)
     route._run_backfill_once(USER_ID)

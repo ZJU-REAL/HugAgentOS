@@ -6,7 +6,7 @@ import logging
 import time
 from typing import Any, Optional
 
-from core.db.threads import run_db, run_in_session
+from core.foundation.db.threads import run_db, run_in_session
 from integrations.cli_connection.cube_credentials import BaseCubeCredentials
 
 logger = logging.getLogger(__name__)

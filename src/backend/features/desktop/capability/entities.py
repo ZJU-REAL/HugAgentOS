@@ -6,7 +6,7 @@ import json
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-from core.db.engine import SessionLocal
+from core.foundation.db.engine import SessionLocal
 from features.desktop.capability import manifest_cache
 from features.desktop.capability.credentials import CapabilityContentRejected
 
@@ -152,7 +152,7 @@ def _agent_files(serialized: Dict[str, Any]) -> Dict[str, str]:
     }
 
 def _plugin_files(installed: Dict[str, Any]) -> Dict[str, str]:
-    from core.capabilities.plugins.connections import connection_type
+    from core.capabilities.plugins.packaging.importer import connection_type
     uploaded = installed.get("_uploaded_files")
     definition = {
         "install_id": installed["install_id"],
@@ -191,7 +191,7 @@ def _user_agents(user_id: str) -> List[Dict[str, Any]]:
         return list(UserAgentService(db).list_for_user(user_id) or [])
 
 def _user_plugins(user_id: str) -> List[Dict[str, Any]]:
-    from core.db.models import InstalledPlugin
+    from core.foundation.db.models import InstalledPlugin
     from core.capabilities.plugins import management as plugin_service
     with SessionLocal() as db:
         from features.desktop.capability.workcopies import active_plugin_files

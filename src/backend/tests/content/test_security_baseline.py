@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 from core.chat.service import ChatService
-from core.db.repository import AuditLogRepository
-from core.infra.data_masking import (
+from core.foundation.db.repository import AuditLogRepository
+from core.foundation.infra.text.data_masking import (
     mask_api_key,
     mask_email,
     mask_log_data,
@@ -64,7 +64,7 @@ def test_session_change_is_audited(db_session, change):
     service = ChatService(db_session)
     session = service.create_session("user_audit_test", "Test Session")
     if change == "deleted":
-        service.delete_session(session.chat_id, "user_audit_test")
+        service.delete_session_force(session.chat_id, actor_user_id="user_audit_test")
     log = _first_audit_log(db_session, "user_audit_test", f"chat.session.{change}")
     if not _IS_CE_TREE:
         assert (log.resource_type, log.resource_id) == ("chat_session", session.chat_id)

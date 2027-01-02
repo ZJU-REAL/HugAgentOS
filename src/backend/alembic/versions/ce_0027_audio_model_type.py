@@ -15,7 +15,7 @@ def _constraint(types):
 
 
 def upgrade():
-    from core.db.audio_model_upgrade import upgrade_audio_model_type
+    from core.foundation.db.upgrades.audio_model_upgrade import upgrade_audio_model_type
     upgrade_audio_model_type(op.get_bind())
 
 

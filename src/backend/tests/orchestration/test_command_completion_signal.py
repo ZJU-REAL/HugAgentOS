@@ -1,10 +1,10 @@
 """The completion boundary queries only when a notice may have turned pending, and never loses one."""
 from sqlalchemy import update
 
-from core.db.models.command import CommandTask
-from core.harness.hooks import HookStage, Invocation
-from core.sandbox.commands import store
-from core.sandbox.commands.completion_hook import command_completion_hooks
+from core.foundation.db.models.command import CommandTask
+from core.foundation.harness.hooks import HookStage, Invocation
+from core.workspace.sandbox.commands import store
+from core.workspace.sandbox.commands.completion_hook import command_completion_hooks
 from tests.orchestration.command_test_support import source_run
 from tests.orchestration.test_background_commands import command_db, request  # noqa: F401
 

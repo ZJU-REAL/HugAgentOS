@@ -5,8 +5,8 @@ import threading
 import time
 
 import pytest
-from core.db.models import ChatMessage, ChatSession, UserShadow
-from core.infra import change_signal
+from core.foundation.db.models import ChatMessage, ChatSession, UserShadow
+from core.foundation.infra import change_signal
 from personal_agent import claim_signals  # noqa: F401 - registers the commit hooks
 from personal_agent.constants import TASKS_SIGNAL, TURNS_SIGNAL
 from personal_agent.conversation.router import scheduler

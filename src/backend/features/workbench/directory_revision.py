@@ -10,9 +10,10 @@ from sqlalchemy import or_, select
 from features.workbench import catalog
 from features.workbench.constants import EXTERNAL_PREFIX, RECEIPT
 from features.workbench.coordination import records
-from core.config.local_mode import local_mode_enabled
-from core.db import access_revision, capability_revision
-from core.db.models import ContentBlock
+from core.foundation.config.local_mode import local_mode_enabled
+from core.foundation.db.revisions import access_revision
+from core.foundation.db.revisions import capability_revision
+from core.foundation.db.models import ContentBlock
 
 _WATCHED_ROWS = ("app_config", "page_config", "workbench_policy", "workbench_origin_identity", RECEIPT)
 _TOKEN_SECONDS = 1.0

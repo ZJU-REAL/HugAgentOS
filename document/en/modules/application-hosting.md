@@ -4,7 +4,7 @@ Static sites do not create databases. Persistent forms create typed application 
 
 ## Deployment
 
-Set `APPLICATION_DATABASE_URL` to a separate database and run `python -m core.services.application_hosting_setup` once. Cloud installations without this setting show hosting as unavailable; local mode may use SQLite. Production uses PostgreSQL.
+Set `APPLICATION_DATABASE_URL` to a separate database and run `python -m features.hosted_apps.hosting_setup` once. Cloud installations without this setting show hosting as unavailable; local mode may use SQLite. Production uses PostgreSQL.
 
 The optional `docker/application-hosting/compose.application-hosting.yml` adds PostgreSQL, a persistent volume and an initialization job. Set different URL-safe `APPLICATION_DB_PASSWORD` (bootstrap) and `APPLICATION_OWNER_DB_PASSWORD` (runtime), or encode connection strings correctly. The initialization job uses the same Dockerfile build target as the backend and mounts current backend sources read-only. Build the backend from these sources and rebuild the frontend for the nginx `/applications-mcp/` route. Follow repository approval rules before deployment. End-to-end tests use separate databases and platform mock authentication for local testing only.
 
@@ -108,7 +108,7 @@ but a concurrent draft write prevents synchronization, project_synced=false pres
 reports partial completion. Reconcile its base version before editing further. Desktop dual editing
 uses cloud projects and cloud conversations, matching hosted MCP identity and publication.
 
-Before switching an existing deployment to this code, rerun `python -m core.services.application_hosting_setup`.
+Before switching an existing deployment to this code, rerun `python -m features.hosted_apps.hosting_setup`.
 Provisioning idempotently adds hosted_application_sources without modifying business tables, records
 or credentials. No platform Alembic migration is needed. When reverting the code, retain the registry
 and project files so subsequent upgrades reuse bindings; do not delete application data.

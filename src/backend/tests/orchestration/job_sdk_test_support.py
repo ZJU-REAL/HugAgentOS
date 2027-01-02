@@ -1,7 +1,7 @@
 """The injected job SDK with recorded callbacks, and readers for those calls."""
 
 import pytest
-from core.jobs.sdk import SDK_SOURCE
+from core.jobs.execution.sdk import SDK_SOURCE
 
 
 def _updates(ns):

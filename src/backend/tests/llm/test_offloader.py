@@ -13,15 +13,15 @@ from agentscope.agent import ContextConfig
 from agentscope.message import Msg, TextBlock, ToolResultBlock, UserMsg
 from agentscope.tool import Toolkit
 from agentscope.tool._response import ToolChunk
-from core.config.settings import settings
-from core.harness.registry import compaction as compaction_port
-from core.llm.context import offloader as offloader_module
-from core.llm.context.compacting_agent import CompactingAgent
-from core.llm.context.offloader import OffloadError, SandboxOffloader
-from core.llm.factory.tools.definitions import ToolAssembly, function_tool
-from core.sandbox.runner import server
-from core.sandbox.workspace import resolution
-from core.sandbox.workspace.paths import session_root
+from core.agent.assembly.tools.definitions import ToolAssembly, function_tool
+from core.agent.context import offloader as offloader_module
+from core.agent.context.offloader import OffloadError, SandboxOffloader
+from core.agent.loop.compacting_agent import CompactingAgent
+from core.foundation.config.settings import settings
+from core.foundation.harness.registry import core_services
+from core.workspace.sandbox.path_rules import resolution
+from core.workspace.sandbox.path_rules.paths import session_root
+from core.workspace.sandbox.runner import server
 from tests.llm.context_test_support import set_compaction
 from tests.llm.test_tool_result_images import CaptureModel
 from tests.sandbox.runner_client import run_runner
@@ -67,10 +67,12 @@ def _result(text="data", call_id="call-1"):
 
 
 def _use_provider(monkeypatch, provider, root, *, local):
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: local)
+    monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: local)
     sandbox = replace(settings.sandbox, provider=provider)
-    monkeypatch.setattr("core.config.settings.settings", replace(settings, sandbox=sandbox))
-    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", root)
+    monkeypatch.setattr(
+        "core.foundation.config.settings.settings", replace(settings, sandbox=sandbox)
+    )
+    monkeypatch.setattr("core.workspace.sandbox.path_rules.paths.WORKSPACE", root)
 
 
 @pytest.fixture(params=["local", "cloud"])
@@ -162,7 +164,7 @@ async def test_context_compaction_survives_offload_failure(monkeypatch, runner_w
         return [{"role": "user", "content": "SUMMARY"}]
 
     set_compaction(monkeypatch, enabled=enabled)
-    monkeypatch.setattr(compaction_port, "run_mid_turn_compaction", compact)
+    monkeypatch.setattr(core_services, "run_mid_turn_compaction", compact)
     model = CaptureModel()
     model.context_size = 1_000
     agent = CompactingAgent(

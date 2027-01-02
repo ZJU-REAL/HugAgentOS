@@ -8,10 +8,10 @@ from urllib.parse import urlsplit
 from features.workbench import origin
 from features.workbench.external import fail
 from features.workbench.coordination import configuration
-from core.db.models import ContentBlock, SystemConfig
-from core.infra.time import utc_now
+from core.foundation.db.models import ContentBlock, SystemConfig
+from core.foundation.infra.time import utc_now
 from core.capabilities.plugins.packaging.importer import normalize_admin_config as _normalize_admin_config, manifest_extensions
-from core.capabilities.plugins.resources.crypto import encrypt_secret, decrypt_secret
+from core.capabilities.plugin_resources.crypto import encrypt_secret, decrypt_secret
 from fastapi import HTTPException
 
 PREFIX = "workbench_app_config:"
@@ -146,7 +146,7 @@ def write(db, actor, key, revision, values, clear_keys):
     else:
         db.add(ContentBlock(id=PREFIX + identifier, payload=payload, updated_by=actor[:64], updated_at=now))
     db.commit()
-    from core.config.store.system_config import SystemConfigService
+    from core.foundation.config.store.system_config import SystemConfigService
     SystemConfigService.get_instance().invalidate_cache()
     return view(db, item, selected, with_values=True)
 

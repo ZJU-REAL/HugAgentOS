@@ -12,8 +12,8 @@ import logging
 from typing import Any, Dict, Iterable, List
 
 from core.capabilities.catalog.overrides import CatalogService, market_installed
-from core.capabilities.catalog.runtime import get_runtime_catalog
-from core.config.settings import settings
+from core.capabilities.catalog.public_catalog import get_runtime_catalog
+from core.foundation.config.settings import settings
 from features.knowledge.repository import KBRepository
 from features.marketplace.api.catalog_ownership import (
     _load_owned_capability_items,

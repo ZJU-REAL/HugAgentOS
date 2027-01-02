@@ -1,5 +1,5 @@
 """Personal Agent workspace persona files and the assembled system prompt."""
-from core.llm import prompt_rendering as prompt_rendering_module
+from core.agent.prompt_pool import rendering as prompt_rendering_module
 import personal_agent.workspace.files as _pa_files
 import personal_agent.workspace.prompting as _pa_prompting
 import os

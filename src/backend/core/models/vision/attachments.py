@@ -9,6 +9,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
+from core.models.vision import service
+from core.models.vision.render import render_many, render_unavailable
+
 logger = logging.getLogger(__name__)
 
 
@@ -37,11 +40,8 @@ async def transcribe_attachments(
     """Transcribe image attachments into text, or return a fallback reminder."""
     if not image_files:
         return None
-    from core.models.vision import get_vision_bridge, render_many, render_unavailable
-    from core.models.vision.service import is_available
-
     names = [f.get("name") or "图片" for f in image_files]
-    if not is_available():
+    if not service.is_available():
         return AttachmentVisionResult(text=render_unavailable(names), names=names)
 
     payloads: list[tuple[bytes, str]] = []
@@ -59,7 +59,7 @@ async def transcribe_attachments(
         return None
 
     started = time.monotonic()
-    results = await get_vision_bridge().describe_many(payloads)
+    results = await service.get_vision_bridge().describe_many(payloads)
     elapsed = time.monotonic() - started
     pairs = [(name, r.evidence) for name, r in zip(kept_names, results) if r is not None]
     if not pairs:

@@ -9,7 +9,7 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy import select
 
-from core.db.models import UserShadow
+from core.foundation.db.models import UserShadow
 from hugagent_cli import contract
 from personal_agent.computer import devices
 from personal_agent.context import AgentContext

@@ -2,7 +2,7 @@
 
 import asyncio
 
-from core.db.models import ChatMessage
+from core.foundation.db.models import ChatMessage
 from tests.orchestration.test_job_wake_mode import _capture_started_runs, _seed, db_session  # noqa: F401
 
 
@@ -10,7 +10,7 @@ def test_finish_wake_message_is_marked_hidden(monkeypatch, db_session):
     _seed(db_session, chat_meta={"workflow_chat": True})
     _capture_started_runs(monkeypatch, db_session)
 
-    import core.chat.runtime.job_wakeup as job_wakeup
+    import core.chat.worker.job_wakeup as job_wakeup
 
     assert asyncio.run(job_wakeup.wake_on_job_finish("job_1")) is True
     with db_session() as db:
@@ -36,14 +36,14 @@ class _Msg:
 
 def test_message_list_filters_wake_messages():
     """消息列表接口的过滤谓词：带标记的、以及标记上线前落库的老消息，都不进聊天记录。"""
-    from core.chat.operations.history import _is_internal_message
+    from core.chat.operations.history import is_internal_message
 
-    assert _is_internal_message(_Msg("user", "转述一下", {"hidden_in_chat": True}))
+    assert is_internal_message(_Msg("user", "转述一下", {"hidden_in_chat": True}))
     # 老消息（没有标记，只有开头那句）
-    assert _is_internal_message(
+    assert is_internal_message(
         _Msg("user", "[系统] 进度播报：你提交的批量作业「x」仍在后台运行。")
     )
-    assert _is_internal_message(_Msg("user", "[系统] 你先前提交的批量作业「x」已结束。"))
+    assert is_internal_message(_Msg("user", "[系统] 你先前提交的批量作业「x」已结束。"))
     # 真正的用户消息与助手回复一律照常显示
-    assert not _is_internal_message(_Msg("user", "帮我把这批问答记录分类"))
-    assert not _is_internal_message(_Msg("assistant", "[系统] 进度播报：……"))
+    assert not is_internal_message(_Msg("user", "帮我把这批问答记录分类"))
+    assert not is_internal_message(_Msg("assistant", "[系统] 进度播报：……"))

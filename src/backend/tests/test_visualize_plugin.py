@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from core.db.models import AdminSkill, ContentBlock, InstalledPlugin
+from core.foundation.db.models import AdminSkill, ContentBlock, InstalledPlugin
 from core.capabilities.plugins import management as plugins
 from core.capabilities.plugins.management.defaults import ensure_visualize_plugin_bootstrapped
 from tests.db_support import share_factory

@@ -1,8 +1,8 @@
 """Session manager routes and separate device consent mailbox."""
 
-from core.db.engine import get_db
-from core.db.threads import run_in_session
-from core.infra.responses import success_response
+from core.foundation.db.engine import get_db
+from core.foundation.db.threads import run_in_session
+from core.foundation.infra.responses import success_response
 from fastapi import APIRouter, Depends, Request
 from personal_agent import access
 from personal_agent.api.dependencies import device_token as token, perform, perform_async

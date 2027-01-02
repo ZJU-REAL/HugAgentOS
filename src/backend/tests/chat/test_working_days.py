@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta
 
-from core.chat.evaluation import working_days_between
+from core.chat.evaluation.feedback import working_days_between
 
 
 def test_matches_counting_day_by_day():

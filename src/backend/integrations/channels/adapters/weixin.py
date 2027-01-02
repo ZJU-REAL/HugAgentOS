@@ -13,7 +13,7 @@ from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import quote
 
 import httpx
-from integrations.http_client import tls_context
+from core.foundation.infra.network.outbound_http import tls_context
 from integrations.channels.adapters._common import decrypt_config_field, http_json, push_chunked
 from integrations.channels.protocol import ChannelCaps, InboundMsg, SendResult
 

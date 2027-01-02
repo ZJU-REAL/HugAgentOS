@@ -1,9 +1,20 @@
 """List the MCP servers, skills, plugins and knowledge spaces an agent may bind."""
+
 from __future__ import annotations
 
 import logging
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from core.capabilities.catalog import resolver
+from core.capabilities.catalog.public_catalog import shared_runtime_catalog
+from core.capabilities.plugins.management import builtin_plugin_component_ids
+from core.capabilities.skills.loading import loader_factory
+from core.foundation.db.models import AdminMcpServer, AdminSkill, InstalledPlugin
+from core.foundation.harness.registry.build_governance import (
+    catalog_options,
+    list_asset_tag_options,
+)
+from core.foundation.infra.failures import record_best_effort_failure
 from sqlalchemy import or_
 
 logger = logging.getLogger(__name__)
@@ -25,8 +36,6 @@ def _plugins(db, owner_user_id: Optional[str]) -> Tuple[List[Dict[str, Any]], Se
     The component ids still come from **all** rows, so the loose lists exclude
     both versions' components.
     """
-    from core.db.models import InstalledPlugin
-
     try:
         rows = (
             db.query(
@@ -72,8 +81,6 @@ def _plugins(db, owner_user_id: Optional[str]) -> Tuple[List[Dict[str, Any]], Se
     # a source_plugin DB row.  They still belong under the plugin selector,
     # not the loose MCP selector.
     try:
-        from core.capabilities.plugins.management import builtin_plugin_component_ids
-
         mcp_ids.update(builtin_plugin_component_ids()[1])
     except Exception as exc:  # noqa: BLE001
         logger.debug("Failed to load built-in plugin MCP ids: %s", exc)
@@ -88,18 +95,16 @@ def _enabled_mcp_ids(db, owner_user_id: Optional[str]) -> Optional[Set[str]]:
     if not owner_user_id:
         return None
     try:
-        from core.capabilities.catalog.resolver import resolve_all_runtime_enabled
-
-        resolved = resolve_all_runtime_enabled(db, owner_user_id)[2]
+        resolved = resolver.resolve_all_runtime_enabled(db, owner_user_id)[2]
         return None if resolved is None else set(resolved)
     except Exception as exc:  # noqa: BLE001
         logger.debug("Failed to resolve user MCP enablement: %s", exc)
         return None
 
 
-def _mcp_servers(db, owner_user_id: Optional[str], plugin_mcp_ids: Set[str]) -> List[Dict[str, Any]]:
-    from core.db.models import AdminMcpServer
-
+def _mcp_servers(
+    db, owner_user_id: Optional[str], plugin_mcp_ids: Set[str]
+) -> List[Dict[str, Any]]:
     enabled_ids = _enabled_mcp_ids(db, owner_user_id)
 
     def enabled(server_id: str, default: Any) -> bool:
@@ -142,11 +147,14 @@ def _mcp_servers(db, owner_user_id: Optional[str], plugin_mcp_ids: Set[str]) -> 
     # necessarily have a same-named AdminMcpServer row.  Include every
     # administrator-enabled catalog item so the selector is complete.
     try:
-        from core.capabilities.catalog.runtime import get_runtime_catalog
-
-        for item in get_runtime_catalog(db, include_runtime_details=False).get("mcp") or []:
+        for item in shared_runtime_catalog(db, include_runtime_details=False)["mcp"]:
             item_id = str(item.get("id") or "").strip()
-            if not item_id or item_id in listed or item_id in plugin_mcp_ids or not item.get("enabled", True):
+            if (
+                not item_id
+                or item_id in listed
+                or item_id in plugin_mcp_ids
+                or not item.get("enabled", True)
+            ):
                 continue
             listed[item_id] = {
                 "id": item_id,
@@ -160,8 +168,6 @@ def _mcp_servers(db, owner_user_id: Optional[str], plugin_mcp_ids: Set[str]) -> 
 
 
 def _skills(db, owner_user_id: Optional[str], plugin_skill_ids: Set[str]) -> List[Dict[str, Any]]:
-    from core.db.models import AdminSkill
-
     # The skill loader sees **every** ready skill, including other users' private
     # skills and those their plugins installed, which plugin_skill_ids (plugins
     # visible to this user) misses. Exclude both kinds from AdminSkill directly.
@@ -189,13 +195,13 @@ def _skills(db, owner_user_id: Optional[str], plugin_skill_ids: Set[str]) -> Lis
             excluded.add(row.skill_id)
         elif row.is_enabled and row.skill_id not in excluded:
             listed[row.skill_id] = {
-                "id": row.skill_id, "name": row.display_name, "description": row.description or "",
+                "id": row.skill_id,
+                "name": row.display_name,
+                "description": row.description or "",
             }
 
     try:
-        from core.capabilities.skills.loader_factory import get_skill_loader
-
-        for sid, meta in get_skill_loader().load_all_metadata().items():
+        for sid, meta in loader_factory.get_skill_loader().load_all_metadata().items():
             if sid not in listed and sid not in excluded:
                 listed[sid] = {
                     "id": sid,
@@ -207,21 +213,7 @@ def _skills(db, owner_user_id: Optional[str], plugin_skill_ids: Set[str]) -> Lis
     return list(listed.values())
 
 
-def _knowledge_spaces(db) -> List[Dict[str, Any]]:
-    try:
-        from core.harness.registry.catalog_options import catalog_options
-
-        return catalog_options("kb_spaces", db)
-    except Exception as fallback_error:  # noqa: BLE001
-        from core.infra.failures import record_best_effort_failure
-
-        record_best_effort_failure(
-            "core.capabilities.agents.available_resources:list_available_resources", fallback_error
-        )
-        return []
-
-
-def list_available_resources(self, owner_user_id: Optional[str] = None) -> Dict[str, Any]:
+def list_available_resources(db, owner_user_id: Optional[str] = None) -> Dict[str, Any]:
     """Resources an agent may bind; plugins are bound whole, never as loose skills or MCPs.
 
     The MCP list intentionally contains capabilities the user has personally
@@ -229,11 +221,18 @@ def list_available_resources(self, owner_user_id: Optional[str] = None) -> Dict[
     into one of them without turning it on for the user's main agent.
     Deployment-global MCPs disabled by an administrator remain unavailable.
     """
-    plugins, plugin_skill_ids, plugin_mcp_ids = _plugins(self.db, owner_user_id)
+    plugins, plugin_skill_ids, plugin_mcp_ids = _plugins(db, owner_user_id)
+    try:
+        kb_spaces = catalog_options("kb_spaces", db)
+    except Exception as fallback_error:  # noqa: BLE001
+        record_best_effort_failure(
+            "core.capabilities.agents.available_resources:list_available_resources", fallback_error
+        )
+        kb_spaces = []
     return {
-        "mcp_servers": _mcp_servers(self.db, owner_user_id, plugin_mcp_ids),
-        "skills": _skills(self.db, owner_user_id, plugin_skill_ids),
+        "mcp_servers": _mcp_servers(db, owner_user_id, plugin_mcp_ids),
+        "skills": _skills(db, owner_user_id, plugin_skill_ids),
         "plugins": plugins,
-        "kb_spaces": _knowledge_spaces(self.db),
-        "ontology_tags": self._ontology_tag_options(),
+        "kb_spaces": kb_spaces,
+        "ontology_tags": list_asset_tag_options(db, "subagent"),
     }

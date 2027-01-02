@@ -13,11 +13,11 @@ from agentscope.message import TextBlock, ToolCallBlock
 from agentscope.permission import PermissionBehavior, PermissionDecision
 from agentscope.tool import ToolBase, ToolChunk
 
-from core.harness.capability_errors import ViewUnavailable
-from core.llm.factory.tools.definitions import ToolAssembly
-from core.llm.runtime.state import AgentRuntimeState
-from core.llm.tools.ontology_toolkit import OntologyFilteredToolkit
-from core.llm.tools.skill_tool import register_sandboxed_view_text_file
+from core.foundation.harness.capability_errors import ViewUnavailable
+from core.agent.assembly.tools.definitions import ToolAssembly
+from core.agent.loop.state import AgentRuntimeState
+from core.agent.loop.toolkit import OntologyFilteredToolkit
+from core.agent.tools.reading.skill_tool import register_view_text_file
 from features.desktop.capabilities import mcp_json, registry, runtime
 from tests.features.desktop.capabilities._cloud_identity import publish_local_skill, skill_md
 
@@ -27,15 +27,15 @@ def test_full_factory_can_reply_when_selected_plugin_has_no_tools(tmp_path):
 import asyncio
 from agentscope.message import TextBlock, UserMsg
 from agentscope.model import ChatResponse, ChatUsage
-import core.db.models
-from core.db.engine import Base, engine
-from core.llm import factory as agent_factory
-import core.capabilities.skills.loader as skill_loader
+import core.foundation.db.models
+from core.foundation.db.engine import Base, engine
+from core.agent import assembly as agent_factory
+import core.capabilities.skills.loading.loader as skill_loader
 Base.metadata.create_all(engine)
-from core.runs.host import register
-register()
-from core.runs.tool_effects.host import register as register_effects
-register_effects()
+from core.chat.host import register as register_chat
+register_chat()
+from core.runs.host import register as register_runs
+register_runs()
 
 class EmptyLoader:
     def load_all_metadata(self): return {}
@@ -55,9 +55,9 @@ class Model:
 
 skill_loader.get_skill_loader = lambda: EmptyLoader()
 async def main():
-    agent, clients = await agent_factory.create_agent_executor(
+    agent, clients = await agent_factory.create_agent_executor(agent_factory.AgentRequest(
         disable_tools=True, run_id="empty-plugin-answer", max_iters=1,
-        required_plugin_id="empty", required_plugin_name="UnavailableTestPlugin")
+        required_plugin_id="empty", required_plugin_name="UnavailableTestPlugin"))
     assert "UnavailableTestPlugin" in agent._jx_compaction_system_prompt
     model = Model()
     agent.model = model
@@ -151,7 +151,7 @@ async def test_revoked_skill_returns_tool_error_and_other_skill_stays_readable(l
     local_skill("disabled")
     run = runtime.prepare("reader", "owner", skill_ids=["good", "disabled"])
     collector = ToolAssembly()
-    register_sandboxed_view_text_file(
+    register_view_text_file(
         collector, [str(run.view_dir / n) for n in run.bindings], runtime.frozen_loader(run)
     )
     tool = next(t for t in list(collector) if t.name == "view_text_file")

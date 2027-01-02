@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.llm.runtime.streaming import StreamingAgent
+from core.agent.loop.streaming.streaming_agent import StreamingAgent
 
 
 class TextBlockDeltaEvent:
@@ -23,12 +23,12 @@ def _streaming(*, enable_thinking: bool) -> StreamingAgent:
         state=SimpleNamespace(model_name="m", model_provider_id="p"),
     )
     s = StreamingAgent(agent, mcp_clients=[])
-    s._enable_thinking = enable_thinking
+    s.show_thinking = enable_thinking
     return s
 
 
 async def _events(s: StreamingAgent, *events) -> list:
-    from core.llm.runtime import stream_events
+    from core.agent.loop.streaming import stream_events
 
     out = []
     for ev in events:
@@ -36,8 +36,7 @@ async def _events(s: StreamingAgent, *events) -> list:
             mapped = stream_events.map_delta(s, ev)
             out.extend([mapped] if mapped is not None else [])
             continue
-        async for item in stream_events.map_event(s, ev):
-            out.append(item)
+        out.extend(await stream_events.map_event(s, ev))
     return out
 
 

@@ -16,10 +16,10 @@ from datetime import timedelta
 
 from sqlalchemy import Column, Float, Integer, String, bindparam, delete, select, update
 
-from core.db import engine
-from core.db.engine import Base
-from core.db.utc_datetime import UTCDateTime
-from core.infra.time import utc_now
+from core.foundation.db import engine
+from core.foundation.db.engine import Base
+from core.foundation.db.utc_datetime import UTCDateTime
+from core.foundation.infra.time import utc_now
 
 log = logging.getLogger(__name__)
 FAILURES_FOR_ERROR = 3

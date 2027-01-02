@@ -83,8 +83,8 @@ def test_postgres_pool_has_bounded_waits(monkeypatch):
     monkeypatch.setattr("features.hosted_apps.config.application_hosting_settings",
                         SimpleNamespace(database_url="postgresql://u@h/apps"))
     store.application_engine.__wrapped__()
-    from core.config.settings import settings
-    from core.db.engine import thread_budget
+    from core.foundation.config.settings import settings
+    from core.foundation.db.engine import thread_budget
 
     assert seen["pool_timeout"] == settings.db.pool_timeout
     assert f"lock_timeout={settings.db.pool_timeout * 1000}" in seen["connect_args"]["options"]
@@ -94,14 +94,14 @@ def test_postgres_pool_has_bounded_waits(monkeypatch):
 def test_industry_import_waits_without_a_transaction_and_checks_duplicates_at_once(hosted, monkeypatch):  # noqa: F811
     from sqlalchemy import event
 
-    from core.config.settings import settings
+    from core.foundation.config.settings import settings
     from features.hosted_apps.data import ApplicationDataService
 
     client, engine = hosted
     app_id = create(client)
     source = [{"企业id": str(i), "企业名称": f"Company {i}"} for i in range(4)]
     monkeypatch.setattr(industry, "settings", settings, raising=False)
-    monkeypatch.setattr("core.config.settings.settings", SimpleNamespace(edition=SimpleNamespace(edition="ee")))
+    monkeypatch.setattr("core.foundation.config.settings.settings", SimpleNamespace(edition=SimpleNamespace(edition="ee")))
     monkeypatch.setattr("core.capabilities.plugins.management.queries.list_installed",
                         lambda db, *a, **k: db.connection() and [{"slug": "industry-knowledge-center", "callable": True}])
     batches, waiting = iter([source[:3], source]), []

@@ -7,10 +7,10 @@ import logging
 from typing import Any, Dict, Optional
 
 import httpx
-from core.config.settings import settings
+from core.foundation.config.settings import settings
+from core.foundation.infra.network.outbound_http import tls_context
 from integrations.channels.adapters._common import http_json, push_chunked
 from integrations.channels.protocol import InboundMsg, SendResult
-from integrations.http_client import tls_context
 
 logger = logging.getLogger(__name__)
 _KNOWN_FILE_TYPES = {"opus", "mp4", "pdf", "doc", "xls", "ppt"}

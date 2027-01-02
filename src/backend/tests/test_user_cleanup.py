@@ -2,9 +2,9 @@
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
-import core.db.models
-from core.db.engine import Base
-from core.db.models import UserShadow
+import core.foundation.db.models
+from core.foundation.db.engine import Base
+from core.foundation.db.models import UserShadow
 from features.knowledge.models import KBSpace, KBDocument
 
 

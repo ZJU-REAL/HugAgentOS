@@ -8,17 +8,18 @@ import json
 import time
 from types import SimpleNamespace
 
-import core.agent_runtime.runner as runner
-import core.chat.runtime.admission as admission
-import core.chat.runtime.worker as worker_module
+import core.agent.turn.main_turn as runner
+import core.chat.worker.launch as admission
+import core.chat.worker.lifecycle as worker_module
 import core.runs.events.store as run_event_stream
-import core.runs.runtime as runtime
 import core.runs.tasks as tasks
 import pytest
-from core.agent_runtime import turn_resources
-from core.db.models import ChatRun
-from core.infra import background
+from core.agent.turn.wrap_up import turn_resources
+from core.chat.worker.ending import cancellation
+from core.foundation.db.models import ChatRun
+from core.foundation.infra.concurrency import background
 from core.runs import constants as run_constants
+from core.runs import control
 from tests.orchestration.conftest import start_test_run
 
 
@@ -51,21 +52,23 @@ async def test_workflow_is_closed_before_the_worker_handles_its_exit(chat_run_en
         finally:
             state["closed"] = True
 
-    original_run_db = worker_module.run_db
+    original_run_db = cancellation.run_db
 
     async def observing_run_db(fn, *args, **kwargs):
-        if fn is runtime.get_run and state["closed_when_handled"] is None and state["streamed"]:
+        if fn is control.get_run and state["closed_when_handled"] is None and state["streamed"]:
             state["closed_when_handled"] = state["closed"]
         return await original_run_db(fn, *args, **kwargs)
 
-    monkeypatch.setattr(worker_module, "run_db", observing_run_db)
+    monkeypatch.setattr(cancellation, "run_db", observing_run_db)
 
     await _run(hanging_workflow, monkeypatch)
     assert state["closed"] is True and state["closed_when_handled"] is True
 
 
 @pytest.mark.asyncio
-async def test_user_cancel_is_confirmed_without_waiting_for_slow_teardown(chat_run_env, monkeypatch):
+async def test_user_cancel_is_confirmed_without_waiting_for_slow_teardown(
+    chat_run_env, monkeypatch
+):
     monkeypatch.setattr(turn_resources, "_TEARDOWN_GRACE_S", 0.1)
     streamed, transport_gate = asyncio.Event(), asyncio.Event()
     released = []
@@ -91,12 +94,14 @@ async def test_user_cancel_is_confirmed_without_waiting_for_slow_teardown(chat_r
         await asyncio.wait_for(streamed.wait(), timeout=2)
         worker = tasks.process_state().active_runs[run.run_id]
         started = time.monotonic()
-        assert await runtime.cancel_run(run.run_id, user_id="user-1") is True
+        assert await control.cancel_run(run.run_id, user_id="user-1") is True
         with contextlib.suppress(asyncio.CancelledError):
             await asyncio.wait_for(worker, timeout=2)
         assert time.monotonic() - started < 1.5
 
-        entries = await chat_run_env.redis.xrange(run_event_stream.redis_stream_key(run.run_id), min="-", max="+")
+        entries = await chat_run_env.redis.xrange(
+            run_event_stream.redis_stream_key(run.run_id), min="-", max="+"
+        )
         events = [json.loads(fields["data"]) for _entry_id, fields in entries]
         assert any(e.get("type") == "error" and e.get("_cancelled") for e in events)
         assert any(e.get("type") == run_constants.TERMINAL_TYPE for e in events)
@@ -124,9 +129,11 @@ async def test_outbox_worker_wakes_from_a_worker_thread(monkeypatch):
     monkeypatch.setattr(settlement, "reconcile_settlement_jobs", lambda: None)
     monkeypatch.setattr(outbox_worker, "drain_outbox", drain)
     monkeypatch.setattr(
-        outbox_worker.common, "settings", SimpleNamespace(memory=SimpleNamespace(outbox_poll_interval_s=30))
+        outbox_worker.common,
+        "settings",
+        SimpleNamespace(memory=SimpleNamespace(outbox_poll_interval_s=30)),
     )
-    monkeypatch.setattr(outbox_worker.leases, "_release_worker_leases", lambda _worker_id: None)
+    monkeypatch.setattr(outbox_worker.leases, "release_worker_leases", lambda _worker_id: None)
 
     worker = outbox_worker.MemoryOutboxWorker()
     await worker.start()
@@ -163,7 +170,7 @@ async def test_a_stop_leaves_the_chat_to_the_user(chat_run_env, monkeypatch, sto
     worker = tasks.process_state().active_runs[run.run_id]
     await asyncio.wait_for(streamed.wait(), timeout=5)
     if stop:
-        assert await runtime.cancel_run(run.run_id, user_id="user-1") is True
+        assert await control.cancel_run(run.run_id, user_id="user-1") is True
     with contextlib.suppress(asyncio.CancelledError):
         await asyncio.wait_for(worker, timeout=5)
     await asyncio.sleep(0)

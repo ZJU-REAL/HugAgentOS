@@ -9,10 +9,10 @@ import pytest
 
 from core.capabilities.manifest_protocol import entity_content_hash, skill_content_hash
 from core.capabilities.reference import cloud_ref, profile_id
-from core.db.engine import Base
-from core.harness.capability_errors import CapabilityError, PackageMissing
-from core.llm.factory.tools.definitions import ToolAssembly
-from core.llm.tools import plugin_activation
+from core.foundation.db.engine import Base
+from core.foundation.harness.capability_errors import CapabilityError, PackageMissing
+from core.agent.assembly.tools.definitions import ToolAssembly
+from core.agent.tools import plugin_activation
 from features.desktop import plugin_resolution as desktop_plugin_resolution
 from features.desktop.bridge import bundles, identity as bridge_identity, skills as desktop_cloud_skills
 from features.desktop.capabilities import plugins, registry, runtime, skill_account
@@ -51,21 +51,23 @@ def _cloud_mcp_config(server_id: str, tool_name: str) -> dict:
 def _register_activation(plan, run, *, servers=None, with_toolkit=False):
     collector = ToolAssembly()
     basic = SimpleNamespace(tools=[], skills_or_loaders=[])
-    context = {
-        "prepared_run": run,
-        "prepared_servers": servers or {},
-        "persist": False,
-        "loader": runtime.frozen_loader(run),
-        "close_list": [],
-    }
+    context = plugin_activation.PluginRuntime(
+        run.user_id,
+        None,
+        runtime.frozen_loader(run),
+        prepared_run=run,
+        prepared_servers=servers or {},
+        persist=False,
+        close_list=[],
+    )
     if not with_toolkit:
-        context["toolkit"] = SimpleNamespace(tool_groups=[basic])
+        context.toolkit = SimpleNamespace(tool_groups=[basic])
     plugin_activation.register_load_plugin(collector, plan.deferred_by_slug(), context)
     if with_toolkit:
         from agentscope.tool import Toolkit
 
         toolkit = Toolkit(tools=list(collector))
-        context["toolkit"] = toolkit
+        context.toolkit = toolkit
         return collector, context, toolkit
     return collector, context, basic
 
@@ -151,7 +153,7 @@ async def test_load_plugin_adds_frozen_mcp_schema_to_live_toolkit(
     assert "find_record" not in str(await toolkit.get_tool_schemas())
     await next(t for t in collector if t.name == "load_plugin")(plugin="lookup")
     assert "find_record" in str(await toolkit.get_tool_schemas())
-    for client in context["close_list"]:
+    for client in context.close_list:
         await client.close()
 
 

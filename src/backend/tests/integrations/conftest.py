@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import core.db.models  # noqa: F401
+import core.foundation.db.models  # noqa: F401
 import pytest
-from core.db.models import AdminSkill, UserShadow
+from core.foundation.db.models import AdminSkill, UserShadow
 from sqlalchemy.orm import sessionmaker
 from tests.db_support import memory_engine, share_factory
 

@@ -2,8 +2,8 @@
 from typing import Literal
 from pydantic import BaseModel
 from fastapi import Depends
-from core.auth.backend import UserContext, get_current_user
-from core.infra.responses import success_response
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.infra.responses import success_response
 from features.desktop.local import grants
 
 def register_local_routes(router, require_local):

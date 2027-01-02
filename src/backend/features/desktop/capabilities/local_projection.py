@@ -19,7 +19,7 @@ _lock = threading.RLock()
 def sync_local_skills() -> None:
     if not capabilities_enabled():
         return
-    from core.db.models import AdminSkill
+    from core.foundation.db.models import AdminSkill
     from core.capabilities.skills.binary_files import decode_binary, is_binary_value
     from core.capabilities.manifest_protocol import skill_content_hash
     from features.desktop.local.management_migration import migrate

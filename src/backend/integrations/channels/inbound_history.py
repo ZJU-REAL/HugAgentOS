@@ -4,8 +4,8 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List
 from integrations.channels.protocol import InboundMsg
-from core.db.models import ChatSession
-from core.db.threads import run_in_session
+from core.foundation.db.models import ChatSession
+from core.foundation.db.threads import run_in_session
 from integrations.channels.models import ChannelConnection
 import logging
 from integrations.channels.constants import HISTORY_COLDSTART_WINDOW_H, HISTORY_MAX_FAILURES, HISTORY_MAX_MESSAGES, HISTORY_MAX_TOTAL_CHARS, HISTORY_TIMEOUT_S

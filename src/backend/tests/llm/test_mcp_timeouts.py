@@ -1,8 +1,8 @@
 from types import SimpleNamespace
 
 import pytest
-from core.capabilities.mcp.service import McpServerConfigService
-from core.llm.mcp.client import _http_transport_timeout, make_client
+from core.agent.mcp.client import _http_transport_timeout, make_client
+from core.capabilities.mcp import server_config
 
 _HTTP = {"transport": "streamable_http", "url": "http://mcp/mcp/"}
 
@@ -38,7 +38,6 @@ def test_database_extra_config_exposes_timeout_overrides(monkeypatch):
         display_name="Remote",
         description="",
     )
-    service = McpServerConfigService()
-    monkeypatch.setattr(service, "_build_env", lambda _row: {})
-    config = service._row_to_config(row)
+    monkeypatch.setattr(server_config, "_environment", lambda _row: {})
+    config = server_config.server_config(row)
     assert {key: config[key] for key in timeouts} == timeouts

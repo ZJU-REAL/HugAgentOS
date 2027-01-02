@@ -3,22 +3,48 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 import threading
 
 import pytest
-from core.agent_runtime.integrations import memory_budget
+from core.agent.turn.memory.session import _memory_budget_ms, open_turn_memory
+from core.agent.turn.state import MainTurn, MemoryScope
 from core.evolution.profiles import agent_profile
 from core.evolution.profiles import profile_selection as profiles
-from core.capabilities.plugins.runtime.models import StickyPluginCapabilities
-from core.llm.factory.models import RequiredCapabilities, StickyCapabilities
-from core.llm.factory.request import AgentRequest
-from core.llm.factory.selection import entry_policy as entry_phase
-from core.llm.factory.selection import profile_selection as profile_phase
-from core.llm.factory.selection import sticky_capabilities as sticky_phase
-from core.llm.factory.turn_inputs import TurnInputs
-from core.llm.runtime.session_capabilities import SessionActivatedCapabilities
+from core.capabilities.plugins.progressive_loading.models import StickyPluginCapabilities
+from core.agent.assembly.capability_selection import CapabilitySelection
+from core.agent.assembly.request import AgentRequest
+from core.agent.assembly.scope import AssemblyScope
+from core.agent.assembly.selection import entry_policy as entry_phase
+from core.agent.assembly.selection import profile_selection as profile_phase
+from core.agent.assembly.selection import sticky_capabilities as sticky_phase
+from core.agent.assembly.turn_inputs import TurnInputs
+from core.agent.assembly.selection.session_capabilities import SessionActivatedCapabilities
 from tests.llm.test_assembly_off_loop import resolve_sticky
+
+
+def _turn(context, inputs):
+    return MainTurn(context=context, session_messages=[], user_message="q", inputs=inputs)
+
+
+def test_reads_made_ahead_are_not_repeated_and_a_failed_one_is(monkeypatch):
+    rows, presets = [], []
+
+    def read(chat_id):
+        rows.append(chat_id)
+        if len(rows) == 1:
+            raise RuntimeError("db hiccup")
+        return {"k": 1}
+
+    monkeypatch.setattr("core.foundation.db.repository.chat.read_chat_extra_data", read)
+    monkeypatch.setattr(
+        "core.workspace.sandbox.permissions.approval.resolve_approval_mode",
+        lambda *_, user_id: presets.append(user_id) or "auto",
+    )
+    inputs = TurnInputs()
+    asyncio.run(inputs.load_ahead("u1", "c1", saved_approval_mode=True))
+    assert (rows, presets) == (["c1"], ["u1"])
+    assert inputs.stored_approval_mode("u1") == "auto" and inputs.chat_extra_data("c1") == {"k": 1}
+    assert (rows, presets) == (["c1", "c1"], ["u1"])
 
 
 def test_once_loads_each_key_once_across_threads():
@@ -81,10 +107,10 @@ def test_rebuilding_for_another_mode_reuses_the_sticky_resolution(monkeypatch):
 
     monkeypatch.setattr(sticky_phase, "has_run_capabilities", lambda: False)
     monkeypatch.setattr(
-        "core.capabilities.plugins.runtime.resolve_sticky_plugin_capabilities", plugins
+        "core.capabilities.plugins.progressive_loading.resolve_sticky_plugin_capabilities", plugins
     )
     monkeypatch.setattr(
-        "core.llm.runtime.session_capabilities.resolve_session_activated_capabilities", direct
+        "core.agent.assembly.selection.session_capabilities.resolve_session_activated_capabilities", direct
     )
     inputs = TurnInputs()
     first, _ = _run_sticky(inputs)
@@ -105,7 +131,7 @@ def test_the_saved_approval_preset_is_read_once_per_turn(monkeypatch):
         reads.append(explicit)
         return "auto" if explicit is None else explicit
 
-    monkeypatch.setattr("core.sandbox.permissions.approval.resolve_approval_mode", stored)
+    monkeypatch.setattr("core.workspace.sandbox.permissions.approval.resolve_approval_mode", stored)
     inputs = TurnInputs()
 
     async def assemble_twice():
@@ -138,17 +164,11 @@ def test_the_orchestration_profile_is_resolved_once_per_turn(monkeypatch):
     inputs = TurnInputs()
 
     async def turn():
-        budget = await memory_budget.memory_budget_ms({"user_id": "u1", "chat_mode": "chat"}, inputs)
+        budget = await _memory_budget_ms(_turn({"user_id": "u1", "chat_mode": "chat"}, inputs))
         request = AgentRequest(current_user_id="u1", chat_mode="chat")
-        _, profile, _, _ = await profile_phase.profile_selection(
-            request,
-            inputs,
-            _log=logging.getLogger(__name__),
-            required=RequiredCapabilities(),
-            sticky=StickyCapabilities(),
-            skill_ids_for_bindings=[],
-        )
-        return budget, profile
+        selection = CapabilitySelection()
+        await profile_phase.profile_selection(request, inputs, AssemblyScope(), selection)
+        return budget, selection.profile
 
     budget, profile = asyncio.run(turn())
     assert budget == 1234
@@ -161,4 +181,29 @@ def test_an_unreadable_profile_leaves_memory_on_the_default_budget(monkeypatch):
         raise RuntimeError("db down")
 
     monkeypatch.setattr(profiles, "load_active_profile", broken)
-    assert asyncio.run(memory_budget.memory_budget_ms({"user_id": "u1"}, TurnInputs())) is None
+    assert asyncio.run(_memory_budget_ms(_turn({"user_id": "u1"}, TurnInputs()))) is None
+
+
+def test_the_frozen_memory_and_the_assembly_share_one_read_of_the_chat_row(monkeypatch):
+    reads = []
+
+    def read(chat_id):
+        reads.append(chat_id)
+        return {
+            "memory_frozen_snapshot": {
+                "text": "frozen", "scope_user_id": "u1", "workspace_id": "default"
+            }
+        }
+
+    monkeypatch.setattr("core.foundation.db.repository.chat.read_chat_extra_data", read)
+    monkeypatch.setattr(profiles, "load_active_profile", lambda **_kw: agent_profile.builtin_profile())
+    context = {"user_id": "u1", "chat_id": "c1", "memory_enabled": True}
+    inputs = TurnInputs()
+    turn = _turn(context, inputs)
+    turn.memory = MemoryScope.from_context(context)
+
+    handle = asyncio.run(open_turn_memory(turn))
+    inputs.chat_extra_data("c1")  # what the sticky restore of the assembly asks for
+
+    assert handle.snapshot.text == "frozen"
+    assert reads == ["c1"]

@@ -6,7 +6,7 @@ import os
 
 import pytest
 
-from core.projects.instructions import inherited_local_instructions
+from core.workspace.projects.instructions import inherited_local_instructions
 from prompts import prompt_runtime  # first: resolves the prompt_runtime <-> project_section cycle
 from prompts import project_section
 
@@ -134,7 +134,7 @@ def _build(project, *, local):
 
 def test_system_prompt_injects_hierarchy_and_busts_cache(layout, plain_prompt, monkeypatch):
     home, data = layout
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: True)
+    monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: True)
     project = home / "repo" / "app"
     project.mkdir(parents=True)
     (home / "repo" / ".git").mkdir()
@@ -148,13 +148,13 @@ def test_system_prompt_injects_hierarchy_and_busts_cache(layout, plain_prompt, m
 
 def test_cloud_prompt_never_reads_host_files(layout, plain_prompt, monkeypatch):
     home, data = layout
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: False)
+    monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: False)
     _write(data, "GLOBAL-MARKER")
     project = home / "p"
     project.mkdir()
     called = []
     monkeypatch.setattr(
-        "core.projects.instructions.inherited_local_instructions", lambda path: called.append(path) or []
+        "core.workspace.projects.instructions.inherited_local_instructions", lambda path: called.append(path) or []
     )
     prompt = _build(project, local=False)
     assert "GLOBAL-MARKER" not in prompt and called == []

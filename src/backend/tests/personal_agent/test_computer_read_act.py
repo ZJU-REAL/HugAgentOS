@@ -10,7 +10,7 @@ import httpx
 import pytest
 from PIL import Image
 
-from core.infra.ephemeral import LocalEphemeralState
+from core.foundation.infra.ephemeral import LocalEphemeralState
 from personal_agent.api.computer import router
 from personal_agent.computer import computer, computer_wait, devices, receipts
 from personal_agent.computer import steps as step_rules
@@ -36,7 +36,7 @@ def image(fmt="PNG", color="blue"):
 def world(sessions, monkeypatch):
     patch_pa_db(monkeypatch, sessions, delivery, computer_wait, approvals, devices)
     cache = LocalEphemeralState()
-    monkeypatch.setattr("core.infra.ephemeral.get_ephemeral_state", lambda: cache)
+    monkeypatch.setattr("core.foundation.infra.ephemeral.get_ephemeral_state", lambda: cache)
     monkeypatch.setattr(computer_wait, "get_ephemeral_state", lambda: cache)
     monkeypatch.setattr(devices, "WAIT_SLICE", 0.5)
     current_execution.set(None)
@@ -169,11 +169,11 @@ async def test_wait_gives_up_at_the_deadline_and_withdraws_an_untaken_command(se
 
 async def test_redis_wake_survives_a_push_before_the_wait(monkeypatch):
     import fakeredis
-    from core.infra.ephemeral import RedisEphemeralState
+    from core.foundation.infra.ephemeral import RedisEphemeralState
     server = fakeredis.FakeServer()
     client = fakeredis.FakeAsyncRedis(server=server, decode_responses=True)
     monkeypatch.setattr(receipts, "get_redis", lambda blocking=False: client)
-    monkeypatch.setattr("core.infra.ephemeral.get_ephemeral_state", lambda: RedisEphemeralState())
+    monkeypatch.setattr("core.foundation.infra.ephemeral.get_ephemeral_state", lambda: RedisEphemeralState())
     await receipts.notify("cmd")
     assert await client.ttl("pa:command-done:cmd") > 0
     assert await receipts.wait("cmd", 1)

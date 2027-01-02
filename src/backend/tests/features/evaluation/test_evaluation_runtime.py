@@ -44,7 +44,7 @@ def test_child_without_chat_inherits_the_same_eval_session():
 
 
 def test_bound_agent_projection_does_not_mutate_its_definition():
-    from core.db.models import UserAgent
+    from core.foundation.db.models import UserAgent
     from features.evaluation.runtime.runtime import evaluation_user_agent
     agent = UserAgent(agent_id="ua", name="Agent", system_prompt="task prompt",
                       mcp_server_ids=["private"], skill_ids=["private"],
@@ -69,9 +69,9 @@ class Collector(list):
 
 @pytest.fixture
 def evaluation_tools(monkeypatch):
-    import core.sandbox
+    import core.workspace.sandbox
     from features.evaluation.runtime.tools import register_evaluation_tools
-    from core.sandbox import SandboxError
+    from core.workspace.sandbox import SandboxError
 
     class Provider:
         name = "opensandbox"
@@ -99,8 +99,8 @@ def evaluation_tools(monkeypatch):
             return SimpleNamespace(exit_code=0, stdout="", stderr="")
 
     provider = Provider()
-    monkeypatch.setattr(core.sandbox, "get_sandbox_provider", lambda: provider)
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: False)
+    monkeypatch.setattr(core.workspace.sandbox, "get_sandbox_provider", lambda: provider)
+    monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: False)
     collector = Collector()
     scope = parse_evaluation_scope(owner_user_id="owner", chat_id=SESSION, session_id=None)
     register_evaluation_tools(collector, scope)
@@ -153,11 +153,11 @@ async def test_paths_are_task_local_during_concurrent_calls_and_reset_afterward(
     import asyncio
     from features.evaluation.runtime.runtime import CURRENT_EVALUATION_SCOPE
     from features.evaluation.runtime.tools import scoped_tool
-    from core.llm.factory.tools.definitions import function_tool
-    from core.sandbox.workspace.resolution import validate_workspace_path
+    from core.agent.assembly.tools.definitions import function_tool
+    from core.workspace.sandbox.path_rules.resolution import validate_workspace_path
     collector = Collector()
     scope = parse_evaluation_scope(owner_user_id="owner", chat_id=SESSION)
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: False)
+    monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: False)
     entered, release = asyncio.Event(), asyncio.Event()
 
     async def probe():
@@ -181,10 +181,10 @@ def test_readonly_surface_and_local_mode_fail_closed(monkeypatch):
     from features.evaluation.runtime.tools import register_evaluation_tools
     collector = Collector()
     scope = parse_evaluation_scope(owner_user_id="owner", chat_id=SESSION)
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: False)
+    monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: False)
     register_evaluation_tools(collector, scope, read_only=True)
     assert set(collector.tools) == {"Read", "Glob", "Grep"}
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: True)
+    monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: True)
     with pytest.raises(ValueError, match="container"):
         register_evaluation_tools(Collector(), scope)
 

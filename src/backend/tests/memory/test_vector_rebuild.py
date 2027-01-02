@@ -7,10 +7,12 @@ from datetime import date, timedelta
 from types import SimpleNamespace
 
 import pytest
-from core.db.models import ContentBlock
-from core.infra.time import utc_now
-from core.memory import backend, ttl_sweeper, vector_rebuild
+from core.foundation.db.models import ContentBlock
+from core.foundation.infra.time import utc_now
 from core.memory.constants import MEMORY_COLLECTION_NAME
+from core.memory.vector import client as backend
+from core.memory.vector import expiry as ttl_sweeper
+from core.memory.vector import rebuild as vector_rebuild
 from sqlalchemy.orm import sessionmaker
 from tests.db_support import memory_engine, share_factory
 
@@ -34,7 +36,9 @@ class _Endpoint:
                 raise RuntimeError("embedding endpoint is down")
             width, axis = entry["test_axis"]
             vector = [float(position == axis) for position in range(width)]
-            return SimpleNamespace(data=[SimpleNamespace(index=i, embedding=vector) for i in range(len(input))])
+            return SimpleNamespace(
+                data=[SimpleNamespace(index=i, embedding=vector) for i in range(len(input))]
+            )
 
         return SimpleNamespace(embeddings=SimpleNamespace(create=create), close=lambda: None)
 
@@ -44,20 +48,35 @@ def store(tmp_path, monkeypatch):
     engine = memory_engine(tables=[ContentBlock.__table__])
     share_factory(monkeypatch, sessionmaker(bind=engine))
     endpoint = _Endpoint()
-    monkeypatch.setattr(backend, "_make_openai_client", endpoint.client)
+    monkeypatch.setattr("core.memory.llm.openai_client", endpoint.client)
     monkeypatch.setattr(vector_rebuild, "_NOTICE_CHANGE_S", 0)
     uri = str(tmp_path / "memories.db")
 
     def cfg(model, width=4, axis=0):
         return {
-            "embedder": {"config": {"model": model, "embedding_dims": None, "test_axis": (width, axis)}},
-            "vector_store": {"provider": "milvus", "config": {
-                "url": uri, "token": "", "embedding_model_dims": width, "metric_type": "COSINE",
-            }},
+            "embedder": {
+                "config": {"model": model, "embedding_dims": None, "test_axis": (width, axis)}
+            },
+            "vector_store": {
+                "provider": "milvus",
+                "config": {
+                    "url": uri,
+                    "token": "",
+                    "embedding_model_dims": width,
+                    "metric_type": "COSINE",
+                },
+            },
         }
 
     def write(rows, *, width=4, name=MEMORY_COLLECTION_NAME):
-        db = MilvusDB(url=uri, token="", collection_name=name, embedding_model_dims=width, metric_type="COSINE", db_name="")
+        db = MilvusDB(
+            url=uri,
+            token="",
+            collection_name=name,
+            embedding_model_dims=width,
+            metric_type="COSINE",
+            db_name="",
+        )
         db.insert(list(rows), [[1.0] + [0.0] * (width - 1)] * len(rows), list(rows.values()))
         db.client.close()
 
@@ -69,7 +88,12 @@ def store(tmp_path, monkeypatch):
             client.load_collection(name)
             return {
                 row["id"]: (row["metadata"]["data"], [round(v, 1) for v in row["vectors"]])
-                for row in client.query(name, filter='id != ""', output_fields=["id", "metadata", "vectors"], limit=16000)
+                for row in client.query(
+                    name,
+                    filter='id != ""',
+                    output_fields=["id", "metadata", "vectors"],
+                    limit=16000,
+                )
             }
         finally:
             client.close()
@@ -79,7 +103,9 @@ def store(tmp_path, monkeypatch):
 
 
 def _memories(count, prefix="m"):
-    return {f"{prefix}{i}": {"data": f"memory {i}", "layer": "L2", "user_id": "u"} for i in range(count)}
+    return {
+        f"{prefix}{i}": {"data": f"memory {i}", "layer": "L2", "user_id": "u"} for i in range(count)
+    }
 
 
 def test_first_start_keeps_the_existing_collection(store):
@@ -88,7 +114,9 @@ def test_first_start_keeps_the_existing_collection(store):
     assert len(store.read(MEMORY_COLLECTION_NAME)) == 3
 
 
-@pytest.mark.parametrize("width, axis", [(6, 5), (4, 1)], ids=["other-width", "same-width-other-model"])
+@pytest.mark.parametrize(
+    "width, axis", [(6, 5), (4, 1)], ids=["other-width", "same-width-other-model"]
+)
 def test_every_memory_moves_to_the_new_model(store, width, axis):
     store.write(_memories(1130))
     vector_rebuild.current_collection(store.cfg("a"))
@@ -98,8 +126,13 @@ def test_every_memory_moves_to_the_new_model(store, width, axis):
     assert vector_rebuild.rebuild(new, still_wanted=lambda: True)
     name = vector_rebuild.current_collection(new)
     rows = store.read(name)
-    assert len(rows) == 1130 and rows["m7"] == ("memory 7", [float(i == axis) for i in range(width)])
-    assert len(store.read(MEMORY_COLLECTION_NAME)) == 1130  # Kept until the switch has proved itself.
+    assert len(rows) == 1130 and rows["m7"] == (
+        "memory 7",
+        [float(i == axis) for i in range(width)],
+    )
+    assert (
+        len(store.read(MEMORY_COLLECTION_NAME)) == 1130
+    )  # Kept until the switch has proved itself.
 
 
 @pytest.mark.parametrize("failure", ["embedding", "insert", "count", "changed-again"])
@@ -111,7 +144,9 @@ def test_a_failed_move_keeps_the_stored_memories_and_can_be_repeated(store, monk
         if failure == "embedding":
             store.endpoint.fail_after = 8
         elif failure == "insert":
-            broken.setattr(MilvusDB, "insert", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("too large")))
+            broken.setattr(
+                MilvusDB, "insert", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("too large"))
+            )
         elif failure == "count":
             broken.setattr(vector_rebuild, "_count", lambda *a: 249)
         with pytest.raises(RuntimeError):
@@ -131,7 +166,12 @@ def test_writes_of_a_process_still_on_the_old_model_are_carried_over(store):
     def old_process():
         store.endpoint.on_call = None
         client = MilvusClient(uri=store.uri)  # Shares the rebuild's connection, so it stays open.
-        late = {"id": "late", "vectors": [1.0, 0, 0, 0], "metadata": {"data": "written meanwhile"}, "text": "x"}
+        late = {
+            "id": "late",
+            "vectors": [1.0, 0, 0, 0],
+            "metadata": {"data": "written meanwhile"},
+            "text": "x",
+        }
         client.insert(MEMORY_COLLECTION_NAME, [late])
         client.delete(MEMORY_COLLECTION_NAME, ids=["m3"])
 
@@ -162,9 +202,13 @@ def test_the_replaced_collection_goes_after_a_day(store):
     try:
         assert vector_rebuild.drop_replaced_collection(client) is None
         pointer = vector_rebuild._read_pointer()
-        vector_rebuild._write_pointer({**pointer, "switched_at": (utc_now() - timedelta(days=2)).isoformat()})
+        vector_rebuild._write_pointer(
+            {**pointer, "switched_at": (utc_now() - timedelta(days=2)).isoformat()}
+        )
         assert vector_rebuild.drop_replaced_collection(client) == MEMORY_COLLECTION_NAME
-        assert not client.has_collection(MEMORY_COLLECTION_NAME) and client.has_collection(pointer["collection"])
+        assert not client.has_collection(MEMORY_COLLECTION_NAME) and client.has_collection(
+            pointer["collection"]
+        )
         assert vector_rebuild.drop_replaced_collection(client) is None
     finally:
         client.close()
@@ -177,36 +221,53 @@ def test_the_replaced_collection_goes_after_a_day(store):
 def instances(monkeypatch):
     """``backend`` with the store and mem0 replaced: only its caching and hand-over run."""
     current = {"model": "a", "version": 1, "collection": {"a": "col-a"}, "built": []}
-    monkeypatch.setattr(backend, "settings", SimpleNamespace(memory=SimpleNamespace(enabled=True, graph_enabled=False)))
+    monkeypatch.setattr(
+        backend,
+        "settings",
+        SimpleNamespace(memory=SimpleNamespace(enabled=True, graph_enabled=False)),
+    )
     monkeypatch.setattr(backend, "_desktop_memory_epoch", lambda: "")
     monkeypatch.setattr(backend, "_config_version", lambda: current["version"])
     monkeypatch.setattr(backend, "_STATE", backend.BackendState())
 
     def config():
         entry = {"config": {"api_key": "k", "model": current["model"]}}
-        return {"llm": entry, "embedder": entry, "vector_store": {"provider": "milvus", "config": {}}}
+        return {
+            "llm": entry,
+            "embedder": entry,
+            "vector_store": {"provider": "milvus", "config": {}},
+        }
 
     def build(cfg):
         instance = SimpleNamespace(
             collection=cfg["vector_store"]["config"]["collection_name"],
             vector_store=SimpleNamespace(client=SimpleNamespace(load_collection=lambda **kw: None)),
-            llm=None, embedding_model=None,
+            llm=None,
+            embedding_model=None,
         )
         current["built"].append(instance)
         return instance
 
     monkeypatch.setattr(backend, "_build_mem0_config", config)
-    monkeypatch.setattr(vector_rebuild, "current_collection", lambda cfg: current["collection"].get(current["model"]))
-    monkeypatch.setitem(__import__("sys").modules, "mem0", SimpleNamespace(Memory=SimpleNamespace(from_config=build)))
+    monkeypatch.setattr(
+        vector_rebuild,
+        "current_collection",
+        lambda cfg: current["collection"].get(current["model"]),
+    )
+    monkeypatch.setitem(
+        __import__("sys").modules,
+        "mem0",
+        SimpleNamespace(Memory=SimpleNamespace(from_config=build)),
+    )
     return current
 
 
 def test_another_process_changing_the_model_replaces_this_ones_client(instances):
-    first = backend._get_memory()
+    first = backend.get_memory()
     instances["version"] = 2  # An unrelated model was edited.
-    assert backend._get_memory() is first and len(instances["built"]) == 1
+    assert backend.get_memory() is first and len(instances["built"]) == 1
     instances.update(version=3, model="b", collection={"b": "col-b"})
-    assert backend._get_memory().collection == "col-b"
+    assert backend.get_memory().collection == "col-b"
 
 
 def test_callers_do_not_wait_while_the_memories_are_embedded_again(instances, monkeypatch):
@@ -219,17 +280,17 @@ def test_callers_do_not_wait_while_the_memories_are_embedded_again(instances, mo
         return True
 
     monkeypatch.setattr(vector_rebuild, "rebuild", rebuild)
-    backend._get_memory()
+    backend.get_memory()
     instances.update(version=2, model="b")
     began = time.monotonic()
-    assert backend._get_memory() is None and started.wait(5)
-    assert backend._get_memory() is None and backend.vectors_unavailable()
+    assert backend.get_memory() is None and started.wait(5)
+    assert backend.get_memory() is None and backend.vectors_unavailable()
     assert time.monotonic() - began < 2
     finish.set()
     deadline = time.monotonic() + 5
     while backend.vectors_unavailable() and time.monotonic() < deadline:
         time.sleep(0.01)
-    assert backend._get_memory().collection == "col-b"
+    assert backend.get_memory().collection == "col-b"
 
 
 def test_a_failed_attempt_is_repeated_later_not_at_once(instances, monkeypatch):
@@ -241,11 +302,11 @@ def test_a_failed_attempt_is_repeated_later_not_at_once(instances, monkeypatch):
 
     monkeypatch.setattr(vector_rebuild, "rebuild", rebuild)
     instances.update(model="b")
-    assert backend._get_memory() is None
+    assert backend.get_memory() is None
     deadline = time.monotonic() + 5
     while backend.process_state().rebuild_retry_at == float("inf") and time.monotonic() < deadline:
         time.sleep(0.01)
-    assert backend._get_memory() is None and attempts == [1]
+    assert backend.get_memory() is None and attempts == [1]
 
 
 # ── The nightly sweep ───────────────────────────────────────────────────────────────────────
@@ -257,16 +318,24 @@ def test_the_sweep_reaches_expired_memories_behind_any_number_of_valid_ones(stor
     for payload in rows.values():
         payload["expiration_date"] = later
     rows["zz-expired"] = {"data": "old", "layer": "L2", "expiration_date": past}
-    rows["zz-legacy"] = {"data": "old", "layer": "L2", "ttl_days": 1, "created_at": "2020-01-01T00:00:00"}
+    rows["zz-legacy"] = {
+        "data": "old",
+        "layer": "L2",
+        "ttl_days": 1,
+        "created_at": "2020-01-01T00:00:00",
+    }
     store.write(rows)
     client = MilvusClient(uri=store.uri)
     client.load_collection(MEMORY_COLLECTION_NAME)
     deleted = []
     memory = SimpleNamespace(
-        vector_store=SimpleNamespace(client=client, collection_name=MEMORY_COLLECTION_NAME), delete=deleted.append
+        vector_store=SimpleNamespace(client=client, collection_name=MEMORY_COLLECTION_NAME),
+        delete=deleted.append,
     )
-    monkeypatch.setattr(ttl_sweeper, "settings", SimpleNamespace(memory=SimpleNamespace(enabled=True)))
-    monkeypatch.setattr("core.memory.service.get_memory", lambda: memory)
+    monkeypatch.setattr(
+        ttl_sweeper, "settings", SimpleNamespace(memory=SimpleNamespace(enabled=True))
+    )
+    monkeypatch.setattr(backend, "get_memory", lambda: memory)
     try:
         stats = asyncio.run(ttl_sweeper.sweep_expired_memories(scan_limit=5))
     finally:

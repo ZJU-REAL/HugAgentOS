@@ -6,18 +6,19 @@ import time
 
 import pytest
 
-from core.auth import session
-from core.capabilities.plugins.resources import lifecycle, service, store
-from core.capabilities.plugins.resources.crypto import encrypt_secret
-from core.config.settings import settings
-from core.db.engine import SessionLocal
-from core.db.models import ContentBlock
-from core.db.models.plugin_resource import (
+from core.foundation.auth.login import session
+from core.capabilities.plugin_resources.workers import service
+from core.capabilities.plugin_resources import store
+from core.capabilities.plugin_resources.crypto import encrypt_secret
+from core.foundation.config.settings import settings
+from core.foundation.db.engine import SessionLocal
+from core.foundation.db.models import ContentBlock
+from core.foundation.db.models.plugin_resource import (
     PluginResource,
     PluginResourceAssetTicket,
     PluginResourceTicket,
 )
-from core.sandbox import factory
+from core.workspace.sandbox import factory
 from features.workbench import activity
 from features.workbench.constants import EXTERNAL_PREFIXES
 from features.workbench.revocation_sweep import reconcile_owner
@@ -172,7 +173,7 @@ def test_revocation_commits_before_failed_close_and_continues(boundary, monkeypa
     # A subsequent real janitor sweep can retry the retained exact failed handle.
     fail_first[0] = False
     with SessionLocal() as db:
-        asyncio.run(lifecycle.reconcile(USER))
+        asyncio.run(service.reconcile(USER))
         db.expire_all()
         assert db.get(PluginResource, "worker-a").status == "closed"
     assert calls[-1] == "worker-a"

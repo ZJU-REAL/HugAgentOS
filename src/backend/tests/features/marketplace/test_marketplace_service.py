@@ -13,8 +13,8 @@ import pytest
 from fastapi import HTTPException
 
 from core.capabilities.catalog.details import resolve_skill_detail
-from core.db.models import AdminSkill
-from core.infra.exceptions import BadRequestError
+from core.foundation.db.models import AdminSkill
+from core.foundation.infra.exceptions import BadRequestError
 from features.marketplace.models import MarketplaceSubmission
 from tests.db_support import memory_session
 

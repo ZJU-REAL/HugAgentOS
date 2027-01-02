@@ -4,8 +4,8 @@ import os
 from pathlib import Path
 
 from features.workbench.api.workbench import router
-from core.db import models  # noqa: F401
-from core.db.engine import Base, engine
+from core.foundation.db import models  # noqa: F401
+from core.foundation.db.engine import Base, engine
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse

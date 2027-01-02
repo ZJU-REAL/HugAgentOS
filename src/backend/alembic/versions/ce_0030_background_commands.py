@@ -1,6 +1,6 @@
 """Add durable command tasks to existing community databases."""
 from alembic import op
-from core.db.models.command import CommandTask
+from core.foundation.db.models.command import CommandTask
 
 revision = "ce_0030"
 down_revision = "ce_0029"

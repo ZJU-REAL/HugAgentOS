@@ -8,12 +8,12 @@ import time
 from typing import Any, Callable, Dict, Optional
 
 import core.runs.events.writer as writer
-import core.runs.journal as run_journal
+import core.runs.journal.run_journal as run_journal
 import core.runs.ownership as ownership
-import core.runs.runtime as runtime
-from core.db.threads import run_db
-from core.infra.logging import get_logger
+from core.foundation.db.threads import run_db
+from core.foundation.infra.logging import get_logger
 from core.runs import constants as run_constants
+from core.runs import control
 from core.runs.tool_effects import errors as errors_module
 
 logger = get_logger(__name__)
@@ -124,7 +124,7 @@ class WorkflowRunLifecycle:
 
     @contextlib.contextmanager
     def bind_tool_context(self):
-        from core.harness.tool_call_context import CURRENT_RUN_BINDING
+        from core.foundation.harness.tool_call_context import CURRENT_RUN_BINDING
 
         token = CURRENT_RUN_BINDING.set((self.run_id, self.owner))
         try:
@@ -226,7 +226,7 @@ class WorkflowRunLifecycle:
             "cancelled", self.cancel_reason, partial_effect_factory
         )
         if check_already_cancelled:
-            current = await run_db(runtime.get_run, self.run_id)
+            current = await run_db(control.get_run, self.run_id)
             if cancelled or (current is not None and current.status == "cancelled"):
                 logger.info(f"{self.log_prefix}_run_cancelled", run_id=self.run_id)
             else:
@@ -263,7 +263,7 @@ class WorkflowRunLifecycle:
                 await self.heartbeat
         await writer.expire_stream(self.run_id)
         # A job that ended while this run kept the chat busy still owes its wake.
-        from core.chat.runtime.job_wakeup import deliver_owed_wakes
+        from core.chat.worker.job_wakeup import deliver_owed_wakes
 
         try:
             await deliver_owed_wakes(self.chat_id)

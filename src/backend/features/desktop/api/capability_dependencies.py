@@ -2,7 +2,7 @@
 from __future__ import annotations
 from typing import Optional
 import httpx
-from core.infra.responses import success_response
+from core.foundation.infra.responses import success_response
 from fastapi import Depends, HTTPException, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials
 import logging

@@ -6,7 +6,7 @@ import threading
 import time
 from typing import Dict, List, Tuple
 
-from core.db.engine import SessionLocal
+from core.foundation.db.engine import SessionLocal
 from features.desktop.constants import EFFECTIVE_CONFIG_TTL_S
 
 _effective_cache: Dict[str, Tuple[float, List[str], List[str], Dict[str, dict]]] = {}
@@ -26,8 +26,8 @@ def _user_capability_configs(user_id: str, *, use_cache: bool = True) -> Tuple[L
             if hit and (now - hit[0]) < EFFECTIVE_CONFIG_TTL_S:
                 return list(hit[1]), list(hit[2]), dict(hit[3])
     from core.capabilities.catalog.resolver import resolve_all_runtime_enabled
-    from core.llm.factory.tools.mcp_config import effective_mcp_server_keys as _effective_mcp_server_keys
-    from core.capabilities.mcp.service import McpServerConfigService
+    from core.agent.assembly.tools.mcp_config import effective_mcp_server_keys as _effective_mcp_server_keys
+    from core.capabilities.mcp.configured_servers import McpServerConfigService
     svc = McpServerConfigService.get_instance()
     owned = svc.get_owned_servers(uid, enabled_only=False, strict=not use_cache)
     with SessionLocal() as db:
@@ -35,7 +35,7 @@ def _user_capability_configs(user_id: str, *, use_cache: bool = True) -> Tuple[L
     all_cfgs = dict(svc.get_all_servers(enabled_only=True, use_cache=use_cache))
     all_cfgs.update(owned)
     available = list(all_cfgs.keys())
-    enabled = _effective_mcp_server_keys(None, None, enabled_mcp_ids=list(mcps or []), owned_servers=owned)
+    enabled = _effective_mcp_server_keys(enabled_mcp_ids=list(mcps or []), owned_servers=owned)
     with _effective_lock:
         _ttl_put(_effective_cache, uid, (now, list(available), list(enabled), dict(all_cfgs)), now)
     return available, enabled, all_cfgs

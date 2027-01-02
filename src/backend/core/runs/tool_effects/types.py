@@ -21,6 +21,13 @@ class ReconciliationResult:
     def unknown(cls) -> "ReconciliationResult":
         return cls("unknown")
 
+    @classmethod
+    def of(cls, value: Any) -> "ReconciliationResult":
+        """An adapter may return a plain result, which proves the effect; None proves nothing."""
+        if isinstance(value, cls):
+            return value
+        return cls.applied(value) if value is not None else cls.unknown()
+
 
 @dataclass(frozen=True)
 class ToolPolicy:
@@ -29,6 +36,32 @@ class ToolPolicy:
     reconciler: Optional[
         Callable[["ToolIntent"], Awaitable[ReconciliationResult | Any] | Any]
     ] = None
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    """One tool call as the worker holding the run's lease makes it."""
+
+    run_id: str
+    owner: str
+    tool_call_id: str
+    tool_name: str
+    args: Mapping[str, Any]
+    # Declared by the caller; without one the call id identifies the effect within its run.
+    idempotency_key: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class EffectEvent:
+    """One entry a run appends to an effect's ledger and to its own journal."""
+
+    event_type: str
+    operation_type: str
+    phase: str
+    safety: str
+    result: Any = None
+    error: Optional[str] = None
+    terminal: bool = False
 
 
 @dataclass(frozen=True)

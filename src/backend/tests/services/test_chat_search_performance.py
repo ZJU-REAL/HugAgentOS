@@ -2,8 +2,8 @@
 
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session
-from core.db.models import ChatSession, ChatMessage
-from core.db.repository.chat import ChatSessionRepository
+from core.foundation.db.models import ChatSession, ChatMessage
+from core.foundation.db.repository.chat import ChatSessionRepository
 
 
 def test_search_pages_in_database_without_n_plus_one(tmp_path):

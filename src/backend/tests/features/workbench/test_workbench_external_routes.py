@@ -1,7 +1,7 @@
 """Workbench management → discovery → launch, using real persistence and policy."""
 
 import pytest
-from core.db.models import UserShadow
+from core.foundation.db.models import UserShadow
 from tests.features.workbench.workbench_plugin_support import use_own_sessions
 
 BASE = "/v1/workbench"
@@ -144,7 +144,7 @@ def legacy_payload(identifier):
 
 
 def test_legacy_definitions_cannot_be_shadowed(client, db_session):
-    from core.db.models import ContentBlock
+    from core.foundation.db.models import ContentBlock
 
     db_session.add(ContentBlock(id="app_config", payload=legacy_payload("wb_reports")))
     db_session.commit()

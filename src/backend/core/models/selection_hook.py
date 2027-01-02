@@ -1,7 +1,7 @@
 """Framework-neutral model choice before a run's context is assembled."""
 from typing import Any, Mapping, Optional
 
-from core.harness.hooks import Decision, FailureMode, HookSpec, HookStage, Invocation
+from core.foundation.harness.hooks import Decision, FailureMode, HookSpec, HookStage, Invocation
 from core.models.constants import EFFORT_KEYS
 
 # The chat modes a run may name: the two that switch thinking off, then the effort levels.

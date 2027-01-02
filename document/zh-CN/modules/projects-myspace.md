@@ -22,7 +22,7 @@ teams ─────────┬── team_members（role: owner/admin/memb
                └── projects（kind=team，linked_team_folder_id → team_folders）
 ```
 
-关键 ORM（`src/backend/core/db/models/`）：
+关键 ORM（`src/backend/core/foundation/db/models/`）：
 
 | 模型 | 表 | 要点 |
 |---|---|---|
@@ -35,7 +35,7 @@ teams ─────────┬── team_members（role: owner/admin/memb
 
 ## 项目（Projects）
 
-路由：`src/backend/api/routes/v1/projects.py`（CE 路由表），业务在 `core/projects/` 与 `project_file_service.py`。
+路由：`src/backend/api/routes/v1/projects.py`（CE 路由表），业务在 `core/workspace/projects/` 与 `project_file_service.py`。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -71,16 +71,16 @@ teams ─────────┬── team_members（role: owner/admin/memb
 
 ### 项目上下文如何进入对话
 
-在项目内发起对话时（请求携带 `project_id`），`core/chat/operations/request_context.py` 组装 workflow context：
+在项目内发起对话时（请求携带 `project_id`），`core/chat/admission/request_context.py` 组装 workflow context：
 
 1. 读取项目元信息——`project_name`、`project_instructions`、挂钩文件夹名和工作目录；项目指令仍读取 `AGENTS.md`，不递归枚举云端或本机项目文件；
-2. `core/llm/factory/build.py` 把这些经 `_build_project_section` 注入 system prompt（`build_system_prompt(cfg, ctx=...)`）；
+2. `core/agent/assembly/build.py` 把这些经 `_build_project_section` 注入 system prompt（`build_system_prompt(cfg, ctx=...)`）；
 3. 项目级记忆作用域随之生效：workspace 为 `project:<project_id>`，团队项目的 mem0 桶为 `team:<team_id>`（成员共享记忆），项目自身的 `metadata.memory_enabled` / `memory_write_enabled` 覆盖用户级开关（项目内缺省开启）——详见 [记忆系统](./memory.md)；
-4. 沙箱侧路径作用域：项目对话中 agent 的 `/myspace/...` 文件操作被重定向到挂钩文件夹之下（`core/files/spaces/` 的 `ProjectScope` 显式传参机制）。
+4. 沙箱侧路径作用域：项目对话中 agent 的 `/myspace/...` 文件操作被重定向到挂钩文件夹之下（`core/workspace/files/spaces/` 的 `ProjectScope` 显式传参机制）。
 
 项目模式自定义提示词模板使用项目名称、目录范围和项目指令变量。升级已有部署前，须从已保存的模板中移除旧文件清单及文件总数占位符；运行时不再提供这些变量。
 
-团队项目权限沿用团队角色：owner/admin 恒为管理权限，member 按 `file_permission`（editor/viewer）二级控制（`core/auth/personal_permissions_iface.py::require_project_access`）。
+团队项目权限沿用团队角色：owner/admin 恒为管理权限，member 按 `file_permission`（editor/viewer）二级控制（`core/foundation/auth/personal_permissions_iface.py::require_project_access`）。
 
 ### 项目侧栏交互
 
@@ -158,7 +158,7 @@ teams ─────────┬── team_members（role: owner/admin/memb
 
 三条路径，互为补充：
 
-1. **附件注入（hooks）**：前端请求的 `attachments[]` 只携带 `file_id`、`name`、`mime_type`，不携带文件正文。附件钩子（`core/llm/context/attachment_hook.py`）不下载也不解析文件，只注入文件名、MIME 和 `file_id` 以及读取指引，因此附件不会拖慢首字响应。模型需要正文时调用 `read_artifact`，由它按 `file_id` 下载、解析并缓存 `parsed_text` 与摘要，再分页返回（xlsx 可按 sheet、pptx 可按页读取）；图片仍走多模态注入。所有读取都校验 `user_id` 归属，防止伪造 `file_id` 跨用户访问；
+1. **附件注入（hooks）**：前端请求的 `attachments[]` 只携带 `file_id`、`name`、`mime_type`，不携带文件正文。附件钩子（`core/agent/context/additions/attachment_hook.py`）不下载也不解析文件，只注入文件名、MIME 和 `file_id` 以及读取指引，因此附件不会拖慢首字响应。模型需要正文时调用 `read_artifact`，由它按 `file_id` 下载、解析并缓存 `parsed_text` 与摘要，再分页返回（xlsx 可按 sheet、pptx 可按页读取）；图片仍走多模态注入。所有读取都校验 `user_id` 归属，防止伪造 `file_id` 跨用户访问；
 2. **项目文件访问**：项目对话的 system prompt 提供项目指令和目录范围，不自动携带文件列表或文件总数。agent 按需使用目录、搜索和读取工具获取文件信息；
 3. **沙箱虚拟文件系统**：开启代码执行时，`/myspace/...` 路径把我的空间映射进沙箱（懒加载 + 文件系统实时登记），团队项目映射团队文件夹——见 [沙箱](./sandbox.md)。
 
@@ -167,19 +167,19 @@ teams ─────────┬── team_members（role: owner/admin/memb
 | 路径 | 职责 |
 |---|---|
 | `src/backend/api/routes/v1/projects.py` | 项目 API |
-| `src/backend/core/projects/` / `project_file_service.py` | 项目业务逻辑 |
-| `src/backend/core/projects/personal_scope.py` | `ProjectScope`（沙箱路径作用域） |
+| `src/backend/core/workspace/projects/` / `project_file_service.py` | 项目业务逻辑 |
+| `src/backend/core/workspace/projects/personal_scope.py` | `ProjectScope`（沙箱路径作用域） |
 | `src/backend/api/routes/v1/myspace_folders.py` | 个人文件夹 API |
 | `src/backend/api/routes/v1/artifacts.py` | 资产列表 / 会话收藏 / 加入知识库 |
 | `src/backend/edition_ee/routes/team_files.py` | 团队文件夹与文件 API（商业版 EE） |
 | `src/backend/api/routes/v1/file_upload.py` | 文件上传（可指定文件夹） |
-| `src/backend/core/db/models/project.py` | `Project` / `ProjectFavorite` ORM |
-| `src/backend/core/db/models/identity.py` | `UserFolder` 等共享身份 ORM |
+| `src/backend/core/foundation/db/models/project.py` | `Project` / `ProjectFavorite` ORM |
+| `src/backend/core/foundation/db/models/identity.py` | `UserFolder` 等共享身份 ORM |
 | `src/backend/edition_ee/db/models/identity.py` | `Team` / `TeamMember` / `TeamFolder` ORM（仅 EE） |
-| `src/backend/core/db/models/artifact.py` | `Artifact` ORM |
-| `src/backend/core/harness/hooks.py` | 附件上下文注入（`_build_file_context` 等） |
-| `src/backend/core/llm/factory/build.py` | 项目 section 注入 system prompt |
-| `src/backend/core/files/spaces/` | 我的空间 ↔ 沙箱映射层 |
+| `src/backend/core/foundation/db/models/artifact.py` | `Artifact` ORM |
+| `src/backend/core/foundation/harness/hooks.py` | 附件上下文注入（`_build_file_context` 等） |
+| `src/backend/core/agent/assembly/build.py` | 项目 section 注入 system prompt |
+| `src/backend/core/workspace/files/spaces/` | 我的空间 ↔ 沙箱映射层 |
 | `src/frontend/src/components/projects/` | 项目前端组件 |
 | `src/frontend/src/components/sidebar/Sidebar.tsx` | 侧栏项目分组、快捷新建与项目菜单 |
 | `src/frontend/src/components/myspace/` | 我的空间前端组件 |
@@ -256,13 +256,13 @@ Config「团队管理」新增成员或调整成员权限时，可选「所有�
 
 ### 空间文件工具
 
-空间文件工具统一由 `core/files/spaces/` 注册，调用名为 `space_list_myspace_files`、`space_stage_myspace_file`、`space_create_folder`、`space_move`、`space_delete`；商业版另提供 `space_list_team_files`。通用 Read/Write/Edit/Glob/Grep 名称保持不变。
+空间文件工具统一由 `core/workspace/files/spaces/` 注册，调用名为 `space_list_myspace_files`、`space_stage_myspace_file`、`space_create_folder`、`space_move`、`space_delete`；商业版另提供 `space_list_team_files`。通用 Read/Write/Edit/Glob/Grep 名称保持不变。
 收藏会话工具已移除；历史会话仍可通过 `list_related_chats` 和 `read_chat` 访问。
 
 
 ### 挂载目录统一同步
 
-个人空间监听实现位于 `core/files/spaces/`，团队适配位于 `edition_ee/services/workspace_adapter.py`。监听回调只入内存队列，后台批量写入挂载目录之外的 SQLite 日志，再执行带权限、版本检查的数据库及对象存储更新。原生移动保留文件和文件夹 ID；空目录、删除、重启恢复及解析缓存失效使用同一同步流程。数据库提交也会刷新已注册的挂载目录，回滚不刷新。冲突保留本地内容并使同步屏障报告失败。网络下载、上传和人工审批时间不属于回调延迟，完整同步延迟须按实际环境测量。
+个人空间监听实现位于 `core/workspace/files/spaces/`，团队适配位于 `edition_ee/services/workspace_adapter.py`。监听回调只入内存队列，后台批量写入挂载目录之外的 SQLite 日志，再执行带权限、版本检查的数据库及对象存储更新。原生移动保留文件和文件夹 ID；空目录、删除、重启恢复及解析缓存失效使用同一同步流程。数据库提交也会刷新已注册的挂载目录，回滚不刷新。冲突保留本地内容并使同步屏障报告失败。网络下载、上传和人工审批时间不属于回调延迟，完整同步延迟须按实际环境测量。
 
 ### 项目环境
 
@@ -272,7 +272,7 @@ Config「团队管理」新增成员或调整成员权限时，可选「所有�
 
 后端按项目配置限制能力注册、显式调用、历史会话资源恢复、子智能体和插件动态加载。空的自定义环境不回退到全部资源。环境调整从下一轮对话生效；正在执行的响应及其派生作业保留原配置。项目外对话不受影响。基础文件与对话工具仍遵守原有权限规则。
 
-实现按职责划分：`core/projects/environment/` 定义配置校验和纯依赖展开；资源服务读取当前用户获授权的目录；环境服务负责保存和预览；运行策略负责冻结及收窄注册、调用范围。前端编辑器只组织界面，`useProjectEnvironment` 负责资源加载、依赖预览和市场回填，资源选框负责展示显式绑定与推导依赖。
+实现按职责划分：`core/workspace/projects/environment/` 定义配置校验和纯依赖展开；资源服务读取当前用户获授权的目录；环境服务负责保存和预览；运行策略负责冻结及收窄注册、调用范围。前端编辑器只组织界面，`useProjectEnvironment` 负责资源加载、依赖预览和市场回填，资源选框负责展示显式绑定与推导依赖。
 
 ### 云文档在线编辑
 

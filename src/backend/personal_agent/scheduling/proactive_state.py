@@ -7,7 +7,7 @@ write goes through locked() and schedules.store(), or mutate(): several writers 
 import re
 import time
 
-from core.db.engine import SessionLocal
+from core.foundation.db.engine import SessionLocal
 from personal_agent.constants import PROACTIVE_WEB_ONLY
 from personal_agent.models import PersonalAgent
 from personal_agent.scheduling.schedules import store

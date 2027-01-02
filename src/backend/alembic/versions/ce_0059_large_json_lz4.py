@@ -6,7 +6,7 @@ Create Date: 2026-12-24
 """
 
 from alembic import op
-from core.db.toast_compression import use_lz4, use_server_default
+from core.foundation.db.upgrades.toast_compression import use_lz4, use_server_default
 
 revision = "ce_0059"
 down_revision = "ce_0058"

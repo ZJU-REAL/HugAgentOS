@@ -65,6 +65,3 @@ class FilesystemBackend:
             except (UnicodeDecodeError, OSError):
                 continue
         return result
-
-    def exists(self, skill_id: str) -> bool:
-        return (self._root_dir / skill_id / SKILL_MD_NAME).is_file()

@@ -3,12 +3,12 @@
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from core.evolution.evidence.outcomes import build_outcome
-from core.auth.backend import UserContext, get_current_user
-from core.chat import evaluation
-from core.db.engine import get_db
-from core.db.models import ChatMessage, ChatRun, ChatSession, MessageFeedback, UserShadow
-from core.infra.time import utc_now
+from features.task_monitor.outcomes import build_outcome
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.chat.evaluation import feedback as evaluation
+from core.foundation.db.engine import get_db
+from core.foundation.db.models import ChatMessage, ChatRun, ChatSession, MessageFeedback, UserShadow
+from core.foundation.infra.time import utc_now
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import sessionmaker
@@ -89,7 +89,7 @@ def _client(db, monkeypatch, *, allowed=True, user_id="u1"):
     from api.routes.v1 import chats
 
     monkeypatch.setattr(
-        "core.auth.capabilities.resolve_user_capabilities", lambda *_: {"can_use_evaluation": allowed}
+        "core.foundation.auth.capabilities.resolve_user_capabilities", lambda *_: {"can_use_evaluation": allowed}
     )
     app = FastAPI()
     setup_error_handlers(app)

@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from core.config.settings import settings
+from core.foundation.config.settings import settings
 
 logger = logging.getLogger(__name__)
 

@@ -37,8 +37,8 @@ def delete_table(service, app_id, owner, name):
     return {"deleted": True}
 
 def delete_application(service, db, app_id, owner):
-    from core.db.models import AdminMcpServer
-    from core.capabilities.mcp.management import refresh_mcp_caches
+    from core.foundation.db.models import AdminMcpServer
+    from core.capabilities.mcp.cache_refresh import refresh_mcp_caches
     with publication_lock(service.engine, app_id):
         # Revoke durably before touching the independently committed platform projection.
         ApplicationDeploymentService(service.engine).revoke(app_id, owner)

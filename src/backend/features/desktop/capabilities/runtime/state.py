@@ -16,10 +16,10 @@ from typing import Any, Dict, Optional
 
 from features.desktop.capabilities import registry, store, view
 from features.desktop.run_capabilities.provider import PreparedCapabilityOperations
-from core.harness.capability_errors import CapabilityError, IntegrityFailed, PackageMissing, PermissionDenied, ViewUnavailable
+from core.foundation.harness.capability_errors import CapabilityError, IntegrityFailed, PackageMissing, PermissionDenied, ViewUnavailable
 from core.capabilities.constants import BUILTIN_PROFILE, KIND_SKILL, LOCAL_PROFILE
 from features.desktop.capabilities.paths import require_root
-from core.db.models import ContentBlock
+from core.foundation.db.models import ContentBlock
 from features.desktop.constants import CAPABILITY_RUN_PREFIX
 from features.desktop.observability.projection import insert_for
 
@@ -275,7 +275,7 @@ def _ensure_view(run: PreparedRun) -> None:
 
 def frozen_loader(run: PreparedRun):
     from core.capabilities.skills.backends import CompositeBackend, FilesystemBackend
-    from core.capabilities.skills.loader import MultiSourceSkillLoader
+    from core.capabilities.skills.loading.loader import MultiSourceSkillLoader
     _ensure_view(run)
     # 视图重建可能刚摘掉某个组件，读取方必须拿到落库后的最新 ``unavailable``。
     run = get(run.run_id, scope_id=run.scope_id) or run

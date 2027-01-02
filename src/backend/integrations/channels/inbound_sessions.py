@@ -5,8 +5,8 @@ from contextlib import contextmanager
 from typing import Any, Dict, List, Optional
 from integrations.channels.protocol import InboundMsg
 from core.chat.context import resolve_enabled_capabilities
-from core.db.json_merge import merge_json
-from core.db.models import ChatSession
+from core.foundation.db.json_merge import merge_json
+from core.foundation.db.models import ChatSession
 from integrations.channels.models import ChannelConnection, ChannelInboundReceipt
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError

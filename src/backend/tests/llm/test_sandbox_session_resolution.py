@@ -2,15 +2,15 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from core.llm.subagents.execution import run_subagent
+from core.agent.subagents.execution import SubagentTask, run_subagent
 from tests.db_support import share_session
 
 
 @pytest.mark.parametrize("local_project", [False, True])
 async def test_custom_subagent_reuses_parent_session(monkeypatch, db_session, local_project):
-    from core.db.models import UserAgent, UserShadow
+    from core.foundation.db.models import UserAgent, UserShadow
 
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: True)
+    monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: True)
     share_session(monkeypatch, db_session)
     db_session.add(UserShadow(user_id="user-1", username="u"))
     db_session.add(
@@ -20,7 +20,7 @@ async def test_custom_subagent_reuses_parent_session(monkeypatch, db_session, lo
     reply = SimpleNamespace(get_text_content=lambda: "done")
     agent = SimpleNamespace(state=SimpleNamespace(context=[]), reply=AsyncMock(return_value=reply))
     create = AsyncMock(return_value=(agent, []))
-    monkeypatch.setattr("core.llm.factory.create_agent_executor", create)
+    monkeypatch.setattr("core.agent.assembly.create_agent_executor", create)
     inherited = {
         "sandbox_session_id": "chat-sandbox-1",
         "run_id": "root-run",
@@ -33,15 +33,16 @@ async def test_custom_subagent_reuses_parent_session(monkeypatch, db_session, lo
         "project_local_path": "/tmp/project",
         "project_name": "Example",
     }
-    ok, text, _pinned, _messages = await run_subagent(
-        "custom-1",
-        "Custom",
-        "do work",
-        "",
-        "user-1",
-        parent_runtime={**inherited, "chat_id": "chat-1", "project_ctx": project},
+    result = await run_subagent(
+        SubagentTask(
+            "custom-1",
+            "Custom",
+            "do work",
+            user_id="user-1",
+            parent_runtime={**inherited, "chat_id": "chat-1", "project_ctx": project},
+        )
     )
-    assert (ok, text) == (True, "done")
-    created = create.await_args.kwargs
-    assert {key: created[key] for key in inherited} == inherited
-    assert created["project_ctx"] == (project if local_project else None)
+    assert (result.ok, result.text) == (True, "done")
+    [created] = create.await_args.args
+    assert {key: getattr(created, key) for key in inherited} == inherited
+    assert created.project_ctx == (project if local_project else None)

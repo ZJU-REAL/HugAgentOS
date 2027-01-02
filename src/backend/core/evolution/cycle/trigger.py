@@ -1,6 +1,8 @@
 """Threshold + debounce automatic trigger for evolution cycles."""
+
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import threading
@@ -8,10 +10,16 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Callable, Dict, Optional, Tuple
 
-from core.config.store.system_config import SystemConfigService
-from core.db.engine import SessionLocal
-from core.evolution.constants import LOOP_ENABLED_KEY
-from core.infra.time import utc_now as _now
+from core.evolution.constants import LOOP_ENABLED_KEY, PRIVACY_PRIVATE
+from core.evolution.cycle.loop import run_evolution_cycle
+from core.evolution.cycle.personal import run_personal_cycle
+from core.evolution.edition import cross_user_mining_available
+from core.evolution.prefs import resolve_prefs
+from core.foundation.config.store.system_config import SystemConfigService
+from core.foundation.db.engine import SessionLocal
+from core.foundation.db.models.evolution import EvolutionEpisode
+from core.foundation.infra import redis as infra_redis
+from core.foundation.infra.time import utc_now as _now
 from sqlalchemy import literal
 
 logger = logging.getLogger(__name__)
@@ -47,8 +55,6 @@ def _episode_count() -> int:
     Before its first cycle a process counts from its own start: a restart is not new evidence, and
     the nightly run covers whatever was left.
     """
-    from core.db.models.evolution import EvolutionEpisode
-    from core.evolution.constants import PRIVACY_PRIVATE
 
     state = process_state()
     with state.state_lock:
@@ -70,14 +76,20 @@ def _claim_window(name: str) -> bool:
     Without a shared store there is one process, and a store that fails must not stop evolution: in
     both cases the per-process debounce alone decides.
     """
-    from core.infra.redis import create_sync_client, redis_configured
 
-    if not redis_configured():
+    if not infra_redis.redis_configured():
         return True
     try:
-        with create_sync_client() as client:
+        with infra_redis.create_sync_client() as client:
             # Slightly shorter than the debounce, so the winner's own next cycle is not refused.
-            return bool(client.set(f"{_CLAIM_PREFIX}{name}", "1", nx=True, ex=max(1, DEBOUNCE_SECONDS - _CLAIM_SLACK_S)))
+            return bool(
+                client.set(
+                    f"{_CLAIM_PREFIX}{name}",
+                    "1",
+                    nx=True,
+                    ex=max(1, DEBOUNCE_SECONDS - _CLAIM_SLACK_S),
+                )
+            )
     except Exception as exc:  # noqa: BLE001
         logger.warning("[evo-trigger] claim of %s failed, running anyway: %s", name, exc)
         return True
@@ -85,8 +97,6 @@ def _claim_window(name: str) -> bool:
 
 def _dispatch_bg(fn: Callable[[], Any]) -> None:
     try:
-        import asyncio
-
         asyncio.get_running_loop().run_in_executor(None, fn)
     except RuntimeError:
         fn()
@@ -147,12 +157,13 @@ def run_cycle_if_due(*, limit: int = 400) -> Optional[Dict[str, Any]]:
         if not _claim_window("fleet"):
             logger.debug("[evo-trigger] another worker is running this cycle")
             return None
-        from core.evolution.cycle.loop import run_evolution_cycle
 
         report = run_evolution_cycle(limit=limit)
         logger.info(
             "[evo-trigger] cycle ran: patterns=%s candidates=%s no_update=%s",
-            report.get("patterns"), len(report.get("candidates") or []), report.get("no_update"),
+            report.get("patterns"),
+            len(report.get("candidates") or []),
+            report.get("no_update"),
         )
         return report
     except Exception as exc:
@@ -179,13 +190,18 @@ def schedule_personal(user_id: str) -> bool:
         if not loop_enabled():
             return
         try:
+            if not resolve_prefs(user_id)["enabled"]:
+                return  # the cycle would probe the models first and then find this out
             if not _claim_window(f"user:{user_id}"):
                 return
-            from core.evolution.profiles.personal import run_personal_cycle
 
             report = run_personal_cycle(user_id)
             if report.get("candidates"):
-                logger.info("[evo-trigger] personal cycle for %s produced %d candidate(s)", user_id, len(report["candidates"]))
+                logger.info(
+                    "[evo-trigger] personal cycle for %s produced %d candidate(s)",
+                    user_id,
+                    len(report["candidates"]),
+                )
         except Exception as exc:
             logger.warning("[evo-trigger] personal cycle failed for %s: %s", user_id, exc)
 
@@ -195,8 +211,6 @@ def schedule_personal(user_id: str) -> bool:
 
 def schedule_if_due(*, limit: int = 400) -> bool:
     """Fire-and-forget post-response hook; returns whether a cycle was scheduled."""
-    from core.evolution.cycle.candidate_records import cross_user_mining_available
-
     if not cross_user_mining_available():
         return False  # the cycle would refuse to run: do not count episodes after every turn
     due, reason = should_trigger()

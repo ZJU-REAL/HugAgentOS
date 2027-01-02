@@ -8,9 +8,12 @@ from pathlib import Path
 
 import pytest
 
-from core.llm.factory.tools.definitions import ToolAssembly
-from core.llm.tools import register_edit, register_read, register_write
-from core.llm.tools.text_match import EditMatchError, apply_edit
+from core.agent.assembly.tools.definitions import ToolAssembly
+from core.agent.tools.workspace_access import WorkspaceAccess
+from core.agent.tools.files.edit_tool import register_edit
+from core.agent.tools.files.read_tool import register_read
+from core.agent.tools.files.write_tool import register_write
+from core.agent.tools.files.text_match import EditMatchError, apply_edit
 
 PATH = "/workspace/demo.py"
 NAME = "demo.py"
@@ -24,7 +27,7 @@ class _Sandbox:
         self.files: dict[str, bytes] = {}
 
     async def get_file(self, session, path, user_id=None):
-        from core.sandbox import SandboxError
+        from core.workspace.sandbox import SandboxError
 
         name = Path(path).name  # the physical directory depends on the host's workspace mapping
         if name not in self.files:
@@ -39,18 +42,18 @@ class _Sandbox:
 @pytest.fixture
 def tools(monkeypatch):
     sandbox = _Sandbox()
-    monkeypatch.setattr("core.sandbox.get_sandbox_provider", lambda: sandbox)
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: False)
+    monkeypatch.setattr("core.workspace.sandbox.get_sandbox_provider", lambda: sandbox)
+    monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: False)
 
     async def _bash(*args, **kwargs):
         return 0, "", ""
 
-    monkeypatch.setattr("core.llm.tools.write_tool.sandbox_exec_bash", _bash)
+    monkeypatch.setattr("core.agent.tools.workspace_access.sandbox_exec_bash", _bash)
     collector = ToolAssembly()
     common = dict(chat_id="c1", user_id="u1")
-    register_read(collector, **common)
-    register_edit(collector, **common)
-    register_write(collector, **common)
+    register_read(collector, WorkspaceAccess(**common))
+    register_edit(collector, WorkspaceAccess(**common))
+    register_write(collector, WorkspaceAccess(**common))
     funcs = {tool.name: tool._func for tool in collector}
 
     async def call(name, **kwargs):

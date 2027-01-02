@@ -9,14 +9,14 @@ import sys
 def test_factory_delivery_tools_match_execution_mode(tmp_path):
     script = r"""
 import asyncio
-from core.db.engine import Base, engine
-import core.db.models
-from core.llm import factory as agent_factory
-from core.harness.registry import load_models
+from core.foundation.db.engine import Base, engine
+import core.foundation.db.models
+from core.agent import assembly as agent_factory
+from core.foundation.harness.registry import load_models
 from features import register_product_tools, register_run_capabilities
 from features.installed import INSTALLED_FEATURES
-import core.capabilities.skills.loader as skill_loader
-from core.config import local_mode
+import core.capabilities.skills.loading.loader as skill_loader
+from core.foundation.config import local_mode
 register_product_tools()
 register_run_capabilities()
 load_models(INSTALLED_FEATURES)
@@ -29,10 +29,10 @@ skill_loader.get_skill_loader = lambda: EmptyLoader()
 async def main():
     for local in (True, False):
         local_mode.local_mode_enabled = lambda: local
-        agent, clients = await agent_factory.create_agent_executor(
+        agent, clients = await agent_factory.create_agent_executor(agent_factory.AgentRequest(
             enabled_skill_ids=[], enabled_mcp_ids=[], enabled_kb_ids=[],
             max_iters=1, chat_id="delivery-tools", approval_mode="full",
-        )
+        ))
         surface = await agent.toolkit.freeze_execution_surface()
         names = {schema["function"]["name"] for schema in surface.tool_schemas}
         assert "pin_to_workspace" in names, names

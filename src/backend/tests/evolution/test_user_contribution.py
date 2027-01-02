@@ -1,12 +1,12 @@
 """Per-user participation: one switch, enforced in mining, visible to its owner."""
 
 import pytest
-
-from core.db.models.evolution import EvolutionCandidate, EvolutionEpisode
+from core.evolution import prefs
 from core.evolution.constants import PRIVACY_PRIVATE, PRIVACY_TENANT
 from core.evolution.cycle import episode_views
-from core.evolution.profiles import personal_review, user_settings
-from core.evolution.profiles.user_settings import SETTING_KEY
+from core.evolution.release import personal_review
+from core.foundation.db.models import UserShadow
+from core.foundation.db.models.evolution import EvolutionCandidate, EvolutionEpisode
 
 
 @pytest.mark.parametrize(
@@ -18,18 +18,26 @@ from core.evolution.profiles.user_settings import SETTING_KEY
         ({}, False),
         (None, False),
         # A stale value from the two-switch era.
-        ({SETTING_KEY: True}, False),
+        ({"evolution_contribution_enabled": True}, False),
     ],
 )
-def test_participation_follows_the_single_evolution_switch(metadata, enabled):
-    assert user_settings.is_contribution_enabled(metadata) is enabled
-    expected = PRIVACY_TENANT if enabled else PRIVACY_PRIVATE
-    assert user_settings.privacy_class_for(metadata) == expected
+def test_participation_follows_the_single_evolution_switch(db, monkeypatch, metadata, enabled):
+    db.add(UserShadow(user_id="u", user_center_id="u", username="u", extra_data=metadata))
+    db.commit()
+    monkeypatch.setattr(prefs, "meta_has_capability", lambda *_a: True)
+    privacy = PRIVACY_TENANT if enabled else PRIVACY_PRIVATE
+    assert prefs.resolve_for_user("u") == {
+        "evolution_contribution_enabled": enabled,
+        "privacy_class": privacy,
+    }
 
 
 def test_missing_user_resolves_to_the_default_rather_than_failing():
-    resolved = user_settings.resolve_for_user("")
-    assert (resolved[SETTING_KEY], resolved["privacy_class"]) == (False, PRIVACY_PRIVATE)
+    resolved = prefs.resolve_for_user("")
+    assert (resolved["evolution_contribution_enabled"], resolved["privacy_class"]) == (
+        False,
+        PRIVACY_PRIVATE,
+    )
 
 
 def _episode(episode_id, user="u1", privacy=PRIVACY_TENANT):

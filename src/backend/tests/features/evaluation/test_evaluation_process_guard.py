@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 import features.evaluation.sandbox_provider.process_guard as guard
-from core.sandbox.errors import SandboxError
+from core.workspace.sandbox.errors import SandboxError
 
 
 def program(processes):

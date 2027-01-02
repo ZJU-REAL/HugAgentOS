@@ -1,0 +1,197 @@
+"""Which MCP server configurations a run uses, and the per-run headers added to them."""
+
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional, Set
+
+import core.capabilities.catalog.switches as catalog
+from core.capabilities.constants import MCP_PLUGIN_HEADER
+from core.capabilities.mcp.configured_servers import McpServerConfigService
+from core.capabilities.mcp.invocation import for_url
+from core.foundation.harness.registry.reading import runtime_request_context
+
+
+def effective_mcp_server_keys(
+    enabled_mcp_ids: Optional[list[str]] = None,
+    owned_servers: Optional[dict] = None,
+    bridge_servers: Optional[dict] = None,
+) -> list[str]:
+    all_servers = _merged_servers(enabled_mcp_ids is None, owned_servers, bridge_servers)
+    allow: Set[str] = set(all_servers)
+
+    if isinstance(enabled_mcp_ids, list):
+        allow &= {x for x in enabled_mcp_ids if isinstance(x, str) and x.strip()}
+    else:
+        allow &= set(catalog.get_enabled_ids("mcp"))
+
+    # A system copy and a private copy of one marketplace MCP expose the same
+    # tool names: when both are selected, keep one.
+    enabled_global = None
+    for keys in _market_copy_groups(all_servers).values():
+        selected = [k for k in keys if k in allow]
+        if len(selected) > 1:
+            if enabled_global is None:
+                enabled_global = set(
+                    McpServerConfigService.get_instance().get_all_servers(enabled_only=True)
+                )
+            allow -= set(selected) - {_preferred_market_copy(selected, all_servers, enabled_global)}
+
+    return [k for k in all_servers if k in allow]
+
+
+def _merged_servers(
+    enabled_only: bool, owned_servers: Optional[dict], bridge_servers: Optional[dict]
+) -> dict:
+    all_servers = dict(
+        McpServerConfigService.get_instance().get_all_servers(enabled_only=enabled_only)
+    )
+    # Config-source precedence (later update wins on same server_id):
+    #   global rows < bridge (desktop cloud gateway; cloud is the source of
+    #   truth for a capability it takes over) < owned (a user's own private
+    #   MCP is the narrowest, most explicit grant).
+    if bridge_servers:
+        all_servers.update(bridge_servers)
+    # Merge in the current user's self-added private MCPs (owner-isolated; already filtered by user_id at the service layer)
+    if owned_servers:
+        all_servers.update(owned_servers)
+    return all_servers
+
+
+def _market_copy_groups(servers: dict) -> Dict[str, List[str]]:
+    """{market_item: server keys} for marketplace items installed more than once."""
+    groups: Dict[str, List[str]] = {}
+    for key, cfg in servers.items():
+        slug = cfg.get("market_item") if isinstance(cfg, dict) else None
+        if slug:
+            groups.setdefault(str(slug), []).append(key)
+    return {slug: keys for slug, keys in groups.items() if len(keys) > 1}
+
+
+def _preferred_market_copy(keys: List[str], servers: dict, enabled_global: Set[str]) -> str:
+    """The one copy of a marketplace MCP a session loads.
+
+    A private copy on the user's own credentials (or unrecorded ones) calls the
+    service as that user, so it wins; otherwise the enabled system copy wins.
+    """
+    private = [k for k in keys if servers[k].get("owner_user_id")]
+    own = [k for k in private if servers[k].get("credential_source") not in {"admin", "none"}]
+    system = [k for k in keys if k not in private and k in enabled_global]
+    return (own or system or private or keys)[0]
+
+
+def market_copy_aliases(
+    enabled_keys: List[str],
+    owned_servers: Optional[dict] = None,
+    bridge_servers: Optional[dict] = None,
+) -> Dict[str, str]:
+    """Map every copy of a loaded marketplace MCP to the copy actually loaded."""
+    enabled = set(enabled_keys)
+    aliases: Dict[str, str] = {}
+    for keys in _market_copy_groups(_merged_servers(False, owned_servers, bridge_servers)).values():
+        loaded = [k for k in keys if k in enabled]
+        if loaded:
+            aliases.update({k: loaded[0] for k in keys if k not in enabled})
+    return aliases
+
+
+def filter_mcp_servers_by_keys(
+    enabled_keys: list[str],
+    owned_servers: Optional[dict] = None,
+    bridge_servers: Optional[dict] = None,
+) -> dict:
+    enabled_set = set(enabled_keys)
+    all_servers = _merged_servers(False, owned_servers, bridge_servers)
+    return {k: v for k, v in all_servers.items() if k in enabled_set}
+
+
+def required_mcp_server_keys(
+    required_mcp_ids: List[str],
+    enabled_mcp_keys: List[str],
+    aliases: Optional[Dict[str, str]] = None,
+) -> List[str]:
+    """Resolve user-facing connector IDs to the concrete connected servers."""
+    enabled = set(enabled_mcp_keys)
+    resolved: List[str] = []
+    for connector_id in required_mcp_ids:
+        connector_id = (aliases or {}).get(connector_id, connector_id)
+        if connector_id in enabled and connector_id not in resolved:
+            resolved.append(connector_id)
+    return resolved
+
+
+def inject_runtime_headers(
+    enabled_servers: dict,
+    *,
+    current_user_id: Optional[str] = None,
+    chat_id: Optional[str] = None,
+    enabled_kb_ids: Optional[list[str]] = None,
+    channel_origin: Optional[Dict[str, Any]] = None,
+    reranker_enabled: bool = False,
+) -> dict:
+    """Inject the "per-request runtime context" as HTTP headers into ALL enabled MCP servers — no special-casing by server name.
+
+    Each MCP server takes what it needs: KB reads X-Allowed-*/X-Reranker-Enabled,
+    scheduled tasks read X-Channel-*/X-Conversation-*, and any server can read
+    X-Current-User-Id. New MCP plugins get the context without modifying this
+    file ("treated as an ordinary plugin"). streamable_http/sse use headers;
+    stdio (a few runtime plugins/legacy paths) falls back to equivalent env
+    variables. Injecting into every server is safe — servers that don't care
+    simply ignore unknown headers.
+    """
+    if not enabled_servers:
+        return enabled_servers
+
+    normalized = [str(x).strip() for x in (enabled_kb_ids or []) if str(x).strip()]
+    local_ids = [x for x in normalized if x.startswith("kb_")]
+    external_headers, external_env = runtime_request_context(normalized)
+    origin = channel_origin or {}
+
+    ctx_headers = {
+        "X-Current-User-Id": current_user_id or "",
+        # X-Chat-Id = this chat's id (for web main conversations it is also the
+        # sandbox session key). MCPs that need to reach the user's sandbox
+        # (site_publish etc.) use it to locate the session; X-Conversation-Id
+        # only has a value on external channels (DingTalk etc.).
+        "X-Chat-Id": chat_id or "",
+        "X-Channel-Id": origin.get("channel_id") or "",
+        "X-Conversation-Id": origin.get("conversation_id") or "",
+        "X-Allowed-Kb-Ids": ",".join(local_ids),
+        "X-Reranker-Enabled": "true" if reranker_enabled else "false",
+    }
+    ctx_headers.update(external_headers)
+    ctx_env = {
+        "CURRENT_USER_ID": current_user_id or "",
+        "CURRENT_CHAT_ID": chat_id or "",
+        "LOCAL_KB_ALLOWED_IDS": ",".join(local_ids),
+        "RERANKER_ENABLED": "true" if reranker_enabled else "false",
+    }
+    ctx_env.update(external_env)
+
+    out: dict = {}
+    for key, cfg in enabled_servers.items():
+        if not isinstance(cfg, dict):
+            out[key] = cfg
+            continue
+        c = dict(cfg)
+        is_http = bool(c.get("url")) or c.get("transport") in ("streamable_http", "sse")
+        if is_http:
+            headers = dict(c.get("headers") or {})
+            headers.update(ctx_headers)
+            plugin_id = ""
+            if c.get("origin") == "local_plugin" and c.get("source_plugin"):
+                plugin_id = c.get("plugin_install_id") or "plugin:local:" + c["source_plugin"]
+                headers[MCP_PLUGIN_HEADER] = plugin_id
+            proof = for_url(c.get("url"), current_user_id, chat_id, plugin_id)
+            headers.update(proof)
+            c["headers"] = headers
+            # Per-run context, not server configuration: discovery failure memory
+            # (core.agent.mcp.discovery) must not split one server by user or chat.
+            c["runtime_header_names"] = sorted(
+                {*ctx_headers, *proof, *([MCP_PLUGIN_HEADER] if plugin_id else [])}
+            )
+        else:
+            env_cfg = dict(c.get("env") or {})
+            env_cfg.update(ctx_env)
+            c["env"] = env_cfg
+        out[key] = c
+    return out

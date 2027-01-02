@@ -11,8 +11,10 @@ from threading import Lock
 from time import monotonic
 from typing import Any, Dict, List, Optional, Tuple
 
-from core.harness.execution_manifest import stable_hash
-from core.llm import prompt_versions as prompt_versions_module
+from core.agent.prompt_pool import versions as prompt_versions_module
+from core.foundation.harness.constants import MCP_CHANGED
+from core.foundation.harness.execution_manifest import stable_hash
+from core.foundation.harness.registry.cache_invalidation import cache_invalidators
 from prompts.constants import PROJECT_MODE_DISPLAY_NAME, PROJECT_MODE_PART_ID
 from prompts.provider import FilesystemPromptProvider
 
@@ -57,8 +59,8 @@ def _get_db_prompt_version() -> str:
         if _db_version_cache is not None and now < _db_version_cache[0]:
             return _db_version_cache[1]
     try:
-        from core.db.engine import SessionLocal
-        from core.db.models import AdminPromptPart
+        from core.foundation.db.engine import SessionLocal
+        from core.foundation.db.models import AdminPromptPart
         from sqlalchemy import func
 
         with SessionLocal() as db:
@@ -80,8 +82,8 @@ def _load_db_prompt_parts() -> Dict[str, Dict[str, Any]]:
 
 def _fetch_db_prompt_parts() -> Dict[str, Dict[str, Any]]:
     try:
-        from core.db.engine import SessionLocal
-        from core.db.models import AdminPromptPart
+        from core.foundation.db.engine import SessionLocal
+        from core.foundation.db.models import AdminPromptPart
 
         with SessionLocal() as db:
             rows = db.query(AdminPromptPart).order_by(AdminPromptPart.sort_order, AdminPromptPart.part_id).all()
@@ -118,6 +120,9 @@ def invalidate_prompt_cache() -> None:
         _db_parts_preloaded = parts
     _get_db_prompt_version()
     logging.getLogger(__name__).info("[prompt_cache] Invalidated and re-warmed: %d DB prompt parts", len(parts))
+
+
+cache_invalidators().register(MCP_CHANGED, "prompt_cache", invalidate_prompt_cache)
 
 
 def build_subagent_system_prompt(

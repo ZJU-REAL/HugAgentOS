@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from core.auth.backend import get_current_user
+from core.foundation.auth.backend import get_current_user
 from tests.features.hosted_apps.test_application_hosting import create, create_mcp, data, hosted, mcp_tool, table
 
 

@@ -3,14 +3,17 @@
 Shared by the plain "connect private MCP" route and the browser OAuth flow,
 which saves the same row only after the user has granted consent.
 """
+
 from __future__ import annotations
 
 import uuid
 from typing import Any, Dict, Optional
 
-from core.capabilities.mcp.management import encrypt_mcp_headers, refresh_mcp_caches
-from core.db.models import AdminMcpServer
-from core.infra.time import utc_now
+from core.capabilities.mcp.cache_refresh import refresh_mcp_caches
+from core.capabilities.mcp.connection import encrypt_mcp_headers
+from core.foundation.db.models import AdminMcpServer
+from core.foundation.db.threads import run_db, run_in_session
+from core.foundation.infra.time import utc_now
 
 
 def build_private_server(
@@ -44,20 +47,8 @@ def build_private_server(
     )
 
 
-def private_server_dict(row: AdminMcpServer) -> Dict[str, Any]:
-    return {
-        "server_id": row.server_id,
-        "display_name": row.display_name,
-        "transport": row.transport,
-        "url": row.url,
-        "owner": "self",
-    }
-
-
 async def save_private_server(row: AdminMcpServer, headers: Dict[str, str]) -> Dict[str, Any]:
     """Encrypt ``headers`` onto a probed row and commit it."""
-    from core.db.threads import run_db, run_in_session
-
     row.headers = encrypt_mcp_headers(headers)
 
     def save(db) -> None:
@@ -67,4 +58,10 @@ async def save_private_server(row: AdminMcpServer, headers: Dict[str, str]) -> D
 
     await run_in_session(save)
     await run_db(refresh_mcp_caches)
-    return private_server_dict(row)
+    return {
+        "server_id": row.server_id,
+        "display_name": row.display_name,
+        "transport": row.transport,
+        "url": row.url,
+        "owner": "self",
+    }

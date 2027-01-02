@@ -1,16 +1,19 @@
 """Shared history operations; callers supply authenticated identity."""
 
-import core.chat.service as chat_services_ChatService_module
+from core.chat.service import ChatService
 
-from core.chat import inflight
+from core.chat.messages import inflight
 
-from core.db.history_projection import tool_calls_for_history as _tool_calls_for_history
+from core.foundation.db.history_projection import tool_calls_for_history as _tool_calls_for_history
 
-from core.infra.exceptions import ResourceNotFoundError
+from core.foundation.infra.exceptions import ResourceNotFoundError
 
-from core.infra.responses import paginated_response
+from core.foundation.infra.responses import paginated_response
 
 from core.chat.compaction.usage_projection import get_chat_context_state
+from core.chat.compaction.progress import read_progress
+from core.chat.compaction.service import live_run_ids
+from core.foundation.db.repository.history_page import history_page
 
 _WAKE_MESSAGE_PREFIXES = (
     "[系统] 进度播报：",
@@ -44,7 +47,7 @@ def _message_to_dict(m, live_run_ids: frozenset = frozenset()) -> dict:
     }
 
 
-def _is_internal_message(m) -> bool:
+def is_internal_message(m) -> bool:
     """这条消息是写给模型的内部指令，不该出现在用户看到的聊天记录里。
 
     后台作业的唤醒轮（进度播报 / 终态交付）是以 user 角色落库的系统指令——模型必须看见它
@@ -66,14 +69,12 @@ def list_messages(
     chat_id, page=1, page_size=50, order="asc", cursor=False, before_seq=None, user=None, db=None
 ):
     """获取当前用户有权读取的会话消息列表；无权访问时返回 404。"""
-    chat_service = chat_services_ChatService_module.ChatService(db)
+    chat_service = ChatService(db)
     user_id = str(user.user_id)
 
     pair = chat_service.get_session_with_access(chat_id, user_id)
     if pair is None:
         raise ResourceNotFoundError(resource_type="chat_session", resource_id=chat_id)
-
-    from core.db.history_page import history_page
 
     if cursor is True:
         messages, has_more, next_before = history_page(
@@ -91,10 +92,8 @@ def list_messages(
             newest_first=(order.lower() == "desc"),
             display_only=True,
         )
-    from core.chat.compaction.service import _live_run_ids
-
-    live = _live_run_ids(chat_service, messages)
-    items = [_message_to_dict(m, live) for m in messages if not _is_internal_message(m)]
+    live = live_run_ids(chat_service, messages)
+    items = [_message_to_dict(m, live) for m in messages if not is_internal_message(m)]
     response = paginated_response(
         items=items,
         page=page,
@@ -109,7 +108,5 @@ def list_messages(
     # checkpoint baseline separately so context-usage estimates do not keep
     # counting messages that the model now sees only through the summary.
     response["data"].update(get_chat_context_state(chat_service, chat_id))
-    from core.chat.compaction.progress import read_progress
-
     response["data"]["compaction_progress"] = read_progress(chat_service, chat_id)
     return response

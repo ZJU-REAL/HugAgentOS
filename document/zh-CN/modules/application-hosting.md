@@ -4,7 +4,7 @@
 
 ## 本地和团队部署
 
-配置 `APPLICATION_DATABASE_URL` 指向独立数据库。不能指向平台 `DATABASE_URL` 的同一数据库。云部署未配置时，管理界面提示未启用；本地模式可使用 SQLite，但生产使用 PostgreSQL。首次使用先执行 `python -m core.services.application_hosting_setup` 初始化注册表。
+配置 `APPLICATION_DATABASE_URL` 指向独立数据库。不能指向平台 `DATABASE_URL` 的同一数据库。云部署未配置时，管理界面提示未启用；本地模式可使用 SQLite，但生产使用 PostgreSQL。首次使用先执行 `python -m features.hosted_apps.hosting_setup` 初始化注册表。
 
 可选 Compose 覆盖文件 `docker/application-hosting/compose.application-hosting.yml` 包含独立 PostgreSQL、持久卷和一次性初始化任务。分别提供不同的 `APPLICATION_DB_PASSWORD`（初始化）与 `APPLICATION_OWNER_DB_PASSWORD`（运行账号），使用 URL 安全的密码或正确编码连接串；初始化任务使用与后端相同的 Dockerfile 构建目标，并只读挂载当前后端源码。部署时后端也必须使用本次源码构建的镜像，并按仓库部署流程重建前端，使 nginx 的 `/applications-mcp/` 转发配置生效。
 
@@ -102,7 +102,7 @@ published_definition（线上配置），核对后再更新基准版本，不能
 project_synced=false；保留新草稿并报告同步失败，核对线上版本后继续。桌面双端的编辑对话
 与项目均走云端，保持与 MCP 托管和账号一致；不会将云项目挂到本机执行。
 
-升级已有应用数据库时，在切换运行代码前重新执行 `python -m core.services.application_hosting_setup`。
+升级已有应用数据库时，在切换运行代码前重新执行 `python -m features.hosted_apps.hosting_setup`。
 它幂等新增 hosted_application_sources 注册表，不修改已有业务表、记录或凭据。无需平台 Alembic
 迁移。回退代码时保留该表与项目文件；再次升级可继续使用原绑定，不删除应用数据。
 

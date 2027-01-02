@@ -1,7 +1,7 @@
 """Fixtures shared by the memory writer tests."""
 import pytest
 
-from core.memory.extractors import writers as W
+from core.memory.writing import writers as W
 
 
 @pytest.fixture(autouse=True)

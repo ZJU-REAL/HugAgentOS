@@ -4,11 +4,14 @@ from pathlib import Path
 from types import SimpleNamespace
 import pytest
 import httpx
-import core.db.engine as db_engine
-from core.db.models import ChatSession
-from core.capabilities.plugins.resources import installation, service
-import core.sandbox.processes.interactive as interactive
-from core.sandbox import factory
+import core.foundation.db.engine as db_engine
+from core.foundation.db.models import ChatSession
+from core.capabilities.plugin_resources import installation
+from core.capabilities.plugin_resources.workers import admission
+from core.capabilities.plugin_resources.workers import service
+from core.capabilities.plugin_resources.workers.reservation import WorkerRequest
+import core.workspace.sandbox.processes.interactive as interactive
+from core.workspace.sandbox import factory
 from tests.db_support import share_factory
 
 HTTPClient = httpx.AsyncClient
@@ -22,7 +25,7 @@ def runtime(db_session, monkeypatch):
     from sqlalchemy.orm import sessionmaker
 
     monkeypatch.setenv("PLUGIN_RESOURCE_SECRET_KEY", "isolated-prewarm-fixture")
-    # Reconcile and close run on sessions of their own (core.db.threads).
+    # Reconcile and close run on sessions of their own (core.foundation.db.threads).
     share_factory(monkeypatch, sessionmaker(bind=db_session.bind))
     db_session.add(ChatSession(chat_id="warm-chat", user_id="warm-user", title="warm"))
     db_session.commit()
@@ -35,7 +38,7 @@ def runtime(db_session, monkeypatch):
         return {"url": "http://fixture", "headers": {}, "sandbox_id": "sandbox-1", "provider": "fixture", "process_id": "process-1"}
     async def identity(chat_id):
         return "sandbox-1"
-    provider = SimpleNamespace(name="fixture", current_sandbox_id=identity)
+    provider = SimpleNamespace(name="fixture", mounts_file_spaces=True, prewarms_resources=False, current_sandbox_id=identity)
     monkeypatch.setattr(interactive, "launch", launch)
     monkeypatch.setattr(factory, "get_sandbox_provider", lambda: provider)
     async def request(*a, **k):
@@ -48,22 +51,23 @@ def runtime(db_session, monkeypatch):
 @pytest.fixture
 def routed(runtime, monkeypatch):
     """The browser plugin installed for the user, behind the session router that warms it."""
-    from core.db.models import InstalledPlugin
+    from core.foundation.db.models import InstalledPlugin
     from features.desktop.capabilities import device_catalog
     db, launches, selected, provider = runtime
-    db.add(InstalledPlugin(install_id=selected.install_id, slug=selected.slug, name="Browser", owner_user_id="warm-user"))
+    db.add(InstalledPlugin(install_id=selected.install_id, slug=selected.slug, name="Browser", owner_user_id="warm-user",
+        ui_contributions=selected.ui))
     db.commit()
     monkeypatch.setattr(device_catalog, "active", lambda: False)
     return db, launches, provider
 
 async def test_first_open_adopts_warm_worker_once(runtime):
     db, launches, _, _ = runtime
-    warm = await service.create("browser", "browser", "warm-user", "warm-chat", _prewarm=True)
+    warm = await admission.create(WorkerRequest("browser", "browser", "warm-user", "warm-chat", prewarm=True))
     assert warm["status"] == "warm"
-    opened = await service.create("browser", "browser", "warm-user", "warm-chat")
+    opened = await admission.create(WorkerRequest("browser", "browser", "warm-user", "warm-chat"))
     assert opened["resource_id"] == warm["resource_id"]
     assert opened["status"] == "active"
-    again = await service.create("browser", "browser", "warm-user", "warm-chat")
+    again = await admission.create(WorkerRequest("browser", "browser", "warm-user", "warm-chat"))
     assert again["resource_id"] != warm["resource_id"]
     assert len(launches) == 2
 
@@ -76,10 +80,10 @@ async def test_open_joins_inflight_warm_start(runtime, monkeypatch):
         await release.wait()
         return await original(*args)
     monkeypatch.setattr(interactive, "launch", slow_launch)
-    warming = asyncio.create_task(service.create("browser", "browser", "warm-user", "warm-chat", _prewarm=True))
+    warming = asyncio.create_task(admission.create(WorkerRequest("browser", "browser", "warm-user", "warm-chat", prewarm=True)))
     await entered.wait()
     # A second request, on sessions of its own, observes the committed start reservation.
-    opened = asyncio.create_task(service.create("browser", "browser", "warm-user", "warm-chat"))
+    opened = asyncio.create_task(admission.create(WorkerRequest("browser", "browser", "warm-user", "warm-chat")))
     await asyncio.sleep(0.1)
     assert not opened.done()
     release.set()
@@ -88,8 +92,8 @@ async def test_open_joins_inflight_warm_start(runtime, monkeypatch):
     assert len(launches) == 1
 
 async def test_router_starts_warm_worker_in_background_and_close_reclaims_it(routed, monkeypatch):
-    from core.capabilities.plugins.resources import store
-    from core.sandbox.sessions.router import SessionSandboxRouter
+    from core.capabilities.plugin_resources import store
+    from core.workspace.sandbox.sessions.router import SessionSandboxRouter
     db, launches, provider = routed
     ensured, entered, release = [], asyncio.Event(), asyncio.Event()
     original = interactive.launch
@@ -128,36 +132,36 @@ async def test_warm_is_private_and_counts_against_quota(runtime, monkeypatch):
     from fastapi import HTTPException
     db, launches, _, _ = runtime
     monkeypatch.setenv("PLUGIN_RESOURCE_MAX_PER_USER", "1")
-    warm = await service.create("browser", "browser", "warm-user", "warm-chat", _prewarm=True)
+    warm = await admission.create(WorkerRequest("browser", "browser", "warm-user", "warm-chat", prewarm=True))
     with pytest.raises(HTTPException) as unavailable:
         service.authorized(db, warm["resource_id"], "warm-user")
     assert unavailable.value.status_code == 410
     db.add(ChatSession(chat_id="second-chat", user_id="warm-user", title="Second"))
     db.commit()
     with pytest.raises(HTTPException) as limited:
-        await service.create("browser", "browser", "warm-user", "second-chat")
+        await admission.create(WorkerRequest("browser", "browser", "warm-user", "second-chat"))
     assert limited.value.status_code == 429
     assert len(launches) == 1
-    active = await service.create("browser", "browser", "warm-user", "warm-chat")
+    active = await admission.create(WorkerRequest("browser", "browser", "warm-user", "warm-chat"))
     assert active["resource_id"] == warm["resource_id"]
 
 async def test_checkpoint_opens_its_own_worker_and_never_consumes_blank_warm(runtime):
-    from core.capabilities.plugins.resources import store
-    from core.capabilities.plugins.resources.crypto import encrypt_secret
+    from core.capabilities.plugin_resources import store
+    from core.capabilities.plugin_resources.crypto import encrypt_secret
     db, launches, selected, _ = runtime
-    warm = await service.create("browser", "browser", "warm-user", "warm-chat", _prewarm=True)
+    warm = await admission.create(WorkerRequest("browser", "browser", "warm-user", "warm-chat", prewarm=True))
     db.add(store.PluginResourceCheckpoint(checkpoint_id="saved", user_id="warm-user",
         install_id=selected.install_id, name="Saved", state_enc=encrypt_secret('{"cookies":[]}')))
     db.commit()
-    restored = await service.create("browser", "browser", "warm-user", "warm-chat", checkpoint_id="saved")
+    restored = await admission.create(WorkerRequest("browser", "browser", "warm-user", "warm-chat", checkpoint_id="saved"))
     assert restored["resource_id"] != warm["resource_id"]
     assert launches[-1]["checkpoint"] == {"cookies": []}
 
 @pytest.mark.parametrize("change", ["expired", "sandbox", "revision"])
 async def test_invalid_warm_is_never_reused(runtime, monkeypatch, change):
-    from core.capabilities.plugins.resources import store
+    from core.capabilities.plugin_resources import store
     db, launches, selected, provider = runtime
-    warm = await service.create("browser", "browser", "warm-user", "warm-chat", _prewarm=True)
+    warm = await admission.create(WorkerRequest("browser", "browser", "warm-user", "warm-chat", prewarm=True))
     if change == "expired":
         db.get(store.PluginResource, warm["resource_id"]).expires_at = 0
         db.commit()
@@ -168,7 +172,7 @@ async def test_invalid_warm_is_never_reused(runtime, monkeypatch, change):
     else:
         newer = installation.Installation(selected.install_id, "rev-2", selected.slug, selected.ui, selected.package)
         monkeypatch.setattr(installation, "resolve", lambda *a, **kw: newer)
-    active = await service.create("browser", "browser", "warm-user", "warm-chat")
+    active = await admission.create(WorkerRequest("browser", "browser", "warm-user", "warm-chat"))
     assert active["resource_id"] != warm["resource_id"]
     assert len(launches) == 2
 
@@ -187,12 +191,12 @@ async def test_revoked_chat_during_prewarm_cannot_publish_ready_worker(runtime, 
     provider.write_stdin = write
     monkeypatch.setattr(interactive, "launch", launch)
     with pytest.raises(HTTPException) as denied:
-        await service.create("browser", "browser", "warm-user", "warm-chat", _prewarm=True)
+        await admission.create(WorkerRequest("browser", "browser", "warm-user", "warm-chat", prewarm=True))
     assert denied.value.status_code == 403
     assert cancelled == ["\x03"]
 
 async def test_initial_managed_start_cancellation_retains_handle_until_cleanup(tmp_path, monkeypatch):
-    from core.capabilities.plugins.resources import confinement
+    from core.workspace.sandbox.processes import interactive_confinement as confinement
     runtime = tmp_path / "runtime"
     runtime.mkdir()
     (runtime / "worker.py").write_text("def main(config): pass")
@@ -219,8 +223,8 @@ async def test_initial_managed_start_cancellation_retains_handle_until_cleanup(t
     assert cleaned == [("owned-start", "\x03")]
 
 async def test_close_fence_blocks_readmission_until_provider_close_finishes(routed):
-    from core.capabilities.plugins.resources import prewarm
-    from core.sandbox.sessions.router import SessionSandboxRouter
+    from core.capabilities.plugin_resources.workers import prewarm
+    from core.workspace.sandbox.sessions.router import SessionSandboxRouter
     _, launches, provider = routed
     entered, release = asyncio.Event(), asyncio.Event()
     async def close(chat):
@@ -236,7 +240,7 @@ async def test_close_fence_blocks_readmission_until_provider_close_finishes(rout
     await task
 
 async def test_replacement_launch_can_retire_old_processes_without_cancelling_itself():
-    from core.sandbox.processes.sessions import ProcessSessions
+    from core.workspace.sandbox.processes.sessions import ProcessSessions
     sessions = ProcessSessions()
     stopped = []
     class Handle:
@@ -261,9 +265,9 @@ async def test_replacement_launch_can_retire_old_processes_without_cancelling_it
 
 @pytest.mark.parametrize("sandbox,stale", [(None, False), ("other", False), ("bound", True)])
 def test_background_binding_rejects_changed_sandbox_and_resets_after_failure(sandbox, stale):
-    from core.sandbox.sessions.binding import bind
-    from core.sandbox.sessions.binding import require_available
-    from core.sandbox.errors import SandboxError
+    from core.workspace.sandbox.sessions.registry import bind
+    from core.workspace.sandbox.sessions.registry import require_available
+    from core.workspace.sandbox.errors import SandboxError
     with pytest.raises(SandboxError):
         with bind("bound"):
             require_available(sandbox, stale=stale)
@@ -271,10 +275,21 @@ def test_background_binding_rejects_changed_sandbox_and_resets_after_failure(san
     require_available(None, stale=True)
 
 async def test_failed_warm_shutdown_reports_sandbox_dirty(runtime, monkeypatch):
-    from core.capabilities.plugins.resources import prewarm
+    from core.capabilities.plugin_resources.workers import prewarm
     db, _, _, _ = runtime
-    await service.create("browser", "browser", "warm-user", "warm-chat", _prewarm=True)
+    await admission.create(WorkerRequest("browser", "browser", "warm-user", "warm-chat", prewarm=True))
     db.commit()
     monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: HTTPClient(
         **kwargs, transport=httpx.MockTransport(lambda request: httpx.Response(503))))
     assert await prewarm.stop("warm-chat") is False
+
+def test_only_plugins_that_prewarm_are_resolved(routed, monkeypatch):
+    from core.capabilities.plugin_resources.workers import prewarm
+    from core.foundation.db.models import InstalledPlugin
+    db, _, _ = routed
+    db.add(InstalledPlugin(install_id="plain@global", slug="plain", name="Plain", ui_contributions={"contributes": {}}))
+    db.commit()
+    resolved, resolve = [], installation.resolve
+    monkeypatch.setattr(installation, "resolve", lambda db, slug, *a: resolved.append(slug) or resolve(db, slug, *a))
+    assert prewarm._prewarm_targets(db, "warm-chat", "warm-user") == [("browser", "browser", "warm-install")]
+    assert resolved == ["browser"]

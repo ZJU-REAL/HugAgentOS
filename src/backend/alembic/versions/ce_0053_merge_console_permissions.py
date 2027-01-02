@@ -18,7 +18,7 @@ depends_on = None
 
 
 def upgrade():
-    from core.db.data_repair import merge_permission_bit
+    from core.foundation.db.upgrades.data_repair import merge_permission_bit
 
     merge_permission_bit(op.get_bind(), "can_content_manage", "can_system_config")
 

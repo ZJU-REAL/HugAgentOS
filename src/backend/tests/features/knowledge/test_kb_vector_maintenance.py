@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from core.infra.time import utc_now
+from core.foundation.infra.time import utc_now
 from features.knowledge import vector_client, vector_maintenance
 from tests.features.knowledge.kb_vector_support import CURRENT, LEGACY, kb_document
 

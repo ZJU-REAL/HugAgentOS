@@ -5,11 +5,11 @@ import httpx
 import pytest
 from agentscope.message import ToolCallBlock
 from agentscope.tool import Toolkit
-from core.llm.runtime.state import AgentRuntimeState
+from core.agent.loop.state import AgentRuntimeState
 from tests.orchestration.hook_support import durable_adapter
-from core.llm.tools.cloud_manifest import manifest_tools
-from core.db.models import ChatRun, ToolEffectLedger
-from core.runs.journal import RunJournal
+from core.agent.mcp.gateway.cloud_manifest import manifest_tools
+from core.foundation.db.models import ChatRun, ToolEffectLedger
+from core.runs.journal.run_journal import RunJournal
 from core.runs.tool_effects.errors import ToolOutcomeUnknown
 from core.runs.tool_effects.journal import ToolEffectJournal
 from core.runs.tool_effects.recovery import recover_incomplete_tool_effects
@@ -101,7 +101,7 @@ async def test_read_only_timeout_remains_an_ordinary_recoverable_error(monkeypat
 
 @pytest.mark.asyncio
 async def test_stale_gateway_schema_refreshes_captured_account(monkeypatch):
-    from core.harness.registry import run_capabilities
+    from core.foundation.harness.registry import run_capabilities
     from features.desktop.bridge import client as bridge_client, identity
     from features.automation import tool_routing
 

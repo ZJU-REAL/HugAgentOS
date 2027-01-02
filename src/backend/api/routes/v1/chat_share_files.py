@@ -11,11 +11,11 @@ from pathlib import Path
 from fastapi import APIRouter, BackgroundTasks, Query
 from fastapi.responses import FileResponse
 
-from core.chat import share_store
-from core.chat.share_snapshot import frozen_file, shared_file_entry
-from core.db.threads import run_in_session
-from core.infra.exceptions import AppException
-from core.infra.logging import get_logger
+from core.chat.sharing import store as share_store
+from core.chat.sharing.snapshot import frozen_file, shared_file_entry
+from core.foundation.db.threads import run_in_session
+from core.foundation.infra.exceptions import AppException
+from core.foundation.infra.logging import get_logger
 
 router = APIRouter(prefix="/v1/chat-shares", tags=["Chat Shares"])
 logger = get_logger(__name__)
@@ -32,7 +32,7 @@ def _gone(message: str = "链接已失效") -> AppException:
 
 def _file_response(db, file_id: str, entry: dict, inline: bool, background_tasks: BackgroundTasks) -> FileResponse:
     from api.routes.files import _build_direct_download_response
-    from core.files.artifacts.lookup import find_artifact_item
+    from core.workspace.files.artifacts.lookup import find_artifact_item
 
     item = find_artifact_item(file_id, db)
     metadata = (item or {}).get("metadata") or {}

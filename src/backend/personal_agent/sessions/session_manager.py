@@ -4,7 +4,7 @@ import asyncio
 import logging
 import time
 import uuid
-from core.db.threads import run_db, run_in_session
+from core.foundation.db.threads import run_db, run_in_session
 from fastapi import HTTPException
 from sqlalchemy import select
 from hugagent_cli.contract import READS, STATUS_COMPLETED, STATUS_OUTCOME_UNKNOWN, failure, validate
@@ -172,8 +172,8 @@ async def dispatch(user, target, operation, args, request_key, grant=None, wait=
 
 
 def _approved_owner(db, task_id, uid):
-    from core.db.models import UserShadow
-    from core.auth.backend import UserContext
+    from core.foundation.db.models import UserShadow
+    from core.foundation.auth.backend import UserContext
     from personal_agent.models import PersonalWorkItem
 
     task = db.get(PersonalWorkItem, task_id)

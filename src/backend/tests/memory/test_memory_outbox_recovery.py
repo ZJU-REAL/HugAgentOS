@@ -3,30 +3,31 @@ import threading
 
 import pytest
 
-from core.db.models import MemoryOutbox
-from core.memory import backend as memory_backend
+from core.foundation.db.models import MemoryOutbox
+from core.memory.vector import client as memory_backend
 from core.memory import outbox as O
-from core.memory import service as S
+from core.memory.vector import entries
 from core.memory.context import MemoryContext
-from core.memory.extractors import writers as W
-from core.memory.extractors.router import ExtractorType
+from core.memory.writing import writers as W
+from core.memory.writing.router import ExtractorType
 from core.memory.outbox import jobs as outbox_jobs
 from core.memory.outbox import leases as outbox_leases
 from tests.memory.outbox_test_support import (
     _add_assistant_message,
     claim_and_detach,
+    enqueue_candidate_job,
     stub_memory_get,
 )
 
 
 def _identity_job(message_id: str) -> str:
     ctx = MemoryContext(user_id="u1", message_id=message_id, write_enabled=True)
-    return O.enqueue_candidate_job("parent", ctx, ExtractorType.IDENTITY, {"facts": [{"field": "name", "value": "小明"}]})
+    return enqueue_candidate_job("parent", ctx, ExtractorType.IDENTITY, {"facts": [{"field": "name", "value": "小明"}]})
 
 
 def _procedural_job(message_id: str) -> str:
     ctx = MemoryContext(user_id="u1", message_id=message_id, write_enabled=True)
-    return O.enqueue_candidate_job(
+    return enqueue_candidate_job(
         "parent", ctx, ExtractorType.PROCEDURAL, {"procedures": [{"rule": "先核验主体再取数", "strength": "strong"}]}
     )
 
@@ -84,7 +85,7 @@ async def test_crash_before_ack_reuses_external_effect_receipt(outbox_env, monke
     job_id = _procedural_job("m-effect")
     external: dict[str, dict] = {}
 
-    async def find_receipt(_ctx, effect_id, *, strict=False):
+    async def find_receipt(_ctx, effect_id):
         return external.get(effect_id)
 
     async def no_similar(*_args, **_kwargs):
@@ -101,9 +102,9 @@ async def test_crash_before_ack_reuses_external_effect_receipt(outbox_env, monke
     monkeypatch.setattr(W, "find_similar_procedure", no_similar)
     monkeypatch.setattr(W, "save_procedure_entry", save_external)
 
-    await outbox_jobs._process_candidate(claim_and_detach(factory, job_id, "crashed-worker"))
+    await outbox_jobs.process_candidate(claim_and_detach(factory, job_id, "crashed-worker"))
     assert len(external) == 1
-    outbox_leases._release_worker_leases("crashed-worker")
+    outbox_leases.release_worker_leases("crashed-worker")
 
     await O.drain_outbox(max_jobs=1, worker_id="restart-worker")
 
@@ -139,7 +140,7 @@ async def test_shutdown_waits_for_real_executor_add_then_replay_uses_receipt(out
     async def no_similar(*_args, **_kwargs):
         return None
 
-    monkeypatch.setattr(memory_backend, "_get_memory", lambda: memory)
+    monkeypatch.setattr(memory_backend, "get_memory", lambda: memory)
     monkeypatch.setattr(W, "find_similar_procedure", no_similar)
     job_id = _procedural_job("m-thread")
     worker = O.MemoryOutboxWorker()
@@ -183,9 +184,9 @@ async def test_pipeline_reuses_atomic_extraction_checkpoint_after_crash(outbox_e
         return {ExtractorType.IDENTITY: {"facts": [{"field": "name", "value": "小明"}]}}
 
     monkeypatch.setattr(outbox_jobs, "_extract_candidates", first_extract)
-    first = await outbox_jobs._process_pipeline(claim_and_detach(factory, pipeline_id, "crashed-pipeline"))
+    first = await outbox_jobs.process_pipeline(claim_and_detach(factory, pipeline_id, "crashed-pipeline"))
     assert len(first["candidate_job_ids"]) == 1
-    outbox_leases._release_worker_leases("crashed-pipeline")
+    outbox_leases.release_worker_leases("crashed-pipeline")
 
     async def must_not_extract_again(_payload):
         raise AssertionError("durable extraction checkpoint was ignored")
@@ -212,12 +213,11 @@ async def test_editing_back_to_an_old_value_creates_a_new_operation(outbox_env, 
     stored = {"text": "A"}
     effects = []
 
-    async def update(_memory_id, text, *, strict=False):
+    async def update(_memory_id, text):
         effects.append(text)
         stored["text"] = text
-        return True
 
-    monkeypatch.setattr(S, "update_memory", update)
+    monkeypatch.setattr(entries, "update_memory", update)
     stub_memory_get(monkeypatch)
     jobs = [
         O.enqueue_memory_edit_job(ctx, "mem-1", "B", operation_id="op-b-1"),
@@ -240,20 +240,20 @@ async def test_interactive_long_term_edits_are_admitted_before_store_effect(outb
     ctx = MemoryContext(user_id="u1", message_id="m-edit", write_enabled=True)
     observed = []
 
-    async def profile_effect(_ctx, fields, *, strict=False):
+    async def profile_effect(_ctx, fields):
         with factory() as db:
             row = db.query(MemoryOutbox).filter_by(message_id="m-edit", job_kind="profile_edit").one()
-            observed.append(("profile", row.status, strict))
+            observed.append(("profile", row.status))
         return [{"key": fields[0][0], "value": fields[0][1], "action": "write"}]
 
-    async def memory_effect(memory_id, text, *, strict=False):
+    async def memory_effect(memory_id, text):
         with factory() as db:
             row = db.query(MemoryOutbox).filter_by(message_id="m-edit", job_kind="memory_edit").one()
-            observed.append(("memory", row.status, strict))
+            observed.append(("memory", row.status))
         return True
 
-    monkeypatch.setattr("core.memory.profile.upsert_fields", profile_effect)
-    monkeypatch.setattr("core.memory.service.update_memory", memory_effect)
+    monkeypatch.setattr("core.memory.profile.service.upsert_fields", profile_effect)
+    monkeypatch.setattr("core.memory.vector.entries.update_memory", memory_effect)
     stub_memory_get(monkeypatch)
     profile_job = O.enqueue_profile_edit_job(ctx, "identity.name", "小明")
     memory_job = O.enqueue_memory_edit_job(ctx, "mem-1", "先核验主体")
@@ -261,4 +261,4 @@ async def test_interactive_long_term_edits_are_admitted_before_store_effect(outb
     assert O.get_outbox_job(profile_job)["status"] == "pending"
     assert (await O.consume_outbox_job(profile_job))["status"] == "succeeded"
     assert (await O.consume_outbox_job(memory_job))["status"] == "succeeded"
-    assert observed == [("profile", "processing", True), ("memory", "processing", True)]
+    assert observed == [("profile", "processing"), ("memory", "processing")]

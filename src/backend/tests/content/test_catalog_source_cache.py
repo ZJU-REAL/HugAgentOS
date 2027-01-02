@@ -5,9 +5,8 @@ from __future__ import annotations
 import json
 import os
 
-import core.capabilities.catalog.api as cat
+import core.capabilities.catalog.switches as cat
 import pytest
-from core.capabilities.catalog import common as catalog_common
 from core.capabilities.catalog import loader
 
 
@@ -15,21 +14,21 @@ from core.capabilities.catalog import loader
 def catalog(tmp_path, monkeypatch):
     path = tmp_path / "catalog.json"
     monkeypatch.setenv("STORAGE_TYPE", "local")
-    monkeypatch.setattr(catalog_common, "CATALOG_PATH", path)
+    monkeypatch.setattr(loader, "_CATALOG_PATH", path)
     revision = {"value": "r1"}
     monkeypatch.setattr(
-        "core.db.capability_revision.current_revision", lambda: revision["value"]
+        "core.foundation.db.revisions.capability_revision.current_revision", lambda: revision["value"]
     )
     builds = []
     real = loader._static_catalog
 
-    def counting(file_present):
+    def counting(defaults, *, file_present):
         builds.append(file_present)
-        return real(file_present)
+        return real(defaults, file_present=file_present)
 
     monkeypatch.setattr(loader, "_static_catalog", counting)
     loader.invalidate_catalog_cache()
-    cat.ensure_default_catalog()
+    loader.write_catalog(loader._repository_defaults()[0])
     cat.get_enabled_ids("mcp")  # the first turn derives it
     builds.clear()
     yield path, revision, builds
@@ -58,7 +57,7 @@ def test_turns_read_the_cached_catalog_until_a_source_changes(catalog):
 
 def test_repository_defaults_are_built_once_per_process(catalog, monkeypatch):
     _, revision, _ = catalog
-    monkeypatch.setattr(loader.process_state(), "REPOSITORY_DEFAULTS", None)
+    monkeypatch.setattr(loader, "_kept_defaults", None)
     calls = []
     real = loader._load_builtin_skill_metadata
     monkeypatch.setattr(
@@ -68,9 +67,8 @@ def test_repository_defaults_are_built_once_per_process(catalog, monkeypatch):
         revision["value"] = value
         loader.shared_catalog(include_runtime_details=False)
     assert calls == [1]
-    first = loader._default_catalog()
-    first["mcp"].clear()
-    assert loader._default_catalog()["mcp"]
+    loader.load_catalog(include_runtime_details=False)["mcp"][0]["config"].clear()
+    assert loader._repository_defaults()[0]["mcp"][0]["config"]
 
 
 def test_a_legacy_file_is_read_as_is_and_rewritten_only_by_an_administrator(catalog):
@@ -95,11 +93,11 @@ def test_a_legacy_file_is_read_as_is_and_rewritten_only_by_an_administrator(cata
 def test_a_catalog_built_from_degraded_defaults_is_not_cached(catalog, monkeypatch):
     """No source change is needed to heal: the next read rebuilds the catalog."""
     _, revision, _ = catalog
-    monkeypatch.setattr(loader.process_state(), "REPOSITORY_DEFAULTS", None)
+    monkeypatch.setattr(loader, "_kept_defaults", None)
     loader.invalidate_catalog_cache()
     complete_ids = {item["id"] for item in loader._build_repository_defaults()[0]["skills"]}
     real = loader._load_builtin_skill_metadata
-    outcomes = iter([False, False, True])  # unreadable for the whole first read
+    outcomes = iter([False, True])  # unreadable for the first read
 
     def flaky():
         metadata, _ = real()

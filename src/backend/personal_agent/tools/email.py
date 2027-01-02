@@ -1,5 +1,5 @@
 """IMAP/SMTP broker. Credentials remain in the backend, never in the sandbox."""
-from core.llm.factory.tools.definitions import function_tool
+from core.agent.assembly.tools.definitions import function_tool
 import asyncio
 import hashlib
 import imaplib
@@ -11,10 +11,10 @@ from email import policy
 from email.parser import BytesParser
 from email.message import EmailMessage
 from email.utils import getaddresses
-from core.db.engine import SessionLocal
-from core.db.threads import run_db
+from core.foundation.db.engine import SessionLocal
+from core.foundation.db.threads import run_db
 from integrations.email.models import EmailConnection
-from core.infra.crypto import decrypt_secret
+from core.foundation.infra.crypto import decrypt_secret
 from personal_agent.tasks.guards import owned_task
 from personal_agent.tools.responses import response
 from personal_agent.workspace.paths import workspace_path

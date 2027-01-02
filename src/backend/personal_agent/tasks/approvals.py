@@ -2,7 +2,7 @@
 import hashlib
 import json
 import time
-from core.db.engine import SessionLocal
+from core.foundation.db.engine import SessionLocal
 from personal_agent.context import AgentContext
 from personal_agent.constants import COMPUTER_APPROVAL_KINDS
 from personal_agent.tasks.views import task_view

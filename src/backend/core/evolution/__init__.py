@@ -1,28 +1,21 @@
-"""GCE Harness — governed co-evolution control system.
+"""The learning loop: finished turns become evidence, evidence becomes candidates, and an approved
+candidate changes what the agent uses — reversibly.
 
-This package holds the evolution loop: the shared contract (what an Episode is,
-what an asset version is, what a candidate change looks like), evidence
-capture, cycle generators and settlement. The administrator control plane that
-reviews and releases candidates is enterprise-only
-(``edition_ee/routes/admin_evolution.py``).
+One cycle, in the order of its folders:
 
-Reading order:
-- ``contract.py``   — types shared by every layer (AssetRef, AssetBundle, ...)
-- ``runtime_binding.py`` — freezes the asset versions a single run uses
+1. ``evidence/``   — after every turn: its trace events and Episode; later, the evidence pack,
+   attribution and lineage of a candidate
+2. ``cycle/``      — reads episodes, finds what recurs or fails, and files candidates
+   (``cycle/candidates``, one file per kind). ``trigger`` decides when, ``loop`` runs it for
+   everybody and ``personal`` for one user
+3. ``drafting/``   — what a candidate says: the text a model writes, the profile the statistics suggest
+4. ``assessment/`` — judging: are two requests the same, is a sequence worth a skill, does it all help
+5. ``release/``    — approval, stages, going live, and back (``undo``)
+
+Beside it: ``profiles/`` is the released configuration a run reads, ``settlement/`` tells the user
+what a turn taught the system. ``runtime_binding`` freezes which asset versions a run uses,
+``contract`` and ``ir`` are the shapes of an asset and of a change, ``prefs`` the user's switch,
+``edition`` what this edition may draw on.
+
+The administrator's console is enterprise-only (``edition_ee/routes/admin_evolution.py``).
 """
-
-from core.evolution.contract import (
-    AssetBundle,
-    AssetKind,
-    AssetRef,
-)
-from core.evolution.cycle.runtime_binding import bind_runtime_assets, get_bundle, resolve_bundle_for_run
-
-__all__ = [
-    "AssetBundle",
-    "AssetKind",
-    "AssetRef",
-    "bind_runtime_assets",
-    "get_bundle",
-    "resolve_bundle_for_run",
-]

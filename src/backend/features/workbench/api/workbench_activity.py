@@ -2,10 +2,10 @@
 
 from typing import Any
 
-from core.auth.backend import UserContext, require_auth
-from core.db.engine import get_db
-from core.db.threads import run_in_session
-from core.infra.responses import success_response
+from core.foundation.auth.backend import UserContext, require_auth
+from core.foundation.db.engine import get_db
+from core.foundation.db.threads import run_in_session
+from core.foundation.infra.responses import success_response
 from fastapi import APIRouter, Depends, Response
 from features.workbench import activity, background
 from pydantic import BaseModel, ConfigDict, Field

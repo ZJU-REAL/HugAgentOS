@@ -19,13 +19,16 @@ depends_on = None
 
 
 def upgrade() -> None:
-    from core.db.skill_versions_upgrade import seed_initial_skill_versions, upgrade_schema
+    from core.foundation.db.upgrades.skill_versions_upgrade import (
+        seed_initial_skill_versions,
+        upgrade_schema,
+    )
 
     upgrade_schema(op)
     seed_initial_skill_versions(op.get_bind())
 
 
 def downgrade() -> None:
-    from core.db.skill_versions_upgrade import downgrade_schema
+    from core.foundation.db.upgrades.skill_versions_upgrade import downgrade_schema
 
     downgrade_schema(op)

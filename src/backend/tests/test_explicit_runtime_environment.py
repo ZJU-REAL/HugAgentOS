@@ -1,5 +1,5 @@
 """An injected container environment must not read repository dotenv files."""
-from core.config import environment
+from core.foundation.config import environment
 
 
 def test_disabled_dotenv_does_not_read_any_file(monkeypatch):

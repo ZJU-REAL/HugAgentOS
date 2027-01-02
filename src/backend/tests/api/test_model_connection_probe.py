@@ -1,7 +1,8 @@
 """Regression tests for model-provider connectivity probes."""
 
 import pytest
-from core.models import endpoint_checks
+from core.models.probing import endpoint_checks
+from core.models.probing.target import ProbeTarget
 
 
 @pytest.mark.asyncio
@@ -16,11 +17,7 @@ async def test_non_v1_base_url_is_used_as_entered(monkeypatch):
     monkeypatch.setattr(endpoint_checks, "_http_ping", fake_http_ping)
 
     result = await endpoint_checks.check_connection(
-        "openai_compatible",
-        "chat",
-        "https://api.z.ai/api/paas/v4",
-        "test-key",
-        "glm-4.6",
+        ProbeTarget("openai_compatible", "https://api.z.ai/api/paas/v4", "test-key", "glm-4.6")
     )
 
     assert result["success"] is True

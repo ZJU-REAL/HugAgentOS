@@ -8,7 +8,7 @@ def initialize_schema():
 
 
 def register_schema():
-    from core.harness.registry.schema_lifecycle import register_schema_lifecycle
+    from core.foundation.harness.registry.extension_points import register_schema_lifecycle
     register_schema_lifecycle(NAME, initialize_schema)
 
 

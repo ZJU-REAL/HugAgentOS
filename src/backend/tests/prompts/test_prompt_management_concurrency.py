@@ -10,8 +10,9 @@ from fastapi.testclient import TestClient
 from api.deps import require_system_settings
 from api.middleware.error_handler import setup_error_handlers
 from api.routes.v1 import prompt_management
-from core.db.engine import get_db
-from core.llm import prompt_storage, prompt_versions
+from core.foundation.db.engine import get_db
+from core.agent.prompt_pool import storage as prompt_storage
+from core.agent.prompt_pool import versions as prompt_versions
 from tests.prompts.test_prompt_version_freshness import prompt_db  # noqa: F401
 
 BASE = "/v1/admin/prompts"
@@ -269,7 +270,7 @@ def test_part_routes_keep_their_shapes(console):
 
 
 def test_saves_are_recorded_under_the_signed_in_administrator():
-    from core.auth.backend import UserContext
+    from core.foundation.auth.backend import UserContext
 
     user = UserContext(user_id="u-42", user_center_id="c-42", username="zhangsan")
     named = asyncio.run(prompt_management.prompt_editor(granted="u-42", user=user))

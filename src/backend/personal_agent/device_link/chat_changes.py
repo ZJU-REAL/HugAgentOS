@@ -17,7 +17,7 @@ from typing import Iterable, Optional, Tuple
 from sqlalchemy import event, inspect, select
 from sqlalchemy.orm import Session
 
-from core.infra.logging import get_logger
+from core.foundation.infra.logging import get_logger
 
 logger = get_logger(__name__)
 
@@ -116,8 +116,8 @@ def _changed(obj) -> bool:
 
 
 def _rows(session: Session) -> Tuple[set, bool]:
-    from core.db.models import ChatMessage, ChatSession
-    from core.db.models.chat_runs import ChatRun
+    from core.foundation.db.models import ChatMessage, ChatSession
+    from core.foundation.db.models.chat_runs import ChatRun
 
     models = (ChatMessage, ChatRun, ChatSession)
     rows = [obj for group in (session.new, session.deleted) for obj in group if isinstance(obj, models)]
@@ -139,8 +139,8 @@ def _collect(session, _context):
 
 def _bulk(state):
     """Bulk statements bypass the session's lists of changed rows: find the chats they will touch first."""
-    from core.db.models import ChatMessage, ChatSession
-    from core.db.models.chat_runs import ChatRun
+    from core.foundation.db.models import ChatMessage, ChatSession
+    from core.foundation.db.models.chat_runs import ChatRun
     from personal_agent.conversation.live import message_chats
 
     if not (state.is_update or state.is_delete) or state.bind_mapper is None:
@@ -180,6 +180,9 @@ def _rolled_back(session):
 def install() -> None:
     """Start noticing this computer's chat changes; done once, by the first device link that starts."""
     global _installed
+    # Registers listeners of its own, which a statement already being handled does not survive.
+    import personal_agent.conversation.live  # noqa: F401
+
     with _lock:
         if _installed:
             return

@@ -7,7 +7,7 @@ import logging
 from functools import lru_cache
 from typing import Any, Dict, List, Optional, Tuple
 
-from core.capabilities.catalog.runtime import merge_items_by_id
+from core.capabilities.catalog.items import merge_items_by_id
 
 from core.capabilities.constants import (
     INVENTORY_NAME, KIND_AGENT, KIND_PLUGIN, KIND_SKILL, LOCAL_PROFILE, SKILL_MD_NAME,
@@ -72,7 +72,7 @@ def _skill_body(inst) -> Optional[Tuple[str, Tuple[str, ...]]]:
     return _read_component(str(capability_root() or ""), inst.profile_id, inst.key, inst.resolved_revision)
 
 def _skill_item(inst) -> Dict[str, Any]:
-    from core.capabilities.catalog.details import skill_body_from_raw
+    from core.capabilities.skills.installation import strip_frontmatter
     description = inst.description or ""
     item = {
         "id": inst.key,
@@ -89,7 +89,7 @@ def _skill_item(inst) -> Dict[str, Any]:
         item.update(owner="self", deletable=True, icon=inst.payload.get("presentation", {}).get("icon"))
     body = _skill_body(inst)
     # 详情读的是这台机器上那一版 SKILL.md 的正文——它才是这里真正会执行的内容。
-    detail = skill_body_from_raw(body[0]) if body else ""
+    detail = strip_frontmatter(body[0]) if body else ""
     if detail:
         item["detail"] = detail
     return item
@@ -230,7 +230,7 @@ def set_plugin_enabled(install_id_or_slug: str, enabled: bool, user_id=None) -> 
 def _invalidate() -> None:
     try:
         from core.capabilities.skills.cache_refresh import refresh_skill_caches
-        from core.capabilities.catalog.runtime import invalidate_runtime_catalog_cache
+        from core.capabilities.catalog.public_catalog import invalidate_runtime_catalog_cache
         invalidate_runtime_catalog_cache()
         refresh_skill_caches()
     except Exception as exc:  # noqa: BLE001 - 缓存刷新失败不该让启停本身失败

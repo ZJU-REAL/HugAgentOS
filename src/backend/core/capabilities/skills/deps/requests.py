@@ -13,18 +13,17 @@ Two admin outcomes:
 """
 
 from __future__ import annotations
-from core.infra.time import utc_now
 
 import logging
 from typing import Any, Optional
 
-from sqlalchemy.orm import Session
-
-from core.db.models import AdminSkill, SkillDependencyRequest
-from core.db.threads import run_in_session
+from core.capabilities.constants import DEP_KINDS
 from core.capabilities.skills.deps.prober import probe_still_missing
 from core.capabilities.skills.store import write as skill_store
-from core.capabilities.constants import DEP_KINDS
+from core.foundation.db.models import AdminSkill, SkillDependencyRequest
+from core.foundation.db.threads import run_in_session
+from core.foundation.infra.time import utc_now
+from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
 

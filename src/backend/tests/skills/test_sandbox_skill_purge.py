@@ -10,19 +10,19 @@ from __future__ import annotations
 
 import pytest
 
-from core.capabilities.skills.config import (
+from core.capabilities.skills.local_folders import (
     SHARED_LINK_NAME,
-    get_default_skill_sources,
     get_sandbox_skills_dir,
     get_user_skills_dir,
-    purge_skill_sandbox_files,
     sync_user_skill_view,
 )
+from core.capabilities.skills.store.local import purge_skill
+from core.capabilities.skills.store.sources import builtin_root
 
 
 def _a_builtin_skill_id() -> str:
     """Pick a real built-in bundle name — the set changes as skills retire."""
-    root = next(s.root_dir for s in get_default_skill_sources() if s.name == "built-in")
+    root = builtin_root()
     return sorted(d.name for d in root.iterdir() if (d / "SKILL.md").exists())[0]
 
 
@@ -83,7 +83,7 @@ def test_view_drops_links_of_removed_shared_skills(skills_dir) -> None:
     view = sync_user_skill_view("alice")
     assert (view / "retired-skill").is_symlink()
 
-    purge_skill_sandbox_files("retired-skill")
+    purge_skill("retired-skill")
     sync_user_skill_view("alice")
 
     assert "retired-skill" not in {e.name for e in view.iterdir()}
@@ -100,15 +100,15 @@ def test_no_view_without_a_usable_user_id(skills_dir) -> None:
 # ── 删除清理 ──────────────────────────────────────────────────────────────
 def test_purge_removes_the_files_of_a_private_skill(skills_dir) -> None:
     _make(get_user_skills_dir("alice"), "market-skill-alice")
-    assert purge_skill_sandbox_files("market-skill-alice") is True
+    assert purge_skill("market-skill-alice") is True
     assert not (get_user_skills_dir("alice") / "market-skill-alice").exists()
 
 
 def test_purge_is_a_noop_for_missing_or_unsafe_ids(skills_dir) -> None:
-    assert purge_skill_sandbox_files("never-materialized") is False
-    assert purge_skill_sandbox_files("") is False
-    assert purge_skill_sandbox_files("../etc") is False
-    assert purge_skill_sandbox_files("a/b") is False
+    assert purge_skill("never-materialized") is False
+    assert purge_skill("") is False
+    assert purge_skill("../etc") is False
+    assert purge_skill("a/b") is False
 
 
 def test_purge_keeps_builtin_skills(skills_dir) -> None:
@@ -116,5 +116,5 @@ def test_purge_keeps_builtin_skills(skills_dir) -> None:
     # owned by whatever row was just deleted.
     builtin = _a_builtin_skill_id()
     _make(skills_dir, builtin)
-    assert purge_skill_sandbox_files(builtin) is False
+    assert purge_skill(builtin) is False
     assert (skills_dir / builtin).is_dir()

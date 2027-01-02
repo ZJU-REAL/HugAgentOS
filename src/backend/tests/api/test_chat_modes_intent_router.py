@@ -5,8 +5,8 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from core.chat import mode_router
-from core.config.store import intent_router_options
+from core.chat.modes import router as mode_router
+from core.foundation.config.store import intent_router_options
 from tests.http_support import make_api_app, make_user
 
 
@@ -14,7 +14,7 @@ from tests.http_support import make_api_app, make_user
 def client(db_session, monkeypatch):
     from api.routes.v1.chat_modes import router
 
-    from core.db.models import UserShadow
+    from core.foundation.db.models import UserShadow
 
     db_session.add(UserShadow(user_id="u1", user_center_id="u1", username="u1"))
     db_session.commit()

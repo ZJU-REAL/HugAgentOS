@@ -10,11 +10,11 @@ import pytest
 BACKEND = Path(__file__).resolve().parents[1]
 
 MODELS_COMPLETE = """
-import core.db as db
-import core.db.models as models
-from core.db import ChatSession, Team, get_db
-from core.db.models import *  # noqa: F403
-from core.db.models import ProjectMember, Team as ModelTeam
+import core.foundation.db as db
+import core.foundation.db.models as models
+from core.foundation.db import ChatSession, Team, get_db
+from core.foundation.db.models import *  # noqa: F403
+from core.foundation.db.models import ProjectMember, Team as ModelTeam
 assert ModelTeam is Team and ProjectMember is models.ProjectMember
 assert {"Team", "ChatSessionUserState"} <= set(models.__all__)
 assert {"Team", "ProjectMember", "ChatSession"} <= set(db.Base.registry._class_registry)
@@ -32,11 +32,17 @@ assert ScheduledTask.user.property.mapper.class_.__name__ == "UserShadow"
     [
         ("edition_ee.db.model_extensions", MODELS_COMPLETE),
         ("edition_ee.db.models.feedback", MODELS_COMPLETE),
-        ("core.db.utc_datetime", MODELS_COMPLETE),
-        ("core.auth.local_users", MODELS_COMPLETE),
+        ("core.foundation.db.utc_datetime", MODELS_COMPLETE),
+        ("core.foundation.auth.accounts.local_users", MODELS_COMPLETE),
+        ("core.foundation.db.personal.file_names", MODELS_COMPLETE),
+        ("core.foundation.db.personal.file_indexes", MODELS_COMPLETE),
+        ("core.foundation.db.revisions.revision_commit", MODELS_COMPLETE),
         ("features.automation.models", AUTOMATION_RELATIONSHIPS_RESOLVE),
         ("extensions.mcp_servers.automation_task_mcp.server", AUTOMATION_RELATIONSHIPS_RESOLVE),
-        ("core.db.engine, core.db.utc_datetime", "assert 'core.db.models' not in sys.modules"),
+        (
+            "core.foundation.db.engine, core.foundation.db.utc_datetime",
+            "assert 'core.foundation.db.models' not in sys.modules",
+        ),
     ],
 )
 def test_cold_process_can_import_from_any_entry_point(entry, check, tmp_path):

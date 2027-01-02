@@ -8,15 +8,14 @@ from types import SimpleNamespace
 import fakeredis.aioredis
 import pytest
 
-import core.chat.runtime.chunks as chunks
-import core.chat.runtime.inflight_draft as inflight_draft
-import core.chat.runtime.snapshots as snapshots
-import core.chat.runtime.worker as worker
+import core.chat.worker.reply.chunks as chunks
+import core.chat.worker.reply.inflight_draft as inflight_draft
+import core.chat.worker.reply.saving as snapshots
+import core.chat.worker.lifecycle as worker
 import core.runs.events.store as store
-import core.runs.journal as run_journal
-from core.chat.projection.codec import chat_projection_codec
-from core.chat.runtime.turn_state import TurnState
-from core.chat.tool_log import SegmentRecorder
+import core.runs.journal.run_journal as run_journal
+from core.chat.projection.storage import chat_projection_codec
+from core.chat.worker.turn_state import TurnInput, TurnState, TurnTarget
 from core.runs.events.store import RedisRunEventStream
 
 
@@ -29,10 +28,8 @@ class _Offsets:
 
 
 def _turn() -> TurnState:
-    turn = TurnState(chat_id="c", context={}, message_id="m1", model_name="x", run_id="r", user_id="u")
+    turn = TurnState.of(TurnTarget("r", "c", "u", "m1"), TurnInput([], "", "", {}, "x"))
     turn.owner = "o"
-    turn.current_message_id = "m1"
-    turn.segments = SegmentRecorder()
     turn.offsets = _Offsets()
     turn.journal = SimpleNamespace(append_operation=lambda *_args, **_kwargs: None)
     turn.published = []
@@ -138,12 +135,12 @@ async def test_a_new_message_gets_every_column_and_a_failed_write_is_retried(mon
     monkeypatch.setattr(inflight_draft, "write_row", write_row)
     turn = _turn()
     await chunks.consume_chunk(turn, {"type": "content", "delta": "hi"})
-    await snapshots._flush_pending(turn)
-    await snapshots._flush_pending(turn)
+    await snapshots.flush_pending(turn)
+    await snapshots.flush_pending(turn)
     assert [w.groups for w in attempts] == [frozenset({"text", "cards", "steps"})] * 2
     turn.current_message_id = "m2"  # a steer's next segment
     await chunks.consume_chunk(turn, {"type": "content", "delta": "more"})
-    await snapshots._flush_pending(turn)
+    await snapshots.flush_pending(turn)
     assert attempts[-1].groups == frozenset({"text", "cards", "steps"})
     assert attempts[-1].message_id == "m2"
 
@@ -178,7 +175,7 @@ async def test_the_checkpoint_does_not_hold_the_stream_while_its_write_lands(mon
     monkeypatch.setattr(inflight_draft, "write_row", write_row)
     turn = _turn()
     await chunks.consume_chunk(turn, {"type": "content", "delta": "a"})
-    checkpoint = asyncio.create_task(snapshots._flush_pending(turn))
+    checkpoint = asyncio.create_task(snapshots.flush_pending(turn))
     await asyncio.to_thread(entered.wait, 5)
     # The write is in flight; chunks keep flowing, including one that needs its own write.
     async with turn.state_lock:
@@ -213,7 +210,7 @@ async def test_a_lost_lease_tells_a_terminal_verdict_from_a_takeover(monkeypatch
     turn = _turn()
     turn.offsets = EventOffsets(_Journal(), "r", "o", lease_lost=asyncio.Event())
     verdict = {"terminal": True}
-    monkeypatch.setattr(worker.runtime, "is_run_cancelled", lambda _run_id: verdict["terminal"])
+    monkeypatch.setattr(worker.control, "is_run_cancelled", lambda _run_id: verdict["terminal"])
     with pytest.raises(asyncio.CancelledError):
         await worker._ensure_live(turn)
     verdict["terminal"] = False

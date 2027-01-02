@@ -9,7 +9,7 @@ async def execute(user, operation, args, origin=None):
     args = validate(operation, args)
     if operation == "chat.send":
         from core.chat.schemas import ChatRequest
-        from core.chat.operations.admission import start_response_run as _start_response_run
+        from core.chat.admission.start import start_response_run as _start_response_run
 
         run = await _start_response_run(ChatRequest(**args, stream=True), user)
         return {
@@ -19,7 +19,7 @@ async def execute(user, operation, args, origin=None):
             "status": "accepted",
         }
     if operation == "run.status":
-        from core.db.threads import run_db
+        from core.foundation.db.threads import run_db
 
         return await run_db(run_status, args["run_id"], user)
     if operation == "run.cancel":
@@ -36,7 +36,7 @@ async def execute(user, operation, args, origin=None):
             user=user,
         )
         return result["data"]
-    from core.db.threads import run_in_session
+    from core.foundation.db.threads import run_in_session
 
     return await run_in_session(_execute_in_session, user, operation, args, origin)
 
@@ -124,14 +124,14 @@ def _execute_in_session(db, user, operation, args, origin):
 
 def project_access(args, user, db):
     """The HTTP routes' own view check, which also audits denials."""
-    from core.auth.edition import require_project_access
+    from core.foundation.auth.edition import require_project_access
 
     return require_project_access("view")(
         project_id=args["project_id"], request=None, user=user, db=db
     )
 
 def run_status(ident, user):
-    from core.runs.runtime import get_run
+    from core.runs.control import get_run
 
     row = get_run(ident)
     if row is None or row.user_id != user.user_id:

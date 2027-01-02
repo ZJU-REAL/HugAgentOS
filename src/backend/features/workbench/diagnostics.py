@@ -6,9 +6,9 @@ import time
 from collections import Counter, deque
 from uuid import uuid4
 
-from core.db.models import ContentBlock
-from core.infra.logging import chat_id_var, get_logger, trace_id_var, user_id_var
-from core.infra.time import utc_now
+from core.foundation.db.models import ContentBlock
+from core.foundation.infra.logging import chat_id_var, get_logger, trace_id_var, user_id_var
+from core.foundation.infra.time import utc_now
 from fastapi import HTTPException
 from sqlalchemy import MetaData, Table, distinct, func, inspect, select
 from sqlalchemy.orm import Session

@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
-from core.infra.time import utc_now
+from core.foundation.infra.time import utc_now
 from packaging.version import InvalidVersion, Version
 
 _RETIRED_KV_TOOLS = {"site_kv_list", "site_kv_get", "site_kv_set", "site_kv_delete", "manage_legacy_site_data"}
 
 
 def upgrade_builtin_sites(db) -> int:
-    from core.capabilities.plugins.management import components as plugin_components, projection as plugin_projection
+    from core.capabilities.plugins.management import components as plugin_components, change_effects
     from core.capabilities.plugins.packaging import sources as plugin_sources
     from core.capabilities.plugins.packaging.importer import normalize_plugin_dir
-    from core.db.models import AdminMcpServer, AdminSkill, InstalledPlugin
+    from core.foundation.db.models import AdminMcpServer, AdminSkill, InstalledPlugin
 
     bundle = plugin_sources.resolve_plugin_dir("sites")
     if bundle is None:
@@ -44,8 +44,8 @@ def upgrade_builtin_sites(db) -> int:
             existing = [db.get(AdminSkill, k) for k in ids.get("skills", []) if k != sid]
             enabled = row.is_enabled if row else any(it and it.is_enabled for it in existing)
             plugin_components.apply_skill(
-                db, sk, slug="sites", owner_user_id=owner, secrets={}, required_secrets=[],
-                enabled=enabled, validate_ontology_build=False, sibling_ids=siblings,
+                db, sk, plugin_components.InstallTarget("sites", owner, sibling_ids=siblings),
+                enabled=enabled,
             )
         for mc in normalized.mcp:
             sid = plugin_sources.make_server_id("sites", mc.name, owner)
@@ -61,13 +61,13 @@ def upgrade_builtin_sites(db) -> int:
     if changed_owners:
         db.commit()
         for owner in set(changed_owners):
-            plugin_projection.refresh_after_change(owner)
+            change_effects.refresh_after_change(owner)
     return len(changed_owners)
 
 
 def _refresh_existing_projection(db, install, added_skills):
     from core.capabilities.manifest_protocol import entity_content_hash
-    from core.harness.registry.run_capabilities import has_run_capabilities
+    from core.foundation.harness.registry.run_capabilities import has_run_capabilities
     from features.desktop.capabilities import plugins, registry, store
     from features.desktop.capabilities.paths import revision_for_hash
 

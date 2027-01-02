@@ -7,9 +7,9 @@ from copy import deepcopy
 from hashlib import sha256
 
 from features.workbench import external
-from core.config.local_mode import local_mode_enabled
-from core.db.models import ContentBlock
-from core.infra.time import utc_now
+from core.foundation.config.local_mode import local_mode_enabled
+from core.foundation.db.models import ContentBlock
+from core.foundation.infra.time import utc_now
 
 def identity(user_id, environment):
     return "workbench_navigation:" + sha256((user_id + "\0" + environment).encode()).hexdigest()

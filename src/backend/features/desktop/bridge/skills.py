@@ -13,7 +13,7 @@ import threading
 from typing import Any, Dict, List, Optional
 
 from features.desktop.capabilities import registry, manifest_order
-from core.harness.capability_errors import CloudUnavailable, PackageMissing
+from core.foundation.harness.capability_errors import CloudUnavailable, PackageMissing
 from core.capabilities.constants import KIND_SKILL
 from features.desktop.capabilities.paths import capabilities_enabled
 from core.capabilities.reference import cloud_ref

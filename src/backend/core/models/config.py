@@ -8,8 +8,11 @@ import time
 from dataclasses import dataclass, field, replace
 from typing import Any, Optional
 
-from core.db.engine import SessionLocal
-from core.db.models import ContentBlock, ModelProvider, ModelRoleAssignment
+from core.foundation.db.constants import MODEL_CONFIG_REVISION_KEY
+from core.foundation.db.engine import SessionLocal
+from core.foundation.db.models import ContentBlock, ModelProvider, ModelRoleAssignment
+from core.foundation.db.revisions.model_config_revision import read_revision
+from core.models.providers.registry import get_spec, split_provider_extra
 from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
@@ -137,8 +140,6 @@ class ModelConfigService:
             self._snapshot = replace(self._snapshot, revision=None)
 
     def _current(self) -> _Snapshot:
-        from core.db.model_config_revision import read_revision
-
         snapshot = self._snapshot
         observed = None
         checked_at, generation = time.monotonic(), _LocalWrites.generation
@@ -161,8 +162,6 @@ class ModelConfigService:
             return self._snapshot
 
     def _load(self, version: int) -> _Snapshot:
-        from core.db.constants import MODEL_CONFIG_REVISION_KEY
-
         snapshot_revision = (
             select(ContentBlock.payload).where(ContentBlock.id == MODEL_CONFIG_REVISION_KEY).scalar_subquery()
         )
@@ -175,8 +174,6 @@ class ModelConfigService:
             if rows:
                 revision = str((rows[0][2] or {}).get("revision", ""))
             else:
-                from core.db.model_config_revision import read_revision
-
                 revision = read_revision(db)
         providers = list({p.provider_id: p for p, _, _ in rows if p.is_active}.values())
         resolved = {p.provider_id: self._provider_to_resolved(p) for p in providers}
@@ -193,8 +190,6 @@ class ModelConfigService:
 
     @staticmethod
     def _provider_to_resolved(provider: ModelProvider) -> ResolvedModelConfig:
-        from core.models.providers.registry import get_spec, split_provider_extra
-
         extra = dict(provider.extra_config or {})
         ctx_len = _optional_int(extra.pop("context_length", None)) or 0
         provider_id = getattr(provider, "provider", None) or "openai_compatible"
@@ -225,25 +220,3 @@ class ModelConfigService:
             if cfg.model_name == target and cfg.context_length > 0:
                 return cfg.context_length
         return None
-
-    def get_mcp_env_overlay(self) -> dict[str, str]:
-        """Map active role configs to the legacy env var names expected by MCP servers."""
-        overlay: dict[str, str] = {}
-        if main := self.resolve("main_agent"):
-            overlay.update({
-                "MODEL_URL": main.base_url, "API_KEY": main.api_key, "BASE_MODEL_NAME": main.model_name,
-                "OPENAI_API_BASE": main.base_url, "OPENAI_BASE_URL": main.base_url, "OPENAI_API_KEY": main.api_key,
-            })
-        if embed := self.resolve("embedding"):
-            overlay.update({
-                "MEM0_EMBED_URL": embed.base_url, "MEM0_EMBED_MODEL": embed.model_name, "MEM0_EMBED_API_KEY": embed.api_key,
-            })
-            from core.models.embedding_facts import stored_spec
-
-            if spec := stored_spec(embed.extra, embed.base_url, embed.model_name):
-                overlay["MEM0_EMBED_DIMS"] = str(spec.dim)
-        if reranker := self.resolve("reranker"):
-            overlay.update({
-                "RERANKER_URL": reranker.base_url, "RERANKER_MODEL": reranker.model_name, "RERANKER_API_KEY": reranker.api_key,
-            })
-        return overlay

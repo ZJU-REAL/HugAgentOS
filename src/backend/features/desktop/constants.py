@@ -11,6 +11,10 @@ from extensions.mcp_servers.constants import (
 # MCP runtime headers a desktop gateway tool call may forward. Used by api/capability_tools.py.
 RUNTIME_CONTEXT_HEADERS = {HDR_CHAT, HDR_CHANNEL, HDR_CONV, HDR_ALLOWED_DATASET_IDS, HDR_RERANKER_ENABLED}
 
+# Conversation log status covering pending and running runs together.
+# Used by observability/managed_runs.py, api/routes/v1/admin_usage_logs.py.
+RUN_STATUS_ACTIVE = "active"
+
 # Env var holding the desktop bridge shared secret. Used by auth/bridge.py, capability/service.py.
 BRIDGE_SECRET_ENV = "HUGAGENT_DESKTOP_BRIDGE_SECRET"
 

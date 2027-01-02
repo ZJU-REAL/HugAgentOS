@@ -2,7 +2,7 @@
 
 回归的是多进程化带进来的事故：会话到容器的绑定只存在进程内字典里，相邻两轮被分到
 不同 worker 时各建各的容器，用户看到的是 ``/workspace`` 跨轮随机跳。这里用两个 provider
-实例当两个 worker，它们共享 :mod:`core.sandbox.sessions.registry`。
+实例当两个 worker，它们共享 :mod:`core.workspace.sandbox.sessions.registry`。
 """
 
 from __future__ import annotations
@@ -18,10 +18,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-import core.sandbox.providers.opensandbox.models as session_mod_models
-import core.sandbox.sessions.registry as session_registry
-from core.sandbox.providers.opensandbox.provider import OpenSandboxProvider
-from core.sandbox.errors import SandboxNotFoundError
+import core.workspace.sandbox.providers.opensandbox.models as session_mod_models
+import core.workspace.sandbox.sessions.registry as session_registry
+from core.workspace.sandbox.providers.opensandbox.provider import OpenSandboxProvider
+from core.workspace.sandbox.errors import SandboxNotFoundError
 
 
 @pytest.fixture(autouse=True)
@@ -29,7 +29,7 @@ def _sandbox_settings(monkeypatch):
     values = SimpleNamespace(opensandbox_snapshot_enabled=False, idle_ttl_s=3600)
     settings = SimpleNamespace(sandbox=values)
     patch_open_settings(monkeypatch, settings)
-    monkeypatch.setattr("core.config.settings.settings", settings)
+    monkeypatch.setattr("core.foundation.config.settings.settings", settings)
 
 
 async def _age(store, session_id, seconds):
@@ -159,14 +159,14 @@ async def test_forget_does_not_clear_a_binding_that_moved_on():
 async def test_a_worker_does_not_reclaim_a_session_another_worker_is_using(provider_database):
     """空闲回收按全局活跃时间判断：B 刚用过，A 不能把容器快照掉销毁。"""
     a, b = _worker("a"), _worker("b")
-    a._take_snapshot = AsyncMock(return_value="snap-1")
+    a._controller = SimpleNamespace(take_snapshot=AsyncMock(return_value="snap-1"))
     await a._get_or_create_session("chat-1", user_id="u1")
     # A 这边看起来闲了很久，但 B 刚刚服务过这个会话
     a._sessions["chat-1"].last_active_ts = time.monotonic() - 7200
     await b._get_or_create_session("chat-1", user_id="u1")
     await a._snapshot_idle_sessions_once()
     await asyncio.sleep(0)
-    a._take_snapshot.assert_not_awaited()
+    a._controller.take_snapshot.assert_not_awaited()
     assert await session_registry.lookup("chat-1") is not None
 
 

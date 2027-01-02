@@ -1,4 +1,4 @@
-from core.files.artifacts.refs import extract_file_refs
+from core.workspace.files.artifacts.refs import extract_file_refs
 
 
 def _artifact(file_id, name, mime_type, size):

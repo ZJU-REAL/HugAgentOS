@@ -2,7 +2,7 @@
 
 from typing import Optional
 
-from core.infra.exceptions import BadRequestError
+from core.foundation.infra.exceptions import BadRequestError
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 

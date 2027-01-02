@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from core.db.engine import SessionLocal
+from core.foundation.db.engine import SessionLocal
 from features.desktop.capability import manifest_cache
 from core.capabilities.manifest_protocol import build_skill_manifest, skill_content_hash
 from core.capabilities.constants import SKILL_MD_NAME, ZIP_SKIP_DIR_PARTS
@@ -18,17 +18,17 @@ _content_hash_memo: Dict[str, Tuple[Tuple[Any, ...], str]] = {}
 _memo_lock = threading.Lock()
 
 def _skill_info(skill_id: str):
-    from core.capabilities.skills.loader_factory import get_skill_loader
-    return get_skill_loader()._backend.get_skill_info(skill_id)
+    from core.capabilities.skills.loading.loader_factory import get_skill_loader
+    return get_skill_loader().skill_info(skill_id)
 
 def _skill_snapshot(skill_id: str, info=None) -> Optional[Tuple[str, Dict[str, str], Optional[Path]]]:
     from core.capabilities.skills.binary_files import pack_directory
-    from core.capabilities.skills.loader_factory import get_skill_loader
+    from core.capabilities.skills.loading.loader_factory import get_skill_loader
     loader = get_skill_loader()
     info = _skill_info(skill_id) if info is None else info
     if info is None:
         return None
-    if not info.is_database and info.content is None and info.file_path is not None:
+    if not info.is_database:
         skill_dir = Path(info.file_path).parent
         files = {
             rel: body
@@ -36,14 +36,11 @@ def _skill_snapshot(skill_id: str, info=None) -> Optional[Tuple[str, Dict[str, s
             if not ZIP_SKIP_DIR_PARTS.intersection(rel.split("/")) and not rel.endswith(".pyc")
         }
         return files.pop(SKILL_MD_NAME, ""), files, skill_dir
-    content = loader._backend.read_skill_file(skill_id) if info.is_database else info.content
-    return str(content or ""), dict(loader.get_extra_files(skill_id) or {}), None
+    return loader.read_skill_file(skill_id), dict(loader.get_extra_files(skill_id) or {}), None
 
 def _content_fingerprint(info, stamp: Optional[str]) -> Optional[Tuple[Any, ...]]:
     if info.is_database:
         return None if stamp is None else ("db", str(info.file_path), stamp)
-    if info.content is not None or info.file_path is None:
-        return None
     root = Path(info.file_path).parent
     try:
         files = []
@@ -83,9 +80,9 @@ def build_user_skill_manifest(user_id: str, *, use_cache: bool = True) -> Dict[s
         hit = manifest_cache.get("skill", uid)
         if hit is not None:
             return hit
-    from core.capabilities.skills.loader_factory import get_skill_loader
+    from core.capabilities.skills.loading.loader_factory import get_skill_loader
     from core.capabilities.catalog.resolver import resolve_all_runtime_enabled
-    from core.llm.factory.selection.capabilities import filter_skill_ids_for_user as _filter_skill_ids_for_user
+    from core.agent.assembly.selection.capabilities import filter_skill_ids_for_user as _filter_skill_ids_for_user
     with SessionLocal() as db:
         enabled, _agents, _mcps = resolve_all_runtime_enabled(db, uid)
     enabled_ids = set(_filter_skill_ids_for_user(list(enabled or []), uid))

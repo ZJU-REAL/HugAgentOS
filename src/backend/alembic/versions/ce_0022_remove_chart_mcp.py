@@ -1,7 +1,7 @@
 """Retire chart MCP registration, bindings and model role."""
 
 from alembic import op
-from core.db.retire_chart_mcp import retire_chart_mcp
+from core.foundation.db.upgrades.retire_chart_mcp import retire_chart_mcp
 
 revision = "ce_0022"
 down_revision = "ce_0021"

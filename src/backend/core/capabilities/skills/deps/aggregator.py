@@ -9,10 +9,10 @@ import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy.orm import Session
-
 from core.capabilities.constants import DEP_KINDS
-from core.db.models import AdminSkill
+from core.foundation.db.models import AdminSkill, ContentBlock
+from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 
 logger = logging.getLogger(__name__)
 
@@ -31,8 +31,6 @@ _IGNORE_BLOCK_ID = "sandbox_deps_ignore"
 
 
 def get_ignored_deps(db: Session) -> Dict[str, List[str]]:
-    from core.db.models import ContentBlock
-
     try:
         row = db.query(ContentBlock).filter(ContentBlock.id == _IGNORE_BLOCK_ID).first()
         data = row.payload if (row and isinstance(row.payload, dict)) else {}
@@ -42,9 +40,6 @@ def get_ignored_deps(db: Session) -> Dict[str, List[str]]:
 
 
 def set_ignored_deps(db: Session, ignored: Dict[str, List[str]]) -> Dict[str, List[str]]:
-    from sqlalchemy.orm.attributes import flag_modified
-    from core.db.models import ContentBlock
-
     clean = {
         k: sorted({str(n).strip() for n in (ignored.get(k) or []) if str(n).strip()}, key=str.lower)
         for k in DEP_KINDS

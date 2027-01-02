@@ -2,7 +2,7 @@
 
 from typing import List, Tuple
 
-from core.infra.logging import get_logger
+from core.foundation.infra.logging import get_logger
 
 logger = get_logger(__name__)
 
@@ -15,9 +15,9 @@ def load_run_files(chat_id: str) -> List[Tuple[bytes, str, str]]:
     deliverables. Used by channel delivery (Feishu etc.) to actually send out the
     generated documents. Best-effort.
     """
-    from core.db.engine import SessionLocal
-    from core.db.models import Artifact
-    from core.files.storage import get_storage
+    from core.foundation.db.engine import SessionLocal
+    from core.foundation.db.models import Artifact
+    from core.workspace.files.storage import get_storage
 
     out: List[Tuple[bytes, str, str]] = []
     try:

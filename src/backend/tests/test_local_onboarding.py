@@ -1,7 +1,9 @@
 """CE local account bootstrap and web onboarding acceptance."""
 from types import SimpleNamespace
 import pytest
-from core.auth import local_user_bootstrap, local_user_policy, local_users
+from core.foundation.auth.accounts import local_user_bootstrap
+from core.foundation.auth.accounts import local_user_policy
+from core.foundation.auth.accounts import local_users
 
 
 def configure_local_auth(monkeypatch):
@@ -12,8 +14,8 @@ def configure_local_auth(monkeypatch):
 
 
 def test_ce_default_admin_is_idempotent_and_requires_password_change(db_session, monkeypatch):
-    from core.auth.password import verify_password
-    from core.db.models import LocalUser, UserShadow
+    from core.foundation.auth.accounts.password import verify_password
+    from core.foundation.db.models import LocalUser, UserShadow
 
     configure_local_auth(monkeypatch)
 
@@ -53,10 +55,10 @@ def test_ce_default_admin_is_idempotent_and_requires_password_change(db_session,
 
 def test_ce_web_onboarding_requires_main_model_and_clears_checkpoint(db_session, monkeypatch):
     import api.routes.v1.users as user_routes
-    from core.auth.backend import UserContext
+    from core.foundation.auth.backend import UserContext
     from core.models import repository as model_repository
-    from core.db.models import UserShadow
-    from core.infra.exceptions import ValidationError
+    from core.foundation.db.models import UserShadow
+    from core.foundation.infra.exceptions import ValidationError
 
     fake_settings = configure_local_auth(monkeypatch)
     monkeypatch.setattr(user_routes, "settings", fake_settings)

@@ -14,14 +14,15 @@ from contextlib import asynccontextmanager
 from datetime import timedelta
 
 import features.evaluation.sandbox_provider.binding as binding
-from core.sandbox.constants import EXECD_TOKEN_ENV
-from core.sandbox.errors import SandboxConnectError, SandboxError
-from core.sandbox.protocol import ProcessResult, SandboxAdminCapabilities
+from core.workspace.sandbox.constants import EXECD_TOKEN_ENV
+from core.workspace.sandbox.errors import SandboxConnectError, SandboxError
+from core.workspace.sandbox.protocol import ProcessResult, SandboxAdminCapabilities
+from core.workspace.sandbox.providers.base import ProviderDefaults
 
 
 async def connect_sandbox(sandbox_id):
-    from core.config.settings import settings
-    from core.sandbox.providers.opensandbox.access import connect
+    from core.foundation.config.settings import settings
+    from core.workspace.sandbox.providers.opensandbox.execd import connect
     from opensandbox.config import ConnectionConfig
 
     config = settings.sandbox
@@ -38,7 +39,7 @@ async def connect_sandbox(sandbox_id):
 
 
 def _owner(user_id=None):
-    from core.infra.logging import user_id_var
+    from core.foundation.infra.logging import user_id_var
 
     value = user_id or user_id_var.get()
     if not value:
@@ -61,7 +62,7 @@ _RELEASE_TIMEOUT_SECONDS = 15
 _SWEEP_INTERVAL_SECONDS = 60
 
 
-class EvaluationSandboxProvider:
+class EvaluationSandboxProvider(ProviderDefaults):
     name = "opensandbox"
     runs_on_host = False
 
@@ -236,6 +237,11 @@ class EvaluationSandboxProvider:
                 "stdin_supported": False,
             }
 
+    async def execution_reference(self, process_id, req):
+        # A command belongs to its evaluation lease; no job or chat may keep it.
+        if process_id:
+            raise SandboxError("Cannot describe another owner's command")
+
     async def run_to_completion(self, req):
         result = await self.start_process(req)
         output, errors = [result["stdout"]], [result["stderr"]]
@@ -270,7 +276,7 @@ class EvaluationSandboxProvider:
             return content.encode() if isinstance(content, str) else bytes(content)
 
     async def get_file_to_path(self, session_id, path, destination, *, max_bytes, user_id=None):
-        from core.sandbox.workspace.streams import stream_to_file
+        from core.workspace.sandbox.providers.base import stream_to_file
 
         async with self._access(session_id, user_id) as (_, sandbox):
             chunks = await sandbox.files.read_bytes_stream(_path(path), chunk_size=1024 * 1024)

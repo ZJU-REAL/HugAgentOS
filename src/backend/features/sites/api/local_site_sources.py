@@ -2,8 +2,8 @@
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
-from core.auth.backend import UserContext, get_current_user
-from core.infra.responses import success_response
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.infra.responses import success_response
 from features.sites import local_sources as sources
 
 router = APIRouter(prefix="/v1/local/site-sources", tags=["local"])

@@ -8,7 +8,7 @@ depends_on = None
 
 
 def upgrade():
-    from core.db.data_repair import (
+    from core.foundation.db.upgrades.data_repair import (
         MARKET_PERMISSION_SPLIT,
         PLUGIN_AGENT_MARKET_SPLIT,
         copy_permission_bits,

@@ -4,9 +4,9 @@ import os
 import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
-from core.db.models import ChatSession, ChatMessage
-from core.db.repository.chat import ChatSessionRepository
-from core.db.history_page import history_page
+from core.foundation.db.models import ChatSession, ChatMessage
+from core.foundation.db.repository.chat import ChatSessionRepository
+from core.foundation.db.repository.history_page import history_page
 
 
 @pytest.fixture

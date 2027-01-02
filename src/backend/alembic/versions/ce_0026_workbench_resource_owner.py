@@ -4,7 +4,7 @@ Revision ID: ce_0026
 Revises: ce_0025
 """
 from alembic import op
-from core.db.resource_owner_upgrade import upgrade_resource_owners, downgrade_resource_owners
+from core.foundation.db.upgrades.resource_owner_upgrade import upgrade_resource_owners, downgrade_resource_owners
 
 revision = "ce_0026"
 down_revision = "ce_0025"

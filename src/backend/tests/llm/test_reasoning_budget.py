@@ -1,8 +1,8 @@
 """Reasoning is budgeted and reported as its own category, not folded into messages."""
 
-from core.llm.constants import KIND_ASSISTANT, KIND_THINKING, KIND_TOOL_CALL
-from core.llm.context.adapter import AgentScopeContextAdapter
-from core.llm.context.usage import BREAKDOWN_KEYS, _manifest_breakdown
+from core.agent.context.budget.usage import BREAKDOWN_KEYS, _manifest_breakdown
+from core.agent.context.messages.adapter import AgentScopeContextAdapter
+from core.foundation.harness.constants import KIND_ASSISTANT, KIND_THINKING, KIND_TOOL_CALL
 
 _THINKING = {"type": "thinking", "thinking": "先查论文再对比专利，" * 20}
 _TEXT = {"type": "text", "text": "最终答案"}

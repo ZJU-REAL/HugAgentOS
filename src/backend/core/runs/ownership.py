@@ -5,23 +5,23 @@ from __future__ import annotations
 import asyncio
 import os
 import socket
-import typing as _typing
 import uuid
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Any, Dict, Optional
 
-import core.db.engine as engine
-import core.db.models as models
-import core.runs.clock as clock
-import core.runs.events.writer as writer
-import core.runs.runtime as runtime
+import core.foundation.db.engine as engine
+import core.foundation.db.models as models
 from core.runs import constants as run_constants
-import core.runs.journal as run_journal
+import core.runs.journal.run_journal as run_journal
 import core.runs.tasks as tasks
-from core.db.models import ChatRun
-from core.infra.logging import get_logger
-from core.runs.journal import RunJournal
+from core.foundation.db.models import ChatRun
+from core.foundation.db.threads import run_db
+from core.foundation.infra.logging import get_logger
+from core.foundation.infra.time import utc_now
+from core.runs.journal.run_journal import RunJournal
+from core.runs.lease import renew_until_lost
 from sqlalchemy import or_
+from core.runs.journal.snapshot_json import json_safe
 
 logger = get_logger(__name__)
 
@@ -38,6 +38,16 @@ def new_worker_owner(run_id: str) -> str:
     return f"{_WORKER_INSTANCE_ID}:{run_id}:{uuid.uuid4().hex[:12]}"
 
 
+def _run_facts(run_id: str):
+    """A run's status and request, or None when it does not exist."""
+    with engine.SessionLocal() as db:
+        return (
+            db.query(models.ChatRun.status, models.ChatRun.request_payload)
+            .filter(models.ChatRun.run_id == run_id)
+            .first()
+        )
+
+
 async def lease_heartbeat(
     run_id: str,
     owner: str,
@@ -45,35 +55,19 @@ async def lease_heartbeat(
     lease_lost: asyncio.Event,
 ) -> None:
     """Renew ownership and fence the local coroutine immediately on lease loss."""
+
+    def renew() -> bool:
+        return journal().renew(run_id, owner=owner, lease_seconds=run_constants.RUN_LEASE_SECONDS)
+
     interval = run_constants.RUN_LEASE_HEARTBEAT_SEC
     try:
-        run = await asyncio.to_thread(runtime.get_run, run_id)
+        run = await asyncio.to_thread(_run_facts, run_id)
         payload = (run.request_payload or {}) if run else {}
         if payload.get("api_key_id") or payload.get("agent_api_scope"):
             # A revoke handled by another worker must also stop a silent model call.
             interval = min(interval, 1.0)
-        while True:
-            await asyncio.sleep(interval)
-            # ``renew`` is a synchronous UPDATE on chat_runs. Run it off the
-            # event loop: whenever that row is locked by another transaction
-            # this call waits inside the driver, and waiting *on the loop*
-            # freezes every coroutine in the process — including the one
-            # holding the lock, which then can never commit and release it.
-            # A blocked heartbeat must only cost this run its lease, never the
-            # whole backend.
-            renewed = await asyncio.to_thread(
-                journal().renew,
-                run_id,
-                owner=owner,
-                lease_seconds=run_constants.RUN_LEASE_SECONDS,
-            )
-            if not renewed:
-                logger.warning("chat_run_lease_lost", run_id=run_id, owner=owner)
-                lease_lost.set()
-                worker.cancel()
-                return
-    except asyncio.CancelledError:
-        raise
+        await renew_until_lost(renew, interval)
+        logger.warning("chat_run_lease_lost", run_id=run_id, owner=owner)
     except Exception as exc:  # DB/driver failures must fail closed
         logger.error(
             "chat_run_lease_renew_failed",
@@ -82,41 +76,34 @@ async def lease_heartbeat(
             error=str(exc),
             exc_info=True,
         )
-        lease_lost.set()
-        worker.cancel()
+    lease_lost.set()
+    worker.cancel()
 
 
-def _claim_run_execution(run_id: str) -> Optional[datetime]:
-    """Fence duplicate initial workers before acquiring the durable lease.
+def request_run_stop(
+    run_id: str,
+    *,
+    status: run_constants.RunStatus,
+    error_message: Optional[str] = None,
+    require_expired_lease: bool = False,
+) -> bool:
+    """Write an external terminal verdict while retaining the writer fence.
 
-    Returns the instant the run was marked running, or None when another worker
-    got there first. The caller needs that instant for the first frame, and
-    handing it back keeps the send path free of a second read of the same row.
+    A compare-and-set on a live run (optionally one whose lease has lapsed); False when it lost.
     """
-
-    started_at = clock._utcnow()
-    with engine.SessionLocal() as db:
-        affected = (
-            db.query(models.ChatRun)
-            .filter(models.ChatRun.run_id == run_id, models.ChatRun.status == "pending")
-            .update(
-                {"status": "running", "started_at": started_at},
-                synchronize_session=False,
-            )
-        )
-        db.commit()
-    return started_at if affected else None
-
-
-def _update_live_run(run_id: str, fields: Dict[str, Any], *, require_expired_lease: bool) -> bool:
-    """CAS on a live run (optionally one whose lease has lapsed); False when it lost."""
+    if status not in run_constants.TERMINAL_STATUSES:
+        raise ValueError(f"not a terminal status: {status}")
+    now = utc_now()
+    fields: Dict[str, Any] = {"status": status, "completed_at": now}
+    if error_message:
+        fields["error_message"] = error_message[:1000]
+        fields["failure_reason"] = error_message[:1000]
     with engine.SessionLocal() as db:
         query = db.query(models.ChatRun).filter(
             models.ChatRun.run_id == run_id,
             models.ChatRun.status.in_(run_constants.LIVE_STATUSES),
         )
         if require_expired_lease:
-            now = clock._utcnow()
             query = query.filter(
                 or_(
                     models.ChatRun.lease_owner.is_(None),
@@ -127,52 +114,6 @@ def _update_live_run(run_id: str, fields: Dict[str, Any], *, require_expired_lea
         affected = query.update(fields, synchronize_session=False)
         db.commit()
     return bool(affected)
-
-
-def _finalize_run(
-    run_id: str,
-    *,
-    require_expired_lease: bool = False,
-    **fields: Any,
-) -> bool:
-    """CAS variant of writing the terminal state: only updates while the run is still live.
-
-    Prevents the race where "the reaper / cancel has already moved the run to a
-    terminal state, and the worker's late completed/failed overwrites it back" —
-    the side that loses the race abandons its write and returns False.
-    """
-    fields.setdefault("lease_owner", None)
-    fields.setdefault("lease_expires_at", None)
-    if fields.get("error_message") and not fields.get("failure_reason"):
-        fields["failure_reason"] = fields["error_message"]
-    if fields.get("status") in run_constants.TERMINAL_STATUSES:
-        fields.setdefault("writer_slot", None)
-    affected = _update_live_run(run_id, fields, require_expired_lease=require_expired_lease)
-    if not affected:
-        logger.info("chat_run_finalize_skipped", run_id=run_id, fields=list(fields.keys()))
-    return affected
-
-
-def _request_run_stop(
-    run_id: str,
-    *,
-    status: run_constants.RunStatus,
-    error_message: Optional[str] = None,
-    require_expired_lease: bool = False,
-) -> bool:
-    """Write an external terminal verdict while retaining the writer fence."""
-
-    if status not in run_constants.TERMINAL_STATUSES:
-        raise ValueError(f"not a terminal status: {status}")
-    fields: _typing.Dict[str, _typing.Any] = {"status": status, "completed_at": clock._utcnow()}
-    if error_message:
-        fields["error_message"] = error_message[:1000]
-        fields["failure_reason"] = error_message[:1000]
-    return _update_live_run(run_id, fields, require_expired_lease=require_expired_lease)
-
-
-def _request_run_cancel(run_id: str) -> bool:
-    return _request_run_stop(run_id, status="cancelled")
 
 
 def _release_terminal_writer(run_id: str, *conditions: Any) -> bool:
@@ -191,12 +132,12 @@ def _release_terminal_writer(run_id: str, *conditions: Any) -> bool:
     return bool(affected)
 
 
-def _acknowledge_terminal_writer(run_id: str) -> bool:
+def acknowledge_terminal_writer(run_id: str) -> bool:
     """Release the writer fence only after the owning worker has stopped writing."""
     return _release_terminal_writer(run_id)
 
 
-def _acknowledge_never_started_terminal_writer(run_id: str) -> bool:
+def acknowledge_never_started_terminal_writer(run_id: str) -> bool:
     """Release a terminal fence only when no worker ever claimed the run.
 
     A duplicate worker can lose the pending-to-running claim while the real
@@ -207,6 +148,26 @@ def _acknowledge_never_started_terminal_writer(run_id: str) -> bool:
     return _release_terminal_writer(run_id, models.ChatRun.started_at.is_(None))
 
 
+async def join_local_worker(
+    run_id: str, worker: asyncio.Task, *, cancel: bool, timeout: float, failure_event: str
+) -> None:
+    """Wait for this process's worker of a stopped run to end, then free its chat.
+
+    ``cancel=False`` lets a cooperative worker finish on its own. Past *timeout* the chat
+    stays fenced: a worker that may still write is not declared gone.
+    """
+    if cancel:
+        worker.cancel()
+    try:
+        await asyncio.wait_for(worker if cancel else asyncio.shield(worker), timeout=timeout)
+    except (asyncio.TimeoutError, asyncio.CancelledError):
+        pass
+    except Exception as exc:
+        logger.warning(failure_event, run_id=run_id, error=str(exc))
+    if worker.done():
+        await run_db(acknowledge_terminal_writer, run_id)
+
+
 def release_abandoned_writers() -> int:
     """Free the chats still held by a finished run whose worker is gone.
 
@@ -215,8 +176,8 @@ def release_abandoned_writers() -> int:
     A worker learns of an external verdict within one lease heartbeat, so a run that ended
     a full lease ago without giving its slot back has nobody writing any more.
     """
-    now = clock._utcnow()
-    local = [run_id for run_id, task in tasks.process_state().active_runs.items() if not task.done()]
+    now = utc_now()
+    local = [run_id for run_id in tasks.process_state().active_runs if tasks.local_worker(run_id)]
     with engine.SessionLocal() as db:
         released = (
             db.query(models.ChatRun)
@@ -254,8 +215,8 @@ def create_run_record(
         message_id=message_id,
         chat_id=chat_id,
         user_id=user_id,
-        request_payload=writer._json_safe(request_payload),
-        recovery_snapshot=writer._json_safe(recovery_snapshot or {}),
+        request_payload=json_safe(request_payload),
+        recovery_snapshot=json_safe(recovery_snapshot or {}),
         on_accept=on_accept,
     )
 
@@ -267,7 +228,7 @@ def cancelled_by_user(run_id: str) -> bool:
     被围栏的 worker 若也闭嘴，用户已经看到的半截回答就没人落库了。
     """
     try:
-        current = runtime.get_run(run_id)
+        current = _run_facts(run_id)
     except Exception:  # noqa: BLE001 - 读不到就按"别人接管"处理，宁可不写
         return False
     return current is not None and current.status == "cancelled"

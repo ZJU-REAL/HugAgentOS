@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from core.sandbox.workspace.resolution import validate_project_scope_path
+from core.workspace.sandbox.path_rules.resolution import validate_project_scope_path
 from tests.prompts.test_prompt_cache_full_hash import isolated_prompt_database  # noqa: F401
 
 

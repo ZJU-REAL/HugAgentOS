@@ -1,10 +1,11 @@
 """The ordering-rule path against evidence shaped like real traffic: no two tool sets alike."""
 
 import pytest
-
-from core.capabilities.skills.registry import _load_skill_from_str
-from core.evolution.cycle import candidate_records, ordering, promotion_types, skill_document
+from core.capabilities.skills.skill_spec import load_skill_from_str
+from core.evolution.cycle import ordering
+from core.evolution.cycle.candidates import records as candidate_records
 from core.evolution.evidence.credit import assign_credit
+from core.evolution.release import skill_document
 
 _SHAPES = [
     ["verify", "query", "chart"],
@@ -41,7 +42,7 @@ def test_uncovered_rules_yield_a_candidate_without_duplicating_a_sequence_skill(
 
 
 def test_thin_evidence_still_resolves_to_no_update():
-    thin = [promotion_types.OrderingConstraint(before="a", after="b", support=0, contexts=0)]
+    thin = [ordering.OrderingConstraint(before="a", after="b", support=0, contexts=0)]
     decision = assign_credit(candidate_records.features_for_ordering_rules(thin))
     assert decision.may_produce_candidate is False
 
@@ -60,7 +61,7 @@ def test_rules_only_skill_renders_parseable_markdown_carrying_the_rules(rules):
         rationale="5 条成功执行中顺序稳定成立",
         rules_only=True,
     )
-    spec = _load_skill_from_str(content, "evo-abc123def456")
+    spec = load_skill_from_str(content, "evo-abc123def456")
     assert spec.id == "evo-abc123def456" and spec.description
     assert "先 `verify` 再 `query`" in content
     assert "已在 finance、industry_report 类任务中验证" in content

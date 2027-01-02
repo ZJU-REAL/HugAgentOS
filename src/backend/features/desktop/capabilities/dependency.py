@@ -22,7 +22,7 @@ from packaging.specifiers import SpecifierSet
 from packaging.version import Version
 
 from features.desktop.capabilities import registry, store
-from core.harness.capability_errors import CapabilityError
+from core.foundation.harness.capability_errors import CapabilityError
 from core.capabilities.constants import BUILTIN_PROFILE, INVENTORY_NAME, LOCAL_PROFILE, SKILL_MD_NAME
 
 logger = logging.getLogger(__name__)
@@ -396,7 +396,7 @@ def require_report(report):
 
 def allowed_model_ids(user_id):
     """Reuse the live model gateway's role/user-switch authorization policy."""
-    from core.db.models import ModelProvider
+    from core.foundation.db.models import ModelProvider
     from features.desktop.capability.models import _model_provider_allowed
     with registry._session() as db:
         return {

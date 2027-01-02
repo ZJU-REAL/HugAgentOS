@@ -169,10 +169,10 @@ def test_engine_token_rotates_and_authenticates(tmp_path):
         assert cli._engine_admin_user_id() == user_id
         import api.app  # noqa: F401  (composes the run services, as _run_engine does)
         first = cli.issue_engine_token(user_id)
-        from core.auth.api_keys import resolve_api_key_identity
-        from core.db.engine import SessionLocal
-        from core.db.models import ChatRun, ChatSession
-        from core.runs.journal import RunJournal
+        from core.foundation.auth.scoped_access.api_keys import resolve_api_key_identity
+        from core.foundation.db.engine import SessionLocal
+        from core.foundation.db.models import ChatRun, ChatSession
+        from core.runs.journal.run_journal import RunJournal
         db = SessionLocal()
         try:
             # A run the previous engine started with its key and left unfinished.

@@ -5,6 +5,7 @@ PyTest configuration and fixtures for all tests.
 import pytest
 import os
 import shutil
+import sys
 import tempfile
 
 # macOS links its temp dir (/var -> /private/var) while the product returns resolved paths:
@@ -13,7 +14,7 @@ tempfile.tempdir = os.environ["TMPDIR"] = os.path.realpath(tempfile.gettempdir()
 
 # Every pytest process gets its own SQLite files. A fixed name in the system temp dir is
 # shared by concurrent runs (other checkouts, other sessions), which drop each other's
-# tables mid-test. Set before core.config reads the env; values given explicitly
+# tables mid-test. Set before core.foundation.config reads the env; values given explicitly
 # (DATABASE_URL, TEST_DATABASE_URL, ...) still win.
 SESSION_DB_DIR = tempfile.mkdtemp(prefix=f"hugagent-tests-{os.getpid()}-")
 _DEFAULTED_KEY = "HUGAGENT_TEST_DEFAULTED_ENV"
@@ -31,6 +32,8 @@ _TEST_ENV = {
     # No Redis: the built-in default (redis://redis:6379) names a server the suite must not
     # depend on. Tests of the Redis paths install fakeredis or start their own redis-server.
     "REDIS_URL": "",
+    # Off by default; most tests of the agent need its sandbox tools.
+    "SANDBOX_TOOLS_ENABLED": "true",
 }
 # An xdist worker inherits the controller's environment. What the controller only defaulted
 # is not an explicit value: each worker replaces it with its own.
@@ -45,7 +48,7 @@ import core.capabilities.skills.store.hooks as _skill_store_hooks  # noqa: E402
 # Background skill publication is off unless a test turns it on (tests/skills/test_skill_store.py).
 _skill_store_hooks.RUNNING = False
 
-import core.infra.change_signal as _change_signal  # noqa: E402
+import core.foundation.infra.change_signal as _change_signal  # noqa: E402
 
 # The cross-process change-signal bridge is off unless a test turns it on (tests/orchestration/
 # test_change_signal.py): the test settings name a REDIS_URL nothing listens on, and a
@@ -55,11 +58,11 @@ _change_signal.redis_configured = lambda: False
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from core.db.engine import Base
+from core.foundation.db.engine import Base
 
 
 def pytest_unconfigure(config):
-    from core.harness.observation_writer import flush_observations
+    from core.foundation.harness.observation_writer import flush_observations
 
     flush_observations()
     shutil.rmtree(SESSION_DB_DIR, ignore_errors=True)
@@ -119,7 +122,7 @@ def db_session(request, test_database_url):
 
 @pytest.fixture
 def memory_sessions(monkeypatch):
-    """A session factory on a fresh in-memory SQLite, also installed as ``core.db.engine.SessionLocal``.
+    """A session factory on a fresh in-memory SQLite, also installed as ``core.foundation.db.engine.SessionLocal``.
 
     For tests whose code opens its own sessions (threads, background steps). Modules that
     hold their own ``SessionLocal`` reference: ``tests.db_support.patch_session_local``.
@@ -145,23 +148,35 @@ def product_tool_contributions():
     register_run_capabilities()
     from features import register_model_credentials
     register_model_credentials()
-    from core.harness.registry import load_models
+    from core.foundation.harness.registry import load_models
     from features.installed import INSTALLED_FEATURES
     load_models(INSTALLED_FEATURES)
     from integrations import register_credentials
     register_credentials()
     # Code under test that opens its own session reaches the application engine. Give it the
     # whole schema once, so no test depends on an earlier one having created the tables.
-    from core.db.engine import engine
+    from core.foundation.db.engine import engine
     Base.metadata.create_all(engine)
 
 
 @pytest.fixture(autouse=True)
-def _no_first_use_thinking_off_probe(monkeypatch):
+def _own_environment():
+    """Product code writes ``os.environ`` (the CLI's local profile, the Cube and Cua SDKs), and tests
+    that start a subprocess hand it all of it: take back whatever a test left there."""
+    saved = dict(os.environ)
+    yield
+    saved["PYTEST_CURRENT_TEST"] = os.environ["PYTEST_CURRENT_TEST"]  # pytest's own
+    if os.environ != saved:
+        os.environ.clear()
+        os.environ.update(saved)
+
+
+@pytest.fixture(autouse=True)
+def _no_first_use_thinking_off_probe(_own_environment, monkeypatch):  # monkeypatch undoes its part first
     """Model endpoints in tests are fakes that count requests; a first-use probe of how to
     turn thinking off would land among them. Tests that exercise the first-use settle
     restore the real ``_settle`` themselves (tests/llm/test_thinking_off.py)."""
-    from core.models import thinking_off
+    from core.models.probing import thinking_off
 
     async def _unsettled(endpoint, key):
         return None
@@ -170,11 +185,24 @@ def _no_first_use_thinking_off_probe(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _forget_process_memory():
+    """Drop what the product remembers for the life of the process but a test means for itself: the
+    storage backend (a test's own STORAGE_PATH) and, in Personal Agent's change feed, who owns an
+    agent or a conversation (many tests reuse the same ids for other people)."""
+    yield
+    if storage := sys.modules.get("core.workspace.files.storage.factory"):
+        storage.process_state().storage_instance = None
+    if live := sys.modules.get("personal_agent.conversation.live"):
+        live._OWNERS.clear()
+        live._MESSAGE_CHATS.clear()
+
+
+@pytest.fixture(autouse=True)
 def _one_settings_object():
-    """Undo a test's reload of ``core.config.settings``. Modules imported earlier keep the first
+    """Undo a test's reload of ``core.foundation.config.settings``. Modules imported earlier keep the first
     ``settings`` object, so with a second one left in place later tests configure an object
     that the code under test never reads."""
-    from core.config import settings as module
+    from core.foundation.config import settings as module
 
     original = module.settings
     yield

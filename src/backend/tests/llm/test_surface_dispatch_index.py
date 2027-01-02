@@ -7,11 +7,11 @@ from types import SimpleNamespace
 import pytest
 from agentscope.message import ToolCallBlock, UserMsg
 from agentscope.tool import FunctionTool
-from core.llm.factory.tools.definitions import function_tool
-from core.llm.runtime.manifest_agent import ManifestBoundAgent
-from core.llm.tools.ontology_toolkit import OntologyFilteredToolkit
-from core.llm.tools.plugin_activation import _activation_stage
-from core.models.tool_schemas import FrozenToolSchemas
+from core.agent.assembly.tools.definitions import function_tool
+from core.agent.loop.manifest_agent import ManifestBoundAgent
+from core.agent.loop.toolkit import OntologyFilteredToolkit
+from core.agent.tools.plugin_activation import PluginRuntime, _activation_stage
+from core.models.chat.tool_schemas import FrozenToolSchemas
 from tests.llm.conftest import CaptureModel
 from tests.llm.context_test_support import CountingSkillLoader
 
@@ -114,7 +114,7 @@ async def test_a_rolled_back_activation_leaves_the_frozen_surface_alone():
     toolkit = OntologyFilteredToolkit(tools=[_tool("echo")])
     frozen = await toolkit.freeze_execution_surface([])
     with pytest.raises(RuntimeError):
-        async with _activation_stage(toolkit, {"close_list": []}, None) as stage:
+        async with _activation_stage(PluginRuntime("u", "c", None, toolkit=toolkit, close_list=[])) as stage:
             stage.group.tools.append(_tool("plugin_echo"))
             raise RuntimeError("server unavailable")
 
@@ -150,7 +150,7 @@ async def test_a_tool_activated_mid_turn_is_called_in_the_same_turn():
 
     async def activate() -> str:
         """Activate the plugin."""
-        async with _activation_stage(toolkit, {"close_list": []}, None) as stage:
+        async with _activation_stage(PluginRuntime("u", "c", None, toolkit=toolkit, close_list=[])) as stage:
             stage.group.tools.append(function_tool(plugin_echo))
         return "activated"
 

@@ -1,10 +1,14 @@
 """Pick the agent profile that governs a run."""
 from __future__ import annotations
-from core.db.capability_revision import RevisionMemo
+from core.foundation.db.revisions.capability_revision import RevisionMemo
 from core.evolution.profiles import agent_profile
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 import copy
 import logging
+from core.foundation.db import engine as db_engine
+from core.foundation.db.models.evolution import EvolutionAgentProfile
+from core.foundation.db.revisions.capability_revision import current_revision
+from core.foundation.auth.tenancy import tenant_of
 
 logger = logging.getLogger(__name__)
 
@@ -91,10 +95,8 @@ def profile_from_row(row: Any) -> agent_profile.AgentProfile:
 
 def _load_active_profiles() -> Tuple[Tuple[agent_profile.AgentProfile, Tuple[bool, List[str]]], ...]:
     """Every active profile, parsed and validated once, newest first."""
-    from core.db.engine import SessionLocal
-    from core.db.models.evolution import EvolutionAgentProfile
 
-    with SessionLocal() as db:
+    with db_engine.SessionLocal() as db:
         rows = (
             db.query(EvolutionAgentProfile)
             .filter(EvolutionAgentProfile.is_active.is_(True))
@@ -109,11 +111,10 @@ def _active_profiles() -> Tuple[Tuple[agent_profile.AgentProfile, Tuple[bool, Li
     """The active profiles for the current capability revision.
 
     Every write to ``evolution_agent_profiles`` moves that revision in its own
-    transaction (a watched table of :mod:`core.db.capability_revision`), so a published or
+    transaction (a watched table of :mod:`core.foundation.db.revisions.capability_revision`), so a published or
     disabled profile governs the next run in every worker without each run
     reading and re-validating every row.
     """
-    from core.db.capability_revision import current_revision
 
     return _ACTIVE.get(current_revision(), None, _load_active_profiles)
 
@@ -149,7 +150,6 @@ def load_active_profile(
             scope["tenant_id"] = tenant_id
         elif _needs_tenant(profiles, task_type):
             # Without a tenant-scoped candidate the tenant cannot change the pick.
-            from core.auth.tenancy import tenant_of
 
             scope["tenant_id"] = tenant_of(user_id)
     except Exception as exc:  # noqa: BLE001

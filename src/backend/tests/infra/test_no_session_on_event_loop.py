@@ -1,6 +1,6 @@
 """Static guard: async code never touches a database session.
 
-Database work belongs in a sync function run through ``core.db.threads``
+Database work belongs in a sync function run through ``core.foundation.db.threads``
 (``run_in_session`` / ``run_db`` / ``@off_loop``); see that module for the rule.
 An async function — route, dependency, tool, worker or helper — therefore never
 opens a session, never binds one, and never receives one. There are no
@@ -21,15 +21,15 @@ BACKEND = Path(__file__).resolve().parents[2]
 # Packages whose async code is also checked for indirect session use.
 INDIRECT_SCOPE = (
     "api/",
-    "core/auth/",
-    "core/config/",
-    "core/db/",
-    "core/infra/",
+    "core/foundation/auth/",
+    "core/foundation/config/",
+    "core/foundation/db/",
+    "core/foundation/infra/",
     "edition_ee/",
-    "core/agent_runtime/",
+    "core/agent/turn/",
     "core/chat/",
-    "core/harness/",
-    "core/llm/",
+    "core/foundation/harness/",
+    "core/agent/",
     "core/runs/",
     "orchestration/",
     "prompts/",
@@ -184,7 +184,7 @@ def test_async_code_never_touches_a_session():
                 offenders += [
                     f"{relative}:{function.name} ({why})" for why in _violations(function)
                 ]
-    assert offenders == [], "move the database step into core.db.threads.run_in_session"
+    assert offenders == [], "move the database step into core.foundation.db.threads.run_in_session"
 
 
 def test_guard_recognises_each_pattern():
@@ -212,7 +212,7 @@ async def clean(item_id):
 
 def test_async_runtime_never_calls_a_session_helper():
     offenders = _indirect_violations(_backend_modules(), INDIRECT_SCOPE)
-    assert offenders == [], "await the helper through core.db.threads.run_db:\n" + "\n".join(
+    assert offenders == [], "await the helper through core.foundation.db.threads.run_db:\n" + "\n".join(
         offenders
     )
 
@@ -220,7 +220,7 @@ def test_async_runtime_never_calls_a_session_helper():
 def test_indirect_guard_recognises_each_pattern():
     helpers = ast.parse(
         """
-from core.db.engine import SessionLocal
+from core.foundation.db.engine import SessionLocal
 def load(run_id):
     with SessionLocal() as db:
         return db.get(Run, run_id)
@@ -234,7 +234,7 @@ def deferred():
         """
 import pkg.helpers as helpers
 from pkg.helpers import load
-from core.db.engine import SessionLocal
+from core.foundation.db.engine import SessionLocal
 async def direct(run_id):
     return load(run_id)
 async def through_module(run_id):

@@ -3,8 +3,8 @@ import asyncio
 import contextlib
 from datetime import timedelta
 
-from core.infra.logging import get_logger
-from core.infra.time import utc_now
+from core.foundation.infra.logging import get_logger
+from core.foundation.infra.time import utc_now
 
 logger = get_logger(__name__)
 POLL_INTERVAL_SECONDS = 3
@@ -44,7 +44,7 @@ class AutomationScheduler:
 
     @staticmethod
     def _pending():
-        from core.db.engine import SessionLocal
+        from core.foundation.db.engine import SessionLocal
         from features.automation.admission import admit, candidates, starting
 
         with SessionLocal() as db:

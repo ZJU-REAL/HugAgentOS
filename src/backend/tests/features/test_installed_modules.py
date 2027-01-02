@@ -7,9 +7,8 @@ from types import SimpleNamespace
 
 
 def test_models_are_registered_before_disabled_setup(monkeypatch):
-    import core.harness.registry as registry
-    import core.harness.registry.edition as edition
-    import core.harness.registry.schema_lifecycle as schema_lifecycle
+    import core.foundation.harness.registry as registry
+    import core.foundation.harness.registry.edition as edition
 
     calls = []
 
@@ -20,7 +19,6 @@ def test_models_are_registered_before_disabled_setup(monkeypatch):
         return SimpleNamespace()
 
     monkeypatch.setattr(registry, "import_module", imported)
-    monkeypatch.setattr(schema_lifecycle, "import_module", imported)
     monkeypatch.setattr(registry, "_loaded", False)
     monkeypatch.setattr(edition, "EDITION_EXTENSIONS", ())
     monkeypatch.setattr(registry, "mark_enabled", lambda name: calls.append("enabled:" + name))
@@ -41,9 +39,9 @@ def test_disabled_personal_agent_schema_available_without_api():
     env["PYTHONPATH"] = str(backend)
     script = """
 import sys
-from core.db import models
-from core.db.engine import Base
-from core.harness.registry import load_models, is_enabled
+from core.foundation.db import models
+from core.foundation.db.engine import Base
+from core.foundation.harness.registry import load_models, is_enabled
 from features.installed import INSTALLED_FEATURES
 load_models(INSTALLED_FEATURES)
 assert 'personal_agents' in Base.metadata.tables

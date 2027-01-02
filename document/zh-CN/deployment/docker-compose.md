@@ -263,7 +263,7 @@ backend 容器入口脚本自动迁移，常规部署无需手工操作：
 # 容器内执行迁移
 docker exec hugagent-backend alembic upgrade head
 
-# 生成新迁移（本地，改完 core/db/models/ 下的模型后）
+# 生成新迁移（本地，改完 core/foundation/db/models/ 下的模型后）
 make migrate-new msg="describe change"
 ```
 

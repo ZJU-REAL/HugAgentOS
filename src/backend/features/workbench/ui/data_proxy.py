@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
 
 import httpx
-from core.infra.exceptions import AppException, BadRequestError
+from core.foundation.infra.exceptions import AppException, BadRequestError
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +36,7 @@ class PluginDataSourceError(AppException):
         super().__init__(code=52040, message=message, status_code=status_code, data={"retryable": retryable})
 
 def _config_value(key: str) -> str:
-    from core.config.store.system_config import SystemConfigService
+    from core.foundation.config.store.system_config import SystemConfigService
     try:
         return str(SystemConfigService.get_instance().get(key) or "").strip()
     except Exception:  # pragma: no cover - config backend unavailable

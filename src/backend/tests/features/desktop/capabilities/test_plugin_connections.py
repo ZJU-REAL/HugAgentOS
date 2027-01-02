@@ -5,8 +5,8 @@ import json
 import zipfile
 
 import pytest
-from core.db.engine import Base
-from core.db.models import InstalledPlugin
+from core.foundation.db.engine import Base
+from core.foundation.db.models import InstalledPlugin
 from features.desktop.capabilities import device_catalog
 from features.desktop.capability import entities
 from features.desktop.local.plugins import service as local_plugin_service

@@ -5,8 +5,8 @@ from __future__ import annotations
 import json
 from typing import Any, Dict, Optional, Tuple
 
-from core.db.engine import SessionLocal
-from core.db.models import ModelProvider
+from core.foundation.db.engine import SessionLocal
+from core.foundation.db.models import ModelProvider
 from features.desktop.capability.configs import _effective_lock, _user_capability_configs
 from features.desktop.capability.credentials import CapabilityContentRejected, _secrets_from_config
 

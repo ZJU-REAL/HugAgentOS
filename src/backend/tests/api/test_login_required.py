@@ -2,7 +2,7 @@
 
 import pytest
 from api.app import app
-from core.config.identity_settings import AuthSettings, SSOSettings
+from core.foundation.config.identity_settings import AuthSettings, SSOSettings
 from fastapi.testclient import TestClient
 from tests.http_support import session_auth
 

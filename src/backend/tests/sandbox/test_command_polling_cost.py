@@ -3,10 +3,10 @@
 import time
 
 import pytest
-from core.db.models import ChatRun, ChatSession, UserShadow
-from core.db.models.command import CommandTask
-from core.sandbox.commands import store, subscription
-from core.sandbox.constants import COMMAND_LEASE_SECONDS
+from core.foundation.db.models import ChatRun, ChatSession, UserShadow
+from core.foundation.db.models.command import CommandTask
+from core.workspace.sandbox.commands import store, subscription
+from core.workspace.sandbox.constants import COMMAND_LEASE_SECONDS
 from sqlalchemy import event, text
 from tests.db_support import file_engine, session_factory
 
@@ -36,7 +36,7 @@ def test_lists_and_notices_do_not_read_the_output(commands):
     assert [(r["task_id"], len(r["command"]), r["background"]) for r in store.list_owned("u", "c")] == [("cmd_1", 200, True)]
     store.finish("cmd_1", "completed")
     statements.clear()
-    assert [r["notice_status"] for r in store.pending_notices("c")] == ["pending"]
+    assert [r["notice_status"] for r in store.pending_notices()] == ["pending"]
     assert not any("stdout" in statement for statement in statements)
 
 
@@ -54,6 +54,22 @@ def test_a_quiet_observation_writes_only_when_the_lease_needs_it(commands):
         store.collect("cmd_1", "someone-else", {"status": "running"})
 
 
+def test_elapsed_time_alone_is_not_written_but_still_reported(commands, monkeypatch):
+    factory, statements = commands
+    clock = [time.time()]
+    monkeypatch.setattr(store.time, "time", lambda: clock[0])
+    store.collect("cmd_1", "w", {"status": "running", "stdout": "x", "execution_time_ms": 1000})
+    statements.clear()
+    clock[0] += 5
+    assert store.collect("cmd_1", "w", {"status": "running", "execution_time_ms": 6000})
+    assert not any(s.startswith("UPDATE") for s in statements)
+    seen = store.read("cmd_1", "u", "s")
+    assert 5900 <= seen["execution_time_ms"] <= 6100 and "observed_at" not in seen
+    store.collect("cmd_1", "w", {"status": "exited", "exit_code": 0, "execution_time_ms": 7000})
+    clock[0] += 60
+    assert store.read("cmd_1", "u", "s")["execution_time_ms"] == 7000
+
+
 def test_subscription_lists_launched_runs_only(commands):
     factory, _ = commands
     with factory() as db:
@@ -68,14 +84,14 @@ def test_subscription_lists_launched_runs_only(commands):
 
 
 def test_a_late_failure_does_not_delete_the_promoted_restore_point(tmp_path, monkeypatch):
-    from core.db.models import ChatSandboxSnapshot, SandboxSnapshotDeletion
-    from core.infra.time import utc_now
-    from core.sandbox.providers.opensandbox import snapshot_store
+    from core.foundation.db.models import ChatSandboxSnapshot, SandboxSnapshotDeletion
+    from core.foundation.infra.time import utc_now
+    from core.workspace.sandbox.providers.opensandbox.instances import snapshot_store
 
     engine = file_engine(tmp_path / "snapshots.sqlite")
     factory = session_factory(engine)
     factory.configure(autoflush=False)  # like the application's sessions
-    monkeypatch.setattr(snapshot_store, "_get_db_session_local", lambda: factory)
+    monkeypatch.setattr("core.foundation.db.engine.SessionLocal", factory)
     with factory() as db:
         db.add(UserShadow(user_id="u", username="u"))
         db.flush()

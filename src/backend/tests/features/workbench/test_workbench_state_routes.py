@@ -52,7 +52,7 @@ def test_credentials_and_oversize_never_persist_or_echo(client, payload):
 
 
 def test_json_identity_and_hidden_boundaries(client, db_session):
-    from core.db.models import ContentBlock
+    from core.foundation.db.models import ContentBlock
 
     assert client.put(BASE + SCOPE, json=body(user_id="bob")).status_code == 422
     response = client.put(BASE + SCOPE, content="{}", headers={"Content-Type": "text/plain"})

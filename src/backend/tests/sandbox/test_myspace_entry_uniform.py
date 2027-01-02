@@ -5,7 +5,7 @@ opensandbox / cube 是一人一沙箱，靠容器里的软链；script_runner �
 """
 
 import pytest
-from core.sandbox.runner.sandbox_workspace import _rewrite_myspace_refs
+from core.workspace.sandbox.runner.sandbox_workspace import _rewrite_myspace_refs
 from fastapi import HTTPException
 
 UID = "user_a9e0c627c2674456"

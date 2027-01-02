@@ -15,6 +15,17 @@ import asyncio
 import logging
 from typing import Dict, List, Optional
 
+from core.capabilities.mcp.probe import probe_mcp_connectivity
+from core.capabilities.mcp.tool_metadata import has_usable_schema
+from core.capabilities.plugins.management.bundle_upgrade import refresh
+from core.foundation.db.models import AdminMcpServer
+from core.foundation.db.threads import run_in_session
+from core.foundation.harness.registry import device_catalog, run_capabilities
+from core.foundation.harness.registry.host_runtime import (
+    migrate_local_plugins,
+    migrate_local_skills,
+)
+
 logger = logging.getLogger(__name__)
 
 # Probing is a network round trip per server; keep startup bounded while still
@@ -24,8 +35,6 @@ _PROBE_TIMEOUT_S = 20.0
 
 
 def _needs_backfill(tools_json) -> bool:
-    from core.capabilities.mcp.tool_schema import has_usable_schema
-
     if not isinstance(tools_json, list) or not tools_json:
         return False
     return any(not has_usable_schema(item) for item in tools_json)
@@ -38,14 +47,7 @@ async def backfill_missing_tool_schemas(server_ids: Optional[List[str]] = None) 
     logged and skipped: an unreachable server keeps its display-only entries, and
     the manifest client withholds those tools rather than offering broken ones.
     """
-    from core.capabilities.mcp.management import probe_mcp_connectivity
-    from core.db.threads import run_in_session
-    from core.harness.registry import device_catalog
-    from core.harness.registry.run_capabilities import has_run_capabilities
-
-    if has_run_capabilities() and not server_ids:
-        from core.harness.registry.local_publication import migrate_local_plugins, migrate_local_skills
-
+    if run_capabilities.has_run_capabilities() and not server_ids:
         await asyncio.to_thread(migrate_local_plugins)
         await asyncio.to_thread(migrate_local_skills)
 
@@ -53,7 +55,9 @@ async def backfill_missing_tool_schemas(server_ids: Optional[List[str]] = None) 
         # 混合模式下工具 schema 随云端能力清单下发，不靠探活取。业务库里留下的
         # 本机插件行指向 compose 服务名，桌面端根本连不上——照探只会每次启动都
         # 刷一轮「无法连接远端 MCP」，修不好任何东西。
-        logger.debug("[mcp-schema] hybrid desktop: schemas come from the cloud manifest, skipping probe")
+        logger.debug(
+            "[mcp-schema] hybrid desktop: schemas come from the cloud manifest, skipping probe"
+        )
         return 0
 
     rows = await run_in_session(_servers_to_backfill, server_ids)
@@ -94,9 +98,6 @@ async def backfill_missing_tool_schemas(server_ids: Optional[List[str]] = None) 
 
 def _servers_to_backfill(db, server_ids):
     """Enabled servers whose tools lack schemas, detached for probing."""
-    from core.capabilities.plugins.management.bundle_upgrade import refresh
-    from core.db.models import AdminMcpServer
-
     refresh(db)
     query = db.query(AdminMcpServer).filter(AdminMcpServer.is_enabled.is_(True))
     if server_ids:
@@ -107,8 +108,6 @@ def _servers_to_backfill(db, server_ids):
 
 
 def _store_schemas(db, repaired) -> None:
-    from core.db.models import AdminMcpServer
-
     for row in db.query(AdminMcpServer).filter(AdminMcpServer.server_id.in_(list(repaired))):
         row.tools_json = repaired[row.server_id]
     db.commit()

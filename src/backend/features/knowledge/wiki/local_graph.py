@@ -1,7 +1,7 @@
 """Wiki link graph for local KBs: global top-N and ego (BFS) views with resolved link titles."""
 from __future__ import annotations
 from typing import Any, Dict, List, Sequence
-from core.db.engine import SessionLocal
+from core.foundation.db.engine import SessionLocal
 from features.knowledge.models import KBWikiPage
 from features.knowledge.constants import MAX_GRAPH_NODES, WIKI_PAGE_TYPE_INDEX
 from features.knowledge.wiki.slug import readable_from_slug

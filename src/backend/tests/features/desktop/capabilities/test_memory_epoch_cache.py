@@ -7,9 +7,9 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from core.harness.capability_errors import CloudUnavailable
+from core.foundation.harness.capability_errors import CloudUnavailable
 from core.capabilities.reference import profile_id
-from core.memory import backend as service
+from core.memory.vector import client as service
 from tests.features.desktop.capabilities.test_dynamic_model_epoch_cache import state
 
 
@@ -27,7 +27,7 @@ def memories(monkeypatch, tmp_path):
     monkeypatch.setattr(service.process_state(), 'memory_instance', None)
     monkeypatch.setattr(service.process_state(), 'memory_epoch', None, raising=False)
     monkeypatch.setattr(service.process_state(), 'memory_init_failed', False)
-    monkeypatch.setattr(service, "_vector_collection", lambda cfg: "memories")
+    monkeypatch.setattr(service.rebuild, "current_collection", lambda cfg: "memories")
 
     def config():
         value = current["state"] or state()
@@ -80,10 +80,10 @@ def authorize(memory):
 
 @pytest.mark.parametrize("replacement", [state(epoch=2, session="new"), state("bob")])
 def test_new_epoch_rebuilds_memory_but_keeps_old_instance_guarded(memories, replacement):
-    original = service._get_memory()
+    original = service.get_memory()
     assert original is not None
     memories["state"] = replacement
-    fresh = service._get_memory()
+    fresh = service.get_memory()
     assert fresh is not None and fresh is not original
     assert authorize(fresh).headers["Authorization"] == "Bearer " + replacement["token"]
     with pytest.raises(CloudUnavailable):
@@ -91,21 +91,21 @@ def test_new_epoch_rebuilds_memory_but_keeps_old_instance_guarded(memories, repl
 
 
 def test_token_refresh_reuses_memory_with_new_header(memories):
-    original = service._get_memory()
+    original = service.get_memory()
     memories["state"] = state(nonce="refreshed")
-    assert service._get_memory() is original
+    assert service.get_memory() is original
     assert authorize(original).headers["Authorization"] == "Bearer " + memories["state"]["token"]
 
 
 def test_logout_never_reuses_old_memory(memories):
-    original = service._get_memory()
+    original = service.get_memory()
     memories["state"] = None
-    assert service._get_memory() is None
+    assert service.get_memory() is None
     with pytest.raises(CloudUnavailable):
         authorize(original)
 
 
 def test_identity_change_during_initialization_is_not_published(memories):
     memories["on_build"] = lambda: memories.update(state=state(epoch=2, session="new"))
-    assert service._get_memory() is None
+    assert service.get_memory() is None
     assert service.process_state().memory_instance is None

@@ -1,10 +1,11 @@
 """Tests for OpenAI-compatible model providers."""
 
 import pytest
-from core.models.chat_models import OpenAICompatChatModel, _resolve_or_dummy, make_chat_model
+from core.models.chat.factory import OpenAICompatChatModel, _resolve_role, make_chat_model
+from core.models.chat.options import ChatModelOptions
+from core.models.chat.responses import OpenAICompatResponsesModel
 from core.models.config import ModelConfigService
 from core.models.providers.registry import to_frontend_schema
-from core.models.responses import OpenAICompatResponsesModel
 
 
 def make_model(**kwargs):
@@ -12,13 +13,12 @@ def make_model(**kwargs):
         "model": "test-model",
         "temperature": 0.0,
         "max_tokens": 32,
-        "timeout": 10,
         "base_url": "http://model.test/api/v1",
         "api_key": "test-key",
         "stream": True,
         "context_size": 4096,
     }
-    return make_chat_model(**{**defaults, **kwargs})
+    return make_chat_model(ChatModelOptions(**{**defaults, **kwargs}))
 
 
 @pytest.mark.parametrize("provider,top_level", [("openai", "high"), ("openai_compatible", None)])
@@ -64,4 +64,4 @@ def test_config_lookup_failure_does_not_mask_original_failure(monkeypatch):
         raise RuntimeError("configuration unavailable")
 
     monkeypatch.setattr(ModelConfigService, "get_instance", unavailable)
-    assert _resolve_or_dummy("main_agent") is None
+    assert _resolve_role("main_agent") is None

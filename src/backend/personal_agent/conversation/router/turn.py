@@ -14,9 +14,9 @@ from contextvars import ContextVar
 
 from sqlalchemy import select
 
-from core.db.engine import SessionLocal
-from core.db.models import ChatMessage, ChatSession
-from core.db.threads import run_in_session
+from core.foundation.db.engine import SessionLocal
+from core.foundation.db.models import ChatMessage, ChatSession
+from core.foundation.db.threads import run_in_session
 from personal_agent.conversation.router import context, kinds, triggers
 from personal_agent.conversation.router.kinds import Grants
 from personal_agent.conversation.router.reply import ReplyStream
@@ -150,17 +150,17 @@ def prepare(db, turn_id, owner):
 
 async def converse(plan, binding):
     """Stream the agent's turn into its reply."""
-    from core.llm.factory import create_agent_executor
-    from core.llm.runtime.streaming import StreamingAgent
+    from core.agent.assembly import AgentRequest, create_agent_executor
+    from core.agent.loop.streaming.streaming_agent import StreamingAgent
     from personal_agent.identity.capabilities import front_mcp_ids, runtime_config
     config = await run_in_session(runtime_config, plan["uid"], plan["config"])
     reply, turn = plan["reply"], plan["turn"]
     effort = config.get("thinking_effort", "fast")
-    instance, clients = await create_agent_executor(user_query=plan["query"], current_user_id=plan["uid"],
+    instance, clients = await create_agent_executor(AgentRequest(user_query=plan["query"], current_user_id=plan["uid"],
         chat_id=binding.chat_id, run_id=binding.run_id, journal_owner=binding.owner, sandbox_session_id=plan["box"],
         enabled_skill_ids=[], enabled_mcp_ids=front_mcp_ids(config), enabled_kb_ids=[], visible_subagents=[],
         top_level_chat=False, model_provider_id=config.get("model_provider_id"), chat_mode=effort,
-        profile=FRONT_PROFILE, profile_ref=turn.id)
+        profile=FRONT_PROFILE, profile_ref=turn.id))
     stream = StreamingAgent(instance, clients)
     # After the agent is built: building it settles a finished first run (see persona.settle_bootstrap).
     extra = with_source(await asyncio.to_thread(context.turn_context, turn.message_ids), turn.source_id)
@@ -271,7 +271,7 @@ def with_note(reply, message, text, note):
 
 def finish(turn, reply, failed=False):
     """Close the reply, settle every Trigger and end the Turn in one transaction. False when the turn was lost."""
-    from core.infra.time import utc_now
+    from core.foundation.infra.time import utc_now
     from personal_agent.scheduling import heartbeat, proactive_text, proactive_told
     outcome, refs, told_text, summary_of = None, [], None, None
     with SessionLocal() as db:
@@ -405,7 +405,8 @@ def settle(db, turn, batch, message, links, failed):
 
 async def run_turn(turn_id, owner, execute=None):
     """One complete turn. execute(plan, binding) replaces the model in tests."""
-    from core.runs.journal import durable_run_binding
+    from core.runs.binding import durable_run_binding
+    from core.runs.constants import KIND_PERSONAL_AGENT_TURN
     plan = await asyncio.to_thread(_prepare, turn_id, owner)
     if plan is None: return
     turn, reply = plan["turn"], plan["reply"]
@@ -416,7 +417,7 @@ async def run_turn(turn_id, owner, execute=None):
         return
     token = current_turn.set(turn)
     try:
-        async with durable_run_binding(user_id=plan["uid"], chat_id=plan["chat_id"], kind="personal_agent_turn", external_id=turn.id) as binding:
+        async with durable_run_binding(user_id=plan["uid"], chat_id=plan["chat_id"], kind=KIND_PERSONAL_AGENT_TURN, external_id=turn.id) as binding:
             await (execute or converse)(plan, binding)
         await asyncio.to_thread(finish, turn, reply)
     except TurnLost:

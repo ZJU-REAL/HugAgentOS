@@ -3,9 +3,9 @@
 from copy import deepcopy
 
 from features.workbench import external, policy, origin
-from core.auth.capabilities import resolve_user_capabilities
-from core.config.local_mode import local_mode_enabled
-from core.db.models import ContentBlock
+from core.foundation.auth.capabilities import resolve_user_capabilities
+from core.foundation.config.local_mode import local_mode_enabled
+from core.foundation.db.models import ContentBlock
 from features.workbench.constants import BUILTINS
 
 WHITELIST_BUILTINS = {"automation", "plan_mode"}

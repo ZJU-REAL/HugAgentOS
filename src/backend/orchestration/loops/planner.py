@@ -21,8 +21,10 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from core.infra.logging import get_logger
-from core.infra.json_output import parse_json_array_lenient as _parse_json_array_lenient
+from core.foundation.infra.logging import get_logger
+from core.foundation.infra.text.json_output import (
+    parse_json_array_lenient as _parse_json_array_lenient,
+)
 from orchestration.loops.requirements import GoalSpec, _judge_once
 
 logger = get_logger(__name__)
@@ -35,7 +37,7 @@ _MODEL_ROLE = "loop_reviewer"
 # ── 侦察：只读 agent 亲自摸一遍工作区/项目 ─────────────────────────────────────
 async def _workspace_is_empty(session_id: str, user_id: str) -> bool:
     """纯任务型循环的快速短路：/workspace 还什么都没有就不值得起一次侦察 agent。"""
-    from core.sandbox import ProcessRequest, get_sandbox_provider
+    from core.workspace.sandbox import ProcessRequest, get_sandbox_provider
 
     try:
         res = await get_sandbox_provider().run_to_completion(
@@ -69,9 +71,9 @@ async def scout_workspace(
         logger.info("[loop-plan] empty workspace, skip scouting")
         return ""
 
-    from core.llm.factory import create_agent_executor
-    from core.llm.mcp.manager import close_clients
-    from core.llm.runtime.streaming import StreamingAgent
+    from core.agent.assembly import AgentRequest, create_agent_executor
+    from core.agent.loop.streaming.streaming_agent import StreamingAgent
+    from core.agent.mcp.cleanup import close_clients
 
     where = "用户选定的项目文件夹（站点/工程真实源码所在）" if project_ctx else "沙箱 /workspace"
     prompt = (
@@ -92,19 +94,21 @@ async def scout_workspace(
     )
     try:
         agent, clients = await create_agent_executor(
-            current_user_id=user_id,
-            model_name=model_name,
-            model_role=_MODEL_ROLE,
-            sandbox_session_id=session_id,
-            project_ctx=project_ctx,
-            chat_id=chat_id,
-            enabled_skill_ids=[],
-            isolated=True,
-            read_only=True,
-            allow_bash=True,
-            max_iters=10,
-            tool_result_limit=6000,
-            capability_scope=capability_scope,
+            AgentRequest(
+                current_user_id=user_id,
+                model_name=model_name,
+                model_role=_MODEL_ROLE,
+                sandbox_session_id=session_id,
+                project_ctx=project_ctx,
+                chat_id=chat_id,
+                enabled_skill_ids=[],
+                isolated=True,
+                read_only=True,
+                allow_bash=True,
+                max_iters=10,
+                tool_result_limit=6000,
+                capability_scope=capability_scope,
+            )
         )
     except Exception as exc:  # noqa: BLE001
         logger.warning("[loop-plan] scout spawn failed: %s", exc)
@@ -278,5 +282,3 @@ async def replan_remaining(
     except Exception as exc:  # noqa: BLE001
         logger.warning("[loop-plan] replan failed: %s", exc)
         return None
-
-

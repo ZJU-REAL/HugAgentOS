@@ -5,30 +5,35 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from core.llm.factory.request import AgentRequest
-from core.llm.factory.runtime.execution_budget import execution_budget
+from core.agent.assembly.capability_selection import CapabilitySelection
+from core.agent.assembly.construction.execution_budget import execution_budget
+from core.agent.assembly.prompts.draft import PromptDraft
+from core.agent.assembly.request import AgentRequest
+from core.agent.assembly.scope import AssemblyScope
+from core.foundation.harness.registry import extension_points
+from personal_agent.extension import register_profiles
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("profile_name", ["personal_agent", "personal_agent_front", None])
-async def test_personal_turns_ignore_explicit_chat_budgets(profile_name, monkeypatch):
+def test_personal_turns_ignore_explicit_chat_budgets(profile_name, monkeypatch):
+    monkeypatch.setattr(extension_points, "_tables", extension_points.ExtensionTables())
+    register_profiles()
     monkeypatch.setenv("CHAT_MAIN_MAX_ITERS", "3")
     manifest = Mock()
-    result = await execution_budget(
+    draft = PromptDraft(manifest, text="base")
+    result = execution_budget(
         AgentRequest(profile=profile_name, max_iters=30),
-        _capability_notices=[],
-        _elapsed=lambda: 0,
-        _log=Mock(),
-        _manifest_builder=manifest,
-        _turbo_code_exec=False,
-        default_model=SimpleNamespace(context_size=128000, model="test"),
-        profile=SimpleNamespace(max_react_turns=6, version=1, profile_id="test"),
-        system_prompt="base",
+        AssemblyScope(),
+        CapabilitySelection(
+            profile=SimpleNamespace(max_react_turns=6, version=1, profile_id="test")
+        ),
+        draft,
+        SimpleNamespace(context_size=128000, model="test"),
     )
     if profile_name:
-        assert result[1] == sys.maxsize
-        assert result[4] == "base"
+        assert result.max_iters == sys.maxsize
+        assert draft.text == "base"
         manifest.add_prompt_section.assert_not_called()
     else:
-        assert result[1] == 30
+        assert result.max_iters == 30
         manifest.add_prompt_section.assert_called_once()

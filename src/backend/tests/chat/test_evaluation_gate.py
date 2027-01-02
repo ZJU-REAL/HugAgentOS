@@ -6,16 +6,17 @@ The task monitor's "not needed" state is tested in tests/features/task_monitor (
 from datetime import timedelta
 
 import pytest
-from core.auth.backend import UserContext, get_current_user
-from core.chat import evaluation, evaluation_gate as gate
-from core.config.store import evaluation_gate_options as gate_options
-from core.db.engine import get_db
-from core.db.models import ChatMessage, ChatRun, ChatSession, MessageFeedback, UserShadow
-from core.infra.time import utc_now
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.chat.evaluation import feedback as evaluation
+from core.chat.evaluation import gate
+from core.foundation.config.store import evaluation_gate_options as gate_options
+from core.foundation.db.engine import get_db
+from core.foundation.db.models import ChatMessage, ChatRun, ChatSession, MessageFeedback, UserShadow
+from core.foundation.infra.time import utc_now
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import sessionmaker
-from core.llm.constants import CAUSE_MODEL_ERROR, CAUSE_TIMEOUT, CAUSE_TOOL_CALL
+from core.agent.constants import CAUSE_MODEL_ERROR, CAUSE_TIMEOUT, CAUSE_TOOL_CALL
 from core.chat.constants import EVALUATION_GATE_PENDING_KEY, EVALUATION_GATE_STORAGE_KEY
 from tests.db_support import file_engine, memory_engine
 
@@ -94,7 +95,7 @@ def test_every_failure_falls_back_to_needing_evaluation(outcome, cause):
 
 
 def test_options_read_errors_as_disabled(monkeypatch):
-    from core.config.store import system_config
+    from core.foundation.config.store import system_config
 
     class Broken:
         @staticmethod
@@ -143,7 +144,7 @@ def _client(db, monkeypatch):
     from api.routes.v1 import chats
 
     monkeypatch.setattr(
-        "core.auth.capabilities.resolve_user_capabilities", lambda *_: {"can_use_evaluation": True}
+        "core.foundation.auth.capabilities.resolve_user_capabilities", lambda *_: {"can_use_evaluation": True}
     )
     app = FastAPI()
     setup_error_handlers(app)

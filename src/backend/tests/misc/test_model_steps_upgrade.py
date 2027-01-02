@@ -13,9 +13,9 @@ import pytest
 from sqlalchemy import event
 
 from core.chat.compaction.history import normalize_rows
-from core.db import model_steps_upgrade
-from core.db.model_steps_upgrade import canonicalize_stored_model_steps
-from core.db.models import ChatMessage, ChatSession
+from core.foundation.db.upgrades import model_steps_upgrade
+from core.foundation.db.upgrades.model_steps_upgrade import canonicalize_stored_model_steps
+from core.foundation.db.models import ChatMessage, ChatSession
 from tests.db_support import memory_engine, session_factory
 
 _MISSING = "[tool result was not recorded; execution outcome is unknown (possibly interrupted)]"
@@ -130,8 +130,8 @@ def test_unmigrated_rows_replay_the_same_as_migrated_ones(db):
 def test_sqlite_startup_runs_the_migration_once(db, monkeypatch):
     """SQLite skips alembic: the startup data repair rewrites the rows once and
     records it, so later starts do not scan ``chat_messages`` again."""
-    from core.db import data_repair
-    from core.db.models import ContentBlock, UserShadow
+    from core.foundation.db.upgrades import data_repair
+    from core.foundation.db.models import ContentBlock, UserShadow
 
     engine, sessions = db
     monkeypatch.setattr(model_steps_upgrade, "_BATCH_ROWS", 2)  # cross several batches

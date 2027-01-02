@@ -4,7 +4,7 @@ import hashlib
 import json
 from uuid import uuid4
 
-from core.infra.time import utc_now
+from core.foundation.infra.time import utc_now
 from features.hosted_apps.relational import json_record, table_definition, validated_row
 from features.hosted_apps.sql_policy import application_role
 from features.hosted_apps.store import owned_application, write_connection

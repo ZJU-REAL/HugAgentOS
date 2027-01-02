@@ -1,7 +1,7 @@
 """The content-management console permission folds into system configuration."""
 
 import sqlalchemy as sa
-from core.db.data_repair import merge_permission_bit
+from core.foundation.db.upgrades.data_repair import merge_permission_bit
 
 
 def test_upgrade_grants_system_config_to_content_managers_and_drops_the_bit(tmp_path):

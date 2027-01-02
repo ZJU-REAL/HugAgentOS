@@ -1,13 +1,15 @@
 """Background command monitoring and durable notification dispatch."""
+
 import asyncio
 import logging
 
-from core.sandbox import get_sandbox_provider
-from core.sandbox.commands.notifications import dispatch
-from core.sandbox.commands.runtime import runtime
+from core.chat.worker.command_wakeup import dispatch
+from core.workspace.sandbox import get_sandbox_provider
+from core.workspace.sandbox.commands.runtime import runtime
 
 logger = logging.getLogger(__name__)
 _task = None
+
 
 async def _run():
     while True:
@@ -18,6 +20,7 @@ async def _run():
             logger.exception("Background command reconciliation failed")
         await asyncio.sleep(1)
 
+
 async def startup_commands():
     global _task
     runtime.bind_loop()
@@ -25,6 +28,7 @@ async def startup_commands():
     if bind is not None:
         bind()
     _task = asyncio.create_task(_run(), name="background-command-reconciliation")
+
 
 async def shutdown_commands():
     global _task

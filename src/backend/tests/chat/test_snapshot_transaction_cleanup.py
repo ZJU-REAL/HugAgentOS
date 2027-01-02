@@ -4,7 +4,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from core.chat import compaction_snapshots
+from core.chat.compaction import snapshots as compaction_snapshots
 from core.chat.service import ChatService
 
 
@@ -16,7 +16,7 @@ def test_public_snapshot_rolls_back_every_failure(monkeypatch, failure):
     def fail_snapshot(*args, **kwargs):
         raise failure
 
-    monkeypatch.setattr(compaction_snapshots, "acquire_compaction_snapshot_impl", fail_snapshot)
+    monkeypatch.setattr(compaction_snapshots, "_capture_snapshot", fail_snapshot)
     with pytest.raises(type(failure)) as caught:
         service.acquire_compaction_snapshot("chat", owner="worker", lease_seconds=30)
     assert caught.value is failure

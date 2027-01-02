@@ -4,7 +4,7 @@ import hashlib
 import logging
 from typing import Optional
 
-from core.db.threads import run_in_session
+from core.foundation.db.threads import run_in_session
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from features.sites.api.site_gate import render_site_gate

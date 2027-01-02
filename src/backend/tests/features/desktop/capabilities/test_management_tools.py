@@ -4,8 +4,8 @@ from features.desktop.bridge import identity as bridge_identity
 import json
 from pathlib import Path
 import pytest
-from core.capabilities.plugins.management.contract import tools, localize
-from core.llm.tools.cloud_manifest import manifest_tools
+from core.capabilities.plugins.management.manager_tools import tools, localize
+from core.agent.mcp.gateway.cloud_manifest import manifest_tools
 from core.capabilities.manifest_protocol import canonical_hash
 
 

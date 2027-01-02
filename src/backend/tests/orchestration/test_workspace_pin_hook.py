@@ -3,7 +3,7 @@
 import json
 from types import SimpleNamespace
 
-from core.llm.context.workspace_hooks import WorkspacePinHook
+from core.agent.context.additions.workspace_hooks import WorkspacePinHook
 
 
 def _tool(hook, file_id, name="sandbox_get_artifact"):

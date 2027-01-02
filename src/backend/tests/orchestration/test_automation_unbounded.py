@@ -5,12 +5,12 @@ from tests.features.automation.run_fixtures import running_run
 import asyncio
 from datetime import timedelta
 
-import core.agent_runtime.runner as runner
+import core.agent.turn.main_turn as runner
 import orchestration.automations.automation_lease as automations_automation_lease
 import orchestration.automations.automation_lease as automation_lease
 import pytest
-from core.infra import ephemeral
-from core.infra.time import utc_now
+from core.foundation.infra import ephemeral
+from core.foundation.infra.time import utc_now
 from features.automation.service import AutomationService
 from orchestration.automations.automation_scheduler import REDIS_LOCK_PREFIX, AutomationScheduler
 

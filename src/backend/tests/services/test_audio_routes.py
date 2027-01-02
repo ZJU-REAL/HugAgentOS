@@ -8,11 +8,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import sessionmaker
 
 from api.routes.v1 import audio
-from core.chat.constants import AUDIO_MAX_BYTES
-from core.db.engine import get_db
-from core.db.models import UserShadow
+from core.models.constants import AUDIO_MAX_BYTES
+from core.foundation.db.engine import get_db
+from core.foundation.db.models import UserShadow
 from core.models.repository import create_provider, assign_role, update_provider
-from core.chat.audio_transcription import resolve_audio_model
+from core.models.audio_transcription import resolve_audio_model
 from tests.services.test_audio_transcription import wav
 from tests.db_support import memory_engine
 from tests.http_support import make_api_app
@@ -73,8 +73,8 @@ def test_authentication_is_required(setup, monkeypatch):
     app, _ = setup
     app.dependency_overrides = {get_db: app.dependency_overrides[get_db]}
     # Exercise the real auth dependency in session mode; mock mode intentionally trusts localhost.
-    from core.auth import backend
-    monkeypatch.setattr(backend, "_auth_mode", lambda: "session")
+    from core.foundation.auth.login import account_identity
+    monkeypatch.setattr(account_identity, "auth_mode", lambda: "session")
     with TestClient(app) as client:
         assert client.get("/v1/audio/status").status_code in (401,403)
         assert client.post("/v1/audio/transcriptions", content=wav()).status_code in (401,403)

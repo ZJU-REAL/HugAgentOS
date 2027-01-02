@@ -1,7 +1,7 @@
 """Data-source tools (``<prefix>__<suffix>``) get display names from their suffix."""
 
-from core.agent_runtime.events import _synthesize_missing_tool_call
-from core.config.display_names import tool_display_name
+from core.agent.turn.streaming.events import synthesize_missing_tool_call
+from core.foundation.config.display_names import tool_display_name
 
 
 def test_exact_names_win_and_unknown_names_pass_through():
@@ -13,5 +13,5 @@ def test_exact_names_win_and_unknown_names_pass_through():
 
 
 def test_suffix_name_reaches_streamed_tool_call_events():
-    evt = _synthesize_missing_tool_call("call_1", "sales_db__execute_sql", set())
+    evt = synthesize_missing_tool_call("call_1", "sales_db__execute_sql", set())
     assert evt["tool_display_name"] == "执行 SQL 查询"

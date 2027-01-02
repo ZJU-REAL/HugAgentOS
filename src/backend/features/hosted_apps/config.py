@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, field
 
-from core.config.settings import env_value as _env
+from core.foundation.config.settings import env_value as _env
 
 
 @dataclass(frozen=True)

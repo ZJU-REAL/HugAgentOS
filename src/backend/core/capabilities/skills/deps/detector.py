@@ -6,29 +6,22 @@ import ast
 import json
 import re
 import sys
+import tomllib
 from typing import Any, Dict, List, Optional, Tuple
 
-try:
-    import tomllib
-except ImportError:  # pragma: no cover
-    tomllib = None  # type: ignore
-
-__all__ = ["detect_dependencies", "IMPORT_TO_PYPI"]
-
-IMPORT_TO_PYPI: Dict[str, str] = {
+# Import names whose package is called something else.
+_IMPORT_TO_PYPI: Dict[str, str] = {
     "cv2": "opencv-python", "PIL": "Pillow", "yaml": "PyYAML", "bs4": "beautifulsoup4",
     "sklearn": "scikit-learn", "skimage": "scikit-image", "docx": "python-docx",
     "pptx": "python-pptx", "fitz": "PyMuPDF", "dotenv": "python-dotenv",
     "magic": "python-magic", "Crypto": "pycryptodome", "OpenSSL": "pyOpenSSL",
     "serial": "pyserial", "MySQLdb": "mysqlclient", "pymysql": "PyMySQL",
-    "psycopg2": "psycopg2-binary", "google.cloud": "google-cloud",
+    "psycopg2": "psycopg2-binary",
     "googleapiclient": "google-api-python-client", "win32com": "pywin32",
     "pythoncom": "pywin32", "jwt": "PyJWT", "attr": "attrs",
     "dateutil": "python-dateutil", "OpenGL": "PyOpenGL", "tlz": "toolz",
-    "lxml": "lxml", "PySide2": "PySide2", "PyQt5": "PyQt5", "PyQt6": "PyQt6",
-    "tomli": "tomli", "ruamel": "ruamel.yaml", "tensorflow_hub": "tensorflow-hub",
+    "ruamel": "ruamel.yaml", "tensorflow_hub": "tensorflow-hub",
     "tensorflow_datasets": "tensorflow-datasets", "tensorflow_addons": "tensorflow-addons",
-    "ujson": "ujson", "msgpack": "msgpack",
 }
 
 _REQUIREMENTS_LINE_RE = re.compile(r"^\s*(?P<name>[A-Za-z0-9._-]+)\s*(?P<spec>(?:[<>=!~]=?|==).+)?\s*(?:#.*)?$")
@@ -53,8 +46,6 @@ def _parse_requirements_txt(text: str) -> List[Dict[str, Any]]:
 
 
 def _parse_pyproject_toml(text: str) -> List[Dict[str, Any]]:
-    if tomllib is None:
-        return []
     try:
         data = tomllib.loads(text)
     except Exception:
@@ -111,7 +102,7 @@ def _is_test_file(path: str) -> bool:
 
 def _register(top: str, seen: Dict[str, Dict[str, Any]], intra: set[str]) -> None:
     if top and top not in _STDLIB and top not in intra:
-        pypi = IMPORT_TO_PYPI.get(top, top)
+        pypi = _IMPORT_TO_PYPI.get(top, top)
         seen.setdefault(pypi, {"name": pypi, "version": None, "source": "static_scan"})
 
 

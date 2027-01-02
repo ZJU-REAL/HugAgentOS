@@ -24,11 +24,11 @@ export function useComposerState({
   // streaming commit of any chat.
   const {
     planMode: currentPlanMode, loopMode: currentLoopMode, setLoopMode, enterChatMode, exitChatMode,
-    bindChatProject, unbindChatProject, updateQueuedMessage,
+    moveChatToProject, unbindChatProject, updateQueuedMessage,
   } = useChatStore(useShallow((s) => ({
     planMode: s.planMode, loopMode: s.loopMode, setLoopMode: s.setLoopMode,
     enterChatMode: s.enterChatMode, exitChatMode: s.exitChatMode,
-    bindChatProject: s.bindChatProject, unbindChatProject: s.unbindChatProject,
+    moveChatToProject: s.moveChatToProject, unbindChatProject: s.unbindChatProject,
     updateQueuedMessage: s.updateQueuedMessage,
   })));
   const queuedMessage = useChatStore((s) => s.queuedMessages[chatId]);
@@ -127,8 +127,8 @@ export function useComposerState({
       createLocalProject({ name, local_path: path })
         .then((proj) => {
           void useProjectStore.getState().fetchProjects();
-          const { currentChatId: chatId, bindChatProject: bind } = useChatStore.getState();
-          if (chatId) bind(chatId, proj.project_id, proj.name);
+          const { currentChatId: chatId, moveChatToProject: move } = useChatStore.getState();
+          if (chatId) void move(chatId, { projectId: proj.project_id, projectName: proj.name });
         })
         .catch((err) => {
           message.error(t('新建本地项目失败：{msg}', { msg: err?.message || String(err) }));
@@ -168,7 +168,7 @@ export function useComposerState({
     '';
 
   function onPickProject(projectId: string, projectName: string) {
-    bindChatProject(currentChatId, projectId, projectName);
+    void moveChatToProject(currentChatId, { projectId, projectName });
   }
 
   function onEnterMode(mode: 'plan' | 'workflow') {
@@ -189,7 +189,7 @@ export function useComposerState({
     input, setInput, quotedFollowUp, setQuotedFollowUp, activeSkill, setActiveSkill,
     activePlugin, setActivePlugin, activeConnector, setActiveConnector, activeMention,
     setActiveMention, activeCommand, setActiveCommand, planMode, loopMode, setLoopMode,
-    currentChatId, bindChatProject, unbindChatProject, queuedMessage, updateQueuedMessage,
+    currentChatId, unbindChatProject, queuedMessage, updateQueuedMessage,
     activeRunId, referencedChats, addReferencedChat, removeReferencedChat,
     isAppAllowed, planModeAllowed, skills, connectors, projects,
     fetchProjects, setProjectCreateModalOpen, agents, fetchAgents, installedPlugins,

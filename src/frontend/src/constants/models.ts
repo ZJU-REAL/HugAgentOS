@@ -17,5 +17,5 @@ export const effortLabels: Record<ReasoningKey, string> = {
   low: '思考·低', medium: '思考·中', high: '思考·高', xhigh: '思考·超高', max: '思考·最高',
 };
 
-/** 推理强度的取值，按从低到高排列；对应后端 core/models/reasoning_effort.py 的 EFFORT_KEYS。stores/chatSupport.ts 的 VALID_CHAT_MODES 由它派生。 消费方：common/ReasoningEffortFields、stores/chatSupport。 */
+/** 推理强度的取值，按从低到高排列；对应后端 core/models/thinking/reasoning_effort.py 的 EFFORT_KEYS。stores/chatSupport.ts 的 VALID_CHAT_MODES 由它派生。 消费方：common/ReasoningEffortFields、stores/chatSupport。 */
 export const REASONING_KEYS: ReasoningKey[] = ['low', 'medium', 'high', 'xhigh', 'max'];

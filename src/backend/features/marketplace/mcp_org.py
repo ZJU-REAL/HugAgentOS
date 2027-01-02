@@ -24,11 +24,12 @@ from core.capabilities.constants import (
     KIND_MCP,
     OVERRIDE_MARKET_INSTALLED,
 )
-from core.capabilities.catalog.runtime import DEFAULT_MCP_ICONS
-from core.capabilities.mcp.service import is_removed_builtin_mcp_server, mcp_owner
-from core.config.user_intros import MCP_SERVER_USER_INTROS
-from core.db.models import AdminMcpServer
-from core.infra.exceptions import ResourceNotFoundError
+from core.capabilities.catalog.public_catalog import DEFAULT_MCP_ICONS
+from core.capabilities.mcp.configured_servers import mcp_owner
+from core.capabilities.mcp.builtin_specs import is_removed_builtin_mcp_server
+from core.foundation.config.user_intros import MCP_SERVER_USER_INTROS
+from core.foundation.db.models import AdminMcpServer
+from core.foundation.infra.exceptions import ResourceNotFoundError
 from features.marketplace import edition as ml
 from features.marketplace.api.catalog_ownership import _plugin_component_ids
 from features.marketplace.constants import MCP_MARKET_CATEGORIES

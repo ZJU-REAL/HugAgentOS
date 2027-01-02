@@ -1,1 +1,1 @@
-"""Authenticated application operations shared by HTTP and Personal Agent."""
+"""Request models and small use cases behind the chat API routes."""

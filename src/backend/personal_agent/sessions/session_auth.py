@@ -5,9 +5,9 @@ import json
 import secrets
 import time
 from fastapi import HTTPException
-from core.infra.ephemeral import get_ephemeral_state
-from core.auth.backend import UserContext, get_current_user, security
-from core.db.models import UserShadow
+from core.foundation.infra.ephemeral import get_ephemeral_state
+from core.foundation.auth.backend import UserContext, get_current_user, security
+from core.foundation.db.models import UserShadow
 from personal_agent.models import PersonalWorkItem, PersonalAgent
 
 def key(token):
@@ -27,7 +27,7 @@ def _grant_payload(db, task_id, uid):
 
 
 async def mint(task_id, uid, ttl):
-    from core.db.threads import run_in_session
+    from core.foundation.db.threads import run_in_session
 
     payload = await run_in_session(_grant_payload, task_id, uid)
     token = "pa_cli_" + secrets.token_urlsafe(32)
@@ -36,7 +36,7 @@ async def mint(task_id, uid, ttl):
 
 async def resolve(request):
     """The caller's identity and, for a task's CLI token, its grant."""
-    from core.db.threads import run_in_session
+    from core.foundation.db.threads import run_in_session
 
     credentials = await security(request)
     token = credentials.credentials if credentials else ""

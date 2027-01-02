@@ -22,7 +22,7 @@ encryption.type ∈ {tls, start-tls, none}; the app password goes in ``backend.a
 """
 
 from __future__ import annotations
-from core.infra.time import utc_now
+from core.foundation.infra.time import utc_now
 
 import base64
 import logging
@@ -34,7 +34,7 @@ from integrations.cli_connection.storage import build_isolated_home_env, purge_u
 from integrations.email import storage as email_storage
 
 from integrations.email.repository import EmailConnectionRepository
-from core.infra.crypto import decrypt_secret, encrypt_secret
+from core.foundation.infra.crypto import decrypt_secret, encrypt_secret
 from integrations.cli_process import run_cli
 
 logger = logging.getLogger(__name__)
@@ -351,7 +351,7 @@ class EmailService(CliConnectionService):
 def get_email_config_bundle(user_id: str) -> Optional[str]:
     """For the sandbox provider (cube) to inject per session: returns base64(config.toml) or None.
     Uses its own DB session, not the request-scoped one."""
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
 
     try:
         with SessionLocal() as db:

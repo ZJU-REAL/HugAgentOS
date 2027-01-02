@@ -14,7 +14,7 @@ def index_assets(assets: Sequence, *, user_id: str, kb_id: str, document_id: str
     if not assets:
         return 0
     from features.knowledge.constants import TAGS_FIELD_MAX_BYTES, TITLE_FIELD_MAX_BYTES
-    from core.models.embedding import embed_batch
+    from core.models.retrieval.embedding import embed_batch
     from features.knowledge.vector_fields import truncate_utf8
     from features.knowledge.vector_indexing import upsert_rows
     indexable = [(a, asset_index_text(a, title=title)) for a in assets]

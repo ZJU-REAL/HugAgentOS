@@ -3,9 +3,9 @@
 from pathlib import Path
 from types import SimpleNamespace
 
-import core.db.engine as dbe
+import core.foundation.db.engine as dbe
 import pytest
-from core.db.models import AdminMcpServer, AdminSkill, InstalledPlugin
+from core.foundation.db.models import AdminMcpServer, AdminSkill, InstalledPlugin
 from sqlalchemy import create_engine
 from tests.db_support import session_factory, share_factory
 
@@ -18,18 +18,18 @@ def sm_env(tmp_path, monkeypatch):
     engine = create_engine(url)
     dbe.Base.metadata.create_all(engine)
     TestSession = session_factory(engine)
-    # The impl lazily reads the attribute via `from core.db.engine import SessionLocal` → patching here suffices
+    # The impl lazily reads the attribute via `from core.foundation.db.engine import SessionLocal` → patching here suffices
     share_factory(monkeypatch, TestSession)
 
     # Artifact store goes to tmp (_STORE_DIR is fixed at import time; every other path derives from it)
-    from core.files.artifacts import store
+    from core.workspace.files.artifacts import store
 
     art_dir = tmp_path / "artifacts"
     art_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(store, "_STORE_DIR", art_dir)
 
     # Allow the capabilities (otherwise all write verbs get blocked)
-    import core.auth.capabilities as caps
+    import core.foundation.auth.capabilities as caps
 
     monkeypatch.setattr(
         caps, "resolve_user_capabilities",
@@ -75,7 +75,7 @@ def _skill_row(skill_id, **kw):
 
 def test_plan_mode_includes_global_plugin_components(sm_env):
     """Plan mode must also see plugin components globally installed by the admin."""
-    from core.agent_runtime.plugin_visibility import all_plugin_component_ids, load_enabled_plugins
+    from orchestration.plans.plugin_visibility import all_plugin_component_ids, load_enabled_plugins
 
     with sm_env.Session() as db:
         db.add_all([
@@ -94,7 +94,7 @@ def test_plan_mode_includes_global_plugin_components(sm_env):
 
 def test_runtime_skill_loader_reads_newly_written_db_skills(sm_env, tmp_path, monkeypatch):
     """The same loader instance must see a skill written to AdminSkill after its first read."""
-    from core.capabilities.skills.loader_factory import get_skill_loader
+    from core.capabilities.skills.loading.loader_factory import get_skill_loader
 
     monkeypatch.setenv("SANDBOX_SKILLS_DIR", str(tmp_path / "sandbox_skills"))
     loader = get_skill_loader(reset=True)

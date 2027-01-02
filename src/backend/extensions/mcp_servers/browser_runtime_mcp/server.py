@@ -1,7 +1,7 @@
 """Plugin browser tools forward trusted invocation context to the owning backend."""
 import uuid
 import base64
-from core.infra.http_errors import response_error
+from core.foundation.infra.network.outbound_http import response_error
 from mcp.server.mcpserver.utilities.types import Image
 from typing import Any
 import httpx
@@ -17,7 +17,7 @@ mcp = MCPServer("browser-automation")
 
 async def call(ctx, action, resource_id=None, params=None, checkpoint_id=None):
     headers = ctx.request_context.request.headers
-    from core.llm.mcp.invocation import verify
+    from core.capabilities.mcp.invocation import verify
     claims = verify(headers, "browser_runtime")
     plugin_id = claims.get("plugin", "")
     slug = plugin_id.split(":", 2)[2] if plugin_id else "browser-automation"

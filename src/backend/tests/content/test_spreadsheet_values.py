@@ -3,7 +3,7 @@
 import io
 
 import openpyxl
-from core.files.content.spreadsheet_parser import parse_xlsx
+from core.workspace.files.content.parsers.spreadsheet_parser import parse_xlsx
 
 
 def test_zero_and_false_are_values():

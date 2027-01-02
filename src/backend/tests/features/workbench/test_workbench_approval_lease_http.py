@@ -2,10 +2,10 @@
 import asyncio
 from urllib.parse import quote
 import pytest
-from core.auth import session
-from core.config.settings import settings
-from core.db.engine import SessionLocal
-from core.db.models import ContentBlock
+from core.foundation.auth.login import session
+from core.foundation.config.settings import settings
+from core.foundation.db.engine import SessionLocal
+from core.foundation.db.models import ContentBlock
 from features.workbench.capabilities import record_id
 from tests.features.workbench.test_workbench_application_config_http import HOST, boundary, package
 
@@ -135,7 +135,7 @@ def test_private_file_upload_download_bind_instance_and_poststorage_close_denies
     import io,json,zipfile,threading,os
     from pathlib import Path
     from concurrent.futures import ThreadPoolExecutor
-    from core.files.storage import get_storage
+    from core.workspace.files.storage import get_storage
     clients,_,_=boundary;client=clients["owner"]
     original=zipfile.ZipFile(io.BytesIO(package(name="lease-files")))
     manifest=json.loads(original.read("plugin.json"))

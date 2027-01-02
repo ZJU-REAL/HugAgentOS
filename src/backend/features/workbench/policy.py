@@ -6,8 +6,8 @@ from copy import deepcopy
 from uuid import uuid4
 
 from features.workbench import external
-from core.db.models import ContentBlock
-from core.infra.time import utc_now
+from core.foundation.db.models import ContentBlock
+from core.foundation.infra.time import utc_now
 from features.workbench.constants import AUDIT_PREFIX
 
 KEY = "workbench_policy"

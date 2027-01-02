@@ -9,9 +9,9 @@ import sys
 from pathlib import Path
 
 import pytest
-from core.harness.events import Event, EventSink
-from core.harness.observation_writer import flush_observations
-from core.harness.hooks import (
+from core.foundation.harness.events import Event, EventSink
+from core.foundation.harness.observation_writer import flush_observations
+from core.foundation.harness.hooks import (
     Decision,
     DecisionKind,
     FailureMode,
@@ -22,7 +22,7 @@ from core.harness.hooks import (
     Invocation,
     find_hook_paused,
 )
-from core.harness.usage import AttemptUsage, MemoryUsageRecorder
+from core.foundation.harness.usage import AttemptUsage, MemoryUsageRecorder
 
 
 def test_neutral_core_imports_without_loading_agentscope():
@@ -33,7 +33,7 @@ def test_neutral_core_imports_without_loading_agentscope():
         [
             sys.executable,
             "-c",
-            "import sys; import core.harness; print('agentscope' in sys.modules)",
+            "import sys; import core.foundation.harness; print('agentscope' in sys.modules)",
         ],
         env=env,
         check=True,
@@ -212,7 +212,7 @@ async def test_hook_external_usage_is_recorded_as_its_own_attempt():
 
 @pytest.mark.asyncio
 async def test_interactive_policy_owns_wait_budget_and_preserves_cancellation(monkeypatch):
-    from core.llm.tool_permissions.hook import ToolPermissionHook
+    from core.agent.tools.permissions.hook import ToolPermissionHook
     from dataclasses import replace
 
     entered = asyncio.Event()

@@ -2,12 +2,12 @@ from __future__ import annotations
 from fastapi import APIRouter
 router = APIRouter()
 from features.knowledge.request_models import CreateKBSpaceRequest, PolishKBDescriptionRequest, UpdateKBSpaceRequest
-from core.auth.backend import UserContext, get_current_user
-from core.config.settings import settings
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.config.settings import settings
 from features.knowledge.wiki.config import normalize_index_modes
-from core.db.engine import get_db
-from core.infra.exceptions import AccessDeniedError, BadRequestError, ResourceNotFoundError
-from core.infra.responses import created_response, success_response
+from core.foundation.db.engine import get_db
+from core.foundation.infra.exceptions import AccessDeniedError, BadRequestError, ResourceNotFoundError
+from core.foundation.infra.responses import created_response, success_response
 from features.knowledge.service import KBService
 from fastapi import Depends, status
 from sqlalchemy.orm import Session
@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 @router.get("/usage", summary="个人知识库的存储用量与上限")
 def private_kb_usage(user: UserContext = Depends(get_current_user), db: Session = Depends(get_db)):
     """Per-file cap, total quota (MB, ``null`` = no limit) and bytes used across your private KBs."""
-    from core.auth.capabilities import resolve_storage_limits
+    from core.foundation.auth.capabilities import resolve_storage_limits
     from features.knowledge.quota import private_kb_usage_bytes
     user_id = str(user.user_id)
     limits = resolve_storage_limits(db, user_id)
@@ -40,7 +40,7 @@ def create_kb_space(
     if settings.edition.edition == "ce" and visibility != "private":
         raise BadRequestError(message="CE 仅支持私有知识库", data={"field": "visibility", "allowed": ["private"]},)
     # Permission check: require the creation permission matching the chosen visibility
-    from core.auth.capabilities import resolve_user_capabilities
+    from core.foundation.auth.capabilities import resolve_user_capabilities
     caps = resolve_user_capabilities(db, user.user_id)
     required_cap = "can_create_public_kb" if visibility == "public" else "can_create_private_kb"
     if not caps.get(required_cap, False):

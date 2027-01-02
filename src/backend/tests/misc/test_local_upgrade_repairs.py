@@ -8,11 +8,11 @@ import pytest
 from sqlalchemy import Boolean, Column, MetaData, Table, create_engine, inspect, text
 from sqlalchemy.orm import sessionmaker
 
-import core.db.models  # noqa: F401  registers every table
-from core.db.engine import Base
-from core.db.local_schema_upgrade import reconcile_local_task_numbers
-from core.db.orphan_columns import drop_not_null_sql
-from core.db.schema_reconcile import reconcile_metadata_schema
+import core.foundation.db.models  # noqa: F401  registers every table
+from core.foundation.db.engine import Base
+from core.foundation.db.upgrades.local_schema_upgrade import reconcile_local_task_numbers
+from core.foundation.db.upgrades.orphan_columns import drop_not_null_sql
+from core.foundation.db.upgrades.schema_reconcile import reconcile_metadata_schema
 
 NOON = datetime(2026, 10, 8, 4, 0, tzinfo=timezone.utc)
 _REMOVED = {
@@ -131,7 +131,7 @@ def test_rows_a_rolled_back_release_wrote_are_numbered_after_existing_ones(legac
     reconcile_local_task_numbers(legacy_engine)
     reconcile_metadata_schema(legacy_engine, Base.metadata)
     sessions = sessionmaker(bind=legacy_engine)
-    from core.db.models import ChatRun
+    from core.foundation.db.models import ChatRun
 
     with sessions() as db:  # current release admits one more run that day
         db.add(ChatRun(run_id="current", chat_id="c", user_id="u", message_id="m-current", created_at=NOON))
@@ -163,7 +163,7 @@ def test_rows_a_rolled_back_release_wrote_are_numbered_after_existing_ones(legac
 def test_leftover_not_null_column_no_longer_blocks_inserts(legacy_engine):
     reconcile_local_task_numbers(legacy_engine)
     reconcile_metadata_schema(legacy_engine, Base.metadata)
-    from core.db.models import AdminMcpServer
+    from core.foundation.db.models import AdminMcpServer
 
     with sessionmaker(bind=legacy_engine)() as db:
         db.add(AdminMcpServer(server_id="probe", display_name="Probe", description="", transport="stdio",
@@ -194,7 +194,7 @@ def test_not_null_is_removed_only_from_the_named_column(sql, column, expected):
 
 
 def test_old_inbox_rows_are_requeued_and_classified_whatever_their_status(tmp_path):
-    from core.db.local_personal_inbox_upgrade import reconcile_local_personal_inbox
+    from core.foundation.db.upgrades.local_personal_inbox_upgrade import reconcile_local_personal_inbox
 
     engine = create_engine(f"sqlite:///{tmp_path / 'inbox.sqlite'}")
     with engine.begin() as db:

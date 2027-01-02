@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 
 import pytest
 from api.json_rendering import render_json_in_handlers
-from core.infra.responses import success_response
+from core.foundation.infra.responses import success_response
 from fastapi import Depends, FastAPI, Response
 from fastapi.testclient import TestClient
 from pydantic import BaseModel

@@ -8,16 +8,16 @@ import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import core.workspace.sandbox.providers.opensandbox.instances.lifecycle as runtime
+import core.workspace.sandbox.providers.opensandbox.instances.snapshot_store as snapshot_store
+import core.workspace.sandbox.sessions.registry as session_registry
 import httpx
 import pytest
-
-import core.sandbox.providers.opensandbox.lifecycle as runtime
-import core.sandbox.sessions.registry as session_registry
-from core.capabilities.plugins.resources import prewarm
-from core.sandbox.providers.opensandbox.models import SandboxSessionRecord as _Session
-from core.sandbox.providers.opensandbox.user_pool import _JupyterUserPool
-from core.sandbox.providers.opensandbox.provider import OpenSandboxProvider
-import core.sandbox.providers.opensandbox.snapshot_store as snapshot_store
+from core.capabilities.plugin_resources.workers import prewarm
+from core.workspace.sandbox.providers.opensandbox.capacity.user_pool import JupyterUserPool
+from core.workspace.sandbox.providers.opensandbox.connection import Controller
+from core.workspace.sandbox.providers.opensandbox.models import SandboxSessionRecord as _Session
+from core.workspace.sandbox.providers.opensandbox.provider import OpenSandboxProvider
 from tests.sandbox.test_session_affinity import _age
 
 MISSING = httpx.Response(404, json={"code": "DOCKER::SANDBOX_NOT_FOUND"})
@@ -31,16 +31,18 @@ AMBIGUOUS = [
 
 
 def _worker(monkeypatch, response):
-    monkeypatch.setattr(runtime, "settings", SimpleNamespace(sandbox=SimpleNamespace(idle_ttl_s=3600)))
+    monkeypatch.setattr(
+        runtime, "settings", SimpleNamespace(sandbox=SimpleNamespace(idle_ttl_s=3600))
+    )
     worker = OpenSandboxProvider.__new__(OpenSandboxProvider)
     worker._sessions = {}
     worker._session_locks = {}
     worker._registry_lock = threading.Lock()
-    worker._domain = "http://controller"
-    worker._get_http_client = lambda: SimpleNamespace(post=AsyncMock(side_effect=[response] * 4))
+    worker._controller = Controller("http://controller", "", 5)
+    worker._controller._client = SimpleNamespace(post=AsyncMock(side_effect=[response] * 4))
     worker._destroy_sandbox = AsyncMock()
     worker._renew = AsyncMock()
-    worker._jupyter_user_pool = _JupyterUserPool(
+    worker._jupyter_user_pool = JupyterUserPool(
         factory=AsyncMock(return_value=SimpleNamespace(id="gone")),
         destroy_fn=worker._destroy_sandbox,
         max_idle_per_user=1,
@@ -99,7 +101,9 @@ async def test_ambiguous_snapshot_failures_preserve_session_and_reservation(
         assert job.retry_after is not None
 
 
-@pytest.mark.parametrize("response,stale", [(MISSING, True), *((item, False) for item in AMBIGUOUS)])
+@pytest.mark.parametrize(
+    "response,stale", [(MISSING, True), *((item, False) for item in AMBIGUOUS)]
+)
 async def test_only_confirmed_missing_renewal_marks_stale(monkeypatch, response, stale):
     worker = _worker(monkeypatch, response)
     del worker._renew
@@ -221,7 +225,9 @@ def test_hard_expiry_covers_backlog_growth():
     assert worker._session_expiry_s() == 6360
 
 
-async def test_lost_claim_after_detach_returns_reservation_without_destroying_container(monkeypatch):
+async def test_lost_claim_after_detach_returns_reservation_without_destroying_container(
+    monkeypatch,
+):
     worker = _worker(monkeypatch, None)
     sess = await _bind(worker)
     monkeypatch.setattr(session_registry, "forget", AsyncMock(side_effect=asyncio.CancelledError))

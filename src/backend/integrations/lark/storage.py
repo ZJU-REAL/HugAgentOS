@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from core.config.settings import settings
+from core.foundation.config.settings import settings
 from integrations.cli_connection.storage import cli_cache_dir, cli_home_dir
 
 

@@ -78,7 +78,7 @@ export function resolveContextWindow({
 }
 
 // Auto-detection wording
-// The backend (core/llm/providers/context_probe.py) can read a model's real window off
+// The backend (core/models/probing/context_probe.py) can read a model's real window off
 // the vendor instead of making the operator look it up. It reports how it learned the
 // number, and the wording below keeps that visible: a window the upstream published is
 // not the same claim as one inferred from the model's name.

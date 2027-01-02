@@ -40,7 +40,7 @@ def _intent(monkeypatch, body="v1"):
 
 @pytest.fixture
 def durable_index(index_db, monkeypatch):
-    from core.db.engine import Base
+    from core.foundation.db.engine import Base
     from core.models.config import ModelConfigService
 
     with index_db() as db:

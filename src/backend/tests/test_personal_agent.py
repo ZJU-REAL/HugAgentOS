@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
-from core.db.models import UserShadow
+from core.foundation.db.models import UserShadow
 from personal_agent.context import AgentContext
 from personal_agent.constants import MODULE_NAME
 from personal_agent.conversation.message_routing import pending as pending_messages
@@ -20,10 +20,10 @@ import personal_agent.tasks.guards as _pa_guards
 @pytest.fixture(autouse=True)
 def personal_agent_on(monkeypatch):
     """These tests exercise the module itself: it is switched on and every user may use it."""
-    from core.harness.registry import registry
+    from core.foundation.harness.registry import extension_points
     from personal_agent import access
 
-    monkeypatch.setattr(registry.registration_state(), 'enabled', {*registry.registration_state().enabled, MODULE_NAME})
+    monkeypatch.setattr(extension_points.registration_state(), 'enabled', {*extension_points.registration_state().enabled, MODULE_NAME})
     monkeypatch.setattr(access, "user_has_capability", lambda db, user_id, flag: True)
 
 
@@ -72,7 +72,7 @@ def agent_api(sessions, *, router=None):
 
 
 def as_user(app, uid):
-    from core.auth.backend import get_current_user
+    from core.foundation.auth.backend import get_current_user
     app.dependency_overrides[get_current_user] = lambda: make_user(uid)
 
 
@@ -238,7 +238,7 @@ def test_cancellation_revokes_queued_device_commands(sessions):
 
 
 def test_explicit_attachments_reject_other_owner(sessions):
-    from core.db.models import Artifact
+    from core.foundation.db.models import Artifact
     with sessions() as db:
         db.add(Artifact(artifact_id="foreign-file",user_id="other",type="other",mime_type="text/plain",title="foreign.txt",
             filename="foreign.txt",storage_key="private/foreign.txt",size_bytes=5))
@@ -250,14 +250,14 @@ def test_explicit_attachments_reject_other_owner(sessions):
 
 def test_ordinary_chat_cannot_claim_personal_conversation():
     from fastapi import HTTPException
-    from core.chat.operations.session_context import _ensure_chat_session
+    from core.chat.admission.session_context import ensure_chat_session
     with pytest.raises(HTTPException) as error:
-        _ensure_chat_session(None, "pa_chat_reserved", "owner", "ordinary write")
+        ensure_chat_session(None, "pa_chat_reserved", "owner", "ordinary write")
     assert error.value.status_code == 403
 
 
 async def test_ordinary_pool_never_adopts_or_kills_personal_computer():
-    from core.sandbox.providers.opensandbox.provider import OpenSandboxProvider
+    from core.workspace.sandbox.providers.opensandbox.provider import OpenSandboxProvider
     provider = OpenSandboxProvider.__new__(OpenSandboxProvider)
     # Even a stopped personal computer must bypass the ordinary dead-container cleanup.
     info = SimpleNamespace(id="pa-box", status=SimpleNamespace(state="STOPPED"), metadata={"hugagent-owner": "personal-agent"})
@@ -292,8 +292,8 @@ def test_approval_preserves_exact_payload_and_steering_revokes_it(sessions):
 
 def test_ordinary_search_and_fork_cannot_expose_personal_chat(sessions):
     from fastapi import HTTPException
-    from core.db.chat_search import search_sessions
-    from core.chat.fork import ChatForkService
+    from core.foundation.db.repository.chat_search import search_sessions
+    from core.chat.sessions.fork import ChatForkService
     from uuid import uuid4
     with sessions() as db:
         chat=AgentContext(db,"owner").identity.ensure()["chat_id"]

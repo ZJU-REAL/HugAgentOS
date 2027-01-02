@@ -4,8 +4,8 @@ import importlib
 
 import pytest
 
-from core.db.models import UserShadow
-from core.infra.exceptions import AccessDeniedError
+from core.foundation.db.models import UserShadow
+from core.foundation.infra.exceptions import AccessDeniedError
 
 
 @pytest.mark.parametrize(("module", "name"),

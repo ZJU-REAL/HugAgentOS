@@ -10,10 +10,10 @@ from api.routes.v1._scoped_api_keys import (
     revoke_scoped_key,
     toggle_scoped_key,
 )
-from core.auth.backend import UserContext, get_current_user
-from core.auth.capabilities import resolve_user_capabilities
-from core.db.engine import get_db
-from core.projects.api import require_project_key_access
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.auth.capabilities import resolve_user_capabilities
+from core.foundation.db.engine import get_db
+from core.workspace.projects.api import require_project_key_access
 from fastapi import APIRouter, Depends, Response
 from sqlalchemy.orm import Session
 

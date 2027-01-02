@@ -5,15 +5,15 @@ from typing import Literal
 from urllib.parse import urlencode
 
 from api.deps import console_actor, require_config
-from core.db.threads import run_in_session
+from core.foundation.db.threads import run_in_session
 from features.workbench import external_auth
 from features.workbench.external_boundary import validate_cookie_scope
-from core.auth.backend import UserContext, require_auth
-from core.auth.session import find_session_by_hash
-from core.config.settings import settings
-from core.db.engine import get_db
-from core.infra.logging import trace_id_var
-from core.infra.responses import success_response
+from core.foundation.auth.backend import UserContext, require_auth
+from core.foundation.auth.login.session import find_session_by_hash
+from core.foundation.config.settings import settings
+from core.foundation.db.engine import get_db
+from core.foundation.infra.logging import trace_id_var
+from core.foundation.infra.responses import success_response
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute

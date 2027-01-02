@@ -5,9 +5,9 @@ from __future__ import annotations
 from typing import Any, Dict, Optional
 
 import core.runs.ownership as ownership
-from core.db.models import ChatRun
-from core.db.threads import run_db, run_in_session
-from core.infra.logging import get_logger
+from core.foundation.db.models import ChatRun
+from core.foundation.db.threads import run_db, run_in_session
+from core.foundation.infra.logging import get_logger
 
 logger = get_logger(__name__)
 

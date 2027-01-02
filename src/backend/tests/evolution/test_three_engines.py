@@ -6,9 +6,10 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from core.evolution.assessment import similarity as S
 from core.evolution.constants import FINDING_CONTRADICTION, FINDING_DUPLICATE, METHOD_LEXICAL
-from core.evolution.cycle import extra_findings, memory_findings, usage_evidence
-from core.evolution.cycle.release import in_canary_bucket
-from core.evolution.generators import memory_scan as MS
+from core.evolution.cycle import findings as F
+from core.evolution.cycle import memory_scan as MS
+from core.evolution.cycle import usage_evidence
+from core.evolution.release.stages import in_canary_bucket
 
 _STARTED = datetime(2026, 7, 1, tzinfo=timezone.utc)
 
@@ -26,12 +27,44 @@ _STARTED = datetime(2026, 7, 1, tzinfo=timezone.utc)
     ],
 )
 def test_lexical_similarity_threshold(a, b, same):
-    assert (S.lexical_similarity(a, b) >= S.LEXICAL_THRESHOLD) is same
+    assert (S._jaccard(S.ngrams(a), S.ngrams(b)) >= S.LEXICAL_THRESHOLD) is same
 
 
-def test_entity_aliases_are_normalised_before_clustering():
-    canonical = S.canonicalise("帮我评估下 CATL 的财务健康状况", {"catl": "宁德时代"})
-    assert canonical == "帮我评估下 宁德时代 的财务健康状况"
+def test_entity_aliases_are_normalised_before_clustering(monkeypatch):
+    pack = {"concepts": [{"name": "宁德时代", "aliases": ["CATL"]}]}
+    monkeypatch.setattr(S, "active_ontology_contents", lambda: [pack])
+    monkeypatch.setattr(S, "embed_texts", lambda texts: None)
+    episode = {"episode_id": "e", "objective": "帮我评估下 CATL 的财务健康状况"}
+    clusters, _method = S.cluster_intents([episode, {**episode, "episode_id": "f"}])
+    assert clusters[0].representative == "帮我评估下 宁德时代 的财务健康状况"
+
+
+def test_one_cycle_embeds_each_text_once(monkeypatch):
+    batches = []
+
+    def embed_batch(texts):
+        batches.append(list(texts))
+        return [[float(len(text))] for text in texts]
+
+    monkeypatch.setattr(S.embedding, "embed_batch", embed_batch)
+    with S.shared_embeddings():
+        assert S.embed_texts(["a", "bb", "a"]) == [[1.0], [2.0], [1.0]]
+        assert S.embed_texts(["bb", "ccc"]) == [[2.0], [3.0]]
+    assert batches == [["a", "bb"], ["ccc"]]
+    S.embed_texts(["a"])  # a later cycle asks again: the model may have changed
+    assert batches[-1] == ["a"]
+
+
+def test_aliases_are_read_once_per_cycle_and_again_by_the_next(monkeypatch):
+    packs = [{"concepts": [{"name": "宁德时代", "aliases": ["CATL"]}]}]
+    reads = []
+    monkeypatch.setattr(S, "active_ontology_contents", lambda: reads.append(1) or packs)
+    with S.shared_embeddings():
+        assert S.load_entity_aliases() == S.load_entity_aliases() == {"catl": "宁德时代"}
+    assert len(reads) == 1
+    packs.clear()  # the administrator switched the pack off
+    with S.shared_embeddings():
+        assert S.load_entity_aliases() == {}
 
 
 def _intent_episodes(n, *, tools_vary=True, verdict="success", chat=None):
@@ -48,11 +81,10 @@ def _intent_episodes(n, *, tools_vary=True, verdict="success", chat=None):
     ]
 
 
-def test_recurrence_is_counted_in_conversations_not_turns():
+def test_recurrence_is_counted_in_conversations_not_turns(monkeypatch):
     """One chat asking five times is one occasion — usually a bad first answer."""
-    clusters, method = S.cluster_intents(
-        _intent_episodes(5, chat="same-chat"), min_support=2, prefer_embeddings=False
-    )
+    monkeypatch.setattr(S, "embed_texts", lambda texts: None)
+    clusters, method = S.cluster_intents(_intent_episodes(5, chat="same-chat"), min_support=2)
     assert method == METHOD_LEXICAL
     assert (clusters[0].support, clusters[0].occasions) == (5, 1)
 
@@ -67,8 +99,8 @@ def test_recurrence_is_counted_in_conversations_not_turns():
     ],
 )
 def test_recurring_intents_that_must_not_be_distilled(monkeypatch, episodes, expected_kind):
-    monkeypatch.setattr(S, "_embed_all", lambda texts: None)
-    findings = extra_findings.intent_findings(episodes)["findings"]
+    monkeypatch.setattr(S, "embed_texts", lambda texts: None)
+    findings = F.intent_findings(episodes)["findings"]
     assert "skill_candidate" not in {f["action"] for f in findings}
     if expected_kind:
         assert expected_kind in {f["kind"] for f in findings}
@@ -123,7 +155,7 @@ def test_overlap_uses_declared_tools_not_co_occurrence(declared, shared):
         }
         for i in range(6)
     ]
-    result = extra_findings.decremental_findings(
+    result = F.decremental_findings(
         views, declared_tools={"skill-a": ["search", "verify", "chart"], "skill-b": declared}
     )
     assert [o["shared_tools"] for o in result["overlaps"]] == shared
@@ -139,9 +171,9 @@ def _kb_views(verdicts, *, after):
 def test_negative_transfer_needs_evidence_on_both_sides():
     after = _kb_views(["failed", "failed", "success"], after=True)
     before = _kb_views(["success"] * 9 + ["failed"], after=False)
-    assert extra_findings.negative_transfer_findings(before + after, asset_id="evo-x")
+    assert F.negative_transfer_findings(before + after, asset_id="evo-x")
     # A drop measured against an empty baseline is not a measurement.
-    assert extra_findings.negative_transfer_findings(after, asset_id="evo-x") == []
+    assert F.negative_transfer_findings(after, asset_id="evo-x") == []
 
 
 @pytest.mark.parametrize(("users", "measurable"), [(40, True), (4, False)])
@@ -173,9 +205,9 @@ def _memory_views(verdict):
 
 
 def test_only_memories_retrieved_into_failures_are_down_weighted():
-    useful = memory_findings.memory_findings(_memory_views("success"))
+    useful = F.memory_findings(_memory_views("success"))
     assert (useful["merge_proposals"], useful["reweight_proposals"]) == (0, 0)
-    noisy = memory_findings.memory_findings(_memory_views("failed"))
+    noisy = F.memory_findings(_memory_views("failed"))
     operations = {op["operation"] for op in noisy["auto_applicable"] + noisy["needs_review"]}
     assert "reweight" in operations and "delete" not in operations
 
@@ -187,7 +219,7 @@ def _scan_finding(kind):
 
 
 def test_a_duplicate_becomes_a_merge_that_waits_for_review():
-    result = memory_findings.memory_findings([], scan_findings=[_scan_finding(FINDING_DUPLICATE)])
+    result = F.memory_findings([], scan_findings=[_scan_finding(FINDING_DUPLICATE)])
     assert result["merge_proposals"] == 1
     assert all(op["operation"] != "merge" for op in result["auto_applicable"])
     # The survivor is untouched; the loser stops being injected.
@@ -197,7 +229,7 @@ def test_a_duplicate_becomes_a_merge_that_waits_for_review():
 
 def test_contradictions_are_reported_for_a_human_not_resolved_by_recency():
     finding = _scan_finding(FINDING_CONTRADICTION)
-    result = memory_findings.memory_findings([], scan_findings=[finding])
+    result = F.memory_findings([], scan_findings=[finding])
     assert result["contradictions"] and result["merge_proposals"] == 0
 
 

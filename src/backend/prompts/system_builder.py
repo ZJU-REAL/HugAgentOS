@@ -1,8 +1,8 @@
 """System prompt assembly; cache and public hooks live in prompt_runtime."""
 from __future__ import annotations
-from core.llm import prompt_versions as prompt_versions_module
+from core.agent.prompt_pool import versions as prompt_versions_module
 from prompts import prompt_runtime as runtime
-from core.harness.execution_manifest import PromptManifestBuilder
+from core.foundation.harness.execution_manifest import PromptManifestBuilder
 from prompts.desktop_workspace import build_environment_context, build_local_mode_guidance, desktop_prompt_text
 from prompts.project_section import _build_project_section
 from prompts.prompt_config import PromptConfig
@@ -40,7 +40,7 @@ def build_system_prompt(
     """
 
     ctx = dict(ctx or {})
-    from core.config.local_mode import local_mode_enabled
+    from core.foundation.config.local_mode import local_mode_enabled
 
     is_local = desktop_preview or local_mode_enabled()
     # Snapshot before hashing: permission/path changes must invalidate cached facts.
@@ -54,7 +54,7 @@ def build_system_prompt(
         ctx.pop(key, None)
     if local_mode_enabled() and ctx.get("project_is_local") and ctx.get("project_local_path"):
         # Outer AGENTS.md files are prompt inputs too: snapshot them before hashing.
-        from core.projects.instructions import inherited_local_instructions
+        from core.workspace.projects.instructions import inherited_local_instructions
 
         ctx["project_inherited_instructions"] = inherited_local_instructions(ctx["project_local_path"])
     # Day granularity only: the date is constant within a day → the system prompt is
@@ -392,7 +392,7 @@ def build_system_prompt(
             sensitive=True,
         )
 
-    from core.files.edition import workspace_instructions
+    from core.workspace.files.edition import workspace_instructions
     workspace_hint = workspace_instructions()
     if workspace_hint:
         base = (base + "\n\n" + workspace_hint).strip()
@@ -414,7 +414,7 @@ def build_system_prompt(
                 inherited_instructions=ctx.get("project_inherited_instructions") or (),
             )
         else:
-            from core.files.edition import context_directory
+            from core.workspace.files.edition import context_directory
             proj_section = _build_project_section(
                 workspace_path=context_directory(ctx),
                 project_name=ctx.get("project_name") or "",

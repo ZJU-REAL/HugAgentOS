@@ -3,13 +3,24 @@
 import logging
 from typing import Any, Dict
 
-import core.chat.service as chat_services_ChatService_module
-from core.auth.edition import can_delete_session
-from core.infra.exceptions import ResourceNotFoundError
-from core.infra.responses import created_response, paginated_response, success_response
+from core.chat.service import ChatService
+from core.foundation.auth.edition import can_delete_session
+from core.foundation.infra.exceptions import ResourceNotFoundError
+from core.foundation.infra.responses import created_response, paginated_response, success_response
 from fastapi import HTTPException, status
 from fastapi.responses import Response
+from core.workspace.files import storage
+from core.chat.sessions import read_state
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
+from core.chat.edition import extend_session_view, project_move_fields, update_member_state
+from core.chat.messages import project_move
+from core.chat.sessions.side_chats import child_side_chat_ids
+from core.foundation.db.models import ChatSession
+from core.chat.operations.attachment_snapshots import release_chat_snapshots
+from core.agent.mcp.chat_sessions import invalidate_chat
+from core.runs import control
+from core.workspace.projects.access import require_visible_project
 
 logger = logging.getLogger(__name__)
 
@@ -33,8 +44,6 @@ def session_to_dict(s) -> dict:
 
 def session_view_for_user(db: Session, s, user_id: str, level: str) -> dict:
     """Render a session for the current user, then let the edition extend it."""
-    from core.chat.edition import extend_session_view
-
     return extend_session_view(db, s, user_id, level, session_to_dict(s))
 
 
@@ -61,7 +70,7 @@ def list_chats(
     - -created_at - Most recently created first
     - created_at - Oldest created first
     """
-    chat_service = chat_services_ChatService_module.ChatService(db)
+    chat_service = ChatService(db)
 
     sessions, total, _total_pages = chat_service.list_sessions(
         user_id=user.user_id,
@@ -89,10 +98,8 @@ def create_chat(request, user=None, db=None):
 
     The session is automatically associated with the current authenticated user.
     """
-    chat_service = chat_services_ChatService_module.ChatService(db)
+    chat_service = ChatService(db)
     if request.project_id:
-        from core.projects.access import require_visible_project
-
         require_visible_project(db, user.user_id, request.project_id)
 
     session = chat_service.create_session(
@@ -116,7 +123,7 @@ def search_chats(q=..., scope="title", page=1, page_size=20, user=None, db=None)
 
     Returns sessions with match_type ("title" or "content") and matched_snippet for content matches.
     """
-    chat_service = chat_services_ChatService_module.ChatService(db)
+    chat_service = ChatService(db)
 
     results, total = chat_service.search_sessions(
         user_id=user.user_id,
@@ -140,7 +147,7 @@ def search_chats(q=..., scope="title", page=1, page_size=20, user=None, db=None)
 
 def get_chat(chat_id, user=None, db=None):
     """获取当前用户有权读取的会话详情。"""
-    chat_service = chat_services_ChatService_module.ChatService(db)
+    chat_service = ChatService(db)
 
     pair = chat_service.get_session_with_access(chat_id, str(user.user_id))
     if pair is None:
@@ -155,14 +162,39 @@ def get_chat(chat_id, user=None, db=None):
 
 def mark_chat_read(chat_id, message_id, user=None, db=None):
     """Mark the chat read up to ``message_id`` for the current user (never moves back)."""
-    from core.chat.read_state import mark_chat_read as mark
+    return success_response(data=read_state.mark_chat_read(db, str(user.user_id), chat_id, message_id))
 
-    return success_response(data=mark(db, str(user.user_id), chat_id, message_id))
+
+def _move_to_project(db: Session, session, user_id: str, project_id) -> Dict[str, Any]:
+    """Check the move and take the side chats along; returns the chat's own changed columns.
+
+    The messages stay as they are. The next turn reads the project from the chat, so it runs with
+    the new project's instructions, files and memory.
+    """
+    project = require_visible_project(db, user_id, project_id) if project_id else None
+    if control.get_active_run_for_chat(session.chat_id, user_id):
+        # The running turn still works in the old project's files.
+        raise HTTPException(status_code=409, detail="正在回答，请等回答结束后再移动")
+    fields = {"project_id": project_id or None, **project_move_fields()}
+    if session.message_count:
+        project_move.record(
+            db,
+            or_(
+                ChatSession.chat_id == session.chat_id,
+                ChatSession.parent_chat_id == session.chat_id,
+            ),
+            project.name if project else None,
+        )
+    db.query(ChatSession).filter(ChatSession.parent_chat_id == session.chat_id).update(
+        {"project_id": fields["project_id"], "updated_at": ChatSession.updated_at},
+        synchronize_session=False,
+    )
+    return fields
 
 
 def update_chat(chat_id, request, user=None, db=None):
     """更新当前用户有权修改的会话元信息。"""
-    chat_service = chat_services_ChatService_module.ChatService(db)
+    chat_service = ChatService(db)
     user_id = str(user.user_id)
 
     pair = chat_service.get_session_with_access(chat_id, user_id)
@@ -171,8 +203,6 @@ def update_chat(chat_id, request, user=None, db=None):
     _, level = pair
     # Serialize metadata merges and explicit renames. Refresh the identity-map
     # object under the lock so an older PATCH cannot clear a newer rename pin.
-    from core.db.models import ChatSession
-
     session = db.query(ChatSession).filter(
         ChatSession.chat_id == chat_id,
         ChatSession.deleted_at.is_(None),
@@ -183,8 +213,6 @@ def update_chat(chat_id, request, user=None, db=None):
     if request.metadata is not None and level != "admin":
         raise HTTPException(status_code=403, detail="会话元数据仅创建者可改")
 
-    from core.chat.edition import update_member_state
-
     pin_change, fav_change = request.pinned, request.favorite
     if pin_change is not None or fav_change is not None:
         # In a shared chat these belong to the member; otherwise to the chat, owner only.
@@ -194,6 +222,10 @@ def update_chat(chat_id, request, user=None, db=None):
             raise HTTPException(status_code=403, detail="非共享会话的置顶/收藏仅创建者可改")
 
     fields: Dict[str, Any] = {}
+    if "project_id" in request.model_fields_set and request.project_id != session.project_id:
+        if level != "admin":
+            raise HTTPException(status_code=403, detail="仅会话创建者可移动会话")
+        fields.update(_move_to_project(db, session, user_id, request.project_id))
     if request.title is not None:
         fields["title"] = request.title
     if pin_change is not None:
@@ -223,7 +255,7 @@ def update_chat(chat_id, request, user=None, db=None):
 
 def delete_chat(chat_id, user=None, db=None):
     """软删当前用户有权管理的会话。"""
-    chat_service = chat_services_ChatService_module.ChatService(db)
+    chat_service = ChatService(db)
     user_id = str(user.user_id)
 
     # First check whether the session is visible to the current user — return 404 if not, to avoid leaking its existence
@@ -235,8 +267,6 @@ def delete_chat(chat_id, user=None, db=None):
     if not can_delete_session(db, user_id, session):
         raise HTTPException(status_code=403, detail="共享会话仅创建者或项目管理员可删")
 
-    from core.chat.side_chats import child_side_chat_ids
-    from core.llm.mcp.chat_sessions import invalidate_chat
     # Soft-deleting the parent also soft-deletes its side chats (repository cascade).
     deleted_ids = [chat_id, *child_side_chat_ids(db, chat_id)]
     for deleted_id in deleted_ids:
@@ -246,9 +276,7 @@ def delete_chat(chat_id, user=None, db=None):
     # chat is already deleted, a failed cleanup only leaves storage behind.
     for deleted_id in deleted_ids:
         try:
-            from core.files.artifacts.chat_snapshots import release_chat_snapshots
-            from core.files.storage import get_storage
-            release_chat_snapshots(db, deleted_id, get_storage())
+            release_chat_snapshots(db, deleted_id, storage.get_storage())
         except Exception:
             db.rollback()
             logger.warning("Failed to release upload snapshots of chat %s", deleted_id, exc_info=True)

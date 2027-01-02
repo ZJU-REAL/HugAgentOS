@@ -1,15 +1,21 @@
 from types import SimpleNamespace
 
 import pytest
-from core.agent_runtime.skills import _build_skill_injection
+from core.agent.turn.preparation.skills import build_skill_injection
 from core.capabilities.catalog import resolver as catalog_resolver
 from core.capabilities.plugins import management as plugin_service
-from core.capabilities.skills import loader_factory as loader_factory_module
-from core.chat.operations.invocation import (
+from core.capabilities.skills.loading import loader_factory as loader_factory_module
+from core.chat.admission.invocation import (
     resolve_explicit_capability_invocation as _resolve_explicit_capability_invocation,
 )
 from core.chat.schemas import ChatRequest
-from core.db.models import AdminMcpServer, AdminSkill, CatalogOverride, InstalledPlugin, UserShadow
+from core.foundation.db.models import (
+    AdminMcpServer,
+    AdminSkill,
+    CatalogOverride,
+    InstalledPlugin,
+    UserShadow,
+)
 from fastapi import HTTPException
 
 
@@ -69,7 +75,7 @@ def _loader(skills: dict[str, str] | None = None, *, load_all_metadata=None):
 
 
 def test_explicit_resolution_uses_installation_not_enabled_switch(db_session, monkeypatch):
-    monkeypatch.setattr(catalog_resolver, "get_runtime_catalog", _runtime_catalog)
+    monkeypatch.setattr(catalog_resolver, "shared_runtime_catalog", _runtime_catalog)
     db_session.add(UserShadow(user_id="user-a", username="User A"))
     db_session.add_all([
         CatalogOverride(user_id="user-a", kind="skill", item_id="public-skill", enabled=False),
@@ -103,7 +109,7 @@ def test_explicit_resolution_uses_installation_not_enabled_switch(db_session, mo
 def test_public_skill_selection_prefers_current_users_private_install(db_session, monkeypatch):
     from core.capabilities.skills.installation import compute_install_id
 
-    monkeypatch.setattr(catalog_resolver, "get_runtime_catalog", _runtime_catalog)
+    monkeypatch.setattr(catalog_resolver, "shared_runtime_catalog", _runtime_catalog)
     private_id = compute_install_id("admin-disabled-skill", "user-a")
     db_session.add_all([
         _skill("admin-disabled-skill", "Global"),
@@ -116,7 +122,7 @@ def test_public_skill_selection_prefers_current_users_private_install(db_session
 
 
 def test_plugin_id_is_authoritative_and_unavailable_components_are_skipped(db_session, monkeypatch):
-    monkeypatch.setattr(catalog_resolver, "get_runtime_catalog", _runtime_catalog)
+    monkeypatch.setattr(catalog_resolver, "shared_runtime_catalog", _runtime_catalog)
     db_session.add(
         _plugin(
             "office@user-a", "office", "办公插件", owner="user-a",
@@ -140,7 +146,7 @@ def test_explicit_skill_missing_from_catalog_is_found_in_run_loader(monkeypatch)
     run_loader = _loader({"feishu-sync": "飞书表格一键同步"})
     monkeypatch.setattr(loader_factory_module, "get_skill_loader", lambda: catalog)
 
-    hint = _build_skill_injection({"skill_id": "feishu-sync", "skill_name": "飞书表格一键同步"}, loaders=[catalog, run_loader])
+    hint = build_skill_injection({"skill_id": "feishu-sync", "skill_name": "飞书表格一键同步"}, loaders=[catalog, run_loader])
     assert "/feishu-sync/SKILL.md" in hint["content"]
     assert "飞书表格一键同步" in hint["content"]
     assert "当前不可用" not in hint["content"]
@@ -148,7 +154,7 @@ def test_explicit_skill_missing_from_catalog_is_found_in_run_loader(monkeypatch)
 
 def test_unavailable_explicit_skill_is_named_to_the_model(monkeypatch):
     monkeypatch.setattr(loader_factory_module, "get_skill_loader", lambda: _loader())
-    hint = _build_skill_injection({"skill_id": "feishu-sync", "skill_name": "飞书表格一键同步"})
+    hint = build_skill_injection({"skill_id": "feishu-sync", "skill_name": "飞书表格一键同步"})
 
     assert "飞书表格一键同步" in hint["content"]
     assert "当前不可用" in hint["content"]
@@ -169,7 +175,7 @@ def test_client_declared_plugin_contents_are_rejected(fields, reason):
 
 
 def test_foreign_plugin_install_cannot_be_invoked(db_session, monkeypatch):
-    monkeypatch.setattr(catalog_resolver, "get_runtime_catalog", _runtime_catalog)
+    monkeypatch.setattr(catalog_resolver, "shared_runtime_catalog", _runtime_catalog)
     db_session.add(_plugin("office@user-b", "office", "办公插件", owner="user-b", skills=["public-skill"]))
     db_session.commit()
 
@@ -202,8 +208,8 @@ def test_installed_plugin_distinguishes_personal_enabled_from_hard_callability(d
 
 
 def test_explicit_disabled_connector_is_loaded_but_not_ambient(monkeypatch):
-    import core.capabilities.mcp.service as mcp_service
-    from core.llm.factory.tools import mcp_config as factory_mcp_config
+    import core.capabilities.mcp.configured_servers as mcp_service
+    from core.agent.assembly.tools import mcp_config as factory_mcp_config
 
     class FakeMcpService:
         def get_all_servers(self, enabled_only=True):
@@ -213,6 +219,6 @@ def test_explicit_disabled_connector_is_loaded_but_not_ambient(monkeypatch):
             return servers
 
     monkeypatch.setattr(mcp_service.McpServerConfigService, "get_instance", classmethod(lambda _cls: FakeMcpService()))
-    assert factory_mcp_config.effective_mcp_server_keys(None, None, enabled_mcp_ids=["installed-off"]) == ["installed-off"]
-    assert set(factory_mcp_config._filter_mcp_servers_by_keys(["installed-off"])) == {"installed-off"}
-    assert factory_mcp_config.effective_mcp_server_keys(None, None, enabled_mcp_ids=["enabled"]) == ["enabled"]
+    assert factory_mcp_config.effective_mcp_server_keys(enabled_mcp_ids=["installed-off"]) == ["installed-off"]
+    assert set(factory_mcp_config.filter_mcp_servers_by_keys(["installed-off"])) == {"installed-off"}
+    assert factory_mcp_config.effective_mcp_server_keys(enabled_mcp_ids=["enabled"]) == ["enabled"]

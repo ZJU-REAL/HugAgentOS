@@ -85,13 +85,13 @@ RUN pip install --no-cache-dir -r /opt/skill-deps/requirements-skills.txt || \
 
 # Preserve the canonical package layout without copying backend business code.
 COPY src/backend/core/__init__.py /app/core/__init__.py
-COPY src/backend/core/sandbox/__init__.py /app/core/sandbox/__init__.py
-COPY src/backend/core/sandbox/runner/ /app/core/sandbox/runner/
-COPY src/backend/core/sandbox/processes/__init__.py /app/core/sandbox/processes/__init__.py
-COPY src/backend/core/sandbox/workspace/__init__.py /app/core/sandbox/workspace/__init__.py
-COPY src/backend/core/sandbox/workspace/paths.py /app/core/sandbox/workspace/paths.py
-COPY src/backend/core/sandbox/processes/sessions.py /app/core/sandbox/processes/sessions.py
-COPY src/backend/core/sandbox/processes/deadlines.py /app/core/sandbox/processes/deadlines.py
+COPY src/backend/core/workspace/sandbox/__init__.py /app/core/workspace/sandbox/__init__.py
+COPY src/backend/core/workspace/sandbox/runner/ /app/core/workspace/sandbox/runner/
+COPY src/backend/core/workspace/sandbox/processes/__init__.py /app/core/workspace/sandbox/processes/__init__.py
+COPY src/backend/core/workspace/sandbox/path_rules/__init__.py /app/core/workspace/sandbox/path_rules/__init__.py
+COPY src/backend/core/workspace/sandbox/path_rules/paths.py /app/core/workspace/sandbox/path_rules/paths.py
+COPY src/backend/core/workspace/sandbox/processes/sessions.py /app/core/workspace/sandbox/processes/sessions.py
+COPY src/backend/core/workspace/sandbox/processes/deadlines.py /app/core/workspace/sandbox/processes/deadlines.py
 WORKDIR /app
 
 # Install the pdf-cli shim so the agent can call ``pdf-cli read …`` from bash
@@ -134,7 +134,7 @@ RUN mkdir -p /workspace /tmp/scripts && chown -R runner:runner /workspace /tmp/s
 USER runner
 EXPOSE 8900
 
-CMD ["python", "-m", "uvicorn", "core.sandbox.runner.server:app", "--host", "0.0.0.0", "--port", "8900"]
+CMD ["python", "-m", "uvicorn", "core.workspace.sandbox.runner.server:app", "--host", "0.0.0.0", "--port", "8900"]
 
 # Real launch detects driver/browser revision mismatches before delivery.
 COPY docker/sandbox/verify-browser-runtime.py /opt/verify-browser-runtime.py

@@ -9,7 +9,7 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
-from core.db.engine import SessionLocal
+from core.foundation.db.engine import SessionLocal
 from features.desktop.models import utc_now_iso
 from features.desktop.observability.projection import ingest
 from fastapi.routing import APIRoute

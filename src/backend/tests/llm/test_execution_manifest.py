@@ -5,7 +5,12 @@ from __future__ import annotations
 import json
 
 import pytest
-from core.harness.execution_manifest import CanonicalDocument, PromptManifestBuilder, stable_hash
+from core.foundation.harness.execution_manifest import (
+    CanonicalDocument,
+    EvidenceSource,
+    PromptManifestBuilder,
+    stable_hash,
+)
 
 
 def _tool_schema(*, enum_order=("fast", "safe")):
@@ -52,11 +57,7 @@ def _manifest(*, context=None, schema=None, base="You are a careful assistant.",
     )
     builder.add_tool_definition(
         schema or _tool_schema(),
-        origin="builtin",
-        trust="platform",
-        priority=100,
-        cache_class="stable",
-        version="1",
+        EvidenceSource(origin="builtin", trust="platform", priority=100, cache_class="stable"),
         permission_policy={"decision": "allow", "source": "jx_trusted"},
         recovery_policy={"strategy": "runtime_default"},
     )

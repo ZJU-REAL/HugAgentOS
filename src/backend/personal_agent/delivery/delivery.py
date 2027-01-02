@@ -15,8 +15,8 @@ import time
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
-from core.db.engine import SessionLocal
-from core.db.models import Artifact, ChatMessage
+from core.foundation.db.engine import SessionLocal
+from core.foundation.db.models import Artifact, ChatMessage
 from personal_agent import access
 from personal_agent.computer.sandbox import get_personal_sandbox_provider
 from personal_agent.context import AgentContext
@@ -31,7 +31,7 @@ def discard_unpublished(key):
         with SessionLocal() as db:
             if db.scalar(select(Artifact.artifact_id).where(Artifact.storage_key == key)):
                 return
-        from core.files.storage import get_storage
+        from core.workspace.files.storage import get_storage
         get_storage().delete(key)
     except Exception as exc:  # noqa: BLE001 - cleanup must preserve the original failure
         log.warning("Personal delivery upload cleanup failed (%s)", type(exc).__name__)
@@ -86,9 +86,9 @@ def _previous(ident, uid, state, message_id, request_hash):
         return _receipt(db, row, uid, request_hash) if row else None
 
 def _publish(ident, uid, state, message_id, artifact_id, request_hash, content, filename, mime, caption):
-    from core.db.personal_file_names import check_name
-    from core.files.artifacts.service import artifact_upload_key
-    from core.files.storage import get_storage
+    from core.foundation.db.personal.file_names import check_name
+    from core.workspace.files.artifacts.service import artifact_upload_key
+    from core.workspace.files.storage import get_storage
     from personal_agent.channels.channel_bridge import mark_for_delivery
     from personal_agent.conversation.conversations import task_chat
     from personal_agent.scheduling.schedules import is_unattended_run

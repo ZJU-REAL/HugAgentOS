@@ -13,7 +13,7 @@ Rules:
 """
 
 import pytest
-from core.infra.exceptions import BadRequestError, ResourceNotFoundError, ResourceOwnershipError
+from core.foundation.infra.exceptions import BadRequestError, ResourceNotFoundError, AccessDeniedError
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from features.${feature}.service import ${Feature}Service
@@ -38,9 +38,9 @@ def test_rejects_blank_name(service):
 
 def test_other_users_cannot_read_or_delete(service):
     item = service.create("user_a", "私有")
-    with pytest.raises(ResourceOwnershipError):
+    with pytest.raises(AccessDeniedError):
         service.get_owned(item.id, "user_b")
-    with pytest.raises(ResourceOwnershipError):
+    with pytest.raises(AccessDeniedError):
         service.delete(item.id, "user_b")
 
 
@@ -57,9 +57,9 @@ def test_soft_delete_hides_item(service):
 
 @pytest.fixture
 def client(db_session, monkeypatch):
-    from core.auth.backend import UserContext, get_current_user
-    from core.db.engine import get_db
-    from core.infra.exceptions import AppException
+    from core.foundation.auth.backend import UserContext, get_current_user
+    from core.foundation.db.engine import get_db
+    from core.foundation.infra.exceptions import AppException
     from features.${feature}.api.${feature}s import router
     from fastapi.responses import JSONResponse
     from tests.db_support import share_session

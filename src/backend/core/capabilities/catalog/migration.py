@@ -5,7 +5,8 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict
 
-from core.capabilities.catalog.common import _bucket_item_kind, _item
+from core.capabilities.catalog.items import bucket_item_kind, catalog_item
+from core.capabilities.constants import CATALOG_BUCKETS
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -20,8 +21,8 @@ def _coerce_item(item: Dict[str, Any], kind_bucket: str) -> Dict[str, Any]:
     config = item.get("config")
     detail = item.get("detail")
     icon = item.get("icon")
-    item_kind = str(item.get("kind", "")).strip() or _bucket_item_kind(kind_bucket)
-    return _item(
+    item_kind = str(item.get("kind", "")).strip() or bucket_item_kind(kind_bucket)
+    return catalog_item(
         item_id=item_id,
         kind=item_kind,
         name=name,
@@ -34,10 +35,7 @@ def _coerce_item(item: Dict[str, Any], kind_bucket: str) -> Dict[str, Any]:
     )
 
 
-_BUCKETS = ("skills", "agents", "mcp", "kb")
-
-
-def normalize(raw: Dict[str, Any]) -> Dict[str, Any]:
+def normalize(raw: Dict[str, Any], defaults: Dict[str, Any]) -> Dict[str, Any]:
     """The four-bucket catalog with every item in the canonical schema.
 
     Pure: the file is never rewritten here. A file without all four buckets
@@ -46,10 +44,10 @@ def normalize(raw: Dict[str, Any]) -> Dict[str, Any]:
     administrator write persists the current shape. The loader caches the
     result until the file changes, so this runs once per file version.
     """
-    if not all(k in raw for k in _BUCKETS):
-        return _migrate_legacy_shape(raw)
+    if not all(k in raw for k in CATALOG_BUCKETS):
+        return _migrate_legacy_shape(raw, defaults)
     out = dict(raw)
-    for key in _BUCKETS:
+    for key in CATALOG_BUCKETS:
         node = raw[key] if isinstance(raw[key], list) else []
         items = (_coerce_item(x, key) for x in node if isinstance(x, dict))
         out[key] = [item for item in items if item]
@@ -66,7 +64,7 @@ def _legacy_enabled(node: Any) -> Dict[str, bool]:
     }
 
 
-def _migrate_legacy_shape(raw: Dict[str, Any]) -> Dict[str, Any]:
+def _migrate_legacy_shape(raw: Dict[str, Any], defaults: Dict[str, Any]) -> Dict[str, Any]:
     """Rebuild a legacy-shaped catalog on top of the repository defaults.
 
     {
@@ -75,13 +73,10 @@ def _migrate_legacy_shape(raw: Dict[str, Any]) -> Dict[str, Any]:
       "mcp_server": {...}
     }
     """
-    from core.capabilities.catalog.loader import _default_catalog
-
-    out = _default_catalog()
-
+    out = dict(defaults)
     if agents := _legacy_enabled(raw.get("subagent")):
         out["agents"] = [
-            _item(
+            catalog_item(
                 item_id=sid, kind="subagent", name=sid,
                 description=f"Legacy migrated subagent: {sid}", enabled=enabled,
             )
@@ -89,7 +84,7 @@ def _migrate_legacy_shape(raw: Dict[str, Any]) -> Dict[str, Any]:
         ]
     if servers := _legacy_enabled(raw.get("mcp_server")):
         out["mcp"] = [
-            _item(
+            catalog_item(
                 item_id=mid, kind="mcp_server", name=mid,
                 description=f"Legacy migrated mcp server: {mid}", enabled=enabled,
                 config={"server": mid},

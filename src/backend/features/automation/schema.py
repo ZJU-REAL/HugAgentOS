@@ -22,7 +22,7 @@ def upgrade_queue(connection):
 
 
 def initialize_schema():
-    from core.db.engine import engine
+    from core.foundation.db.engine import engine
     with engine.begin() as connection:
         upgrade_queue(connection)
         upgrade_delivery_targets(connection)

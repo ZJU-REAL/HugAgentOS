@@ -19,7 +19,7 @@ TABLES = ("site_kv", "site_submissions")
 
 
 def upgrade():
-    from core.db.site_storage_retirement import retire_connection
+    from core.foundation.db.upgrades.site_storage_retirement import retire_connection
 
     directory = Path(
         os.environ.get(
@@ -36,7 +36,7 @@ def downgrade():
         raise RuntimeError("Set SITE_STORAGE_RESTORE_FILE to the verified retirement archive")
     manifest = json.loads(Path(filename).read_text(encoding="utf-8"))
     payload = manifest["tables"]
-    from core.db.site_storage_retirement import digest as _digest
+    from core.foundation.db.upgrades.site_storage_retirement import digest as _digest
 
     if manifest.get("revision") != "site05retire" or manifest.get("sha256") != _digest(payload):
         raise RuntimeError("Retired storage archive is invalid")

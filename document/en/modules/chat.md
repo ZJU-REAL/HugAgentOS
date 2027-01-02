@@ -60,32 +60,31 @@ API: `POST /v1/chats/{chat_id}/fork` accepts a required UUID `request_id`, optio
 ## End-to-end flow of one conversation
 
 ```
-Browser ── POST /v1/agents/responses (stream=true) ──▶ api/routes/v1/agent_responses.py::agent_response
-   │   1. _ensure_main_model_configured()   503 immediately if no main model
-   │   2. auth / chat-ownership checks / read user capabilities & memory flags
-   │   3. core/chat/context.py::build_runtime_context()  assemble workflow context
+Browser ── POST /v1/agents/responses (stream=true) ──▶ api/routes/v1/agent_responses.py
    ▼
-orchestration/chat_run_executor.py::start_run()
-   │   creates a ChatRun row + spawns a background asyncio.Task (decoupled from HTTP)
-   │   every chunk becomes an SSE event XADD'ed to Redis Stream jx:chat:run:{run_id}:events
+core/chat/admission/          check the main model, permissions and chat ownership, read user
+   │                          capabilities and memory flags, save the message, record the ChatRun
    ▼
-orchestration/workflow.py::astream_chat_workflow()
-   │   ├─ orchestration/memory_integration.py  non-blocking memory retrieval (bg task + budget)
-   │   ├─ core/capabilities/catalog/resolver.py      resolve enabled skills/mcp/kb for this request
-   │   ├─ core/llm/factory/build.py::create_agent_executor()
-   │   │     MCP pool + skill registration + file tools + system prompt + middlewares → Agent
-   │   ├─ core/llm/context/window_policy.py          trim history to the token budget
-   │   └─ orchestration/streaming.py::StreamingAgent.stream()
-   │         consumes agent.reply_stream(), coalesces 25 event kinds while preserving tool-argument deltas
+core/chat/worker/             a background task claims the ChatRun (decoupled from HTTP)
+   │                          every event goes to Redis Stream jx:chat:run:{run_id}:events
    ▼
-SSE follower: chat_run_executor.follow_run_as_sse()
+core/agent/turn/main_turn.py::astream_chat_workflow()
+   │   ├─ memory/             non-blocking memory retrieval (background task + budget)
+   │   ├─ preparation/        resolve mode, target and capabilities; load history to the token budget
+   │   ├─ core/agent/assembly/build.py::create_agent_executor()
+   │   │     capabilities → tools and MCP → system prompt → model → Agent
+   │   ├─ streaming/          drives StreamingAgent from core/agent/loop/streaming/:
+   │   │     consumes agent.reply_stream(), coalesces 25 event kinds, keeps tool-argument deltas
+   │   └─ wrap_up/            finish the turn, hand over to memory and evolution
+   ▼
+api/transports/run_sse.py     follows the event log
        XRANGE replay + XREAD tail → data: {...}\n\n → browser
-       (frontend parsing in src/frontend/src/hooks/useStreaming.ts + App.tsx)
+       (frontend parsing in src/frontend/src/hooks/chatStream/)
 ```
 
 ### Run decoupling and reconnect/resume
 
-Every sent message creates a `ChatRun` and a background task (`core/chat/runtime/`); events are written to a Redis Stream (`maxlen=5000`; the default TTL is the 7,200-second maximum human wait plus a 1,800-second recovery grace period). The HTTP connection is merely a *follower*, which enables:
+Every sent message creates a `ChatRun` and a background task (`core/chat/worker/`); events are written to a Redis Stream (`maxlen=5000`; the default TTL is the 7,200-second maximum human wait plus a 1,800-second recovery grace period). The HTTP connection is merely a *follower*, which enables:
 
 | Capability | Endpoint |
 |---|---|
@@ -150,27 +149,27 @@ A permission chip sits next to the project selector in the composer toolbar. It 
 | Approve for me | `auto` | Ordinary writes and edits pass silently; **destructive operations** (`DESTRUCTIVE_OPS`) and commands the local policy tagged `danger:<category>` still stop and ask |
 | Full access | `full` | No tool confirmation is ever raised |
 
-The vocabulary is declared once in `core/llm/tool_permissions/` (`APPROVAL_ASK` / `APPROVAL_AUTO` / `APPROVAL_FULL`), travels with the chat context into `PermissionRuntime`, and is the single criterion every tool confirmation gate consults. No preset does more than skip the *asking* — a hard deny from the local security policy still denies. Whether a given call counts as dangerous is recovered by `core/sandbox/permissions/models.py::danger_categories()` from the `danger:` prefix in the verdict reasons, never by matching prose. Legacy stored values (`standard`, `readonly`) fall back to the most conservative preset, `ask`.
+The vocabulary is declared once in `core/agent/tools/permissions/` (`APPROVAL_ASK` / `APPROVAL_AUTO` / `APPROVAL_FULL`), travels with the chat context into `PermissionRuntime`, and is the single criterion every tool confirmation gate consults. No preset does more than skip the *asking* — a hard deny from the local security policy still denies. Whether a given call counts as dangerous is recovered by `core/workspace/sandbox/permissions/models.py::danger_categories()` from the `danger:` prefix in the verdict reasons, never by matching prose. Legacy stored values (`standard`, `readonly`) fall back to the most conservative preset, `ask`.
 
 Trusted unattended entry points (channel bots, scheduled automation) take the `default_allow` branch and are unaffected by the preset.
 
-**The desktop client uses this same preset and no longer stores one of its own.** The former host permission preset (strict / standard / full, persisted in `local_grants.json` and exposed at `/v1/local/approval-mode`) has been removed entirely. The local execution policy is now derived from this preset by `core/services/local_grant_service.policy_for_gate(approval_mode)`: `full` allows everything, while `ask` / `auto` follow the user's per-category dispositions and the built-in defaults. The OS file-sandbox contract is declared per preset the same way (`LOCAL_CONFINEMENT_BY_MODE`): `ask` / `auto` prefer confinement and degrade with a warning when no runner exists, `full` explicitly opts out, and an unreadable local security configuration falls back to the `FAIL_CLOSED_MODE` sentinel, which demands confinement. What the desktop still keeps — authorized folders and per-category danger dispositions (`/v1/local/grants`, `/v1/local/policy`) — governs *which folders may be touched*, a separate concern, still reachable from the bottom of the chip's menu.
+**The desktop client uses this same preset and no longer stores one of its own.** The former host permission preset (strict / standard / full, persisted in `local_grants.json` and exposed at `/v1/local/approval-mode`) has been removed entirely. The local execution policy is now derived from this preset by `features/desktop/local/grants.policy_for_gate(approval_mode)`: `full` allows everything, while `ask` / `auto` follow the user's per-category dispositions and the built-in defaults. The OS file-sandbox contract is declared per preset the same way (`LOCAL_CONFINEMENT_BY_MODE`): `ask` / `auto` prefer confinement and degrade with a warning when no runner exists, `full` explicitly opts out, and an unreadable local security configuration falls back to the `FAIL_CLOSED_MODE` sentinel, which demands confinement. What the desktop still keeps — authorized folders and per-category danger dispositions (`/v1/local/grants`, `/v1/local/policy`) — governs *which folders may be touched*, a separate concern, still reachable from the bottom of the chip's menu.
 
-### Agent construction highlights (core/llm/factory/build.py)
+### Agent construction highlights (core/agent/assembly/build.py)
 
 `create_agent_executor()` is the shared factory for every mode (main chat, plan, batch, sub-agents, automation):
 
-- **MCP tools**: after the three-layer filter of catalog + per-user overrides + request context (see [Capability Center](catalog.md)), stable servers reuse the process-level connection pool (`core/llm/mcp/`); per-request servers (e.g. `retrieve_dataset_content`, which needs per-request HTTP headers) are spawned fresh; the user's self-added private MCP servers are merged in with owner isolation.
-- **Skills**: registered as AgentScope Agent Skills via `core/capabilities/skills/loader.py`, with `view_text_file` allow-listed to read SKILL.md files (see [Agent Skills](agent-skills.md)).
+- **MCP tools**: after the three-layer filter of catalog + per-user overrides + request context (see [Capability Center](catalog.md)), stable servers reuse the process-level connection pool (`core/agent/mcp/`); per-request servers (e.g. `retrieve_dataset_content`, which needs per-request HTTP headers) are spawned fresh; the user's self-added private MCP servers are merged in with owner isolation.
+- **Skills**: registered as AgentScope Agent Skills via `core/capabilities/skills/loading/loader.py`, with `view_text_file` allow-listed to read SKILL.md files (see [Agent Skills](agent-skills.md)).
 - **File / sandbox tools**: `bash`, `sandbox_put_artifact`, `sandbox_get_artifact` are always registered; Read/Edit/Write/Glob/Grep/Delete/Move/mkdir plus the MySpace tools are gated by `CODE_CAPABILITY_ENABLED`. As in pi's coding agent, Edit/Write need no prior Read: Edit only requires `old_string` to match uniquely (retrying with trailing whitespace and smart quotes/dashes normalized when the exact match fails), and Edit/Write on the same file run one at a time.
-- **Middlewares** (onion model, `core/llm/runtime/`): `DynamicModelMiddleware` (switches the model per chat_mode, see [Model Providers](model-providers.md)), `FileContextMiddleware` (injects uploaded/historical file context), `SteerMiddleware` (injects follow-ups after tool results and before the next reasoning round), `WorkspacePinHintMiddleware`, `FinishPinGuardMiddleware`.
+- **Hooks** (`core/agent/loop/hooks/` connects AgentScope callbacks to the common hooks in `core/foundation/harness/hooks.py`): choose the model per chat_mode (see [Model Providers](model-providers.md)), inject uploaded and historical file context, inject follow-ups after tool results and before the next reasoning round, hint at pinning files to the workspace, and check the finish.
 - **Context compression**: `CompactingAgent` routes the pre-turn, mid-turn, and post-turn trigger points through one persistent checkpoint engine and one Codex-style handoff prompt. `ContextConfig` remains only for tool-result limiting. Compaction uses the unified coordinator without a second framework summary fallback. Failure preserves the original context. If the final request still exceeds its budget, the run saves a checkpoint and pauses before calling the reply model.
 - **Permissions**: every registered tool gets a native `PermissionRule(ALLOW)` seed, preserving AgentScope's built-in dangerous-operation checks (no blanket BYPASS).
 - **Iteration caps**: main agent defaults to `max_iters=50`, isolated sub-agents to 10.
 
 ## SSE event types and payloads
 
-`core/llm/runtime/streaming.py::StreamingAgent` coalesces AgentScope 2.0 `reply_stream` events into internal events. Tiny tool-argument fragments are batched at 256 characters or 50ms, keeping them visible without recreating an SSE event storm. `workflow.py` and `chats.py::_stream_sse_response` enrich them with chat-level fields before they hit the wire. Events as the frontend sees them:
+`core/agent/loop/streaming/streaming_agent.py::StreamingAgent` coalesces AgentScope 2.0 `reply_stream` events into internal events. Tiny tool-argument fragments are batched at 256 characters or 50ms, keeping them visible without recreating an SSE event storm. `workflow.py` and `chats.py::_stream_sse_response` enrich them with chat-level fields before they hit the wire. Events as the frontend sees them:
 
 | `type` | Meaning | Key fields |
 |---|---|---|
@@ -215,9 +214,9 @@ data: {"type":"meta","route":"main","citations":[...],"usage":{"prompt_tokens":3
 data: [DONE]
 ```
 
-After `meta`, `chat_run_executor.py` persists the assistant message, backfills artifacts,
+After `meta`, `core/chat/worker/` persists the assistant message, backfills artifacts,
 and launches a background follow-up-question generator
-(`core/chat/followups.py`; results land in the message's
+(`core/chat/suggestions/followups.py`; results land in the message's
 `extra_data.follow_up_questions` and are fetched through
 `GET /v1/chats/{chat_id}/messages/{message_id}/followups`).
 
@@ -236,7 +235,7 @@ snapshot is persisted with the assistant message and is also available from
 
 Reasoning travels only on its own channel: the OpenAI-compatible
 `reasoning_content` or `reasoning` field and Responses reasoning items become separate thinking
-blocks at runtime (project code recognizes these fields only in `core/models/reasoning_fields.py`; history is handed back on the field probed into the model configuration, see [Model Providers](model-providers.md)), stream as `thinking` events (dropped when thinking is off; how thinking is turned off on the wire is the control probed per model, see [Model Providers](model-providers.md)) and
+blocks at runtime (project code recognizes these fields only in `core/models/thinking/reasoning_fields.py`; history is handed back on the field probed into the model configuration, see [Model Providers](model-providers.md)), stream as `thinking` events (dropped when thinking is off; how thinking is turned off on the wire is the control probed per model, see [Model Providers](model-providers.md)) and
 are stored in the `thinking` column. `content` holds only the answer; neither the
 backend nor the frontend parses `<think>` tags in it. The frontend places reasoning and tool
 calls in one process area and renders all visible body text as one continuous
@@ -266,9 +265,9 @@ Each canonical tool-result step is persisted before its display event, independe
 
 Citations make every fact in the answer traceable back to a specific tool result. Numbering authority belongs to a single backend source of truth — the model only **copies** ids, never computes them. The chain has four segments:
 
-1. **Anchor allocation & injection (backend middleware)**: `core/llm/runtime/` hooks AgentScope 2.0's `on_acting` and, before a tool result reaches the model, calls `core/llm/citations/hook.py` to extract → allocate → inject: each citable item gets a session-monotonic anchor id (`e1`, `e2`, … — unique across tools, calls, and turns; a new turn continues from the max anchor found in the chat's persisted messages), and `"cite_id": "e7"` is written into the result JSON in place (plain-text results get a trailing `[cite_id: e7]` line). **The allocator is bound to the agent instance** (`attach_allocator()` / `resolve_allocator()`), which is how the orchestrator and the middleware share one counter; the ContextVar is only a fallback for sub-agent chains, because `astream_chat_workflow` is an async generator whose context does not reach the task the agent actually runs in. Extraction degrades through four layers: tool-declared `__citations__` → the tool spec registry (`TOOL_SPECS` config: list paths + CN/EN field aliases) → a generic heuristic (unique dict-array field) → the whole result as one anchor. Operational tools (file writes, pin, etc. — `SKIP_TOOLS`) pass through untouched. Any exception passes the original result through — citations degrade, the conversation never breaks.
+1. **Anchor allocation & injection (backend hook)**: `core/agent/loop/hooks/` hooks AgentScope 2.0's `on_acting` and, before a tool result reaches the model, calls `core/agent/citations/hook.py` to extract → allocate → inject: each citable item gets a session-monotonic anchor id (`e1`, `e2`, … — unique across tools, calls, and turns; a new turn continues from the max anchor found in the chat's persisted messages), and `"cite_id": "e7"` is written into the result JSON in place (plain-text results get a trailing `[cite_id: e7]` line). **The allocator is bound to the agent instance** (`attach_allocator()` / `resolve_allocator()`), which is how the orchestrator and the middleware share one counter; the ContextVar is only a fallback for sub-agent chains, because `astream_chat_workflow` is an async generator whose context does not reach the task the agent actually runs in. Extraction degrades through four layers: tool-declared `__citations__` → the tool spec registry (`TOOL_SPECS` config: list paths + CN/EN field aliases) → a generic heuristic (unique dict-array field) → the whole result as one anchor. Operational tools (file writes, pin, etc. — `SKIP_TOOLS`) pass through untouched. Any exception passes the original result through — citations degrade, the conversation never breaks.
 2. **Prompt contract**: the system prompt (fallback file `prompts/prompt_text/default/system/40_format.system.md`; the active DB version is authoritative at runtime) needs only one tool-count-independent rule: copy the `cite_id` annotated in the result verbatim into `[anchor text](cite:e7)` (or `[来源](cite:e7)` at sentence end); never self-number.
-3. **Orchestration consumption**: each `tool_result` event calls `collect_citation_dicts()`, which fetches `CitationItem`s (`id` / `tool_name` / `tool_id` / `title` / `url` / `snippet` / `source_type` / `item_index`) from the allocator registry keyed by `tool_id`; when no allocator is installed (legacy replay paths) it falls back to the old offset extraction in `core/llm/citations/`. `source_type` values: CE ships `internet`, `knowledge_base`, and `database`; industry citation types such as `industry_news`, `ai_news`, `chain_info`, and `company_profile` are added by the Enterprise Edition (EE).
+3. **Orchestration consumption**: each `tool_result` event calls `collect_citation_dicts()`, which fetches `CitationItem`s (`id` / `tool_name` / `tool_id` / `title` / `url` / `snippet` / `source_type` / `item_index`) from the allocator registry keyed by `tool_id`; when no allocator is installed (legacy replay paths) it falls back to the old offset extraction in `core/agent/citations/`. `source_type` values: CE ships `internet`, `knowledge_base`, and `database`; industry citation types such as `industry_news`, `ai_news`, `chain_info`, and `company_profile` are added by the Enterprise Edition (EE).
 4. **Frontend rendering**: citations ride on `tool_result` and `meta` events and are persisted with the message (what is persisted is the annotated result, so replay/share shows the same numbering as generation). `components/citation/CitationMarkdownBlock.tsx` recognizes three marker forms in parallel — `[anchor text](cite:eN)` (rendered as a text link with a hover source card), `[[eN]]` (obsidian-style tolerance), and the legacy `[ref:tool_name-N]` (historical messages, rendered as a superscript badge). Tool cards show a matching `cite_id` chip on each item (`jx-tr-citeTag`), and tools without a dedicated renderer fall back to a generic list-card renderer.
 
 **Tool development convention**: a tool (in-house or MCP) that wants precise citation granularity should return a `__citations__` field in its JSON — `[{"title": "...", "url": "...", "snippet": "...", "source_type": "..."}, …]`, entries ordered to match the result body; the middleware adopts it verbatim and injects `cite_id` in place. Tools without the field fall back to registry config or heuristics — at worst the whole result becomes one anchor, so **every tool is citable by default**. See the citation-declaration section in [MCP tools](mcp-tools.md).
@@ -425,10 +424,10 @@ or no-longer-owned components are not restored.
 - **Autonomous main-agent dispatch**: when neither a structured `@` selection
   nor the strict natural-language command matches, the main agent can use the
   `call_subagent` tool registered by
-  `core/llm/subagents/tool.py`. Each child runs as a task on the parent's event
+  `core/agent/subagents/dispatch.py`. Each child runs as a task on the parent's event
   loop in an empty ContextVar context, with its own run-owned MCP sessions,
   then returns text for the main agent to integrate. At most
-  `SUBAGENT_MAX_CONCURRENT` (16, `core/llm/constants.py`) children run at once
+  `SUBAGENT_MAX_CONCURRENT` (16, `core/agent/constants.py`) children run at once
   per event loop across all chats; further dispatches wait for a free slot. This path supports parallel
   sub-agents, task decomposition, and cross-domain synthesis.
 
@@ -445,14 +444,14 @@ The "智能路由" (intent router) entry in the mode menu (`mode_slug=auto` on t
 - **UI card and persistence**: recognition start emits a `tool_call` event with `tool_name="intent_recognition"` and display name "用户意图识别"; the end emits a `tool_result` with `status="success"` whose `result` holds `mode_slug / mode_name / reason / confidence / source / switched / previous_mode_slug / candidates / latency_ms / fallback_cause` (`source` is one of `llm / kept / single_candidate / first_turn_sticky / fallback`). Both arrive before any model output. The card is stored like any tool record, so it survives a history reload, and the assistant message metadata also gets `intent_route`.
 - **Recovery, steer and handoff**: the verdict is written to the run context as `routed_mode_slug` / `intent_route` and copied into the run's recovery snapshot and request payload. Recovery, steer and handoff reuse it without recognizing again, and the task monitor shows the routed mode. Regenerate and edit-and-resend recognize again while the request is still `auto`; an explicitly selected mode is used as-is.
 
-Source: `core/chat/mode_router.py`, `core/chat/mode_route_decision.py` (domain rules), `core/agent_runtime/intent_routing.py` (recognition request and prefix reuse), `core/config/store/intent_router_options.py` (configuration).
+Source: `core/chat/modes/router.py`, `core/chat/modes/route_decision.py` (domain rules), `core/agent/turn/preparation/intent_routing.py` (recognition request and prefix reuse), `core/foundation/config/store/intent_router_options.py` (configuration).
 
 ## Evaluation gate (whether to ask the user to rate an answer)
 
-By default every evaluable answer shows the evaluation card (满意 / 需修改 / 不满意); only background runs such as scheduled and loop tasks are excluded (`core/chat/evaluation.py::is_evaluable`). With the evaluation gate on, each finished answer triggers one background call to a lightweight model asking whether the user should be asked to rate it: greetings and simple Q&A, repeated follow-ups in the same chat and intermediate process turns no longer show the card.
+By default every evaluable answer shows the evaluation card (满意 / 需修改 / 不满意); only background runs such as scheduled and loop tasks are excluded (`core/chat/evaluation/feedback.py::is_evaluable`). With the evaluation gate on, each finished answer triggers one background call to a lightweight model asking whether the user should be asked to rate it: greetings and simple Q&A, repeated follow-ups in the same chat and intermediate process turns no longer show the card.
 
 - **Switch**: `evaluation_gate.enable` (off by default) and `evaluation_gate.timeout_ms` (default 5000) in Config "System Config → 评价判定". When off, or when the configuration cannot be read, everything behaves as before: no model call, and stored gate results are ignored. Only answers produced after the switch is turned on are gated; older answers are not decided retroactively.
-- **Trigger**: inside the write that completes the turn, `core/chat/runtime/completion.py` calls `evaluation_gate.gate_expected` (switch on and the run evaluable; never for manual compaction). When it holds, the same write marks the message with `extra_data.evaluation_gate_pending = true`, and after the commit the background task is spawned next to follow-up generation without delaying the end of the stream. The spawn and the read-side `gating` list both rely on this one decision, so completions that take other paths (plan execution, plan generation, snapshot recovery) are never marked and never read as "gating".
+- **Trigger**: inside the write that completes the turn, `core/chat/worker/ending/completion.py` calls `evaluation_gate.gate_expected` (switch on and the run evaluable; never for manual compaction). When it holds, the same write marks the message with `extra_data.evaluation_gate_pending = true`, and after the commit the background task is spawned next to follow-up generation without delaying the end of the stream. The spawn and the read-side `gating` list both rely on this one decision, so completions that take other paths (plan execution, plan generation, snapshot recovery) are never marked and never read as "gating".
 - **Input**: rebuilt from the chat's stored history rather than by reusing the main request prefix. At completion the chat worker holds no agent object, the runtime has already shut the streaming agent down before yielding `meta`, and the stored answer may have been rewritten by the ontology output review, so the main request's prefix cannot be reproduced reliably. The input is the latest 30 user / assistant messages (no tool steps, the head of each message, more of the answer being judged), with earlier answers annotated "用户已评价：满意" or "已判定：无需评价" so repeated questions are recognised. The system prompt is the `evaluation_gate` prompt kind's principles plus the output format appended at runtime; when the request exceeds the model's window the oldest history is dropped first and this turn's question and answer always stay.
 - **Model**: the `evaluation_gate` role in model management; when unassigned, the conversation's actual main model (`model_provider_id`) is followed with thinking off. Usage is recorded in the run usage ledger with source `evaluation_gate`.
 - **Output and fallback**: the model outputs only `{"need_evaluation": true/false, "reason": "≤20 chars"}`, parsed leniently. A timeout, model error, unparsable output or tool call all count as "needs evaluation" (`source: "fallback"`, `cause` one of `timeout / model_error / parse_error / tool_call`); the conversation is never affected.
@@ -460,13 +459,13 @@ By default every evaluable answer shows the evaluation card (满意 / 需修改 
 - **Read side** (derived on read; nothing is written before the result): besides `items` / `excluded`, `GET /v1/chats/{chat_id}/feedback` returns `not_needed` (answers judged not worth rating: no card, but the user may still rate them and `POST` feedback accepts it) and `gating` (marked, completed answers without a result yet whose delivery time is within `timeout_ms + 10s`; the frontend holds the card back), plus `gate_enabled`, the switch state used for the response. Answers still without a result after that are treated as needing evaluation. Both lists are `[]` when the switch is off. `GET /v1/chats/evaluations/pending` does not remind about `not_needed` answers, nor about answers still being decided. In the task monitor such unrated answers get the state `not_needed` (无需评价): not pending, not default-adopted, not spot-check; they stay out of the spot-check pool's preferred tiers and out of the rating-rate denominator, which is returned as `quality.asked` (`data.quality.asked` and `data.overview.quality.asked` of `GET /v1/config/task-monitor/board`). Auxiliary model calls (evaluation gate, follow-ups, intent recognition) count toward the run's tokens but not toward its model calls, failures or retries, and do not raise its complexity tier.
 - **Write safety**: follow-ups and the gate merge their keys into the same message's `extra_data` almost at once after the turn; `ChatMessageRepository.update_extra_data` does a top-level merge in one atomic UPDATE (PostgreSQL `jsonb ||`, SQLite `json_set`), so neither drops the other's key. When the principles cannot be rendered or render empty, a warning is logged and the shipped `evaluation_gate.system.md` is used.
 
-Source: `core/chat/evaluation_gate.py` (domain rules and read-side lists), `core/agent_runtime/evaluation_gating.py` (background task and model call), `core/config/store/evaluation_gate_options.py` (configuration).
+Source: `core/chat/evaluation/gate.py` (domain rules and read-side lists), `core/chat/evaluation/gating.py` (background task and model call), `core/foundation/config/store/evaluation_gate_options.py` (configuration).
 
 ## Default mode and the mode-switching permission
 
 Administrators set two things per person in the permission editors (the "Chat experience" group of the role, team and user editors):
 
-- **Default mode** (`default_chat_mode`): the mode new conversations start in. Either 智能路由 or any enabled official mode; private modes cannot be assigned. The first layer that sets it wins (personal → role → team), and unset everywhere means Standard mode. When several roles or teams on one layer disagree, the most capable wins (智能路由 > standard > turbo > others by slug). Saving checks that the mode exists and is enabled (`core/chat/mode_policy.py::validate_default_mode`).
+- **Default mode** (`default_chat_mode`): the mode new conversations start in. Either 智能路由 or any enabled official mode; private modes cannot be assigned. The first layer that sets it wins (personal → role → team), and unset everywhere means Standard mode. When several roles or teams on one layer disagree, the most capable wins (智能路由 > standard > turbo > others by slug). Saving checks that the mode exists and is enabled (`core/chat/modes/policy.py::validate_default_mode`).
 - **Mode switching** (`can_switch_chat_mode`, on by default): when off, the composer's mode chip is locked to the default mode with a small lock, and the intent-recognition card no longer offers a rerun in another mode. The server calls `apply_mode_policy` on send, regenerate and edit-resend before project init (`/init` still forces Standard) and before assembly, replacing the request's `mode_slug` with the default, so the lock does not rely on the frontend. Migration `modeperm01` grants the bit to existing roles so users configured by role are not locked on upgrade.
 
 The effective default is always a mode the user can run: a disabled or missing mode, or 智能路由 without `can_use_intent_router` or with the system switch off, falls back to Standard (`effective_default_slug`). `GET /v1/chat-modes` returns `default_slug` and `can_switch` next to `modes`; the composer uses them to start new chats and to lock the chip.
@@ -507,7 +506,7 @@ recovery stay consistent.
 
 ## Oversized tool-result offloading
 
-`core/llm/context/offloader.py::SandboxOffloader` implements the AgentScope 2.0 `Offloader` protocol: when context compression or tool-result truncation happens, the overflow is no longer silently discarded — it is written into the sandbox at `/workspace/.offload/` (`tool_<id>.txt` / `context_<hash>.txt`), the framework appends the path to the model-facing `<system-reminder>`, and the model can read it back on demand via `Read` / `bash`. Mounted only when sandbox tools are enabled (`SANDBOX_TOOLS_ENABLED=true`, default on); write failures never raise and degrade to an explanatory message.
+`core/agent/context/offloader.py::SandboxOffloader` implements the AgentScope 2.0 `Offloader` protocol: when context compression or tool-result truncation happens, the overflow is no longer silently discarded — it is written into the sandbox at `/workspace/.offload/` (`tool_<id>.txt` / `context_<hash>.txt`), the framework appends the path to the model-facing `<system-reminder>`, and the model can read it back on demand via `Read` / `bash`. Mounted only when sandbox tools are enabled (`SANDBOX_TOOLS_ENABLED=true`, default on); write failures never raise and degrade to an explanatory message.
 
 ## Chat sharing
 
@@ -532,22 +531,22 @@ The same orchestration foundation also powers: response regeneration (`POST /v1/
 | Topic | Path |
 |---|---|
 | Chat routes / SSE egress | `src/backend/api/routes/v1/chats/__init__.py` |
-| Run decoupling / Redis Stream / resume | `src/backend/core/chat/runtime/`, `api/routes/v1/chat_runs.py` |
-| Streaming orchestration | `src/backend/core/agent_runtime/runner.py` |
-| Event mapping (reply_stream → SSE) | `src/backend/core/llm/runtime/streaming.py` |
+| Run decoupling / Redis Stream / resume | `src/backend/core/chat/worker/`, `api/routes/v1/chat_runs.py` |
+| Streaming orchestration | `src/backend/core/agent/turn/main_turn.py` |
+| Event mapping (reply_stream → SSE) | `src/backend/core/agent/loop/streaming/streaming_agent.py` |
 | Runtime context assembly | `src/backend/core/chat/context.py` |
-| Agent factory | `src/backend/core/llm/factory/build.py` |
-| Middlewares | `src/backend/core/llm/runtime/` (pure-function helpers in `core/harness/hooks.py`) |
-| Citation extraction | `src/backend/core/llm/citations/` |
-| Cross-chat references (cards / digests / paging) | `src/backend/core/chat/references.py` |
-| Cross-chat history tools | `src/backend/core/llm/tools/chat_history_tool.py` |
+| Agent factory | `src/backend/core/agent/assembly/build.py` |
+| Hooks | `src/backend/core/agent/loop/hooks/`, contract in `core/foundation/harness/hooks.py` |
+| Citation extraction | `src/backend/core/agent/citations/` |
+| Cross-chat references (cards / digests / paging) | `src/backend/core/chat/sessions/references.py` |
+| Cross-chat history tools | `src/backend/core/agent/tools/reading/chat_history_tool.py` |
 | Citation rendering | `src/frontend/src/utils/citations.ts`, `src/frontend/src/components/citation/` |
 | Plan mode | `src/backend/orchestration/plans/`, `api/routes/v1/plans.py` |
-| Sub-agent tool | `src/backend/core/llm/subagents/tool.py`, `edition_ee/routes/agents.py` |
+| Sub-agent tool | `src/backend/core/agent/subagents/dispatch.py`, `edition_ee/routes/agents.py` |
 | Title summarization / context compaction / window protection | `src/backend/core/models/completions/summarizer.py`, `compaction.py`, `core/chat/compaction/service.py`, `context_manager.py` |
-| Oversized-result offloading | `src/backend/core/llm/context/offloader.py` |
+| Oversized-result offloading | `src/backend/core/agent/context/offloader.py` |
 | Chat sharing | `src/backend/api/routes/v1/chat_shares.py` |
-| Follow-up generation | `src/backend/core/chat/followups.py` |
+| Follow-up generation | `src/backend/core/chat/suggestions/followups.py` |
 | Frontend stream parsing / follow-up queue | `src/frontend/src/hooks/chatStream.ts`, `useStreaming.ts`, `components/chat/QueuedMessageCard.tsx` |
 
 ### Desktop tool permissions and operation confirmation

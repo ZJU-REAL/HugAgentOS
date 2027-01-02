@@ -7,7 +7,7 @@ import logging
 import shutil
 from typing import Any, Dict
 
-from core.infra.time import utc_now
+from core.foundation.infra.time import utc_now
 from integrations.cli_connection.service import (
     CliConnectionService,
     build_device_status_dict,

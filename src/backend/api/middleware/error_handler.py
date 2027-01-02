@@ -2,8 +2,8 @@
 
 from fastapi import FastAPI, Request
 
-from core.infra.exceptions import AppException
-from core.infra.responses import error_response
+from core.foundation.infra.exceptions import AppException
+from core.foundation.infra.responses import error_response
 
 
 def setup_error_handlers(app: FastAPI) -> None:

@@ -5,21 +5,18 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional
 
-from core.harness.registry.marketplace_catalog import marketplace_catalog
-from core.infra.exceptions import BadRequestError
-from core.capabilities.plugins.management import admin_config as plugin_admin_config
-from core.capabilities.plugins.packaging.presentation import overlay_market_meta
-from core.capabilities.plugins.packaging.models import NormalizedPlugin, NormalizedSkill
-from core.capabilities.skills.installation import strip_frontmatter as _strip_frontmatter
-from sqlalchemy.orm import Session
 from core.capabilities.constants import SECRETS_FILENAME
+from core.capabilities.plugins.management import admin_config as plugin_admin_config
+from core.capabilities.plugins.packaging.models import NormalizedPlugin, NormalizedSkill
+from core.capabilities.plugins.packaging.presentation import overlay_market_meta
+from core.capabilities.skills.installation import strip_frontmatter
+from core.capabilities.skills.skill_spec import split_frontmatter
+from core.foundation.harness.registry.packages import marketplace_catalog, package_source
+from core.foundation.infra.exceptions import BadRequestError
+from core.foundation.infra.failures import record_best_effort_failure
+from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
-
-
-def _normalize_market_plugin(slug: str, db: Optional[Session]) -> NormalizedPlugin:
-    from core.harness.registry.package_sources import package_source
-    return package_source("marketplace").normalize(db, slug)
 
 
 def get_market_skill_exclusions(db: Optional[Session], slug: str) -> set:
@@ -33,7 +30,7 @@ def get_plugin_detail(slug: str, db: Optional[Session] = None) -> Dict[str, Any]
     Skills the admin removed from the marketplace (``PluginMarketSkillExclusion``)
     are not shown in the detail.
     """
-    np = _normalize_market_plugin(slug, db)
+    np = package_source("marketplace").normalize(db, slug)
     detail = normalized_to_detail(np, excluded=get_market_skill_exclusions(db, slug))
     overlay_market_meta(detail, marketplace_catalog().plugin_metadata(db, slug))
     return detail
@@ -46,7 +43,7 @@ def exclude_market_skill(
 
     Installed instances are untouched.
     """
-    raw_names = {s.name for s in _normalize_market_plugin(slug, db).skills}
+    raw_names = {s.name for s in package_source("marketplace").normalize(db, slug).skills}
     if skill_name not in raw_names:
         raise BadRequestError(message=f"技能 {skill_name!r} 不属于插件 {slug!r}")
     if marketplace_catalog().exclude_skill(db, slug, skill_name, created_by=created_by):
@@ -56,8 +53,6 @@ def exclude_market_skill(
 
 def _skill_component_preview(sk: NormalizedSkill) -> Dict[str, Any]:
     """Preview of a not-yet-installed skill: body instructions + file list for pre-install inspection."""
-    from core.capabilities.skills.registry import split_frontmatter
-
     desc = ""
     tags: List[str] = []
     try:
@@ -67,8 +62,9 @@ def _skill_component_preview(sk: NormalizedSkill) -> Dict[str, Any]:
         if isinstance(raw_tags, str) and raw_tags:
             tags = [x.strip() for x in raw_tags.replace("，", ",").split(",") if x.strip()]
     except Exception as fallback_error:  # noqa: BLE001
-        from core.infra.failures import record_best_effort_failure
-        record_best_effort_failure('core.capabilities.plugins.management.details:_skill_component_preview', fallback_error)
+        record_best_effort_failure(
+            "core.capabilities.plugins.management.details:_skill_component_preview", fallback_error
+        )
     return {
         "skill_id": sk.name,
         "name": sk.name,
@@ -76,15 +72,13 @@ def _skill_component_preview(sk: NormalizedSkill) -> Dict[str, Any]:
         "version": "",
         "tags": tags,
         "enabled": True,  # enabled by default after install (preview semantics)
-        "instructions": _strip_frontmatter(sk.skill_content),
+        "instructions": strip_frontmatter(sk.skill_content),
         "files": sorted(k for k in sk.extra_files if k != SECRETS_FILENAME),
         "has_secrets": False,
     }
 
 
-def normalized_to_detail(
-    np: NormalizedPlugin, *, excluded: Optional[set] = None
-) -> Dict[str, Any]:
+def normalized_to_detail(np: NormalizedPlugin, *, excluded: Optional[set] = None) -> Dict[str, Any]:
     excluded = excluded or set()
     return {
         "slug": np.slug,
@@ -95,7 +89,7 @@ def normalized_to_detail(
         "icon": np.icon,
         "kind": np.kind,
         "required_secrets": np.required_secrets,
-        "admin_config": plugin_admin_config._admin_config_view(np.admin_config, with_values=False),
+        "admin_config": plugin_admin_config.admin_config_view(np.admin_config, with_values=False),
         "connection": np.connection,
         "skills": [_skill_component_preview(s) for s in np.skills if s.name not in excluded],
         "mcp": [

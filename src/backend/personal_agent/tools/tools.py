@@ -1,16 +1,16 @@
 """Explicit Personal Agent tool surface; all targets derive from authenticated task."""
-from core.llm.factory.tools.definitions import function_tool
+from core.agent.assembly.tools.definitions import function_tool
 
 from personal_agent.tasks.guards import owned_task
 from personal_agent.tools.responses import response
 
 from agentscope.tool._response import ToolChunk
-from core.db.engine import SessionLocal
+from core.foundation.db.engine import SessionLocal
 from sqlalchemy import select
-from core.db.models import ChatMessage
+from core.foundation.db.models import ChatMessage
 
 from personal_agent.models import PersonalAgent, PersonalWorkItem
-from core.db.threads import off_loop
+from core.foundation.db.threads import off_loop
 from personal_agent.constants import PROACTIVE_OUTPUT_CHARS, SESSION_OUTPUT_CHARS
 from personal_agent.tools.task_files import build_file_tools
 

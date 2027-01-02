@@ -3,7 +3,7 @@ import json
 import re
 import uuid
 from typing import Optional
-from core.infra.budget_search import largest_fitting
+from core.foundation.infra.text.text_bounds import largest_fitting
 from features.knowledge import parser_tokens, parser_types
 from features.knowledge.constants import RECURSIVE_SEPARATORS
 

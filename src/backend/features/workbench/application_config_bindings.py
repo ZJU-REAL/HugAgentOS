@@ -3,8 +3,8 @@ from features.workbench import origin
 from features.workbench.external import fail
 from features.workbench.plugin_catalog import application_key
 from features.workbench.protocol import validate_contributions
-from core.db.models import InstalledPlugin, UserShadow
-from core.capabilities.plugins.resources.installation import Installation
+from core.foundation.db.models import InstalledPlugin, UserShadow
+from core.capabilities.plugin_resources.installation import Installation
 from core.capabilities.plugins.packaging.runtime_assets import materialize
 
 def selections(db, actor):

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from core.infra.model_output import extract_first_json_object, parse_strict_json
+from core.foundation.infra.text.json_output import extract_first_json_object, parse_strict_json
 
 
 @pytest.mark.parametrize(

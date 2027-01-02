@@ -2,7 +2,7 @@
 
 Replace ${Feature}, ${feature} with actual names.
 
-Contract (core/harness/registry/__init__.py::load_extensions, features/__init__.py):
+Contract (core/foundation/harness/registry/__init__.py::load_extensions, features/__init__.py):
   - NAME: str                      module name used in logs and is_enabled()
   - setup() -> bool                called once at startup; register hooks/routers/workers and return True,
                                    or register nothing and return False when switched off (env flag etc.)
@@ -14,7 +14,7 @@ Contract (core/harness/registry/__init__.py::load_extensions, features/__init__.
   - models.py is imported for every INSTALLED_FEATURES entry regardless of setup() — schema registration
     must not depend on runtime switches
 
-Core never imports a feature's implementation: features call core.harness.registry.* to plug in.
+Core never imports a feature's implementation: features call core.foundation.harness.registry.* to plug in.
 """
 
 import os
@@ -31,7 +31,7 @@ def setup() -> bool:
         return False
     # Routes that must disappear when the module is off are mounted here instead of CE_ROUTERS.
     # Always-on routes go into api/routes/v1/__init__.py::CE_ROUTERS (ordering is explicit there).
-    from core.harness.registry import register_router
+    from core.foundation.harness.registry import register_router
     from features.${feature}.api.${feature}s import router
 
     register_router(router)  # optional policy_key="content_admin" etc. applies the EE edition gate

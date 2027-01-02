@@ -3,8 +3,8 @@ from features.desktop.bridge import identity as bridge_identity
 
 import httpx
 import pytest
-from core.db.models import UserShadow
-from core.infra.exceptions import AccessDeniedError, BadRequestError
+from core.foundation.db.models import UserShadow
+from core.foundation.infra.exceptions import AccessDeniedError, BadRequestError
 from integrations.channels import desktop_worker as worker
 from tests.integrations.channels.bot_support import mock_http
 from tests.integrations.channels.test_channel_desktop_relay_api import api, create_local, enqueue  # noqa: F401
@@ -76,7 +76,7 @@ async def test_malformed_success_does_not_publish_device_grant(api, cloud, monke
 
 @pytest.mark.parametrize("payload", [None, [], {}, {"binding_id": "a", "device_id": "other", "device_name": "PC"}])
 async def test_invalid_registration_is_not_saved(api, cloud, monkeypatch, payload):
-    from core.db.models import ContentBlock
+    from core.foundation.db.models import ContentBlock
     from sqlalchemy import select
 
     mock_http(monkeypatch, lambda request: httpx.Response(200, json={"code": 10000, "data": payload}))
@@ -87,7 +87,7 @@ async def test_invalid_registration_is_not_saved(api, cloud, monkeypatch, payloa
 
 
 async def test_account_switch_rejects_late_registration(api, cloud, monkeypatch):
-    from core.harness.capability_errors import CloudUnavailable
+    from core.foundation.harness.capability_errors import CloudUnavailable
     active = [cloud]
     monkeypatch.setattr(bridge_identity, "get_state", lambda: active[0])
 
@@ -130,7 +130,7 @@ async def test_network_failure_returns_retryable_message(api, cloud, monkeypatch
 
 
 async def test_other_account_cannot_bind_device_grant_over_http(api, cloud):
-    from core.auth.backend import UserContext, get_current_user
+    from core.foundation.auth.backend import UserContext, get_current_user
 
     client, factory, _ = api
     grant = await worker.prepare_binding("owner")

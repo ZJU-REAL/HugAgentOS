@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import asyncio
 
-import core.chat.runtime.recovery as recovery
-import core.db.engine as engine
+from core.chat.worker.recovery import orphan_runs
+import core.foundation.db.engine as engine
 from core.runs import constants as run_constants
 import core.runs.ownership as ownership
 import core.runs.watchdog as watchdog
-from core.db.threads import run_db
-from core.infra.logging import get_logger
+from core.foundation.db.threads import run_db
+from core.foundation.infra.logging import get_logger
 
 logger = get_logger(__name__)
 
@@ -26,7 +26,7 @@ async def run_stale_reaper_loop() -> None:
         try:
             await asyncio.sleep(run_constants.RUN_RECOVERY_INTERVAL_SEC)
             await run_db(ownership.release_abandoned_writers)
-            await recovery.recover_orphan_runs()
+            await orphan_runs.recover_orphan_runs()
             if loop.time() >= next_reap_at:
                 next_reap_at = loop.time() + run_constants.STALE_REAPER_INTERVAL_SEC
                 await watchdog.reap_stale_runs()

@@ -6,7 +6,7 @@ HugAgentOS 的系统提示词不是写死的字符串，而是一套**DB 优先�
 
 ## 装配机制（prompts/prompt_runtime.py）
 
-`build_system_prompt(config, ctx)` 是主智能体系统提示词的唯一入口，由 `core/llm/factory/build.py` 在每次建 agent 时调用。装配优先级：
+`build_system_prompt(config, ctx)` 是主智能体系统提示词的唯一入口，由 `core/agent/assembly/build.py` 在每次建 agent 时调用。装配优先级：
 
 ```
 1. 版本池激活版本           prompt_pool_active 指向的 kind="system" 版本（prompt_pool_versions 行）
@@ -29,7 +29,7 @@ src/backend/prompts/prompt_text/default/system/
 └── 40_format.system.md        # 输出格式 + [ref:工具名-N] 引用规范
 ```
 
-在 base prompt 之后，运行时还会按上下文追加动态段：工具与技能说明（`_TOOLS_AND_SKILLS_NOTICE`）、轻量知识库目录（`prompts/kb_lite_section.py`）、项目模式段（`prompts/project_section.py`，仅项目对话注入）、代码执行段与批量模式提示（由 `factory/build.py` 追加）、子智能体路由表（`core/llm/subagents/tool.py::build_subagent_prompt_section`）。
+在 base prompt 之后，运行时还会按上下文追加动态段：工具与技能说明（`_TOOLS_AND_SKILLS_NOTICE`）、轻量知识库目录（`prompts/kb_lite_section.py`）、项目模式段（`prompts/project_section.py`，仅项目对话注入）、代码执行段与批量模式提示（由 `core/agent/assembly/` 追加）、子智能体路由表（`core/agent/subagents/prompts.py::build_subagent_prompt_section`）。
 
 ### 缓存设计
 
@@ -48,7 +48,7 @@ src/backend/prompts/prompt_text/default/system/
 
 ### 执行 Manifest 与运行时绑定
 
-Agent 真正开始执行前，`core/harness/execution_manifest.py::PromptManifestBuilder` 会记录最终请求面。每个有序 PromptSection 都带 `id`、来源、信任级、优先级、缓存类别、预算、token 估算、内容哈希和版本；每个最终 ToolDefinition 同样对名称、完整描述、canonical 参数 schema、权限策略和恢复策略生成稳定哈希。工具定义按稳定 id 排序，提示词分段则保持刻意设计的前缀顺序。
+Agent 真正开始执行前，`core/foundation/harness/execution_manifest.py::PromptManifestBuilder` 会记录最终请求面。每个有序 PromptSection 都带 `id`、来源、信任级、优先级、缓存类别、预算、token 估算、内容哈希和版本；每个最终 ToolDefinition 同样对名称、完整描述、canonical 参数 schema、权限策略和恢复策略生成稳定哈希。工具定义按稳定 id 排序，提示词分段则保持刻意设计的前缀顺序。
 
 Builder 最终产出 `prompt_hash`、`prompt_manifest_hash`、`tool_manifest_hash`、`context_hash` 和统一的 `aggregate_hash`。Manifest 构建与 AgentScope 模型请求共用同一份 run-scoped 工具/技能冻结快照，因此“记录的请求面”和“实际发送的请求面”不会错位；渐进式插件激活会让旧快照失效，并在下一次模型调用前发布明确递增的 `surface_generation`。
 
@@ -58,15 +58,15 @@ Runtime Binder 把这份脱敏 Manifest 挂到本轮递归不可变的 Asset Bun
 
 ### 统一 Context IR
 
-每次模型调用前，`core/llm/context/ir.py` 都会把最终上下文统一转换成不可变的 `ContextItem`。用户输入、助手历史、账户身份、冻结记忆、项目/文件材料、附件、工具调用与结果、压缩摘要、执行中追加指令、Harness 系统提醒，都会携带机器可读的 `kind`、来源、信任级、可见性、优先级、单项预算、截断策略、内容引用/哈希、缓存类别和创建顺序。为兼容模型，记忆和对话中途的提醒仍可渲染成 `user` role，但系统不再靠 XML 标签或 role 猜测它们是谁说的。
+每次模型调用前，`core/agent/context/assembler.py` 都会把最终上下文统一转换成不可变的 `ContextItem`。用户输入、助手历史、账户身份、冻结记忆、项目/文件材料、附件、工具调用与结果、压缩摘要、执行中追加指令、Harness 系统提醒，都会携带机器可读的 `kind`、来源、信任级、可见性、优先级、单项预算、截断策略、内容引用/哈希、缓存类别和创建顺序。为兼容模型，记忆和对话中途的提醒仍可渲染成 `user` role，但系统不再靠 XML 标签或 role 猜测它们是谁说的。
 
 `ContextAssembler` 使用确定性顺序，并设置明确的消息预算：模型窗口先预留 15% 给响应，再扣除最终工具 schema 的 canonical token 预算。关键系统规则和当前用户指令不会被低可信内容挤掉；可选内容按优先级选择；文本和工具输出按声明的头尾保留策略截断；工具调用与对应结果则作为一个整体保留、缩短或排除。脱敏 Context Manifest 会逐项说明“纳入、截断、排除”及原因，不保存正文；其哈希会进入本次请求的 `context_hash` 与 `aggregate_hash`，再重新绑定到该 run 的 Asset Bundle。
 
-`core/llm/context/adapter.py::AgentScopeContextAdapter` 是 Context IR 与 AgentScope 消息之间唯一的转换入口。持久化会话中的来源元数据可在历史回放时保留，最终模型 role 和 SSE 行为继续兼容。`ManifestBoundAgent` 会在 run-scoped 工具/技能请求面冻结后，通过公开的 `Agent.reply` 链路完成最终装配。
+`core/agent/context/messages/adapter.py::AgentScopeContextAdapter` 是 Context IR 与 AgentScope 消息之间唯一的转换入口。持久化会话中的来源元数据可在历史回放时保留，最终模型 role 和 SSE 行为继续兼容。`ManifestBoundAgent` 会在 run-scoped 工具/技能请求面冻结后，通过公开的 `Agent.reply` 链路完成最终装配。
 
 ## 提示词版本池（prompt_pool_*）
 
-版本池把多套提示词按行存进三张表，服务层为 `core/llm/prompt_versions.py`（读写下沉在 `core/llm/prompt_storage.py`）：
+版本池把多套提示词按行存进三张表，服务层为 `core/agent/prompt_pool/versions.py`（读写下沉在 `core/agent/prompt_pool/storage.py`）：
 
 | 表 | 内容 |
 |---|---|
@@ -77,13 +77,13 @@ Runtime Binder 把这份脱敏 Manifest 挂到本轮递归不可变的 Asset Bun
 并发保存规则：
 
 - **只写自己的行**：保存一个版本只更新它在 `prompt_pool_versions` 的那一行；改 A 版本不会碰 B 版本、激活关系或自定义 kind，不同管理员同时保存不同版本互不影响。
-- **过期保存自动合并**：编辑器保存时带上加载时的副本（`base`）和 `revision`。该版本期间被他人保存过，服务端（`core/llm/prompt_merge.py`、`prompt_storage.save_merged`）按分段三方合并，两边都改过的分段再逐行合并；只有两边改了同一行时，后保存者的内容生效，另一份文本保留为新版本 `<id>-conflict-<时间>`（名称带「冲突副本」），并以提示形式告知编辑器。期间被删除的版本按保存的内容重建。编辑器不会被拦住，也不写冲突标记。不带 `revision` / `base` 的调用（脚本、旧客户端）直接写入。
+- **过期保存自动合并**：编辑器保存时带上加载时的副本（`base`）和 `revision`。该版本期间被他人保存过，服务端（`core/agent/prompt_pool/merge.py`、`prompt_storage.save_merged`）按分段三方合并，两边都改过的分段再逐行合并；只有两边改了同一行时，后保存者的内容生效，另一份文本保留为新版本 `<id>-conflict-<时间>`（名称带「冲突副本」），并以提示形式告知编辑器。期间被删除的版本按保存的内容重建。编辑器不会被拦住，也不写冲突标记。不带 `revision` / `base` 的调用（脚本、旧客户端）直接写入。
 - **分段编辑合并**：对单个 part 的编辑 / 排序 / 种子补段，会在行锁内重新读取最新 parts 后只改目标 part，不会带回编辑器里的旧副本。
 - **409 仅用于创建**：创建 id 已存在的版本返回 HTTP 409；保存既有版本不再返回 409。
 - **种子补段只补“从未提供过”的段**：`seed_from_filesystem()` 只把默认版本从未被提供过的内置 md 分段补进去（已提供过的 part id 记在 `prompt_pool_versions.seeded_part_ids`），因此管理员删掉的内置分段会保持删除；管理台的 GET 请求也不再写库。
 - **激活版本不可删**：删除激活中的版本被外键拒绝；需先激活其他版本。
 
-旧版把整个版本池存在单行 `ContentBlock(id="prompt_versions")`（payload `{active, versions, custom_kinds}`）、每次整文档重写。升级时**一次性转换**为上述三张表：FULL 走迁移 `promptpool01`，CE 走 `ce_0055`，SQLite 在启动 schema reconcile（`core/db/engine.py`）里执行；转换逻辑集中在 `core/db/prompt_pool_upgrade.py`，旧行转换后不再被读取。跨环境快照仍沿用旧文档形态 `{active, versions, custom_kinds}`（见下文「跨环境迁移」）。
+旧版把整个版本池存在单行 `ContentBlock(id="prompt_versions")`（payload `{active, versions, custom_kinds}`）、每次整文档重写。升级时**一次性转换**为上述三张表：FULL 走迁移 `promptpool01`，CE 走 `ce_0055`，SQLite 在启动 schema reconcile（`core/foundation/db/engine.py`）里执行；转换逻辑集中在 `core/foundation/db/upgrades/prompt_pool_upgrade.py`，旧行转换后不再被读取。跨环境快照仍沿用旧文档形态 `{active, versions, custom_kinds}`（见下文「跨环境迁移」）。
 
 - **六类 kind**（`VALID_KINDS`）：`system`（主智能体）、`code_exec`（代码执行能力段）、`distillation`（技能蒸馏）、`plan_mode`（计划模式）、`subagents`（平台默认探索员 / 执行员 / 审查员的独立提示词）、`turbo`（极速模式独立提示词）。
 - 每个版本含 `(kind, id, name, description, parts[])`，part 即 `{part_id, display_name, content, sort_order, is_enabled}`。
@@ -110,12 +110,12 @@ Runtime Binder 把这份脱敏 Manifest 挂到本轮递归不可变的 Asset Bun
 
 | kind | 运行时消费方 | 解析顺序 |
 |---|---|---|
-| `code_exec` | `factory/build.py` 在 `CODE_CAPABILITY_ENABLED=true` 时把该段（代码能力提示词）拼到 system prompt 尾部；单一真源为 `prompt_version_service.render_code_capability_segment()`，管理台 preview 同源 | DB 激活版本 → `prompts/prompt_text/code_exec/system/*.system.md` |
+| `code_exec` | `core/agent/assembly/` 在 `CODE_CAPABILITY_ENABLED=true` 时把该段（代码能力提示词）拼到 system prompt 尾部；单一真源为 `core/agent/prompt_pool/rendering.py`，管理台 preview 同源 | DB 激活版本 → `prompts/prompt_text/code_exec/system/*.system.md` |
 | `distillation` | 技能蒸馏（`features/distillation/`，把对话轨迹蒸馏为可复用技能） | DB 激活版本 → `prompts/prompt_text/distillation/skill_distiller.system.md` |
 | `plan_mode` | 计划模式生成子智能体（`orchestration/plans/`） | DB `plan_mode` 激活版本 → 旧版 system 版本的 `system/90_plan_mode` 分段 → `prompts/prompt_text/plan_mode/plan_mode.system.md` → 硬编码兜底 |
-| `turbo` | 极速模式（对话模式选「极速」时，`factory/build.py` 以该提示词**整体替换**主系统提示词）。工具集由 Config「系统配置 → 极速模式」动态配置（`turbo.mcp_server_ids`，默认联网搜索/网页抓取/知识库检索三件套，**独立于能力目录的启停**）；用户显式呼唤的技能 / @子智能体 / 插件可临时入场（`turbo.manual_invoke_enable`）；迭代上限可配（`turbo.max_iters`，默认 4）。单一真源为 `prompt_version_service.render_turbo_system_prompt()` | DB `turbo` 激活版本 → `prompts/prompt_text/turbo/turbo.system.md` → 硬编码兜底 |
-| `intent_router` | 用户意图识别（智能路由 `mode_slug=auto` 每轮识别时追加在主请求末尾的策略正文：判断原则 + 「智能保持」原则）。候选清单、当前模式和只输出 JSON 的要求由 `core/chat/mode_route_decision.py` 运行时拼在后面 | DB `intent_router` 激活版本 → `prompts/prompt_text/intent_router/intent_router.system.md` |
-| `evaluation_gate` | 回答评价判定（评价判定开启时，每条回答完成后判断要不要请用户评价的判断原则）。本会话已评价 / 已判定过的回答标注和只输出 JSON 的要求由 `core/chat/evaluation_gate.py` 运行时追加 | DB `evaluation_gate` 激活版本 → `prompts/prompt_text/evaluation_gate/evaluation_gate.system.md` |
+| `turbo` | 极速模式（对话模式选「极速」时，`core/agent/assembly/` 以该提示词**整体替换**主系统提示词）。工具集由 Config「系统配置 → 极速模式」动态配置（`turbo.mcp_server_ids`，默认联网搜索/网页抓取/知识库检索三件套，**独立于能力目录的启停**）；用户显式呼唤的技能 / @子智能体 / 插件可临时入场（`turbo.manual_invoke_enable`）；迭代上限可配（`turbo.max_iters`，默认 4）。单一真源为 `prompt_version_service.render_turbo_system_prompt()` | DB `turbo` 激活版本 → `prompts/prompt_text/turbo/turbo.system.md` → 硬编码兜底 |
+| `intent_router` | 用户意图识别（智能路由 `mode_slug=auto` 每轮识别时追加在主请求末尾的策略正文：判断原则 + 「智能保持」原则）。候选清单、当前模式和只输出 JSON 的要求由 `core/chat/modes/route_decision.py` 运行时拼在后面 | DB `intent_router` 激活版本 → `prompts/prompt_text/intent_router/intent_router.system.md` |
+| `evaluation_gate` | 回答评价判定（评价判定开启时，每条回答完成后判断要不要请用户评价的判断原则）。本会话已评价 / 已判定过的回答标注和只输出 JSON 的要求由 `core/chat/evaluation/gate.py` 运行时追加 | DB `evaluation_gate` 激活版本 → `prompts/prompt_text/evaluation_gate/evaluation_gate.system.md` |
 | `automation_task` | 定时任务（定时任务自动触发的主智能体在挂载 `list_task_history` 工具时追加；用户追问、子智能体和循环任务都不带） | DB `automation_task` 激活版本 → `prompts/prompt_text/automation_task/automation_task.system.md` |
 
 子智能体不走版本池整版拼装：`prompt_runtime.py::build_subagent_system_prompt()` 以用户自定义 `system_prompt` 为核心，复用激活版本（或文件）的 `20_tools_policy` / `65_citations` / `60_format` 分段组装，详见 [对话与智能体编排](chat.md)。
@@ -149,12 +149,12 @@ Runtime Binder 把这份脱敏 Manifest 挂到本轮递归不可变的 Asset Bun
 | 运行时装配 + 缓存 | `src/backend/prompts/prompt_runtime.py` |
 | Provider（filesystem/inline/minimal） | `src/backend/prompts/provider.py` |
 | 配置（provider/parts/PROMPT_DIR） | `src/backend/prompts/prompt_config.py`，`prompts/config/default.json` |
-| 版本池服务 | `src/backend/core/llm/prompt_versions.py`，`core/llm/prompt_storage.py` |
-| 保存合并 | `src/backend/core/llm/prompt_merge.py` |
-| 版本池表模型 | `src/backend/core/db/models/prompt_pool.py` |
-| 旧文档 → 行转换 | `src/backend/core/db/prompt_pool_upgrade.py`，迁移 `alembic/versions/promptpool01_prompt_pool_rows.py`（CE：`ce_0055_prompt_pool_rows.py`） |
+| 版本池服务 | `src/backend/core/agent/prompt_pool/versions.py`，`core/agent/prompt_pool/storage.py` |
+| 保存合并 | `src/backend/core/agent/prompt_pool/merge.py` |
+| 版本池表模型 | `src/backend/core/foundation/db/models/prompt_pool.py` |
+| 旧文档 → 行转换 | `src/backend/core/foundation/db/upgrades/prompt_pool_upgrade.py`，迁移 `alembic/versions/promptpool01_prompt_pool_rows.py`（CE：`ce_0055_prompt_pool_rows.py`） |
 | 管理台路由 | `src/backend/api/routes/v1/prompt_management.py` |
-| 迁移接口（export/import） | `src/backend/api/routes/v1/content.py`，`core/files/content/content_blocks.py` |
+| 迁移接口（export/import） | `src/backend/api/routes/v1/content.py`，`core/workspace/site_content/snapshots.py` |
 | 系统提示词兜底文件 | `src/backend/prompts/prompt_text/default/system/` |
 | 场景提示词兜底 | `src/backend/prompts/prompt_text/{code_exec,distillation,plan_mode,turbo}/` |
 | 动态段 | `src/backend/prompts/kb_lite_section.py`，`prompts/project_section.py` |

@@ -9,8 +9,8 @@ import time
 from dataclasses import asdict, dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
-from core.db.threads import run_db
-from core.infra.logging import get_logger
+from core.foundation.db.threads import run_db
+from core.foundation.infra.logging import get_logger
 from orchestration.loops.constants import CONTINUE, DONE, NEED_HUMAN
 from orchestration.loops.planner import plan_requirements, replan_remaining, scout_workspace
 from orchestration.loops.prompts import (
@@ -33,7 +33,7 @@ _LEDGER_PATH = f"{_WORKSPACE}/feature_list.json"
 
 
 def _loop_scope(loop_id: str, phase: str, iteration: int = 0, requirement_id: str = "-") -> str:
-    from core.harness.registry.capability_runtime import child_scope
+    from core.foundation.harness.registry.capability_runtime import child_scope
 
     return child_scope("", "autonomous-loop", loop_id, phase, str(iteration), requirement_id)
 
@@ -93,7 +93,7 @@ class LoopResult:
 
 
 async def _write_file(path: str, content: str, *, session_id: str, user_id: str) -> None:
-    from core.sandbox import get_sandbox_provider
+    from core.workspace.sandbox import get_sandbox_provider
 
     try:
         await get_sandbox_provider().put_file(session_id, path, content, user_id=user_id)
@@ -102,7 +102,7 @@ async def _write_file(path: str, content: str, *, session_id: str, user_id: str)
 
 
 async def _read_file(path: str, *, session_id: str, user_id: str) -> str:
-    from core.sandbox import get_sandbox_provider
+    from core.workspace.sandbox import get_sandbox_provider
 
     try:
         data = await get_sandbox_provider().get_file(session_id, path, user_id=user_id)
@@ -112,7 +112,7 @@ async def _read_file(path: str, *, session_id: str, user_id: str) -> str:
 
 
 async def _sbx_exec(cmd: str, *, session_id: str, user_id: str, timeout: int = 60) -> tuple[int, str, str]:
-    from core.sandbox import ProcessRequest, SandboxConnectError, SandboxError, SandboxTimeoutError, get_sandbox_provider
+    from core.workspace.sandbox import ProcessRequest, SandboxConnectError, SandboxError, SandboxTimeoutError, get_sandbox_provider
 
     req = ProcessRequest(
         script_content=cmd, script_name="_loop_git.sh", language="bash",
@@ -716,7 +716,7 @@ async def run_autonomous_loop(
     tenant_id: str = "default",
 ) -> LoopResult:
     """Drive an autonomous loop until all requirements pass, budget exhausts, or cancelled."""
-    from core.ontology.runtime_policy import build_user_ontology_runtime
+    from core.ontology.enforcement.runtime_policy import build_user_ontology_runtime
 
     policy = await run_db(_resolve_loop_policy, tenant_id=tenant_id, user_id=user_id)
     logger.info(

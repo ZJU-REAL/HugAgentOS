@@ -3,8 +3,8 @@
 from datetime import timedelta
 
 import pytest
-from core.db.models import AgentLoop
-from core.infra.time import utc_now
+from core.foundation.db.models import AgentLoop
+from core.foundation.infra.time import utc_now
 from features.automation.loops import LoopService
 from features.automation.models import ScheduledTask, ScheduledTaskRun
 from features.automation.service import AutomationService

@@ -5,8 +5,8 @@ from features.workbench.coordination import configuration, records
 from copy import deepcopy
 
 from features.workbench import external
-from core.db.models import ContentBlock
-from core.infra.time import utc_now
+from core.foundation.db.models import ContentBlock
+from core.foundation.infra.time import utc_now
 from features.workbench.constants import EXTERNAL_PREFIX, RECEIPT
 
 def active(db):
@@ -15,8 +15,8 @@ def active(db):
 
 def legacy_app_config(db):
     """The stored content-v1 block; the source of legacy applications until the cutover."""
-    from core.files.content.content_blocks_constants import DEFAULT_APP_CONFIG
-    from core.files.content.branding import normalize_app_config
+    from core.workspace.site_content.constants import DEFAULT_APP_CONFIG
+    from core.workspace.site_content.branding import normalize_app_config
     row = db.get(ContentBlock, "app_config")
     return normalize_app_config(row.payload if row else DEFAULT_APP_CONFIG)
 
@@ -122,7 +122,7 @@ def _put(db, key, value):
         db.add(ContentBlock(id=key, payload=deepcopy(value), updated_at=utc_now()))
 
 def build_docs_snapshot(db):
-    from core.files.content.content_blocks import build_docs_snapshot as original
+    from core.workspace.site_content.snapshots import build_docs_snapshot as original
     result = original(db)
     if active(db):
         result["blocks"]["app_config"]["payload"] = app_config(db)
@@ -131,9 +131,9 @@ def build_docs_snapshot(db):
     return result
 
 def import_docs_snapshot(db, snapshot, *, overwrite=True, default_updated_by=None):
-    from core.files.constants import DOCS_BLOCK_MAP
-    from core.files.content.content_blocks import import_docs_snapshot as original
-    from core.files.content.content_blocks import normalize_docs_snapshot
+    from core.workspace.site_content.constants import DOCS_BLOCK_MAP
+    from core.workspace.site_content.snapshots import import_docs_snapshot as original
+    from core.workspace.site_content.snapshots import normalize_docs_snapshot
     if not active(db):
         return original(db, snapshot, overwrite=overwrite, default_updated_by=default_updated_by)
     normalized = normalize_docs_snapshot(snapshot)

@@ -1,5 +1,5 @@
 """Startup reads never include another user's packages or a replaced account."""
-from core.capabilities.skills import loader_factory as loader_factory_module
+from core.capabilities.skills.loading import loader_factory as loader_factory_module
 from features.desktop.bridge import identity as bridge_identity
 from features.desktop.capabilities import skill_account
 from features.desktop.capabilities import skills

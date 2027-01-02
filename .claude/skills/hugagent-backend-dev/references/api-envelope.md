@@ -24,7 +24,7 @@
 
 ## 响应工具函数
 
-定义在 `core/infra/responses.py`：
+定义在 `core/foundation/infra/responses.py`：
 
 ### `success_response(data, message, code, trace_id)`
 ```python

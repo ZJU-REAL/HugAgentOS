@@ -1,6 +1,6 @@
 """Email connection persistence metadata."""
 
-from core.db.engine import Base
+from core.foundation.db.engine import Base
 from integrations.cli_connection.models import UserConnectionMixin, connection_table_args
 from sqlalchemy import Column, Integer, String, Text
 

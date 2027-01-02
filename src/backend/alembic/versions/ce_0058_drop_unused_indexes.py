@@ -6,7 +6,10 @@ Create Date: 2026-12-24
 """
 
 from alembic import op
-from core.db.retired_indexes import drop_retired_indexes, restore_retired_indexes
+from core.foundation.db.upgrades.retired_indexes import (
+    drop_retired_indexes,
+    restore_retired_indexes,
+)
 
 revision = "ce_0058"
 down_revision = "ce_0057"

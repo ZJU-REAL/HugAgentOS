@@ -3,8 +3,8 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional
 
-from core.db.models import UserAgent
-from core.infra.exceptions import ResourceNotFoundError
+from core.foundation.db.models import UserAgent
+from core.foundation.infra.exceptions import ResourceNotFoundError
 from features.marketplace import agent_catalog, agent_metadata, skill_installation, skill_metadata
 from sqlalchemy.orm import Session
 
@@ -62,7 +62,7 @@ def resolve_bindings(
     operator_name: Optional[str], install_skill=None,
 ) -> tuple[Dict[str, List[str]], Dict[str, List[str]]]:
     from core.capabilities.agents.edition import UserAgentService
-    from core.capabilities.catalog.api import get_enabled_ids
+    from core.capabilities.catalog.switches import get_enabled_ids
     from core.capabilities.plugins import management as plugin_service
     from features.marketplace.install_permission import market_install_gate
 
@@ -170,8 +170,8 @@ def _expand_portable_bindings(db, mcp_ids: List[str], available: set, owner_user
     if not any(mid in aliases for mid in mcp_ids):
         return list(mcp_ids)
     from sqlalchemy import or_
-    from core.capabilities.mcp.service import mcp_owner
-    from core.db.models import AdminMcpServer
+    from core.capabilities.mcp.configured_servers import mcp_owner
+    from core.foundation.db.models import AdminMcpServer
 
     owners = [AdminMcpServer.owner_user_id.is_(None)] + ([AdminMcpServer.owner_user_id == owner_user_id] if owner_user_id else [])
     rows = db.query(AdminMcpServer).filter(AdminMcpServer.is_enabled.is_(True), or_(*owners)).order_by(AdminMcpServer.sort_order, AdminMcpServer.server_id).all()

@@ -6,6 +6,9 @@ each layer subtracting its own guess at the model's ``max_tokens``.
 
 from __future__ import annotations
 
+from core.models.config import ModelConfigService
+from core.models.labels import shown_model_name
+
 # Share of the window a request's input may occupy. The remainder is the single
 # headroom allowance covering model output and protocol overhead.
 EFFECTIVE_CONTEXT_WINDOW_RATIO = 0.95
@@ -30,8 +33,6 @@ def resolve_model_context_window(model_name: str) -> int:
         )
 
     try:
-        from core.models.config import ModelConfigService
-
         ctx_len = ModelConfigService.get_instance().get_context_length_by_model_name(model_name)
     except ValueError:
         raise
@@ -39,8 +40,6 @@ def resolve_model_context_window(model_name: str) -> int:
         raise ValueError(f"查询模型 '{model_name}' 的上下文窗口配置失败：{exc}") from exc
     if ctx_len and ctx_len > 0:
         return ctx_len
-
-    from core.models.labels import shown_model_name
 
     raise ValueError(
         f"模型 '{shown_model_name(model_name)}' 未配置 context_length（上下文窗口）。"

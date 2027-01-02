@@ -1,8 +1,8 @@
 """A tool that returns a structured error must still leave a row in tool_call_logs."""
 
 import pytest
-from core.db.models import ToolCallLog
-from core.harness import log_records
+from core.foundation.db.models import ToolCallLog
+from core.foundation.observability import log_records
 from sqlalchemy.orm import sessionmaker
 
 

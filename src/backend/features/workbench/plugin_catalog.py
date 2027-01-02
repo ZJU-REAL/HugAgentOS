@@ -6,9 +6,9 @@ from urllib.parse import quote
 
 from features.workbench.protocol import validate_contributions
 from features.workbench import origin
-from core.db.models import InstalledPlugin
-from core.capabilities.plugins.runtime.models import visible_installations
-from core.infra.time import as_utc
+from core.foundation.db.models import InstalledPlugin
+from core.capabilities.plugins.progressive_loading.models import visible_installations
+from core.foundation.infra.time import as_utc
 from features.workbench.installation_binding import device_records, exact as resolve, listed
 from fastapi import HTTPException
 from features.workbench.constants import WORKSPACE_CAPABILITIES
@@ -172,7 +172,7 @@ def launch(db, user_id, item, module_id=None):
     if module_id not in allowed:
         raise HTTPException(404, detail={"code": "app_view_not_found"})
     module = deepcopy(next(m for m in valid["modules"] if m["id"] == module_id))
-    from core.capabilities.plugins.resources.installation import safe_path
+    from core.capabilities.plugin_resources.installation import safe_path
 
     target = safe_path(selected.package, module["entry"])
     if not target.is_file():

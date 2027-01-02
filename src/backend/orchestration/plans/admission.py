@@ -4,16 +4,16 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-import core.db.engine as engine
-import core.db.models as models
-from core.db.threads import run_db
+import core.foundation.db.engine as engine
+import core.foundation.db.models as models
+from core.foundation.db.threads import run_db
 import core.runs.ownership as ownership
-import core.runs.runtime as runtime
 from core.runs import constants as run_constants
 import orchestration.plans.generate_run as _orchestration_plans_generate_run
-from core.db.models import ChatRun
-from core.infra.logging import get_logger
-from core.config.constants import DEFAULT_CHAT_MODEL_ALIAS
+from core.foundation.db.models import ChatRun
+from core.foundation.infra.logging import get_logger
+import core.runs.tasks as tasks
+from core.foundation.config.constants import DEFAULT_CHAT_MODEL_ALIAS
 
 logger = get_logger(__name__)
 
@@ -153,7 +153,7 @@ async def start_plan_generate_run(
         recovery_snapshot=recovery_snapshot,
     )
     journal_owner = ownership.new_worker_owner(run.run_id)
-    runtime.register_run_task(
+    tasks.register_run_task(
         run.run_id,
         _orchestration_plans_generate_run._run_plan_generate_workflow(
             run_id=run.run_id,

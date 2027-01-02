@@ -17,6 +17,9 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
+from core.evolution.settlement.settlement import settle_turn
+from core.evolution.settlement.settlement_store import persist_summary
+
 logger = logging.getLogger(__name__)
 
 # How long to wait for the memory pipeline before settling without it. Extractors
@@ -161,9 +164,6 @@ def _settle(message_id: str, *, timed_out: bool = False) -> None:
         )
 
     try:
-        from core.evolution.settlement.settlement import settle_turn
-        from core.evolution.settlement.settlement_store import persist_summary
-
         summary = settle_turn(
             message_id=message_id,
             episode_id=entry.episode_id,

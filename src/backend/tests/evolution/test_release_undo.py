@@ -5,17 +5,19 @@ from datetime import timedelta
 import pytest
 from sqlalchemy.exc import IntegrityError
 
-from core.db.models import AdminSkill, AdminSkillVersion, EvolutionMemoryOp, UserAgent
-from core.db.models.evolution import EvolutionAgentProfile, EvolutionCandidate, EvolutionRelease
-from core.evolution.cycle import activation_policy, profile_release, usage_evidence
-from core.evolution.cycle.activation import materialise_skill_candidate
-from core.evolution.cycle.activation_types import ActivationError
-from core.evolution.cycle.release import in_canary_bucket
-from core.evolution.cycle.skill_release import advance_skill_release, retire_skill_candidate
-from core.evolution.cycle.undo import undo_release
-from core.evolution.evidence.exposure import exposure_state, filter_skill_ids
-from core.evolution.generators.memory_apply import apply_memory_candidate
-from core.infra.time import utc_now
+from core.foundation.db.models import AdminSkill, AdminSkillVersion, EvolutionMemoryOp, UserAgent
+from core.foundation.db.models.evolution import EvolutionAgentProfile, EvolutionCandidate, EvolutionRelease
+from core.evolution.cycle import usage_evidence
+from core.evolution.release import policy as activation_policy
+from core.evolution.release import profile_release
+from core.evolution.release.activation import materialise_skill_candidate
+from core.evolution.release.policy import ActivationError
+from core.evolution.release.stages import in_canary_bucket
+from core.evolution.release.skill_release import advance_skill_release, retire_skill_candidate
+from core.evolution.release.undo import undo_release
+from core.evolution.release.exposure import exposure_state, filter_skill_ids
+from core.evolution.release.memory_ops import apply_memory_candidate
+from core.foundation.infra.time import utc_now
 
 _USERS = [f"u{i}" for i in range(200)]
 
@@ -361,7 +363,7 @@ def test_a_failed_memory_write_leaves_the_candidate_pending(world, monkeypatch):
     operation = {"operation": "reweight", "memory_ref": "m", "after": {"weight": 0.5}}
     world.candidate("m", {"user_id": "u1", "operations": [operation]}, kind="memory", operation="reweight")
     with monkeypatch.context() as patch:
-        patch.setattr("core.evolution.generators.memory_apply._op_id", lambda *_a: 1 / 0)
+        patch.setattr("core.evolution.release.memory_ops._op_id", lambda *_a: 1 / 0)
         with pytest.raises(ZeroDivisionError):
             apply_memory_candidate("m", approver="admin")
     assert world.get(EvolutionCandidate, "m").status == "replay_passed"

@@ -6,7 +6,8 @@ import logging
 from datetime import datetime
 from time import monotonic as _monotonic, perf_counter as _perf_counter
 
-from core.models.admission import check_request_admission
+from core.models.chat.admission import check_request_admission
+from core.models.usage import note_provider_retry_started, record_provider_failure
 
 logger = logging.getLogger(__name__)
 
@@ -22,7 +23,7 @@ def _is_retryable_stream_start_error(exc: BaseException) -> bool:
     return type(exc) is openai.APIError
 
 
-async def _stream_with_bounded_retry(
+async def stream_with_bounded_retry(
     model, *, reissue, parse, model_name: str, start_datetime: datetime, response, request_started: float,
 ):
     """Yield the parsed stream, re-issuing once if it fails before its first event."""
@@ -35,8 +36,6 @@ async def _stream_with_bounded_retry(
     except Exception as exc:  # noqa: BLE001
         if not _is_retryable_stream_start_error(exc):
             raise
-        from core.models.usage import note_provider_retry_started, record_provider_failure
-
         await record_provider_failure(
             model, model_name, exc, started=request_started,
             provider=model.provider_id, metadata={"fallback": "stream_start_retry"},

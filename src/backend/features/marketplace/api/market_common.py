@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from core.auth.backend import UserContext, get_current_user
-from core.auth.capabilities import resolve_user_capabilities
-from core.db.engine import get_db
-from core.infra.exceptions import AccessDeniedError
-from core.infra.responses import success_response
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.auth.capabilities import resolve_user_capabilities
+from core.foundation.db.engine import get_db
+from core.foundation.infra.exceptions import AccessDeniedError
+from core.foundation.infra.responses import success_response
 from fastapi import APIRouter, Depends
 from features.marketplace import edition as ml
 from sqlalchemy.orm import Session

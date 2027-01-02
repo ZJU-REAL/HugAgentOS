@@ -3,17 +3,19 @@
 import pytest
 from sqlalchemy import event
 
-from core.db.models import ChatMessage, ChatSession, ToolCallLog, UserShadow
-from core.db.models.evolution import EvolutionCandidate, EvolutionEpisode, EvolutionRelease
+from core.foundation.db.models import ChatMessage, ChatSession, ToolCallLog, UserShadow
+from core.foundation.db.models.evolution import EvolutionCandidate, EvolutionEpisode, EvolutionRelease
 from core.evolution import backfill
 from core.evolution.constants import METADATA_KEY, PREFS_KEY
 from core.evolution.cycle.episode_views import load_episode_views
-from core.evolution.cycle.prompt_candidates import active_prompt_fragments
+from core.evolution.cycle.candidates.prompt import active_prompt_fragments
 from core.evolution.evidence import trace_assembler
-from core.evolution.profiles import personal_review, prefs
+from core.evolution.evidence.events import TraceSink
+from core.evolution.release import personal_review
+from core.evolution import prefs
 from core.evolution.settlement import settlement_store
-from core.evolution.settlement.memory_service import EvolutionMemorySettlement
-from core.infra.time import utc_now
+from core.evolution.settlement.memory_adapter import EvolutionMemorySettlement
+from core.foundation.infra.time import utc_now
 
 
 def _user(db, user_id, **metadata):
@@ -38,7 +40,7 @@ def _answer(db, message_id, user_id, **metadata):
 @pytest.fixture
 def history(db, monkeypatch):
     monkeypatch.setattr(trace_assembler, "_count_existing_logs", lambda db, mid: {})
-    monkeypatch.setattr("core.auth.edition.default_capability_layers_for_user", lambda *_a: ())
+    monkeypatch.setattr("core.foundation.auth.edition.default_capability_layers_for_user", lambda *_a: ())
     _user(db, "agreed", **{PREFS_KEY: {"enabled": True}})
     _user(db, "silent")
     _user(db, "withheld", can_use_evolution=False, **{PREFS_KEY: {"enabled": True}})
@@ -56,7 +58,7 @@ def test_backfill_shares_only_the_history_of_users_who_agreed(db, history):
 
 
 def test_an_episode_is_private_unless_its_caller_says_otherwise(db, history):
-    trace_assembler.assemble_episode(message_id="other")
+    trace_assembler.assemble_episode(TraceSink(message_id="other"))
     assert db.query(EvolutionEpisode.privacy_class).scalar() == "private"
 
 

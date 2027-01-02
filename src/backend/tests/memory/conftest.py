@@ -5,9 +5,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.memory import backend as memory_backend
-from core.memory import pipeline as P
+from core.memory.vector import client as memory_backend
+from core.memory.writing import pipeline as P
 from core.memory.outbox import common as outbox_common
+from core.memory.outbox import worker as outbox_worker
 from tests.memory.outbox_test_support import _configure_db, _memory_settings, close_milvus_breaker
 
 
@@ -33,7 +34,7 @@ def outbox_env(db_session, monkeypatch, patch_memory_settings):
         targets = (outbox_common, P, memory_backend) if backend else (outbox_common, P)
         patch_memory_settings(*targets, **overrides)
         if reset_semaphore:
-            P.process_state().bg_semaphore = None
+            outbox_worker.process_state().job_slots = None
         if closed_breaker:
             close_milvus_breaker(monkeypatch)
         return factory

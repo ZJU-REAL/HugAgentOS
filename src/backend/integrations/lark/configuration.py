@@ -5,7 +5,7 @@ import json
 import os
 import re
 from typing import Any, Dict, Optional, Tuple
-from core.infra.proc import no_window_kwargs
+from core.foundation.infra.host_os.proc import no_window_kwargs
 from integrations.dingtalk.parsing import make_qr_data_uri
 import logging
 from integrations.lark.constants import APP_CFG_SUB, APP_STORE_SUB, LARK_BIN, NO_APP_ERROR
@@ -16,7 +16,7 @@ from integrations.lark import state as lark_state
 def lark_app_config() -> Tuple[Optional[str], Optional[str]]:
     """Read the app's app_id / app_secret from "System Config → Lark Workspace" (deployment-level, one app shared by everyone)."""
     try:
-        from core.config.store.system_config import SystemConfigService
+        from core.foundation.config.store.system_config import SystemConfigService
 
         svc = SystemConfigService.get_instance()
         app_id = (svc.get("lark.app_id") or "").strip()

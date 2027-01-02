@@ -11,9 +11,9 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import api.routes.v1.projects as ee_routes
-from core.auth.backend import UserContext, get_current_user
-from core.db.engine import get_db
-from core.db.models import Project
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.db.engine import get_db
+from core.foundation.db.models import Project
 from tests.services.project_instructions_support import env  # noqa: F401
 
 _CE_ROUTES = Path(__file__).resolve().parents[4] / "ce/overlay/src/backend/api/routes/v1/projects.py"

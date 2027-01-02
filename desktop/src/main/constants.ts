@@ -48,6 +48,9 @@ export const OP_PONG = 0xa;
 /** HTML 响应的 Content-Type。 消费方：proxy/index、proxy/spa。 */
 export const HTML_TYPE = 'text/html; charset=utf-8';
 
+/** 阻止外部祖先页嵌入宿主 HTML 的 CSP 头，与 src/frontend/default.conf.template 保持一致。 消费方：proxy/index、proxy/spa。 */
+export const FRAME_ANCESTORS_SELF = "frame-ancestors 'self'";
+
 /** 检查和下载更新时的 User-Agent。 消费方：update/check、update/staging。 */
 export const UPDATE_USER_AGENT = 'hugagent-desktop-updater';
 

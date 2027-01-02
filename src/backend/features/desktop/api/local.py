@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import Literal, Optional
 
-from core.auth.backend import UserContext, get_current_user
-from core.config.local_mode import local_mode_enabled
-from core.infra.responses import success_response
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.config.local_mode import local_mode_enabled
+from core.foundation.infra.responses import success_response
 from features.desktop.local import grants as grants
 from features.desktop.local import snapshots as snapshots
 from fastapi import APIRouter, Depends, HTTPException

@@ -6,8 +6,8 @@ from types import SimpleNamespace
 import pytest
 from agentscope.message import ToolCallBlock
 from agentscope.tool import FunctionTool
-from core.llm.mcp.lifetime import discover
-from core.llm.runtime.state import AgentRuntimeState
+from core.agent.loop.state import AgentRuntimeState
+from core.agent.mcp.lifetime import discover
 from tests.llm.mcp_test_support import (
     connected,
     http_cfg,
@@ -48,7 +48,7 @@ async def test_a_session_that_never_got_ready_leaves_no_owner(tmp_path, ending):
 
 
 async def test_run_guard_handles_native_tools_and_revoked_mcp():
-    from core.llm.tools.ontology_toolkit import OntologyFilteredToolkit
+    from core.agent.loop.toolkit import OntologyFilteredToolkit
 
     calls = []
 
@@ -75,7 +75,7 @@ async def test_run_guard_handles_native_tools_and_revoked_mcp():
 
 
 async def test_plugin_rollback_repeated_cancel_releases_every_stdio_owner(tmp_path):
-    from core.llm.tools.plugin_activation import _ActivationStage
+    from core.agent.tools.plugin_activation import PluginRuntime, _ActivationStage
 
     cfg = stdio_cfg(
         tmp_path,
@@ -95,10 +95,12 @@ s.run()
 """,
     )
     live = SimpleNamespace(tools=[], skills_or_loaders=[])
-    stage = _ActivationStage(SimpleNamespace(tool_groups=[live]), {"close_list": []}, None)
+    stage = _ActivationStage(
+        PluginRuntime("u", "c", None, toolkit=SimpleNamespace(tool_groups=[live]), close_list=[])
+    )
     resources = [await discover(f"rollback-{i}", cfg) for i in range(2)]
     for resource in resources:
-        stage.add_client(resource.name, resource)
+        stage.own(resource)
     cleanup = asyncio.create_task(stage.discard())
     for _ in range(2):
         await asyncio.sleep(0.05)
@@ -106,4 +108,4 @@ s.run()
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(cleanup, 10)
     assert all(r.session._stop.is_set() and r.session._owner.done() for r in resources)
-    assert not stage._staged_clients and not live.tools
+    assert not stage._clients and not live.tools

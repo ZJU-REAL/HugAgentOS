@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from urllib.parse import quote
 from weakref import WeakKeyDictionary
 
-import core.infra.redis as redis_module
+import core.foundation.infra.redis as redis_module
 import pytest
 import redis
 import yaml

@@ -15,8 +15,8 @@ import time
 from datetime import datetime, timezone
 
 from sqlalchemy import select
-from core.db.engine import SessionLocal
-from core.db.models import ChatMessage
+from core.foundation.db.engine import SessionLocal
+from core.foundation.db.models import ChatMessage
 from personal_agent.memory.redact import redact
 from personal_agent.models import PersonalAgent
 from personal_agent.constants import FILE_MEMORY_KEY, JOURNAL_DIR
@@ -116,7 +116,7 @@ def drain(sessions=None, limit=50):
 
 def record_task(db, task, agent):
     """Record terminal failures/cancellations in the same transaction as their state."""
-    from core.db.repository.chat import ChatMessageRepository
+    from core.foundation.db.repository.chat import ChatMessageRepository
     key = "pa_memory_" + hashlib.sha256((task.id + ":" + str(task.run_id or "") + ":" + task.status).encode()).hexdigest()[:32]
     if db.get(ChatMessage, key): return
     row = ChatMessageRepository(db).create({"message_id": key, "chat_id": agent.chat_id,

@@ -3,17 +3,23 @@
 from types import SimpleNamespace
 
 import pytest
-from core.sandbox import ProcessRequest
-import core.sandbox.providers.opensandbox.recovery as recovery
-from core.sandbox.errors import SandboxError
-from core.sandbox.sessions.router import SessionSandboxRouter
+from core.workspace.sandbox import ProcessRequest
+from core.workspace.sandbox.providers.opensandbox.commands import CommandsMixin, OpenSandboxHandle
+from core.workspace.sandbox.errors import SandboxError
+from core.workspace.sandbox.sessions.router import SessionSandboxRouter
 
 
 @pytest.mark.asyncio
-async def test_recovery_uses_actual_provider_registry(monkeypatch):
-    class Provider:
+async def test_recovery_uses_actual_provider_registry():
+    class Provider(CommandsMixin):
         name = "opensandbox"
+        mounts_file_spaces = True
         _service_loop = None
+
+        @property
+        def processes(self):
+            providers.append(self)
+            return SimpleNamespace(sessions=Sessions())
 
         async def current_sandbox_id(self, session):
             return "sandbox"
@@ -33,11 +39,6 @@ async def test_recovery_uses_actual_provider_registry(monkeypatch):
             assert owner == ("chat", "user")
             return {"status": "running", "session_id": "recovered"}
 
-    def service(provider):
-        providers.append(provider)
-        return SimpleNamespace(sessions=Sessions())
-
-    monkeypatch.setattr(recovery, "process_service", service)
     request = ProcessRequest(
         script_content="", script_name="job.sh", session_id="chat", user_id="user"
     )
@@ -49,19 +50,17 @@ async def test_recovery_uses_actual_provider_registry(monkeypatch):
         execution_id="command",
         cursor=0,
     )
-    result = await recovery.recover_execution(facade, ref, request)
+    result = await facade.recover_execution(ref, request)
     assert result["session_id"] == "recovered"
     assert providers == [ordinary]
     with pytest.raises(SandboxError, match="owner mismatch"):
-        await recovery.recover_execution(facade, {**ref, "user_id": "other"}, request)
+        await facade.recover_execution({**ref, "user_id": "other"}, request)
     with pytest.raises(SandboxError, match="binding"):
-        await recovery.recover_execution(facade, {**ref, "sandbox_id": "replaced"}, request)
+        await facade.recover_execution({**ref, "sandbox_id": "replaced"}, request)
 
 
 @pytest.mark.asyncio
 async def test_detached_handle_cleanup_does_not_interrupt_adopted_command():
-    from core.sandbox.processes.cloud import OpenSandboxHandle
-
     calls = []
 
     class Commands:

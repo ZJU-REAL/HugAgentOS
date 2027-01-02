@@ -21,7 +21,7 @@ def test_switch_rebuild_never_puts_new_account_in_old_users_view(
     durable_index, caps_root, tmp_path, monkeypatch
 ):
     from features.desktop.capabilities import store
-    from core.db.models import UserShadow
+    from core.foundation.db.models import UserShadow
     from core.capabilities.manifest_protocol import skill_content_hash
     from features.desktop.capabilities.paths import revision_for_hash
 
@@ -130,7 +130,7 @@ def test_prepared_run_rejects_new_session_of_the_same_account(
     durable_index, caps_root, monkeypatch
 ):
     from features.desktop.capabilities import runtime
-    from core.harness.capability_errors import PermissionDenied
+    from core.foundation.harness.capability_errors import PermissionDenied
 
     current = [_state_v2("a")]
     monkeypatch.setattr(bridge_identity, 'get_state', lambda: current[0])
@@ -166,17 +166,9 @@ def test_prepared_run_rejects_new_session_of_the_same_account(
 
 def _gateway_tool(state, handler):
     import httpx
-    from core.llm.tools.cloud_gateway import GatewayMCPTool
+    from core.agent.mcp.gateway.cloud_gateway import GatewayEndpoint, GatewayMCPTool
 
-    return GatewayMCPTool(
-        mcp_name="search",
-        tool={"name": "search", "inputSchema": {"type": "object"}},
-        invoke_url="https://cloud.example/api/v1/desktop/capability/gateway/search/call",
-        schema_hash="frozen",
-        headers=bridge_identity.cloud_headers(state),
-        timeout=5,
-        transport=httpx.MockTransport(handler),
-    )
+    return GatewayMCPTool({"name": "search", "inputSchema": {"type": "object"}}, GatewayEndpoint(server="search", invoke_url="https://cloud.example/api/v1/desktop/capability/gateway/search/call", schema_hash="frozen", headers=bridge_identity.cloud_headers(state), timeout=5, transport=httpx.MockTransport(handler)))
 
 
 @pytest.mark.asyncio
@@ -198,7 +190,7 @@ async def test_running_gateway_uses_rotated_token_but_rejects_new_account(
     index_db, caps_root, monkeypatch
 ):
     import httpx
-    from core.harness.capability_errors import CloudUnavailable
+    from core.foundation.harness.capability_errors import CloudUnavailable
 
     current = [_state_v2("a")]
     monkeypatch.setattr(bridge_identity, 'get_state', lambda: current[0])

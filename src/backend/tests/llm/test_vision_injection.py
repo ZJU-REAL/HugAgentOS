@@ -1,4 +1,5 @@
 """注入点测试：上传的图片如何进到主模型的上下文里。"""
+
 from __future__ import annotations
 
 import asyncio
@@ -6,12 +7,13 @@ import json
 from types import SimpleNamespace
 
 import pytest
-from core.files import artifact_bytes as shared_artifact_bytes
-from core.llm.context import attachment_hook
-from core.llm.runtime.streaming import StreamingAgent
-from core.llm.tools.read_image_tool import register_read_image
-from core.llm.tools.read_tool import _read_image_as_evidence
+from core.agent.context.additions import attachment_hook
+from core.agent.loop.streaming.streaming_agent import StreamingAgent
+from core.agent.tools.files.read_image_tool import register_read_image
+from core.agent.tools.files.read_tool import _image_evidence
+from core.agent.tools.workspace_access import WorkspaceAccess
 from core.models.vision import service as svc
+from core.workspace.files import artifact_bytes as shared_artifact_bytes
 from tests.llm.conftest import PNG_1X1, FakeToolkit, tool_payload
 from tests.orchestration.hook_support import inject_vision_context
 
@@ -50,7 +52,7 @@ def working_bridge(patch_vision_bridge):
 
 def _bridge_read_image():
     tk = FakeToolkit()
-    register_read_image(tk, chat_id="c1", user_id="u1", vision_mode="bridge")
+    register_read_image(tk, WorkspaceAccess(chat_id="c1", user_id="u1"), vision_mode="bridge")
     return tk.fn
 
 
@@ -84,12 +86,12 @@ def test_unreadable_attachment_injects_nothing(monkeypatch, working_bridge):
 
 
 def test_read_tool_returns_evidence_only_when_it_can(working_bridge, monkeypatch):
-    payload = asyncio.run(_read_image_as_evidence(PNG_1X1, "/workspace/shot.png"))
+    payload = asyncio.run(_image_evidence(PNG_1X1, "/workspace/shot.png"))
     assert payload is not None and payload["type"] == "image_evidence"
     assert "INV-2026-0042" in payload["evidence"] and "read_image" in payload["hint"]
-    assert asyncio.run(_read_image_as_evidence(b"PK\x03\x04zipdata", "/workspace/a.docx")) is None
+    assert asyncio.run(_image_evidence(b"PK\x03\x04zipdata", "/workspace/a.docx")) is None
     monkeypatch.setattr(svc, "resolve_vision_config", lambda: None)
-    assert asyncio.run(_read_image_as_evidence(PNG_1X1, "/workspace/shot.png")) is None
+    assert asyncio.run(_image_evidence(PNG_1X1, "/workspace/shot.png")) is None
 
 
 def test_bridge_read_image_reads_by_file_id(working_bridge):
@@ -123,7 +125,9 @@ def test_emits_running_then_done_around_the_wait(working_bridge, monkeypatch):
 
     assert [e[0] for e in events] == ["vision_progress", "vision_progress"]
     start, done = events[0][1], events[1][1]
-    assert start["status"] == "running" and start["count"] == 1 and start["names"] == ["invoice.png"]
+    assert (
+        start["status"] == "running" and start["count"] == 1 and start["names"] == ["invoice.png"]
+    )
     assert done["status"] == "done" and done["ok"] is True
     assert "INV-2026-0042" in state.vision_evidence_text
 
@@ -134,7 +138,9 @@ def test_done_reports_failure_without_pretending_success(patch_vision_bridge, mo
     assert _collect(_state())[-1][1]["ok"] is False
 
 
-@pytest.mark.parametrize("native,files", [(False, [{"name": "a.txt", "mime_type": "text/plain"}]), (True, IMAGE_FILES)])
+@pytest.mark.parametrize(
+    "native,files", [(False, [{"name": "a.txt", "mime_type": "text/plain"}]), (True, IMAGE_FILES)]
+)
 def test_silent_when_there_is_nothing_to_transcribe(working_bridge, monkeypatch, native, files):
     monkeypatch.setattr(attachment_hook, "supports_native_images", lambda st: native)
     state = _state(uploaded_files=files)

@@ -2,14 +2,18 @@ from types import SimpleNamespace
 
 from sqlalchemy.orm import sessionmaker
 
-from core.db.models import ChatMessage, ChatSession, MemoryOutbox
-from core.memory import backend as memory_backend
-from core.memory import effect_lane as E
+from core.foundation.db.models import ChatMessage, ChatSession, MemoryOutbox
+from core.memory.vector import client as memory_backend
+from core.memory.outbox import effect_lane as E
 from core.memory import outbox as O
-from core.memory import profile_store as PS
+from core.memory.profile import store as PS
 from core.memory.context import MemoryContext
-from core.memory.extractors import writers as W
+from core.foundation.infra.time import utc_now
+from core.memory.writing import writers as W
+from core.memory.writing.router import ExtractorType
 from core.memory.outbox import common as outbox_common
+from core.memory.outbox import enqueue as outbox_enqueue
+from core.memory.outbox import jobs as outbox_jobs
 from core.memory.outbox import leases as outbox_leases
 from core.memory.outbox import settlement as outbox_settlement
 from tests.db_support import share_factory
@@ -34,6 +38,7 @@ def _memory_settings(**overrides):
         "enabled": True,
         "bg_max_concurrency": 2,
         "outbox_lease_s": 30,
+        "outbox_poll_interval_s": 1,
         "outbox_max_attempts": 3,
         "outbox_retry_base_s": 0,
         "llm_gate_enabled": True,
@@ -61,13 +66,29 @@ def close_milvus_breaker(monkeypatch) -> None:
 def stub_memory_get(monkeypatch, *, user_id: str = "u1", workspace_id: str = "default") -> None:
     monkeypatch.setattr(
         memory_backend,
-        "_get_memory",
+        "get_memory",
         lambda: SimpleNamespace(get=lambda ident: {"id": ident, "user_id": user_id, "metadata": {"workspace_id": workspace_id}}),
     )
 
 
+def enqueue_candidate_job(parent_id: str, ctx: MemoryContext, extractor: ExtractorType, data: dict) -> str:
+    """A candidate row as a finished pipeline leaves it, without running the pipeline."""
+    body = {"extractor": extractor.value, "data": data}
+    job_id = outbox_enqueue._admit(
+        ctx,
+        job_kind="candidate",
+        layer=outbox_jobs._LAYER_BY_EXTRACTOR[extractor],
+        identity=body,
+        body=body,
+    )
+    with outbox_common.SessionLocal() as db:
+        db.get(MemoryOutbox, job_id).parent_id = parent_id
+        db.commit()
+    return job_id
+
+
 def claim_and_detach(factory, job_id: str, owner: str) -> MemoryOutbox:
-    assert outbox_leases._claim_specific(job_id, owner) is True
+    assert outbox_leases.claim_specific(job_id, owner) is True
     with factory() as db:
         row = db.get(MemoryOutbox, job_id)
         db.expunge(row)
@@ -81,7 +102,7 @@ def enqueue_processing_settlement(
     pipeline_id = O.enqueue_pipeline_job(ctx, "remember", "ok")
     with factory() as db:
         db.get(MemoryOutbox, pipeline_id).status = "succeeded"
-        settlement_id = outbox_settlement._enqueue_settlement_if_ready(db, message_id, outbox_common._utcnow())
+        settlement_id = outbox_settlement.enqueue_settlement_if_ready(db, message_id, utc_now())
         settlement = db.get(MemoryOutbox, settlement_id)
         settlement.status = "processing"
         settlement.lease_owner = lease_owner

@@ -1,9 +1,10 @@
 """Shared runs operations; callers supply authenticated identity."""
 
 import core.chat.context as chat_context
-import core.runs.runtime as runtime
-from core.auth.backend import UserContext
-from core.infra.responses import success_response
+from core.chat.sessions.sidebar_status import sidebar_run_statuses
+from core.foundation.auth.backend import UserContext
+from core.foundation.infra.responses import success_response
+from core.runs import control
 
 
 def list_active_chat_runs(user=None, db=None, include_status=False, recent_seconds=0):
@@ -16,9 +17,7 @@ def list_active_chat_runs(user=None, db=None, include_status=False, recent_secon
     db_user_id = chat_context.resolve_db_user_id(
         db, user.user_id if isinstance(user, UserContext) else None
     )
-    runs, recent_chat_ids = runtime.list_active_runs_for_user(db_user_id, recent_seconds)
-    from core.chat.sidebar_status import sidebar_run_statuses
-
+    runs, recent_chat_ids = control.list_active_runs_for_user(db_user_id, recent_seconds)
     return success_response(
         data={
             **({"statuses": sidebar_run_statuses(db, db_user_id)} if include_status else {}),
@@ -45,7 +44,7 @@ def chat_active_run(chat_id, user=None, db=None):
     db_user_id = chat_context.resolve_db_user_id(
         db, user.user_id if isinstance(user, UserContext) else None
     )
-    run = runtime.get_active_run_for_chat(chat_id, db_user_id)
+    run = control.get_active_run_for_chat(chat_id, db_user_id)
     if run is None:
         return success_response(data=None)
     payload = run.request_payload if isinstance(run.request_payload, dict) else {}

@@ -9,7 +9,7 @@ import re
 import subprocess
 import sys
 
-from core.infra.proc import no_window_kwargs
+from core.foundation.infra.host_os.proc import no_window_kwargs
 from features.desktop.local.native_app_icons import desktop_icon, windows_icon, xdg_data_roots
 
 def _run(arguments: list[str], *, input_text: str | None = None, timeout: int = 10) -> str:

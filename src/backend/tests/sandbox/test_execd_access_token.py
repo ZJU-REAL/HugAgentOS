@@ -9,11 +9,13 @@ import opensandbox
 import pytest
 from opensandbox.config import ConnectionConfig
 
-from core.sandbox.constants import ADMISSION_TOKEN_KEY, EXECD_TOKEN_ENV, EXECD_TOKEN_HEADER
-from core.sandbox.errors import SandboxConnectError
-from core.sandbox.ownership import as_user
-from core.sandbox.providers.opensandbox import access
-from core.sandbox.providers.opensandbox.provider import OpenSandboxProvider
+from core.workspace.sandbox.constants import ADMISSION_TOKEN_KEY, EXECD_TOKEN_ENV, EXECD_TOKEN_HEADER
+from core.workspace.sandbox.errors import SandboxConnectError
+from core.workspace.sandbox.ownership import as_user
+from core.workspace.sandbox.providers.opensandbox import execd as access
+from core.workspace.sandbox.providers.opensandbox.commands import CommandsMixin
+from core.workspace.sandbox.providers.opensandbox.connection import Controller
+from core.workspace.sandbox.providers.opensandbox.provider import OpenSandboxProvider
 
 _KEY = "k" * 64
 
@@ -116,8 +118,6 @@ def test_user_commands_never_inherit_the_token():
 
 
 def test_worker_port_inside_the_sandbox_does_not_receive_the_token():
-    from core.sandbox.processes.interactive import endpoint
-
     config = _config()
     access.authorize(config, {ADMISSION_TOKEN_KEY: "a"})
     target = SimpleNamespace(endpoint="controller:8080/v1/sandboxes/box/proxy/9000", headers={})
@@ -126,7 +126,7 @@ def test_worker_port_inside_the_sandbox_does_not_receive_the_token():
         name="opensandbox", _service_loop=None,
         _get_or_create_session=AsyncMock(return_value=SimpleNamespace(sandbox=sandbox)),
     )
-    _, headers = asyncio.run(endpoint(provider, "chat", "owner", 9000))
+    _, headers = asyncio.run(CommandsMixin.service_endpoint(provider, "chat", "owner", 9000))
     assert headers["X-Kept"] == "1" and EXECD_TOKEN_HEADER not in headers
 
 
@@ -138,7 +138,8 @@ def test_reachability_probe_does_not_send_the_controller_key_into_a_sandbox():
         return httpx.Response(401)
 
     provider = OpenSandboxProvider.__new__(OpenSandboxProvider)
-    provider._http_client = httpx.AsyncClient(
+    provider._controller = Controller("controller:8080", _KEY, 5)
+    provider._controller._client = httpx.AsyncClient(
         transport=httpx.MockTransport(respond), headers={"OPEN-SANDBOX-API-KEY": _KEY}
     )
     assert asyncio.run(provider._probe_direct_execd("sandbox-box:44772")) is True

@@ -9,8 +9,8 @@ from features.desktop.capabilities import registry
 from features.desktop.capabilities.paths import capabilities_enabled
 from core.capabilities.reference import local_ref
 from core.capabilities.skills.store import write as skill_store
-from core.db.models import AdminSkill, ContentBlock
-from core.capabilities.plugins.management.package import serialized
+from core.foundation.db.models import AdminSkill, ContentBlock
+from core.capabilities.plugins.management.package_snapshot import serialized
 from features.desktop.local.skills import service as lifecycle
 from core.capabilities.skills.binary_files import decode_binary, is_binary_value
 from core.capabilities.constants import SKILL_MD_NAME
@@ -24,7 +24,7 @@ def _backup(db, row):
         # Datetimes must round-trip through the JSON backup without custom encoders.
         payload = {k: v.isoformat() if hasattr(v, "isoformat") else v for k, v in payload.items()}
         import json
-        from core.infra.crypto import encrypt_secret
+        from core.foundation.infra.crypto import encrypt_secret
         db.add(ContentBlock(id=key, payload={"encrypted": encrypt_secret(json.dumps({"table": "admin_skills", "row": payload})), "version": 1}))
 
 def _migrate_one(db, row):

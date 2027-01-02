@@ -3,12 +3,12 @@
 import asyncio
 from types import SimpleNamespace
 
-import core.db.engine as db_engine
+import core.foundation.db.engine as db_engine
 import core.chat.service as chat_services_ChatService_module
 import httpx
 import pytest
 from api.routes.v1 import chats
-from core.llm.tools import user_questions
+from core.agent.interaction import user_questions
 from tests.http_support import make_api_app
 
 _QUESTION = {
@@ -23,8 +23,8 @@ _QUESTION = {
 
 @pytest.fixture
 def api_app(monkeypatch):
-    from core.infra.ephemeral import LocalEphemeralState
-    from core.llm.runtime import interaction_store
+    from core.foundation.infra.ephemeral import LocalEphemeralState
+    from core.agent.interaction import store as interaction_store
     state = LocalEphemeralState()
     monkeypatch.setattr(interaction_store, "get_ephemeral_state", lambda: state)
     class FakeChatService:
@@ -56,12 +56,12 @@ def _http(app):
 
 async def pending_request(waiting):
     async with asyncio.timeout(5):
-        while not user_questions.get_all_pending("owned-chat"):
+        while not (pending := await user_questions.get_all_pending_shared("owned-chat")):
             if waiting.done():
                 await waiting
                 raise AssertionError("Question finished before becoming pending")
             await asyncio.sleep(0.01)
-    return user_questions.get_all_pending("owned-chat")[0]
+    return pending[0]
 
 
 @pytest.mark.asyncio

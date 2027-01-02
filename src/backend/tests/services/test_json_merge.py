@@ -4,12 +4,12 @@ import os
 
 import pytest
 import sqlalchemy as sa
-from core.auth.users import UserService
-from core.db.access_revision import read_revision
-from core.db.engine import Base
-from core.db.json_merge import merge_json
-from core.db.models import UserShadow
-from core.files.spaces.leases import space_locks
+from core.foundation.auth.accounts.users import UserService
+from core.foundation.db.engine import Base
+from core.foundation.db.json_merge import merge_json
+from core.foundation.db.models import UserShadow
+from core.foundation.db.revisions.access_revision import read_revision
+from core.workspace.files.spaces.leases import space_locks
 from sqlalchemy.orm import sessionmaker
 from tests.db_support import empty_all_tables, file_engine
 
@@ -49,8 +49,20 @@ def merge(sessions, patch, **options):
 
 def test_only_the_named_keys_change(sessions):
     user(sessions, {"role": "admin", "old": 1, "nested": {"a": 1}})
-    assert merge(sessions, {"nested": {"b": "中'\"\\"}, "none": None, "flag": False}, remove=["old", "absent"]) == 1
-    assert stored(sessions) == {"role": "admin", "nested": {"b": "中'\"\\"}, "none": None, "flag": False}
+    assert (
+        merge(
+            sessions,
+            {"nested": {"b": "中'\"\\"}, "none": None, "flag": False},
+            remove=["old", "absent"],
+        )
+        == 1
+    )
+    assert stored(sessions) == {
+        "role": "admin",
+        "nested": {"b": "中'\"\\"},
+        "none": None,
+        "flag": False,
+    }
     assert merge(sessions, {}) == 0
 
 

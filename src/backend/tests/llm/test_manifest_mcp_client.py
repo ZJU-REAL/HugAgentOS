@@ -3,13 +3,13 @@ import json
 import httpx
 import pytest
 from agentscope.message import ToolResultState
+from core.agent.mcp.gateway.cloud_manifest import manifest_tools
 from core.capabilities.manifest_protocol import (
     CapabilityManifestError,
     build_manifest,
     canonical_hash,
     validate_manifest,
 )
-from core.llm.tools.cloud_manifest import manifest_tools
 
 _INVOKE_URL = "https://cloud.example/api/v1/desktop/capability/gateway/search/call"
 _SCHEMA = {

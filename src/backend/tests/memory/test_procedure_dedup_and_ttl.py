@@ -4,12 +4,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.memory import backend as memory_backend
-from core.memory import service as S
+from core.memory.vector import client as memory_backend
+from core.memory.vector import procedures as S
 from core.memory.context import MemoryContext
-from core.memory.extractors import writers as W
-from core.memory.extractors.router import ExtractorType
-from core.memory.ttl_sweeper import entry_expiry_date
+from core.memory.writing import writers as W
+from core.memory.writing.router import ExtractorType
+from core.memory.vector.expiry import entry_expiry_date
+from core.memory.vector.health import CircuitBreaker
 from tests.memory.memory_writer_support import _breaker_closed  # noqa: F401 (autouse fixture)
 
 
@@ -22,15 +23,14 @@ def _procedural(rule="做财务分析前先核验公司主体", strength="strong
     return {ExtractorType.PROCEDURAL: {"procedures": [{"rule": rule, "why": "", "applies_to": "", "strength": strength}]}}
 
 
-def _patch_procedure_writer(monkeypatch, *, similar=None, reinforce_result=True):
+def _patch_procedure_writer(monkeypatch, *, similar=None):
     saves, reinforced = [], []
 
     async def fake_similar(_ctx, _content, **_):
         return similar
 
-    async def fake_reinforce(sim, *, strength):
-        reinforced.append((sim["id"], strength))
-        return reinforce_result
+    async def fake_reinforce(sim, **_receipts):
+        reinforced.append(sim["id"])
 
     async def fake_save(**kwargs):
         saves.append(kwargs)
@@ -43,15 +43,36 @@ def _patch_procedure_writer(monkeypatch, *, similar=None, reinforce_result=True)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("stored, actions", [(True, [("mem-old", "reinforce")]), (False, [])])
-async def test_a_near_duplicate_reinforces_instead_of_appending(ctx, monkeypatch, stored, actions):
+async def test_a_near_duplicate_reinforces_instead_of_appending(ctx, monkeypatch):
     saves, reinforced = _patch_procedure_writer(
-        monkeypatch, reinforce_result=stored,
+        monkeypatch,
         similar={"id": "mem-old", "memory": "财务分析前先核验主体", "score": 0.95, "metadata": {}},
     )
     written = await W.write_layered(_procedural(), ctx)
-    assert saves == [] and reinforced == [("mem-old", "strong")]
-    assert [(item["handle"], item["action"]) for item in written] == actions
+    assert saves == [] and reinforced == ["mem-old"]
+    assert [(item["handle"], item["action"]) for item in written] == [("mem-old", "reinforce")]
+
+
+@pytest.mark.asyncio
+async def test_writes_that_keep_failing_open_the_breaker(ctx, monkeypatch):
+    """Recall shares the breaker: with the store down it must stop asking, not wait every time."""
+    breaker = CircuitBreaker(name="t", failure_threshold=2, success_threshold=1, timeout=60)
+    monkeypatch.setattr(S, "milvus_breaker", breaker)
+    monkeypatch.setattr(W, "milvus_breaker", breaker)
+
+    async def nothing_similar(_ctx, _content):
+        return None
+
+    async def down(_op, *, run):
+        raise ConnectionError("connection refused")
+
+    monkeypatch.setattr(W, "find_similar_procedure", nothing_similar)
+    monkeypatch.setattr(S.backend, "call_store", down)
+    for _ in range(2):
+        assert not breaker.is_open()
+        with pytest.raises(ConnectionError):
+            await W.write_layered(_procedural(), ctx)
+    assert breaker.is_open()
 
 
 @pytest.mark.asyncio
@@ -85,9 +106,9 @@ async def test_effect_receipt_uses_exact_strong_milvus_query_beyond_list_cap(ctx
             raise AssertionError("bounded top_k scan must not be used for a real Milvus store")
 
     patch_memory_settings(memory_backend)
-    monkeypatch.setattr(memory_backend, "_get_memory", lambda: Memory())
+    monkeypatch.setattr(memory_backend, "get_memory", lambda: Memory())
 
-    found = await S.find_procedure_by_effect_id(ctx, "job-1:hash-a", strict=True)
+    found = await S.find_procedure_by_effect_id(ctx, "job-1:hash-a")
     assert found["id"] == "mem-250"
     assert found["memory"] == "先核验主体"
     assert calls[0]["consistency_level"] == "Strong"
@@ -104,7 +125,7 @@ async def test_reinforcement_retains_every_receipt_from_current_candidate(ctx, m
             updates.append((memory_id, metadata, data))
 
     patch_memory_settings(memory_backend, procedure_ttl_days=365)
-    monkeypatch.setattr(memory_backend, "_get_memory", lambda: Memory())
+    monkeypatch.setattr(memory_backend, "get_memory", lambda: Memory())
     similar = {
         "id": "mem-1",
         "memory": "先核验主体",
@@ -115,8 +136,8 @@ async def test_reinforcement_retains_every_receipt_from_current_candidate(ctx, m
         },
     }
 
-    assert await S.reinforce_procedure_entry(
-        similar, strength="strong", effect_id="job-1:hash-b", candidate_receipts=["job-1:hash-a"]
+    await S.reinforce_procedure_entry(
+        similar, effect_id="job-1:hash-b", candidate_receipts=["job-1:hash-a"]
     )
     patch = updates[0][1]
     assert patch["seen_count"] == 3

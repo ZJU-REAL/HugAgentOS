@@ -78,13 +78,13 @@ def _scenario():
 
 async def _run(url, requests):
     from agentscope.message import UserMsg
+    from core.agent.assembly import AgentRequest, create_agent_executor
+    from core.agent.subagents.execution import SubagentTask, run_subagent
     from core.capabilities.agents.builtin import (
         build_builtin_runtime_profile,
         get_builtin_subagent,
     )
-    from core.db.engine import SessionLocal
-    from core.llm.factory import create_agent_executor
-    from core.llm.subagents.execution import run_subagent
+    from core.foundation.db.engine import SessionLocal
     from core.models.repository import assign_role, update_provider
 
     scenario, expected = os.environ["TEST_SCENARIO"], os.environ["TEST_EXPECTED"]
@@ -109,7 +109,7 @@ async def _run(url, requests):
         "chat_mode": "fast",
     }
     agent, clients = await create_agent_executor(
-        user_agent=profile, disable_tools=True, isolated=True, max_iters=1, **parent
+        AgentRequest(user_agent=profile, disable_tools=True, isolated=True, max_iters=1, **parent)
     )
     if expected.endswith("-child"):
         # A later change of the chat's model leaves the child's own model alone.
@@ -130,9 +130,9 @@ async def _run(url, requests):
         return
     assert requests[-1]["model"] == expected
     if scenario in ("inherit_builtin", "shared_builtin", "system_default"):
-        ok, output, _, _ = await run_subagent(
-            "builtin.worker", "worker", "Reply done", "", "", parent_runtime=parent
+        child = await run_subagent(
+            SubagentTask("builtin.worker", "worker", "Reply done", parent_runtime=parent)
         )
-        assert ok and output == "done", output
+        assert child.ok and child.text == "done", child.text
         assert requests[-1]["model"] == expected
         assert requests[-1]["chat_template_kwargs"]["enable_thinking"] is False

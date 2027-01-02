@@ -1,5 +1,5 @@
 """Public resume restores the event log's aligned snapshot after trimming."""
-from core.chat.projection.codec import chat_projection_codec
+from core.chat.projection.storage import chat_projection_codec
 
 import asyncio
 import json
@@ -9,8 +9,8 @@ import core.runs.events.store as run_event_stream
 import fakeredis.aioredis
 import pytest
 from api.routes.v1.chats import run_views
-from core.auth.backend import UserContext
-from core.runs.journal import RunJournal
+from core.foundation.auth.backend import UserContext
+from core.runs.journal.run_journal import RunJournal
 from tests.orchestration.recovery_test_support import recovery_env
 
 

@@ -3,7 +3,7 @@ import asyncio
 import gc
 import weakref
 
-from core.infra.loop_local import loop_local
+from core.foundation.infra.concurrency.loop_local import loop_local
 
 
 def test_one_value_per_loop_closed_at_shutdown():

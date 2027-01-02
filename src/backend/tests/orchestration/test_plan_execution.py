@@ -58,7 +58,7 @@ class _Harness:
                 raise RuntimeError("history unreadable")
             return function(*args)
 
-        async def create(**_kwargs):
+        async def create(_request):
             reply = harness.replies.pop(0)
 
             async def run(inputs):
@@ -95,9 +95,12 @@ class _Harness:
                     monkeypatch.setattr(module, name, value)
         monkeypatch.setattr(execution.log_writer, "start_subagent_log", start_log)
         monkeypatch.setattr(execution.log_writer, "finish_subagent_log", finish_log)
-        monkeypatch.setattr("core.projects.edition.build_project_ctx_from_chat_id", lambda *_: None)
         monkeypatch.setattr(
-            "core.ontology.runtime_policy.build_user_ontology_runtime", lambda **_: (False, {})
+            "core.workspace.projects.edition.build_project_ctx_from_chat_id", lambda *_: None
+        )
+        monkeypatch.setattr(
+            "core.ontology.enforcement.runtime_policy.build_user_ontology_runtime",
+            lambda **_: (False, {}),
         )
 
     async def events(self):

@@ -3,8 +3,8 @@ import time
 from unittest.mock import AsyncMock
 
 import pytest
-from core.infra.ephemeral import LocalEphemeralState
-from core.sandbox.processes.completion import CompletionMixin
+from core.foundation.infra.ephemeral import LocalEphemeralState
+from core.workspace.sandbox.processes.completion import CompletionMixin
 from integrations.yida import service
 from integrations.yida.execution import _NO_WS_MARKER
 from tests.integrations.conftest import assert_plugin_installable
@@ -62,7 +62,7 @@ async def test_expired_or_rejected_device_authorization_can_restart(oauth):
 
 
 async def test_yida_run_in_sandbox_heals_stale_sandbox(monkeypatch, oauth):
-    import core.sandbox.factory as factory
+    import core.workspace.sandbox.factory as factory
     from integrations.yida import execution
 
     calls = {"exec": 0, "closed": []}

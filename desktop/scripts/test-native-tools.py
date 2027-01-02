@@ -88,7 +88,7 @@ class NativeToolsTests(unittest.TestCase):
     def test_backend_prefers_relocated_private_tools_without_host_path(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location(
-            "office_helpers", SCRIPT.parents[2] / "src/backend/core/files/content/office.py")
+            "office_helpers", SCRIPT.parents[2] / "src/backend/core/workspace/files/content/office.py")
         office = importlib.util.module_from_spec(spec)
         with patch.object(sys, "path", [str(SCRIPT.parents[2] / "src/backend"), *sys.path]):
             spec.loader.exec_module(office)

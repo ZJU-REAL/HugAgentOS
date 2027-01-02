@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from core.infra.time import utc_now
+from core.foundation.infra.time import utc_now
 from datetime import timedelta
 from typing import List, Optional, Sequence
 

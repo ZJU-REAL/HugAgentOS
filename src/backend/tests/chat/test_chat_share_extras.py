@@ -15,10 +15,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import sessionmaker
 
 from api.middleware.error_handler import setup_error_handlers
-from core.auth.backend import UserContext, get_current_user
-from core.chat import share_store
-from core.db.models import Artifact, ChatMessage, ChatSession, UserShadow
-from core.infra.time import utc_now
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.chat.sharing import store as share_store
+from core.foundation.db.models import Artifact, ChatMessage, ChatSession, UserShadow
+from core.foundation.infra.time import utc_now
 from tests.db_support import share_factory
 from tests.db_support import file_engine
 
@@ -94,7 +94,7 @@ def env(tmp_path, monkeypatch):
     storage = Storage()
     storage.objects = {}
     monkeypatch.setattr("api.routes.files.get_storage", lambda: storage)
-    monkeypatch.setattr("core.files.storage.get_storage", lambda: storage)
+    monkeypatch.setattr("core.workspace.files.storage.get_storage", lambda: storage)
     monkeypatch.setattr(share_store, "_use_memory_share_store", lambda: True)
     for name in ("_MEMORY_SHARE_PAYLOADS", "_MEMORY_SHARE_METADATA", "_MEMORY_SHARE_HISTORY"):
         monkeypatch.setattr(share_store, name, {})
@@ -188,9 +188,9 @@ def test_visitor_downloads_shared_files_with_the_link_alone(env):
 
 
 def test_link_keeps_the_version_it_was_shared_at(env):
-    from core.config.environment import deployment_environment
-    from core.db import engine
-    from core.files.storage import get_storage
+    from core.foundation.config.environment import deployment_environment
+    from core.foundation.db import engine
+    from core.workspace.files.storage import get_storage
 
     client, _ = env
     key, objects = f"{deployment_environment()}/spaces/users/owner/files/report.pdf", get_storage().objects
@@ -216,7 +216,7 @@ def test_revoking_or_losing_the_file_closes_the_download(env):
     assert client.post(f"/v1/chat-shares/{share_id}/restore").status_code == 200
     assert client.get(url).status_code == 200
 
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
 
     with SessionLocal() as db:
         db.get(Artifact, "file_report").deleted_at = utc_now()

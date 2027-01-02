@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import func, select
 
-from core.db.models import ChatMessage
+from core.foundation.db.models import ChatMessage
 from personal_agent import access
 from personal_agent.memory import state as memory_state
 from personal_agent.models import PersonalAgent

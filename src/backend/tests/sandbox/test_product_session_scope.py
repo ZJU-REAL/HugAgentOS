@@ -6,12 +6,11 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from fastapi import HTTPException
 
-import core.sandbox.sessions.registry as session_registry
-from core.sandbox.providers.opensandbox.binding import _OpenSandboxBindingMixin
-from core.sandbox.processes.cloud import CloudProcesses
-from core.sandbox.providers.opensandbox.provider import OpenSandboxProvider
-from core.sandbox.protocol import ProcessRequest
-from core.files.spaces.sandbox import SpaceSandboxMixin
+import core.workspace.sandbox.sessions.registry as session_registry
+from core.workspace.sandbox.providers.opensandbox.instances.binding import BindingMixin
+from core.workspace.sandbox.providers.opensandbox.provider import OpenSandboxProvider
+from core.workspace.sandbox.protocol import ProcessRequest
+from core.workspace.sandbox.spaces.grant_check import SpaceSandboxMixin
 from personal_agent.computer.sandbox import PersonalSandboxProvider
 
 
@@ -30,7 +29,7 @@ def test_space_file_and_command_entrypoints_reject_revoked_grants(monkeypatch, e
     provider._sessions = {}
     provider._get_session_lock = AsyncMock(return_value=asyncio.Lock())
     session = SimpleNamespace(sandbox=SimpleNamespace(id="live", files=SimpleNamespace(read_bytes=AsyncMock())), user_id="owner")
-    monkeypatch.setattr(_OpenSandboxBindingMixin, "_resolve_bound_session", AsyncMock(return_value=session))
+    monkeypatch.setattr(BindingMixin, "_resolve_bound_session", AsyncMock(return_value=session))
     async def denied(session, *, newly_bound):
         assert session_registry._lease_state.get() and session_registry.claim_valid()
         return False
@@ -44,7 +43,7 @@ def test_space_file_and_command_entrypoints_reject_revoked_grants(monkeypatch, e
             elif entry == "get":
                 await provider.get_file("chat", "/file", "owner")
             else:
-                await CloudProcesses(provider)._spawn(request())
+                await provider.launch_command(request())
         assert caught.value.status_code == 409
         provider._grants_match.assert_awaited_once_with(session, newly_bound=True)
         provider._destroy_session.assert_awaited_once_with("chat", session, reuse_sandbox=False)
@@ -68,7 +67,7 @@ def test_permanent_command_uses_database_selected_computer_without_generic_regis
     remember = AsyncMock(side_effect=AssertionError("must not publish permanent computer as an ordinary session"))
     monkeypatch.setattr(session_registry, "remember", remember)
     async def scenario():
-        handle = await CloudProcesses(provider)._spawn(request())
+        handle = await provider.launch_command(request())
         assert handle.commands is commands
         provider._binding.assert_called_once_with("chat", "owner")
         provider._check_alive.assert_awaited_once_with(sandbox)

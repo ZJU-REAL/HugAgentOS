@@ -57,16 +57,23 @@ def main() -> int:
     )
     config = isort.Config(settings_path=str(_ROOT))
 
-    changed = _git("diff", "--name-only", "--no-renames", "--diff-filter=AM", base, "--", "*.py")
+    changed = {}  # path now -> path at the base; a moved file is held to what it was before
+    listed = _git("diff", "--name-status", "-M", "-l0", "--diff-filter=AMR", base, "--", "*.py")
+    for line in listed.splitlines():
+        _, *paths = line.split("\t")
+        changed[paths[-1]] = paths[0]
     untracked = _git("ls-files", "--others", "--exclude-standard", "--", "*.py")
     failures = 0
-    names = sorted({*changed.splitlines(), *untracked.splitlines()})
+    names = sorted({*changed, *untracked.splitlines()})
     for name in names:
         now = _problems((_ROOT / name).read_text(encoding="utf-8"), mode, config)
         if not now:
             continue
         before = subprocess.run(
-            ["git", "show", f"{base}:{name}"], cwd=_ROOT, capture_output=True, text=True
+            ["git", "show", f"{base}:{changed.get(name, name)}"],
+            cwd=_ROOT,
+            capture_output=True,
+            text=True,
         )
         known = [] if before.returncode else _problems(before.stdout, mode, config)
         # Compare by tool: black's parse error text may differ between revisions.

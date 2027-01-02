@@ -3,9 +3,9 @@
 import inspect
 
 import pytest
-from core.llm.tools.plan_update import (
+from core.agent.tools.plan_update import (
     build_plan_update_prompt_section,
-    register_plan_update_tool,
+    register_plan_tools,
 )
 from tests.llm.conftest import FakeToolkit, tool_texts
 
@@ -13,7 +13,7 @@ from tests.llm.conftest import FakeToolkit, tool_texts
 @pytest.fixture
 def tools():
     toolkit = FakeToolkit()
-    register_plan_update_tool(toolkit)
+    register_plan_tools(toolkit)
     return toolkit.tools
 
 
@@ -61,13 +61,13 @@ async def test_first_incremental_call_continues_the_stored_plan(monkeypatch):
     reads = []
     stored = {"title": "批量分类", "steps": _steps("跑作业", "导出"), "settled": False}
     monkeypatch.setattr(
-        "core.chat.plan_progress.load_plan_progress",
+        "core.chat.plans.progress.load_plan_progress",
         lambda chat_id, db=None: reads.append(chat_id) or stored,
     )
 
     def fresh():
         toolkit = FakeToolkit()
-        register_plan_update_tool(toolkit, chat_id="chat_1")
+        register_plan_tools(toolkit, chat_id="chat_1")
         return toolkit.tools["update_plan"]
 
     update_plan = fresh()

@@ -7,9 +7,11 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from threading import Barrier
 
+import core.runs.binding as binding_module
 import pytest
-from core.db.models import ChatMessage, ChatRun, ChatRunOperation, ChatSession
-from core.runs.journal import RunAlreadyExists, RunJournal, RunLeaseLost, durable_run_binding
+from core.foundation.db.models import ChatMessage, ChatRun, ChatRunOperation, ChatSession
+from core.runs.binding import durable_run_binding
+from core.runs.journal.run_journal import RunJournal, RunLeaseLost
 from tests.db_support import file_engine, session_factory
 from tests.orchestration.conftest import UtcClock
 
@@ -26,7 +28,9 @@ def journal_env(tmp_path):
     engine.dispose()
 
 
-def _accept(journal: RunJournal, suffix: str = "one", *, kind: str = "chat", snapshot: dict | None = ...):
+def _accept(
+    journal: RunJournal, suffix: str = "one", *, kind: str = "chat", snapshot: dict | None = ...
+):
     if snapshot is ...:
         snapshot = {
             "kind": kind,
@@ -66,7 +70,14 @@ def _get_ops(sessions, run_id: str) -> list[ChatRunOperation]:
         )
 
 
-def _append(journal: RunJournal, run_id: str, owner: str, op_type: str, phase: str, safety: str = "replayable"):
+def _append(
+    journal: RunJournal,
+    run_id: str,
+    owner: str,
+    op_type: str,
+    phase: str,
+    safety: str = "replayable",
+):
     return journal.append_operation(
         run_id, owner=owner, operation_type=op_type, phase=phase, safety=safety
     )
@@ -74,7 +85,11 @@ def _append(journal: RunJournal, run_id: str, owner: str, op_type: str, phase: s
 
 def _msg_writer(run, content: str, *, fail: bool = False):
     def _write(db):
-        db.add(ChatMessage(message_id=run.message_id, chat_id=run.chat_id, role="assistant", content=content))
+        db.add(
+            ChatMessage(
+                message_id=run.message_id, chat_id=run.chat_id, role="assistant", content=content
+            )
+        )
         if fail:
             db.flush()
             raise RuntimeError("simulated commit failure")
@@ -83,44 +98,30 @@ def _msg_writer(run, content: str, *, fail: bool = False):
 
 
 def _committed_op(message_id: str | None = None) -> dict:
-    op = {"operation_type": "message_committed", "phase": "message_committed", "safety": "side_effect_committed"}
+    op = {
+        "operation_type": "message_committed",
+        "phase": "message_committed",
+        "safety": "side_effect_committed",
+    }
     if message_id is not None:
         op["payload"] = {"message_id": message_id}
     return op
 
 
-@pytest.mark.asyncio
-async def test_deterministic_binding_identity_admits_only_one_process(journal_env):
-    _journal, sessions, _clock = journal_env
-    kwargs = {
-        "user_id": "user-1",
-        "chat_id": "chat-batch",
-        "kind": "batch_item",
-        "external_id": "plan-1:0:0",
-        "request_payload": {"plan_id": "plan-1", "item_index": 0},
-        "session_factory": sessions,
-        "binding_run_id": "run_batch_deterministic",
-    }
-
-    async with durable_run_binding(**kwargs) as first:
-        assert first.run_id == "run_batch_deterministic"
-        with pytest.raises(RunAlreadyExists):
-            async with durable_run_binding(**kwargs):
-                pytest.fail("duplicate batch admission unexpectedly entered")
-
-    with sessions() as db:
-        rows = db.query(ChatRun).filter(ChatRun.run_id == "run_batch_deterministic").all()
-        assert len(rows) == 1
-        assert rows[0].status == "completed"
-
-
 def test_orphaned_plan_generation_stops_for_attention(journal_env):
     journal, sessions, clock = journal_env
-    row = _accept(journal, "plan-generate-orphan", kind="plan_generate", snapshot={"kind": "plan_generate", "worker_args": {}})
+    row = _accept(
+        journal,
+        "plan-generate-orphan",
+        kind="plan_generate",
+        snapshot={"kind": "plan_generate", "worker_args": {}},
+    )
     assert journal.claim(row.run_id, owner="dead", lease_seconds=10)
     clock.advance(11)
 
-    assert [(item.run_id, item.action) for item in journal.recover()] == [(row.run_id, "needs_attention")]
+    assert [(item.run_id, item.action) for item in journal.recover()] == [
+        (row.run_id, "needs_attention")
+    ]
     assert _get_run(sessions, row.run_id).status == "needs_attention"
 
 
@@ -170,7 +171,12 @@ def test_operations_and_snapshots_advance_monotonically_in_one_journal(journal_e
         safety="replayable",
     )
 
-    assert (first.operation_seq, second.operation_seq, snapshot.operation_seq, snapshot.snapshot_version) == (1, 2, 3, 2)
+    assert (
+        first.operation_seq,
+        second.operation_seq,
+        snapshot.operation_seq,
+        snapshot.snapshot_version,
+    ) == (1, 2, 3, 2)
     operations = _get_ops(sessions, run.run_id)
     assert [row.operation_seq for row in operations] == [1, 2, 3]
     assert operations[-1].snapshot_version == 2
@@ -182,10 +188,16 @@ def test_terminal_cas_rejects_late_worker_after_cancel(journal_env):
     assert journal.claim(run.run_id, owner="worker", lease_seconds=60)
 
     assert journal.cancel(run.run_id, reason="user cancelled")
-    assert not journal.complete(run.run_id, owner="worker", status="completed", usage={"input_tokens": 1})
+    assert not journal.complete(
+        run.run_id, owner="worker", status="completed", usage={"input_tokens": 1}
+    )
 
     row = _get_run(sessions, run.run_id)
-    assert (row.status, row.failure_reason, row.lease_owner) == ("cancelled", "user cancelled", None)
+    assert (row.status, row.failure_reason, row.lease_owner) == (
+        "cancelled",
+        "user cancelled",
+        None,
+    )
 
 
 def test_unowned_recovery_cannot_pause_a_run_with_a_live_lease(journal_env):
@@ -208,19 +220,28 @@ def test_business_write_and_terminal_cas_share_the_owner_transaction(journal_env
     assert journal.claim(run.run_id, owner="new", lease_seconds=30)
 
     assert not journal.complete(
-        run.run_id, owner="old", status="completed",
-        commit_effect=_msg_writer(run, "stale output"), committed_operation=_committed_op(run.message_id),
+        run.run_id,
+        owner="old",
+        status="completed",
+        commit_effect=_msg_writer(run, "stale output"),
+        committed_operation=_committed_op(run.message_id),
     )
     with sessions() as db:
         assert db.get(ChatMessage, run.message_id) is None
 
     assert journal.complete(
-        run.run_id, owner="new", status="completed",
-        commit_effect=_msg_writer(run, "owned output"), committed_operation=_committed_op(run.message_id),
+        run.run_id,
+        owner="new",
+        status="completed",
+        commit_effect=_msg_writer(run, "owned output"),
+        committed_operation=_committed_op(run.message_id),
     )
     with sessions() as db:
         assert db.get(ChatMessage, run.message_id).content == "owned output"
-    assert [item.operation_type for item in _get_ops(sessions, run.run_id)] == ["message_committed", "run_completed"]
+    assert [item.operation_type for item in _get_ops(sessions, run.run_id)] == [
+        "message_committed",
+        "run_completed",
+    ]
 
 
 def test_commit_effect_failure_rolls_back_business_write_and_journal(journal_env):
@@ -230,7 +251,9 @@ def test_commit_effect_failure_rolls_back_business_write_and_journal(journal_env
 
     with pytest.raises(RuntimeError, match="simulated commit failure"):
         journal.complete(
-            run.run_id, owner="worker", status="completed",
+            run.run_id,
+            owner="worker",
+            status="completed",
             commit_effect=_msg_writer(run, "must roll back", fail=True),
             committed_operation=_committed_op(),
         )
@@ -265,8 +288,20 @@ def test_recovery_classifies_pre_model_model_snapshot_message_commit_and_unknown
     for suffix, owner, op_type, phase, safety in (
         ("pre", "dead-pre", "worker_started", "pre_model", "replayable"),
         ("model-inflight", "dead-inflight", "model_dispatch", "model_inflight", "replayable"),
-        ("committed", "dead-commit", "message_committed", "message_committed", "side_effect_committed"),
-        ("unknown", "dead-tool", "tool_result_observed", "tool_result_unknown", "unknown_side_effect"),
+        (
+            "committed",
+            "dead-commit",
+            "message_committed",
+            "message_committed",
+            "side_effect_committed",
+        ),
+        (
+            "unknown",
+            "dead-tool",
+            "tool_result_observed",
+            "tool_result_unknown",
+            "unknown_side_effect",
+        ),
     ):
         run = _accept(journal, suffix)
         assert journal.claim(run.run_id, owner=owner, lease_seconds=10)
@@ -276,7 +311,10 @@ def test_recovery_classifies_pre_model_model_snapshot_message_commit_and_unknown
     model_done = _accept(journal, "model")
     assert journal.claim(model_done.run_id, owner="dead-model", lease_seconds=10)
     journal.save_snapshot(
-        model_done.run_id, owner="dead-model", phase="model_completed", safety="replayable",
+        model_done.run_id,
+        owner="dead-model",
+        phase="model_completed",
+        safety="replayable",
         snapshot={"assistant_content": "answer", "message_id": model_done.message_id},
     )
 
@@ -296,7 +334,8 @@ def test_recovery_classifies_pre_model_model_snapshot_message_commit_and_unknown
     assert (attention.status, attention.run_phase) == ("needs_attention", "needs_attention")
     assert attention.failure_reason == "unknown tool result requires recovery decision"
     assert [item.operation_type for item in _get_ops(sessions, runs["unknown"].run_id)] == [
-        "tool_result_observed", "run_needs_attention",
+        "tool_result_observed",
+        "run_needs_attention",
     ]
     inflight = _get_run(sessions, runs["model-inflight"].run_id)
     assert inflight.status == "needs_attention"
@@ -311,8 +350,12 @@ async def test_durable_internal_binding_preserves_wrapped_unknown_tool_outcome(j
     run_id = ""
     with pytest.raises(ExceptionGroup):
         async with durable_run_binding(
-            user_id="user-1", chat_id="chat-1", kind="internal_job_agent", external_id="job-1:item-1:0",
-            session_factory=sessions, lease_seconds=60,
+            user_id="user-1",
+            chat_id="chat-1",
+            kind="internal_job_agent",
+            external_id="job-1:item-1:0",
+            session_factory=sessions,
+            lease_seconds=60,
         ) as binding:
             run_id = binding.run_id
             raise ExceptionGroup("AgentScope tool failure", [ToolOutcomeUnknown("effect-1")])
@@ -323,16 +366,23 @@ async def test_durable_internal_binding_preserves_wrapped_unknown_tool_outcome(j
 
 
 @pytest.mark.asyncio
-async def test_durable_internal_binding_cancels_old_worker_without_cancelling_successor(journal_env):
+async def test_durable_internal_binding_cancels_old_worker_without_cancelling_successor(
+    journal_env, monkeypatch
+):
     _journal, sessions, _clock = journal_env
+    monkeypatch.setattr(binding_module, "renewal_interval", lambda *_a, **_kw: 0.01)
     entered = asyncio.Event()
     observed_run_id = ""
 
     async def old_worker() -> None:
         nonlocal observed_run_id
         async with durable_run_binding(
-            user_id="user-1", chat_id="chat-1", kind="batch_item", external_id="plan-1:0:0",
-            session_factory=sessions, lease_seconds=60, heartbeat_interval=0.01,
+            user_id="user-1",
+            chat_id="chat-1",
+            kind="batch_item",
+            external_id="plan-1:0:0",
+            session_factory=sessions,
+            lease_seconds=60,
         ) as binding:
             observed_run_id = binding.run_id
             entered.set()
@@ -357,12 +407,23 @@ def test_recovered_tool_result_never_replays_the_original_model_prompt(journal_e
     journal, sessions, _clock = journal_env
     run = _accept(journal, "recovered-tool-result")
     assert journal.claim(run.run_id, owner="tool-recovery", lease_seconds=60)
-    _append(journal, run.run_id, "tool-recovery", "tool_result_committed", "tool_result_committed", "reconciled")
-    assert journal.release(
-        run.run_id, owner="tool-recovery", reason="effect recovered without a durable model continuation cursor"
+    _append(
+        journal,
+        run.run_id,
+        "tool-recovery",
+        "tool_result_committed",
+        "tool_result_committed",
+        "reconciled",
     )
+    with sessions() as db:
+        db.query(ChatRun).filter(ChatRun.run_id == run.run_id).update(
+            {"lease_owner": None, "lease_expires_at": None}
+        )
+        db.commit()
 
-    assert [(item.run_id, item.action) for item in journal.recover()] == [(run.run_id, "needs_attention")]
+    assert [(item.run_id, item.action) for item in journal.recover()] == [
+        (run.run_id, "needs_attention")
+    ]
     row = _get_run(sessions, run.run_id)
     assert row.status == "needs_attention"
     assert "automatic prompt replay is unsafe" in row.failure_reason

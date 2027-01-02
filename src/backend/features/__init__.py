@@ -11,28 +11,28 @@ def _call_extensions(*hooks):
 
 
 def register_product_tools():
-    from core.agent_runtime.host import register as register_chat_execution
+    from core.agent.turn.host import register as register_chat_execution
     register_chat_execution()
     from core.ontology.host import register as register_governance
     register_governance()
-    from core.harness.registry.system_configuration import register_system_configuration_store
-    from core.db.system_configuration import SystemConfigurationStore
+    from core.foundation.config.store.system_config import register_system_configuration_store
+    from core.foundation.db.repository.system_configuration import SystemConfigurationStore
     register_system_configuration_store(SystemConfigurationStore())
-    from core.harness.registry.cache_invalidation import cache_invalidators
-    from core.harness.registry.run_capabilities import has_run_capabilities
+    from core.foundation.harness.registry.cache_invalidation import cache_invalidators
+    from core.foundation.harness.registry.run_capabilities import has_run_capabilities
     from features.desktop.capabilities.local_projection import sync_local_skills
     from prompts.prompt_runtime import invalidate_prompt_cache
     cache_invalidators().register("before_skill_refresh", "desktop_skills",
                                   lambda: sync_local_skills() if has_run_capabilities() else None)
     cache_invalidators().register("after_skill_refresh", "prompt_cache", invalidate_prompt_cache)
 
-    from core.evolution.settlement.memory_service import register as register_settlement
+    from core.evolution.settlement.memory_adapter import register as register_settlement
     register_settlement()
+    from core.chat.host import register as register_chat
+    register_chat()
     from core.runs.host import register as register_runs
     register_runs()
-    from core.runs.tool_effects.host import register as register_tool_effects
-    register_tool_effects()
-    from core.llm.host_services import register
+    from core.agent.host import register
     register()
     register_marketplace_catalog()
     _call_extensions("register_retrieval_context")
@@ -44,14 +44,14 @@ def register_package_sources():
     from core.ontology.host import register as register_governance
     register_governance()
     register_marketplace_catalog()
-    from core.harness.registry.package_views import register_package_view
+    from core.foundation.harness.registry.packages import register_package_view
     from features.workbench.ui import contract, workspace_enabled
     register_package_view(
         contract.public_contributions, normalize=contract.normalize_ui, find=contract.find_module,
         enabled=workspace_enabled.enabled, workspace_only=workspace_enabled.workspace_only,
         set_enabled=workspace_enabled.set_enabled,
     )
-    from core.harness.registry.package_sources import register_package_source, register_package_upgrade_policy
+    from core.foundation.harness.registry.packages import register_package_source, register_package_upgrade_policy
     from features.marketplace.package_source import MarketplacePackageSource
     from features.workbench.package_source import WorkbenchPackagePolicy
     register_package_source("marketplace", MarketplacePackageSource())
@@ -59,7 +59,7 @@ def register_package_sources():
 
 
 def register_resource_owners():
-    from core.harness.registry.resource_owners import ResourceOwner, register_resource_owner
+    from core.foundation.harness.registry.resource_owners import ResourceOwner, register_resource_owner
     from features.workbench import background, diagnostics, installation_binding, revocation_sweep
     from features.workbench import resource_owner, resource_deadlines, revocation
     from features.hosted_apps.resources import admission, cleanup
@@ -85,46 +85,46 @@ def register_resource_owners():
 
 
 def register_run_capabilities():
-    from core.harness.registry.capability_revisions import register_capability_revisions
+    from core.foundation.harness.registry.capability_runtime import register_capability_revisions
     from features.desktop.capability.revision_provider import CloudCapabilityRevisions
     register_capability_revisions(CloudCapabilityRevisions())
-    from core.harness.registry.capability_management import register_manager_executor
+    from core.foundation.harness.registry.mcp_services import register_manager_executor
     from features.desktop.local.manager_execution import execute
     register_manager_executor(execute)
-    from core.harness.registry.device_catalog import register_device_catalog
+    from core.foundation.harness.registry.device_catalog import register_device_catalog
     from features.desktop.capabilities import device_catalog
     register_device_catalog(device_catalog)
-    from core.harness.registry.local_files import register_local_file_services
+    from core.foundation.harness.registry.host_runtime import register_local_file_services
     from features.desktop.local import grants, snapshots
     register_local_file_services(grants, snapshots)
-    from core.harness.registry.capability_runtime import register_capability_runtime
+    from core.foundation.harness.registry.capability_runtime import register_capability_runtime
     from features.desktop.capabilities import runtime as capability_runtime
     register_capability_runtime(capability_runtime)
-    from core.harness.registry.local_publication import register_local_publication
+    from core.foundation.harness.registry.host_runtime import register_local_publication
     from features.desktop.local.publication_provider import DesktopLocalPublication
     register_local_publication(DesktopLocalPublication())
-    from core.harness.registry.execution_identity import register_execution_identity
+    from core.foundation.harness.registry.host_identity import register_execution_identity
     from features.desktop.bridge import identity
     register_execution_identity(identity)
-    from core.harness.registry.execution_catalog import register_execution_catalog
-    from core.harness.registry.execution_account import register_execution_account
+    from core.foundation.harness.registry.device_catalog import register_execution_catalog
+    from core.foundation.harness.registry.host_identity import register_execution_account
     from features.desktop.bridge import gateway
     from features.desktop.capabilities import skill_account
     register_execution_catalog(gateway)
     register_execution_account(skill_account)
-    from core.harness.registry.host_runtime import register_remote_execution_policy
+    from core.foundation.harness.registry.host_runtime import register_remote_execution_policy
     from features.desktop.auth import bridge as desktop_bridge
-    from core.harness.registry.authentication import register_host_authentication
+    from core.foundation.harness.registry.host_identity import register_host_authentication
     register_host_authentication(desktop_bridge.claims_request, desktop_bridge.resolve_bridge_user)
     register_remote_execution_policy(lambda: desktop_bridge.bridge_enabled())
-    from core.harness.registry.run_capabilities import register_run_capability_provider
+    from core.foundation.harness.registry.run_capabilities import register_run_capability_provider
     from features.desktop.capabilities import paths
     from features.desktop.run_capabilities.provider import DesktopRunCapabilityProvider
     register_run_capability_provider("desktop", DesktopRunCapabilityProvider(), enabled=lambda: paths.capabilities_enabled())
 
 
 def register_model_credentials():
-    from core.harness.registry.model_credentials import (
+    from core.foundation.harness.registry.model_credentials import (
         register_model_credential_provider, register_request_header_resolver,
     )
     from features.desktop.bridge import model_credentials as desktop_model_credentials
@@ -139,6 +139,6 @@ def register_catalog_options():
 
 
 def register_marketplace_catalog():
-    from core.harness.registry.marketplace_catalog import register_marketplace_catalog as register_catalog
+    from core.foundation.harness.registry.packages import register_marketplace_catalog as register_catalog
     from features.marketplace.core_catalog import MarketplaceCatalogProvider
     register_catalog(MarketplaceCatalogProvider())

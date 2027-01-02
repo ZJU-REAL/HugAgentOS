@@ -18,7 +18,7 @@ def local_wiki_enabled(kb_id: str) -> bool:
     if not is_local_kb(kb_id):
         return False
     try:
-        from core.db.engine import SessionLocal
+        from core.foundation.db.engine import SessionLocal
         from features.knowledge.wiki.config import wiki_enabled_for_kb
         with SessionLocal() as db:
             return wiki_enabled_for_kb(db, kb_id)
@@ -55,7 +55,7 @@ def _external_supports_wiki() -> bool:
 
 def _any_local_wiki_kb() -> bool:
     try:
-        from core.db.engine import SessionLocal
+        from core.foundation.db.engine import SessionLocal
         from features.knowledge.models import KBSpace
         from features.knowledge.wiki.config import normalize_index_modes
         from features.knowledge.constants import INDEX_MODE_WIKI
@@ -77,7 +77,7 @@ def wiki_capable_local_kb_ids(kb_ids: List[str]) -> List[str]:
     if not candidates:
         return []
     try:
-        from core.db.engine import SessionLocal
+        from core.foundation.db.engine import SessionLocal
         from features.knowledge.wiki.config import wiki_enabled_kb_ids_map
         from features.knowledge.constants import INDEX_MODE_WIKI
         with SessionLocal() as db:

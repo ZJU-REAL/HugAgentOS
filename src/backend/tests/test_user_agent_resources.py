@@ -5,7 +5,7 @@ from features.desktop.capabilities.agents import AgentDefinition
 import features.desktop.models  # noqa: F401 - its tables exist before the shared engine is built
 import pytest
 
-from core.db.models import AdminMcpServer
+from core.foundation.db.models import AdminMcpServer
 from core.capabilities.agents.edition import UserAgentService
 
 
@@ -41,11 +41,11 @@ def test_available_resources_include_personally_disabled_mcps(
         lambda _db, _user_id: ([], [], ["global_enabled"]),
     )
     monkeypatch.setattr(
-        'core.capabilities.plugins.management.builtin_plugin_component_ids',
+        'core.capabilities.agents.available_resources.builtin_plugin_component_ids',
         lambda: (set(), {"builtin_plugin_tool"}),
     )
     monkeypatch.setattr(
-        'core.capabilities.catalog.runtime.get_runtime_catalog',
+        'core.capabilities.agents.available_resources.shared_runtime_catalog',
         lambda _db, include_runtime_details=False: {
             "mcp": [
                 {"id": "catalog_only", "name": "Catalog only", "description": "", "enabled": True},
@@ -88,9 +88,9 @@ async def test_agent_factory_loads_disabled_private_mcp_only_for_explicit_subage
     expected_enabled_only,
     db_session,
 ):
-    from core.llm import factory as agent_factory
-    from core.llm.factory.tools import mcp_config as factory_mcp_config
-    import core.capabilities.mcp.service as mcp_service
+    from core.agent import assembly as agent_factory
+    from core.agent.assembly.tools import mcp_config as factory_mcp_config
+    import core.capabilities.mcp.configured_servers as mcp_service
     import prompts.prompt_config as prompt_config
 
     from sqlalchemy.orm import sessionmaker
@@ -121,9 +121,9 @@ async def test_agent_factory_loads_disabled_private_mcp_only_for_explicit_subage
     )
 
     with pytest.raises(StopAfterOwnedMcpResolution):
-        await agent_factory.create_agent_executor(
+        await agent_factory.create_agent_executor(agent_factory.AgentRequest(
             current_user_id="user-a",
             user_agent=user_agent,
-        )
+        ))
 
     assert calls == [("user-a", expected_enabled_only)]

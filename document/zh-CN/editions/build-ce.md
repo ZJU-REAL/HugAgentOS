@@ -26,7 +26,7 @@ manifest 按处理顺序分为以下几段：
 
 glob 模式（相对仓库根），命中即不拷贝。覆盖：
 
-- **后端 EE 模块**：完整的 `edition_ee/**` 实现根（团队/RBAC、SSO、License 验签与闸门、EE ORM、Dify 集成），以及云存储（`core/files/storage/s3.py`、`oss.py`）、Cube 沙箱 provider、记忆审计、技能蒸馏等 EE 服务；
+- **后端 EE 模块**：完整的 `edition_ee/**` 实现根（团队/RBAC、SSO、License 验签与闸门、EE ORM、Dify 集成），以及云存储（`core/workspace/files/storage/s3.py`、`oss.py`）、Cube 沙箱 provider、记忆审计、技能蒸馏等 EE 服务；
 - **EE 路由**：`api/routes/v1/admin_*.py`、`config_*.py`、`audit.py`、`auth.py`、`team_files.py`、`service_configs.py`、`data_sources.py`、`db_metadata.py`、`gateway_*.py`；
 - **行业 MCP**：`extensions/mcp_servers/ai_chain_information_mcp/**`；
 - **数据库工具**：`features/datasources/**` 与每个数据源一个连接器的 `extensions/mcp_servers/database_mcp/**`（`registry.py` 的 `"database": 9118` 行同时裁掉）；
@@ -54,7 +54,7 @@ transforms 只改文件内容不改路径，因此本步骤为确有需要的路
 
 | pruner | 目标 | 动作 |
 |---|---|---|
-| `catalog_json` | `core/config/catalog.json` | 去掉 EE MCP 种子（`ai_chain_information_mcp`） |
+| `catalog_json` | `core/foundation/config/catalog.json` | 去掉 EE MCP 种子（`ai_chain_information_mcp`） |
 | `package_json` | `src/frontend/package.json` | 改名 `hugagent-ui`；删商业 License 预设 `@univerjs/preset-sheets-advanced` 与死依赖 `pptxgenjs`；固定 `@univerjs/icons=1.1.1`，避免无主仓 lockfile 时与 Univer 0.19 发生导出契约不兼容 |
 | `requirements` | `requirements.txt` | 保留 OpenSandbox SDK；删除云存储与 Cube 依赖（boto3 / oss2 / e2b-code-interpreter）及数据库工具驱动（pymysql / pymssql / oracledb / sqlglot）；neo4j / mem0ai 移入独立档 `requirements-mem0.txt`（无 Docker 一键安装器会默认安装该档） |
 | `docker_compose` | `docker-compose.yml` | 保留 OpenSandbox 控制器与配置初始化；Docker CE 默认选择 opensandbox profile；script-runner 保留可选 profile。控制器不映射宿主端口，使用初始化生成的密钥。删除企业模型网关与企业环境变量 |
@@ -81,10 +81,10 @@ CE 前端不按工具名猜测远程 MCP 的业务结构。用户接入的远程
 | `.hugagent-edition` | 仅在派生后出现的机器可读 `ce` 标识；让发布工具区分派生 CE checkout 与生成器异常缺失的源代码 checkout |
 | `.github/workflows/desktop-release.yml` | 公开 CE 桌面发版 workflow，包含 release tag / 版本前置门禁 |
 | `src/backend/api/routes/v1/__init__.py` | CE 路由注册表；`EE_ROUTERS` 恒为空 |
-| `src/backend/core/auth/personal_permissions_iface.py` | 单租户 owner-only 权限接口；不导出团队权限函数 |
-| `src/backend/core/files/edition.py` | 个人空间 artifact 作用域接口；不暴露团队字段、权限或仓储方法 |
-| `src/backend/core/llm/tools/edition_{myspace,myspace_vfs,artifact_recovery}.py` | 个人空间工具、VFS 与恢复接口；组织空间实现不进入 CE |
-| `src/backend/core/config/display_names.py` | CE 工具展示名；不包含团队工具名称 |
+| `src/backend/core/foundation/auth/personal_permissions_iface.py` | 单租户 owner-only 权限接口；不导出团队权限函数 |
+| `src/backend/core/workspace/files/edition.py` | 个人空间 artifact 作用域接口；不暴露团队字段、权限或仓储方法 |
+| `src/backend/core/workspace/files/edition.py` | 个人空间的归属、挂载与文件策略；组织空间实现不进入 CE |
+| `src/backend/core/foundation/config/display_names.py` | CE 工具展示名；不包含团队工具名称 |
 | `src/backend/core/memory/audit.py` | 记忆审计 no-op stub（同名接口、不落数据） |
 | `src/backend/alembic/versions/ce_000{1,2}_*.py` | CE 独立迁移链基线与幂等 Schema 升级（见下节） |
 | `src/backend/orchestration/workers/edition_startup.py` | CE 启动接缝；为 EE 数据源恢复、蒸馏调度提供 no-op 实现，避免导入已裁除模块 |
@@ -143,7 +143,7 @@ CE 的所有建表和升级入口共用 CE-only metadata：
 
 1. `ce_0001_initial.py` 是不可回写的历史基线；新安装从 CE-only metadata 建表，方言感知（SQLite / PostgreSQL 通吃）。
 2. `ce_0002_reconcile_schema.py` 对早期 CE 基线可能缺少的表、列和索引执行幂等补齐。已存在对象保持不变，重复执行安全；不允许通过删除或重建用户表来“追平”结构。
-3. `core/db/engine.py::init_db` 的 CE 分支在 SQLite/no-Docker 启动时执行同一个 reconciler，覆盖没有运行 Alembic 的桌面升级路径。
+3. `core/foundation/db/engine.py::init_db` 的 CE 分支在 SQLite/no-Docker 启动时执行同一个 reconciler，覆盖没有运行 Alembic 的桌面升级路径。
 4. Docker/PostgreSQL 先运行 Alembic，再由入口脚本防御性执行一次 `init_db`；这样历史数据库和新数据库最终收敛到相同 CE Schema。
 
 以后每次共享 CE 模型发生结构变化，都必须追加新的 `ce_000N` 迁移，并保持 reconciler 可重复执行；禁止只修改 `ce_0001` 或依赖 `create_all()` 给已有表补列，因为 SQLAlchemy 不会修改已存在表。
@@ -184,8 +184,8 @@ EE 始终全量建表。维护规则：**新增 EE 专属模型必须放进 `edi
 | 派生树版本标识 | `ce/overlay/.hugagent-edition` |
 | 公开桌面发版 workflow | `ce/overlay/.github/workflows/desktop-release.yml` |
 | CE/EE 建表边界 | `src/backend/edition_ee/db/edition_tables.py` |
-| 幂等 Schema 升级器 | `src/backend/core/db/schema_reconcile.py` |
-| 启动建表 CE 分支 | `src/backend/core/db/engine.py::init_db` |
+| 幂等 Schema 升级器 | `src/backend/core/foundation/db/upgrades/schema_reconcile.py` |
+| 启动建表 CE 分支 | `src/backend/core/foundation/db/engine.py::init_db` |
 | CE 独立迁移链 | `ce/overlay/src/backend/alembic/versions/ce_000{1,2}_*.py` |
 | CE 发布回归套件 | `ce/overlay/src/backend/tests/ce_release/` |
 | 路由注册表 | `src/backend/api/routes/v1/__init__.py` |

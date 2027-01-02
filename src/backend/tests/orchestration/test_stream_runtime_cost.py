@@ -8,12 +8,12 @@ from types import SimpleNamespace
 import pytest
 
 import core.chat.projection.subscription as subscription
-import core.chat.runtime.chunks as chunks
-import core.chat.runtime.inflight_draft as inflight_draft
-import core.chat.runtime.snapshots as snapshots
-import core.runs.watchdog as watchdog
+import core.chat.worker.reply.chunks as chunks
+import core.chat.worker.reply.inflight_draft as inflight_draft
+import core.chat.worker.reply.saving as snapshots
 from core.runs import constants as run_constants
 
+import core.chat.worker.inactivity as inactivity
 from tests.orchestration.test_inflight_persistence_cost import _turn
 
 
@@ -36,7 +36,7 @@ async def test_watchdog_still_fails_a_silent_workflow():
             closed.append(True)
 
     with pytest.raises(TimeoutError):
-        async for _ in watchdog._aiter_with_inactivity_timeout(workflow(), 0.05):
+        async for _ in inactivity.with_inactivity_timeout(workflow(), 0.05):
             pass
     assert closed == [True]
 
@@ -74,7 +74,7 @@ class _Stream:
 async def _follow(monkeypatch, stream):
     run = SimpleNamespace(chat_id="c", status="running", last_event_offset=1, message_id="m")
     monkeypatch.setattr(subscription, "get_run_event_stream", lambda: stream)
-    monkeypatch.setattr(subscription.runtime, "get_run", lambda run_id: run)
+    monkeypatch.setattr(subscription.control, "get_run", lambda run_id: run)
     frames = []
     async for frame in subscription.subscribe_run("r"):
         frames.append(frame)
@@ -117,7 +117,7 @@ async def test_a_write_landing_after_a_failed_one_sets_every_column(monkeypatch)
     monkeypatch.setattr(inflight_draft, "write_row", write_row)
     turn = _turn()
     await chunks.consume_chunk(turn, {"type": "content", "delta": "one "})
-    await snapshots._flush_pending(turn)  # lands whole: the draft knows the row
+    await snapshots.flush_pending(turn)  # lands whole: the draft knows the row
 
     await chunks.consume_chunk(turn, {"type": "content", "delta": "two "})
     first = await snapshots._capture(turn)  # text only

@@ -1,8 +1,8 @@
 """System-provided orchestration hints must not masquerade as user input."""
 
-from core.agent_runtime.skills import _build_skill_injection
-from core.llm.context.adapter import AgentScopeContextAdapter
-from core.llm.runtime.message_compat import session_to_msgs
+from core.agent.context.messages.adapter import AgentScopeContextAdapter
+from core.agent.context.messages.history import session_to_msgs
+from core.agent.turn.preparation.skills import build_skill_injection
 from orchestration.plans.mode import _build_plan_generation_messages
 
 
@@ -29,7 +29,7 @@ def test_plan_generation_policy_attachment_and_task_keep_distinct_provenance():
 
 
 def test_explicit_skill_capability_hint_is_a_system_reminder():
-    row = _build_skill_injection(
+    row = build_skill_injection(
         {
             "mcp_ids": ["search"],
             "plugin_name": "Research",

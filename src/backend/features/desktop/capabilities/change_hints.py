@@ -4,8 +4,8 @@ from __future__ import annotations
 from fastapi import HTTPException
 from sqlalchemy.exc import SQLAlchemyError
 
-from core.db.models import ContentBlock
-from core.harness.capability_errors import CapabilityError
+from core.foundation.db.models import ContentBlock
+from core.foundation.harness.capability_errors import CapabilityError
 from features.desktop.capabilities import change_sync, registry, skill_account
 from features.desktop.capabilities.change_merge import revision
 from features.desktop.capabilities.mcp_json import McpJsonError

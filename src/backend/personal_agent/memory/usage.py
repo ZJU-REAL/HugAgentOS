@@ -5,8 +5,8 @@ and would keep everything alive. Marking is best effort: a failure never fails t
 """
 import logging
 
-from core.db import engine
-from core.infra.time import utc_now
+from core.foundation.db import engine
+from core.foundation.infra.time import utc_now
 from personal_agent.memory import layout
 from personal_agent.memory.models import PersonalMemoryUsage
 

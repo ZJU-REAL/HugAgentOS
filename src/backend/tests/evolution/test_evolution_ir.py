@@ -1,7 +1,6 @@
 """Evolution IR: the invariant gate, change identity and verification per risk tier."""
 
 import pytest
-
 from core.evolution import ir as IR
 from core.evolution.constants import RISK_HIGH, RISK_LOW, RISK_MEDIUM
 
@@ -80,6 +79,34 @@ def test_checksum_identifies_the_change_not_its_evidence():
     assert first.change_checksum() == again.change_checksum()
     other = _ir(changes=[{"path": "steps.order", "before": 3, "after": 2}])
     assert other.change_checksum() != first.change_checksum()
+
+
+def _rule(before, after, support, contradicted_in=(), validated_in=("report",)):
+    return {
+        "before": before,
+        "after": after,
+        "support": support,
+        "contexts": support,
+        "validated_in": list(validated_in),
+        "contradicted_in": list(contradicted_in),
+    }
+
+
+def _skill(*rules):
+    return _ir(changes=[{"tool_sequence": ["a", "b", "c"], "ordering_constraints": list(rules)}])
+
+
+def test_checksum_ignores_how_often_an_ordering_rule_was_seen():
+    first = _skill(_rule("a", "b", 4), _rule("b", "c", 3))
+    # One more conversation: higher counts, another task type, and the rules change places.
+    again = _skill(_rule("b", "c", 6, validated_in=("report", "chat")), _rule("a", "b", 5))
+    assert first.change_checksum() == again.change_checksum()
+
+
+def test_checksum_follows_what_an_ordering_rule_says():
+    first = _skill(_rule("a", "b", 4)).change_checksum()
+    assert _skill(_rule("b", "a", 4)).change_checksum() != first
+    assert _skill(_rule("a", "b", 4, contradicted_in=("chat",))).change_checksum() != first
 
 
 def test_risk_tier_determines_minimum_verification():

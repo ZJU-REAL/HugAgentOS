@@ -46,7 +46,7 @@ def _external_lines(external_ids: List[str]) -> List[str]:
 
 
 def _local_lines(local_ids: List[str]) -> List[str]:
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
     from features.knowledge.models import KBSpace
 
     with SessionLocal() as db:

@@ -1,8 +1,8 @@
 """Point the sessions async code opens at a test's database.
 
 Async routes and workers never take ``Depends(get_db)``; their database steps
-run through ``core.db.threads.run_in_session``, which opens
-``core.db.engine.SessionLocal``. A test that overrides ``get_db`` overrides
+run through ``core.foundation.db.threads.run_in_session``, which opens
+``core.foundation.db.engine.SessionLocal``. A test that overrides ``get_db`` overrides
 this too, so both kinds of route see the same data.
 """
 
@@ -31,7 +31,7 @@ class _Borrowed:
 def empty_all_tables(engine):
     """Delete every row, children first. Commits stay real, so the code under test sees an
     ordinary Engine-bound session (``db.get_bind()`` is the engine, as in production)."""
-    from core.db.engine import Base
+    from core.foundation.db.engine import Base
 
     tables = list(reversed(Base.metadata.sorted_tables))
     with engine.begin() as connection:
@@ -49,12 +49,12 @@ def empty_all_tables(engine):
 
 def share_session(monkeypatch, session):
     """Every step reuses the test's own session, left open like the ``get_db`` override."""
-    monkeypatch.setattr("core.db.engine.SessionLocal", lambda: _Borrowed(session))
+    monkeypatch.setattr("core.foundation.db.engine.SessionLocal", lambda: _Borrowed(session))
 
 
 def share_factory(monkeypatch, factory):
     """Every step opens its own session from the test's factory."""
-    monkeypatch.setattr("core.db.engine.SessionLocal", factory)
+    monkeypatch.setattr("core.foundation.db.engine.SessionLocal", factory)
 
 
 def share_bind(monkeypatch, bind):
@@ -72,7 +72,7 @@ def memory_engine(*, tables=None):
     from sqlalchemy import create_engine
     from sqlalchemy.pool import StaticPool
 
-    from core.db.engine import Base
+    from core.foundation.db.engine import Base
 
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(engine, tables=tables)
@@ -83,7 +83,7 @@ def file_engine(path, *, tables=None, timeout=None):
     """A SQLite file database, schema created: for code that needs a connection per thread."""
     from sqlalchemy import create_engine
 
-    from core.db.engine import Base
+    from core.foundation.db.engine import Base
 
     connect_args = {"check_same_thread": False}
     if timeout is not None:
@@ -99,10 +99,10 @@ def session_factory(engine):
 
 
 def patch_session_local(monkeypatch, factory, *modules):
-    """Point ``core.db.engine.SessionLocal`` and each module's own ``SessionLocal`` at ``factory``.
+    """Point ``core.foundation.db.engine.SessionLocal`` and each module's own ``SessionLocal`` at ``factory``.
 
     ``modules`` are module objects or dotted module paths that did
-    ``from core.db.engine import SessionLocal`` and so hold their own reference.
+    ``from core.foundation.db.engine import SessionLocal`` and so hold their own reference.
     """
     share_factory(monkeypatch, factory)
     for module in modules:

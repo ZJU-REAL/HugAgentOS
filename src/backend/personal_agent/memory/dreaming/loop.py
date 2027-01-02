@@ -17,7 +17,7 @@ STEP_TIMEOUT = 180            # well under state.LEASE_SECONDS: a timed-out step
 def build_model(provider_id=None):
     """The agent's configured provider (or the Dreaming override), deterministic, no streaming."""
     from dataclasses import replace
-    from core.models.chat_models import build_model_for_mode
+    from core.models.chat.factory import build_model_for_mode
     from core.models.config import ModelConfigService
     service = ModelConfigService.get_instance()
     cfg = (service.resolve_provider(provider_id) if provider_id else None) or service.resolve("main_agent")

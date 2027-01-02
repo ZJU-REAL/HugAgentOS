@@ -10,10 +10,10 @@ from typing import Literal
 from agentscope.message import TextBlock
 from agentscope.tool._response import ToolChunk
 
-from core.config.personal_agent_settings import personal_agent_settings
-from core.db.engine import SessionLocal
-from core.db.threads import off_loop, run_db
-from core.llm.factory.tools.definitions import function_tool
+from core.foundation.config.personal_agent_settings import personal_agent_settings
+from core.foundation.db.engine import SessionLocal
+from core.foundation.db.threads import off_loop, run_db
+from core.agent.assembly.tools.definitions import function_tool
 from personal_agent.tasks.guards import owned_task
 from personal_agent.tools.responses import response
 from personal_agent.constants import BACKGROUND_LIMIT_S
@@ -52,8 +52,8 @@ def payload(chunk):
 
 def live_commands(chat_id):
     """Commands of this Worker session that are still running."""
-    from core.db.models.command import CommandTask
-    from core.sandbox.constants import COMMAND_LIVE_STATUSES
+    from core.foundation.db.models.command import CommandTask
+    from core.workspace.sandbox.constants import COMMAND_LIVE_STATUSES
     with SessionLocal() as db:
         return [row.task_id for row in db.query(CommandTask.task_id).filter(
             CommandTask.chat_id == chat_id, CommandTask.status.in_(COMMAND_LIVE_STATUSES))]
@@ -120,17 +120,18 @@ def register_bash(toolkit, request, loader, ident, uid):
 
     A command runs in the task folder with the task's HugAgentOS CLI credentials; it moves
     to the background after ``yield_time_ms`` and its completion wakes this Worker."""
-    from core.llm.tools import register_bash as core_bash
+    from core.agent.tools.results import answered
+    from core.foundation.config.settings import settings
+    from core.agent.tools.sandbox.bash_tool import ShellSession
+    from core.agent.tools.workspace_access import WorkspaceAccess
     if not getattr(request, "run_id", None):
         # Managed commands belong to a core run: their completion wakes its session.
         return
-    collected = []
-    core_bash(collected, loader=loader, source_run_id=request.run_id, chat_id=request.chat_id,
-              sandbox_session_id=request.sandbox_session_id, user_id=uid)
-    tools = {tool.name: tool for tool in collected}
-    if "Bash" not in tools:
+    if not settings.sandbox.enabled:
         return
-    bash, stdin, listing = tools["Bash"]._func, tools["write_stdin"]._func, tools["list_processes"]._func
+    shell = ShellSession(
+        WorkspaceAccess(user_id=uid, chat_id=request.chat_id, sandbox_session_id=request.sandbox_session_id),
+        loader, request.run_id)
     folder = "/workspace/work/" + ident
 
     async def Bash(command: str, timeout: int | None = None, yield_time_ms: int = YIELD_MS,
@@ -146,7 +147,7 @@ def register_bash(toolkit, request, loader, ident, uid):
         from personal_agent.computer.sandbox import get_personal_sandbox_provider
         from personal_agent.sessions.session_cli_install import ensure_cli
         from personal_agent.sessions.session_auth import mint, key
-        from core.infra.ephemeral import get_ephemeral_state
+        from core.foundation.infra.ephemeral import get_ephemeral_state
         from hugagent_cli.transport import enabled
         provider = get_personal_sandbox_provider()
         await ensure_cli(provider, state["box"], uid)
@@ -163,7 +164,7 @@ def register_bash(toolkit, request, loader, ident, uid):
         script = ". " + secret + "; rm -f " + secret + "\nmkdir -p " + folder + " && cd " + folder + "\n" + command
         # The cap is what lets new input reach the Worker within YIELD_MS (§6.3), whatever the model asks for.
         try:
-            result = await bash(script, timeout, max(250, min(YIELD_MS, yield_time_ms)), run_in_background)
+            result = await answered(shell.run(script, timeout, max(250, min(YIELD_MS, yield_time_ms)), run_in_background))
         except BaseException:
             # The command never started: neither its credential nor the file carrying it may outlive the call.
             with suppress(Exception):
@@ -186,18 +187,18 @@ def register_bash(toolkit, request, loader, ident, uid):
                                      "wakes you with its result; then continue the task."})
         if not chars:
             polled.add(session_id)
-        return redact(await stdin(session_id, chars, min(YIELD_MS, yield_time_ms)))
+        return redact(await answered(shell.write_stdin(session_id, chars, min(YIELD_MS, yield_time_ms))))
 
     async def list_processes() -> ToolChunk:
         """List this task's commands: running ones first, then the latest finished ones."""
         await run_db(owned_task, ident, uid)
-        return redact(await listing())
+        return redact(await answered(shell.list_processes()))
 
-    Bash.__doc__ = (tools["Bash"]._func.__doc__ or "").replace("默认 60000", "默认 " + str(YIELD_MS)) + (
+    Bash.__doc__ = shell.bash_description().replace("默认 60000", "默认 " + str(YIELD_MS)) + (
         "\nRuns on your own cloud computer in the task folder " + folder + "/ (never on the user's device). "
         "HUGAGENT_* variables let the hugagent CLI act for this task. A command still running after "
         "yield_time_ms continues in the background: do independent work or end your reply; its completion "
         "wakes you. Never sleep, poll or wait for it.\n")
-    write_stdin.__doc__ = tools["write_stdin"]._func.__doc__
+    write_stdin.__doc__ = shell.write_stdin_description()
     for fn in (Bash, write_stdin, list_processes):
         toolkit.append(function_tool(fn))

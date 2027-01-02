@@ -9,7 +9,7 @@ import pytest
 def test_the_titles_of_all_knowledge_bases_come_from_one_query(db_session):
     from datetime import timedelta
 
-    from core.infra.time import utc_now
+    from core.foundation.infra.time import utc_now
     from extensions.mcp_servers.retrieve_dataset_content_mcp.impl import (
         _TITLES_PER_KB,
         _latest_titles,
@@ -68,7 +68,7 @@ async def test_the_browser_tool_names_its_refusal_to_the_model(monkeypatch):
         lambda request: httpx.Response(409, json={"detail": "browser_control_held_by_user"})
     )
     monkeypatch.setattr(server.httpx, "AsyncClient", lambda **kw: real_client(transport=transport))
-    monkeypatch.setattr("core.llm.mcp.invocation.verify", lambda headers, audience: {})
+    monkeypatch.setattr("core.capabilities.mcp.invocation.verify", lambda headers, audience: {})
     headers = {server.HDR_USER: "u", server.HDR_CHAT: "c"}
     ctx = SimpleNamespace(request_context=SimpleNamespace(request=SimpleNamespace(headers=headers)))
     # The SDK passes only a ToolError's message on; anything else reads "Error executing tool".

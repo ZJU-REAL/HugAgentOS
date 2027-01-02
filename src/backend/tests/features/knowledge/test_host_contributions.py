@@ -6,9 +6,9 @@ import sys
 def test_unconfigured_core_seams_are_standalone():
     subprocess.run([sys.executable, "-c", """
 import sys
-from core.harness.registry.catalog_options import catalog_options
-from core.harness.registry.retrieval_context import runtime_request_context
-from core.harness.registry.model_credentials import prepare_request_headers
+from core.foundation.harness.registry.build_governance import catalog_options
+from core.foundation.harness.registry.reading import runtime_request_context
+from core.foundation.harness.registry.model_credentials import prepare_request_headers
 assert catalog_options('kb_spaces', object()) == []
 assert runtime_request_context(['kb_one']) == ({}, {})
 assert prepare_request_headers('key', 'https://model.invalid') == {

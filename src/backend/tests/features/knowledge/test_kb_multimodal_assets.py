@@ -12,8 +12,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.files.content import file_parser, parser_config, pdf_parser
-from core.models import embedding as vector_embedding
+from core.workspace.files.content.parsers import file_parser
+from core.workspace.files.content.parsers import parser_config
+from core.workspace.files.content.parsers import pdf_parser
+from core.models.retrieval import embedding as vector_embedding
 from features.knowledge import (
     asset_captions,
     asset_indexing,
@@ -113,7 +115,7 @@ class _FakeSession:
 @pytest.fixture()
 def fake_storage(monkeypatch):
     storage = _FakeStorage()
-    monkeypatch.setattr('core.files.storage.get_storage', lambda: storage)
+    monkeypatch.setattr('core.workspace.files.storage.get_storage', lambda: storage)
     return storage
 
 
@@ -276,7 +278,7 @@ def test_storage_failure_skips_one_asset_not_the_document(monkeypatch, memory_se
         def upload_bytes(self, content, storage_key):
             raise RuntimeError("bucket on fire")
 
-    monkeypatch.setattr('core.files.storage.get_storage', lambda: _BrokenStorage())
+    monkeypatch.setattr('core.workspace.files.storage.get_storage', lambda: _BrokenStorage())
     parents = [_parent("p1", "![](images/x.jpg)")]
 
     created = _persist(memory_sessions, parents)

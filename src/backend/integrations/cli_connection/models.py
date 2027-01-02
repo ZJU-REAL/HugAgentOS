@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import Sequence
 
-from core.db.models.column_types import JSONType
-from core.db.utc_datetime import UTCDateTime
-from core.infra.time import utc_now
+from core.foundation.db.models.column_types import JSONType
+from core.foundation.db.utc_datetime import UTCDateTime
+from core.foundation.infra.time import utc_now
 from sqlalchemy import CheckConstraint, Column, ForeignKey, Index, String, Text
 from sqlalchemy.orm import declared_attr
 

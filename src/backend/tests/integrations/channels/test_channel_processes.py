@@ -11,10 +11,10 @@ from threading import Barrier
 from types import SimpleNamespace
 
 import pytest
-from core.chat.sequencer import ChatBusyError
-from core.db.engine import Base
-from core.db.models import ChatSession
-from core.infra.time import utc_now
+from core.chat.admission.sequencer import ChatBusyError
+from core.foundation.db.engine import Base
+from core.foundation.db.models import ChatSession
+from core.foundation.infra.time import utc_now
 from integrations.channels import inbound, inbound_observation, inbound_sessions, inbound_state
 from integrations.channels.models import ChannelInboundReceipt
 from integrations.channels.relay_dispatch import _purge_finished

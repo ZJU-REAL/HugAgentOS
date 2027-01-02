@@ -6,16 +6,23 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import create_engine
 
-import core.auth.capabilities as caps
-import core.db.engine as dbe
+import core.foundation.auth.capabilities as caps
+from core.capabilities.agents import service as agent_service
+import core.foundation.db.engine as dbe
 from core.capabilities.catalog.resolver import invalidate_capability_cache, resolve_all_runtime_enabled
 from core.capabilities.plugins import management as ps
-from core.db.models import AdminMcpServer, AdminSkill, InstalledPlugin, UserAgent
+from core.foundation.db.models import AdminMcpServer, AdminSkill, InstalledPlugin, UserAgent
 from extensions.mcp_servers.agent_manager_mcp import impl, server
 from tests.db_support import session_factory, share_factory
 
 OWNER = "am_test_user"
 OTHER = "am_other_user"
+
+
+def _allow(monkeypatch, flags):
+    """The capabilities both the tool and the agent service see."""
+    for module in (caps, agent_service):
+        monkeypatch.setattr(module, "resolve_user_capabilities", lambda db, uid: flags)
 
 
 @pytest.fixture()
@@ -25,9 +32,9 @@ def am_env(tmp_path, monkeypatch):
     dbe.Base.metadata.create_all(engine)
     TestSession = session_factory(engine)
     share_factory(monkeypatch, TestSession)
-    monkeypatch.setattr(
-        caps, "resolve_user_capabilities",
-        lambda db, uid: {"can_add_agent": True, "can_install_market_agent": True, "can_import_plugin": True, "can_install_market_plugin": True, "can_add_skill": True},
+    _allow(
+        monkeypatch,
+        {"can_add_agent": True, "can_install_market_agent": True, "can_import_plugin": True, "can_install_market_plugin": True, "can_add_skill": True},
     )
     return SimpleNamespace(engine=engine, Session=TestSession)
 
@@ -114,7 +121,7 @@ def test_admin_agents_are_not_listed_as_mine(am_env):
 
 def test_write_verbs_blocked_without_capability(am_env, monkeypatch):
     agent_id = _create()["agent"]["agent_id"]
-    monkeypatch.setattr(caps, "resolve_user_capabilities", lambda db, uid: {"can_add_agent": False})
+    _allow(monkeypatch, {"can_add_agent": False})
     for res in (
         impl.create_agent(user_id=OWNER, name="n", description="d", system_prompt="p"),
         impl.edit_agent(user_id=OWNER, agent_ref=agent_id, description="d2"),

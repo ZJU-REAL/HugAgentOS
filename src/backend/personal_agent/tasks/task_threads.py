@@ -2,9 +2,9 @@
 import time
 import uuid
 from sqlalchemy import select
-from core.db.models import ChatSession, ChatMessage
-from core.db.repository.chat import ChatMessageRepository
-from core.llm.runtime.model_steps import canonical_steps
+from core.foundation.db.models import ChatSession, ChatMessage
+from core.foundation.db.repository.chat import ChatMessageRepository
+from core.agent.context.model_steps import canonical_steps
 
 def append(db, session, role, content, metadata=None, ident=None):
     row=ChatMessageRepository(db).create({"message_id":ident or "pa_msg_"+uuid.uuid4().hex,
@@ -92,8 +92,8 @@ def history(svc, ident, before=None, limit=100):
     rows=list(svc.db.scalars(query.order_by(ChatMessage.chat_seq.desc()).limit(limit)));rows.reverse()
     # The Worker's briefs, notes and wake-ups are model context, not conversation.
     shown=[m for m in rows if not (m.extra_data or {}).get("hidden_in_chat")]
-    from core.chat.inflight import marker
-    from core.chat.sequencer import ChatSequencer
+    from core.chat.messages.inflight import marker
+    from core.chat.admission.sequencer import ChatSequencer
     active=ChatSequencer(svc.db).get_active_run(session.chat_id)
     live=active.run_id if active and active.status in ("pending","running") else None
     terminal_message_id=terminal(svc.db,task,shown,old) if task.status in {"completed","failed"} and live is None else None
@@ -140,7 +140,7 @@ class StreamRecord:
             **(row.extra_data or {}), "segments":self.segments[-300:],
             "model_history_display_only": not bool(self.model_steps),
         }
-        from core.llm.context.safety import remember_context_output
+        from core.agent.context.budget.admission import remember_context_output
 
         remember_context_output(
             message_id=row.message_id, steps=row.model_steps or [], content=row.content,

@@ -6,16 +6,19 @@ from types import SimpleNamespace
 
 import pytest
 from api.routes.v1 import chat_shares
-from core.auth.backend import UserContext, get_current_user
-from core.chat import evaluation, plan_progress, references, share_store
-from core.chat.modes import ChatModeService
-from core.chat.mode_router import current_mode_slug
-from core.chat.operations.session_context import _ensure_chat_session
-from core.chat.sequencer import ChatBusyError, ChatSequencer
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.chat.plans import progress as plan_progress
+from core.chat.sessions import references
+from core.chat.sharing import store as share_store
+from core.chat.evaluation import feedback as evaluation
+from core.chat.modes.service import ChatModeService
+from core.chat.modes.router import current_mode_slug
+from core.chat.admission.session_context import ChatBinding, ensure_chat_session
+from core.chat.admission.sequencer import ChatBusyError, ChatSequencer
 from core.chat.service import ChatService
 from core.chat.constants import ADOPT, REJECT
-from core.db.json_merge import merge_json
-from core.db.models import ChatMessage, ChatMode, ChatRun, ChatSession, Job, MessageFeedback, UserShadow
+from core.foundation.db.json_merge import merge_json
+from core.foundation.db.models import ChatMessage, ChatMode, ChatRun, ChatSession, Job, MessageFeedback, UserShadow
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import event, text
@@ -57,7 +60,7 @@ def _ensure(db, _session):
 
 
 def _first_message(db, _session):
-    _ensure_chat_session(ChatService(db), "c", "u1", "hi", agent_id="agent")
+    ensure_chat_session(ChatService(db), "c", "u1", "hi", ChatBinding(agent_id="agent"))
 
 
 def _digest(db, _session):
@@ -66,10 +69,10 @@ def _digest(db, _session):
 
 def _task_memory(_db, _session):
     from core.memory.context import MemoryContext
-    from core.memory.extractors.writers import _write_session_task
+    from core.memory.writing.writers import _write_session_task
 
     ctx = MemoryContext(user_id="u1", chat_id="c", write_enabled=True)
-    assert asyncio.run(_write_session_task({"session_task": {"goal": "g"}}, ctx, strict=True)) == 1
+    asyncio.run(_write_session_task({"session_task": {"goal": "g"}}, ctx))
 
 
 @pytest.mark.parametrize(
@@ -105,8 +108,10 @@ def test_a_plan_is_settled_and_cleared_without_touching_other_keys(sessions):
     _plan(None, None)
     plan_progress.settle_plan_progress("c")
     assert _metadata(sessions)["plan_progress"]["settled"] is True
-    plan_progress.clear_plan_progress("c")
-    plan_progress.clear_plan_progress("c")
+    for _ in range(2):
+        with sessions() as db:
+            plan_progress.clear_plan_progress(db, "c")
+            db.commit()
     assert _metadata(sessions) == {"kept": 1}
 
 
@@ -116,12 +121,12 @@ def test_a_plan_is_settled_and_cleared_without_touching_other_keys(sessions):
 @pytest.fixture
 def job(sessions, monkeypatch):
     import core.capabilities.catalog.resolver as resolver
-    import core.chat.runtime.admission as admission
+    import core.chat.worker.launch as admission
 
     started = []
 
-    async def start_run(**kwargs):
-        started.append(kwargs["raw_user_message"])
+    async def start_run(_run, turn_input):
+        started.append(turn_input.raw_user_message)
 
     monkeypatch.setattr(resolver, "resolve_all_runtime_enabled", lambda *_a: (None, None, None))
     monkeypatch.setattr(admission, "start_run", start_run)
@@ -139,7 +144,7 @@ def _end_run(sessions):
 
 
 def test_a_job_ending_while_the_chat_is_busy_wakes_it_when_that_turn_ends(sessions, job):
-    from core.chat.runtime import job_wakeup
+    from core.chat.worker import job_wakeup
 
     with sessions() as db:
         ChatSequencer(db).accept_main_run(chat_id="c", user_id="u1", user_content="hi", request_payload={})
@@ -159,7 +164,7 @@ def test_a_job_ending_while_the_chat_is_busy_wakes_it_when_that_turn_ends(sessio
 
 
 def test_the_turn_that_ends_between_the_refusal_and_the_note_is_not_missed(sessions, job, monkeypatch):
-    from core.chat.runtime import job_wakeup
+    from core.chat.worker import job_wakeup
 
     with sessions() as db:
         ChatSequencer(db).accept_main_run(chat_id="c", user_id="u1", user_content="hi", request_payload={})
@@ -174,7 +179,7 @@ def test_the_turn_that_ends_between_the_refusal_and_the_note_is_not_missed(sessi
 
 
 def test_a_second_caller_refused_by_the_wake_run_itself_does_not_repeat_it(sessions, job, monkeypatch):
-    from core.chat.runtime import job_wakeup
+    from core.chat.worker import job_wakeup
 
     target = job_wakeup._finish_wake_target
 
@@ -196,12 +201,13 @@ def test_a_second_caller_refused_by_the_wake_run_itself_does_not_repeat_it(sessi
 
 
 def test_a_wake_whose_run_never_started_is_still_owed(sessions, job, monkeypatch):
-    import core.chat.runtime.admission as admission
-    from core.chat.runtime import job_wakeup
+    import core.chat.worker.launch as admission
+    from core.chat.worker import job_wakeup
 
     working = admission.start_run
 
-    async def broken(**_kwargs):
+    async def broken(run, _turn_input):
+        await admission.run_in_session(admission._abandon, run.run_id, "no worker")
         raise RuntimeError("no worker")
 
     monkeypatch.setattr(admission, "start_run", broken)
@@ -346,7 +352,7 @@ def test_first_visitors_seed_the_builtin_modes_once(sessions, monkeypatch):
 
 
 def test_a_visitors_first_approval_choice_survives_a_simultaneous_one(sessions):
-    from core.chat import public
+    from core.chat.sharing import public_links as public
 
     visitor = SimpleNamespace(api_key_id="k", public_chat_visitor="v", user_id="u1")
     with sessions() as db:

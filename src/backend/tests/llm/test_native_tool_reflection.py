@@ -8,8 +8,8 @@ from typing import Literal, Optional
 from agentscope.tool import FunctionTool
 from agentscope.tool import _adapters
 
-from core.llm.factory.tools import definitions
-from core.llm.factory.tools.definitions import function_tool
+from core.agent.assembly.tools import definitions
+from core.agent.assembly.tools.definitions import function_tool
 
 
 def _register(chat_id: str, doc_prefix: str = ""):  # noqa: ANN202

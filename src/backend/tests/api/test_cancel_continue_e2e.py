@@ -10,19 +10,19 @@ from __future__ import annotations
 import asyncio
 import contextlib
 
-import core.agent_runtime.runner as runner
+import core.agent.turn.main_turn as runner
 import core.runs.tasks as tasks
 import fakeredis.aioredis
 import httpx
 import pytest
 from api.routes.v1 import agent_responses, chat_runs, chats
-from core.auth.backend import UserContext, get_current_user
-from core.db.engine import get_db
-from core.db.models import ChatRun, ChatSession
-from core.models.chat_models import ReasoningEchoChatFormatter
-from core.llm.runtime.message_compat import session_to_msgs
-from core.llm.runtime.model_steps import record_assistant_step
-from core.chat.operations import invocation
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.db.engine import get_db
+from core.foundation.db.models import ChatRun, ChatSession
+from core.models.chat.factory import ReasoningEchoChatFormatter
+from core.agent.context.messages.history import session_to_msgs
+from core.agent.context.model_steps import record_assistant_step
+from core.chat.admission import invocation
 from fastapi import FastAPI
 from tests.api.test_chat_stream_sequencer import _patch_common_chat_route
 from tests.db_support import file_engine, session_factory, share_factory
@@ -41,8 +41,8 @@ def environment(tmp_path, monkeypatch):
         db.commit()
     share_factory(monkeypatch, sessions)
     share_factory(monkeypatch, sessions)
-    monkeypatch.setattr("core.chat.plan_progress.SessionLocal", sessions)
-    monkeypatch.setattr('core.chat.steer.SessionLocal', sessions)
+    monkeypatch.setattr("core.chat.plans.progress.SessionLocal", sessions)
+    monkeypatch.setattr('core.chat.steering.service.SessionLocal', sessions)
     redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
     monkeypatch.setattr('core.runs.events.store.get_redis', lambda **_: redis)
     monkeypatch.setattr("core.runs.events.store.redis_configured", lambda: True)
@@ -52,7 +52,7 @@ def environment(tmp_path, monkeypatch):
     async def preferences(*_):
         return (None, None, None), {}
 
-    monkeypatch.setattr('core.chat.operations.admission._read_preferences', preferences)
+    monkeypatch.setattr('core.chat.admission.start._read_preferences', preferences)
     app = FastAPI()
     for router in (agent_responses.router, chats.router, chat_runs.router):
         app.include_router(router)

@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-import core.chat.runtime.handoff as runtime_handoff
+import core.chat.worker.ending.handoff as runtime_handoff
 import pytest
-from core.chat.sequencer import ChatBusyError, ChatSequencer
+from core.chat.admission.sequencer import ChatBusyError, ChatSequencer
 from core.chat.service import ChatService
-from core.chat.steer_queue import SteerQueue
-from core.db.models import ChatMessage, ChatRun, ChatSession, ChatSteerQueueItem
-from core.runs.journal import RunJournal
+from core.chat.steering.queue import SteerQueue
+from core.chat.worker.ending.handoff import QueuedSuccessor
+from core.foundation.db.models import ChatMessage, ChatRun, ChatSession, ChatSteerQueueItem
+from core.runs.journal.run_journal import RunJournal
 from tests.db_support import file_engine, session_factory
 
 
@@ -26,21 +27,33 @@ def harness_sessions(tmp_path):
 def _accept_main(sessions, user_content: str):
     with sessions() as db:
         return ChatSequencer(db).accept_main_run(
-            chat_id="chat-1", user_id="user-1", user_content=user_content, request_payload={"kind": "chat"}
+            chat_id="chat-1",
+            user_id="user-1",
+            user_content=user_content,
+            request_payload={"kind": "chat"},
         )
 
 
 def _accept_steer(sessions, run_id: str, steer_id: str, message: str, **extra):
     return SteerQueue(sessions).accept(
-        target_run_id=run_id, chat_id="chat-1", user_id="user-1",
-        steer_id=steer_id, message=message, replace_latest=False, **extra,
+        target_run_id=run_id,
+        chat_id="chat-1",
+        user_id="user-1",
+        steer_id=steer_id,
+        message=message,
+        replace_latest=False,
+        **extra,
     )
 
 
-def _commit_handoff(db, run_id: str) -> dict:
-    handoff = runtime_handoff._commit_queued_handoff_in_session(
-        db, source_run_id=run_id, chat_id="chat-1", user_id="user-1",
-        context={"chat_id": "chat-1", "user_id": "user-1"}, model_name="test-model",
+def _commit_handoff(db, run_id: str) -> QueuedSuccessor:
+    handoff = runtime_handoff.commit_queued_handoff_in_session(
+        db,
+        source_run_id=run_id,
+        chat_id="chat-1",
+        user_id="user-1",
+        context={"chat_id": "chat-1", "user_id": "user-1"},
+        model_name="test-model",
     )
     assert handoff is not None
     return handoff
@@ -52,54 +65,89 @@ def test_terminal_commit_atomically_transfers_writer_and_sequence(harness_sessio
     journal = RunJournal(sessions)
     owner = "fault-matrix-owner"
     assert journal.claim(accepted.run.run_id, owner=owner, lease_seconds=90)
-    queued = _accept_steer(sessions, accepted.run.run_id, "follow-after-complete", "queued follow-up", delivery_mode="follow_up")
-    prepared: dict = {}
+    queued = _accept_steer(
+        sessions,
+        accepted.run.run_id,
+        "follow-after-complete",
+        "queued follow-up",
+        delivery_mode="follow_up",
+    )
+    prepared: list[QueuedSuccessor] = []
 
     def commit_output_and_handoff(db) -> None:
         ChatService(db).upsert_message(
-            chat_id="chat-1", role="assistant", content="first answer",
-            message_id=accepted.run.message_id, chat_seq=accepted.run.assistant_chat_seq, extra_data={}, commit=False,
+            chat_id="chat-1",
+            role="assistant",
+            content="first answer",
+            message_id=accepted.run.message_id,
+            chat_seq=accepted.run.assistant_chat_seq,
+            extra_data={},
+            commit=False,
         )
-        prepared.update(_commit_handoff(db, accepted.run.run_id))
+        prepared.append(_commit_handoff(db, accepted.run.run_id))
 
-    assert journal.complete(accepted.run.run_id, owner=owner, status="completed", commit_effect=commit_output_and_handoff)
+    assert journal.complete(
+        accepted.run.run_id,
+        owner=owner,
+        status="completed",
+        commit_effect=commit_output_and_handoff,
+    )
 
     with sessions() as db:
         source = db.get(ChatRun, accepted.run.run_id)
-        successor = db.get(ChatRun, prepared["run_id"])
+        successor = db.get(ChatRun, prepared[0].target.run_id)
         queue_row = db.get(ChatSteerQueueItem, queued.queue_id)
-        messages = db.query(ChatMessage).filter(ChatMessage.chat_id == "chat-1").order_by(ChatMessage.chat_seq).all()
+        messages = (
+            db.query(ChatMessage)
+            .filter(ChatMessage.chat_id == "chat-1")
+            .order_by(ChatMessage.chat_seq)
+            .all()
+        )
         assert (source.status, source.writer_slot) == ("completed", None)
-        assert (successor.status, successor.writer_slot, successor.assistant_chat_seq) == ("pending", "main", 4)
+        assert (successor.status, successor.writer_slot, successor.assistant_chat_seq) == (
+            "pending",
+            "main",
+            4,
+        )
         assert (queue_row.status, queue_row.applied_run_id) == ("applied", successor.run_id)
         assert [(row.chat_seq, row.role, row.content) for row in messages] == [
-            (1, "user", "first turn"), (2, "assistant", "first answer"), (3, "user", "queued follow-up"), (4, "assistant", ""),
+            (1, "user", "first turn"),
+            (2, "assistant", "first answer"),
+            (3, "user", "queued follow-up"),
+            (4, "assistant", ""),
         ]
         with pytest.raises(ChatBusyError):
             ChatSequencer(db).accept_main_run(
-                chat_id="chat-1", user_id="user-1", user_content="must remain fenced", request_payload={"kind": "chat"}
+                chat_id="chat-1",
+                user_id="user-1",
+                user_content="must remain fenced",
+                request_payload={"kind": "chat"},
             )
 
 
 def test_terminal_commit_hands_late_steer_to_successor_run(harness_sessions, monkeypatch):
-    from core.chat import steer as chat_steer_service
+    from core.chat.steering import service as chat_steer_service
 
     sessions = harness_sessions
     accepted = _accept_main(sessions, "first turn")
     journal = RunJournal(sessions)
     owner = "late-steer-finisher"
     assert journal.claim(accepted.run.run_id, owner=owner, lease_seconds=90)
-    queued = _accept_steer(sessions, accepted.run.run_id, "late-steer", "answer this instead", delivery_mode="steer")
-    prepared: dict = {}
+    queued = _accept_steer(
+        sessions, accepted.run.run_id, "late-steer", "answer this instead", delivery_mode="steer"
+    )
+    prepared: list[QueuedSuccessor] = []
 
     assert journal.complete(
-        accepted.run.run_id, owner=owner, status="completed",
-        commit_effect=lambda db: prepared.update(_commit_handoff(db, accepted.run.run_id)),
+        accepted.run.run_id,
+        owner=owner,
+        status="completed",
+        commit_effect=lambda db: prepared.append(_commit_handoff(db, accepted.run.run_id)),
     )
 
     with sessions() as db:
         source = db.get(ChatRun, accepted.run.run_id)
-        successor = db.get(ChatRun, prepared["run_id"])
+        successor = db.get(ChatRun, prepared[0].target.run_id)
         queue_row = db.get(ChatSteerQueueItem, queued.queue_id)
         assert (source.status, source.writer_slot) == ("completed", None)
         assert (successor.status, successor.writer_slot) == ("pending", "main")
@@ -109,5 +157,5 @@ def test_terminal_commit_hands_late_steer_to_successor_run(harness_sessions, mon
     monkeypatch.setattr(chat_steer_service, "SessionLocal", sessions)
     payload = chat_steer_service.list_run_steers(accepted.run.run_id)[0]
     assert payload["applied_run_message_id"] == successor.message_id
-    assert payload["applied_user_message_id"] == prepared["user_message_id"]
+    assert payload["applied_user_message_id"] == prepared[0].user_message_id
     assert payload["applied_run_status"] == "pending"

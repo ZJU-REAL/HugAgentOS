@@ -9,7 +9,7 @@ import threading
 from typing import Any, Dict, List, Optional
 
 from features.desktop.capabilities import plugins, registry, store, manifest_order
-from core.harness.capability_errors import CloudUnavailable
+from core.foundation.harness.capability_errors import CloudUnavailable
 from core.capabilities.constants import INVENTORY_NAME, KIND_AGENT, KIND_PLUGIN
 from features.desktop.capabilities.paths import capabilities_enabled, revision_for_hash
 from core.capabilities.reference import cloud_ref
@@ -88,7 +88,7 @@ def _prepare(kind: str, state: Dict[str, Any], inst: registry_types.Installation
     )
 
 def prepare(state: Dict[str, Any], install_ids: List[str]) -> List[Dict[str, Any]]:
-    from core.harness.capability_errors import PackageMissing
+    from core.foundation.harness.capability_errors import PackageMissing
     results = []
     for iid in install_ids:
         try:

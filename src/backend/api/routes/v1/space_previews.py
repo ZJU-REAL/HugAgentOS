@@ -7,10 +7,10 @@ import tempfile
 from urllib.parse import quote
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
-from core.files.content.archive_browser import ArchiveError, inspect_archive, read_archive_member
-from core.infra.byte_range import byte_range_response
-from core.infra.responses import success_response
-from core.files.spaces.files import SpaceFiles
+from core.workspace.files.content.archive_browser import ArchiveError, inspect_archive, read_archive_member
+from core.foundation.infra.network.byte_range import byte_range_response
+from core.foundation.infra.responses import success_response
+from core.workspace.files.spaces.files import SpaceFiles
 from api.routes.v1.space_files import service
 
 router = APIRouter(prefix="/v1/myspace/content")
@@ -60,7 +60,7 @@ def thumbnail(space: str, path: str, w: int = Query(320, ge=32, le=1280),
     thumbnails does not hold up the owner's other file operations. Responses may be cached by the
     browser: callers put the file's version in the URL (``v=``), so a changed file gets a new URL.
     """
-    from core.files.spaces.thumbnails import snap_width, thumbnail as render_thumbnail
+    from core.workspace.files.spaces.thumbnails import snap_width, thumbnail as render_thumbnail
     key, info = files.stat_file(space, path)
     data = render_thumbnail(files.storage, key, info, snap_width(w))
     return Response(data, media_type="image/webp", headers={

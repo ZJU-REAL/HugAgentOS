@@ -6,8 +6,8 @@ import io
 import pytest
 from sqlalchemy.orm import sessionmaker
 
-from core.db.models import AgentApiCallLog, ChatRun, UserApiKey
-from core.auth.agent_api import begin_agent_api_call, bind_agent_api_run, list_agent_api_calls, prepare_agent_api_request
+from core.foundation.db.models import AgentApiCallLog, ChatRun, UserApiKey
+from core.foundation.auth.scoped_access.agent_api import begin_agent_api_call, bind_agent_api_run, list_agent_api_calls, prepare_agent_api_request
 from tests.api.test_agent_api_scope import db, _key, _user
 from core.chat.schemas import ChatRequest
 from tests.api.conftest import http_client
@@ -195,23 +195,23 @@ async def test_bearer_whitespace_never_falls_back_to_privileged_cookie(db, monke
 
 
 def _upload_client(db, monkeypatch, tmp_path, user):
-    import core.files.storage
+    import core.workspace.files.storage
     from api.routes.v1 import file_upload
-    from core.files.storage.factory import process_state
-    from core.files.storage.local import LocalStorageBackend
+    from core.workspace.files.storage.factory import process_state
+    from core.workspace.files.storage.local import LocalStorageBackend
 
     monkeypatch.setenv("STORAGE_PATH", str(tmp_path / "storage"))
     storage = LocalStorageBackend()
     monkeypatch.setattr(process_state(), "storage_instance", storage)
-    monkeypatch.setattr(core.files.storage, "get_storage", lambda: storage)
+    monkeypatch.setattr(core.workspace.files.storage, "get_storage", lambda: storage)
     return make_api_client(file_upload.router, db_session=db, user=user)
 
 
 def test_first_turn_upload_creates_the_keys_session_and_is_readable(db, monkeypatch, tmp_path):
-    from core.auth.agent_api import make_agent_api_scope
+    from core.foundation.auth.scoped_access.agent_api import make_agent_api_scope
     from core.chat.schemas import AttachmentItem
-    from core.db.models import Artifact, ChatSession
-    from core.llm.api_runtime.agent import artifact_in_scope, parse_api_scope
+    from core.foundation.db.models import Artifact, ChatSession
+    from core.agent.api_access.scope import artifact_in_scope, parse_api_scope
 
     key, _ = _key(db)
     user = _user(key)
@@ -242,7 +242,7 @@ def test_first_turn_upload_creates_the_keys_session_and_is_readable(db, monkeypa
 
 
 def test_upload_cannot_attach_to_another_scopes_chat(db, monkeypatch, tmp_path):
-    from core.db.models import Artifact, ChatSession
+    from core.foundation.db.models import Artifact, ChatSession
 
     db.add(ChatSession(chat_id="owner-chat", user_id="owner", title="Private"))
     db.commit()
@@ -264,7 +264,7 @@ def test_upload_cannot_attach_to_another_scopes_chat(db, monkeypatch, tmp_path):
 def test_attachments_outside_the_keys_session_are_rejected(db, where):
     from fastapi import HTTPException
     from core.chat.schemas import AttachmentItem
-    from core.db.models import Artifact, ChatSession
+    from core.foundation.db.models import Artifact, ChatSession
 
     key, _ = _key(db)
     user = _user(key)

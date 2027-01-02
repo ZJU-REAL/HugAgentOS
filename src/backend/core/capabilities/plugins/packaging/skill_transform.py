@@ -3,8 +3,8 @@
 import re
 
 import yaml
-from core.capabilities.skills.binary_files import decode_binary, is_binary_value
 from core.capabilities.constants import SKILL_MD_NAME
+from core.capabilities.skills.binary_files import decode_binary, is_binary_value
 
 
 def files(child, skill_ids, server_ids, directory, plugin_directory):

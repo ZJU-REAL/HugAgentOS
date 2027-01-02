@@ -6,8 +6,8 @@ import os
 
 import pytest
 
-from core.capabilities.skills.config import sync_builtin_skills_to_sandbox_dir
-from core.infra import directory_links
+from core.capabilities.skills.local_folders import sync_builtin_skills_to_sandbox_dir
+from core.foundation.infra.host_os import directory_links
 from features.desktop.capabilities import registry, skill_paths, skill_views
 from features.desktop.local.skills import service as skill_service
 from tests.db_support import share_factory
@@ -22,8 +22,8 @@ def _skill(root, name):
 
 @pytest.fixture
 def view(tmp_path, monkeypatch, caps_root, index_db):
-    from core.db.engine import Base
-    from core.harness.registry.run_capabilities import has_run_capabilities
+    from core.foundation.db.engine import Base
+    from core.foundation.harness.registry.run_capabilities import has_run_capabilities
 
     Base.metadata.create_all(index_db.kw["bind"])
     share_factory(monkeypatch, index_db)

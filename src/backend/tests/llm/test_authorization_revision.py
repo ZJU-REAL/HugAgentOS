@@ -15,10 +15,11 @@ import pytest
 from sqlalchemy import event, update
 from sqlalchemy.orm.attributes import flag_modified
 
-from core.db import access_revision, capability_revision
-from core.db.models import AdminMcpServer, AdminSkill, ChatSession, ContentBlock, TeamMember, UserShadow
-from core.sandbox.permissions.authority import ApprovalAuthority
-from core.sandbox.permissions.dispatch_models import PermissionEnforcementError, PermissionRuntime
+from core.foundation.db.revisions import access_revision
+from core.foundation.db.revisions import capability_revision
+from core.foundation.db.models import AdminMcpServer, AdminSkill, ChatSession, ContentBlock, TeamMember, UserShadow
+from core.workspace.sandbox.permissions.authority import ApprovalAuthority
+from core.workspace.sandbox.permissions.tickets import PermissionEnforcementError, PermissionRuntime
 from tests.storage.project_fixtures import team  # noqa: F401 - fixture
 
 
@@ -44,8 +45,8 @@ def _member(db, user):
 
 
 def test_grant_writes_move_the_access_revision_and_conversation_activity_does_not(team):
-    from core.auth.users import UserService
-    from core.infra.time import utc_now
+    from core.foundation.auth.accounts.users import UserService
+    from core.foundation.infra.time import utc_now
 
     db, project = team
     chat = db.get(ChatSession, "alice")
@@ -80,7 +81,7 @@ def test_grant_writes_move_the_access_revision_and_conversation_activity_does_no
 
 def test_side_store_and_bulk_writes_move_the_capability_revision(team):
     from core.capabilities.skills import icons
-    from core.db.models.evolution import EvolutionAgentProfile
+    from core.foundation.db.models.evolution import EvolutionAgentProfile
 
     db, _ = team
     db.add(EvolutionAgentProfile(profile_id="p", version="v1", task_types=[], scope={}, payload={},
@@ -160,11 +161,11 @@ def test_listeners_register_with_the_models_package():
     """A process that imports only the models still moves both revisions."""
     probe = (
         "import sys\n"
-        "import core.db.models\n"
+        "import core.foundation.db.models\n"
         "from sqlalchemy import event\n"
         "from sqlalchemy.orm import Session\n"
-        "from core.db import access_revision, capability_revision, revision_commit\n"
-        "assert 'core.sandbox.permissions.revision' not in sys.modules\n"
+        "from core.foundation.db.revisions import access_revision, capability_revision, revision_commit\n"
+        "assert 'core.workspace.sandbox.permissions.revision' not in sys.modules\n"
         "assert event.contains(Session, 'before_flush', revision_commit._mark_flush)\n"
         "assert event.contains(Session, 'do_orm_execute', revision_commit._mark_statement)\n"
         "assert {access_revision._REVISION_KEY, capability_revision.REVISION_KEY} <= revision_commit._keys\n"
@@ -178,7 +179,7 @@ _NO_ACCESS = {"error": "项目不存在或无权访问", "status": 403}
 
 
 def _team_scope(project):
-    from core.projects.edition import ProjectScope
+    from core.workspace.projects.edition import ProjectScope
 
     return ProjectScope(project_id=project.project_id, kind="team", root_folder_id=project.linked_team_folder_id,
                         folder_name="Shared", team_id="t")
@@ -190,9 +191,9 @@ def _account_runtime(user, chat_id=None, **kwargs):
 
 
 def _write_hook(scope, user):
-    from core.llm.tool_permissions import ToolPermissionService
-    from core.llm.tool_permissions.hook import ToolPermissionHook
-    from core.sandbox.permissions.tool_specs import ToolPermissionRegistry, builtin_tool_permission
+    from core.agent.tools.permissions import ToolPermissionService
+    from core.agent.tools.permissions.hook import ToolPermissionHook
+    from core.workspace.sandbox.permissions.tool_specs import ToolPermissionRegistry, builtin_tool_permission
 
     registry = ToolPermissionRegistry()
     registry.register("Write", builtin_tool_permission("Write"), source="test")
@@ -204,7 +205,7 @@ def _invocation(call_id, tool, **args):
 
 
 async def _write_call(hook, scope, user, call_id):
-    from core.llm.tools.project_source_access import current_scope_error
+    from core.agent.tools.workspace_access import current_scope_error
 
     decision = await hook(_invocation(call_id, "Write", file_path="/workspace/out.txt", content="x"))
     assert decision.kind.name == "CONTINUE", decision
@@ -214,7 +215,7 @@ async def _write_call(hook, scope, user, call_id):
 
 @pytest.mark.asyncio
 async def test_write_dispatch_reuses_authorization_until_a_grant_write(team):
-    from core.auth.users import UserService
+    from core.foundation.auth.accounts.users import UserService
 
     db, project = team
     UserService(db).update_user_metadata("alice", {"tool_approval_mode": "full"})
@@ -252,16 +253,16 @@ async def test_write_dispatch_reuses_authorization_until_a_grant_write(team):
 @pytest.mark.asyncio
 async def test_account_preset_change_reaches_the_next_dispatch(team, monkeypatch):
     from unittest.mock import AsyncMock
-    from core.auth.users import UserService
-    from core.sandbox.permissions import account
+    from core.foundation.auth.accounts.users import UserService
+    from core.workspace.sandbox.permissions import account
 
     db, _ = team
     reads = []
     original = account.account_policy
     monkeypatch.setattr(account, "account_policy", lambda *a: reads.append(a) or original(*a))
     gate = AsyncMock(return_value={"error": "not approved"})
-    monkeypatch.setattr("core.llm.tools.confirmation.gate", gate)
-    from core.llm.tool_permissions.hook import ToolPermissionHook
+    monkeypatch.setattr("core.agent.interaction.confirmation.gate", gate)
+    from core.agent.tools.permissions.hook import ToolPermissionHook
     from tests.llm.test_approval_modes import _service, _tool_call
     from tests.orchestration.hook_support import make_adapter
 
@@ -290,9 +291,9 @@ async def test_account_preset_change_reaches_the_next_dispatch(team, monkeypatch
 @pytest.mark.asyncio
 async def test_project_environment_hook_recomputes_only_when_the_revision_moves(monkeypatch):
     from fastapi import HTTPException
-    from core.llm.factory.request import AgentRequest
-    from core.llm.runtime import project_environment
-    from core.sandbox.permissions import revision
+    from core.agent.assembly.request import AgentRequest
+    from core.agent.assembly.selection import project_environment
+    from core.workspace.sandbox.permissions import revision
 
     stamp = [("cap", "access-1", 0)]
     monkeypatch.setattr(revision, "authorization_stamp", lambda: stamp[0])
@@ -336,7 +337,7 @@ def test_unreadable_or_unsettled_revision_is_never_trusted():
 async def test_ungoverned_tools_only_check_the_account(team):
     """A tool the registry does not govern reads no scope and resolves no paths,
     but a chat that lost its owner still blocks it."""
-    from core.infra.time import utc_now
+    from core.foundation.infra.time import utc_now
 
     db, project = team
     scope = _team_scope(project)
@@ -353,7 +354,7 @@ async def test_ungoverned_tools_only_check_the_account(team):
 
 
 def test_a_chat_committed_after_the_first_dispatch_is_seen_by_the_next(team):
-    from core.sandbox.permissions.revision import RunAuthorization
+    from core.workspace.sandbox.permissions.revision import RunAuthorization
 
     db, _ = team
     runtime = _account_runtime("alice", "late")
@@ -369,20 +370,22 @@ def test_a_chat_committed_after_the_first_dispatch_is_seen_by_the_next(team):
 
 @pytest.mark.asyncio
 async def test_team_file_tool_path_and_scope_are_resolved_off_the_event_loop(team):
-    from core.llm.tools.scoped_path import scoped_path
-    from core.sandbox.workspace.resolution import to_physical_path
+    from core.agent.tools.results import ToolFailure
+    from core.agent.tools.workspace_access import WorkspaceAccess
+    from core.workspace.sandbox.path_rules.resolution import to_physical_path
 
     db, project = team
     scope = _team_scope(project)
     expected = to_physical_path("notes.md", "alice", session_id="alice", scope=scope)
     with _Statements(db.get_bind()) as statements:
         # No permission ticket: the scope verdict is read too, in the same thread.
-        error, physical = await scoped_path(scope, "alice", "notes.md", session_id="alice", write=True)
-    assert (error, physical) == (None, expected)
+        physical = await WorkspaceAccess(user_id="alice", chat_id="alice", scope=scope).resolve("notes.md", write=True)
+    assert physical == expected
     assert statements.all and statements.on_loop == []
 
-    error, physical = await scoped_path(scope, "stranger", "notes.md", session_id="stranger")
-    assert error == _NO_ACCESS and physical is None
+    with pytest.raises(ToolFailure) as refused:
+        await WorkspaceAccess(user_id="stranger", chat_id="stranger", scope=scope).resolve("notes.md")
+    assert refused.value.payload == _NO_ACCESS
 
 
 def test_gate_security_reads_the_grants_store_once(tmp_path, monkeypatch):

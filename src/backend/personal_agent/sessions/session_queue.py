@@ -95,7 +95,7 @@ def view(db, uid, ident, task_id=None):
 def submit(
     db, uid, target, operation, args, request_key, task_id=None, run_id=None, task_scope=None
 ):
-    from core.db.models import UserShadow
+    from core.foundation.db.models import UserShadow
 
     # One submit at a time per user. FOR NO KEY UPDATE: a new conversation references the user's row.
     db.scalar(select(UserShadow.user_id).where(UserShadow.user_id == uid).with_for_update(key_share=True))

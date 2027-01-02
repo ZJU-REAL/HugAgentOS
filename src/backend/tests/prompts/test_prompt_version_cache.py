@@ -5,10 +5,13 @@ from __future__ import annotations
 import pytest
 from sqlalchemy.orm import sessionmaker
 
-from core.db import capability_revision, config_revision
-from core.db.models import ContentBlock
-from core.db.prompt_pool_upgrade import create_prompt_pool_tables
-from core.llm import prompt_rendering, prompt_storage, prompt_versions, prompt_versions_state
+from core.foundation.db.revisions import capability_revision
+from core.foundation.db.revisions import config_revision
+from core.foundation.db.models import ContentBlock
+from core.foundation.db.upgrades.prompt_pool_upgrade import create_prompt_pool_tables
+from core.agent.prompt_pool import rendering as prompt_rendering
+from core.agent.prompt_pool import storage as prompt_storage
+from core.agent.prompt_pool import versions as prompt_versions
 from tests.db_support import file_engine, share_factory
 
 
@@ -19,7 +22,7 @@ def pool(tmp_path, monkeypatch):
     factory = sessionmaker(bind=engine)
     monkeypatch.setattr(prompt_storage, "SessionLocal", factory)
     share_factory(monkeypatch, factory)
-    monkeypatch.setattr(prompt_versions_state.process_state(), "active_versions", capability_revision.RevisionMemo())
+    monkeypatch.setattr(prompt_versions.process_state(), "active", capability_revision.RevisionMemo())
     capability_revision._expire_observed()
     reads = []
     real = prompt_storage.get_active_version

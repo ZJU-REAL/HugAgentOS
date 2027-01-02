@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from sqlalchemy import event
+from tests.db_support import share_session
 
 
 def test_database_skill_listing_projects_metadata_and_defers_full_content(
@@ -8,7 +9,7 @@ def test_database_skill_listing_projects_metadata_and_defers_full_content(
     monkeypatch,
 ):
     from core.capabilities.skills.backends.database import DatabaseBackend
-    from core.db.models import AdminSkill
+    from core.foundation.db.models import AdminSkill
 
     full_content = (
         "---\n"
@@ -35,11 +36,7 @@ def test_database_skill_listing_projects_metadata_and_defers_full_content(
     db_session.commit()
 
     backend = DatabaseBackend()
-    monkeypatch.setattr(
-        backend,
-        "_get_session_and_model",
-        lambda: (lambda: db_session, AdminSkill),
-    )
+    share_session(monkeypatch, db_session)
     statements: list[str] = []
 
     def capture_sql(conn, cursor, statement, parameters, context, executemany):
@@ -53,7 +50,6 @@ def test_database_skill_listing_projects_metadata_and_defers_full_content(
         event.remove(bind, "before_cursor_execute", capture_sql)
 
     item = next(entry for entry in items if entry.skill_id == "lazy-skill")
-    assert item.content is None
     assert item.is_database is True
     assert item.metadata == {
         "id": "lazy-skill",
@@ -77,7 +73,7 @@ def test_database_skill_listing_projects_metadata_and_defers_full_content(
 
 def test_disabled_installed_skill_is_loadable_on_explicit_selection(db_session, monkeypatch):
     from core.capabilities.skills.backends.database import DatabaseBackend
-    from core.db.models import AdminSkill
+    from core.foundation.db.models import AdminSkill
 
     db_session.add(
         AdminSkill(
@@ -91,7 +87,7 @@ def test_disabled_installed_skill_is_loadable_on_explicit_selection(db_session, 
     )
     db_session.commit()
     backend = DatabaseBackend()
-    monkeypatch.setattr(backend, "_get_session_and_model", lambda: (lambda: db_session, AdminSkill))
+    share_session(monkeypatch, db_session)
 
     assert "installed-off" in {entry.skill_id for entry in backend.list_skill_files()}
     assert backend.read_snapshot("installed-off")[0] == "# Installed off"

@@ -4,13 +4,13 @@ import platform
 import time
 from typing import Optional
 
-from core.auth.backend import UserContext, get_current_user
+from core.foundation.auth.backend import UserContext, get_current_user
 from features.desktop.auth.bridge import bridge_enabled
 from personal_agent.device_link import store
 from personal_agent.device_link.dispatch import run_driver
 from personal_agent.device_link.runner import current_account, current_link, runner
 from personal_agent.device_link.ui_host import host as ui_host
-from core.infra.responses import success_response
+from core.foundation.infra.responses import success_response
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from personal_agent.constants import CAPABILITY_SESSIONS, CAPABILITY_UI_ELEMENTS, DEVICE_ACTIONS
@@ -91,7 +91,7 @@ async def events(user: UserContext = Depends(get_current_user)):
     if not bridge_enabled():
         raise HTTPException(404, "Not Found")
     import json
-    from core.infra.responses import sse_response
+    from core.foundation.infra.responses import sse_response
 
     async def stream():
         seen = runner.version

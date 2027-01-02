@@ -2,8 +2,8 @@
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from core.auth.backend import UserContext, get_current_user
-from core.infra.responses import success_response
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.infra.responses import success_response
 
 from personal_agent.api.schemas import Message, ReadPosition
 from personal_agent.api.dependencies import perform, service
@@ -91,8 +91,8 @@ def mark_read(body: ReadPosition, svc=Depends(service)):
 @router.get("/events")
 async def events(user: UserContext = Depends(get_current_user)):
     """Server-sent signals that this person's Personal Agent changed; pages read what changed themselves."""
-    from core.db.threads import run_in_session
-    from core.infra.responses import sse_response
+    from core.foundation.db.threads import run_in_session
+    from core.foundation.infra.responses import sse_response
     from personal_agent import access
     from personal_agent.conversation.live import follow
 

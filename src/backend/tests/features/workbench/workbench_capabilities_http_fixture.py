@@ -8,10 +8,10 @@ import zipfile
 from api.routes.v1.artifacts import router as artifacts
 from api.routes.v1.plugins import router as plugins
 from features.workbench.api.workbench import router as workbench
-from core.db.engine import Base, SessionLocal, engine
-from core.db.models import SystemConfig, UserShadow
-from core.infra.exceptions import AppException
-from core.files.artifacts.service import store_bytes_as_artifact
+from core.foundation.db.engine import Base, SessionLocal, engine
+from core.foundation.db.models import SystemConfig, UserShadow
+from core.foundation.infra.exceptions import AppException
+from core.workspace.files.artifacts.service import Upload, store_bytes_as_artifact
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -95,8 +95,8 @@ def package(html, upstream):
 
 @app.post("/fixture/session")
 async def fixture_session():
-    from core.auth.session import create_session
-    from core.config.settings import settings
+    from core.foundation.auth.login.session import create_session
+    from core.foundation.config.settings import settings
 
     token = await create_session({"user_id": "wb09", "user_center_id": "wb09", "username": "wb09"})
     response = JSONResponse({"fixture": True})
@@ -122,22 +122,14 @@ def setup(request: Request):
         row.updated_by = "fixture_admin"
         db.commit()
         own = store_bytes_as_artifact(
-            db,
-            user_id="wb09",
-            content=b"WB09 real file bytes",
-            filename="wb09-real-file.txt",
-            mime_type="text/plain",
+            db, Upload("wb09", "wb09-real-file.txt", "text/plain"), b"WB09 real file bytes"
         )
         own_id = own.artifact_id
         other = store_bytes_as_artifact(
-            db,
-            user_id="other",
-            content=b"Other owner bytes",
-            filename="other-private-file.txt",
-            mime_type="text/plain",
+            db, Upload("other", "other-private-file.txt", "text/plain"), b"Other owner bytes"
         )
         other_id = other.artifact_id
-    from core.config.store.system_config import SystemConfigService
+    from core.foundation.config.store.system_config import SystemConfigService
 
     SystemConfigService.get_instance().invalidate_cache()
     return {

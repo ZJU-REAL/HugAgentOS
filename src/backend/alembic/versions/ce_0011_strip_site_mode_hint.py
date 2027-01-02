@@ -9,7 +9,7 @@ depends_on = None
 
 
 def upgrade() -> None:
-    from core.db.data_repair import strip_site_mode_hint_from_user_messages
+    from core.foundation.db.upgrades.data_repair import strip_site_mode_hint_from_user_messages
 
     strip_site_mode_hint_from_user_messages(op.get_bind())
 

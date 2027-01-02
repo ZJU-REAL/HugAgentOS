@@ -6,7 +6,7 @@ from typing import Any, Optional
 import logging
 logger = logging.getLogger(__name__)
 from features.knowledge import kb_vector_state
-from core.models import embedding as vector_embedding
+from core.models.retrieval import embedding as vector_embedding
 from features.knowledge.constants import CONTENT_FIELD_MAX_BYTES, CURRENT_COLLECTION_NAME, LEGACY_COLLECTION_NAME, TAGS_FIELD_MAX_BYTES, TITLE_FIELD_MAX_BYTES
 
 # jieba segments Chinese (and splits Latin words); lowercase makes "Milvus" match
@@ -23,7 +23,7 @@ _CLIENTS: dict[tuple[str, str], Any] = {}
 _CLIENTS_LOCK = threading.Lock()
 
 def milvus_uri() -> str:
-    from core.config.settings import settings
+    from core.foundation.config.settings import settings
     return os.getenv("MILVUS_URL") or settings.memory.milvus_url
 
 def is_lite() -> bool:

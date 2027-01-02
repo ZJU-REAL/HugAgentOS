@@ -5,8 +5,8 @@ Locks separate shared configuration from per-user runtime writes.
 
 from hashlib import sha256
 
-from core.db.models import ContentBlock
-from core.infra.time import utc_now
+from core.foundation.db.models import ContentBlock
+from core.foundation.infra.time import utc_now
 from sqlalchemy import text, update
 from sqlalchemy.dialects.sqlite import insert
 

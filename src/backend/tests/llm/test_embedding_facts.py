@@ -12,9 +12,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.models import embedding_facts as facts_mod
+from core.models.probing.target import ProbeTarget
+from core.models.retrieval import embedding_facts as facts_mod
 from core.models import repository as model_repository
-from core.models.embedding_facts import EmbeddingFacts, EmbeddingSpec
+from core.models.retrieval.embedding_facts import EmbeddingFacts, EmbeddingSpec
 from tests.db_support import share_factory
 
 URL = "http://embed.test/v1"
@@ -77,7 +78,7 @@ async def test_an_inconclusive_probe_writes_nothing(rows, endpoint, first, dimen
     extra = {"temperature": 0}
     rows["rows"] = [_row("e1")]
 
-    await facts_mod.autofill_embedding_facts("embedding", URL, "k", "m", extra)
+    await facts_mod.autofill_embedding_facts(ProbeTarget("openai_compatible", URL, "k", "m", "embedding", extra))
 
     assert extra == {"temperature": 0}
     assert await facts_mod.backfill_missing_embedding_facts() == 0
@@ -86,7 +87,7 @@ async def test_an_inconclusive_probe_writes_nothing(rows, endpoint, first, dimen
 
 @pytest.mark.asyncio
 async def test_saving_a_chat_model_probes_nothing(endpoint):
-    await facts_mod.autofill_embedding_facts("chat", URL, "k", "m", extra := {})
+    await facts_mod.autofill_embedding_facts(ProbeTarget("openai_compatible", URL, "k", "m", "chat", extra := {}))
     assert extra == {} and endpoint.calls == []
 
 
@@ -227,7 +228,7 @@ def test_unreachable_unsettled_endpoint_fails_loudly_without_hammering(monkeypat
     [(EmbeddingSpec(1024, 1024), 1024), (EmbeddingSpec(4096), None)],  # None: endpoint rejects it
 )
 def test_memory_collection_and_requests_follow_the_settled_facts(monkeypatch, spec, sent_dimensions):
-    from core.memory import backend
+    from core.memory.vector import client as backend
 
     active = facts_mod.ActiveEmbedding(URL, "m", "k", spec)
     monkeypatch.setattr(facts_mod, "active_embedding", lambda: active)
@@ -240,6 +241,7 @@ def test_memory_collection_and_requests_follow_the_settled_facts(monkeypatch, sp
 
 def test_mcp_overlay_carries_only_a_settled_width(monkeypatch):
     from core.models.config import ModelConfigService, ResolvedModelConfig
+    from core.models.mcp_env import mcp_env_overlay
 
     settled = {"dimensions": 1024}
     facts_mod.record_facts(settled, URL, "m", EmbeddingFacts(4096, False))
@@ -248,8 +250,7 @@ def test_mcp_overlay_carries_only_a_settled_width(monkeypatch):
         monkeypatch.setattr(
             ModelConfigService, "resolve", lambda self, role: cfg if role == "embedding" else None
         )
-        svc = ModelConfigService.__new__(ModelConfigService)
-        assert svc.get_mcp_env_overlay().get("MEM0_EMBED_DIMS") == expected
+        assert mcp_env_overlay().get("MEM0_EMBED_DIMS") == expected
 
 
 # ── admin save / test routes ─────────────────────────────────────────
@@ -263,7 +264,7 @@ def model_api(db_session, monkeypatch, endpoint):
 
     from api.deps import require_system_settings
     from api.routes.v1 import models as routes
-    from core.db.engine import get_db
+    from core.foundation.db.engine import get_db
     from core.models import config as model_config
     from core.models.config import ModelConfigService
     from tests.db_support import share_session

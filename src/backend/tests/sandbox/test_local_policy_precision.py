@@ -4,19 +4,18 @@ A false "deletion" or an invented write target asks the user to confirm a harmle
 """
 
 import pytest
-from core.sandbox.constants import DELETE, NETWORK
-from core.sandbox.permissions.shell import (
-    _POSIX_DANGER,
-    _WINDOWS_DANGER,
-    _extract_write_target_paths,
+from core.workspace.sandbox.constants import DELETE, NETWORK
+from core.workspace.sandbox.permissions.shell import (
+    dangerous_categories,
+    write_targets,
 )
 
 
 @pytest.mark.parametrize(
-    "table,category,flagged,ignored",
+    "platform,category,flagged,ignored",
     [
         (
-            _POSIX_DANGER,
+            "posix",
             DELETE,
             [
                 "rm -rf /tmp/build",
@@ -36,18 +35,18 @@ from core.sandbox.permissions.shell import (
                 "cat report.txt",
             ],
         ),
-        (_POSIX_DANGER, NETWORK, ["ssh user@host", "curl https://x"], ["ssh-keygen -t ed25519"]),
+        ("posix", NETWORK, ["ssh user@host", "curl https://x"], ["ssh-keygen -t ed25519"]),
         (
-            _WINDOWS_DANGER,
+            "windows",
             DELETE,
             ["del /f build.log", "cd tmp & rd /s out", "Remove-Item -Recurse .\\dist"],
             ["docker run --rm app", "echo del"],
         ),
     ],
 )
-def test_danger_is_detected_only_in_command_position(table, category, flagged, ignored):
+def test_danger_is_detected_only_in_command_position(platform, category, flagged, ignored):
     def is_flagged(command):
-        return any(name == category and pattern.search(command) for name, pattern in table)
+        return category in dangerous_categories(command, platform)
 
     assert [command for command in flagged if not is_flagged(command)] == []
     assert [command for command in ignored if is_flagged(command)] == []
@@ -67,4 +66,4 @@ def test_danger_is_detected_only_in_command_position(table, category, flagged, i
     ],
 )
 def test_only_real_write_targets_are_extracted(command, expected):
-    assert _extract_write_target_paths(command, "/workspace", "posix") == expected
+    assert write_targets(command, "/workspace", "posix") == expected

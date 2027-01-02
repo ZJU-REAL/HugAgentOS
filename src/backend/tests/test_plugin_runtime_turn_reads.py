@@ -5,9 +5,9 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import event
 
-from core.capabilities.plugins import runtime as plugin_loader
-from core.db.models import AdminMcpServer, ChatSession, InstalledPlugin
-from core.llm.factory.turn_inputs import TurnInputs
+from core.capabilities.plugins import progressive_loading as plugin_loader
+from core.foundation.db.models import AdminMcpServer, ChatSession, InstalledPlugin
+from core.agent.assembly.turn_inputs import TurnInputs
 from tests.test_plugin_progressive_loading import CHAT, USER, ppl_env  # noqa: F401 - fixture
 
 
@@ -92,7 +92,7 @@ def test_a_failed_turn_read_restores_nothing(ppl_env):  # noqa: F811
 
 def test_users_own_servers_are_classified_from_their_transport_columns(ppl_env, monkeypatch):  # noqa: F811
     """The user's MCPs decide deferral by transport; credentials are never materialized."""
-    from core.capabilities.mcp.service import McpServerConfigService
+    from core.capabilities.mcp.configured_servers import McpServerConfigService
 
     svc = McpServerConfigService.get_instance()
 
@@ -135,14 +135,15 @@ def test_users_own_servers_are_classified_from_their_transport_columns(ppl_env, 
 
 def test_unreadable_user_servers_still_classify_local_plugin_servers(ppl_env, monkeypatch):  # noqa: F811
     """A failed database overlay leaves the local plugin overlay in place, as before."""
-    from core.capabilities.plugins.runtime import resolution
+    from core.capabilities.plugins.progressive_loading import resolution
 
     def broken(user_id):
         raise RuntimeError("db down")
 
     monkeypatch.setattr(resolution, "_user_server_transports", broken)
     monkeypatch.setattr(
-        "core.harness.registry.execution_catalog.local_plugin_configs",
+        resolution,
+        "local_plugin_configs",
         lambda user_id, enabled_only=True: {"local_http": {"transport": "streamable_http"}},
     )
     assert resolution._server_configs(USER)["local_http"] == {"transport": "streamable_http"}
@@ -151,13 +152,13 @@ def test_unreadable_user_servers_still_classify_local_plugin_servers(ppl_env, mo
 @pytest.mark.asyncio
 async def test_assembly_phases_hand_the_turns_reads_to_both_plugin_resolvers(monkeypatch):
     """Sticky restore and progressive deferral read ChatSession and InstalledPlugin once per turn."""
-    import logging
     from types import SimpleNamespace
 
-    from core.capabilities.plugins.runtime import models as runtime_models
-    from core.llm.factory.models import RequiredCapabilities, StickyCapabilities
-    from core.llm.factory.selection.progressive_bindings import progressive_bindings
-    from core.llm.factory.selection.sticky_capabilities import sticky_capabilities
+    from core.capabilities.plugins.progressive_loading import models as runtime_models
+    from core.agent.assembly.capability_selection import CapabilitySelection, ModeBindings
+    from core.agent.assembly.scope import AssemblyScope
+    from core.agent.assembly.selection.progressive_bindings import progressive_bindings
+    from core.agent.assembly.selection.sticky_capabilities import sticky_capabilities
 
     reads = {"chat": 0, "plugins": 0}
     rows = [object()]
@@ -178,7 +179,7 @@ async def test_assembly_phases_hand_the_turns_reads_to_both_plugin_resolvers(mon
             return result
         return resolve
 
-    monkeypatch.setattr("core.db.repository.chat.read_chat_extra_data", read_chat)
+    monkeypatch.setattr("core.foundation.db.repository.chat.read_chat_extra_data", read_chat)
     monkeypatch.setattr(runtime_models, "load_visible_installations", read_plugins)
     monkeypatch.setattr(plugin_loader, "resolve_sticky_plugin_capabilities",
                         resolver(plugin_models_sticky()))
@@ -187,26 +188,25 @@ async def test_assembly_phases_hand_the_turns_reads_to_both_plugin_resolvers(mon
     monkeypatch.setattr(plugin_loader, "progressive_plugin_loading_enabled", lambda: True)
     # Both resolvers run only outside a run-scoped capability set; pin that so state
     # another test leaves behind cannot skip one of them.
-    monkeypatch.setattr("core.llm.factory.selection.sticky_capabilities.has_run_capabilities", lambda: False)
-    monkeypatch.setattr("core.llm.factory.selection.progressive_bindings.has_run_capabilities", lambda: False)
+    monkeypatch.setattr("core.agent.assembly.selection.sticky_capabilities.has_run_capabilities", lambda: False)
+    monkeypatch.setattr("core.agent.assembly.selection.progressive_bindings.has_run_capabilities", lambda: False)
     monkeypatch.setattr(
-        "core.llm.runtime.session_capabilities.resolve_session_activated_capabilities",
+        "core.agent.assembly.selection.session_capabilities.resolve_session_activated_capabilities",
         lambda *, user_id, chat_id, load_extra_data: (load_extra_data(), SimpleNamespace(skill_ids=[], mcp_ids=[]))[1],
     )
-    monkeypatch.setattr("core.llm.factory.selection.capabilities.filter_skill_ids_for_user", lambda ids, uid: ids)
-    monkeypatch.setattr("core.llm.factory.selection.capabilities._mcp_ids_bound_to_skills", lambda ids: [])
+    monkeypatch.setattr("core.agent.assembly.selection.capabilities.filter_skill_ids_for_user", lambda ids, uid: ids)
+    monkeypatch.setattr("core.agent.assembly.selection.capabilities.mcp_ids_bound_to_skills", lambda ids: [])
     request = SimpleNamespace(
         enabled_skill_ids=["s"], enabled_mcp_ids=["m"], enabled_kb_ids=[], derived_main=False,
         capability_source_chat_id=None, chat_id=CHAT, current_user_id=USER, disable_tools=False,
         turbo_mode=False, user_agent=None, profile=None, invoked_skill_ids=None, invoked_mcp_ids=None,
     )
     inputs = TurnInputs()
-    log = logging.getLogger(__name__)
 
-    await sticky_capabilities(request, inputs, _elapsed=lambda: "", _eval_scope=None, _log=log,
-                              _mode_manual_invoke=False, _note_unavailable=lambda _: None,
-                              required=RequiredCapabilities(), sticky=StickyCapabilities())
-    await progressive_bindings(request, inputs, _eval_scope=None, _log=log)
+    scope = AssemblyScope()
+    selection = CapabilitySelection(mode=ModeBindings(manual_invoke=False))
+    await sticky_capabilities(request, inputs, scope, selection)
+    await progressive_bindings(request, inputs, scope, selection)
 
     assert [(chat, data, found) for chat, data, found in seen] == [
         (CHAT, {"activated_plugins": ["p@global"]}, rows),
@@ -216,6 +216,19 @@ async def test_assembly_phases_hand_the_turns_reads_to_both_plugin_resolvers(mon
 
 
 def plugin_models_sticky():
-    from core.capabilities.plugins.runtime.models import StickyPluginCapabilities
+    from core.capabilities.plugins.progressive_loading.models import StickyPluginCapabilities
 
     return StickyPluginCapabilities()
+
+
+def test_shared_servers_need_no_read_of_the_users_own(ppl_env, statements):  # noqa: F811
+    """A turn whose plugins use only shared servers does not query the user's; none, no lookup."""
+    kwargs = dict(user_id=USER, chat_id=CHAT, enabled_mcp_ids=["crawler_mcp"])
+    res = plugin_loader.resolve_progressive_plugins(enabled_skill_ids=[], **kwargs)
+    assert [p.slug for p in res.deferred] == ["crawler"]
+    assert not any("mcp_user_grants" in s for s in statements)
+
+    statements.clear()
+    kwargs["enabled_mcp_ids"] = []
+    assert not plugin_loader.resolve_progressive_plugins(enabled_skill_ids=[], **kwargs).directory
+    assert len(statements) == 1 and "ui_contributions" not in statements[0]

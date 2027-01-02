@@ -14,7 +14,7 @@ def setup():
 
 
 def register_gateway_contributions():
-    from core.harness.registry.transfer_channels import UploadChannel, UploadReceiver, register_upload_channel, register_result_localizer
+    from core.foundation.harness.registry.gateway_tools import UploadChannel, UploadReceiver, register_upload_channel, register_result_localizer
     from features.sites import desktop_publish
     register_upload_channel(
         "sites", "publish_site",

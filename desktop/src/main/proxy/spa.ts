@@ -6,7 +6,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import { injectAfterBody } from './chrome.ts';
 import { methodNotAllowed } from './context.ts';
-import { HTML_TYPE } from '../constants.ts';
+import { FRAME_ANCESTORS_SELF, HTML_TYPE } from '../constants.ts';
 
 /** Content types for the file types a frontend dist and its viewers ship. */
 export const MIME: Readonly<Record<string, string>> = {
@@ -85,7 +85,12 @@ export function injectedIndex(webDir: string, boot: string, spaChrome: string): 
 /** ServeFile for the in-memory injected document. */
 export function sendIndex(req: IncomingMessage, res: ServerResponse, index: Buffer): void {
   if (req.method !== 'GET' && req.method !== 'HEAD') return methodNotAllowed(res, 'GET,HEAD');
-  res.writeHead(200, { 'content-type': HTML_TYPE, 'content-length': index.length, 'accept-ranges': 'bytes' });
+  res.writeHead(200, {
+    'content-type': HTML_TYPE,
+    'content-length': index.length,
+    'accept-ranges': 'bytes',
+    'content-security-policy': FRAME_ANCESTORS_SELF,
+  });
   res.end(req.method === 'HEAD' ? undefined : index);
 }
 
@@ -135,10 +140,12 @@ export async function serveStatic(
     res.end();
     return;
   }
+  const contentType = mimeFor(file);
   const headers: Record<string, string | number> = {
-    'content-type': mimeFor(file),
+    'content-type': contentType,
     'accept-ranges': 'bytes',
     'last-modified': lastModified,
+    ...(contentType === 'text/html' ? { 'content-security-policy': FRAME_ANCESTORS_SELF } : {}),
   };
   let start = 0;
   let end = info.size - 1;

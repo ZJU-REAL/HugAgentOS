@@ -4,10 +4,10 @@ from typing import List, Dict
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
-from core.auth.backend import get_current_user, UserContext
-from core.infra.responses import success_response
+from core.foundation.auth.backend import get_current_user, UserContext
+from core.foundation.infra.responses import success_response
 from core.models.completions.summarizer import get_summarizer
-from core.infra.exceptions import BadRequestError
+from core.foundation.infra.exceptions import BadRequestError
 
 router = APIRouter(prefix="/v1/summary", tags=["Summary"])
 

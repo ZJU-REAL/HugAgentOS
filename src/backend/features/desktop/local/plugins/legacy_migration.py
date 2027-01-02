@@ -10,17 +10,17 @@ from core.capabilities.skills.binary_files import decode_binary, is_binary_value
 from core.capabilities import archive as archive
 from features.desktop.capabilities import registry
 from core.capabilities.skills.store import write as skill_store
-from core.db.models import AdminMcpServer, AdminSkill, ContentBlock, InstalledPlugin
+from core.foundation.db.models import AdminMcpServer, AdminSkill, ContentBlock, InstalledPlugin
 from features.desktop.local.plugins import service as lifecycle
 from core.capabilities.plugins.packaging import sources as plugin_sources
-from core.capabilities.plugins.management.package import serialized
+from core.capabilities.plugins.management.package_snapshot import serialized
 from extensions.paths import PLUGINS_DIR
 from core.capabilities.constants import SKILL_MD_NAME
 
 logger = logging.getLogger(__name__)
 
 def _backup(db, row, children, servers):
-    from core.infra.crypto import encrypt_secret
+    from core.foundation.infra.crypto import encrypt_secret
 
     def values(obj):
         return {c.name: getattr(obj, c.name) for c in obj.__table__.columns}
@@ -39,7 +39,7 @@ def _package(root, row, children, servers):
     skill_ids, server_ids = {}, {}
     official = row.source == "builtin" and row.slug in EXECUTOR_MANAGERS
     if official:
-        from core.config.settings import settings
+        from core.foundation.config.settings import settings
         from extensions.mcp_servers._ports import PORTS
         expected = f"http://{settings.server.mcp_host}:{PORTS[row.slug.replace('-', '_')]}/mcp/"
         official = bool(servers) and all(s.url == expected for s in servers)
@@ -153,8 +153,8 @@ def migrate():
     starting. Each plugin has its own transaction: a failed one keeps its legacy rows and is
     tried again at the next start.
     """
-    from core.harness.registry import device_catalog
-    from core.harness.registry.run_capabilities import has_run_capabilities
+    from core.foundation.harness.registry import device_catalog
+    from core.foundation.harness.registry.run_capabilities import has_run_capabilities
     from sqlalchemy import inspect
     if not has_run_capabilities():
         return 0

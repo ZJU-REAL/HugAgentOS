@@ -59,6 +59,33 @@ class Rollback:
         return {"version_id": self.version_id, "triggers": list(self.triggers)}
 
 
+def _rule_content(rule: Dict[str, Any]) -> Dict[str, Any]:
+    """What an ordering rule says, without how often it was seen."""
+    evidence = {"support", "contexts"}
+    if not rule.get("contradicted_in"):
+        evidence.add("validated_in")  # only decides where a contradicted rule still applies
+    return {key: value for key, value in rule.items() if key not in evidence}
+
+
+def stable_changes(changes: Any) -> List[Any]:
+    """``changes`` without the parts that move while the proposal stays the same."""
+
+    def stable(change: Any) -> Any:
+        if not isinstance(change, dict):
+            return change
+        kept = {key: value for key, value in change.items() if key != "manifest"}
+        rules = kept.get("ordering_constraints")
+        if isinstance(rules, list):
+            # The rules arrive sorted by how often they were seen.
+            kept["ordering_constraints"] = sorted(
+                (_rule_content(rule) for rule in rules),
+                key=lambda rule: json.dumps(rule, sort_keys=True, ensure_ascii=False),
+            )
+        return kept
+
+    return [stable(change) for change in changes or []]
+
+
 @dataclass
 class EvolutionIR:
     """The change envelope shared by every asset kind."""
@@ -98,12 +125,14 @@ class EvolutionIR:
 
     def change_checksum(self) -> str:
         """Content hash of the change for candidate de-duplication."""
-        changes = [
-            {k: v for k, v in c.items() if k != "manifest"} if isinstance(c, dict) else c
-            for c in self.changes
-        ]
         payload = json.dumps(
-            {"kind": self.target_kind, "asset": self.target_asset_id, "base": self.base_version, "op": self.operation, "changes": changes},
+            {
+                "kind": self.target_kind,
+                "asset": self.target_asset_id,
+                "base": self.base_version,
+                "op": self.operation,
+                "changes": stable_changes(self.changes),
+            },
             sort_keys=True, ensure_ascii=False,
         )
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:32]

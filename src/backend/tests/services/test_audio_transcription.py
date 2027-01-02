@@ -5,7 +5,7 @@ import httpx
 import pytest
 from fastapi import HTTPException
 
-from core.chat.audio_transcription import AudioModel, transcribe, validate_wav
+from core.models.audio_transcription import AudioModel, transcribe, validate_wav
 
 
 def wav(seconds=0.5, rate=16000, channels=1):
@@ -50,7 +50,7 @@ async def test_upstream_failure_is_sanitized(response):
 
 @pytest.mark.parametrize("url", ["http://[bad", "http://localhost:invalid/v1", "http://localhost:999999/v1", "http://localhost:0/v1"])
 def test_malformed_model_urls_are_sanitized(url):
-    from core.chat.audio_transcription import transcription_url
+    from core.models.audio_transcription import transcription_url
     with pytest.raises(HTTPException) as error:
         transcription_url(url)
     assert error.value.status_code == 503
@@ -82,3 +82,21 @@ def test_fuzzed_wav_headers_never_escape_validation():
             validate_wav(bytes(data))
         except HTTPException as error:
             assert error.status_code in (413, 422)
+
+
+@pytest.mark.asyncio
+async def test_recordings_share_a_connection_and_survive_one_the_server_dropped(monkeypatch):
+    from core.models import audio_transcription
+    replies = [httpx.Response(200, json={"text": "one"}), httpx.ReadError("dropped"), httpx.Response(200, json={"text": "two"})]
+
+    def respond(request):
+        reply = replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    monkeypatch.setattr(audio_transcription, "pooled_client", lambda: client)
+    model = AudioModel("http://asr.invalid/v1", "", "asr-model")
+    assert [await transcribe(model, wav()), await transcribe(model, wav())] == ["one", "two"]
+    assert not client.is_closed
+    await client.aclose()

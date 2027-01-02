@@ -3,12 +3,13 @@
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from core.llm.factory.tools.definitions import ToolAssembly
-from core.llm.tools.edit_tool import register_edit
-from core.llm.tools.write_tool import register_write
-from core.sandbox import SandboxError
-from core.sandbox.permissions.models import Grant, Policy
-from core.sandbox.workspace.resolution import to_physical_path, validate_workspace_path
+from core.agent.assembly.tools.definitions import ToolAssembly
+from core.agent.tools.files.edit_tool import register_edit
+from core.agent.tools.files.write_tool import register_write
+from core.agent.tools.workspace_access import WorkspaceAccess
+from core.workspace.sandbox import SandboxError
+from core.workspace.sandbox.path_rules.resolution import to_physical_path, validate_workspace_path
+from core.workspace.sandbox.permissions.models import Grant, Policy
 from tests.llm.conftest import (
     FakeToolkit,
     authorized_call,
@@ -31,7 +32,7 @@ def provider(monkeypatch):
     remote.name = "opensandbox"
     remote.get_file = AsyncMock(side_effect=SandboxError("missing"))
     remote.put_file = AsyncMock()
-    monkeypatch.setattr("core.sandbox.get_sandbox_provider", lambda: remote)
+    monkeypatch.setattr("core.workspace.sandbox.get_sandbox_provider", lambda: remote)
     return remote
 
 
@@ -44,6 +45,15 @@ async def test_read_grant_allows_read_but_not_unattended_write():
         blocked = await service.authorize(_call("Write", {"file_path": path, "content": "x"}))
     assert allowed.proceed is True and allowed.ticket.authorizes_path(path, "read")
     assert blocked.proceed is False and blocked.payload["status"] == "blocked_non_interactive"
+
+
+@pytest.mark.parametrize("tool_name", ["Glob", "Grep"])
+async def test_a_search_without_a_path_is_ruled_on_where_it_searches(tool_name):
+    with local_gate_context(policy=Policy(out_of_scope="block")):
+        outcome = await _service(tool_name).authorize(_call(tool_name, {"pattern": "*.py"}))
+        searched = to_physical_path(".", "user-1", session_id="chat-1")
+    assert outcome.proceed is True, outcome.payload
+    assert outcome.ticket.authorizes_path(searched, "read")
 
 
 @pytest.mark.parametrize(
@@ -75,7 +85,7 @@ async def test_local_write_overwrites_existing_host_file_without_prior_read(tmp_
     target.write_text("original", encoding="utf-8")
     provider.name = "script_runner"
     tools = ToolAssembly()
-    register_write(tools, chat_id="chat-1", user_id="user-1")
+    register_write(tools, WorkspaceAccess(chat_id="chat-1", user_id="user-1"))
     with local_gate_context([Grant(str(tmp_path), "readwrite")]):
         service = _service("Write", interactive=False)
         written = await authorized_call(
@@ -89,17 +99,17 @@ async def test_local_write_overwrites_existing_host_file_without_prior_read(tmp_
 
 
 async def test_remote_tools_survive_a_sandbox_read_error(monkeypatch, provider):
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: False)
+    monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: False)
     monkeypatch.setattr(
-        "core.llm.tools.write_tool.sandbox_exec_bash", AsyncMock(return_value=(0, "", ""))
+        "core.agent.tools.workspace_access.sandbox_exec_bash", AsyncMock(return_value=(0, "", ""))
     )
     path, tools = "/workspace/scratch/new.txt", FakeToolkit()
-    register_write(tools, chat_id="chat-remote", user_id="user-1")
+    register_write(tools, WorkspaceAccess(chat_id="chat-remote", user_id="user-1"))
     created = _payload(await tools.fn(file_path=path, content="created remotely"))
     assert created["ok"] is True and created["type"] == "create"
     provider.put_file.assert_awaited_once()
 
-    register_edit(tools, chat_id="chat-remote", user_id="user-1")
+    register_edit(tools, WorkspaceAccess(chat_id="chat-remote", user_id="user-1"))
     edited = _payload(await tools.fn(file_path=path, old_string="before", new_string="after"))
     assert edited["error"] == "读取文件失败: missing"
 
@@ -108,7 +118,7 @@ async def test_one_local_path_decision_reads_the_grants_store_once(tmp_path, mon
     """A blocking policy stops the write before file I/O, from a single read of the store."""
     from features.desktop.local import grants
 
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: True)
+    monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: True)
     monkeypatch.setattr(grants, "_data_dir", lambda: tmp_path)
     grants.set_policy({"workspace_write": "block", "out_of_scope": "block"})
     loads, original = [], grants._load
@@ -130,5 +140,5 @@ async def test_one_local_path_decision_reads_the_grants_store_once(tmp_path, mon
 )
 def test_accepted_paths_depend_on_where_the_run_executes(monkeypatch, path, local, remote):
     for enabled, accepted in ((True, local), (False, remote)):
-        monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: enabled)
+        monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: enabled)
         assert (validate_workspace_path(path) is None) is accepted

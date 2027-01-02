@@ -5,9 +5,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.infra.time import utc_now
+from core.foundation.infra.time import utc_now
 from integrations.channels.protocol import InboundMsg, SendResult
-from core.db.models import Artifact, ChatMessage
+from core.foundation.db.models import Artifact, ChatMessage
 from personal_agent.channels import channel_bridge
 from personal_agent.context import AgentContext
 from tests.test_personal_agent import personal_agent_on, racing_copy, sessions  # noqa: F401
@@ -48,7 +48,7 @@ def channel(sessions, monkeypatch):
             return SendResult.ok()
     adapter = Adapter()
     monkeypatch.setattr('integrations.channels.registry.get_adapter', lambda kind: adapter)
-    monkeypatch.setattr('core.files.storage.get_storage', lambda: SimpleNamespace(download_bytes=lambda key: b"data"))
+    monkeypatch.setattr('core.workspace.files.storage.get_storage', lambda: SimpleNamespace(download_bytes=lambda key: b"data"))
     return SimpleNamespace(conn=conn, adapter=adapter, sent=sent, task=task)
 
 

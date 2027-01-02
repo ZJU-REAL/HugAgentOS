@@ -10,9 +10,9 @@ from opensandbox.adapters.factory import AdapterFactory
 from opensandbox.config import ConnectionConfig
 from opensandbox.models.sandboxes import SandboxEndpoint
 
-import core.sandbox.providers.opensandbox.creation as creation
-from core.sandbox.constants import EXECD_TOKEN_HEADER
-from core.sandbox.providers.opensandbox.provider import OpenSandboxProvider
+import core.workspace.sandbox.providers.opensandbox.instances.creation as creation
+from core.workspace.sandbox.constants import EXECD_TOKEN_HEADER
+from core.workspace.sandbox.providers.opensandbox.provider import OpenSandboxProvider
 
 
 @pytest.fixture

@@ -10,6 +10,10 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any
 
+from core.foundation.config import settings as config_settings
+from core.foundation.db import engine
+from core.foundation.db.models import ChatMessage, ChatRun, ChatSession
+
 logger = logging.getLogger(__name__)
 # Session observations are bounded; assistant rows retain older timeline steps.
 _PROGRESS_RETENTION_LIMIT = 20
@@ -38,10 +42,7 @@ def progress_scope(sink, chat_id: str = "", run_id: str = "", *, context=None):
 def persist_progress(event: dict) -> None:
     if not event.get("run_id"):
         return
-    from core.db.engine import SessionLocal
-    from core.db.models import ChatMessage, ChatRun, ChatSession
-
-    with SessionLocal() as db:
+    with engine.SessionLocal() as db:
         session = (
             db.query(ChatSession).filter_by(chat_id=event["chat_id"]).with_for_update().first()
         )
@@ -142,8 +143,6 @@ async def _publish(event: dict) -> None:
 
 
 async def start_progress(chat_id: str, run_id: str, phase: str) -> dict:
-    from core.config.settings import settings
-
     now = int(time.time() * 1000)
     event = {
         "type": "compaction_progress",
@@ -154,16 +153,18 @@ async def start_progress(chat_id: str, run_id: str, phase: str) -> dict:
         "status": "running",
         "started_at": now,
         "expires_at": now
-        + (int(settings.compaction.summarize_timeout_s) + _PROGRESS_EXPIRY_GRACE_SECONDS) * 1000,
+        + (
+            int(config_settings.settings.compaction.summarize_timeout_s)
+            + _PROGRESS_EXPIRY_GRACE_SECONDS
+        )
+        * 1000,
     }
     await _publish(event)
     return event
 
 
-async def finish_progress(event: dict, status: str, reason: str = "") -> None:
-    await _publish(
-        {**event, "status": status, "reason": reason, "ended_at": int(time.time() * 1000)}
-    )
+async def finish_progress(event: dict, status: str) -> None:
+    await _publish({**event, "status": status, "reason": "", "ended_at": int(time.time() * 1000)})
 
 
 async def report_outcome(chat_id: str, run_id: str, phase: str, status: str, reason: str) -> None:

@@ -1,6 +1,6 @@
 """极速模式技能/插件配置的解析；配置层异常按「没配」处理。"""
-from core.config.store import execution_options
-from core.config.store import system_config
+from core.foundation.config.store import execution_options
+from core.foundation.config.store import system_config
 
 import pytest
 

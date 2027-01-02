@@ -16,7 +16,7 @@ TABLES = (
 
 def upgrade():
     # CE bootstrap also creates current metadata; checkfirst handles fresh installs.
-    from core.db.personal_schema import ce_metadata
+    from core.foundation.db.upgrades.personal_schema import ce_metadata
     metadata = ce_metadata()
     metadata.create_all(op.get_bind(), tables=[metadata.tables[name] for name in TABLES], checkfirst=True)
 

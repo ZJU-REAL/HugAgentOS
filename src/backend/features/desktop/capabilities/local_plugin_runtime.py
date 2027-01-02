@@ -3,7 +3,7 @@ import json
 from features.desktop.capabilities import registry, store
 from core.capabilities.constants import LOCAL_PROFILE
 from features.desktop.capabilities.paths import capabilities_enabled
-from core.capabilities.mcp.service import rewrite_builtin_mcp_host
+from core.capabilities.mcp.server_config import rewrite_builtin_mcp_host
 
 def enabled_for(inst, user_id):
     return bool(inst.enabled and inst.payload.get("user_enabled", {}).get(user_id, True))
@@ -32,7 +32,7 @@ def configs(user_id, enabled_only=True):
             config.update(source_plugin=inst.key, owner_user_id=user_id, origin="local_plugin", execution_scope="local")
             executor = definition.get("manager_executor")
             if executor:
-                from core.capabilities.plugins.management.contract import tools
+                from core.capabilities.plugins.management.manager_tools import tools
                 from core.capabilities.constants import EXECUTOR_CONTRACT_VERSION
                 from core.capabilities.manifest_protocol import canonical_hash
                 manager = executor.get("id")

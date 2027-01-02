@@ -59,7 +59,7 @@ With `page_config.homepage.ai_suggestions` on (off by default), a job at 04:45 e
 To generate for one user by hand (ignores the admin switch), run inside the backend container:
 
 ```bash
-python -c "import asyncio; from core.chat.home_suggestions import generate_for_user; print(asyncio.run(generate_for_user('<user_id>')))"
+python -c "import asyncio; from core.chat.suggestions.home import generate_for_user; print(asyncio.run(generate_for_user('<user_id>')))"
 ```
 
 The community edition ships the endpoints and the job but has no page-configuration console, so the switch stays off there.
@@ -127,7 +127,7 @@ See [Sandbox](sandbox.md).
 
 `/v1/admin/billing` (`api/routes/v1/admin_billing.py`, `CONFIG_TOKEN`): billing summary statistics, per-model pricing CRUD, billing detail CSV export.
 
-`/v1/admin/usage-logs` (`api/routes/v1/admin_usage_logs.py`, `CONFIG_TOKEN`): per-user agent call log queries (token usage, model, error status), summary statistics, distinct model names.
+`/v1/admin/usage-logs` (`api/routes/v1/admin_usage_logs.py`, `CONFIG_TOKEN`): the conversation log (one row per run: token usage, model, status), run counts by status with token totals, distinct model names. Tokens and model come from the recorded model calls, as in the task monitor; older runs without recorded calls keep the usage saved with them.
 
 Desktop dual mode preserves each conversation's execution target for chat, plans, autonomous loops, continuation, and cancellation. Local tasks may use models through the cloud gateway. Devices synchronize read-only management copies in the background. Cloud `/config` uses one list per skill, agent, conversation, tool, and model log module, combining cloud records with received local records. Runtime labels distinguish Local and Cloud. Each list shares filtering, ordering, and pagination; there is no separate desktop list, task-source selector, or device-sync panel. Received records remain available while devices are offline. Runtime identifies task execution, not model hosting.
 

@@ -3,14 +3,14 @@
 import importlib.util
 from pathlib import Path
 
-from core.harness.registry import model_services
+from core.foundation.harness.registry import core_services
 
 
 def test_builtin_agents_load_their_packaged_prompt(monkeypatch):
+    from core.agent.prompt_pool.files import read_fs_parts
     from core.capabilities.agents.builtin import BUILTIN_SUBAGENTS, load_builtin_subagent_prompt
-    from core.llm.prompt_files import read_fs_parts
 
-    monkeypatch.setattr(model_services.registration_state(), 'prompt_renderer', lambda *args: None)
+    monkeypatch.setattr(core_services.registration_state(), 'prompt_renderer', lambda *args: None)
     packaged = {part["part_id"]: part["content"].strip() for part in read_fs_parts("subagents")}
     assert packaged == {spec.role: load_builtin_subagent_prompt(spec) for spec in BUILTIN_SUBAGENTS}
 
@@ -18,7 +18,7 @@ def test_builtin_agents_load_their_packaged_prompt(monkeypatch):
 def test_builtin_agent_prompt_still_prefers_active_database_version(monkeypatch):
     from core.capabilities.agents.builtin import get_builtin_subagent, load_builtin_subagent_prompt
 
-    monkeypatch.setattr(model_services.registration_state(), 'prompt_renderer', lambda kind, role: "active " + role)
+    monkeypatch.setattr(core_services.registration_state(), 'prompt_renderer', lambda kind, role: "active " + role)
     assert load_builtin_subagent_prompt(get_builtin_subagent("builtin.worker")) == "active worker"
 
 

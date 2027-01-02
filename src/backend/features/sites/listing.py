@@ -9,7 +9,7 @@ MAX_LIMIT = 50
 
 
 def list_sites(user_id: str, chat_id: str = "", limit: int = DEFAULT_LIMIT) -> List[dict]:
-    from core.config.local_mode import local_mode_enabled
+    from core.foundation.config.local_mode import local_mode_enabled
     if not user_id:
         return []
     try:
@@ -28,8 +28,8 @@ def list_sites(user_id: str, chat_id: str = "", limit: int = DEFAULT_LIMIT) -> L
 def _chat_project_id(user_id: str, chat_id: str) -> str:
     if not chat_id:
         return ""
-    from core.db.engine import SessionLocal
-    from core.db.models import ChatSession
+    from core.foundation.db.engine import SessionLocal
+    from core.foundation.db.models import ChatSession
     with SessionLocal() as db:
         chat = db.get(ChatSession, chat_id)
         return (chat.project_id or "") if (chat and chat.user_id == user_id and chat.deleted_at is None) else ""
@@ -60,7 +60,7 @@ def _local_entries(user_id: str) -> List[dict]:
 
 
 def _cloud_entries(user_id: str) -> List[dict]:
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
     from features.sites.edition import site_management_permission
     from features.sites.service import SiteService
     with SessionLocal() as db:
@@ -82,7 +82,7 @@ def _cloud_entries(user_id: str) -> List[dict]:
 
 
 def _live_project(db, project_id: Any):
-    from core.db.models import Project
+    from core.foundation.db.models import Project
     if not project_id:
         return None
     project = db.get(Project, project_id)
@@ -95,8 +95,8 @@ def _project_name(db, project_id: Any) -> str:
 
 
 def _cloud_source_dir(db, project_id: Any) -> str:
-    from core.db.models import UserFolder
-    from core.files.edition import source_directory
+    from core.foundation.db.models import UserFolder
+    from core.workspace.files.edition import source_directory
     project = _live_project(db, project_id)
     if project is None:
         return ""

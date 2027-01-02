@@ -9,7 +9,7 @@ from features.desktop.local.plugins.assets import provision_for, provision_prese
 
 @pytest.fixture()
 def template_home(tmp_path, monkeypatch):
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: True)
+    monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: True)
     home = tmp_path / "site-template"
     monkeypatch.setenv("SITE_TEMPLATE_HOME", str(home))
     return home
@@ -42,11 +42,11 @@ def test_site_plugin_provisions_the_build_template(template_home):
 
 def test_container_deployments_provision_nothing(template_home, monkeypatch):
     """容器部署的沙箱镜像里已经有这些资产，宿主机上不该再铺一份。"""
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: False)
+    monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: False)
 
     assert provision_for("sites") is True
     assert not template_home.exists()
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: True)
+    monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: True)
     assert provision_for("automation") is True  # 没有声明资产的插件什么也不铺
     assert not template_home.exists()
 

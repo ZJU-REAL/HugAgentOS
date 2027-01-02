@@ -7,12 +7,12 @@ from types import SimpleNamespace
 import pytest
 from agentscope.state import AgentState
 from agentscope.tool import Toolkit
-from core.agent_runtime.skills import _build_skill_injection
-from core.capabilities.skills import runtime_loader
-from core.capabilities.skills.runtime_loader import ParallelRuntimeSkillLoader
-from core.llm.factory.defaults import _SKILL_INSTRUCTION_TEMPLATE
-from core.llm.factory.tools.definitions import ToolAssembly
-from core.llm.tools.skill_tool import register_sandboxed_view_text_file
+from core.agent.assembly.tools.assembled import _SKILL_INSTRUCTION_TEMPLATE
+from core.agent.assembly.tools.definitions import ToolAssembly
+from core.agent.tools.reading.skill_tool import register_view_text_file
+from core.agent.turn.preparation.skills import build_skill_injection
+from core.capabilities.skills.loading import toolkit_loader
+from core.capabilities.skills.loading.toolkit_loader import ParallelRuntimeSkillLoader
 from features.desktop.capabilities import registry, runtime
 from tests.features.desktop.capabilities._cloud_identity import publish_local_skill, skill_md
 
@@ -23,9 +23,9 @@ def _toolkit(collector):
 
 @pytest.fixture
 def frozen(index_db, caps_root, isolated_local_skills, monkeypatch):
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: True)
+    monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: True)
     monkeypatch.setattr(
-        "core.capabilities.skills.loader_factory.get_skill_loader",
+        "core.capabilities.skills.loading.loader_factory.get_skill_loader",
         lambda: SimpleNamespace(load_all_metadata=lambda: {}),
     )
 
@@ -73,7 +73,7 @@ async def test_native_projection_is_detached_and_custom_alias_reads_frozen_bytes
     again = await toolkit._get_available_skills()
     resolved = str(Path(loader.get_skill_dir("custom-local")).resolve())
     assert (again["custom-local"].name, again["custom-local"].dir) == ("custom-local", resolved)
-    register_sandboxed_view_text_file(collector, [loader.get_skill_dir("custom-local")], loader)
+    register_view_text_file(collector, [loader.get_skill_dir("custom-local")], loader)
     tool = next(t for t in collector if t.name == "view_text_file")._func
     response = await tool(str(Path(resolved) / "SKILL.md"))
     assert "FROZEN_CONTENT" in "\n".join(b.text for b in response.content)
@@ -88,7 +88,7 @@ async def test_native_projection_rechecks_frozen_authorization_and_hash_before_c
     frozen, monkeypatch, mutation, batched
 ):
     if batched:  # Windows reads a run's skills through one batched loader.
-        monkeypatch.setattr(runtime_loader, "os", SimpleNamespace(name="nt"))
+        monkeypatch.setattr(toolkit_loader, "os", SimpleNamespace(name="nt"))
     prepared, _, collector = frozen({"mine": "CACHED_BODY"})
     toolkit = _toolkit(collector)
     assert "- `mine`" in await toolkit.get_skill_instructions()
@@ -106,8 +106,8 @@ def test_explicit_skill_hint_uses_authorized_alias_instead_of_store_revision(fro
     physical = str((prepared.view_dir / "chosen-local-alias").resolve())
     assert Path(physical).name == prepared.bindings["chosen-local-alias"]["revision"]
     monkeypatch.setattr(loader, "get_skill_dir", lambda sid: physical)
-    monkeypatch.setattr("core.capabilities.skills.loader_factory.get_skill_loader", lambda: loader)
-    hint = _build_skill_injection({"skill_id": "chosen-local-alias", "skill_name": "Chosen"})
+    monkeypatch.setattr("core.capabilities.skills.loading.loader_factory.get_skill_loader", lambda: loader)
+    hint = build_skill_injection({"skill_id": "chosen-local-alias", "skill_name": "Chosen"})
     assert physical + "/SKILL.md" in hint["content"] and "chosen-local-alias" in hint["content"]
 
 

@@ -10,11 +10,11 @@ from collections import deque
 from copy import deepcopy
 from dataclasses import dataclass, field
 from itertools import islice
-from typing import Any, Dict, List, Optional, Protocol, Tuple, runtime_checkable
+from typing import Any, Callable, Dict, List, Optional, Protocol, Tuple, runtime_checkable
 
-from core.infra.redis import get_redis, redis_configured
+from core.foundation.infra.failures import record_best_effort_failure
+from core.foundation.infra.redis import get_redis, redis_configured
 from core.runs.constants import EVENT_CURSOR_START
-from core.runs.events.projection import ProjectionCodec
 from redis.exceptions import WatchError
 
 MAXLEN = 5000
@@ -48,6 +48,17 @@ def sort_key(cursor: str) -> Tuple[int, int]:
         return (int(stamp), int(seq or 0))
     except ValueError:
         return (-1, -1)
+
+
+@dataclass(frozen=True)
+class ProjectionCodec:
+    """How the log's owner folds events into the projection kept beside it."""
+
+    new_projection: Callable[[str], dict[str, Any]]
+    fold_projection: Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]]
+    affected_tools: Callable[[dict[str, Any], dict[str, Any]], set[int]]
+    encode_checkpoint: Callable[..., dict[str, str]]
+    decode_checkpoint: Callable[..., dict[str, Any] | None]
 
 
 @runtime_checkable
@@ -312,8 +323,6 @@ class RedisRunEventStream:
         try:
             await redis.connection_pool.disconnect(inuse_connections=False)
         except Exception as fallback_error:  # noqa: BLE001
-            from core.infra.failures import record_best_effort_failure
-
             record_best_effort_failure("core.runs.events.store:_drop_connections", fallback_error)
 
     async def last_write_ms(self, run_id: str) -> Optional[int]:

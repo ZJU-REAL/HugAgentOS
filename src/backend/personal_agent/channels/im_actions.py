@@ -15,7 +15,7 @@ import uuid
 
 from sqlalchemy import select
 
-from core.db.models import ChatMessage
+from core.foundation.db.models import ChatMessage
 from personal_agent.conversation.conversations import light_messages
 from personal_agent.models import PersonalAgent, PersonalMessageTask, PersonalWorkItem
 from personal_agent.constants import COMPUTER_APPROVAL_KINDS
@@ -286,7 +286,7 @@ PREPARED = "这是你看过主动服务的汇总后让我做的，内容是我�
 
 def _place(db, agent, action):
     """(where, chat title) of a session action: the cloud or one of the user's computers, and the chat it changes."""
-    from core.db.models import ChatRun, ChatSession
+    from core.foundation.db.models import ChatRun, ChatSession
     from personal_agent.models import PersonalDevice
     target, args = str(action.get("target") or "cloud"), action.get("args") or {}
     if target == "cloud":

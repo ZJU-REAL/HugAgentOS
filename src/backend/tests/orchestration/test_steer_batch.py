@@ -3,20 +3,20 @@
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
-import core.agent_runtime.runner as runner
-import core.chat.runtime.compaction as compaction
-import core.chat.runtime.followups as followups
+import core.agent.turn.main_turn as runner
+import core.chat.compaction.post_turn as compaction
+import core.chat.suggestions.after_turn as followups
 import core.runs.events.writer as writer
-import core.runs.runtime as runtime
 import pytest
 from agentscope.message import ToolCallBlock, ToolResultState
 from agentscope.tool._response import ToolChunk
-from core.chat import steer as chat_steer_service
-from core.chat.steer_hook import SteeringHook
-from core.chat.steer_queue import SteerQueue
-from core.db import models
-from core.db.models import ChatMessage, ChatRun, ChatSession, ChatSteerQueueItem
-from core.runs.journal import RunJournal
+from core.chat.steering import service as chat_steer_service
+from core.chat.steering.hook import SteeringHook
+from core.chat.steering.queue import SteerQueue
+from core.foundation.db import models
+from core.foundation.db.models import ChatMessage, ChatRun, ChatSession, ChatSteerQueueItem
+from core.runs import control
+from core.runs.journal.run_journal import RunJournal
 from tests.db_support import file_engine, session_factory, share_factory
 from tests.orchestration.conftest import UtcClock, start_test_run
 from tests.orchestration.hook_support import make_adapter
@@ -42,8 +42,12 @@ def sessions(tmp_path, monkeypatch):
 
 def _accept_run(sessions, clock=None):
     RunJournal(sessions, **({"clock": clock} if clock else {})).accept(
-        run_id="r1", message_id="m1", chat_id="chat-1", user_id="user-1",
-        request_payload={"kind": "chat"}, recovery_snapshot={"kind": "chat", "worker_args": {}},
+        run_id="r1",
+        message_id="m1",
+        chat_id="chat-1",
+        user_id="user-1",
+        request_payload={"kind": "chat"},
+        recovery_snapshot={"kind": "chat", "worker_args": {}},
     )
 
 
@@ -52,8 +56,12 @@ def _queue(sessions, clock, messages):
     queue = SteerQueue(sessions, clock=clock)
     for index, message in enumerate(messages):
         queue.accept(
-            target_run_id="r1", chat_id="chat-1", user_id="user-1",
-            steer_id=f"s{index}", message=message, replace_latest=False,
+            target_run_id="r1",
+            chat_id="chat-1",
+            user_id="user-1",
+            steer_id=f"s{index}",
+            message=message,
+            replace_latest=False,
         )
     return queue
 
@@ -99,7 +107,12 @@ async def _no_link(*_args, **_kwargs):
 @pytest.mark.parametrize(
     ("extra_fields", "expected_messages", "check_single_owner_and_drain"),
     [
-        pytest.param({"replace_latest": False}, ["m0", "m1", "m2"], True, id="keeps_earlier_without_replace_latest"),
+        pytest.param(
+            {"replace_latest": False},
+            ["m0", "m1", "m2"],
+            True,
+            id="keeps_earlier_without_replace_latest",
+        ),
         pytest.param({}, ["m2"], False, id="default_still_supersedes"),
     ],
 )
@@ -111,7 +124,14 @@ async def test_put_pending_steer_replace_latest_modes(
 
     for index in range(3):
         await chat_steer_service.put_pending_steer(
-            "r1", {"chat_id": "chat-1", "user_id": "user-1", "steer_id": f"s{index}", "message": f"m{index}", **extra_fields}
+            "r1",
+            {
+                "chat_id": "chat-1",
+                "user_id": "user-1",
+                "steer_id": f"s{index}",
+                "message": f"m{index}",
+                **extra_fields,
+            },
         )
 
     taken = await chat_steer_service.take_pending_steers("r1")
@@ -136,7 +156,8 @@ async def _run_tool(middleware, agent):
         yield ToolChunk(content=[], state=ToolResultState.SUCCESS)
 
     results = [
-        item async for item in middleware.on_acting(
+        item
+        async for item in middleware.on_acting(
             agent, {"tool_call": ToolCallBlock(id="t", name="Bash", input="{}")}, tool_handler
         )
     ]
@@ -169,7 +190,10 @@ async def test_interrupt_tools_false_lets_issued_tool_run_then_injects():
 
 @pytest.mark.asyncio
 async def test_take_batch_injects_all_pending_as_one_item_and_acknowledges_once():
-    items = [{"steer_id": f"s{i}", "queue_id": f"q{i}", "claim_owner": "w", "message": f"消息{i}"} for i in range(3)]
+    items = [
+        {"steer_id": f"s{i}", "queue_id": f"q{i}", "claim_owner": "w", "message": f"消息{i}"}
+        for i in range(3)
+    ]
     polls, acknowledged = [], []
 
     async def take(run_id):
@@ -179,7 +203,9 @@ async def test_take_batch_injects_all_pending_as_one_item_and_acknowledges_once(
     async def acknowledge(delivery):
         acknowledged.append(delivery)
 
-    middleware = make_adapter(*SteeringHook(take, acknowledge, interrupt_tools=False, take_batch=True).specs())
+    middleware = make_adapter(
+        *SteeringHook(take, acknowledge, interrupt_tools=False, take_batch=True).specs()
+    )
     agent = _agent()
     before = len(agent.state.context)
 
@@ -206,16 +232,18 @@ async def test_take_batch_injects_all_pending_as_one_item_and_acknowledges_once(
 
 @pytest.mark.asyncio
 async def test_personal_profile_run_takes_three_steers_at_one_boundary(sessions, monkeypatch):
-    from core.chat.runtime import admission
-    from core.chat.sequencer import ChatSequencer
+    from core.chat.admission.sequencer import ChatSequencer
+    from core.chat.worker import launch as admission
 
     share_factory(monkeypatch, sessions)
     monkeypatch.setattr(chat_steer_service, "link_request", _no_link)
     monkeypatch.setattr(writer, "xadd_event", _no_link)
     monkeypatch.setattr(writer, "expire_stream", _no_link)
-    monkeypatch.setattr(followups, "_spawn_followup_task", lambda **_kwargs: None)
-    monkeypatch.setattr(compaction, "_spawn_compaction_task", lambda **_kwargs: None)
-    monkeypatch.setattr("core.files.artifacts.service.persist_artifacts", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(followups, "spawn_suggestions", lambda **_kwargs: None)
+    monkeypatch.setattr(compaction, "spawn_prewarm", lambda **_kwargs: None)
+    monkeypatch.setattr(
+        "core.workspace.files.artifacts.service.persist_artifacts", lambda *_args, **_kwargs: None
+    )
 
     seen = {}
 
@@ -224,19 +252,25 @@ async def test_personal_profile_run_takes_three_steers_at_one_boundary(sessions,
         seen["profile"] = (context.get("profile"), context.get("profile_ref"))
         run_id = context["run_id"]
         middleware = make_adapter(*SteeringHook(interrupt_tools=False, take_batch=True).specs())
-        agent = SimpleNamespace(state=SimpleNamespace(run_id=run_id, context=[], steer_delivery=None))
+        agent = SimpleNamespace(
+            state=SimpleNamespace(run_id=run_id, context=[], steer_delivery=None)
+        )
         yield {"type": "content", "delta": "开始跑命令"}
 
         async def long_command(**_kwargs):
             for index in range(3):
                 await chat_steer_service.put_pending_steer(
-                    run_id, {"steer_id": f"pa-{index}", "message": f"追加{index}", "replace_latest": False}
+                    run_id,
+                    {"steer_id": f"pa-{index}", "message": f"追加{index}", "replace_latest": False},
                 )
             yield ToolChunk(content=[], state=ToolResultState.SUCCESS)
 
         results = [
-            item async for item in middleware.on_acting(
-                agent, {"tool_call": ToolCallBlock(id="bash", name="Bash", input="{}")}, long_command
+            item
+            async for item in middleware.on_acting(
+                agent,
+                {"tool_call": ToolCallBlock(id="bash", name="Bash", input="{}")},
+                long_command,
             )
         ]
         seen["tool_state"] = results[-1].state
@@ -249,19 +283,33 @@ async def test_personal_profile_run_takes_three_steers_at_one_boundary(sessions,
     monkeypatch.setattr(runner, "astream_chat_workflow", workflow)
 
     with sessions() as db:
-        run = ChatSequencer(db).accept_main_run(
-            chat_id="chat-1", user_id="user-1", user_content="跑 sleep 30; echo done",
-            request_payload={"kind": "chat"},
-            user_extra_data={"hidden_in_chat": True, "system_wake": "personal_task"},
-        ).run
+        run = (
+            ChatSequencer(db)
+            .accept_main_run(
+                chat_id="chat-1",
+                user_id="user-1",
+                user_content="跑 sleep 30; echo done",
+                request_payload={"kind": "chat"},
+                user_extra_data={"hidden_in_chat": True, "system_wake": "personal_task"},
+            )
+            .run
+        )
     context = {
-        "chat_id": "chat-1", "user_id": "user-1", "chat_mode": "fast",
-        "enable_thinking": False, "profile": "personal_agent", "profile_ref": "task-1",
+        "chat_id": "chat-1",
+        "user_id": "user-1",
+        "chat_mode": "fast",
+        "enable_thinking": False,
+        "profile": "personal_agent",
+        "profile_ref": "task-1",
     }
     started = await start_test_run(
-        admission, accepted_run=run, message="跑 sleep 30; echo done", context=context, request_payload=False
+        admission,
+        accepted_run=run,
+        message="跑 sleep 30; echo done",
+        context=context,
+        request_payload=False,
     )
-    await runtime.wait_run(started.run_id)
+    await control.wait_run(started.run_id)
 
     assert seen["profile"] == ("personal_agent", "task-1")
     assert seen["tool_state"] == ToolResultState.SUCCESS
@@ -274,9 +322,13 @@ async def test_personal_profile_run_takes_three_steers_at_one_boundary(sessions,
         finished = db.get(ChatRun, run.run_id)
         assert finished.status == "completed"
         snapshot_context = finished.recovery_snapshot["worker_args"]["context"]
-        assert (snapshot_context["profile"], snapshot_context["profile_ref"]) == ("personal_agent", "task-1")
+        assert (snapshot_context["profile"], snapshot_context["profile_ref"]) == (
+            "personal_agent",
+            "task-1",
+        )
         steer_messages = [
-            m for m in db.query(ChatMessage).filter(ChatMessage.chat_id == "chat-1").all()
+            m
+            for m in db.query(ChatMessage).filter(ChatMessage.chat_id == "chat-1").all()
             if (m.extra_data or {}).get("steer")
         ]
         assert [m.content for m in steer_messages] == ["追加0\n\n追加1\n\n追加2"]
@@ -286,8 +338,12 @@ async def test_personal_profile_run_takes_three_steers_at_one_boundary(sessions,
 def test_batch_handoff_moves_every_waiting_steer_to_the_successor(sessions):
     queue = _queue(sessions, _clock(), ["u1", "u2", "u3"])
     with sessions() as db:
-        first = SteerQueue.consume_next_handoff_in_session(db, source_run_id="r1", root_run_id="r1", chat_id="chat-1")
-        moved = SteerQueue.retarget_waiting(db, chat_id="chat-1", from_runs={"r1"}, to_run=first.applied_run_id)
+        first = SteerQueue.consume_next_handoff_in_session(
+            db, source_run_id="r1", root_run_id="r1", chat_id="chat-1"
+        )
+        moved = SteerQueue.retarget_waiting(
+            db, chat_id="chat-1", from_runs={"r1"}, to_run=first.applied_run_id
+        )
         db.commit()
     assert first.message == "u1" and moved == 2
     assert [r.message for r in queue.claim_batch(first.applied_run_id, owner="w")] == ["u2", "u3"]
@@ -298,8 +354,12 @@ def test_batch_handoff_frees_steers_the_finished_run_had_leased(sessions):
     queue = _queue(sessions, _clock(), ["u1", "u2", "u3"])
     assert len(queue.claim_batch("r1", owner="gone", lease_seconds=90)) == 3
     with sessions() as db:
-        first = SteerQueue.consume_next_handoff_in_session(db, source_run_id="r1", root_run_id="r1", chat_id="chat-1")
-        moved = SteerQueue.retarget_waiting(db, chat_id="chat-1", from_runs={"r1"}, to_run=first.applied_run_id)
+        first = SteerQueue.consume_next_handoff_in_session(
+            db, source_run_id="r1", root_run_id="r1", chat_id="chat-1"
+        )
+        moved = SteerQueue.retarget_waiting(
+            db, chat_id="chat-1", from_runs={"r1"}, to_run=first.applied_run_id
+        )
         db.commit()
     assert first.message == "u1" and moved == 2
     assert [r.message for r in queue.claim_batch(first.applied_run_id, owner="w")] == ["u2", "u3"]

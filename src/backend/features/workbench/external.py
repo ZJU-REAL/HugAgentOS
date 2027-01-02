@@ -8,9 +8,9 @@ from uuid import uuid4
 
 from features.workbench.coordination import configuration, replace_revision
 from features.workbench.protocol import validate_application
-from core.files.content.branding import normalize_app_config
-from core.db.models import ContentBlock
-from core.infra.time import utc_now
+from core.workspace.site_content.branding import normalize_app_config
+from core.foundation.db.models import ContentBlock
+from core.foundation.infra.time import utc_now
 from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError
 from features.workbench.constants import AUDIT_PREFIX, EXTERNAL_PREFIX

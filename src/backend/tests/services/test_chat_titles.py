@@ -3,11 +3,11 @@
 import asyncio
 from types import SimpleNamespace
 
-import core.chat.runtime.admission as runtime_admission
+import core.chat.worker.launch as runtime_admission
 import pytest
-from core.db.engine import Base
-from core.db.models import ChatMessage, ChatSession, UserShadow
-from core.chat import titles as chat_titles
+from core.foundation.db.engine import Base
+from core.foundation.db.models import ChatMessage, ChatSession, UserShadow
+from core.chat.sessions import titles as chat_titles
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -144,7 +144,8 @@ def test_metadata_patch_refreshes_stale_state_and_keeps_a_manual_title(env, monk
 
 def test_real_admission_schedules_title_before_answer_completion(tmp_path, monkeypatch):
     from core.chat.schemas import ChatRequest
-    from core.chat.operations import admission, session_context
+    from core.chat.admission import start as admission
+    from core.chat.admission import session_context
     from tests.api.test_agent_response_admission import (
         _patch_common_chat_route,
         _route_database,
@@ -154,9 +155,9 @@ def test_real_admission_schedules_title_before_answer_completion(tmp_path, monke
     engine, factory = _route_database(tmp_path, "admission-title.db")
     monkeypatch.setattr(chat_titles.db_engine, "SessionLocal", factory)
     _patch_common_chat_route(monkeypatch)
-    monkeypatch.setattr(session_context, 'load_session_messages', lambda *args: [])
-    async def start(**kwargs):
-        return kwargs["accepted_run"]
+    monkeypatch.setattr(session_context, 'load_accepted_messages', lambda *args: [])
+    async def start(run, turn_input):
+        return run
     monkeypatch.setattr(runtime_admission, "start_run", start)
     async def scenario():
         entered, release = asyncio.Event(), asyncio.Event()

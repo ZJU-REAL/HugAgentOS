@@ -6,8 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-import core.infra.local_runtime.lifecycle as lifecycle
-import core.infra.local_runtime.startup as host
+from core.foundation.infra.local_runtime import supervisor as module
 
 
 class _Stop(Exception):
@@ -17,16 +16,16 @@ class _Stop(Exception):
 async def test_failed_restart_is_tried_again(monkeypatch):
     dead = SimpleNamespace(pid=1, returncode=1)
     alive = SimpleNamespace(pid=2, returncode=None)
-    monkeypatch.setattr(host, "_PROCS", [("script_runner", dead)])
-    monkeypatch.setattr(host, "_SPECS", {"script_runner": ["runner"]})
-    monkeypatch.setattr(host, "_SHUTTING_DOWN", False)
+    supervisor = module.SidecarSupervisor()
+    supervisor.procs.append(("script_runner", dead))
+    supervisor.specs["script_runner"] = ["runner"]
     attempts = []
 
     async def spawn(label, argv, *, require_registered=False):
         attempts.append(label)
         if len(attempts) == 1:
             return None
-        host._PROCS.append((label, alive))
+        supervisor.procs.append((label, alive))
         return alive
 
     sleeps = []
@@ -36,9 +35,9 @@ async def test_failed_restart_is_tried_again(monkeypatch):
         if len(sleeps) > 6:
             raise _Stop
 
-    monkeypatch.setattr(lifecycle, "_spawn", spawn)
-    monkeypatch.setattr(lifecycle.asyncio, "sleep", sleep)
+    monkeypatch.setattr(supervisor, "spawn", spawn)
+    monkeypatch.setattr(module.asyncio, "sleep", sleep)
     with pytest.raises(_Stop):
-        await lifecycle._supervise_sidecars()
+        await supervisor.supervise()
     assert attempts == ["script_runner", "script_runner"]
-    assert host._PROCS == [("script_runner", alive)]
+    assert supervisor.procs == [("script_runner", alive)]

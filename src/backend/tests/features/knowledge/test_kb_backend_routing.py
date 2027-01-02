@@ -6,11 +6,11 @@ import pytest
 
 from sqlalchemy.orm import sessionmaker
 
-from core.config.store.system_config import SystemConfigService
-from core.db.models import UserShadow
-from core.infra.time import utc_now
-from core.llm.mcp.lifetime import discover
-from core.models import embedding as vector_embedding
+from core.foundation.config.store.system_config import SystemConfigService
+from core.foundation.db.models import UserShadow
+from core.foundation.infra.time import utc_now
+from core.agent.mcp.lifetime import discover
+from core.models.retrieval import embedding as vector_embedding
 from features.knowledge import kb_vector
 from features.knowledge.models import KBSpace
 from extensions.mcp_servers.retrieve_dataset_content_mcp import impl, server

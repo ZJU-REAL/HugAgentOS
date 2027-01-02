@@ -13,23 +13,25 @@ from types import SimpleNamespace
 import pytest
 from api.routes.files import download_file, local_file_location
 from api.routes.v1.file_upload import overwrite_file
-from core.config.settings import settings
-from core.db.models import Artifact, Project
-from core.files.artifacts.generated import resolve_artifact_files
-from core.files.artifacts.local_reference import (
+from core.agent.assembly.tools.definitions import ToolAssembly
+from core.agent.loop import pinned_files as workspace
+from core.agent.tools.files.write_tool import register_write
+from core.agent.tools.reading.read_artifact_tool import register_read_artifact
+from core.agent.tools.sandbox import artifact_tools
+from core.agent.tools.sandbox.artifact_tools import register_sandbox_get_artifact
+from core.agent.tools.workspace_access import WorkspaceAccess
+from core.foundation.config.settings import settings
+from core.foundation.db.models import Artifact, Project
+from core.workspace.files.artifacts.generated import resolve_artifact_files
+from core.workspace.files.artifacts.local_reference import (
     authorized_reference,
     is_local_file_ref,
     overwrite_reference,
 )
-from core.files.artifacts.reader import fetch_parsed_text, load_artifact_meta
-from core.files.artifacts.service import persist_artifacts
-from core.files.artifacts.store import get_artifact
-from core.llm.factory.tools.definitions import ToolAssembly
-from core.llm.runtime import workspace
-from core.llm.tools.read_artifact_tool import register_read_artifact
-from core.llm.tools.sandbox_tool import register_sandbox_get_artifact
-from core.llm.tools.write_tool import register_write
-from core.sandbox.workspace import resolution as _paths
+from core.workspace.files.artifacts.lookup import get_artifact
+from core.workspace.files.artifacts.reader import fetch_parsed_text, load_artifact_meta
+from core.workspace.files.artifacts.service import persist_artifacts
+from core.workspace.sandbox.path_rules import resolution as _paths
 from fastapi import BackgroundTasks, HTTPException, UploadFile
 from features.desktop.local.grants import add_grant, remove_grant
 from openpyxl import Workbook
@@ -58,7 +60,7 @@ def _pin_id(scope, path) -> str:
 def _call(register, name, *, scope=None, user_id="pin-user", chat_id="pin-chat", **args) -> dict:
     """One tool body, run under whatever ticket the test holds."""
     tools = ToolAssembly()
-    register(tools, chat_id=chat_id, user_id=user_id, scope=scope)
+    register(tools, WorkspaceAccess(chat_id=chat_id, user_id=user_id, scope=scope))
     return payload(asyncio.run(next(t for t in tools if t.name == name)._func(**args)))
 
 
@@ -69,7 +71,9 @@ def _export(scope, src_path: str) -> dict:
 
 
 def _session_dir(monkeypatch, tmp_path, *, grant_target=None) -> Path:
-    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path / "workspace"))
+    monkeypatch.setattr(
+        "core.workspace.sandbox.path_rules.paths.WORKSPACE", str(tmp_path / "workspace")
+    )
     root = Path(_paths.workspace_directory("pin-chat"))
     root.mkdir(parents=True)
     add_grant(str(grant_target or root))
@@ -139,7 +143,7 @@ def test_write_and_pin_deliver_the_same_original(delivered, monkeypatch, tmp_pat
     source, scope = delivered
     target = source.with_name("new-report.txt")
     monkeypatch.setattr(
-        "core.sandbox.get_sandbox_provider", lambda: SimpleNamespace(name="script_runner")
+        "core.workspace.sandbox.get_sandbox_provider", lambda: SimpleNamespace(name="script_runner")
     )
     with bound_ticket(path_ticket("Write", target, "write")):
         written = _call(
@@ -168,7 +172,7 @@ def test_exports_reference_the_original(local_project, monkeypatch, tmp_path):
     scratch.write_text("scratch output")
     alias, resolve = "/workspace/scratch/output.txt", _paths.to_physical_path
     monkeypatch.setattr(
-        _paths,
+        artifact_tools,
         "to_physical_path",
         lambda path, user, **kw: str(scratch) if path == alias else resolve(path, user, **kw),
     )
@@ -218,7 +222,7 @@ def test_revoked_grant_blocks_pin_and_existing_reference(delivered, db_session, 
     source, scope = delivered
     fid = _pin_id(scope, source)
     # A non-default workspace root is itself granted, which would mask the revoked grant.
-    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", "/workspace")
+    monkeypatch.setattr("core.workspace.sandbox.path_rules.paths.WORKSPACE", "/workspace")
     remove_grant(str(source.parent))
     with bound_ticket(None):
         with pytest.raises(PermissionError):
@@ -299,10 +303,12 @@ def test_path_delivery_rejects_invalid_sources(local_project, monkeypatch, tmp_p
     elif case == "too-large":
         source.write_text("oversized")
         small = replace(settings, sandbox=replace(settings.sandbox, artifact_max_bytes=3))
-        monkeypatch.setattr(importlib.import_module("core.config.settings"), "settings", small)
+        monkeypatch.setattr(
+            importlib.import_module("core.foundation.config.settings"), "settings", small
+        )
     elif case == "cloud":
         source.write_text("cloud")
-        monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: False)
+        monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: False)
     result = _pin(None, source)
     assert result["ok"] is False and result["pinned"] == [] and len(result["failed"]) == 1
     assert workspace.get_pinned() == []
@@ -315,7 +321,7 @@ def test_relative_delivery_reports_partial_failure(local_project, monkeypatch, t
 
 
 def test_design_picker_accepts_local_images_without_pinning(local_project, monkeypatch, tmp_path):
-    from core.llm.tools import confirmation
+    from core.agent.interaction import confirmation
     from features.sites.tools.design_picker import register_choose_design
     from PIL import Image
 

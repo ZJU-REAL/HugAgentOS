@@ -8,9 +8,9 @@ from __future__ import annotations
 
 from typing import Optional
 
-from core.auth.capabilities import page_admin_flags, resolve_capabilities
-from core.auth.login_ticket_store import consume_ticket
-from core.auth.session import (
+from core.foundation.auth.capabilities import page_admin_flags, resolve_capabilities
+from core.foundation.auth.login.tickets import login_tickets
+from core.foundation.auth.login.session import (
     create_session,
     expires_at_iso,
     remember_ttl_seconds,
@@ -18,11 +18,11 @@ from core.auth.session import (
     session_cookie_params,
     validate_session,
 )
-from core.config.settings import settings
-from core.db.threads import run_in_session
-from core.infra.logging import get_logger
-from core.infra.responses import success_response
-from core.auth.users import UserService
+from core.foundation.config.settings import settings
+from core.foundation.db.threads import run_in_session
+from core.foundation.infra.logging import get_logger
+from core.foundation.infra.responses import success_response
+from core.foundation.auth.accounts.users import UserService
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -48,8 +48,8 @@ def _clear_session_cookie(response: Response) -> None:
 
 
 def _serialize_user(db: Session, user_data: dict, ttl_seconds: Optional[int] = None) -> dict:
-    from core.db.models import LocalUser, UserShadow
-    from core.auth.local_user_policy import ce_onboarding_required
+    from core.foundation.db.models import LocalUser, UserShadow
+    from core.foundation.auth.accounts.local_user_policy import ce_onboarding_required
 
     user_id = user_data["user_id"]
     shadow = db.query(UserShadow).filter(UserShadow.user_id == user_id).first()
@@ -96,7 +96,7 @@ def _bind_shadow(db: Session, user_info: dict) -> dict:
 @router.post("/ticket/exchange", summary="本地登录票据换取会话")
 async def ticket_exchange(body: TicketExchangeRequest, response: Response):
     credential = (body.code or "").strip()
-    user_info = await consume_ticket(credential) if credential else None
+    user_info = await login_tickets.consume(credential) if credential else None
     if user_info is None:
         raise HTTPException(
             status_code=401,

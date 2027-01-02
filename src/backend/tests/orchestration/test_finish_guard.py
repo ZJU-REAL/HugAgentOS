@@ -2,9 +2,9 @@
 
 import pytest
 
-from core.llm.context.workspace_hooks import WorkspacePinHook
-from core.harness.hooks import HookSpec, HookStage
-from core.llm.runtime.context_hook_adapter import finish_context_hooks
+from core.agent.context.additions.workspace_hooks import WorkspacePinHook
+from core.foundation.harness.hooks import HookSpec, HookStage
+from core.agent.loop.hooks.context_hook_adapter import finish_context_hooks
 from tests.orchestration.hook_support import make_adapter
 from types import SimpleNamespace
 
@@ -44,12 +44,12 @@ async def _drive(adapter, *, events=()):
         async for _ in adapter.on_reasoning(agent, {}, next_handler):
             pass
     else:
-        await finish_context_hooks(adapter, agent, None, lambda value: value)
+        await finish_context_hooks(adapter, agent, None)
 
 
 @pytest.fixture(autouse=True)
 def nothing_pinned(monkeypatch):
-    import core.llm.runtime.workspace as ws
+    import core.agent.loop.pinned_files as ws
     monkeypatch.setattr(ws, "get_pinned_file_ids", lambda: [])
     monkeypatch.setattr(ws, "agent_pinned", lambda: False)
 
@@ -76,7 +76,7 @@ async def test_failed_pin_does_not_disarm_guard():
 @pytest.mark.asyncio
 async def test_already_pinned_no_op(monkeypatch):
     """All file_ids are already pinned → do not pin again."""
-    import core.llm.runtime.workspace as ws
+    import core.agent.loop.pinned_files as ws
     monkeypatch.setattr(ws, "get_pinned_file_ids", lambda: ["abc123"])
     mw = finish_adapter(["abc123"])
     await _drive(mw, events=[])
@@ -85,7 +85,7 @@ async def test_already_pinned_no_op(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_delivered_files_are_settled_only_after_commands_ran():
-    import core.llm.runtime.workspace as ws
+    import core.agent.loop.pinned_files as ws
     mw = finish_adapter([])
     with ws.scope():
         await _drive(mw, events=[])

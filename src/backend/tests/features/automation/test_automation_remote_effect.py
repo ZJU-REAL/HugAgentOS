@@ -35,12 +35,12 @@ async def test_device_gateway_maps_local_intent_before_cloud_mcp(effect_env, tmp
     import json
     from types import SimpleNamespace
 
-    import core.db.engine as engine_module
+    import core.foundation.db.engine as engine_module
     import httpx
     from agentscope.message import ToolCallBlock, ToolResultState
     from agentscope.tool import Toolkit
-    from core.llm.tools.cloud_gateway import GatewayMCPTool
-    from core.llm.runtime.state import AgentRuntimeState
+    from core.agent.mcp.gateway.cloud_gateway import GatewayEndpoint, GatewayMCPTool
+    from core.agent.loop.state import AgentRuntimeState
     from tests.orchestration.hook_support import durable_adapter
     from features.desktop.capability.service import invoke_gateway_tool
 
@@ -49,7 +49,7 @@ async def test_device_gateway_maps_local_intent_before_cloud_mcp(effect_env, tmp
     cloud_engine = file_engine(tmp_path / 'remote.sqlite')
     cloud = session_factory(cloud_engine)
     share_factory(monkeypatch, local)
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: False)
+    monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: False)
     monkeypatch.delenv("HUGAGENT_CAPS_ROOT", raising=False)
     raw = {"name": "create_scheduled_task", "inputSchema": {"type": "object", "properties": {}}}
 
@@ -60,7 +60,7 @@ async def test_device_gateway_maps_local_intent_before_cloud_mcp(effect_env, tmp
             from mcp.types import CallToolResult, TextContent
             result = impl.create_task(user_id="user-1", **args)
             return CallToolResult(content=[TextContent(text=json.dumps(result))], is_error=not result["ok"])
-    monkeypatch.setattr('core.llm.mcp.client.make_client', lambda *a, **kw: CloudClient())
+    monkeypatch.setattr('core.agent.mcp.client.make_client', lambda *a, **kw: CloudClient())
 
     # This ledger fixture has no configured connector/model credentials.
     monkeypatch.setattr("features.desktop.capability.security._known_cloud_secrets", lambda *_a, **_kw: set())
@@ -76,9 +76,7 @@ async def test_device_gateway_maps_local_intent_before_cloud_mcp(effect_env, tmp
             )
         return httpx.Response(200, json={"code": 200, "data": result})
 
-    tool = GatewayMCPTool(mcp_name="automation", tool=raw,
-        invoke_url="https://cloud.invalid/api/v1/desktop/capability/gateway/automation/call",
-        schema_hash="a"*64, headers={}, timeout=10, transport=httpx.MockTransport(endpoint))
+    tool = GatewayMCPTool(raw, GatewayEndpoint(server="automation", invoke_url="https://cloud.invalid/api/v1/desktop/capability/gateway/automation/call", schema_hash="a"*64, headers={}, timeout=10, transport=httpx.MockTransport(endpoint)))
     toolkit = Toolkit(tools=[tool])
     state = AgentRuntimeState(run_id="gateway-run", journal_owner="worker", user_id="user-1", chat_id="chat-1")
     middleware = durable_adapter(session_factory=local)
@@ -103,15 +101,15 @@ async def test_lost_cloud_response_reconciles_receipt_and_never_guesses(sessions
     from types import SimpleNamespace
 
     import httpx
-    from core.harness.capability_errors import CloudUnavailable
-    from core.runs.tool_effect_recovery import _reconcile_cloud_receipt
+    from core.foundation.harness.capability_errors import CloudUnavailable
+    from core.runs.tool_effects.adapters import _reconcile_cloud_receipt
     from features.automation.remote_effect import bind_remote_effect, lookup_remote_receipt
     args = {"cron_expression": "0 18 * * *", "prompt": "report"}
     effect = bind_remote_effect("user-a", "automation", "create_scheduled_task", "lost", args)
     original = impl.create_task(user_id="user-a", tool_effect_id=effect, **args)
     state = {"token": "fixture", "cloud_base": "https://cloud.invalid"}
     monkeypatch.setattr('features.desktop.bridge.identity.get_state', lambda: state)
-    monkeypatch.setattr('core.capabilities.manifest_protocol.token_subject', lambda token: "user-a")
+    monkeypatch.setattr('core.runs.tool_effects.adapters.token_subject', lambda token: "user-a")
     monkeypatch.setattr('features.desktop.bridge.identity.ensure_current_authorization', lambda *a: None)
     monkeypatch.setattr('features.desktop.bridge.identity.require_current_account', lambda *a: None)
     monkeypatch.setattr('features.desktop.bridge.identity.cloud_headers', lambda *a: {})

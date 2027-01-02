@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
+from dataclasses import dataclass, field
 from datetime import datetime
 from time import monotonic as _monotonic
 from time import perf_counter as _perf_counter
@@ -22,22 +24,23 @@ from agentscope.message import (
 )
 from agentscope.model import ChatResponse, OpenAIChatModel
 from agentscope.tool._types import ToolChoice
-from core.models.admission import check_request_admission
-from core.models.providers._image_tokens import ImageTokenCountingMixin
-from core.models.providers.stream_retry import _stream_with_bounded_retry
-from core.models.reasoning_fields import chat_reasoning_echo
-from core.models.reasoning_replay import ReasoningReplayMixin
-from core.models.tool_call_identity import ToolCallIdentityMixin
-from core.models.tool_schemas import wire_tool_chars, wire_tools
-from core.models.tool_result_media import NoDiskToolMediaMixin
+from core.foundation.harness.capability_errors import CapabilityError
+from core.models.chat.admission import check_request_admission
+from core.models.providers.image_tokens import ImageTokenCountingMixin
+from core.models.providers.stream_retry import stream_with_bounded_retry
+from core.models.thinking.reasoning_fields import chat_reasoning_echo
+from core.models.chat.reasoning_replay import ReasoningReplayMixin
+from core.models.chat.tool_call_identity import ToolCallIdentityMixin
+from core.models.chat.tool_schemas import wire_tool_chars, wire_tools
+from core.models.chat.tool_result_media import NoDiskToolMediaMixin
+from core.models.thinking.thinking_off import with_prompt_switch
+from core.models.usage import record_provider_failure
 
 logger = logging.getLogger(__name__)
 
 
 def _safe_exception_chain(exc: BaseException) -> list[dict[str, str]]:
     """Identify wrapped SDK failures without serializing messages or requests."""
-    from core.harness.capability_errors import CapabilityError
-
     known_codes = {
         "capability_error",
         "package_missing",
@@ -75,10 +78,8 @@ def _dump_wire_payload(kwargs: dict) -> None:
     try:
         if not os.path.exists(_WIRE_DUMP_MARKER):
             return
-        import json as _json
-
         with open(_WIRE_DUMP_PATH, "w") as handle:
-            _json.dump(
+            json.dump(
                 {
                     "messages": kwargs.get("messages"),
                     "tools": kwargs.get("tools"),
@@ -94,19 +95,6 @@ def _dump_wire_payload(kwargs: dict) -> None:
             )
     except Exception:  # pragma: no cover - diagnostics must never break a run
         logger.debug("[wire] payload dump failed", exc_info=True)
-
-
-def _build_chat_template_kwargs(*, reasoning_effort: str | int | None) -> dict:
-    """Build chat_template_kwargs with thinking on (Qwen/minimax switch, via extra_body).
-
-    Turning thinking off is not a template matter for every endpoint; it goes through the
-    control probed per model (:mod:`core.models.thinking_off`).
-    """
-    if reasoning_effort is None:
-        return {"enable_thinking": True}
-    if reasoning_effort == "medium":
-        return {"thinking": True}
-    return {"thinking": True, "reasoning_effort": reasoning_effort}
 
 
 def _reasoning_steps(msg: Msg) -> list[list[Any]]:
@@ -150,7 +138,7 @@ class ReasoningEchoChatFormatter(ReasoningReplayMixin, NoDiskToolMediaMixin, Ope
     endpoints that never emit reasoning on this channel see a byte-identical request.
 
     The field is the one the endpoint itself uses, probed at configuration time into
-    ``extra_config.reasoning_field`` (see :mod:`core.models.reasoning_fields`).
+    ``extra_config.reasoning_field`` (see :mod:`core.models.thinking.reasoning_fields`).
     """
 
     reasoning_field: str = ""
@@ -187,8 +175,55 @@ def _untyped_body(create):
     return issue
 
 
+@dataclass(frozen=True)
+class OpenAIWire:
+    """How an OpenAI-compatible endpoint is reached and asked, on either of its protocols."""
+
+    credential: OpenAICredential
+    model: str
+    stream: bool
+    http_client: httpx.AsyncClient
+    # Required, no default: the compaction trigger is trigger_ratio × context_size, and
+    # silently inheriting the upstream 128000 default once made a real 256k model compact
+    # at half its window. make_chat_model resolves the configured value.
+    context_size: int
+    provider_id: str = "openai_compatible"
+    extra_body: dict[str, Any] = field(default_factory=dict)
+    # Thinking is off and this endpoint only honours the "/no_think" prompt switch.
+    thinking_off_prompt: bool = False
+
+    def sdk_kwargs(self) -> dict[str, Any]:
+        """Constructor arguments AgentScope's two OpenAI model classes share."""
+        return {
+            "credential": self.credential,
+            "model": self.model,
+            "stream": self.stream,
+            "context_size": self.context_size,
+            # The agent layer (ModelConfig.max_retries) owns retries exclusively; two layers
+            # would multiply (worst case 24 attempts).
+            "max_retries": 0,
+            # Upstream builds ``self.client`` unconditionally; hand it the shared
+            # transport so that client *is* the one requests go through.
+            "client_kwargs": {"http_client": self.http_client},
+        }
+
+    def replay_kwargs(self, protocol: str) -> dict[str, str]:
+        """The identity reasoning is replayed to: the same provider, model and protocol."""
+        return {
+            "replay_provider": self.provider_id,
+            "replay_model": self.model,
+            "replay_protocol": protocol,
+        }
+
+
 class OpenAICompatClientMixin:
     """Share request admission, usage accounting, and bounded stream retries."""
+
+    def _bind_wire(self, wire: OpenAIWire) -> None:
+        self._http_client = wire.http_client
+        self.provider_id = wire.provider_id
+        self._extra_body = wire.extra_body
+        self._thinking_off_prompt = wire.thinking_off_prompt
 
     async def _issue_with_accounting(
         self,
@@ -209,8 +244,6 @@ class OpenAICompatClientMixin:
             if log_elapsed:
                 logger.info("[wire] response headers in %.0fms", (_perf_counter() - request_time) * 1000)
         except Exception as exc:
-            from core.models.usage import record_provider_failure
-
             logger.warning("Model request failed: exception_chain=%s", _safe_exception_chain(exc))
             await record_provider_failure(
                 self, model_name, exc, started=usage_started, provider=self.provider_id
@@ -218,7 +251,7 @@ class OpenAICompatClientMixin:
             raise
 
         if self.stream:
-            return _stream_with_bounded_retry(
+            return stream_with_bounded_retry(
                 self,
                 reissue=lambda: issue(**kwargs),
                 parse=self._parse_stream_response,
@@ -244,47 +277,21 @@ class OpenAICompatChatModel(
 
     def __init__(
         self,
+        wire: OpenAIWire,
         *,
-        credential: OpenAICredential,
-        model: str,
         parameters: "OpenAIChatModel.Parameters",
-        stream: bool,
-        http_client: httpx.AsyncClient,
-        # Required, no default: the compaction trigger is trigger_ratio × context_size, and
-        # silently inheriting the upstream 128000 default once made a real 256k model compact
-        # at half its window. make_chat_model resolves the configured value.
-        context_size: int,
-        provider_id: str = "openai_compatible",
-        extra_body: dict | None = None,
         azure: dict | None = None,
         reasoning_field: str = "",
-        thinking_off_prompt: bool = False,
     ) -> None:
         super().__init__(
-            credential=credential,
-            model=model,
             parameters=parameters,
-            stream=stream,
-            # The agent layer (ModelConfig.max_retries) owns retries exclusively; two layers
-            # would multiply (worst case 24 attempts).
-            max_retries=0,
-            context_size=context_size,
             formatter=ReasoningEchoChatFormatter(
-                replay_provider=provider_id,
-                replay_model=model,
-                replay_protocol="openai_chat",
-                reasoning_field=reasoning_field,
+                reasoning_field=reasoning_field, **wire.replay_kwargs(self.wire_protocol)
             ),
-            # Upstream builds ``self.client`` unconditionally; hand it the shared
-            # transport so that client *is* the one requests go through.
-            client_kwargs={"http_client": http_client},
+            **wire.sdk_kwargs(),
         )
-        self._http_client = http_client
-        self.provider_id = provider_id
-        self._extra_body = extra_body or {}
+        self._bind_wire(wire)
         self._azure = azure  # when {"api_version": ...} is non-empty, use AsyncAzureOpenAI
-        # Thinking is off and this endpoint only honours the "/no_think" prompt switch.
-        self._thinking_off_prompt = thinking_off_prompt
 
     def _build_client(self):
         import openai
@@ -314,8 +321,6 @@ class OpenAICompatChatModel(
 
         formatted_messages = await self.formatter.format(messages)
         if self._thinking_off_prompt:
-            from core.models.thinking_off import with_prompt_switch
-
             formatted_messages = with_prompt_switch(formatted_messages)
 
         kwargs: dict[str, Any] = {
@@ -354,8 +359,6 @@ class OpenAICompatChatModel(
                 wire_tool_chars(self, tools, tool_choice, sent_tools) if sent_tools else 0,
             )
             if logger.isEnabledFor(logging.DEBUG):
-                import json
-
                 logger.debug(
                     "[wire] OUT msg_chars=%d",
                     len(json.dumps(kwargs.get("messages") or [], ensure_ascii=False)),

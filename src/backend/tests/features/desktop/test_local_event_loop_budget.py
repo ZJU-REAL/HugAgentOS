@@ -13,7 +13,7 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import sessionmaker
 
-from core.harness.capability_errors import CloudUnavailable
+from core.foundation.harness.capability_errors import CloudUnavailable
 from features.desktop.bridge import client as bridge
 from features.desktop.bridge import client_state as bridge_client_state
 from features.desktop.bridge import identity as bridge_identity
@@ -232,7 +232,7 @@ def test_warmup_reads_each_package_revision_once_per_process(monkeypatch):
 
 @pytest.fixture
 def model_db(tmp_path):
-    from core.db.engine import Base
+    from core.foundation.db.engine import Base
 
     engine = create_engine(f"sqlite:///{tmp_path / 'models.db'}")
     Base.metadata.create_all(engine)
@@ -256,7 +256,7 @@ def _topology(token_ref="desktop-capability:acct"):
 
 def test_import_endpoint_keeps_memory_runtime_when_topology_is_unchanged(model_db, monkeypatch):
     from api.routes.v1 import models as models_route
-    from core.db.model_config_revision import read_revision
+    from core.foundation.db.revisions.model_config_revision import read_revision
     from features.desktop.bridge import model_credentials
 
     monkeypatch.setattr(model_credentials, "sanitize_import", lambda data: data)

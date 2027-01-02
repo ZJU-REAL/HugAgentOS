@@ -16,14 +16,14 @@ class WindowsSidecarStdioTests(unittest.TestCase):
         )).resolve()
         parent = """
 import asyncio, sys
-from core.infra.local_runtime import lifecycle, startup
+from core.foundation.infra.local_runtime.supervisor import SidecarSupervisor
 child = (
     "import sys; assert sys.stdout is not None; assert sys.stderr is not None; "
     "import uvicorn; from fastapi import FastAPI; uvicorn.Config(FastAPI()); "
     "print('SIDECAR_LOG_READY', flush=True)"
 )
 async def probe():
-    proc = await lifecycle._create("stdio_probe", [sys.executable, "-c", child])
+    proc = await SidecarSupervisor().create("stdio_probe", [sys.executable, "-c", child])
     assert proc is not None
     try:
         code = await asyncio.wait_for(proc.wait(), timeout=10)
@@ -32,8 +32,6 @@ async def probe():
         if proc.returncode is None:
             proc.terminate()
             await asyncio.wait_for(proc.wait(), timeout=5)
-        startup._PROCS.clear()
-        startup._SPECS.clear()
 asyncio.run(probe())
 """
         with tempfile.TemporaryDirectory(prefix="sidecar-stdio-") as folder:

@@ -7,7 +7,7 @@ import logging
 import threading
 from typing import Any, Callable, Dict
 
-from core.config.settings import settings
+from core.foundation.config.settings import settings
 from integrations.channels.adapters._common import (
     cached_bot_id,
     cached_token,

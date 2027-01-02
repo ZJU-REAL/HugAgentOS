@@ -1,16 +1,16 @@
-from core.auth.public_identity import resolve_public_user
+from core.foundation.auth.scoped_access.public_identity import resolve_public_user
 """Public links cannot inherit cookies or cross visitor/resource boundaries."""
 
 import asyncio
 
 import pytest
 from core.chat.schemas import ChatRequest
-from core.auth.backend import get_current_user, require_auth
-from core.auth.public_chat import authenticate_public_chat, public_session_matches
-from core.db.models import Artifact, ChatSession, Project, UserAgent, UserApiKey, UserShadow
-from core.chat import public as service
-from core.auth.agent_api import prepare_agent_api_request
-from core.projects.api import prepare_project_api_request
+from core.foundation.auth.backend import get_current_user, require_auth
+from core.foundation.auth.scoped_access.public_chat import authenticate_public_chat, public_session_matches
+from core.foundation.db.models import Artifact, ChatSession, Project, UserAgent, UserApiKey, UserShadow
+from core.chat.sharing import public_links as service
+from core.foundation.auth.scoped_access.agent_api import prepare_agent_api_request
+from core.workspace.projects.api import prepare_project_api_request
 from fastapi import HTTPException, Response
 from sqlalchemy.orm import sessionmaker
 from starlette.requests import Request
@@ -43,14 +43,14 @@ def db(monkeypatch):
     )
     session.commit()
     monkeypatch.setattr(
-        "core.auth.capabilities.resolve_user_capabilities", lambda *_: {"can_use_api_key": True}
+        "core.foundation.auth.capabilities.resolve_user_capabilities", lambda *_: {"can_use_api_key": True}
     )
-    for module in (service, __import__("core.infra.crypto", fromlist=["encrypt_secret"])):
+    for module in (service, __import__("core.foundation.infra.crypto", fromlist=["encrypt_secret"])):
         monkeypatch.setattr(module, "encrypt_secret", lambda value: "encrypted:" + value)
         monkeypatch.setattr(
             module, "decrypt_secret", lambda value: value.removeprefix("encrypted:")
         )
-    monkeypatch.setattr("core.auth.public_identity.decrypt_secret", lambda value: value.removeprefix("encrypted:"))
+    monkeypatch.setattr("core.foundation.auth.scoped_access.public_identity.decrypt_secret", lambda value: value.removeprefix("encrypted:"))
     share_session(monkeypatch, session)
     yield session
     session.close()
@@ -149,9 +149,9 @@ def _bare_request(headers=()):
 
 
 def test_link_visitor_is_the_signed_in_account(monkeypatch):
-    from core.auth import backend
-    from core.auth.backend import UserContext
-    from core.auth.public_identity import resolve_public_identity
+    from core.foundation.auth.login import account_identity
+    from core.foundation.auth.backend import UserContext
+    from core.foundation.auth.scoped_access.public_identity import resolve_public_identity
 
     async def no_host(_request):
         return None
@@ -159,9 +159,9 @@ def test_link_visitor_is_the_signed_in_account(monkeypatch):
     async def no_session(_request):
         return None
 
-    monkeypatch.setattr(backend, "_auth_mode", lambda: "session")
-    monkeypatch.setattr(backend, "_resolve_host_user", no_host)
-    monkeypatch.setattr(backend, "_resolve_session_user", no_session)
+    monkeypatch.setattr(account_identity, "auth_mode", lambda: "session")
+    monkeypatch.setattr(account_identity, "resolve_host_user", no_host)
+    monkeypatch.setattr(account_identity, "resolve_session_user", no_session)
     with pytest.raises(HTTPException) as denied:
         asyncio.run(resolve_public_identity(_bare_request()))
     assert denied.value.status_code == 401
@@ -173,7 +173,7 @@ def test_link_visitor_is_the_signed_in_account(monkeypatch):
         calls.append(1)
         return UserContext(user_id="alice", user_center_id="", username="Alice")
 
-    monkeypatch.setattr(backend, "_resolve_session_user", alice)
+    monkeypatch.setattr(account_identity, "resolve_session_user", alice)
     signed_in = _bare_request([(b"cookie", b"jx_session=alice")])
     assert asyncio.run(resolve_public_identity(signed_in)) == "user:alice"
     # The middleware and the route dependency share one lookup per request.
@@ -246,7 +246,7 @@ def test_public_composer_capabilities_and_uploads(db, kind, resource):
 
 def test_public_approval_preferences_are_independent(db, monkeypatch):
     from api.routes.v1.tool_approval import ApprovalModeBody, get_tool_approval_mode, set_tool_approval_mode
-    from core.auth.users import UserService
+    from core.foundation.auth.accounts.users import UserService
 
     link = service.create_link(db, "owner", "projects", "project")
     first = resolve_public_user(db, link["token"], "a" * 48)

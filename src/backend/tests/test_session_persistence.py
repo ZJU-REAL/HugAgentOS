@@ -7,7 +7,7 @@ import stat
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from core.auth import session
+from core.foundation.auth.login import session
 
 
 @pytest.fixture()
@@ -37,7 +37,7 @@ def test_persist_file_holds_digests_only_and_is_private(persisted):
 
     text = persisted.read_text(encoding="utf-8")
     assert token not in text
-    assert session._hash_token(token) in json.loads(text)
+    assert session.hash_token(token) in json.loads(text)
     if os.name == "posix":
         assert stat.S_IMODE(persisted.stat().st_mode) == 0o600
 
@@ -72,4 +72,4 @@ def test_unreadable_file_starts_empty(persisted):
 
     assert session._memory_sessions() == {}
     token = asyncio.run(session.create_session({"user_id": "u1"}))
-    assert session._hash_token(token) in json.loads(persisted.read_text(encoding="utf-8"))
+    assert session.hash_token(token) in json.loads(persisted.read_text(encoding="utf-8"))

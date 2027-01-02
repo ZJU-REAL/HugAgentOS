@@ -9,7 +9,7 @@ from typing import Any, Dict, Optional
 
 import httpx
 
-from core.harness.capability_errors import CapabilityError, CloudUnavailable
+from core.foundation.harness.capability_errors import CapabilityError, CloudUnavailable
 
 logger = logging.getLogger(__name__)
 

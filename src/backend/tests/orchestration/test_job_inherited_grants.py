@@ -1,20 +1,20 @@
 """Independent fork chats retain validated parent activation grants."""
 
-import logging
 from types import SimpleNamespace
 
 import pytest
-from core.llm.factory.models import RequiredCapabilities, StickyCapabilities
-from core.llm.factory.request import AgentRequest
-from core.llm.factory.selection.sticky_capabilities import sticky_capabilities
-from core.llm.factory.turn_inputs import TurnInputs
+from core.agent.assembly.capability_selection import CapabilitySelection
+from core.agent.assembly.request import AgentRequest
+from core.agent.assembly.scope import AssemblyScope
+from core.agent.assembly.selection.sticky_capabilities import sticky_capabilities
+from core.agent.assembly.turn_inputs import TurnInputs
 
 
 @pytest.mark.asyncio
 async def test_fork_reads_parent_grants_without_gaining_later_activations(monkeypatch):
     from features.desktop.capabilities import paths
-    from core.llm.runtime import session_capabilities
-    from core.capabilities.plugins import runtime as plugins
+    from core.agent.assembly.selection import session_capabilities
+    from core.capabilities.plugins import progressive_loading as plugins
 
     seen = []
 
@@ -34,7 +34,7 @@ async def test_fork_reads_parent_grants_without_gaining_later_activations(monkey
     # Select the default cloud provider in the phase for deterministic inherited grants.
     import importlib
 
-    phase = importlib.import_module("core.llm.factory.selection.sticky_capabilities")
+    phase = importlib.import_module("core.agent.assembly.selection.sticky_capabilities")
     monkeypatch.setattr(phase, "has_run_capabilities", lambda: False)
     request = AgentRequest(
         derived_main=True,
@@ -44,17 +44,9 @@ async def test_fork_reads_parent_grants_without_gaining_later_activations(monkey
         enabled_skill_ids=["explicit-skill"],
         enabled_mcp_ids=["disabled-private"],
     )
-    (sticky,) = await sticky_capabilities(
-        request,
-        TurnInputs(),
-        _elapsed=lambda: "",
-        _eval_scope=None,
-        _log=logging.getLogger(__name__),
-        _mode_manual_invoke=True,
-        _note_unavailable=lambda _: None,
-        required=RequiredCapabilities(),
-        sticky=StickyCapabilities(),
-    )
+    scope, selection = AssemblyScope(), CapabilitySelection()
+    await sticky_capabilities(request, TurnInputs(), scope, selection)
+    sticky = selection.sticky
     assert seen == ["parent-chat"]
     assert sticky.direct_skill_ids == ["explicit-skill"]
     assert sticky.direct_mcp_ids == ["disabled-private"]
@@ -63,10 +55,10 @@ async def test_fork_reads_parent_grants_without_gaining_later_activations(monkey
     assert request.chat_id == "fork-chat"
 
     # The grant reaches the real owned-server gate despite a personal disabled switch.
-    from core.llm.factory.selection.server_selection import server_selection
-    from core.llm.factory.tools import mcp_config
+    from core.agent.assembly.selection.server_selection import server_selection
+    from core.agent.assembly.tools import mcp_config
     from features.desktop.bridge.gateway import cloud_gateway_mcp_configs
-    from core.capabilities.mcp.service import McpServerConfigService
+    from core.capabilities.mcp.configured_servers import McpServerConfigService
 
     calls = []
 
@@ -84,17 +76,6 @@ async def test_fork_reads_parent_grants_without_gaining_later_activations(monkey
         'effective_mcp_server_keys',
         lambda *_a, **k: [m for m in k["enabled_mcp_ids"] if m in k["owned_servers"]],
     )
-    result = await server_selection(
-        request,
-        _api_scope=None,
-        _eval_scope=None,
-        _elapsed=lambda: "",
-        _log=logging.getLogger(__name__),
-        _note_unavailable=lambda _: None,
-        required=RequiredCapabilities(),
-        sticky=sticky,
-        cfg=None,
-        skill_bound_mcp_ids=[],
-    )
+    await server_selection(request, scope, selection)
     assert calls == [("user", False)]
-    assert result[3] == ["disabled-private"]
+    assert selection.servers.keys == ["disabled-private"]

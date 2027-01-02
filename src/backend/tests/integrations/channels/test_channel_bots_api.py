@@ -8,9 +8,9 @@ import pytest
 from sqlalchemy.orm import sessionmaker
 from fastapi.testclient import TestClient
 
-from core.auth.backend import UserContext, get_current_user
-from core.db.engine import get_db
-from core.db.models import UserShadow
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.db.engine import get_db
+from core.foundation.db.models import UserShadow
 from tests.db_support import memory_engine, share_factory
 
 

@@ -17,12 +17,12 @@ if config.config_file_name is not None:
 
 # Reuse the application settings loader so Alembic and the app read the same
 # env files and resolve the same database URL in local development.
-from core.config.settings import settings
-from core.db.engine import Base
-from core.db.connection import utc_connect_args
-from core.db.utc_datetime import render_utc_type
-from core.db import models as db_models  # noqa: F401
-from core.harness.registry import load_models
+from core.foundation.config.settings import settings
+from core.foundation.db.engine import Base
+from core.foundation.db.utc_datetime import utc_connect_args
+from core.foundation.db.utc_datetime import render_utc_type
+from core.foundation.db import models as db_models  # noqa: F401
+from core.foundation.harness.registry import load_models
 from features.installed import INSTALLED_FEATURES
 
 load_models(INSTALLED_FEATURES)

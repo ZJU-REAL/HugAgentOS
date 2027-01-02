@@ -6,8 +6,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from core.config.settings import settings
-from core.auth.session import create_session
+from core.foundation.config.settings import settings
+from core.foundation.auth.login.session import create_session
 from tests.redis_support import redis_server_binary
 
 
@@ -17,7 +17,7 @@ def client(request, monkeypatch, tmp_path):
     import time
     from redis.asyncio import Redis
     from features.desktop.auth import login_store as store
-    from core.auth import session
+    from core.foundation.auth.login import session
     from features.desktop.api.desktop_login import router
     previous = settings.session
     mode = request.param
@@ -113,7 +113,7 @@ def test_cancel_or_deny_prevents_delivery(client, terminal):
 
 def test_expiry_and_revoked_browser_session(client, monkeypatch):
     from features.desktop.auth import login_store as store
-    from core.auth.session import revoke_session
+    from core.foundation.auth.login.session import revoke_session
     grant, secret = begin(client)
     path = "/v1/auth/desktop/requests/" + grant["request_id"]
     token = browser_login(client)

@@ -4,7 +4,7 @@ from tests.test_personal_agent import owned, personal_agent_on, sessions  # noqa
 from personal_agent.context import AgentContext
 from personal_agent.identity.capabilities import front_mcp_ids, runtime_config, task_mcp_ids, task_plugins, task_skills
 from tests.personal_agent_capability_files import manifest, skill, workspace
-from core.llm.factory.turn_inputs import TurnInputs
+from core.agent.assembly.turn_inputs import TurnInputs
 
 # Built-in and the agent's own skills are part of every task, whatever the owner selected or was granted.
 BASE = ["own-notes", "pa-computer-macos"]
@@ -82,26 +82,25 @@ def test_execution_rechecks_grants_without_opening_settings(sessions, available)
         assert usable(runtime_config(db, "owner", saved)) == (BASE, [], [])
 
 async def test_explicit_profile_does_not_restore_history_or_skill_dependencies(monkeypatch):
-    import logging
     from types import SimpleNamespace
-    from core.llm.factory.selection.sticky_capabilities import sticky_capabilities
-    from core.llm.factory.selection.progressive_bindings import progressive_bindings
-    from core.llm.factory.models import RequiredCapabilities, StickyCapabilities
-    monkeypatch.setattr('core.harness.registry.agent_profile', lambda name: SimpleNamespace(inherit_default_mcps=False))
+    from core.agent.assembly.selection.sticky_capabilities import sticky_capabilities
+    from core.agent.assembly.selection.progressive_bindings import progressive_bindings
+    from core.agent.assembly.capability_selection import CapabilitySelection, ModeBindings
+    from core.agent.assembly.scope import AssemblyScope
+    monkeypatch.setattr('core.foundation.harness.registry.agent_profile', lambda name: SimpleNamespace(inherit_default_mcps=False))
     def forbidden(**kwargs):
         pytest.fail("Explicit profile must not restore historical capability grants")
-    monkeypatch.setattr('core.capabilities.plugins.runtime.resolve_sticky_plugin_capabilities', forbidden)
+    monkeypatch.setattr('core.capabilities.plugins.progressive_loading.resolve_sticky_plugin_capabilities', forbidden)
     request = SimpleNamespace(enabled_skill_ids=["document"], enabled_mcp_ids=["web_fetch"],
         enabled_kb_ids=[], derived_main=False, chat_id="old-task", current_user_id="owner",
         disable_tools=False, turbo_mode=False, user_agent=None, profile="personal_agent")
-    log = logging.getLogger(__name__)
-    await sticky_capabilities(request, TurnInputs(), _elapsed=lambda: "", _eval_scope=None, _log=log,
-        _mode_manual_invoke=False, _note_unavailable=lambda _: None,
-        required=RequiredCapabilities(), sticky=StickyCapabilities())
-    monkeypatch.setattr('core.llm.factory.selection.capabilities.filter_skill_ids_for_user', lambda ids, uid: ids)
-    monkeypatch.setattr("core.llm.factory.selection.capabilities._mcp_ids_bound_to_skills",
+    scope = AssemblyScope()
+    selection = CapabilitySelection(mode=ModeBindings(manual_invoke=False))
+    await sticky_capabilities(request, TurnInputs(), scope, selection)
+    monkeypatch.setattr('core.agent.assembly.selection.capabilities.filter_skill_ids_for_user', lambda ids, uid: ids)
+    monkeypatch.setattr("core.agent.assembly.selection.capabilities.mcp_ids_bound_to_skills",
                         lambda ids: ["browser_runtime", "web_fetch", "other"])
-    await progressive_bindings(request, TurnInputs(), _eval_scope=None, _log=log)
+    await progressive_bindings(request, TurnInputs(), scope, selection)
     assert request.enabled_mcp_ids == ["web_fetch"]
 
 

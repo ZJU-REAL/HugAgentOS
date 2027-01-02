@@ -2,8 +2,8 @@
 
 import asyncio
 
-from core.infra.background import spawn
-from core.infra.logging import get_logger
+from core.foundation.infra.concurrency.background import spawn
+from core.foundation.infra.logging import get_logger
 
 logger = get_logger(__name__)
 DELIVERY_TIMEOUT_SECONDS = 60

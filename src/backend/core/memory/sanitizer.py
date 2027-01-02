@@ -8,6 +8,10 @@ from dataclasses import dataclass, field
 from threading import Lock
 from typing import Optional, Pattern
 
+from core.foundation.db import engine as db_engine
+from core.foundation.db.models import MemorySanitizerRule
+from core.foundation.infra.failures import record_best_effort_failure
+
 logger = logging.getLogger(__name__)
 
 REDACT_PATTERNS: dict[str, Pattern[str]] = {
@@ -39,17 +43,6 @@ class SanitizeResult:
     hits: list[str] = field(default_factory=list)
     reject: bool = False
 
-    @property
-    def clean(self) -> bool:
-        return not self.hits and not self.reject
-
-
-def invalidate_rules_cache() -> None:
-    """Invalidate cached DB rule overrides."""
-    state = process_state()
-    with state.rules_lock:
-        state.rules_cache.update(patterns=None, classified=None, loaded_at=0.0)
-
 
 def _load_rules_with_db_overrides() -> tuple[dict[str, Pattern[str]], tuple[str, ...]]:
     now = time.time()
@@ -62,10 +55,7 @@ def _load_rules_with_db_overrides() -> tuple[dict[str, Pattern[str]], tuple[str,
     patterns = dict(REDACT_PATTERNS)
     classified = list(CLASSIFIED_TERMS)
     try:
-        from core.db.engine import SessionLocal
-        from core.db.models import MemorySanitizerRule
-
-        with SessionLocal() as session:
+        with db_engine.SessionLocal() as session:
             for r in session.query(MemorySanitizerRule).filter(MemorySanitizerRule.enabled == True).all():  # noqa: E712
                 if r.rule_type == "redact":
                     try:
@@ -104,6 +94,21 @@ def sanitize(text: str) -> SanitizeResult:
             hits.append(name)
             cleaned = pat.sub(f"[REDACTED:{name}]", cleaned)
     return SanitizeResult(text=cleaned, hits=hits, reject=False)
+
+
+def sanitized_preview(text: str, *, max_chars: int) -> str:
+    """A bounded one-line excerpt fit to be stored next to a memory reference or a trace."""
+    collapsed = " ".join((text or "").split())
+    if not collapsed:
+        return ""
+    try:
+        result = sanitize(collapsed)
+        if result.reject:
+            return "[REDACTED]"
+        collapsed = result.text or collapsed
+    except Exception as fallback_error:
+        record_best_effort_failure("core.memory.preview:sanitized_preview", fallback_error)
+    return collapsed[:max_chars]
 
 
 @dataclass

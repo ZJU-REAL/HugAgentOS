@@ -13,8 +13,8 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from core.config.settings import settings
-from core.infra.logging import (
+from core.foundation.config.settings import settings
+from core.foundation.infra.logging import (
     LogContext,
     generate_trace_id,
     get_logger,

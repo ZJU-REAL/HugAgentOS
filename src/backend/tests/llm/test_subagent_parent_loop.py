@@ -14,11 +14,13 @@ import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import core.agent_runtime.direct as direct_runtime
+import core.agent.turn.direct_turn as direct_runtime
 import pytest
-from core.agent_runtime import runner, targets
-from core.llm.subagents import stream as _subagent_stream
-from core.llm.subagents import tool as subagent_tool
+from core.agent.subagents import dispatch as subagent_tool
+from core.agent.subagents import dispatch_log
+from core.agent.subagents import stream as _subagent_stream
+from core.agent.turn import main_turn as runner
+from core.agent.turn.preparation import targets
 from tests.llm.conftest import FakeToolkit
 
 _PARENT_ONLY: contextvars.ContextVar[str] = contextvars.ContextVar("parent_only", default="")
@@ -48,15 +50,15 @@ def children(monkeypatch):
             if False:
                 yield None
 
-    async def create(**kwargs):
+    async def create(request):
         control.built += 1
         await control.factory()
         return Child(), control.clients
 
     control.start_log = AsyncMock(return_value="test-log")
     control.finish_log = AsyncMock()
-    log_writer, sessions = subagent_tool.log_writer, subagent_tool.subagent_sessions
-    monkeypatch.setattr("core.llm.factory.create_agent_executor", create)
+    log_writer, sessions = dispatch_log.log_writer, subagent_tool.subagent_sessions
+    monkeypatch.setattr("core.agent.assembly.create_agent_executor", create)
     monkeypatch.setattr(log_writer, "start_subagent_log", lambda record: control.start_log(record))
     monkeypatch.setattr(log_writer, "finish_subagent_log", control.finish_log)
     monkeypatch.setattr(sessions, "save", AsyncMock(return_value=False))
@@ -65,7 +67,9 @@ def children(monkeypatch):
     control.streaming = False
     toolkit = FakeToolkit()
     worker = {"agent_id": "builtin.worker", "name": "worker"}
-    subagent_tool.register_subagent_tool(toolkit, [worker], "u", chat_id="c")
+    subagent_tool.register_call_subagent(
+        toolkit, subagent_tool.SubagentDispatcher({"builtin.worker": worker}, "u", chat_id="c")
+    )
     control.call = lambda task="do it": toolkit.fn("builtin.worker", task)
     return control
 
@@ -76,10 +80,10 @@ def _assert_one_cancelled_log(finish):
 
 
 async def test_child_shares_parent_loop_and_clients_but_not_its_context(children):
-    from core.llm.runtime import workspace as ws
-    from core.llm.runtime.model_cache import model_cache_key
-    from core.llm.runtime.model_cache import process_state as model_state
-    from core.models.chat_models import process_state as http_state
+    from core.agent.loop import pinned_files as ws
+    from core.agent.loop.model_cache import model_cache_key
+    from core.agent.loop.model_cache import process_state as model_state
+    from core.models.http_clients import loop_clients
 
     here = (asyncio.get_running_loop(), threading.get_ident())
     seen = {}
@@ -93,17 +97,17 @@ async def test_child_shares_parent_loop_and_clients_but_not_its_context(children
     children.reply = reply
     # Loop-bound clients the parent already holds: a child call must neither
     # rebuild nor close them.
-    model_key, http_key = model_cache_key("parent-loop-sentinel"), (id(here[0]), -1.0)
+    model_key, http_key = model_cache_key("parent-loop-sentinel"), ("parent-loop-sentinel",)
     model_state().model_cache[model_key] = sentinel_model = object()
     http_client = SimpleNamespace(aclose=AsyncMock())
-    http_state().HTTP_CLIENTS[http_key] = http_client
+    loop_clients()[http_key] = http_client
     parent_workspace = ws.init_state()
     token = _PARENT_ONLY.set("parent value")
     try:
         result = await children.call()
     finally:
         _PARENT_ONLY.reset(token)
-        http_state().HTTP_CLIENTS.pop(http_key, None)
+        assert loop_clients().pop(http_key) is http_client
         survived = model_state().model_cache.pop(model_key, None)
 
     assert "child done" in result.content[0].text
@@ -162,8 +166,8 @@ async def test_cancel_during_log_creation_waits_then_finishes(children, monkeypa
     if entry == "direct":
         call.close()
         agent = SimpleNamespace(name="test")
-        monkeypatch.setattr(targets, "_load_direct_user_agent", lambda *args: agent)
-        stream = direct_runtime._astream_subagent_direct(
+        monkeypatch.setattr(targets, "load_direct_user_agent", lambda *args: agent)
+        stream = direct_runtime.astream_subagent_direct(
             agent_id="test", session_messages=[], user_message="wait", context={}
         )
         call = anext(stream)
@@ -188,7 +192,7 @@ async def test_public_workflow_close_waits_for_direct_child(monkeypatch):
             await asyncio.sleep(0.01)
             stopped.set()
 
-    monkeypatch.setattr(direct_runtime, "_astream_subagent_direct", direct)
+    monkeypatch.setattr(direct_runtime, "astream_subagent_direct", direct)
     stream = runner.astream_chat_workflow(
         session_messages=[], user_message="test", context={"agent_id": "test"}
     )
@@ -198,7 +202,7 @@ async def test_public_workflow_close_waits_for_direct_child(monkeypatch):
 
 
 async def test_mcp_cleanup_survives_repeat_cancel_in_owning_task():
-    from core.llm.mcp.manager import close_clients
+    from core.agent.mcp.cleanup import close_clients
 
     started, release = asyncio.Event(), asyncio.Event()
     closed = []

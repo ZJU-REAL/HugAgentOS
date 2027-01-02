@@ -16,7 +16,7 @@ SKILLS_DIR = Path(__file__).resolve().parent
 def builtin_skills():
     """[{"id", "name", "description", "dir"}] in a stable order, read once per process: the files
     only change with a deploy."""
-    from core.capabilities.skills.registry import split_frontmatter
+    from core.capabilities.skills.skill_spec import split_frontmatter
     out = []
     for base in sorted(p for p in SKILLS_DIR.iterdir() if (p / SKILL_MD_NAME).is_file()):
         try:

@@ -7,7 +7,7 @@ from core.evolution.constants import (
     SIGNAL_REPEATED_ACTIONS,
     SIGNAL_TOOL_ERROR_STREAK,
 )
-from core.evolution.generators.orchestration_gen import converge_tools
+from core.evolution.drafting.orchestration import converge_tools
 from core.evolution.profiles.agent_profile import builtin_profile
 
 

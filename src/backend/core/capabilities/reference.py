@@ -3,17 +3,29 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass
 from typing import Any, Dict
 from urllib.parse import urlsplit, urlunsplit
 
-from core.capabilities.identity_rules import safe_segment
-from core.capabilities.constants import KINDS
+from core.capabilities.constants import KINDS, WINDOWS_RESERVED_NAMES
+
+_SEGMENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$")
 
 LOCAL_ISSUER = "local"
 LOCAL_NAMESPACE = "device"
 BUILTIN_ISSUER = "builtin"
 BUILTIN_NAMESPACE = "bundle"
+
+
+def safe_segment(value: str) -> str:
+    """A single path segment safe on every platform, or ``ValueError``."""
+    seg = (value or "").strip()
+    if seg != value or seg.endswith(".") or not _SEGMENT_RE.match(seg):
+        raise ValueError(f"unsafe path segment: {value!r}")
+    if seg.split(".")[0].upper() in WINDOWS_RESERVED_NAMES:
+        raise ValueError(f"reserved name: {value!r}")
+    return seg
 
 
 @dataclass(frozen=True)

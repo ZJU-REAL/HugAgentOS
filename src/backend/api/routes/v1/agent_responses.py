@@ -4,13 +4,14 @@ import asyncio
 
 import api.transports.run_sse as run_sse
 import core.chat.context as chat_context
-import core.runs.runtime as runtime
+import core.chat.errors as chat_errors
+from core.runs import control
 import core.chat.service as chat_services_ChatService_module
-from core.auth.backend import UserContext, get_current_user
+from core.foundation.auth.backend import UserContext, get_current_user
 from core.chat.schemas import ChatRequest, ChatResponse
-from core.infra.responses import sse_response
-from core.chat.operations.admission import start_response_run as _start_response_run
-from core.db.threads import run_in_session
+from core.foundation.infra.responses import sse_response
+from core.chat.admission.start import start_response_run as _start_response_run
+from core.foundation.db.threads import run_in_session
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
@@ -18,7 +19,7 @@ router = APIRouter(prefix="/v1/agents", tags=["AgentResponses"])
 
 
 async def _wait_response(run_id: str, *, chat_id: str, message_id: str) -> ChatResponse:
-    terminal = await runtime.wait_run(run_id)
+    terminal = await control.wait_run(run_id)
     if terminal.status == "cancelled":
         raise HTTPException(status_code=409, detail={"code": "run_cancelled", "run_id": run_id})
     if terminal.status == "needs_attention":
@@ -28,7 +29,7 @@ async def _wait_response(run_id: str, *, chat_id: str, message_id: str) -> ChatR
     if terminal.status != "completed":
         raise HTTPException(
             status_code=500,
-            detail=chat_context.resolve_user_facing_error(
+            detail=chat_errors.resolve_user_facing_error(
                 RuntimeError(terminal.error_message or "chat run failed")
             ),
         )
@@ -90,6 +91,6 @@ async def agent_response(
 
 async def _record_http_status(user: UserContext, run_id: str, status_code: int) -> None:
     if user.api_key_agent_id:
-        from core.auth.agent_api import record_agent_api_http_status
+        from core.foundation.auth.scoped_access.agent_api import record_agent_api_http_status
 
         await asyncio.to_thread(record_agent_api_http_status, run_id, status_code)

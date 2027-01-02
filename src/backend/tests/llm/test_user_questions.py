@@ -3,7 +3,7 @@
 import asyncio
 
 import pytest
-from core.llm.tools import user_questions as uq
+from core.agent.interaction import user_questions as uq
 from tests.llm.conftest import running
 
 pytestmark = pytest.mark.usefixtures("local_interactions")
@@ -40,12 +40,14 @@ async def test_answer_resumes_same_wait_and_emits_authoritative_resolution():
         assert option["recommended"] is True and option["id"] == "option_1"
         rid = request["request_id"]
 
-        invalid = uq.answer(_CHAT, rid, [{"id": "style", "selected": ["not-an-option"]}])
+        invalid = await uq.answer_shared(
+            _CHAT, rid, [{"id": "style", "selected": ["not-an-option"]}]
+        )
         assert invalid["ok"] is False and invalid["reason"] == "bad_answer"
         assert uq.has_pending(_CHAT) is True and not waiting.done()
 
         answer = {"id": "style", "selected": ["option_1"], "custom": "整体偏蓝色"}
-        assert uq.answer(_CHAT, rid, [answer]) == {"ok": True, "outcome": "answered"}
+        assert await uq.answer_shared(_CHAT, rid, [answer]) == {"ok": True, "outcome": "answered"}
         result = await asyncio.wait_for(waiting, timeout=1)
     expected = {"selected": [], "selected_labels": [], "custom": "整体偏蓝色", "skipped": False}
     assert result == {"status": "answered", "answers": [{"id": "style", **expected}]}
@@ -57,7 +59,7 @@ async def test_skip_and_timeout_have_distinct_results_and_clean_pending_state():
     async with running(_ask(timeout=2)) as [skipped]:
         await asyncio.sleep(0)
         skip = [{"id": "style", "selected": [], "skipped": True}]
-        assert uq.answer(_CHAT, _drain()[0]["request_id"], skip)["ok"] is True
+        assert (await uq.answer_shared(_CHAT, _drain()[0]["request_id"], skip))["ok"] is True
         result = await skipped
     assert result["status"] == "answered" and result["answers"][0]["skipped"] is True
 
@@ -67,7 +69,7 @@ async def test_skip_and_timeout_have_distinct_results_and_clean_pending_state():
 
 async def test_non_interactive_question_does_not_register_a_wait():
     assert await _ask(interactive=False) == {"status": "blocked_non_interactive", "answers": []}
-    assert uq.get_all_pending(_CHAT) == []
+    assert await uq.get_all_pending_shared(_CHAT) == []
 
 
 async def test_answer_claim_at_timeout_boundary_remains_authoritative():

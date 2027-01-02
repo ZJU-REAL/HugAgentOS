@@ -3,13 +3,14 @@ import asyncio
 import core.runs.ownership as ownership
 import pytest
 from agentscope.message import UserMsg
-from core.chat.compaction.budget_checkpoint import ContextBudgetJournal, ContextStopCheckpoint
-from core.db.models import ChatMessage, ChatRun
-from core.llm.context.safety import ContextBudgetExceeded, request_admission_scope
-from core.llm.runtime.manifest_agent import ManifestBoundAgent
-from core.llm.runtime.state import AgentRuntimeState
-from core.llm.tools.ontology_toolkit import OntologyFilteredToolkit
-from core.runs.journal import RunLeaseLost, durable_run_binding
+from core.agent.context.budget.admission import ContextBudgetExceeded, request_admission_scope
+from core.agent.loop.manifest_agent import ManifestBoundAgent
+from core.agent.loop.state import AgentRuntimeState
+from core.agent.loop.toolkit import OntologyFilteredToolkit
+from core.foundation.db.models import ChatMessage, ChatRun
+from core.runs.binding import durable_run_binding
+from core.runs.journal.context_stop import ContextBudgetJournal, ContextStopCheckpoint
+from core.runs.journal.run_journal import RunLeaseLost
 from tests.llm.test_context_safety import _budget_model as CaptureModel
 from tests.orchestration.conftest import accept_chat_run
 from tests.orchestration.test_model_steps_pipeline import _result, _run, _step
@@ -18,7 +19,7 @@ from tests.orchestration.test_model_steps_pipeline import run_env as run_env
 
 def _patch_budget_journal(monkeypatch, sessions) -> None:
     monkeypatch.setattr(
-        "core.chat.compaction.budget_checkpoint.ContextBudgetJournal",
+        "core.runs.journal.context_stop.ContextBudgetJournal",
         lambda *args: ContextBudgetJournal(sessions),
     )
 
@@ -93,12 +94,18 @@ async def test_stop_latch_blocks_another_agent_in_same_run():
 
 
 def test_lost_owner_cannot_save_budget_checkpoint(run_env, monkeypatch):
-    accept_chat_run(run_env, "budget-run", message_id="budget-msg", recovery_snapshot={"kind": "chat"})
+    accept_chat_run(
+        run_env, "budget-run", message_id="budget-msg", recovery_snapshot={"kind": "chat"}
+    )
     assert ownership.journal().claim("budget-run", owner="right-owner", lease_seconds=60)
     _patch_budget_journal(monkeypatch, run_env)
-    stopped = ContextBudgetExceeded(manifest={"used_tokens": 2, "total_budget": 1}, context=[], summary="")
+    stopped = ContextBudgetExceeded(
+        manifest={"used_tokens": 2, "total_budget": 1}, context=[], summary=""
+    )
     with pytest.raises(RunLeaseLost):
-        ContextStopCheckpoint().save({"run_id": "budget-run", "journal_owner": "wrong-owner"}, stopped)
+        ContextStopCheckpoint().save(
+            {"run_id": "budget-run", "journal_owner": "wrong-owner"}, stopped
+        )
 
 
 @pytest.mark.asyncio
@@ -109,22 +116,41 @@ async def test_non_chat_checkpoint_uses_actual_reply_and_completed_output(run_en
     model = CaptureModel()
     with pytest.raises(ContextBudgetExceeded):
         async with durable_run_binding(
-            user_id="user-1", chat_id="chat-1", kind="personal_agent_task", external_id="actual-reply", session_factory=run_env
+            user_id="user-1",
+            chat_id="chat-1",
+            kind="personal_agent_task",
+            external_id="actual-reply",
+            session_factory=run_env,
         ) as binding:
+
             def persist_output():
                 record = StreamRecord()
-                record.take("model_step", _step({"type": "tool_call", "id": "done", "name": "bash", "input": "{}"})["step"])
+                record.take(
+                    "model_step",
+                    _step({"type": "tool_call", "id": "done", "name": "bash", "input": "{}"})[
+                        "step"
+                    ],
+                )
                 record.take("model_step", _result("done", "PERSONAL-RESULT")["step"])
                 record.take("text_delta", "PERSONAL-ANSWER")
                 with run_env() as db:
-                    row = ChatMessage(message_id="real-personal-reply", chat_id="chat-1", role="assistant", content="")
+                    row = ChatMessage(
+                        message_id="real-personal-reply",
+                        chat_id="chat-1",
+                        role="assistant",
+                        content="",
+                    )
                     db.add(row)
                     db.flush()
                     record.store(row, record.text)
                     db.commit()
 
             await asyncio.to_thread(persist_output)
-            agent = _make_agent(model, "personal", AgentRuntimeState(run_id=binding.run_id, journal_owner=binding.owner))
+            agent = _make_agent(
+                model,
+                "personal",
+                AgentRuntimeState(run_id=binding.run_id, journal_owner=binding.owner),
+            )
             await agent.reply(UserMsg(name="user", content="x" * 10000))
     with run_env() as db:
         stop = db.get(ChatRun, binding.run_id).recovery_snapshot["context_budget_stop"]

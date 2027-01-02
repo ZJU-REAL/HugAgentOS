@@ -10,8 +10,8 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from core.db.models import AdminMcpServer
-from core.infra.time import utc_now
+from core.foundation.db.models import AdminMcpServer
+from core.foundation.infra.time import utc_now
 from fastapi import HTTPException
 from features.hosted_apps.deployments import ApplicationDeploymentService
 from features.hosted_apps.store import mcp_deployments, owned_application
@@ -25,7 +25,7 @@ def publication_lock(engine, app_id):
     if not re.fullmatch(r"[0-9a-f]{32}", app_id):
         raise HTTPException(404, "Application not found")
     if engine.dialect.name == "sqlite":
-        from core.infra.file_lock import LockTimeout, locked
+        from core.foundation.infra.host_os.file_lock import LockTimeout, locked
         try:
             with locked(Path(engine.url.database + ".mcp-publication.lock")):
                 yield
@@ -59,9 +59,9 @@ class ApplicationPublicationService:
         return row
 
     def publish(self, app_id, owner, tools=None, *, install_personal=False, from_project=False, chat_id=""):
-        from core.auth.capabilities import resolve_user_capabilities
-        from core.capabilities.mcp import management
-        from core.config.settings import settings
+        from core.capabilities.mcp import cache_refresh, connection, probe
+        from core.foundation.auth.capabilities import resolve_user_capabilities
+        from core.foundation.config.settings import settings
         from features.hosted_apps.projects import ApplicationProjectService
         from features.hosted_apps.schema import MCPProjectDefinition
         from pydantic import ValidationError
@@ -108,13 +108,13 @@ class ApplicationPublicationService:
                     self.db.add(row)
                 row.display_name, row.description, row.transport = app["title"], "Hosted application query MCP", "streamable_http"
                 row.url = f"http://127.0.0.1:{settings.server.port}/applications-mcp/{app_id}"
-                row.headers = management.encrypt_mcp_headers({"Authorization": "Bearer " + receipt["token"]})
+                row.headers = connection.encrypt_mcp_headers({"Authorization": "Bearer " + receipt["token"]})
                 row.is_enabled, row.tools_json = False, []
                 row.extra_config = {**(row.extra_config or {}), "hosted_app_id": app_id, "hosted_mcp_version": receipt["version"]}
                 row.updated_at = utc_now()
                 self.db.commit()
-                management.refresh_mcp_caches()
-                ok, _ = asyncio.run(management.probe_mcp_connectivity(row, validate=True, timeout_seconds=15))
+                cache_refresh.refresh_mcp_caches()
+                ok, _ = asyncio.run(probe.probe_mcp_connectivity(row, validate=True, timeout_seconds=15))
                 if ok:
                     row.is_enabled = enable
                     self.db.commit()
@@ -129,13 +129,13 @@ class ApplicationPublicationService:
                 receipt.update(installed=False, enabled=False, connection_verified=False,
                                message="MCP published; personal registration failed. Retry publication to repair.")
             finally:
-                management.refresh_mcp_caches()
+                cache_refresh.refresh_mcp_caches()
             if install_personal:
                 receipt.pop("token", None)
             return receipt
 
     def revoke(self, app_id, owner):
-        from core.capabilities.mcp.management import refresh_mcp_caches
+        from core.capabilities.mcp.cache_refresh import refresh_mcp_caches
         with publication_lock(self.engine, app_id):
             with self.engine.connect() as conn:
                 owned_application(conn, app_id, owner)

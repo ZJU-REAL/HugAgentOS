@@ -16,13 +16,12 @@ import httpx
 import pytest
 from opensandbox.exceptions import SandboxApiException
 
-import core.sandbox.providers.opensandbox.admission as admission_module
-from core.infra.ephemeral import LocalEphemeralState, RedisEphemeralState
-from core.sandbox.constants import ADMISSION_TOKEN_KEY, BOUND_TTL_S
-from core.sandbox.errors import SandboxCapacityExhausted
-from core.sandbox.providers.opensandbox.admission import SandboxAdmission, _Lease, background
-from core.sandbox.providers.opensandbox.ledger import bound_value
-from core.sandbox.providers.opensandbox.pool import SandboxPool
+import core.workspace.sandbox.providers.opensandbox.capacity.admission as admission_module
+from core.foundation.infra.ephemeral import LocalEphemeralState, RedisEphemeralState
+from core.workspace.sandbox.constants import ADMISSION_TOKEN_KEY, BOUND_TTL_S
+from core.workspace.sandbox.errors import SandboxCapacityExhausted
+from core.workspace.sandbox.providers.opensandbox.capacity.admission import SandboxAdmission, _Lease
+from core.workspace.sandbox.providers.opensandbox.capacity.ledger import bound_value
 
 
 @pytest.fixture(params=["local", "redis"])
@@ -31,11 +30,11 @@ def store(request, monkeypatch):
         state = LocalEphemeralState()
     else:
         client = fakeredis.aioredis.FakeRedis(decode_responses=True, protocol=2)
-        monkeypatch.setattr("core.infra.ephemeral.get_redis", lambda **_kwargs: client)
-        monkeypatch.setattr("core.infra.ephemeral.redis_configured", lambda: True)
+        monkeypatch.setattr("core.foundation.infra.ephemeral.get_redis", lambda **_kwargs: client)
+        monkeypatch.setattr("core.foundation.infra.ephemeral.redis_configured", lambda: True)
         state = RedisEphemeralState()
-    monkeypatch.setattr("core.sandbox.providers.opensandbox.admission.get_ephemeral_state", lambda: state)
-    monkeypatch.setattr("core.sandbox.providers.opensandbox.ledger.get_ephemeral_state", lambda: state)
+    monkeypatch.setattr("core.workspace.sandbox.providers.opensandbox.capacity.admission.get_ephemeral_state", lambda: state)
+    monkeypatch.setattr("core.workspace.sandbox.providers.opensandbox.capacity.ledger.get_ephemeral_state", lambda: state)
     monkeypatch.setattr(admission_module, "CLOCK_SKEW_S", 0)
     return state
 
@@ -70,7 +69,7 @@ class Controller:
         return launch
 
 
-def make(controller=None, *, limit=3, gates=8, wait_s=1.0, headroom=0, grace=60.0, url=None):
+def make(controller=None, *, limit=3, gates=8, wait_s=1.0, grace=60.0, url=None):
     controller = controller or Controller()
     admission = SandboxAdmission(
         controller=url or f"http://controller-{uuid.uuid4().hex}",
@@ -78,7 +77,6 @@ def make(controller=None, *, limit=3, gates=8, wait_s=1.0, headroom=0, grace=60.
         config_factory=lambda: None,
         create_concurrency=gates,
         wait_s=wait_s,
-        headroom=headroom,
         ambiguous_grace_s=grace,
     )
     admission._inventory = controller.inventory
@@ -126,18 +124,6 @@ async def test_creation_gates_queue_instead_of_refusing(store):
     controller, admission = make(limit=5, gates=1, wait_s=5)
     results = await asyncio.gather(*(admission.create(controller.launcher(delay=0.05)) for _ in range(4)))
     assert len({sandbox.id for sandbox in results}) == 4 and controller.peak == 1
-
-
-async def test_prewarm_never_waits_nor_takes_user_headroom(store):
-    controller, admission = make(limit=3, headroom=2, wait_s=5)
-    with background():
-        await admission.create(controller.launcher())
-        with pytest.raises(SandboxCapacityExhausted) as failure:
-            await admission.create(controller.launcher())
-    assert failure.value.background is True
-    await admission.create(controller.launcher())
-    await admission.create(controller.launcher())
-    assert len(await occupied(admission)) == 3
 
 
 async def test_first_admission_accounts_existing_inventory(store):
@@ -256,21 +242,6 @@ async def test_lowered_limit_pulls_high_slots_into_range(store):
     assert len([slot for index, slot in await narrow.ledger.read_all() if index < 2 and slot]) == 2
     with pytest.raises(SandboxCapacityExhausted):
         await narrow.create(controller.launcher())
-
-
-async def test_pool_refill_is_prewarm_and_stops_when_capacity_is_in_use():
-    calls = []
-
-    async def factory():
-        calls.append(admission_module._BACKGROUND.get())
-        raise SandboxCapacityExhausted(limit=1, background=True)
-
-    async def destroy(_sandbox):
-        return None
-
-    pool = SandboxPool(jupyter_min_idle=2, jupyter_max_idle=2, jupyter_factory=factory, destroy_fn=destroy)
-    await asyncio.wait_for(pool._refill("jupyter"), 1)
-    assert calls == [True] and pool.stats()["jupyter"]["in_flight"] == 0
 
 
 async def test_exhaustion_needs_a_reconciliation_completed_after_the_request(store):

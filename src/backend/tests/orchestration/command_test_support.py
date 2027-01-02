@@ -1,5 +1,15 @@
 """Build a durable ordinary-chat recipient for completion tests."""
-from core.chat.sequencer import ChatSequencer
+from core.chat.admission.sequencer import ChatSequencer
+from core.workspace.sandbox.providers.base import ProviderDefaults
+
+
+class CommandProvider(ProviderDefaults):
+    """A provider whose commands die with the worker that started them."""
+
+    name = "test"
+
+    def __init__(self, **operations):
+        vars(self).update(operations)
 
 def source_run(factory):
     with factory() as db:

@@ -10,8 +10,8 @@ from uuid import uuid4
 
 from features.workbench import catalog, external
 from features.workbench.constants import BADGE_TTL_S
-from core.db.models import ContentBlock
-from core.infra.time import utc_now
+from core.foundation.db.models import ContentBlock
+from core.foundation.infra.time import utc_now
 
 CAPABILITIES = {"badge", "notification", "background"}
 INSTANCE_TTL = 90
@@ -87,7 +87,7 @@ def register(db, user_id, key, instance_id, expected, module_id=None):
 def declared(item, db, user_id, module_id=None):
     if item["declaration"]["target"]["kind"] != "plugin":
         return set()
-    from core.capabilities.plugins.resources.installation import resolve
+    from core.capabilities.plugin_resources.installation import resolve
     selected = resolve(db, item["binding"]["slug"], user_id, item["binding"]["installId"])
     module = next(
         (

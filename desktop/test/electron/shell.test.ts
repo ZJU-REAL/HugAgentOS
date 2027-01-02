@@ -91,10 +91,12 @@ describe('ui-shell', () => {
     await savedZoom(1);
   });
 
-  it('window.open is always denied', async () => {
+  it('window.open denies non-HTTPS, loopback and proxy-origin URLs', async () => {
     const before = t.app.windows().length;
-    const opened = await t.main.evaluate(() => window.open('https://example.com/') === null);
-    assert.equal(opened, true);
+    for (const url of ['http://example.com/', 'file:///etc/passwd', 'javascript:void(0)', 'data:text/html,x', 'about:blank', 'https://127.0.0.1/', `${origin()}/`]) {
+      const denied = await t.main.evaluate((target) => window.open(target) === null, url);
+      assert.equal(denied, true, url);
+    }
     await new Promise((r) => setTimeout(r, 300));
     assert.equal(t.app.windows().length, before);
   });

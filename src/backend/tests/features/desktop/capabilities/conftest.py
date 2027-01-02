@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 from api.routes.v1.catalog import router as catalog_router
-from core.db.engine import Base
+from core.foundation.db.engine import Base
 from features.desktop.bridge import identity as bridge_identity
 from features.desktop.capabilities import device_catalog, skill_account, skill_candidates
 from tests._capability_index import bind_capability_index
@@ -36,7 +36,7 @@ def isolated_local_skills(monkeypatch):
 
 @pytest.fixture
 def hybrid_catalog_client(tmp_path, index_db, caps_root, monkeypatch):
-    from core.capabilities.catalog.runtime import invalidate_runtime_catalog_cache
+    from core.capabilities.catalog.public_catalog import invalidate_runtime_catalog_cache
 
     monkeypatch.setattr(
         bridge_identity,
@@ -64,7 +64,7 @@ def client(tmp_path, index_db, caps_root, monkeypatch):
 
     Base.metadata.create_all(index_db.kw["bind"])
     share_factory(monkeypatch, index_db)
-    monkeypatch.setattr("core.capabilities.mcp.service.SessionLocal", index_db)
+    monkeypatch.setattr("core.capabilities.mcp.configured_servers.SessionLocal", index_db)
     monkeypatch.setenv("SANDBOX_SKILLS_DIR", str(tmp_path / "workspace" / "skills"))
     monkeypatch.setattr("features.desktop.auth.bridge.bridge_enabled", lambda: True)
     monkeypatch.setattr(skill_account, "current_local_user_id", lambda: "local-u1")

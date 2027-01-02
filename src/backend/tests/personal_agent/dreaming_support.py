@@ -9,8 +9,8 @@ import pytest
 from agentscope.message import TextBlock, ToolCallBlock
 
 import personal_agent.workspace.files as _pa_files
-from core.db.models import ChatMessage
-from core.db.repository.chat import ChatMessageRepository
+from core.foundation.db.models import ChatMessage
+from core.foundation.db.repository.chat import ChatMessageRepository
 from personal_agent.context import AgentContext
 from personal_agent.conversation.message_routing import admit
 from personal_agent.memory import seed, sources, store

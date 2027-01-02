@@ -3,8 +3,8 @@
 import pytest
 
 from features.desktop.capabilities.dependency import DependencyMissing
-from core.harness.capability_errors import CloudUnavailable, IntegrityFailed, NameConflict, PackageMissing, PermissionDenied, ViewUnavailable
-from core.chat.context import resolve_user_facing_error
+from core.foundation.harness.capability_errors import CloudUnavailable, IntegrityFailed, NameConflict, PackageMissing, PermissionDenied, ViewUnavailable
+from core.chat.errors import resolve_user_facing_error
 
 
 @pytest.mark.parametrize(

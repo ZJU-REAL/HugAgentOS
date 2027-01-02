@@ -12,7 +12,7 @@ import json
 import shlex
 from datetime import timedelta
 
-from core.sandbox.errors import SandboxError
+from core.workspace.sandbox.errors import SandboxError
 
 PROGRAM = r"""
 import json

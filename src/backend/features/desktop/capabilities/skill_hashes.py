@@ -45,8 +45,8 @@ def hash_skill_package(path: Path, *, entries=None) -> str:
     from core.capabilities.skills.binary_files import encode_upload
     from core.capabilities.manifest_protocol import skill_content_hash
     from core.capabilities import archive as archive
-    from core.harness.capability_errors import IntegrityFailed
-    from core.infra.directory_links import native_path as _native
+    from core.foundation.harness.capability_errors import IntegrityFailed
+    from core.foundation.infra.host_os.directory_links import native_path as _native
     raw_files = {}
     total = 0
     for rel, file, metadata in archive.iter_file_stats(path) if entries is None else entries:

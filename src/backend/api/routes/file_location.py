@@ -2,10 +2,10 @@
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from core.auth.backend import UserContext, require_auth
-from core.db.engine import get_db
-from core.db.models import Artifact
-from core.files.artifacts.location import artifact_location
+from core.foundation.auth.backend import UserContext, require_auth
+from core.foundation.db.engine import get_db
+from core.foundation.db.models import Artifact
+from core.workspace.files.artifacts.location import artifact_location
 
 router = APIRouter()
 

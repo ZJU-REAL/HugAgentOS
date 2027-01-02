@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Dict, List, Set
 
 from sqlalchemy.orm import Session
-from core.auth.constants import PERMISSION_RANK, PermissionLevel
+from core.foundation.auth.constants import PERMISSION_RANK, PermissionLevel
 
 KBLevel = PermissionLevel
 
@@ -23,7 +23,7 @@ def level_to_caps(level: str) -> Dict[str, bool]:
     }
 
 def _is_super_admin(db: Session, user_id: str) -> bool:
-    from core.db.models import UserShadow
+    from core.foundation.db.models import UserShadow
     row = db.query(UserShadow.extra_data).filter(UserShadow.user_id == user_id).first()
     metadata = row[0] if row and isinstance(row[0], dict) else {}
     return metadata.get("role") == "super_admin"

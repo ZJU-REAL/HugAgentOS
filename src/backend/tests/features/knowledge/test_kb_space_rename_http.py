@@ -13,9 +13,9 @@ to a test that mounts only the knowledge-base router:
 import pytest
 from fastapi.testclient import TestClient
 
-from core.auth.backend import UserContext, get_current_user
-from core.db.engine import get_db
-from core.db.models import UserShadow
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.db.engine import get_db
+from core.foundation.db.models import UserShadow
 from features.knowledge.models import KBSpace
 
 OWNER = "kb-rename-owner"
@@ -24,7 +24,7 @@ OWNER = "kb-rename-owner"
 @pytest.fixture()
 def client(db_session, monkeypatch):
     from api.app import app
-    import core.auth.capabilities as capabilities
+    import core.foundation.auth.capabilities as capabilities
 
     db_session.add(UserShadow(user_id=OWNER, username="Owner"))
     db_session.commit()

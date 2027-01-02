@@ -1,6 +1,6 @@
 """Repair chat summaries and tool previews; one evaluation per user and answer (CE chain of ``chatstate01``).
 
-See ``core.chat.state_repair``.
+See ``core.foundation.db.upgrades.chat_state_repair``.
 
 Revision ID: ce_chatstate01
 Revises: ce_dbfixruns01
@@ -16,7 +16,7 @@ depends_on = None
 
 
 def upgrade() -> None:
-    from core.chat.state_repair import repair_chat_state
+    from core.foundation.db.upgrades.chat_state_repair import repair_chat_state
 
     # Batches commit one by one, and an index can only be built concurrently outside a transaction.
     with op.get_context().autocommit_block():

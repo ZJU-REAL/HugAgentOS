@@ -1,9 +1,9 @@
 """Channel connection and durable device relay metadata."""
-from core.db.engine import Base
-from core.db.utc_datetime import UTCDateTime
-from core.infra.time import utc_now
+from core.foundation.db.engine import Base
+from core.foundation.db.utc_datetime import UTCDateTime
+from core.foundation.infra.time import utc_now
 from sqlalchemy import JSON, Boolean, CheckConstraint, Column, Float, ForeignKey, Index, String, Text, UniqueConstraint
-from core.db.models.column_types import JSONType
+from core.foundation.db.models.column_types import JSONType
 
 class ChannelConnection(Base):
     """Inbound channel bot (owner service-account model). One row = one user-created external IM bot.
@@ -20,7 +20,7 @@ class ChannelConnection(Base):
     session keying (by sender open_id vs by group chat_id).
 
     Credentials (App Secret / Encrypt Key / Verification Token) are encrypted with
-    application-layer Fernet via ``core.infra.crypto`` and stored in the ``config`` JSON —
+    application-layer Fernet via ``core.foundation.infra.crypto`` and stored in the ``config`` JSON —
     **never stored in plaintext, never unioned into the global environment**. ``app_id`` is
     redundantly stored in plaintext in its own column for the unique constraint (token lock:
     the same Lark app cannot be bound by two people).

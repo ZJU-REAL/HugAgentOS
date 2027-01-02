@@ -12,11 +12,12 @@ import base64
 import os
 from pathlib import Path
 from typing import Dict, Iterable
+
 from core.capabilities.constants import (
     BINARY_EXTENSIONS,
     JUNK_BASENAMES,
-    SKILL_EXTRA_FILES_MAX_TOTAL_BYTES,
     SKILL_EXTRA_FILE_MAX_BYTES,
+    SKILL_EXTRA_FILES_MAX_TOTAL_BYTES,
 )
 
 # Vanishingly unlikely to appear at the start of a genuine text file.

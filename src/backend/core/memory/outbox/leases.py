@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timedelta, timezone
-from typing import Any, Optional
+from datetime import datetime, timedelta
+from typing import Any, Collection, Optional
 
-from core.db.models import MemoryOutbox
-from core.db.threads import run_db
+from core.foundation.db.models import MemoryOutbox
+from core.foundation.db.threads import run_db
+from core.foundation.infra.time import as_utc, utc_now
 from core.memory.outbox import common
 from sqlalchemy import and_, or_
 
@@ -44,21 +45,25 @@ def _claim_values(worker_id: str, attempts: Any, now: datetime) -> dict[str, Any
     }
 
 
-def _claim_next(worker_id: str) -> Optional[str]:
-    now = common._utcnow()
+def claim_next(worker_id: str, busy_users: Collection[str] = ()) -> Optional[tuple[str, str]]:
+    """Claim the oldest due job of a user not in ``busy_users``: its id and that user."""
+    now = utc_now()
     with common.SessionLocal() as db:
-        (
-            db.query(MemoryOutbox)
-            .filter(
-                MemoryOutbox.status == "processing",
-                MemoryOutbox.lease_expires_at.isnot(None),
-                MemoryOutbox.lease_expires_at <= now,
-            )
-            .update(_release_values(now, "worker lease expired"), synchronize_session=False)
+        expired = db.query(MemoryOutbox.id).filter(
+            MemoryOutbox.status == "processing", MemoryOutbox.lease_expires_at <= now
         )
+        # Asked first: an UPDATE takes SQLite's only write lock, and an idle worker polls all day.
+        if expired.first() is not None:
+            expired.update(
+                _release_values(now, "worker lease expired"), synchronize_session=False
+            )
+        user_id = MemoryOutbox.payload_json["ctx"]["user_id"].as_string()
+        due = _claimable_filter(now)
+        if busy_users:
+            due = and_(due, or_(user_id.is_(None), user_id.notin_(busy_users)))
         query = (
-            db.query(MemoryOutbox)
-            .filter(_claimable_filter(now))
+            db.query(MemoryOutbox.id, MemoryOutbox.status, MemoryOutbox.attempts, user_id.label("user_id"))
+            .filter(due)
             .order_by(MemoryOutbox.created_at.asc(), MemoryOutbox.id.asc())
         )
         if db.bind is not None and db.bind.dialect.name == "postgresql":
@@ -73,11 +78,11 @@ def _claim_next(worker_id: str) -> Optional[str]:
             .update(_claim_values(worker_id, int(row.attempts or 0) + 1, now), synchronize_session=False)
         )
         db.commit()
-        return row.id if affected else None
+        return (row.id, row.user_id or "") if affected else None
 
 
-def _claim_specific(job_id: str, worker_id: str) -> bool:
-    now = common._utcnow()
+def claim_specific(job_id: str, worker_id: str) -> bool:
+    now = utc_now()
     with common.SessionLocal() as db:
         affected = (
             db.query(MemoryOutbox)
@@ -97,7 +102,7 @@ def get_outbox_job(job_id: str) -> Optional[dict[str, Any]]:
 
 
 def _renew_lease(job_id: str, worker_id: str) -> bool:
-    now = common._utcnow()
+    now = utc_now()
     with common.SessionLocal() as db:
         affected = (
             db.query(MemoryOutbox)
@@ -108,9 +113,9 @@ def _renew_lease(job_id: str, worker_id: str) -> bool:
         return bool(affected)
 
 
-def _release_worker_leases(worker_id: str) -> int:
+def release_worker_leases(worker_id: str) -> int:
     """Make clean-shutdown work immediately recoverable by another process."""
-    now = common._utcnow()
+    now = utc_now()
     with common.SessionLocal() as db:
         affected = (
             db.query(MemoryOutbox)
@@ -121,11 +126,9 @@ def _release_worker_leases(worker_id: str) -> int:
         return int(affected or 0)
 
 
-def _defer_claim(job_id: str, worker_id: str, retry_at: datetime, reason: str) -> None:
-    now = common._utcnow()
-    if retry_at.tzinfo is None:
-        retry_at = retry_at.replace(tzinfo=timezone.utc)
-    retry_at = max(retry_at, now + timedelta(milliseconds=100))
+def defer_claim(job_id: str, worker_id: str, retry_at: datetime, reason: str) -> None:
+    now = utc_now()
+    retry_at = max(as_utc(retry_at), now + timedelta(milliseconds=100))
     with common.SessionLocal() as db:
         row = db.query(MemoryOutbox).filter_by(id=job_id, status="processing", lease_owner=worker_id).first()
         if row is None:
@@ -140,17 +143,20 @@ def _defer_claim(job_id: str, worker_id: str, retry_at: datetime, reason: str) -
         db.commit()
 
 
-def _owns_lease(job_id: str, worker_id: str) -> bool:
+def leased_job(job_id: str, worker_id: str) -> Optional[MemoryOutbox]:
+    """The job, detached, while this worker still holds it."""
     with common.SessionLocal() as db:
-        return (
-            db.query(MemoryOutbox.id)
+        row = (
+            db.query(MemoryOutbox)
             .filter_by(id=job_id, status="processing", lease_owner=worker_id)
             .first()
-            is not None
         )
+        if row is not None:
+            db.expunge(row)
+        return row
 
 
-async def _lease_heartbeat(
+async def lease_heartbeat(
     job_id: str, worker_id: str, lease_lost: asyncio.Event, owner_task: asyncio.Task
 ) -> None:
     interval = max(0.5, common.settings.memory.outbox_lease_s / 3)

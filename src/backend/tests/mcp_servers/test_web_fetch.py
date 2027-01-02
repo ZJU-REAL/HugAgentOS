@@ -4,8 +4,8 @@ import json
 
 import httpx
 import pytest
-from core.llm.citations.allocator import AnchorAllocator
-from core.llm.citations.anchor import annotate_tool_result
+from core.agent.citations.allocator import AnchorAllocator
+from core.agent.citations.anchor import annotate_tool_result
 from extensions.mcp_servers.web_fetch_mcp import impl
 
 URL = "https://example.org/doc"

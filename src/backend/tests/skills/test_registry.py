@@ -1,6 +1,6 @@
 """Focused tests for the agent-skill SKILL.md parser."""
 
-from core.capabilities.skills.registry import load_skill_metadata_from_str, split_frontmatter
+from core.capabilities.skills.skill_spec import load_skill_metadata_from_str, split_frontmatter
 
 
 def test_frontmatter_accepts_windows_crlf_line_endings():

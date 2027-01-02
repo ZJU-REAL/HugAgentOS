@@ -7,7 +7,7 @@ import sys
 from types import SimpleNamespace
 
 import pytest
-from core.infra.crypto import encrypt_secret
+from core.foundation.infra.crypto import encrypt_secret
 from integrations.email.models import EmailConnection
 from personal_agent.computer import human_control, live_stream, sandbox
 from personal_agent.constants import MODULE_NAME
@@ -79,24 +79,20 @@ async def test_mail_tools_and_the_approval_gate(world, monkeypatch):
 
 
 async def test_a_profile_is_assembled_in_a_worker_thread_and_keeps_its_execution_fence(world):
-    from core.harness.registry import AgentProfile, register_agent_profile
-    from core.llm.factory.tools.native import native_tools
+    from core.foundation.harness.registry import AgentProfile, register_agent_profile
+    from core.agent.assembly.capability_selection import CapabilitySelection
+    from core.agent.assembly.scope import AssemblyScope
+    from core.agent.assembly.tools.assembled import AssembledTools
+    from core.agent.assembly.tools.native import native_tools
     from personal_agent import extension
 
     register_agent_profile(MODULE_NAME, AgentProfile(system_prompt=extension._system_prompt,
                            register_tools=extension._register_tools, hooks=extension._hooks))
     request = SimpleNamespace(profile=MODULE_NAME, profile_ref=world.task, current_user_id="owner", run_id="run",
                               chat_id="chat", sandbox_session_id=world.box, enabled_mcp_ids=[])
-    names = ("_api_scope", "_eval_scope", "_interactive", "_is_channel_run", "_log", "_proj_scope", "_sbx_sess",
-             "_shared_subagent_cfg", "_turbo_code_exec", "allowed_skill_dirs", "enabled_mcp_keys", "loaded_skill_ids",
-             "loader", "skill_ids_to_register")
-
-    class Toolkit(list):
-        plugin_runtime = None
-
-    toolkit = Toolkit()
-    await native_tools(request, toolkit=toolkit, **dict.fromkeys(names))
-    assert {"pa_report", "pa_deliver", "Bash"} <= {tool.name for tool in toolkit} and world.on_loop == []
+    tools = AssembledTools()
+    await native_tools(request, AssemblyScope(), CapabilitySelection(), tools)
+    assert {"pa_report", "pa_deliver", "Bash"} <= {tool.name for tool in tools.native} and world.on_loop == []
     with world.sessions() as db:
         running = db.get(PersonalWorkItem, world.task).run_id
     # Bound while registering, in another thread: the tools of this run are fenced to its Assignment.
@@ -104,7 +100,7 @@ async def test_a_profile_is_assembled_in_a_worker_thread_and_keeps_its_execution
 
 
 async def test_the_computer_and_its_takeover(world, monkeypatch):
-    from core.infra.ephemeral import LocalEphemeralState
+    from core.foundation.infra.ephemeral import LocalEphemeralState
 
     cache = LocalEphemeralState()
     monkeypatch.setattr(human_control, "get_ephemeral_state", lambda: cache)
@@ -145,6 +141,6 @@ async def test_a_delivery(world, monkeypatch):
     async def get_file(*_a, **_k): return b"content"
     storage = SimpleNamespace(upload_bytes=lambda content, key: key, delete=lambda key: None)
     monkeypatch.setattr(delivery, "get_personal_sandbox_provider", lambda: SimpleNamespace(get_file=get_file))
-    monkeypatch.setattr("core.files.storage.get_storage", lambda: storage)
+    monkeypatch.setattr("core.workspace.files.storage.get_storage", lambda: storage)
     await delivery.build(world.task, "owner")("one", path="/workspace/a.txt")
     assert world.on_loop == []

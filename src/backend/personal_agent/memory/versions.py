@@ -6,7 +6,7 @@ from datetime import timedelta
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import aliased, defer
 
-from core.infra.time import utc_now
+from core.foundation.infra.time import utc_now
 from personal_agent.memory.models import PersonalMemoryVersion
 
 KEEP_DAYS = 30

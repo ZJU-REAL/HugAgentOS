@@ -68,11 +68,11 @@ Personal Agent；商业版补充团队协作、SSO、审计合规、行业数据
  FastAPI（api/）  鉴权 · 版本路由 · 消息先落库再返回
                          │
                          ▼
- Run 层（core/runs · core/chat/runtime）
+ Run 层（core/runs · core/chat）
    持久化 Run · 数据库租约 · 启动对账 · 事件流续播 · steer · 工具副作用回执
                          │
                          ▼
- 智能体执行（core/agent_runtime · core/llm）
+ 智能体执行（core/agent/turn · core/agent）
    ReActAgent · 上下文按步装配与压缩 · 记忆 / 进化集成
    外层编排（orchestration/）：计划模式 · 自主循环 · 自动化
                          │
@@ -102,15 +102,15 @@ Personal Agent（`personal_agent/`）复用同一套 Run、租约与沙箱机制
 |---|---|
 | FastAPI 应用与路由 | `src/backend/api/app.py`、`src/backend/api/routes/v1/` |
 | Run 生命周期、租约与恢复 | `src/backend/core/runs/` |
-| 对话 worker、续播与转向 | `src/backend/core/chat/runtime/` |
-| 智能体执行入口 | `src/backend/core/agent_runtime/`（`runner.astream_chat_workflow`） |
-| 智能体构建 | `src/backend/core/llm/factory/build.py` |
-| Harness 契约与执行台账 | `src/backend/core/harness/` |
+| 对话 worker、续播与转向 | `src/backend/core/chat/worker/` |
+| 智能体执行入口 | `src/backend/core/agent/turn/`（`main_turn.astream_chat_workflow`） |
+| 智能体构建 | `src/backend/core/agent/assembly/build.py` |
+| Harness 契约；调用日志与执行台账 | `src/backend/core/foundation/harness/`、`src/backend/core/foundation/observability/` |
 | 工作流后台作业 | `src/backend/core/jobs/` |
 | 计划模式、自主循环、自动化 | `src/backend/orchestration/plans/`、`orchestration/loops/`、`orchestration/automations/` |
 | Personal Agent | `src/backend/personal_agent/` |
 | 记忆与进化 | `src/backend/core/memory/`、`src/backend/core/evolution/` |
-| 沙箱 | `src/backend/core/sandbox/` |
+| 沙箱 | `src/backend/core/workspace/sandbox/` |
 | 内置 MCP、技能、插件与智能体 | `src/backend/extensions/` |
 | 前端入口 | `src/frontend/src/main.tsx`、`App.tsx` |
 | 桌面客户端 | `desktop/` |

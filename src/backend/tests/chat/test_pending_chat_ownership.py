@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from sqlalchemy import event
 
 from api.routes.v1.chats.pending_access import _owned_pending_chats, _owns_pending_chat
-from core.db.models import ChatSession, UserShadow
+from core.foundation.db.models import ChatSession, UserShadow
 
 
 def test_batch_ownership_matches_single_chat_check(db_session):

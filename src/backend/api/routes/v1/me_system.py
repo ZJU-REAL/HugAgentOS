@@ -12,18 +12,18 @@ from __future__ import annotations
 from typing import Dict, List, Optional
 
 from api.deps import require_system_settings, user_can_manage_system_settings
-from core.auth.backend import UserContext, require_auth
-from core.config.settings import settings
-from core.db.engine import get_db
-from core.infra.responses import success_response
-from core.infra.probes.service_probes import config_row_to_dict
-from core.capabilities.mcp.service import McpServerConfigService
-from core.infra.probes.service_probes import test_service_group
-from core.config.store.system_config import SystemConfigService
+from core.foundation.auth.backend import UserContext, require_auth
+from core.foundation.config.settings import settings
+from core.foundation.db.engine import get_db
+from core.foundation.infra.responses import success_response
+from core.foundation.infra.probes.service_probes import config_row_to_dict
+from core.capabilities.mcp.configured_servers import McpServerConfigService
+from core.foundation.infra.probes.service_probes import test_service_group
+from core.foundation.config.store.system_config import SystemConfigService
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
-from core.config.constants import CONFIG_GROUP_LABELS
+from core.foundation.config.constants import CONFIG_GROUP_LABELS
 
 router = APIRouter(prefix="/v1/me/system", tags=["My System Settings"])
 

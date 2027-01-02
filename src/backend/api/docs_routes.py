@@ -6,7 +6,7 @@ routing, so the prefixed paths land here too.
 """
 
 from api.openapi import _docs_title
-from core.auth.backend import get_current_user
+from core.foundation.auth.backend import get_current_user
 from fastapi import APIRouter, Depends, Request
 from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
 

@@ -6,13 +6,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from core.capabilities.mcp import oauth
-from core.capabilities.mcp.management import (
-    decrypt_mcp_headers,
-    encrypt_mcp_headers,
-    mcp_oauth_bundle_storage_key,
-)
-from core.db.models import AdminMcpServer
+from core.capabilities.mcp.oauth import install_flow as oauth
+from core.capabilities.mcp.connection import decrypt_mcp_headers, encrypt_mcp_headers, mcp_oauth_bundle_storage_key
+from core.foundation.db.models import AdminMcpServer
 from features.marketplace import mcp_administration, mcp_curated, mcp_listing, mcp_submissions
 from features.marketplace.models import McpMarketSubmission
 from tests.features.marketplace.mcp_marketplace_support import (  # noqa: F401 - fixture
@@ -146,7 +142,7 @@ def test_admin_switches_community_token_listing_to_oauth_and_back(db):
 
 
 def test_curated_template_auth_type_is_fixed(db):
-    from core.infra.exceptions import BadRequestError
+    from core.foundation.infra.exceptions import BadRequestError
 
     mcp_curated.ensure_curated_market_items(db)
     with pytest.raises(BadRequestError):
@@ -156,7 +152,7 @@ def test_curated_template_auth_type_is_fixed(db):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("allowed", [False, True])
 async def test_submitting_intranet_mcp_follows_self_service_private_switch(db, monkeypatch, allowed):
-    from core.infra.exceptions import BadRequestError
+    from core.foundation.infra.exceptions import BadRequestError
 
     source = _oauth_source(db)
     source.url = "http://192.168.10.20/mcp"

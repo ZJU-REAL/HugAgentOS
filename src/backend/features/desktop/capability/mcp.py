@@ -6,8 +6,8 @@ import asyncio
 import time
 from typing import Any, Dict, List, Optional
 
-from core.db.engine import SessionLocal
-from core.db.models import AdminMcpServer
+from core.foundation.db.engine import SessionLocal
+from core.foundation.db.models import AdminMcpServer
 from features.desktop.capability.configs import _user_capability_configs
 from features.desktop.capability.credentials import _secrets_from_config
 from core.capabilities.manifest_protocol import CapabilityManifestStaleError, build_manifest, canonical_hash, public_tool_schemas
@@ -15,7 +15,7 @@ from features.desktop.capability.security import guard_capability_content
 
 def build_user_capability_manifest(user_id: str, *, use_cache: bool = True) -> Dict[str, Any]:
     """构建当前用户的云端能力 manifest（server 级 + 完整脱敏 schema）。"""
-    from core.capabilities.catalog.runtime import DEFAULT_MCP_ICONS
+    from core.capabilities.catalog.public_catalog import DEFAULT_MCP_ICONS
     from features.desktop.capability import manifest_cache
     built_at = time.monotonic()
     stamp = manifest_cache.capability_stamp()
@@ -114,9 +114,9 @@ async def invoke_gateway_tool(
             embedded.interface().execute, resolved["user_id"], resolved["tool"]["name"], arguments,
         )
     import mcp.types
-    from core.llm.mcp.client import make_client
+    from core.agent.mcp.client import make_client
     arguments = dict(arguments or {})
-    from core.harness.registry.tool_operations import receipt_operations
+    from core.foundation.harness.registry.gateway_tools import receipt_operations
     tool_name = str(resolved["tool"]["name"])
     operations = receipt_operations(tool_name)
     if operations is not None and arguments.get("tool_effect_id"):
@@ -144,20 +144,20 @@ async def invoke_gateway_tool(
     upstream_headers["accept-encoding"] = "identity"
     # The authenticated cloud gateway is a new invocation hop. Never forward
     # a device-issued proof to an internal MCP that trusts the cloud key.
-    from core.llm.mcp.invocation import for_url
-    from core.llm.constants import MCP_INVOCATION_HEADER, MCP_PLUGIN_HEADER
+    from core.capabilities.mcp.invocation import for_url
+    from core.capabilities.constants import MCP_INVOCATION_HEADER, MCP_PLUGIN_HEADER
     upstream_headers.pop(MCP_INVOCATION_HEADER.lower(), None)
     upstream_headers.pop(MCP_PLUGIN_HEADER.lower(), None)
     upstream_headers.update(for_url(
         target.get("url"), str(resolved["user_id"]), upstream_headers.get("x-chat-id", "")
     ))
     target["headers"] = upstream_headers
-    from core.llm.mcp.results import tool_result
-    from core.llm.mcp.client import _execution_timeout
+    from core.agent.mcp.results import tool_result
+    from core.agent.mcp.client import execution_timeout
     raw_tool = mcp.types.Tool.model_validate(resolved["tool"])
     async with make_client(str(resolved["server_id"]), target) as client:
         result = await asyncio.wait_for(client.call_tool(raw_tool.name, dict(arguments or {})),
-                                        timeout=_execution_timeout(str(resolved["server_id"]), target))
+                                        timeout=execution_timeout(str(resolved["server_id"]), target))
         chunk = tool_result(result)
     chunk.metadata.setdefault("origin", "cloud")
     chunk.metadata.setdefault("mcp_server_id", str(resolved["server_id"]))

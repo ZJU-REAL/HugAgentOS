@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-from core.db.models import ChatMessage, ChatSession
-from core.chat.references import (
+from core.chat.messages.rendering import render_reference_block
+from core.chat.sessions.references import (
     READ_TOTAL_MAX_CHARS,
     list_referencable_sessions,
     read_session_messages,
-    render_reference_block,
     resolve_reference_cards,
     session_card,
 )
+from core.foundation.db.models import ChatMessage, ChatSession
 
 
 def _chat(db, chat_id: str, *, user_id: str = "u1", title: str = "会话", project_id=None):

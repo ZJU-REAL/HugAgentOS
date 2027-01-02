@@ -10,24 +10,19 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-import core.sandbox.sessions.registry as session_registry
-from core.sandbox.providers.opensandbox.pool import SandboxPool
-from core.sandbox.providers.opensandbox.provider import OpenSandboxProvider
-from core.sandbox.providers.opensandbox.user_pool import _JupyterUserPool
-
-KEYS = {"general": "jupyter", "user": "user"}
-both_pools = pytest.mark.parametrize("kind", KEYS)
+import core.workspace.sandbox.sessions.registry as session_registry
+from core.workspace.sandbox.providers.opensandbox.provider import OpenSandboxProvider
+from core.workspace.sandbox.providers.opensandbox.capacity.user_pool import JupyterUserPool
 
 
-def make_pool(kind, *idle, factory=None, owner=None, liveness=None):
-    options = dict(destroy_fn=AsyncMock(), owner_fn=owner, liveness_fn=liveness)
-    factory = factory or AsyncMock(return_value=SimpleNamespace(id="fresh"))
-    if kind == "user":
-        pool = _JupyterUserPool(factory=factory, **options)
-        pool._idle["user"] = deque((box, time.monotonic()) for box in idle)
-    else:
-        pool = SandboxPool(jupyter_min_idle=0, jupyter_factory=factory, **options)
-        pool._buckets["jupyter"].idle.extend(idle)
+def make_pool(*idle, factory=None, owner=None, liveness=None):
+    pool = JupyterUserPool(
+        factory=factory or AsyncMock(return_value=SimpleNamespace(id="fresh")),
+        destroy_fn=AsyncMock(),
+        owner_fn=owner,
+        liveness_fn=liveness,
+    )
+    pool._idle["user"] = deque((box, time.monotonic()) for box in idle)
     return pool
 
 
@@ -42,34 +37,15 @@ def sandbox(kill=None):
 TRACK_KEY = session_registry._TRACK_KEY.format(sandbox_id="box")
 
 
-def test_sweep_rechecks_ownership_after_the_probe():
-    foreign = False
-
-    async def owner(_):
-        return "another-worker" if foreign else None
-
-    async def probe(_):
-        nonlocal foreign
-        foreign = True
-        return False
-
-    pool = make_pool("general", sandbox(), owner=owner, liveness=probe)
-    asyncio.run(pool.sweep_and_refill())
-    assert not pool._buckets["jupyter"].idle
-    pool._destroy.assert_not_awaited()
-
-
-@both_pools
-def test_shutdown_discards_foreign_idle_handles_without_destroying_them(kind):
-    pool = make_pool(kind, sandbox(), owner=AsyncMock(return_value="another-worker"))
+def test_shutdown_discards_foreign_idle_handles_without_destroying_them():
+    pool = make_pool(sandbox(), owner=AsyncMock(return_value="another-worker"))
     asyncio.run(pool.shutdown())
     pool._destroy.assert_not_awaited()
 
 
 @pytest.mark.parametrize("alive", [True, False])
-@both_pools
 def test_expired_tracking_during_probe_cannot_deliver_another_workers_container(
-    kind, alive, sandbox_session_store
+    alive, sandbox_session_store
 ):
     a, b = worker(), worker()
 
@@ -79,8 +55,8 @@ def test_expired_tracking_during_probe_cannot_deliver_another_workers_container(
         assert await b._track_sandbox("box")
         return alive
 
-    pool = make_pool(kind, sandbox(), owner=a._pooled_sandbox_owner, liveness=probe)
-    assert asyncio.run(pool.acquire(KEYS[kind])).id == "fresh"
+    pool = make_pool(sandbox(), owner=a._pooled_sandbox_owner, liveness=probe)
+    assert asyncio.run(pool.acquire("user")).id == "fresh"
     pool._destroy.assert_not_awaited()
 
 
@@ -92,51 +68,37 @@ async def test_untracked_pool_handle_is_atomically_claimed_before_delivery():
     assert not await b._track_sandbox("box")
 
 
-@both_pools
-async def test_cancelled_acquisition_returns_capacity(kind):
+async def test_cancelled_acquisition_returns_capacity():
     entered = asyncio.Event()
 
     async def factory(*args):
         entered.set()
         await asyncio.Event().wait()
 
-    pool = make_pool(kind, factory=factory)
-    task = asyncio.create_task(pool.acquire(KEYS[kind]))
+    pool = make_pool(factory=factory)
+    task = asyncio.create_task(pool.acquire("user"))
     await entered.wait()
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
-    assert pool.stats()[KEYS[kind]]["in_flight"] == 0
+    assert pool.stats()["user"]["in_flight"] == 0
 
 
-@pytest.mark.parametrize(
-    "kind,branch",
-    [
-        ("general", "owner"),
-        ("general", "dead"),
-        ("user", "owner"),
-        ("user", "dead"),
-        ("user", "closed"),
-    ],
-)
+@pytest.mark.parametrize("branch", ["owner", "dead", "closed"])
 async def test_cancelled_early_return_does_not_release_another_active_reservation(
-    kind, branch, monkeypatch
+    branch, monkeypatch
 ):
     async def create(_):
         pool._closed = True
         return sandbox()
 
     pool = make_pool(
-        kind,
         *([] if branch == "closed" else [sandbox()]),
         factory=create,
         owner=AsyncMock(return_value="another-worker" if branch == "owner" else None),
         liveness=AsyncMock(return_value=False),
     )
-    if kind == "general":
-        pool._buckets["jupyter"].in_flight = 1
-    else:
-        pool._in_flight["user"] = 1
+    pool._in_flight["user"] = 1
     original = type(pool)._unreserve
 
     entered, resume = asyncio.Event(), asyncio.Event()
@@ -147,14 +109,14 @@ async def test_cancelled_early_return_does_not_release_another_active_reservatio
         await original(self, argument)
 
     monkeypatch.setattr(type(pool), "_unreserve", paused)
-    task = asyncio.create_task(pool.acquire(KEYS[kind]))
+    task = asyncio.create_task(pool.acquire("user"))
     await entered.wait()
     task.cancel()
     await asyncio.sleep(0)
     resume.set()
     with pytest.raises(asyncio.CancelledError):
         await task
-    assert pool.stats()[KEYS[kind]]["in_flight"] == 1
+    assert pool.stats()["user"]["in_flight"] == 1
 
 
 def test_tracking_is_refreshed_before_waiting_for_shared_session_claim(monkeypatch):

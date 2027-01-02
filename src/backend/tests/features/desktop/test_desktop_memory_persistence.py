@@ -58,7 +58,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 root, url, phase = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
-from core.memory import backend
+from core.memory.vector import client as backend
 from core.models.config import ModelConfigService
 
 memory_settings = SimpleNamespace(
@@ -74,8 +74,8 @@ os.environ.update(MEM0_EMBED_URL=url, MEM0_EMBED_MODEL="isolated-embedding",
 os.environ.pop("MEM0_EMBED_DIMS", None)
 backend.settings = SimpleNamespace(memory=memory_settings)
 # The platform database records which collection is current.
-from core.db.engine import engine
-from core.db.models import ContentBlock
+from core.foundation.db.engine import engine
+from core.foundation.db.models import ContentBlock
 ContentBlock.__table__.create(engine, checkfirst=True)
 with patch.object(ModelConfigService, "get_instance",
                   return_value=SimpleNamespace(resolve=lambda role: None)):
@@ -85,11 +85,11 @@ with patch.object(ModelConfigService, "get_instance",
         with patch.object(MilvusClient, "load_collection",
                           side_effect=RuntimeError("injected collection load failure")):
             for attempt in range(2):
-                assert backend._get_memory() is None
+                assert backend.get_memory() is None
                 assert backend.process_state().memory_init_failed
                 assert backend.process_state().memory_instance is None
                 assert {alias for alias, handler in connections.list_connections() if handler} == connected
-        memory = backend._get_memory()
+        memory = backend.get_memory()
         assert memory is not None
         saved = json.loads((root / "saved-ids.json").read_text())
         assert memory.get(saved["ids"]["alice"]) == saved["original"]
@@ -98,7 +98,7 @@ with patch.object(ModelConfigService, "get_instance",
         memory.llm.client.close()
         memory.close()
         raise SystemExit(0)
-    memory = backend._get_memory()
+    memory = backend.get_memory()
 assert memory is not None, "actual application memory initialization failed"
 assert type(memory).__module__ == "mem0.memory.main"
 ids_file = root / "saved-ids.json"

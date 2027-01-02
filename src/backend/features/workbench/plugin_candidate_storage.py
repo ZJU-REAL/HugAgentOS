@@ -8,11 +8,11 @@ from features.workbench.external import fail
 from features.workbench import coordination
 from features.workbench.constants import PLUGIN_LEASE_PREFIX, PLUGIN_REVISION_PREFIX, PLUGIN_UPGRADE_PREFIX
 from features.workbench.coordination import configuration
-from core.db.models import ContentBlock, InstalledPlugin
+from core.foundation.db.models import ContentBlock, InstalledPlugin
 from features.desktop.models import DeviceCapabilityInstallation
-from core.db.models.plugin_resource import PluginResource, PluginResourcePackage
-from core.infra.time import utc_now
-from core.harness.capability_errors import IntegrityFailed
+from core.foundation.db.models.plugin_resource import PluginResource, PluginResourcePackage
+from core.foundation.infra.time import utc_now
+from core.foundation.harness.capability_errors import IntegrityFailed
 
 PREFIX = "workbench_plugin_candidate:"
 MAX_CANDIDATES = 2
@@ -183,12 +183,12 @@ def local_reserve(inst, revision, files):
 
 def janitor(db):
     """Avoid deleting local prepared files while a management mutation holds the file lock."""
-    from core.harness.registry.run_capabilities import has_run_capabilities
+    from core.foundation.harness.registry.run_capabilities import has_run_capabilities
     if not has_run_capabilities():
         configuration(db)
         return collect(db)
     from features.desktop.capabilities.paths import meta_root
-    from core.infra.file_lock import locked, LockTimeout
+    from core.foundation.infra.host_os.file_lock import locked, LockTimeout
     try:
         with locked(meta_root() / "management.lock", timeout=0.1):
             configuration(db)

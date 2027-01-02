@@ -2,14 +2,15 @@
 from types import SimpleNamespace
 
 import pytest
+from sqlalchemy.orm import undefer
 
-from core.files import storage as storage_mod
-from core.files.artifacts import reader as ar
-from core.files.constants import SOURCE_AI_GENERATED, SOURCE_USER_UPLOAD
-from core.files.content import file_parser
-from core.infra.exceptions import StorageError
-from core.db.models import Artifact
-from core.infra.time import utc_now
+from core.workspace.files import storage as storage_mod
+from core.workspace.files.artifacts import reader as ar
+from core.workspace.files.constants import SOURCE_AI_GENERATED, SOURCE_USER_UPLOAD
+from core.workspace.files.content.parsers import file_parser
+from core.foundation.infra.exceptions import StorageError
+from core.foundation.db.models import Artifact
+from core.foundation.infra.time import utc_now
 
 
 def _make_artifact_row(**overrides):
@@ -40,7 +41,7 @@ def bind_row(memory_sessions):
 
         def current(artifact_id="ua_test123"):
             with memory_sessions() as db:
-                return db.get(Artifact, artifact_id)
+                return db.get(Artifact, artifact_id, options=[undefer(Artifact.parsed_text)])
 
         return current
 
@@ -103,9 +104,9 @@ def test_a_file_replaced_while_it_is_parsed_keeps_no_text_of_the_old_one(monkeyp
     ],
 )
 def test_the_database_key_wins_over_the_record_of_the_files_creation(monkeypatch, bind_row, row_key, expected):
-    from core.files.artifacts import refs, store
+    from core.workspace.files.artifacts import lookup, refs
 
-    monkeypatch.setattr(store, "get_artifact", lambda _id: {"storage_key": "artifacts/gen1.png", "name": "a.png"})
+    monkeypatch.setattr(lookup, "get_artifact", lambda _id: {"storage_key": "artifacts/gen1.png", "name": "a.png"})
     if row_key is not None:
         bind_row(_make_artifact_row(artifact_id="gen1", storage_key=row_key))
         assert refs.stored_artifact_key("gen1", row_key) == expected

@@ -57,7 +57,7 @@ def _run(url, *statements):
 
 
 def _assert_matches_models(url):
-    from core.db.edition import ce_create_all
+    from core.foundation.db.edition import ce_create_all
 
     with fresh_database() as models_url:
         migrated, modelled = create_engine(url), create_engine(models_url)
@@ -81,7 +81,7 @@ def test_the_chain_builds_what_the_models_describe_and_can_go_back(url):
 ])
 def test_an_early_database_upgrades_with_its_data(url, revision, missing):
     """It stopped at the first reconciling revision: ``chat_runs.task_no`` has no default."""
-    from core.db.edition import ce_create_all
+    from core.foundation.db.edition import ce_create_all
 
     engine = create_engine(url)
     ce_create_all(engine)
@@ -128,8 +128,8 @@ def test_content_versions_are_read_without_the_content(tmp_path):
     from datetime import datetime, timezone
 
     from api.routes.v1.content import get_docs_versions
-    from core.db.models import ContentBlock
-    from core.files.constants import DOCS_BLOCK_MAP
+    from core.foundation.db.models import ContentBlock
+    from core.workspace.site_content.constants import DOCS_BLOCK_MAP
     from tests.db_support import file_engine, session_factory
 
     engine = file_engine(tmp_path / "content.db")

@@ -2,7 +2,7 @@
 
 from typing import Literal, Optional
 
-from core.projects.environment.config import ProjectEnvironment
+from core.workspace.projects.environment.config import ProjectEnvironment
 from pydantic import BaseModel, Field
 
 

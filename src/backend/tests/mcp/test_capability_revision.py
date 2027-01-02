@@ -2,17 +2,17 @@
 import pytest
 from sqlalchemy.orm import sessionmaker
 
-from core.db.capability_revision import read_revision
-from core.db.models import AdminMcpServer
+from core.foundation.db.revisions.capability_revision import read_revision
+from core.foundation.db.models import AdminMcpServer
 from tests.db_support import share_factory
 
 
 @pytest.fixture
 def factory(db_session, monkeypatch):
     factory = sessionmaker(bind=db_session.get_bind())
-    monkeypatch.setattr("core.capabilities.mcp.service.SessionLocal", factory)
+    monkeypatch.setattr("core.capabilities.mcp.configured_servers.SessionLocal", factory)
     share_factory(monkeypatch, factory)
-    monkeypatch.setattr("core.db.capability_revision._CHECK_INTERVAL_S", 0.0)
+    monkeypatch.setattr("core.foundation.db.revisions.capability_revision._CHECK_INTERVAL_S", 0.0)
     return factory
 
 
@@ -40,7 +40,7 @@ def test_orm_writes_bump_the_revision(factory):
 
 
 def test_unrelated_writes_leave_the_revision_alone(factory):
-    from core.db.models import ContentBlock
+    from core.foundation.db.models import ContentBlock
 
     with factory() as db:
         db.add(_server("rev_b"))
@@ -52,7 +52,7 @@ def test_unrelated_writes_leave_the_revision_alone(factory):
 
 
 def test_second_worker_sees_a_change_without_waiting_for_the_ttl(factory):
-    from core.capabilities.mcp.service import McpServerConfigService
+    from core.capabilities.mcp.configured_servers import McpServerConfigService
 
     worker_a, worker_b = McpServerConfigService(), McpServerConfigService()
     with factory() as db:
@@ -72,8 +72,8 @@ def test_second_worker_sees_a_change_without_waiting_for_the_ttl(factory):
 def test_toggle_saved_by_another_worker_applies_at_once(factory):
     from core.capabilities.catalog import resolver
     from core.capabilities.catalog.overrides import CatalogService
-    from core.db.models import AdminSkill
-    from core.db.models.identity import UserShadow
+    from core.foundation.db.models import AdminSkill
+    from core.foundation.db.models.identity import UserShadow
 
     with factory() as db:
         db.add(UserShadow(user_id="rev-user", user_center_id="rev-user", username="rev-user"))
@@ -95,3 +95,19 @@ def test_toggle_saved_by_another_worker_applies_at_once(factory):
             assert enabled() is value
     finally:
         resolver.invalidate_capability_cache()
+
+
+def test_only_a_desktop_asks_its_cloud_bridge_for_connectors(factory, monkeypatch):
+    """On a server the answer is the list itself, at the price of five queries a turn."""
+    from core.capabilities.catalog import resolver
+
+    asked = []
+    monkeypatch.delenv("HUGAGENT_CAPS_ROOT", raising=False)
+    monkeypatch.setattr(resolver, "apply_to_enabled_mcp_ids", lambda ids: asked.append(1) or ids)
+    monkeypatch.setattr(resolver, "bridge_context", lambda: None)
+    with factory() as db:
+        on_server = resolver.resolve_all_runtime_enabled(db, "rev-bridge")
+        assert on_server[2] and asked == []
+        monkeypatch.setattr(resolver, "bridge_context", lambda: {"servers": []})
+        assert resolver.resolve_all_runtime_enabled(db, "rev-bridge") == on_server
+    assert asked == [1]

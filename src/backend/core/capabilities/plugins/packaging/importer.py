@@ -9,15 +9,22 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.capabilities.constants import SKILL_MD_NAME
-from core.capabilities.plugins.packaging.models import NormalizedMcp, NormalizedPlugin, NormalizedSkill
+from core.capabilities.plugins.packaging.models import (
+    NormalizedMcp,
+    NormalizedPlugin,
+    NormalizedSkill,
+)
 from core.capabilities.skills.binary_files import pack_directory
-from core.harness.registry.package_views import normalize_ui
-from core.infra.exceptions import BadRequestError
+from core.foundation.config.mcp_config import mcp_http_url
+from core.foundation.harness.registry.packages import normalize_ui
+from core.foundation.infra.exceptions import BadRequestError
+from extensions.mcp_servers._ports import PORTS
 
 logger = logging.getLogger(__name__)
 
 EXTENSION_NAMESPACE = "org.hugagent"
 _USER_CONFIG_RE = re.compile(r"\$\{user_config\.([A-Za-z0-9_]+)\}")
+_CONNECTION_TYPES = frozenset({"dingtalk", "lark", "email", "yida"})
 _ROOT_SKIP_PREFIXES = ("skills/", ".claude-plugin/", ".codex-plugin/", "mcp/")
 
 
@@ -31,11 +38,30 @@ def ext_or_top(manifest: Dict[str, Any], ext: Dict[str, Any], key: str) -> Any:
     return ext.get(key) if key in ext else manifest.get(key)
 
 
+def connection_type(value: Any) -> Optional[str]:
+    """An account connection the product has a page for; credentials never belong in a manifest."""
+    return value if isinstance(value, str) and value in _CONNECTION_TYPES else None
+
+
+def manifest_connection(manifest: Dict[str, Any]) -> Optional[str]:
+    return connection_type(ext_or_top(manifest, manifest_extensions(manifest), "connection"))
+
+
+def find_manifest(plugin_dir: Path) -> Optional[Tuple[str, Path]]:
+    """``(kind, path)`` of the directory's plugin manifest, or None when it holds none."""
+    for kind, rel in (
+        ("claude", ".claude-plugin/plugin.json"),
+        ("codex", ".codex-plugin/plugin.json"),
+        ("native", "plugin.json"),
+    ):
+        if (path := plugin_dir / rel).is_file():
+            return kind, path
+    return None
+
+
 def detect_manifest(plugin_dir: Path) -> Tuple[str, Path]:
-    for kind, rel in (("claude", ".claude-plugin/plugin.json"), ("codex", ".codex-plugin/plugin.json"), ("native", "plugin.json")):
-        p = plugin_dir / rel
-        if p.is_file():
-            return kind, p
+    if found := find_manifest(plugin_dir):
+        return found
     raise BadRequestError(
         message="不是有效的插件包：缺少 plugin.json / .claude-plugin/plugin.json / .codex-plugin/plugin.json"
     )
@@ -51,23 +77,32 @@ def _read_json(path: Path) -> Dict[str, Any]:
     return data
 
 
-def _rewrite_path_vars(
-    text: str, *, skill_sandbox_dir: Optional[str] = None, plugin_sandbox_dir: str = "/workspace/plugins",
+def rewrite_path_vars(
+    text: str,
+    *,
+    skill_sandbox_dir: Optional[str] = None,
+    plugin_sandbox_dir: str = "/workspace/plugins",
 ) -> str:
     root = skill_sandbox_dir or plugin_sandbox_dir
     out = text
     for old, new in (
-        ("${PLUGIN_ROOT}", root), ("${PLUGIN_DATA}", f"{root}/.data"),
-        ("${CLAUDE_PLUGIN_ROOT}", root), ("${CODEX_PLUGIN_ROOT}", root),
-        ("${CLAUDE_PLUGIN_DATA}", f"{root}/.data"), ("${CODEX_PLUGIN_DATA}", f"{root}/.data"),
-        ("${CLAUDE_PROJECT_DIR}", "/workspace"), ("${CODEX_PROJECT_DIR}", "/workspace"),
+        ("${PLUGIN_ROOT}", root),
+        ("${PLUGIN_DATA}", f"{root}/.data"),
+        ("${CLAUDE_PLUGIN_ROOT}", root),
+        ("${CODEX_PLUGIN_ROOT}", root),
+        ("${CLAUDE_PLUGIN_DATA}", f"{root}/.data"),
+        ("${CODEX_PLUGIN_DATA}", f"{root}/.data"),
+        ("${CLAUDE_PROJECT_DIR}", "/workspace"),
+        ("${CODEX_PROJECT_DIR}", "/workspace"),
     ):
         out = out.replace(old, new)
     return _USER_CONFIG_RE.sub(r"${\1}", out)
 
 
 def _load_skill_dir(skill_dir: Path) -> Tuple[str, Dict[str, str]]:
-    return (skill_dir / SKILL_MD_NAME).read_text(encoding="utf-8"), pack_directory(skill_dir, skip_names={SKILL_MD_NAME})
+    return (skill_dir / SKILL_MD_NAME).read_text(encoding="utf-8"), pack_directory(
+        skill_dir, skip_names={SKILL_MD_NAME}
+    )
 
 
 def skill_dirs(plugin_dir: Path) -> List[Path]:
@@ -75,7 +110,9 @@ def skill_dirs(plugin_dir: Path) -> List[Path]:
     skills_root = plugin_dir / "skills"
     if not skills_root.is_dir():
         return []
-    return [c for c in sorted(skills_root.iterdir()) if c.is_dir() and (c / SKILL_MD_NAME).is_file()]
+    return [
+        c for c in sorted(skills_root.iterdir()) if c.is_dir() and (c / SKILL_MD_NAME).is_file()
+    ]
 
 
 def _discover_skills(plugin_dir: Path) -> List[NormalizedSkill]:
@@ -85,12 +122,16 @@ def _discover_skills(plugin_dir: Path) -> List[NormalizedSkill]:
         out.append(NormalizedSkill(name=child.name, skill_content=content, extra_files=extra))
     if (plugin_dir / SKILL_MD_NAME).is_file():
         content, extra = _load_skill_dir(plugin_dir)
-        extra = {k: v for k, v in extra.items() if k != "plugin.json" and not k.startswith(_ROOT_SKIP_PREFIXES)}
+        extra = {
+            k: v
+            for k, v in extra.items()
+            if k != "plugin.json" and not k.startswith(_ROOT_SKIP_PREFIXES)
+        }
         out.append(NormalizedSkill(name=plugin_dir.name, skill_content=content, extra_files=extra))
     return out
 
 
-def _find_mcp_map(plugin_dir: Path, manifest: Dict[str, Any]) -> Dict[str, Any]:
+def find_mcp_map(plugin_dir: Path, manifest: Dict[str, Any]) -> Dict[str, Any]:
     merged: Dict[str, Any] = {}
 
     def _merge(obj: Any) -> None:
@@ -125,23 +166,20 @@ def _find_mcp_map(plugin_dir: Path, manifest: Dict[str, Any]) -> Dict[str, Any]:
 def _normalize_mcp_entry(name: str, raw: Dict[str, Any]) -> NormalizedMcp:
     url = raw.get("url")
     if isinstance(url, str) and url.startswith("builtin://"):
-        from core.config.mcp_config import mcp_http_url as _mcp_http_url
-        from extensions.mcp_servers._ports import PORTS
-
         server_id = url.removeprefix("builtin://")
         if server_id not in PORTS:
             raise ValueError("unknown bundled MCP service")
-        url = _mcp_http_url(server_id)
+        url = mcp_http_url(server_id)
     command = raw.get("command")
     raw_type = str(raw.get("type") or raw.get("transport") or "").lower().replace("-", "_")
 
-    if url and raw_type != "stdio":
-        transport, needs_runtime, note = ("sse" if raw_type == "sse" else "streamable_http"), False, ""
-    else:
-        transport, needs_runtime, note = "stdio", True, "stdio MCP：需运行时（node/python 等）+ 文件物化，默认装上即禁用"
+    remote = bool(url) and raw_type != "stdio"
+    transport = "stdio"
+    if remote:
+        transport = "sse" if raw_type == "sse" else "streamable_http"
 
     plugin_dir_ph = f"/workspace/plugins/{name}"
-    rw = lambda s: _rewrite_path_vars(str(s), plugin_sandbox_dir=plugin_dir_ph)
+    rw = lambda s: rewrite_path_vars(str(s), plugin_sandbox_dir=plugin_dir_ph)
     return NormalizedMcp(
         name=name,
         display_name=str(raw.get("display_name") or name),
@@ -153,34 +191,32 @@ def _normalize_mcp_entry(name: str, raw: Dict[str, Any]) -> NormalizedMcp:
         env_vars={k: rw(v) for k, v in (raw.get("env") or raw.get("env_vars") or {}).items()},
         headers={k: rw(v) for k, v in (raw.get("headers") or {}).items()},
         cwd=rw(raw["cwd"]) if raw.get("cwd") else None,
-        needs_runtime=needs_runtime,
-        note=note,
+        needs_runtime=not remote,
+        note="" if remote else "stdio MCP：需运行时（node/python 等）+ 文件物化，默认装上即禁用",
         tools=[dict(t) for t in (raw.get("tools") or []) if isinstance(t, dict) and t.get("name")],
     )
 
 
-def _normalize_required_secrets(manifest: Dict[str, Any], ext: Dict[str, Any]) -> List[Dict[str, Any]]:
-    out: List[Dict[str, Any]] = []
-    rs = ext_or_top(manifest, ext, "required_secrets")
-    if isinstance(rs, list):
-        for item in rs:
-            if isinstance(item, str):
-                out.append({"key": item, "label": item, "required": True})
-            elif isinstance(item, dict) and item.get("key"):
-                out.append({
-                    "key": str(item["key"]),
-                    "label": str(item.get("label") or item["key"]),
-                    "required": bool(item.get("required", True)),
-                })
-    uc = manifest.get("userConfig")
-    if isinstance(uc, dict):
-        for key, spec in uc.items():
-            if isinstance(spec, dict):
-                out.append({"key": str(key), "label": str(spec.get("title") or key), "required": bool(spec.get("required", False))})
-    deduped: Dict[str, Dict[str, Any]] = {}
-    for f in out:
-        deduped.setdefault(f["key"], f)
-    return list(deduped.values())
+def _normalize_required_secrets(
+    manifest: Dict[str, Any], ext: Dict[str, Any]
+) -> List[Dict[str, Any]]:
+    found: List[Tuple[Any, Any, Any]] = []
+    declared = ext_or_top(manifest, ext, "required_secrets")
+    for item in declared if isinstance(declared, list) else ():
+        if isinstance(item, str):
+            found.append((item, item, True))
+        elif isinstance(item, dict) and item.get("key"):
+            found.append((item["key"], item.get("label"), item.get("required", True)))
+    user_config = manifest.get("userConfig")
+    for key, spec in user_config.items() if isinstance(user_config, dict) else ():
+        if isinstance(spec, dict):
+            found.append((key, spec.get("title"), spec.get("required", False)))
+    fields: Dict[str, Dict[str, Any]] = {}
+    for key, label, required in found:
+        fields.setdefault(
+            str(key), {"key": str(key), "label": str(label or key), "required": bool(required)}
+        )
+    return list(fields.values())
 
 
 def _collect_dropped(plugin_dir: Path, manifest: Dict[str, Any]) -> List[Dict[str, str]]:
@@ -202,7 +238,10 @@ def _collect_dropped(plugin_dir: Path, manifest: Dict[str, Any]) -> List[Dict[st
         ("monitors", "后台监视器，无对应"),
         ("channels", "消息通道，无对应"),
     ):
-        if manifest.get(key) or (plugin_dir / ("output-styles" if key == "outputStyles" else key)).exists():
+        if (
+            manifest.get(key)
+            or (plugin_dir / ("output-styles" if key == "outputStyles" else key)).exists()
+        ):
             drop("component", key, reason)
     if (plugin_dir / "themes").is_dir() or (manifest.get("experimental") or {}).get("themes"):
         drop("component", "themes", "Claude Code 主题，无对应")
@@ -215,7 +254,9 @@ def _slugify(value: str) -> str:
     return re.sub(r"[^a-z0-9_-]+", "-", (value or "").lower()).strip("-") or "plugin"
 
 
-def normalize_admin_config(manifest: Dict[str, Any], ext: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+def normalize_admin_config(
+    manifest: Dict[str, Any], ext: Dict[str, Any]
+) -> Optional[Dict[str, Any]]:
     ac = ext_or_top(manifest, ext, "admin_config")
     if not isinstance(ac, dict) or not isinstance(ac.get("fields"), list) or not ac["fields"]:
         return None
@@ -250,15 +291,12 @@ def normalize_plugin_dir(plugin_dir: Path) -> NormalizedPlugin:
         icon = manifest["interface"].get("composerIcon") or manifest["interface"].get("logo")
 
     skills = _discover_skills(plugin_dir)
-    mcp_map = _find_mcp_map(plugin_dir, manifest)
+    mcp_map = find_mcp_map(plugin_dir, manifest)
     ext_mcp_meta = ext.get("mcp") if isinstance(ext.get("mcp"), dict) else {}
     for srv_name, meta in ext_mcp_meta.items():
         if isinstance(meta, dict) and srv_name in mcp_map:
-            merged = dict(mcp_map[srv_name])
-            for k in ("display_name", "description", "tools"):
-                if k in meta and k not in merged:
-                    merged[k] = meta[k]
-            mcp_map[srv_name] = merged
+            shown = {k: meta[k] for k in ("display_name", "description", "tools") if k in meta}
+            mcp_map[srv_name] = {**shown, **mcp_map[srv_name]}
     mcp = [_normalize_mcp_entry(n, raw) for n, raw in sorted(mcp_map.items())]
 
     dropped = _collect_dropped(plugin_dir, manifest)
@@ -267,11 +305,21 @@ def normalize_plugin_dir(plugin_dir: Path) -> NormalizedPlugin:
 
     de = ext_or_top(manifest, ext, "default_enabled")
     if isinstance(de, dict):
-        default_enabled = {"skills": [str(x) for x in (de.get("skills") or [])], "mcp": [str(x) for x in (de.get("mcp") or [])]}
+        default_enabled = {
+            "skills": [str(x) for x in (de.get("skills") or [])],
+            "mcp": [str(x) for x in (de.get("mcp") or [])],
+        }
     else:
-        default_enabled = {"skills": [s.name for s in skills], "mcp": [m.name for m in mcp if not m.needs_runtime]}
+        default_enabled = {
+            "skills": [s.name for s in skills],
+            "mcp": [m.name for m in mcp if not m.needs_runtime],
+        }
 
-    if not skills and not mcp and not (ui and ui.get("version") == 3 and ui.get("contributes", {}).get("applications")):
+    if (
+        not skills
+        and not mcp
+        and not (ui and ui.get("version") == 3 and ui.get("contributes", {}).get("applications"))
+    ):
         raise BadRequestError(message="插件包内未发现可导入的技能或 MCP（仅含不可移植组件？）")
 
     connection = ext_or_top(manifest, ext, "connection")

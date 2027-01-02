@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from core.infra.responses import success_response
+from core.foundation.infra.responses import success_response
 
 from personal_agent.api.schemas import WorkspaceFile
 from personal_agent.api.dependencies import perform, service

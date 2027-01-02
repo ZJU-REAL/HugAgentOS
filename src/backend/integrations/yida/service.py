@@ -9,8 +9,8 @@ from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from core.infra.ephemeral import get_ephemeral_state
-from core.sandbox.workspace.identity import safe_user_id
+from core.foundation.infra.ephemeral import get_ephemeral_state
+from core.workspace.sandbox.path_rules.paths import safe_user_id
 from integrations.cli_connection.parsing import make_qr_data_uri
 from integrations.yida.execution import run_oauth
 

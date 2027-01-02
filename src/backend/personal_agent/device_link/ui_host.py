@@ -18,7 +18,7 @@ import platform
 import re
 from typing import Optional
 
-from core.infra.logging import get_logger
+from core.foundation.infra.logging import get_logger
 from personal_agent.device_link.driver import chord, element_rows, steps_refusal
 from personal_agent.constants import DEVICE_SKILLS
 

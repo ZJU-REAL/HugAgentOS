@@ -3,7 +3,7 @@ import json
 import pytest
 from api.routes.v1 import me_capabilities
 from core.capabilities.skills import cache_refresh
-from core.db.models import AdminMcpServer, AdminSkill, ContentBlock, InstalledPlugin
+from core.foundation.db.models import AdminMcpServer, AdminSkill, ContentBlock, InstalledPlugin
 from core.ontology import build_validator
 from fastapi import HTTPException
 from features.desktop.capabilities.change_merge import revision
@@ -72,8 +72,13 @@ def test_full_plugin_files_saved_with_receipt_and_cas(cloud):
         rows = db.query(ContentBlock).filter(ContentBlock.id.like("cap-cloud-%")).all()
         assert all("files" not in row.payload for row in rows)
         # The current copy and one small receipt per commit; no second copy of the files.
-        assert sorted(row.id.split(":")[0] for row in rows) == ["cap-cloud-copy"] + ["cap-cloud-receipt"] * 2
-        assert all("encrypted" not in row.payload for row in rows if row.id.startswith("cap-cloud-receipt"))
+        assert (
+            sorted(row.id.split(":")[0] for row in rows)
+            == ["cap-cloud-copy"] + ["cap-cloud-receipt"] * 2
+        )
+        assert all(
+            "encrypted" not in row.payload for row in rows if row.id.startswith("cap-cloud-receipt")
+        )
 
 
 def test_receipt_written_with_its_files_still_replays(cloud):
@@ -81,19 +86,24 @@ def test_receipt_written_with_its_files_still_replays(cloud):
     saved = _create("plugin", "example", files, "a")
     with cloud() as db:
         row = db.query(ContentBlock).filter(ContentBlock.id.like("cap-cloud-receipt:%")).one()
-        row.payload = {"request_hash": row.payload["request_hash"],
-                       "encrypted": copies.encrypt_secret(json.dumps({**saved, "applied": "old"}))}
+        row.payload = {
+            "request_hash": row.payload["request_hash"],
+            "encrypted": copies.encrypt_secret(json.dumps({**saved, "applied": "old"})),
+        }
         db.commit()
     assert _create("plugin", "example", files, "a")["applied"] == "old"
 
 
 def test_connector_address_is_checked_before_locking_and_not_on_replay(cloud, monkeypatch):
-    from core.capabilities.mcp import management
+    from core.capabilities.mcp import cache_refresh as mcp_caches
+    from core.capabilities.mcp import network
 
     checked = []
 
     async def validate(url, **kwargs):
-        with cloud() as db:  # fails with "database is locked" when the commit already holds its lock
+        with (
+            cloud() as db
+        ):  # fails with "database is locked" when the commit already holds its lock
             db.execute(copies.text("PRAGMA busy_timeout=0"))
             db.execute(copies.text("BEGIN IMMEDIATE"))
             db.rollback()
@@ -101,8 +111,8 @@ def test_connector_address_is_checked_before_locking_and_not_on_replay(cloud, mo
         if "bad" in url:
             raise ValueError("unsafe address")
 
-    monkeypatch.setattr(management, "validate_remote_mcp_url", validate)
-    monkeypatch.setattr(management, "refresh_mcp_caches", lambda: None)
+    monkeypatch.setattr(network, "validate_remote_mcp_url", validate)
+    monkeypatch.setattr(mcp_caches, "refresh_mcp_caches", lambda: None)
     files = {"connector.json": json.dumps({"transport": "sse", "url": "https://ok.example/sse"})}
     saved = _create("mcp", "remote", files, "a")
     assert saved["applied"] and _create("mcp", "remote", files, "a") == saved
@@ -116,9 +126,19 @@ def test_connector_address_is_checked_before_locking_and_not_on_replay(cloud, mo
 def test_deleted_users_copies_are_removed(cloud):
     files = {"plugin.json": '{"name":"Example"}'}
     _create("plugin", "example", files, "a")
-    copies.commit("other", "plugin", "example", {"files": files, "request_id": "a" * 32, "create_only": True})
-    _add(cloud, InstalledPlugin(install_id="old@user", slug="old", name="Old", owner_user_id="user"))
-    _add(cloud, ContentBlock(id=copies.record_id("cap-cloud-copy:", "user", "plugin", "old@user"), payload={"encrypted": "x"}))
+    copies.commit(
+        "other", "plugin", "example", {"files": files, "request_id": "a" * 32, "create_only": True}
+    )
+    _add(
+        cloud, InstalledPlugin(install_id="old@user", slug="old", name="Old", owner_user_id="user")
+    )
+    _add(
+        cloud,
+        ContentBlock(
+            id=copies.record_id("cap-cloud-copy:", "user", "plugin", "old@user"),
+            payload={"encrypted": "x"},
+        ),
+    )
     with cloud() as db:
         copies.remove_user_records(db, "user")
         db.commit()

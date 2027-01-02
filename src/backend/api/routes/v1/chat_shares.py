@@ -6,13 +6,13 @@ import secrets
 from datetime import datetime, timedelta
 from typing import Any, List, Literal, Optional
 
-from core.auth.backend import UserContext, get_current_user
-from core.chat import share_store
-from core.chat.share_snapshot import build_share_extras, delete_frozen_files, visitor_items
-from core.db.threads import run_db, run_in_session
-from core.infra.exceptions import AccessDeniedError, AppException, BadRequestError
-from core.infra.responses import created_response, success_response
-from core.infra.time import utc_now
+from core.chat.sharing import store as share_store
+from core.chat.sharing.snapshot import build_share_extras, delete_frozen_files, visitor_items
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.db.threads import run_db, run_in_session
+from core.foundation.infra.exceptions import AccessDeniedError, AppException, BadRequestError
+from core.foundation.infra.responses import created_response, success_response
+from core.foundation.infra.time import utc_now
 from fastapi import APIRouter, Depends, status
 from pydantic import BaseModel, Field
 
@@ -90,7 +90,7 @@ async def _load_owned_metadata(share_id: str, user: UserContext, not_found_msg: 
 @router.post("", status_code=status.HTTP_201_CREATED, summary="生成会话分享链接")
 async def create_chat_share(request: CreateChatShareRequest, user: UserContext = Depends(get_current_user)):
     """生成会话分享链接：把传入的消息快照存入分享库并返回预览 URL。"""
-    from core.db.reserved_chats import side_chat
+    from core.foundation.db.reserved_chats import side_chat
 
     if side_chat(request.chat_id):
         raise BadRequestError("侧边对话不能分享，请在原对话中分享")

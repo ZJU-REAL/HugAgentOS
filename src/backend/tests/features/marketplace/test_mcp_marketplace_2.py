@@ -8,14 +8,11 @@ import socket
 import pytest
 from api.routes.v1 import admin_mcp_servers as admin_mcp_routes
 from core.capabilities.constants import KIND_MCP
-from core.capabilities.mcp import management
-from core.capabilities.mcp.management import (
-    decrypt_mcp_headers,
-    materialize_mcp_http_connection,
-    tool_snapshot_hash,
-)
-from core.db.models import AdminMcpServer
-from core.infra.exceptions import BadRequestError, ResourceNotFoundError
+from core.capabilities.mcp import network
+from core.capabilities.mcp.connection import decrypt_mcp_headers, materialize_mcp_http_connection
+from core.capabilities.mcp.tool_metadata import tool_snapshot_hash
+from core.foundation.db.models import AdminMcpServer
+from core.foundation.infra.exceptions import BadRequestError, ResourceNotFoundError
 from features.marketplace import edition as listing
 from features.marketplace import (
     mcp_administration,
@@ -505,7 +502,7 @@ async def test_dns_failure_during_revalidation_keeps_listing_active(db, monkeypa
     mcp_curated.ensure_curated_market_items(db)
 
     async def unresolved(*_args, **_kwargs):
-        raise management.McpHostResolutionError(message="MCP 服务域名解析失败：gaierror")
+        raise network.McpHostResolutionError(message="MCP 服务域名解析失败：gaierror")
 
     monkeypatch.setattr(mcp_revalidation, "validate_remote_mcp_url", unresolved)
     result = await mcp_revalidation.revalidate_market_item("notion-official")

@@ -2,15 +2,22 @@
 
 Every writer (admin console, self-service, marketplace, plugins, distillation,
 evolution, desktop work copies) goes through these functions. They only change
-the session: the caller commits. On commit, ``store.hooks`` publishes the skill
+the session: the caller commits. On commit, ``core.foundation.db.skill_writes`` publishes the skill
 to object storage and the capability revision moves, so no writer refreshes or
 publishes anything itself; ``changed`` refreshes this process's caches and
 tells in-process listeners (prompt cache, personal agent).
 """
+
 from __future__ import annotations
 
 from typing import Any, Iterable, Optional
 
+from core.capabilities.skills.cache_refresh import refresh_after_commit
+from core.capabilities.skills.store.local import purge_skill
+from core.foundation.db import skill_writes
+from core.foundation.db.models import AdminSkill
+from core.foundation.db.revisions import capability_revision
+from core.foundation.infra.time import utc_now
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
@@ -18,14 +25,7 @@ from sqlalchemy.orm.attributes import flag_modified
 _JSON_COLUMNS = ("tags", "allowed_tools", "extra_files", "dependencies")
 
 
-def _model():
-    from core.db.models import AdminSkill
-
-    return AdminSkill
-
-
 def get_row(db: Session, skill_id: str):
-    AdminSkill = _model()
     return db.query(AdminSkill).filter(AdminSkill.skill_id == skill_id).first()
 
 
@@ -36,21 +36,27 @@ def check_owner(row, owner: Optional[str], *, rename_hint: bool = False) -> None
         return
     if row.owner_user_id is None:
         hint = "，请改名" if rename_hint else ""
-        raise HTTPException(status_code=409, detail=f"技能 id 「{row.skill_id}」与公共技能冲突{hint}")
+        raise HTTPException(
+            status_code=409, detail=f"技能 id 「{row.skill_id}」与公共技能冲突{hint}"
+        )
     raise HTTPException(status_code=409, detail=f"技能 id 「{row.skill_id}」已被占用")
 
 
-def put(db: Session, skill_id: str, *, owner: Optional[str], fields: dict[str, Any],
-        check: bool = True, rename_hint: bool = False) -> tuple[Any, str]:
+def put(
+    db: Session,
+    skill_id: str,
+    *,
+    owner: Optional[str],
+    fields: dict[str, Any],
+    check: bool = True,
+    rename_hint: bool = False,
+) -> tuple[Any, str]:
     """Insert or update a skill row; returns ``(row, "installed" | "updated")``.
 
     ``fields`` are column values; JSON columns are flagged so a value mutated in
     place is still written. ``owner`` is checked against an existing row unless
     ``check`` is off (a caller that has already decided, e.g. a plugin reinstall).
     """
-    from core.infra.time import utc_now
-
-    AdminSkill = _model()
     now = utc_now()
     row = get_row(db, skill_id)
     if check:
@@ -72,8 +78,6 @@ def put(db: Session, skill_id: str, *, owner: Optional[str], fields: dict[str, A
 
 def set_files(row, *, write: Optional[dict[str, str]] = None, remove: Iterable[str] = ()) -> None:
     """Add, replace or remove attachments of a skill row (``SKILL.md`` is ``skill_content``)."""
-    from core.infra.time import utc_now
-
     files = dict(row.extra_files or {})
     files.update(write or {})
     for name in remove:
@@ -107,27 +111,21 @@ def rewritten(db: Session, skill_ids: Iterable[str]) -> None:
 
     The session hooks only see ORM writes. This bumps the capability revision in
     the caller's transaction (other workers refresh) and queues the ids, so
-    ``store.hooks`` publishes them once that transaction commits.
+    ``core.foundation.db.skill_writes`` publishes them once that transaction commits.
     """
-    from core.capabilities.skills.store import hooks
-    from core.db import capability_revision
-
     ids = {str(skill_id) for skill_id in skill_ids if skill_id}
     if not ids:
         return
     capability_revision.mark_on_commit(db)
-    hooks.queue(db, ids)
+    skill_writes.queue(db, ids)
 
 
 def changed(deleted: Iterable[str] = ()) -> None:
     """After a commit: refresh this process's caches and drop the local copies of
     deleted skills. Other processes follow the capability revision."""
-    from core.capabilities.skills.config import purge_skill_sandbox_files
-    from core.capabilities.skills.management import refresh_skill_caches
-
     for skill_id in deleted:
         try:
-            purge_skill_sandbox_files(skill_id)
+            purge_skill(skill_id)
         except Exception:  # noqa: BLE001 - the next sync of the local folders prunes it
             pass
-    refresh_skill_caches()
+    refresh_after_commit()

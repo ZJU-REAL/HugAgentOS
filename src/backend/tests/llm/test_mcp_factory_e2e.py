@@ -20,12 +20,12 @@ def _scenario():
 
 async def _run(model_url, requests):
     from agentscope.message import UserMsg
-    from core.db.engine import SessionLocal
-    from core.db.models import AdminMcpServer, ChatSession, Project, UserShadow
-    from core.llm.factory import create_agent_executor
-    from core.llm.mcp.chat_sessions import close_chat
-    from core.llm.mcp.manager import close_clients
-    from core.runs.journal import RunJournal
+    from core.agent.assembly import AgentRequest, create_agent_executor
+    from core.agent.mcp.chat_sessions import close_chat
+    from core.agent.mcp.cleanup import close_clients
+    from core.foundation.db.engine import SessionLocal
+    from core.foundation.db.models import AdminMcpServer, ChatSession, Project, UserShadow
+    from core.runs.journal.run_journal import RunJournal
     from tests.llm.mcp_test_support import probe_server
 
     async with probe_server() as (url, calls):
@@ -66,11 +66,13 @@ async def _run(model_url, requests):
         )
         assert journal.claim("e2e-run", owner="e2e-worker", lease_seconds=300)
         agent, resources = await create_agent_executor(
-            current_user_id="owner",
-            chat_id="e2e-chat",
-            project_ctx={"project_id": "e2e"},
-            enabled_mcp_ids=["probe-server"],
-            max_iters=3,
+            AgentRequest(
+                current_user_id="owner",
+                chat_id="e2e-chat",
+                project_ctx={"project_id": "e2e"},
+                enabled_mcp_ids=["probe-server"],
+                max_iters=3,
+            )
         )
         agent.state.run_id = "e2e-run"
         agent.state.journal_owner = "e2e-worker"

@@ -20,13 +20,13 @@ MAX_PACK_BYTES = 40 * 1024 * 1024
 def resolve_project_context(chat_id: str, user_id: str):
     if not chat_id:
         return None, None
-    from core.auth.edition import resolve_project_permission
-    from core.config.local_mode import local_mode_enabled
-    from core.db.engine import SessionLocal
-    from core.db.models import ChatSession, Project
-    from core.files.edition import source_directory
-    from core.projects.edition import build_project_ctx
-    from core.sandbox.workspace.resolution import to_physical_path
+    from core.foundation.auth.edition import resolve_project_permission
+    from core.foundation.config.local_mode import local_mode_enabled
+    from core.foundation.db.engine import SessionLocal
+    from core.foundation.db.models import ChatSession, Project
+    from core.workspace.files.edition import source_directory
+    from core.workspace.projects.edition import build_project_ctx
+    from core.workspace.sandbox.path_rules.resolution import to_physical_path
     from fastapi import HTTPException
 
     with SessionLocal() as db:
@@ -56,9 +56,14 @@ def resolve_project_context(chat_id: str, user_id: str):
 async def pack_and_fetch_dir(
     src: str, _sess: Optional[str], user_id: str, *, extra_excludes: Tuple[str, ...] = (),
 ) -> Tuple[Optional[List[Tuple[str, bytes]]], Optional[str]]:
-    import core.sandbox.workspace.archive as directory_archive
-    from core.sandbox import ProcessRequest, SandboxConnectError, SandboxError, get_sandbox_provider
-    from core.sandbox.workspace.resolution import workspace_directory
+    import core.workspace.sandbox.directory_archive as directory_archive
+    from core.workspace.sandbox import (
+        ProcessRequest,
+        SandboxConnectError,
+        SandboxError,
+        get_sandbox_provider,
+    )
+    from core.workspace.sandbox.path_rules.resolution import workspace_directory
 
     provider = get_sandbox_provider()
     archive_name = f".__site_pack_{uuid.uuid4().hex}.tgz"

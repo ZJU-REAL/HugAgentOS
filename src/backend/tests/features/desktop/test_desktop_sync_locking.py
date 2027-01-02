@@ -11,8 +11,8 @@ from sqlalchemy.orm import sessionmaker
 
 from features.desktop.capabilities import registry
 from core.capabilities.reference import cloud_ref
-from core.db.engine import apply_sqlite_concurrency_pragmas
-from core.db.models import ContentBlock, UserShadow, ChatSession
+from core.foundation.db.engine import apply_sqlite_concurrency_pragmas
+from core.foundation.db.models import ContentBlock, UserShadow, ChatSession
 from features.desktop.models import DeviceCapabilityInstallation
 from features.desktop.models import DesktopOutbox
 from features.desktop.observability.sync import install_capture
@@ -99,7 +99,7 @@ def test_sqlite_writer_commits_while_capability_publication_holds_account_lock(
 @pytest.mark.asyncio
 async def test_desktop_authentication_does_not_block_the_event_loop(monkeypatch):
     import asyncio
-    from core.auth import backend
+    from core.foundation.auth import backend
     from starlette.requests import Request
 
     released = threading.Event()
@@ -112,9 +112,9 @@ async def test_desktop_authentication_does_not_block_the_event_loop(monkeypatch)
         progressed.append(released.wait(2))
         return backend.UserContext(user_id="alice", user_center_id="center", username="Alice")
 
-    from core.harness.registry import authentication
-    monkeypatch.setattr(authentication.registration_state(), "claims", lambda request: True)
-    monkeypatch.setattr(authentication.registration_state(), "resolver", authenticate)
+    from core.foundation.harness.registry import host_identity
+    monkeypatch.setattr(host_identity.authentication_state(), "claims", lambda request: True)
+    monkeypatch.setattr(host_identity.authentication_state(), "resolver", authenticate)
     try:
         result = await backend.get_current_user(
             Request({"type": "http", "headers": []}), None

@@ -16,13 +16,10 @@ from agentscope.message import Msg, TextBlock, ThinkingBlock, ToolCallBlock
 from openai.types.chat import ChatCompletion, ChatCompletionChunk
 from openai.types.chat.chat_completion_chunk import ChoiceDelta
 
+from core.models.probing.reasoning_field import autofill_reasoning_field, probe_chat_reasoning_field
+from core.models.probing.target import ProbeTarget
 from core.models.providers.openai_compat import OpenAICompatChatModel
-from core.models.reasoning_fields import (
-    autofill_reasoning_field,
-    chat_reasoning,
-    chat_reasoning_text,
-    probe_chat_reasoning_field,
-)
+from core.models.thinking.reasoning_fields import chat_reasoning, chat_reasoning_text
 from tests.llm.test_openai_provider import make_model
 from tests.llm.test_responses_thinking_stream import EventStream
 
@@ -156,7 +153,7 @@ async def test_probe_names_the_field_thinking_arrives_on(upstream, deltas, statu
     upstream.update(body=_sse(*deltas), status=status)
 
     found = await probe_chat_reasoning_field(
-        base_url="http://up.test/v1/", api_key="k", model_name="deepseek"
+        ProbeTarget("openai_compatible", "http://up.test/v1/", "k", "deepseek")
     )
 
     assert found == expected
@@ -178,11 +175,7 @@ async def test_autofill_probes_only_unrecorded_chat_endpoints(upstream, extra, r
     expected = {**extra, "reasoning_field": recorded} if recorded else dict(extra)
 
     wrote = await autofill_reasoning_field(
-        provider="openai_compatible",
-        base_url="http://up.test/v1",
-        api_key="k",
-        model_name="m",
-        extra=extra,
+        ProbeTarget("openai_compatible", "http://up.test/v1", "k", "m", extra=extra)
     )
 
     assert wrote is bool(recorded)

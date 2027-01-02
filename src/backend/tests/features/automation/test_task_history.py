@@ -5,9 +5,9 @@ from datetime import datetime, timezone
 import pytest
 from sqlalchemy.orm import sessionmaker
 
-from core.db.models import ChatSession, UserShadow
-from core.harness.registry import task_history as registry
-from core.llm.tools import register_task_history_tool
+from core.foundation.db.models import ChatSession, UserShadow
+from core.foundation.harness.registry import reading as registry
+from core.agent.tools.reading.task_history_tool import register_list_task_history
 from features.automation import extension
 from features.automation.models import ScheduledTask, ScheduledTaskRun
 from tests.db_support import file_engine, share_factory
@@ -54,7 +54,7 @@ class World:
 
     async def call(self, *, user_id="u1", chat_id="now", **arguments):
         toolkit = []
-        assert register_task_history_tool(toolkit, user_id=user_id, chat_id=chat_id) is True
+        assert register_list_task_history(toolkit, user_id=user_id, chat_id=chat_id) is True
         (tool,) = toolkit
         assert tool.name == "list_task_history"
         block = (await tool._func(**arguments)).content[0]
@@ -75,7 +75,7 @@ def world(tmp_path, monkeypatch):
 
 def test_without_a_registered_query_no_tool_is_added():
     toolkit = []
-    assert register_task_history_tool(toolkit, user_id="u1", chat_id="now") is False
+    assert register_list_task_history(toolkit, user_id="u1", chat_id="now") is False
     assert toolkit == []
 
 

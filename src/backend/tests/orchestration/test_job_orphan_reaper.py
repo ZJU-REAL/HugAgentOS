@@ -6,22 +6,22 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
 
-import core.jobs.callback as jobs_callback
+import core.jobs.execution.callback as jobs_callback
 import pytest
-from core.db.models import Job
+from core.foundation.db.models import Job
 
 
 def run_reaper():
     async def run():
         owner.bind()
-        return await jr.reap_orphan_jobs()
+        return await job_lifecycle.reap_orphan_jobs()
 
     return asyncio.run(run())
 
 
-import core.jobs.callback as callback
-import core.jobs.owner as owner
-import core.jobs.runtime as jr
+import core.jobs.execution.callback as callback
+import core.jobs.execution.owner as owner
+import core.jobs.lifecycle as job_lifecycle
 
 
 def _seed(Session, job_id: str, *, status: str, quiet_min: float, token: str = "tok") -> None:
@@ -102,7 +102,7 @@ def test_unreachable_callback_refuses_to_start(monkeypatch):
     async def fake_bash(cmd, *, session_id, user_id, timeout=60, sandbox_launch=None):
         return 0, "NONE\n", ""
 
-    monkeypatch.setattr(jobs_callback, "_sbx_bash", fake_bash)
+    monkeypatch.setattr(jobs_callback, "run_bash", fake_bash)
 
     with pytest.raises(RuntimeError) as exc:
         asyncio.run(callback.resolve_callback_base(session_id="s", user_id="u"))
@@ -118,7 +118,7 @@ def test_job_timestamp_defaults_are_timezone_aware():
     断言落在**默认值本身**上而不是落库后读回的值：SQLite 没有带时区的存储类型，读回一律
     是 naive，用它做判据等于什么都没锁。真正决定行为的是写进去的那个值带不带 tzinfo。
     """
-    from core.db.models.job import _utcnow
+    from core.foundation.db.models.job import _utcnow
 
     now = _utcnow()
     assert now.tzinfo is not None

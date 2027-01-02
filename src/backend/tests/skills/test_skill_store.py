@@ -12,18 +12,18 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
-from core.capabilities.constants import SKILL_OWN_MOUNT, SKILL_SHARED_MOUNT
+from core.workspace.files.constants import SKILL_OWN_MOUNT, SKILL_SHARED_MOUNT
 
 SKILL = "---\nname: {name}\ndescription: {desc}\n---\nRun {name}"
 
 
 @pytest.fixture
 def store(tmp_path, monkeypatch):
-    import core.db.engine as dbe
-    from core.db import capability_revision
-    from core.files.storage import factory
-    from core.files.storage.local import LocalStorageBackend
-    from core.capabilities.skills import loader_factory
+    import core.foundation.db.engine as dbe
+    from core.foundation.db.revisions import capability_revision
+    from core.workspace.files.storage import factory
+    from core.workspace.files.storage.local import LocalStorageBackend
+    from core.capabilities.skills.loading import loader_factory
     from core.capabilities.skills.store import hooks, sources
 
     monkeypatch.delenv("HUGAGENT_CAPS_ROOT", raising=False)
@@ -257,7 +257,7 @@ def test_reads_fall_back_to_the_row_while_publication_is_pending(store, monkeypa
 
 
 def test_registration_lists_from_metadata_without_touching_files(store, monkeypatch):
-    from core.capabilities.skills.loader import MultiSourceSkillLoader
+    from core.capabilities.skills.loading.loader import MultiSourceSkillLoader
     from core.capabilities.skills.store import index
 
     add(store, "alpha", desc="frontmatter text", column_desc="admin label", files={"big.bin": "x" * 1000})
@@ -276,8 +276,8 @@ def test_registration_lists_from_metadata_without_touching_files(store, monkeypa
 
 
 def test_view_text_file_serves_published_files_only_to_entitled_users(store, monkeypatch):
-    from core.capabilities.skills.loader import MultiSourceSkillLoader
-    from core.llm.tools.skill_tool import register_sandboxed_view_text_file
+    from core.capabilities.skills.loading.loader import MultiSourceSkillLoader
+    from core.agent.tools.reading.skill_tool import register_view_text_file
 
     add(store, "alpha", files={"scripts/run.py": "print(1)"})
     add(store, "secret", owner="alice", files={"secrets.json": "{}"})
@@ -285,7 +285,7 @@ def test_view_text_file_serves_published_files_only_to_entitled_users(store, mon
 
     def make_view(allowed):
         collected = []
-        register_sandboxed_view_text_file(SimpleNamespace(append=collected.append), allowed,
+        register_view_text_file(SimpleNamespace(append=collected.append), allowed,
                                           MultiSourceSkillLoader(), set(), user_id="bob")
 
         async def call(path):
@@ -307,7 +307,7 @@ def test_view_text_file_serves_published_files_only_to_entitled_users(store, mon
 
 
 def test_local_folders_follow_published_skills(store):
-    from core.capabilities.skills.config import get_sandbox_skills_dir
+    from core.capabilities.skills.local_folders import get_sandbox_skills_dir
     from core.capabilities.skills.store import local, write
 
     add(store, "alpha", files={"a.txt": "a"})
@@ -330,7 +330,7 @@ def test_local_folders_follow_published_skills(store):
 
 def test_visible_links_and_mount_grants(store, monkeypatch):
     from core.capabilities.skills.store import sources
-    from core.files.spaces import mounts
+    from core.workspace.sandbox.spaces import mounts
 
     add(store, "shared-one")
     add(store, "own", owner="alice")
@@ -348,7 +348,7 @@ def test_visible_links_and_mount_grants(store, monkeypatch):
 
 
 def test_link_script_points_view_at_mounts_and_drops_stale_entries(tmp_path):
-    from core.sandbox.providers.opensandbox.skills import _LINK_VIEW
+    from core.workspace.sandbox.providers.opensandbox.skills import _LINK_VIEW
 
     root = tmp_path / "skills"
     (root / "old-folder").mkdir(parents=True)
@@ -391,14 +391,14 @@ def test_kubernetes_sidecar_accepts_read_only_skill_mounts_only(monkeypatch):
 
 
 def test_draft_runs_read_sandbox_paths_through_their_registered_folders(tmp_path):
-    from core.llm.tools.skill_tool import register_sandboxed_view_text_file
+    from core.agent.tools.reading.skill_tool import register_view_text_file
 
     folder = tmp_path / "local" / "alpha"
     folder.mkdir(parents=True)
     (folder / "notes.txt").write_text("registered copy")
     loader = SimpleNamespace(draft_dir=lambda sid: str(tmp_path / "drafts" / sid), capability_run=None)
     collected = []
-    register_sandboxed_view_text_file(SimpleNamespace(append=collected.append), [str(folder)], loader, set())
+    register_view_text_file(SimpleNamespace(append=collected.append), [str(folder)], loader, set())
 
     def read(path):
         result = collected[0](file_path=path)
@@ -410,18 +410,18 @@ def test_draft_runs_read_sandbox_paths_through_their_registered_folders(tmp_path
 
 
 def test_unscoped_turn_may_read_any_entitled_skill_even_with_none_registered(store):
-    from core.capabilities.skills.loader import MultiSourceSkillLoader
+    from core.capabilities.skills.loading.loader import MultiSourceSkillLoader
     from core.capabilities.constants import SKILL_VIEW_ROOT
-    from core.llm.factory.tools.definitions import ToolAssembly
-    from core.llm.factory.tools.skill_registration import skill_registration
+    from core.agent.assembly.scope import AssemblyScope
+    from core.agent.assembly.tools.assembled import AssembledTools
+    from core.agent.assembly.tools.skill_registration import skill_registration
 
     def run(**scope):
         request = SimpleNamespace(enabled_skill_ids=[], disable_tools=False, current_user_id="bob",
                                   project_environment=scope.pop("project", None))
-        dirs, _loader, _ids = asyncio.run(skill_registration(
-            request, _api_scope=scope.get("api"), _eval_scope=None, _log=SimpleNamespace(info=lambda *a: None),
-            _prepared_capabilities=None, loader=MultiSourceSkillLoader(), toolkit=ToolAssembly()))
-        return dirs
+        tools = AssembledTools(loader=MultiSourceSkillLoader())
+        asyncio.run(skill_registration(request, AssemblyScope(api=scope.get("api")), None, tools))
+        return tools.skill_dirs
 
     assert run() == [SKILL_VIEW_ROOT]
     assert run(api=object()) == []

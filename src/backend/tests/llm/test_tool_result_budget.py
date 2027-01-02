@@ -17,10 +17,10 @@ import json
 from agentscope.message import Msg, TextBlock, ToolCallBlock, ToolResultBlock
 from mcp import types
 
-from core.llm.context.adapter import AgentScopeContextAdapter
-from core.llm.context.ir import ContextAssembler
-from core.llm.mcp.results import tool_result
-from core.models.responses import ResponsesReplayFormatter
+from core.agent.context.messages.adapter import AgentScopeContextAdapter
+from core.agent.context.assembler import ContextAssembler
+from core.agent.mcp.results import tool_result
+from core.models.chat.responses import ResponsesReplayFormatter
 from tests.llm.context_test_support import tool_call_item, tool_result_item
 
 # Shape of a real web_fetch result: a JSON envelope around an escaped JSON page.

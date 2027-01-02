@@ -13,9 +13,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from core.sandbox.protocol import ProcessRequest
-from core.sandbox.providers.opensandbox import creation, skills
-from core.sandbox.errors import SandboxError, SandboxConnectError
+from core.workspace.sandbox.protocol import ProcessRequest
+from core.workspace.sandbox.providers.opensandbox import skills
+from core.workspace.sandbox.providers.opensandbox.instances import creation
+from core.workspace.sandbox.errors import SandboxError, SandboxConnectError
 from tests.db_support import share_factory
 
 
@@ -26,7 +27,7 @@ def creator(monkeypatch):
     sandbox = replace(creation.settings.sandbox, cpu="750m", memory="1536Mi")
     monkeypatch.setattr(creation, "settings", replace(creation.settings, sandbox=sandbox))
     monkeypatch.setattr(creation, "credential_mounts", lambda _: [])
-    host = creation._OpenSandboxCreationMixin()
+    host = creation.CreationMixin()
     host._make_config = lambda: "native-config"
     host._session_expiry_s = lambda: 600
     host._additional_workspace_mounts = AsyncMock(
@@ -76,7 +77,7 @@ async def test_kubernetes_creation_refuses_what_it_cannot_honour(
 
 @pytest.fixture
 def shared_state(monkeypatch):
-    from core.infra import ephemeral
+    from core.foundation.infra import ephemeral
     state = ephemeral.LocalEphemeralState()
     monkeypatch.setattr(ephemeral, "get_ephemeral_state", lambda: state)
     return state
@@ -93,14 +94,14 @@ def _sandbox(write_file=None):
 @pytest.fixture
 def publication(tmp_path, monkeypatch, shared_state):
     from core.capabilities.skills.store import local as publication
-    from core.capabilities.catalog import api
+    from core.capabilities.catalog import loader
     view = tmp_path / "alice"
     view.mkdir()
     monkeypatch.setattr(skills, "_database_visible", lambda names, user: set(names))
     monkeypatch.setattr(publication, "publication_lock", nullcontext)
     monkeypatch.setattr(publication, "_synced", {})
     monkeypatch.setattr(publication, "materialize_local", lambda user: view if user == "alice" else tmp_path / "other")
-    monkeypatch.setattr(api, "get_catalog", lambda **kw: {"skills": [{"id": "disabled", "enabled": False}]})
+    monkeypatch.setattr(loader, "load_catalog", lambda **kw: {"skills": [{"id": "disabled", "enabled": False}]})
     package = view / "selected"
     package.mkdir()
     (package / "SKILL.md").write_text("selected instructions")
@@ -194,14 +195,14 @@ async def test_concurrent_staging_is_serialized_per_sandbox(publication):
 
 async def test_command_routes_skills_by_mount_mode(monkeypatch):
     """Mounted deployments only relink the view; Kubernetes ``sync`` copies; API keys get neither."""
-    from core.sandbox.providers.opensandbox.execution import _OpenSandboxExecMixin
+    import core.workspace.sandbox.providers.opensandbox.execution as execution
     stage, link = AsyncMock(), AsyncMock()
-    monkeypatch.setattr(skills, "stage_skill_view", stage)
-    monkeypatch.setattr(skills, "link_skill_view", link)
+    monkeypatch.setattr(execution, "stage_skill_view", stage)
+    monkeypatch.setattr(execution, "link_skill_view", link)
     monkeypatch.delenv("HUGAGENT_CAPS_ROOT", raising=False)
-    from core.files.spaces import transport
+    from core.workspace.sandbox.spaces import transport
     monkeypatch.setattr(transport, "get_space_transport", lambda: SimpleNamespace(before_use=AsyncMock()))
-    host = _OpenSandboxExecMixin()
+    host = execution.ExecutionMixin()
     host._persistent_setup = AsyncMock()
     host._sync_inputs_to_sandbox = AsyncMock()
     session = SimpleNamespace(sandbox=object())
@@ -225,7 +226,7 @@ async def test_command_routes_skills_by_mount_mode(monkeypatch):
 def test_installed_view_follows_the_publication_and_never_a_sandbox_symlink(
     publication, tmp_path, monkeypatch
 ):
-    from core.capabilities.catalog import api
+    from core.capabilities.catalog import loader
 
     root, outside = tmp_path / "sandbox" / "skills", tmp_path / "unrelated"
     (root / "deleted").mkdir(parents=True)
@@ -255,7 +256,7 @@ def test_installed_view_follows_the_publication_and_never_a_sandbox_symlink(
     assert run_skill() == "updated"
     # Even a command with no skill path now synchronizes an empty/revoked view.
     revoked = {"skills": [{"id": "selected", "enabled": False}]}
-    monkeypatch.setattr(api, "get_catalog", lambda **kw: revoked)
+    monkeypatch.setattr(loader, "load_catalog", lambda **kw: revoked)
     synchronize()
     assert list(root.iterdir()) == []
     assert (outside / "keep").read_text() == "keep"
@@ -263,7 +264,7 @@ def test_installed_view_follows_the_publication_and_never_a_sandbox_symlink(
 
 def test_database_enablement_owner_and_dependency_are_checked_without_cache(db_session, monkeypatch):
     from sqlalchemy.orm import sessionmaker
-    from core.db.models import AdminSkill
+    from core.foundation.db.models import AdminSkill
     share_factory(monkeypatch, sessionmaker(bind=db_session.get_bind()))
     row = AdminSkill(
         skill_id="view-native-test",
@@ -286,7 +287,7 @@ def test_database_enablement_owner_and_dependency_are_checked_without_cache(db_s
 
 
 def test_kubernetes_rejects_desktop_cached_publication_instead_of_reusing_it(monkeypatch):
-    from core.harness.registry import run_capabilities
+    from core.foundation.harness.registry import run_capabilities
     monkeypatch.setattr(run_capabilities, "has_run_capabilities", lambda: True)
     with pytest.raises(SandboxError, match="desktop capability publication"):
         skills._view_files("alice")

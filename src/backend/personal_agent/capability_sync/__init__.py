@@ -35,7 +35,7 @@ def request_all():
 
 def install():
     """Called from the extension's setup(): resync after skill and plugin changes."""
-    from core.harness.registry.cache_invalidation import cache_invalidators
+    from core.foundation.harness.registry.cache_invalidation import cache_invalidators
     cache_invalidators().register("after_skill_refresh", "personal_agent_capability_sync", request_all)
 
 
@@ -51,7 +51,7 @@ def start():
 
 def _check_all():
     from sqlalchemy import select
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
     from personal_agent.models import PersonalAgent
     try:
         with SessionLocal() as db:

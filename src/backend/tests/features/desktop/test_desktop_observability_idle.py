@@ -8,7 +8,7 @@ import httpx
 import pytest
 from sqlalchemy import create_engine, update
 
-from core.db.models import ChatSession
+from core.foundation.db.models import ChatSession
 from features.desktop.bridge import client_state as bridge_client_state
 from features.desktop.models import DesktopOutbox
 from features.desktop.observability import sync

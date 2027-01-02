@@ -1,4 +1,4 @@
-"""智能路由的运行时：识别请求复用主请求前缀、模型选择、用量记账、prepare_main 接线。"""
+"""智能路由的运行时：识别请求复用主请求前缀、模型选择、用量记账、主流程接线。"""
 
 from __future__ import annotations
 
@@ -8,10 +8,12 @@ from types import SimpleNamespace
 import pytest
 from agentscope.message import SystemMsg, TextBlock
 
-from core.agent_runtime import intent_routing, runner, targets
-from core.chat import mode_route_decision as decision
-from core.chat import mode_router
-from core.llm.runtime import stream_loop
+from core.agent.turn.preparation import intent_routing
+from core.agent.turn import main_turn as runner
+from core.agent.turn.preparation import targets
+from core.chat.modes import route_decision as decision
+from core.chat.modes import router as mode_router
+from core.agent.loop.streaming import stream_loop
 from tests.orchestration.conftest import stub_turn_runtime
 
 TOOLS = [{"type": "function", "function": {"name": "internet_search", "parameters": {}}}]
@@ -87,7 +89,7 @@ class FakeModel:
 
 @pytest.fixture
 def usage_log(monkeypatch):
-    from core.harness import usage
+    from core.foundation.harness import usage
 
     recorded = []
 
@@ -114,7 +116,7 @@ async def test_call_returns_text_and_bills_the_intent_router_role(usage_log):
 
 @pytest.mark.asyncio
 async def test_routing_model_follows_main_model_unless_role_assigned(monkeypatch):
-    from core.llm.runtime import model_cache
+    from core.agent.loop import model_cache
     from core.models import config as config_module
 
     picked = []
@@ -154,16 +156,16 @@ def test_fit_window_drops_oldest_history_for_a_small_model():
     assert out[1].get_text_content() != messages[1].get_text_content()  # oldest went first
 
 
-# ── prepare_main 接线 ─────────────────────────────────────────────────────
+# ── 主流程接线 ─────────────────────────────────────────────────────
 
 
 @pytest.fixture
 def runtime(monkeypatch):
     observed = SimpleNamespace(created=0, closed_clients=0, specs=[], persisted=[])
 
-    async def create(**kwargs):
+    async def create(request, inputs=None):
         observed.created += 1
-        return SimpleNamespace(state=SimpleNamespace(ontology_runtime=kwargs["ontology_runtime"]),
+        return SimpleNamespace(state=SimpleNamespace(ontology_runtime=request.ontology_runtime),
                                model=None), [f"client{observed.created}"]
 
     class Adapter:
@@ -189,11 +191,11 @@ def runtime(monkeypatch):
     async def close_clients(clients):
         observed.closed_clients += 1
 
-    from core.llm.mcp import manager
+    from core.agent.mcp import cleanup
 
-    monkeypatch.setattr(manager, "close_clients", close_clients)
+    monkeypatch.setattr(cleanup, "close_clients", close_clients)
     stub_turn_runtime(monkeypatch, create_agent=create, adapter=Adapter)
-    monkeypatch.setattr(targets, "_resolve_mode_spec", resolve_spec)
+    monkeypatch.setattr(targets, "resolve_mode_spec", resolve_spec)
     monkeypatch.setattr(mode_router, "persist_route",
                         lambda run_id, owner, result, tool_id: observed.persisted.append(result))
     return observed

@@ -9,8 +9,8 @@ from dataclasses import dataclass, field, replace
 
 from sqlalchemy import select
 
-from core.db.models import ChatMessage
-from core.db.repository.chat import ChatMessageRepository
+from core.foundation.db.models import ChatMessage
+from core.foundation.db.repository.chat import ChatMessageRepository
 from personal_agent.conversation.router import kinds
 from personal_agent.models import PersonalMessageInbox
 from personal_agent.tasks import task_ops

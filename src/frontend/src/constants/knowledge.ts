@@ -24,5 +24,5 @@ export const KB_PAGE_SIZE = 20;
 
 // ── 路径与文件名 ──
 
-/** 知识库上传允许的扩展名（input accept）；后端校验见 core/files/content/file_validation.py。 消费方：admin/knowledge/KbUpload、kb/KbDocuments。 */
+/** 知识库上传允许的扩展名（input accept）；后端校验见 core/workspace/files/content/file_validation.py。 消费方：admin/knowledge/KbUpload、kb/KbDocuments。 */
 export const KB_UPLOAD_TYPES = '.pdf,.docx,.doc,.wps,.txt,.md,.csv,.json,.xlsx,.xls,.et,.dps,.png,.jpg,.jpeg,.webp,.gif';

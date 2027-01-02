@@ -4,8 +4,8 @@ import json
 import httpx
 import pytest
 from agentscope.message import Msg, TextBlock
-from core.db.models import ModelProvider
-from core.models.chat_models import build_model_for_mode
+from core.foundation.db.models import ModelProvider
+from core.models.chat.factory import build_model_for_mode
 from core.models.config import ResolvedModelConfig
 from core.models.providers.registry import validate_payload
 from core.models.selection import list_user_selectable_models
@@ -54,7 +54,7 @@ async def test_responses_sends_configured_mapping_and_valid_default(monkeypatch,
 
     # The model binds its SDK client to the shared transport at construction.
     client = httpx.AsyncClient(transport=httpx.MockTransport(handle))
-    monkeypatch.setattr("core.models.chat_models._make_http_client", lambda *a, **k: client)
+    monkeypatch.setattr("core.models.chat.factory.pooled_client", lambda *a, **k: client)
     model = build_model_for_mode(cfg, mode=mode, stream=False)
     try:
         await model._call_api(

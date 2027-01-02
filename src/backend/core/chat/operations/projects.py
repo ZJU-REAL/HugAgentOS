@@ -1,12 +1,12 @@
 """Shared projects operations; callers supply authenticated identity."""
 
-from core.auth.edition import ProjectAccessInfo
+from core.foundation.auth.edition import ProjectAccessInfo
 
-from core.infra.responses import paginated_response, success_response
+from core.foundation.infra.responses import paginated_response, success_response
 
-from core.projects.files import ProjectFileService
+from core.workspace.projects.capacity import capacity_limit, capacity_used
 
-from core.projects.edition import ProjectService
+from core.workspace.projects.edition import ProjectService
 
 from fastapi import HTTPException
 
@@ -30,9 +30,8 @@ def get_project(access=None, db=None):
     )
     if data is None:
         raise HTTPException(status_code=404, detail="项目不存在")
-    pf_svc = ProjectFileService(db)
-    data["capacity_used"] = pf_svc.capacity_used(access.project)
-    data["capacity_limit"] = pf_svc.capacity_limit()
+    data["capacity_used"] = capacity_used(db, access.project)
+    data["capacity_limit"] = capacity_limit()
     return success_response(data=data)
 
 

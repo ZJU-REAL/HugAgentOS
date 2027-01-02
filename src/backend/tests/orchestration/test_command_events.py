@@ -7,16 +7,16 @@ import subprocess
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import core.chat.runtime.admission as admission
-import core.sandbox.commands.events as commands_events
-import core.sandbox.commands.events as events
-import core.sandbox.commands.notifications as notifications
-import core.sandbox.commands.subscription as commands_subscription
-import core.sandbox.commands.subscription as subscription
+import core.chat.worker.launch as admission
+import core.workspace.sandbox.commands.events as commands_events
+import core.workspace.sandbox.commands.events as events
+import core.chat.worker.command_wakeup as notifications
+import core.workspace.sandbox.commands.subscription as commands_subscription
+import core.workspace.sandbox.commands.subscription as subscription
 import pytest
-from core.db import models
-from core.chat.sequencer import ChatSequencer
-from core.sandbox.commands import delivery, store
+from core.foundation.db import models
+from core.chat.admission.sequencer import ChatSequencer
+from core.workspace.sandbox.commands import delivery, store
 from fastapi import HTTPException
 from tests.redis_support import redis_server_binary
 from redis.asyncio import Redis
@@ -140,10 +140,10 @@ async def test_publish_failure_retries_without_starting_run_again(command_db, mo
     row = store.create(request(), "c", source_id)
     store.attach(row["task_id"], "owner", {"status":"running","session_id":"p"}, None)
     store.collect(row["task_id"], "owner", {"status":"exited","exit_code":0})
-    run_id = delivery.prepare([store.snapshot(row["task_id"])], "dispatcher")
+    run_id = notifications.prepare([store.snapshot(row["task_id"])], "dispatcher")
     starts = []
-    async def start_run(**kwargs):
-        starts.append(kwargs)
+    async def start_run(run, turn_input):
+        starts.append(run)
         with command_db() as db:
             db.get(models.ChatRun, run_id).recovery_snapshot = {"kind":"chat","worker_args":{}}
             db.commit()
@@ -151,7 +151,7 @@ async def test_publish_failure_retries_without_starting_run_again(command_db, mo
         # published. That read must not cancel the accepted delivery.
         assert store.read(row["task_id"], "u", "c")["status"] == "exited"
         assert store.snapshot(row["task_id"])["notice_status"] == "reserved"
-    monkeypatch.setattr(admission, "start_run", start_run)
+    monkeypatch.setattr(notifications, "start_run", start_run)
     publisher = SimpleNamespace(publish=AsyncMock(side_effect=[RuntimeError("Redis down"), None]))
     monkeypatch.setattr(commands_events, "get_command_events", lambda: publisher)
     with pytest.raises(RuntimeError, match="Redis down"):

@@ -3,7 +3,7 @@
 
 def test_generated_ce_exports_all_device_capability_models():
     import features.desktop.models as models
-    from core.db.engine import Base
+    from core.foundation.db.engine import Base
 
     expected = {
         "DeviceCapabilityInstallation": "device_capability_installations",

@@ -1,6 +1,7 @@
 import type { ChatItem, ReferencableChat } from '../types';
 import type { EditionChatDetailFields } from '../editionModelTypes';
 import { apiRequest, authFetch, chatTargetHeaders, type CreateSessionRequest, getApiUrl, isHybridDual, isLocalChat, isLocalProject, type JsonObject, type PaginatedData, registerLocalChat, type SessionListResponse, toChatItem, toTimestamp, unwrapData, type UpdateSessionRequest, apiDelete, apiGet, apiPatch, apiPost, apiPut, withQuery } from './core';
+import { t } from '../i18n';
 
 export async function listSessions(
   page: number = 1, pageSize: number = 50, options: { background?: boolean } = {},
@@ -108,6 +109,16 @@ export async function updateSession(chatId: string, data: UpdateSessionRequest):
     favorite: Boolean(payload.favorite),
     pinned: Boolean(payload.pinned),
   };
+}
+
+/** 把会话移到另一个项目（null = 不放进任何项目），聊天记录不变，下一轮起按新项目运行。 */
+export async function moveSessionToProject(chatId: string, projectId: string | null): Promise<void> {
+  const local = isLocalChat(chatId);
+  const saved = await apiPatch<JsonObject>(`/v1/chats/${chatId}`, { project_id: projectId }, local ? 'local' : undefined);
+  // 旧版本机服务会忽略这个字段并照样返回成功。
+  if ((saved.project_id ?? null) !== projectId) throw new Error(t('当前服务版本不支持移动对话，请先更新'));
+  // 离开本机项目后，这段对话仍在本机运行。
+  if (local) registerLocalChat(chatId);
 }
 
 /** 侧边栏手动拖拽顺序（chat_id 序列，空数组＝按默认「置顶 + 最近更新」排）。

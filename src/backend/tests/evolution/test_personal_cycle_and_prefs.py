@@ -1,16 +1,20 @@
 """Personal evolution scope, edition gating, and fine-grained preferences."""
 
-import builtins
-import sys
+from types import SimpleNamespace
 
 import pytest
-
-from core.db.models.evolution import EvolutionEpisode, EvolutionTraceEvent
+from core.evolution import edition
+from core.evolution import prefs as PF
 from core.evolution.constants import ONTOLOGY_NONE, ONTOLOGY_SPECIFIC
-from core.evolution.cycle import candidate_records
 from core.evolution.cycle import loop as loop_module
-from core.evolution.profiles import personal as PE
-from core.evolution.profiles import prefs as PF
+from core.evolution.cycle import personal as PE
+from core.evolution.cycle.candidates import records as candidate_records
+from core.evolution.ir import EvolutionIR
+from core.foundation.db.models.evolution import (
+    EvolutionCandidate,
+    EvolutionEpisode,
+    EvolutionTraceEvent,
+)
 
 
 def _episodes(db, user, count, tools):
@@ -40,6 +44,17 @@ def _episodes(db, user, count, tools):
     db.commit()
 
 
+def test_domain_packs_are_offered_by_name(memory_sessions):
+    from core.foundation.db.models import OntologyPack
+
+    with memory_sessions() as db:
+        db.add(OntologyPack(pack_id="fin-risk", name="财务风控", domain="finance"))
+        db.commit()
+    assert edition.available_ontology_packs() == [
+        {"pack_id": "fin-risk", "name": "财务风控", "active": False}
+    ]
+
+
 def test_a_personal_cycle_cannot_see_another_users_episodes(db):
     _episodes(db, "alice", 4, ["a", "b"])
     _episodes(db, "bob", 9, ["x", "y"])
@@ -50,31 +65,60 @@ def test_a_personal_cycle_cannot_see_another_users_episodes(db):
 
 def test_a_disabled_user_produces_no_candidates(db, monkeypatch):
     _episodes(db, "alice", 5, ["a", "b"])
-    monkeypatch.setattr(PF, "resolve_prefs", lambda uid: {"enabled": False})
+    monkeypatch.setattr(PE, "resolve_prefs", lambda uid: {"enabled": False})
     assert PE.run_personal_cycle("alice")["skipped"] == "evolution_disabled_for_user"
 
 
+def _skill_ir(support):
+    rule = {
+        "before": "a",
+        "after": "b",
+        "support": support,
+        "contexts": 1,
+        "validated_in": ["report"],
+        "contradicted_in": [],
+    }
+    return EvolutionIR(
+        target_kind="skill",
+        target_asset_id="u1",
+        base_version="v0",
+        operation="new",
+        changes=[{"tool_sequence": ["a", "b"], "ordering_constraints": [rule]}],
+    )
+
+
+def _file(ir):
+    return candidate_records.persist_candidate(
+        ir, credit={}, proposer="personal:alice", evidence_refs=[]
+    )
+
+
+def test_a_pattern_seen_again_does_not_queue_the_same_suggestion_twice(db):
+    first = _file(_skill_ir(3))
+    assert first and _file(_skill_ir(4)) == first
+    assert db.query(EvolutionCandidate).count() == 1
+
+
+def test_a_suggestion_filed_under_the_old_checksum_is_still_recognised(db):
+    first = _file(_skill_ir(3))
+    db.query(EvolutionCandidate).update({"change_checksum": "covered-the-counts"})
+    db.commit()
+    assert _file(_skill_ir(4)) == first
+
+
 def test_cross_user_mining_is_skipped_without_the_entitlement(monkeypatch):
-    monkeypatch.setattr(candidate_records, "cross_user_mining_available", lambda: False)
+    monkeypatch.setattr(loop_module, "cross_user_mining_available", lambda: False)
     report = loop_module.run_evolution_cycle(limit=10)
     assert report["skipped"] == "cross_user_mining_requires_enterprise"
     assert report["candidates"] == []
 
 
-def test_a_missing_licensing_module_reads_as_community(monkeypatch):
-    real_import = builtins.__import__
+def test_an_unreadable_license_reads_as_personal_mining_only(monkeypatch):
+    def broken(_self, _feature):
+        raise RuntimeError("license file unreadable")
 
-    def blocked(name, *args, **kwargs):
-        if name.startswith("edition_ee"):
-            raise ImportError("no edition_ee in community tree")
-        return real_import(name, *args, **kwargs)
-
-    # Evict just the modules the check imports: a cached one would never reach
-    # ``__import__``, and evicting all of edition_ee would re-register its tables.
-    for name in ("edition_ee.licensing.features", "edition_ee.licensing.manager"):
-        monkeypatch.delitem(sys.modules, name, raising=False)
-    monkeypatch.setattr(builtins, "__import__", blocked)
-    assert candidate_records.cross_user_mining_available() is False
+    monkeypatch.setattr("edition_ee.licensing.manager.license_manager", SimpleNamespace(has=broken))
+    assert edition.cross_user_mining_available() is False
 
 
 @pytest.mark.parametrize(

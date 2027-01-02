@@ -3,8 +3,8 @@
 import threading
 
 import pytest
-from core.config.store import system_config
-from core.config.store.system_config import SystemConfigService
+from core.foundation.config.store import system_config
+from core.foundation.config.store.system_config import SystemConfigService
 
 
 class _Store:

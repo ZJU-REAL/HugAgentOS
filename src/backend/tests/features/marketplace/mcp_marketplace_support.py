@@ -7,10 +7,11 @@ from pathlib import Path
 import pytest
 from sqlalchemy.orm import sessionmaker
 
-from core.capabilities.mcp import oauth
-from core.capabilities.mcp.management import encrypt_mcp_headers, tool_snapshot_hash
-from core.db.engine import Base
-from core.db.models import AdminMcpServer
+from core.capabilities.mcp.oauth import install_flow as oauth
+from core.capabilities.mcp.tool_metadata import tool_snapshot_hash
+from core.capabilities.mcp.connection import encrypt_mcp_headers
+from core.foundation.db.engine import Base
+from core.foundation.db.models import AdminMcpServer
 from features.marketplace import (
     mcp_administration,
     mcp_installation,

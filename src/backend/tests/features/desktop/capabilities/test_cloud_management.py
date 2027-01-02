@@ -4,10 +4,10 @@ from contextlib import contextmanager
 
 import pytest
 from core.capabilities.plugins import management as plugin_service
-from core.capabilities.plugins.management import bundle_upgrade as manager_bundle_upgrade, cloud as management, projection as plugin_projection
-from core.db.engine import Base
-from core.db.models import AdminMcpServer, AdminSkill, Artifact, InstalledPlugin
-from core.files.storage.local import LocalStorageBackend
+from core.capabilities.plugins.management import bundle_upgrade as manager_bundle_upgrade, cloud as management, change_effects
+from core.foundation.db.engine import Base
+from core.foundation.db.models import AdminMcpServer, AdminSkill, Artifact, InstalledPlugin
+from core.workspace.files.storage.local import LocalStorageBackend
 from features.desktop.capability import workcopies as copies
 from tests.features.desktop.capabilities._cloud_identity import skill_md, zip_files
 
@@ -76,7 +76,7 @@ def test_cloud_artifact_owned_bytes_reach_installer(cloud_db, tmp_path, monkeypa
     monkeypatch.setenv("STORAGE_PATH", str(tmp_path / "storage"))
     storage = LocalStorageBackend()
     storage.upload_bytes(payload, "packages/skill.zip")
-    monkeypatch.setattr("core.files.storage.get_storage", lambda: storage)
+    monkeypatch.setattr("core.workspace.files.storage.get_storage", lambda: storage)
     with cloud_db() as db:
         db.add(Artifact(
             artifact_id="owned-package", user_id="owner", type="other", title="Package",
@@ -91,8 +91,8 @@ def test_cloud_artifact_owned_bytes_reach_installer(cloud_db, tmp_path, monkeypa
 
 
 def test_official_manager_upgrade_replaces_retired_tools(cloud_db, monkeypatch):
-    monkeypatch.setattr(plugin_projection, "refresh_after_change", lambda *_: None)
-    monkeypatch.setattr("core.harness.registry.run_capabilities.has_run_capabilities", lambda: False)
+    monkeypatch.setattr(change_effects, "refresh_after_change", lambda *_: None)
+    monkeypatch.setattr("core.foundation.harness.registry.run_capabilities.has_run_capabilities", lambda: False)
     with cloud_db() as db:
         plugin_service.install_plugin(db, "skill-manager", owner_user_id="owner")
         db.query(InstalledPlugin).filter_by(slug="skill-manager").one().version = "1.0.0"

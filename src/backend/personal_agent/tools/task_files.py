@@ -7,8 +7,8 @@ import asyncio
 
 import personal_agent.workspace.files as _pa_files
 from agentscope.tool._response import ToolChunk
-from core.db.engine import SessionLocal
-from core.db.threads import run_db
+from core.foundation.db.engine import SessionLocal
+from core.foundation.db.threads import run_db
 from personal_agent.computer.sandbox import get_personal_sandbox_provider
 from personal_agent.constants import DREAMS_FILE, JOURNAL_DIR, WRITER_ONLINE
 from personal_agent.identity.capabilities import platform_synced

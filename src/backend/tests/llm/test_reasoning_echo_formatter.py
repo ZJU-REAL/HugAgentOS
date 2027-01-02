@@ -9,8 +9,8 @@ import pytest
 from agentscope.formatter import OpenAIChatFormatter
 from agentscope.message import Msg, TextBlock, ThinkingBlock, ToolCallBlock, ToolResultBlock
 
-from core.models.chat_models import ReasoningEchoChatFormatter
-from core.models.responses import ResponsesReplayFormatter
+from core.models.chat.factory import ReasoningEchoChatFormatter
+from core.models.chat.responses import ResponsesReplayFormatter
 from tests.llm.test_openai_provider import make_model
 
 

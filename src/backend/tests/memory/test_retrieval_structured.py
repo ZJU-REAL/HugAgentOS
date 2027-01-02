@@ -2,7 +2,7 @@
 
 import pytest
 
-from core.memory.retrieval_types import (
+from core.memory.recall.types import (
     MemoryRetrievalResult,
     RetrievedRelation,
     build_memory_item,
@@ -76,8 +76,8 @@ def test_relation_ref_shadow_records_the_graph_relation_id(monkeypatch):
     """
     from sqlalchemy.orm import sessionmaker
 
-    import core.memory.ref_shadow as RS
-    from core.db.models import MemoryRefShadow
+    import core.memory.recall.ref_shadow as RS
+    from core.foundation.db.models import MemoryRefShadow
 
     engine = memory_engine(tables=[MemoryRefShadow.__table__])
     factory = sessionmaker(bind=engine)
@@ -107,8 +107,8 @@ def test_two_turns_surfacing_the_same_new_memory_both_count(monkeypatch):
     """The other turn stores a shared memory first; this turn's other memories must not be dropped."""
     from sqlalchemy.orm import sessionmaker
 
-    import core.memory.ref_shadow as RS
-    from core.db.models import MemoryRefShadow
+    import core.memory.recall.ref_shadow as RS
+    from core.foundation.db.models import MemoryRefShadow
 
     factory = sessionmaker(bind=memory_engine(tables=[MemoryRefShadow.__table__]))
     monkeypatch.setattr(RS, "SessionLocal", factory)
@@ -119,18 +119,18 @@ def test_two_turns_surfacing_the_same_new_memory_both_count(monkeypatch):
         ))
 
     RS.record_retrieved_refs(found(("m1", "shared")), user_id="u1")
-    refs = RS.record_retrieved_refs(found(("m1-renumbered", "shared"), ("m2", "own")), user_id="u1", episode_id="e")
+    refs = RS.record_retrieved_refs(found(("m1-renumbered", "shared"), ("m2", "own")), user_id="u1")
     assert len(refs) == 2
     with factory() as db:
-        rows = {row.external_id: (row.seen_count, row.first_seen_episode_id) for row in db.query(MemoryRefShadow)}
-    assert rows == {"m1-renumbered": (2, "e"), "m2": (1, "e")}
+        rows = {row.external_id: row.seen_count for row in db.query(MemoryRefShadow)}
+    assert rows == {"m1-renumbered": 2, "m2": 1}
 
 
 # ── Content hash / ref stability ─────────────────────────────────────────────
 
 
 def test_ref_id_is_stable_across_external_id_churn():
-    from core.memory.ref_shadow import build_ref_id
+    from core.memory.recall.ref_shadow import build_ref_id
 
     # Same content, same user, same workspace → same ref, regardless of what the
     # external store calls it today. This is the whole point of the shadow map.

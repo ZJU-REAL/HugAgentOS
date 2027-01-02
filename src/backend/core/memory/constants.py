@@ -14,17 +14,16 @@ from typing import Dict
 
 # ── Vocabularies ─────────────────────────────────────────────────────────────
 
-# Retrieval layers of a memory hit. ``LAYER_GRAPH`` is also the graph layer of
-# the evolution evidence pack. Not the ``L1/L2/L3`` turn-card layers, which live
-# in extractors/writers.
-LAYER_FACT = "fact"  # retrieval_types, weights, evolution episode_views / memory_candidates / memory_scan
-LAYER_GRAPH = "graph"  # retrieval_types, ref_shadow (persisted layer), evolution episode_views / evidence_resolver
+# Retrieval layers of a memory hit; ``graph`` is also the graph layer of the evolution evidence
+# pack. Not the ``L1/L2/L3`` turn-card layers, which live in writing/writers.
+LAYER_FACT = "fact"  # recall/types, weights, evolution episode_views and memory candidates
+LAYER_GRAPH = "graph"  # recall/types, ref_shadow (persisted layer), evolution evidence pack
 
 # Weight-ledger operations and statuses (``evolution_memory_ops`` rows).
-OP_REWEIGHT = "reweight"  # weights, evolution memory_ops / memory_findings / memory_apply
-OP_SUPERSEDE = "supersede"  # weights, evolution memory_apply
-STATUS_APPLIED = "applied"  # weights, evolution memory_apply
-STATUS_REVERTED = "reverted"  # weights, evolution memory_apply
+OP_REWEIGHT = "reweight"  # weights, evolution findings and release memory_ops
+OP_SUPERSEDE = "supersede"  # weights, evolution release memory_ops
+STATUS_APPLIED = "applied"  # weights, evolution release memory_ops
+STATUS_REVERTED = "reverted"  # weights, evolution release memory_ops
 
 # Outbox effect statuses after which an effect is never retried.
 OUTBOX_TERMINAL_STATUSES = {"succeeded", "quarantined"}  # outbox/worker, outbox/settlement
@@ -42,10 +41,10 @@ PREDICATE_LABELS: Dict[str, str] = {
     "produces": "产出",
     "constrained_by": "受约束于",
     "related_to": "关联",
-}  # graph_contract, extractors/graph
+}  # graph/contract, writing/extractors/graph
 
 # ── Paths and names ──────────────────────────────────────────────────────────
 
 # Vector collection (Milvus) / table (pgvector) holding L2 memories; migration
 # scripts and runtime share it, so renaming it orphans stored vectors.
-MEMORY_COLLECTION_NAME = "hugagent_memories"  # backend, pgvector_store
+MEMORY_COLLECTION_NAME = "hugagent_memories"  # vector client, pgvector

@@ -3,7 +3,7 @@ from datetime import timedelta
 
 import pytest
 
-from core.infra.time import utc_now
+from core.foundation.infra.time import utc_now
 from features.automation.api.automations import router
 from features.automation.models import ScheduledTask, ScheduledTaskRun
 from features.automation.service import AutomationService

@@ -5,8 +5,8 @@ import pytest
 
 from core.capabilities.catalog.overrides import CatalogService
 from core.capabilities.catalog.resolver import _merge_kind
-from core.db.models import AdminMcpServer
-from core.infra.exceptions import ResourceNotFoundError
+from core.foundation.db.models import AdminMcpServer
+from core.foundation.infra.exceptions import ResourceNotFoundError
 from features.marketplace import mcp_org, mcp_listing
 from features.marketplace.models import McpMarketInstallation
 from tests.features.marketplace.mcp_marketplace_support import (

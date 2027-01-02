@@ -5,7 +5,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from core.harness.capability_errors import CloudUnavailable, PackageMissing
+from core.foundation.harness.capability_errors import CloudUnavailable, PackageMissing
 from features.desktop.bridge import cloud_http
 
 URL = "https://cloud.example/api/v1/desktop/capability/manifest"

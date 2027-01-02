@@ -10,14 +10,15 @@ from datetime import timedelta
 from contextlib import asynccontextmanager
 from pathlib import Path
 from sqlalchemy import select
-from core.db.engine import SessionLocal
-from core.sandbox.providers.opensandbox.provider import OpenSandboxProvider
-from core.sandbox.providers.opensandbox.models import SandboxSessionRecord as _Session
-from core.sandbox.constants import EXECD_TOKEN_ENV, EXECD_TOKEN_HEADER
-from core.sandbox.errors import SandboxError
+from core.foundation.db.engine import SessionLocal
+from core.workspace.sandbox.providers.base import ProviderDefaults
+from core.workspace.sandbox.providers.opensandbox.provider import OpenSandboxProvider
+from core.workspace.sandbox.providers.opensandbox.models import SandboxSessionRecord as _Session
+from core.workspace.sandbox.constants import EXECD_TOKEN_ENV, EXECD_TOKEN_HEADER
+from core.workspace.sandbox.errors import SandboxError
 from personal_agent.models import PersonalAgent
-from core.db.threads import off_loop, run_db, run_in_session
-from core.config.personal_agent_settings import personal_agent_settings
+from core.foundation.db.threads import off_loop, run_db, run_in_session
+from core.foundation.config.personal_agent_settings import personal_agent_settings
 from personal_agent.constants import DESKTOP_HOME, FILE_MAX_BYTES, SANDBOX_PYTHON
 
 # A computer confirmed alive this recently is used without asking the controller again: every
@@ -36,7 +37,7 @@ async def install_once(provider, box, uid, name, digest, command, session=None):
     """Run a root install command once per computer and asset version. Concurrent callers wait."""
     import secrets
     from opensandbox.models.execd import RunCommandOpts
-    from core.infra.ephemeral import get_ephemeral_state
+    from core.foundation.infra.ephemeral import get_ephemeral_state
     session = session or await provider._get_or_create_session(box, uid)
     state = get_ephemeral_state()
     ready = "pa:" + name + "-ready:" + session.sandbox.id
@@ -73,7 +74,7 @@ class PersonalSandboxProvider(OpenSandboxProvider):
 
     def _sandbox_admission(self):
         """Computers live on their own controller, so they have their own capacity ledger."""
-        from core.sandbox.providers.opensandbox.admission import admission_for
+        from core.workspace.sandbox.providers.opensandbox.capacity.admission import admission_for
         domain, _ = controller()
         return admission_for(domain, limit=personal_agent_settings().sandbox_max_total, config_factory=self._make_config)
 
@@ -84,7 +85,7 @@ class PersonalSandboxProvider(OpenSandboxProvider):
 
     def _computer_config(self, ident):
         import secrets
-        from core.infra.crypto import decrypt_secret, encrypt_secret
+        from core.foundation.infra.crypto import decrypt_secret, encrypt_secret
         with SessionLocal() as db:
             stored = db.scalar(select(PersonalAgent.execd_secret_enc).where(PersonalAgent.id == ident))
             if not stored:
@@ -194,7 +195,7 @@ class PersonalSandboxProvider(OpenSandboxProvider):
         attachments. An instance created when it still did is replaced, since its mounts
         no longer follow permission changes; the workspace lives on the volume.
         """
-        from core.files.constants import MOUNT_REVISION_TAG
+        from core.workspace.files.constants import MOUNT_REVISION_TAG
         info = await sandbox.get_info()
         if MOUNT_REVISION_TAG in (info.metadata or {}):
             await sandbox.kill()
@@ -223,7 +224,7 @@ class PersonalSandboxProvider(OpenSandboxProvider):
     async def _provision(self, ident, session_id, user_id, generation):
         from opensandbox import Sandbox
         from opensandbox.models.sandboxes import Host, Volume
-        from core.infra.ephemeral import get_ephemeral_state
+        from core.foundation.infra.ephemeral import get_ephemeral_state
         token = uuid.uuid4().hex
         key = "pa:provision:" + ident
         state = get_ephemeral_state()
@@ -341,6 +342,9 @@ finally: os.close(fd)
             working_directory="/workspace", envs={EXECD_TOKEN_ENV: ""}, timeout=timedelta(seconds=30)))
         if result.error: raise SandboxError("Workspace file operation failed")
         return json.loads("".join(str(item.text) for item in result.logs.stdout))
+
+    # One checked write per file: the shared batch writes as root, past the workspace guards.
+    put_files = ProviderDefaults.put_files
 
     async def get_file(self, session_id, path, user_id=None):
         value = await self._file_command(session_id, user_id, path)

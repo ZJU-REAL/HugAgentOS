@@ -8,10 +8,14 @@ import logging
 import uuid
 from typing import Any, Dict, List, Optional
 
-from core.auth.capabilities import resolve_user_capabilities
-from core.db.threads import run_in_session
-from core.infra.crypto import encrypt_secret
-from core.infra.exceptions import AccessDeniedError, BadRequestError, ResourceNotFoundError
+from core.foundation.auth.capabilities import resolve_user_capabilities
+from core.foundation.db.threads import run_in_session
+from core.foundation.infra.crypto import encrypt_secret
+from core.foundation.infra.exceptions import (
+    AccessDeniedError,
+    BadRequestError,
+    ResourceNotFoundError,
+)
 from integrations.channels.models import ChannelConnection
 from integrations.channels.registry import get_adapter, list_adapters
 from integrations.channels.repository import ChannelConnectionRepository
@@ -26,7 +30,7 @@ GROUP_LISTEN_MODES = ("mention_only", "observe_all")
 
 def list_owner_conversations(db, owner_id: str, *, limit: int = 200) -> List[Dict[str, Any]]:
     """List conversations already produced by a user's channel bots, sorted by recent activity."""
-    from core.db.models import ChatSession
+    from core.foundation.db.models import ChatSession
 
     rows = (
         db.query(ChatSession)
@@ -364,7 +368,7 @@ async def test_bot(owner_id: str, channel_id: str) -> Dict[str, Any]:
 async def start_weixin_bind(
     owner_id: str, *, agent_id: Optional[str] = None, local_binding_id: Optional[str] = None
 ) -> Dict[str, Any]:
-    from core.infra.ephemeral import get_ephemeral_state
+    from core.foundation.infra.ephemeral import get_ephemeral_state
 
     agent_id = await run_in_session(lambda db: ChannelService(db).admit_bind(owner_id, agent_id))
     try:
@@ -381,7 +385,7 @@ async def start_weixin_bind(
 
 
 async def poll_weixin_bind(owner_id: str, bind_id: str) -> Dict[str, Any]:
-    from core.infra.ephemeral import get_ephemeral_state
+    from core.foundation.infra.ephemeral import get_ephemeral_state
 
     state = get_ephemeral_state()
     key = f"{_WEIXIN_BIND_PREFIX}{bind_id}"

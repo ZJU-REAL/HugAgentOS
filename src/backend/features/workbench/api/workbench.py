@@ -3,12 +3,12 @@
 from typing import Any
 
 from api.deps import console_actor, require_config
-from core.auth.backend import UserContext, require_auth
-from core.config.settings import settings
-from core.db.engine import get_db
-from core.db.models import ContentBlock
-from core.infra.logging import trace_id_var
-from core.infra.responses import success_response
+from core.foundation.auth.backend import UserContext, require_auth
+from core.foundation.config.settings import settings
+from core.foundation.db.engine import get_db
+from core.foundation.db.models import ContentBlock
+from core.foundation.infra.logging import trace_id_var
+from core.foundation.infra.responses import success_response
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute

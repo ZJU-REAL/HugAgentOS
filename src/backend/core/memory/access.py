@@ -1,24 +1,26 @@
 """Exact L2 mutation authorization, shared by HTTP admission and replay."""
+
 from __future__ import annotations
 
 import asyncio
 from typing import Optional
 
-from core.db.threads import run_in_session
+from core.foundation.auth import edition as auth_edition
+from core.foundation.db.models import Project
+from core.foundation.db.threads import run_in_session
 from core.memory.context import MemoryContext
-from core.memory import backend
+from core.memory.vector import client as backend
+from core.memory.vector.pgvector import is_pgvector
 
 
 def _project_memory_owner(db, project_id: str, actor: str) -> Optional[str]:
     """The memory scope ``actor`` may edit in a project, or None when it may not."""
-    from core.auth.edition import resolve_project_access
-    from core.db.models import Project
-    from core.projects.edition import project_memory_policy
+    from core.workspace.projects.edition import project_memory_policy
 
     project = db.query(Project).filter_by(project_id=project_id, deleted_at=None).first()
     if project is None:
         return None
-    access = resolve_project_access(db, actor, project)
+    access = auth_edition.resolve_project_access(db, actor, project)
     if access.level not in ("edit", "admin"):
         return None
     policy = project_memory_policy(db, project.project_id, actor)
@@ -33,12 +35,12 @@ async def authorized_memory_context(memory_id: str, actor: str) -> Optional[Memo
     """Resolve trusted actor access from the stored scope, never a client scope."""
     if not memory_id or not actor or not backend.settings.memory.enabled:
         return None
-    memory = await asyncio.to_thread(backend._get_memory)
+    memory = await asyncio.to_thread(backend.get_memory)
     if memory is None:
         raise RuntimeError("memory store unavailable")
-    from core.memory.pgvector_store import is_pgvector
     if is_pgvector(memory):
         from uuid import UUID
+
         try:
             UUID(memory_id)
         except (ValueError, TypeError, AttributeError):
@@ -55,10 +57,15 @@ async def authorized_memory_context(memory_id: str, actor: str) -> Optional[Memo
     scope = item.get("user_id") or metadata.get("user_id")
     workspace = str(metadata.get("workspace_id") or "default")
     if workspace.startswith("project:"):
-        expected = await run_in_session(_project_memory_owner, workspace[len("project:"):], actor)
+        expected = await run_in_session(_project_memory_owner, workspace[len("project:") :], actor)
         if expected is None or scope != expected:
             return None
     elif scope != actor:
         return None
-    return MemoryContext(user_id=actor, workspace_id=workspace,
-                         scope_user_id=str(scope), actor=actor, write_enabled=True)
+    return MemoryContext(
+        user_id=actor,
+        workspace_id=workspace,
+        scope_user_id=str(scope),
+        actor=actor,
+        write_enabled=True,
+    )

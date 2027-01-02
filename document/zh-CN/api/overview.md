@@ -8,7 +8,7 @@ HugAgentOS 后端是一个 FastAPI 应用，所有业务接口挂在 `/v1/*` 前
 
 ## 统一响应信封
 
-所有 `/v1/*` 接口（SSE 流式接口除外）都返回统一信封，由 `src/backend/core/infra/responses.py` 生成：
+所有 `/v1/*` 接口（SSE 流式接口除外）都返回统一信封，由 `src/backend/core/foundation/infra/responses.py` 生成：
 
 ```json
 {
@@ -54,12 +54,12 @@ HugAgentOS 后端是一个 FastAPI 应用，所有业务接口挂在 `/v1/*` 前
 
 ## 认证方式
 
-后端有多套并行的鉴权机制，各自覆盖不同的接口面（实现见 `src/backend/api/deps.py` 与 `src/backend/core/auth/backend.py`）：
+后端有多套并行的鉴权机制，各自覆盖不同的接口面（实现见 `src/backend/api/deps.py` 与 `src/backend/core/foundation/auth/backend.py`）：
 
 | 方式 | 凭据携带方法 | 适用范围 | 实现 |
 |---|---|---|---|
 | **会话 Cookie** | `Cookie: jx_session=<token>`（登录后自动种下） | 所有面向最终用户的 `/v1/*` 接口（chats、projects、kb、memories…） | `get_current_user`：Cookie → Redis 会话查找 |
-| **个人 API-Key** | `Authorization: Bearer sk-jx-...` | 与会话 Cookie 等价的用户身份，适合脚本/第三方集成调用 | `sk-jx-` 前缀识别；明文仅创建时返回一次，DB 只存 SHA256（`core/auth/api_keys.py`）；在 `/v1/me/api-keys` 自助管理 |
+| **个人 API-Key** | `Authorization: Bearer sk-jx-...` | 与会话 Cookie 等价的用户身份，适合脚本/第三方集成调用 | `sk-jx-` 前缀识别；明文仅创建时返回一次，DB 只存 SHA256（`core/foundation/auth/scoped_access/api_keys.py`）；在 `/v1/me/api-keys` 自助管理 |
 | **Bearer token（remote 模式）** | `Authorization: Bearer <token>` | `AUTH_MODE=remote`（对接用户中心校验） | `get_current_user` 的兜底分支；`AUTH_MODE=session` 下不接受 |
 | **CONFIG_TOKEN** | `Authorization: Bearer <CONFIG_TOKEN>`，或拥有 `can_system_config` 能力（`super_admin` 隐含）的会话 Cookie | `/config` 管理台后端：内容管理（`/v1/admin/skills`、`/v1/admin/kb` 等及内容块写接口、提示词快照导入/导出 `/v1/content/prompts/export|import`）与系统配置（`/v1/config/*`、`/v1/models`、`/v1/service-configs`、`/v1/admin/*` 观测接口） | `require_config`（环境变量 `CONFIG_TOKEN`） |
 | **BACKEND_INTERNAL_TOKEN** | `Authorization: Bearer <token>` | 站点、浏览器与安全工具的内部服务调用；未配置时拒绝请求 | `features/sites/api/internal_site_auth.py`、`internal_security.py` |
@@ -117,7 +117,7 @@ curl -X POST 'https://<HOST>/api/v1/agents/responses' \
 
 ## SSE 流式协议
 
-流式聊天端点 `POST /v1/agents/responses`（`src/backend/api/routes/v1/agent_responses.py`，`stream: true`）校验通过后启动一个后台 run，再以 SSE 跟随该 run 实时下发事件；断线后可用 `GET /v1/chats/stream/{run_id}` 从任意偏移续播。事件由 `src/backend/core/agent_runtime/runner.py` 产出、`src/backend/core/chat/runtime/` 序列化上 wire。
+流式聊天端点 `POST /v1/agents/responses`（`src/backend/api/routes/v1/agent_responses.py`，`stream: true`）校验通过后启动一个后台 run，再以 SSE 跟随该 run 实时下发事件；断线后可用 `GET /v1/chats/stream/{run_id}` 从任意偏移续播。事件由 `src/backend/core/agent/turn/main_turn.py` 产出、`src/backend/core/chat/worker/` 序列化上 wire。
 
 **Wire 格式**：`Content-Type: text/event-stream`，每个事件一行 `data: {JSON}`，事件类型放在 JSON 的 `type` 字段里（不使用 SSE 的 `event:` 行）；流以 `data: [DONE]` 结束。静默超过 15 秒时发送 SSE 注释行 `: heartbeat` 维持反代连接。
 
@@ -194,7 +194,7 @@ data: [DONE]
 
 答案必须与原问题数量、ID 和顺序完全一致；私有 option ID 必须来自 pending 响应，单选题不能提交多个选项，且每题必须作答或明确 `skipped=true`。后端会先把这些私有 ID 映射回原始选项 label，再向模型返回 DSH 兼容结果 `{"answers":[{"id":"scope","selected":["最小范围"]}]}`。第一个有效回答/取消会原子取得请求，之后的并发提交返回 `stale=true`，不会重复唤醒工具。成功 POST 已代表服务端原子取得请求，当前标签页可立即按 `request_id` 移除；`user_question_resolved` 和周期 pending 权威快照负责同步其他标签页与断线客户端。
 
-正文中的 `[ref:tool_name-N]` 引用标记由 `core/llm/citations/` 解析为 `citations` 项，前端据此渲染角标（见 [对话模块](../modules/chat.md)）。
+正文中的 `[ref:tool_name-N]` 引用标记由 `core/agent/citations/` 解析为 `citations` 项，前端据此渲染角标（见 [对话模块](../modules/chat.md)）。
 
 ### 续播、Steer 与取消
 
@@ -290,7 +290,7 @@ curl http://localhost:3000/api/v1/chat-runs/run_9f8e7d/steers \
 | 问题反馈 | `edition_ee/routes/feedbacks.py`、`admin_feedbacks.py` | `/v1/feedbacks`、`/v1/admin/feedbacks` | 用户提交表单/截图；管理员筛选、驳回、审核通过并发布 GitHub Issue | 用户 / CONFIG | `content_admin` |
 | 内容管理台 | `admin_sandbox.py` | `/v1/admin/sandbox` | `GET /deps`、`POST /rebuild`（沙盒依赖重建） | CONFIG | `content_admin` |
 | 内容管理台 | `admin_marketplace.py` | `/v1/admin/marketplace` | `GET /submissions`、`POST /submissions/{id}/approve`（上架审核） | CONFIG | `content_admin` |
-| 计费 | `admin_usage_logs.py` | `/v1/admin/usage-logs` | `GET /`、`GET /summary`、`GET /models` | CONFIG | `billing` |
+| 计费 | `admin_usage_logs.py` | `/v1/admin/usage-logs` | `GET /`、`GET /counts`、`GET /models` | CONFIG | `billing` |
 | 计费 | `admin_billing.py` | `/v1/admin/billing` | `GET /summary`、`GET/POST /pricing` | CONFIG | `billing` |
 | 观测与审计 | `admin_chat_history.py` | `/v1/admin/chat-history` | `GET /sessions`、`GET /export`（全量会话审查） | CONFIG | `audit` |
 | 观测与审计 | `admin_logs.py` | `/v1/admin/logs` | `GET /tools`、`GET /subagents`、`GET /trace/{trace_id}` | CONFIG | `audit` |

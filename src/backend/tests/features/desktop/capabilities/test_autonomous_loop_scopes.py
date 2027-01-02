@@ -3,10 +3,10 @@
 from copy import deepcopy
 
 import pytest
-from core.harness import log_writer
-from core.harness.tool_call_context import CURRENT_RUN_BINDING
-from core.llm import factory as agent_factory
-import core.llm.runtime.review_text_agent as ontology_text_agent
+from core.foundation.observability import log_writer
+from core.foundation.harness.tool_call_context import CURRENT_RUN_BINDING
+from core.agent import assembly as agent_factory
+import core.agent.review_text_agent as ontology_text_agent
 from features.desktop.capabilities import runtime
 import orchestration.loops.driver as driver
 import orchestration.loops.planner as planner
@@ -128,8 +128,8 @@ async def test_text_helpers_partition_factory_audit_scope(monkeypatch, helper):
     class Captured(Exception):
         pass
 
-    async def factory(**kw):
-        captured.append(kw)
+    async def factory(request):
+        captured.append(request)
         assert CURRENT_RUN_BINDING.get() == ("root", "owner")
         raise Captured()
 
@@ -148,17 +148,17 @@ async def test_text_helpers_partition_factory_audit_scope(monkeypatch, helper):
                     )
     finally:
         CURRENT_RUN_BINDING.reset(token)
-    assert all(kw["disable_tools"] and kw["capability_scope"] for kw in captured)
-    assert captured[0]["capability_scope"] == captured[2]["capability_scope"] != captured[1]["capability_scope"]
-    assert all(kw["capability_scope"] not in ("iteration-1", "iteration-2") for kw in captured)
+    assert all(kw.disable_tools and kw.capability_scope for kw in captured)
+    assert captured[0].capability_scope == captured[2].capability_scope != captured[1].capability_scope
+    assert all(kw.capability_scope not in ("iteration-1", "iteration-2") for kw in captured)
 
 
 @pytest.mark.asyncio
 async def test_loop_reviewer_forwards_exact_durable_scope_to_factory(monkeypatch):
     captured = []
 
-    async def factory(**kw):
-        captured.append(kw)
+    async def factory(request):
+        captured.append(request)
         raise RuntimeError("synthetic stop before model")
 
     async def noop(*a, **kw):
@@ -172,5 +172,5 @@ async def test_loop_reviewer_forwards_exact_durable_scope_to_factory(monkeypatch
         worker_summary="work", session_id="same-workspace", user_id="unit", capability_scope="durable-review-scope",
     )
     assert len(captured) == 1
-    assert captured[0]["capability_scope"] == "durable-review-scope"
-    assert captured[0]["sandbox_session_id"] == "same-workspace"
+    assert captured[0].capability_scope == "durable-review-scope"
+    assert captured[0].sandbox_session_id == "same-workspace"

@@ -13,7 +13,7 @@ import asyncio
 import contextlib
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from core.infra.proc import no_window_kwargs
+from core.foundation.infra.host_os.proc import no_window_kwargs
 
 __all__ = ["run_cli"]
 

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from integrations.channels.adapters.weixin import WeixinAdapter
-from core.infra.crypto import encrypt_secret
+from core.foundation.infra.crypto import encrypt_secret
 from httpx import _client
 from tests.integrations.channels.bot_support import mock_http
 from tests.integrations.channels.test_channel_desktop_relay_api import api  # noqa: F401
@@ -135,11 +135,11 @@ def test_http_credential_test_does_not_fabricate_receiver_health(
 
 
 def test_qr_binding_preserves_user_for_new_and_existing_bot(api, monkeypatch):
-    from core.infra.ephemeral import LocalEphemeralState
+    from core.foundation.infra.ephemeral import LocalEphemeralState
     from integrations.channels.models import ChannelConnection
 
     state = LocalEphemeralState()
-    monkeypatch.setattr("core.infra.ephemeral.get_ephemeral_state", lambda: state)
+    monkeypatch.setattr("core.foundation.infra.ephemeral.get_ephemeral_state", lambda: state)
     monkeypatch.setattr("integrations.channels.service._start_long_conn", lambda *args: None)
 
     async def start():

@@ -5,7 +5,7 @@ from urllib.parse import parse_qs, urljoin, urlsplit
 
 import pytest
 from api.routes.v1 import login
-from core.config.settings import settings
+from core.foundation.config.settings import settings
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -94,7 +94,7 @@ def test_configured_app_address_is_used(client, monkeypatch):
 
 
 def test_registration_uses_the_same_rule(client, monkeypatch):
-    from core.auth.local_users import LocalUserService, RegisterResult
+    from core.foundation.auth.accounts.local_users import LocalUserService, RegisterResult
 
     monkeypatch.setattr(login, "is_register_allowed", lambda: True)
     monkeypatch.setattr(

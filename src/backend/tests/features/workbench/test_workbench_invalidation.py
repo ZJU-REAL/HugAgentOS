@@ -7,10 +7,11 @@ import pytest
 from sqlalchemy.orm import sessionmaker
 
 from api.deps import require_config
-from core.auth import backend, session
-from core.config.settings import settings
-from core.db import engine as db_engine
-from core.db.models import UserShadow
+from core.foundation.auth.login import account_identity
+from core.foundation.auth.login import session
+from core.foundation.config.settings import settings
+from core.foundation.db import engine as db_engine
+from core.foundation.db.models import UserShadow
 from features.workbench import activity
 from features.workbench.api import workbench_events
 from features.workbench.api.workbench import router
@@ -23,7 +24,7 @@ from tests.http_support import make_api_client
 @pytest.fixture()
 def client(db_session, monkeypatch):
     monkeypatch.setattr(session, "_use_memory_store", lambda: True)
-    monkeypatch.setattr(backend, "_auth_mode", lambda: "session")
+    monkeypatch.setattr(account_identity, "auth_mode", lambda: "session")
     factory = sessionmaker(bind=db_session.get_bind())
     monkeypatch.setattr(workbench_events, "SessionLocal", factory)
     monkeypatch.setattr(revocation_sweep, "SessionLocal", factory)

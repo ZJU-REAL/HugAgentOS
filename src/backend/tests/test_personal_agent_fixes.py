@@ -12,7 +12,7 @@ from tests.personal_agent_db_support import patch_pa_db
 from tests.test_personal_agent import owned, personal_agent_on, sessions, start_run, task_tools  # noqa: F401  (shared fixtures)
 from tests.test_personal_agent_worker import launched, report, settle, world  # noqa: F401
 import time
-from core.db.models import ChatMessage
+from core.foundation.db.models import ChatMessage
 from sqlalchemy import select
 
 

@@ -4,9 +4,9 @@ import asyncio
 import time
 from typing import Any, Dict
 
-from core.infra.logging import get_logger
-from core.infra.time import utc_now
-from core.db.threads import run_in_session
+from core.foundation.infra.logging import get_logger
+from core.foundation.infra.time import utc_now
+from core.foundation.db.threads import run_in_session
 
 logger = get_logger(__name__)
 
@@ -157,7 +157,7 @@ async def execute_task(task_id: str, user_id: str, *, run_id: str, lease_token: 
     task_metadata = task["metadata"]  # includes optional channel delivery destinations
 
     if run.chat_id:
-        from core.infra.time import as_utc
+        from core.foundation.infra.time import as_utc
 
         start -= max(0, (utc_now() - as_utc(run.started_at)).total_seconds())
 

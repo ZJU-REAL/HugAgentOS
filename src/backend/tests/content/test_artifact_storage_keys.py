@@ -3,13 +3,13 @@
 from types import SimpleNamespace
 
 import pytest
-from core.db.models import Artifact
-from core.files.artifacts.key_repair import (
+from core.foundation.db.models import Artifact
+from core.workspace.files.artifacts.key_repair import (
     repair_legacy_key,
     rollback_legacy_key,
     verified_legacy_key,
 )
-from core.files.artifacts.refs import require_artifact_storage_key
+from core.workspace.files.artifacts.refs import require_artifact_storage_key
 from sqlalchemy.orm import Session
 
 
@@ -42,7 +42,7 @@ def test_placeholder_resolves_only_to_a_verified_matching_object(art, monkeypatc
     assert verified_legacy_key(art, bucket({"artifacts/old.docx": b"other"})) is None
     # A real object without an extension is not a placeholder.
     assert verified_legacy_key(art, bucket({"artifacts/old": b"content"})) is None
-    monkeypatch.setattr("core.files.storage.get_storage", lambda: REPAIRABLE)
+    monkeypatch.setattr("core.workspace.files.storage.get_storage", lambda: REPAIRABLE)
     key = require_artifact_storage_key("old", "artifacts/old", filename="report.docx", size=7)
     assert key == "artifacts/old.docx"
     with pytest.raises(ValueError, match="storage key"):

@@ -3,9 +3,9 @@
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from core.db.models.evolution import EvolutionEpisode
 from core.evolution.cycle import loop as loop_module
 from core.evolution.cycle import trigger as T
+from core.foundation.db.models.evolution import EvolutionEpisode
 
 _NOW = datetime(2026, 7, 30, 12, 0, tzinfo=timezone.utc)
 _REAL_COUNT = T._episode_count
@@ -86,7 +86,7 @@ def test_cycle_failure_is_swallowed_and_releases_the_lock(episode_count, monkeyp
         started.append(1)
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(loop_module, "run_evolution_cycle", fail)
+    monkeypatch.setattr(T, "run_evolution_cycle", fail)
     episode_count(1)
     assert T.run_cycle_if_due() is None and started == []
     episode_count(50)
@@ -105,7 +105,7 @@ def test_status_explains_why_it_has_not_run(episode_count):
 def test_one_worker_runs_a_cycle_per_window(episode_count, monkeypatch):
     """The debounce is per process; the shared store keeps several workers from repeating the cycle."""
     import fakeredis
-    from core.infra import redis
+    from core.foundation.infra import redis
 
     server, ran = fakeredis.FakeServer(), []
     monkeypatch.setattr(redis, "redis_configured", lambda: True)
@@ -114,7 +114,7 @@ def test_one_worker_runs_a_cycle_per_window(episode_count, monkeypatch):
         "create_sync_client",
         lambda: fakeredis.FakeRedis(server=server, decode_responses=True),
     )
-    monkeypatch.setattr(loop_module, "run_evolution_cycle", lambda **_kw: ran.append(1) or {})
+    monkeypatch.setattr(T, "run_evolution_cycle", lambda **_kw: ran.append(1) or {})
     episode_count(50)
     assert T.run_cycle_if_due() == {}
     T.reset_for_tests()  # another worker, with its own state
@@ -131,8 +131,18 @@ def test_one_worker_runs_a_cycle_per_window(episode_count, monkeypatch):
 
 
 def test_no_episodes_are_counted_where_the_cycle_may_not_run(monkeypatch):
-    from core.evolution.cycle import candidate_records
-
-    monkeypatch.setattr(candidate_records, "cross_user_mining_available", lambda: False)
+    monkeypatch.setattr(T, "cross_user_mining_available", lambda: False)
     monkeypatch.setattr(T, "_episode_count", lambda: pytest.fail("counted"))
     assert T.schedule_if_due() is False
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_a_finished_turn_starts_a_personal_cycle_only_for_who_switched_it_on(monkeypatch, enabled):
+    """The cycle itself probes the embedding service before it looks at the switch."""
+    ran = []
+    monkeypatch.setattr(T, "loop_enabled", lambda: True)
+    monkeypatch.setattr(T, "_claim_window", lambda _name: True)
+    monkeypatch.setattr(T, "resolve_prefs", lambda _user_id: {"enabled": enabled})
+    monkeypatch.setattr(T, "run_personal_cycle", lambda user_id: ran.append(user_id) or {})
+    assert T.schedule_personal("alice") is True
+    assert ran == (["alice"] if enabled else [])

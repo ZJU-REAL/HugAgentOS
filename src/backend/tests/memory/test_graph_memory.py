@@ -1,14 +1,14 @@
 """L3 graph memory keeps declarative relations separate and actionable."""
 import pytest
 
-from core.memory import backend as memory_backend
-from core.memory import graph as graph_module
-from core.memory import graph_contract as graph_contract_module
-from core.memory import queries as S
+from core.memory.vector import client as memory_backend
+from core.memory.graph import store as graph_module
+from core.memory.graph import contract as graph_contract_module
+from core.memory.recall import retrieve as S
 from core.memory.context import MemoryContext
-from core.memory.extractors import writers as W
-from core.memory.extractors.router import ExtractorType
-from core.memory.retrieval_types import RetrievedRelation
+from core.memory.writing import writers as W
+from core.memory.writing.router import ExtractorType
+from core.memory.recall.types import RetrievedRelation
 
 
 def _install_fake_driver(monkeypatch, run_fn):
@@ -102,7 +102,7 @@ async def test_graph_writer_reports_an_addressable_l3_relation(monkeypatch, patc
 
     async def fake_write(_ctx, relations):
         assert relations[0].predicate == "belongs_to"
-        return [{**relations[0].to_dict(), "relation_id": "grel-42", "seen_count": 1}]
+        return [{**relations[0].to_dict(), "relation_id": "grel-42", "seen_count": 1, "replayed": False}]
 
     async def fake_audit(*_args, **_kwargs):
         return None
@@ -129,12 +129,12 @@ async def test_graph_writer_reports_an_addressable_l3_relation(monkeypatch, patc
 @pytest.mark.asyncio
 async def test_graph_relations_survive_a_vector_store_outage(monkeypatch, patch_memory_settings):
     patch_memory_settings(memory_backend, graph_enabled=True)
-    monkeypatch.setattr(memory_backend, "_get_memory", lambda: None)
+    monkeypatch.setattr(memory_backend, "get_memory", lambda: None)
 
-    async def fake_graph(**_kwargs):
+    async def fake_graph(_search, **_kwargs):
         return (RetrievedRelation(source="项目北斗", relationship="依赖", target="统一身份认证平台", rank=1),)
 
-    monkeypatch.setattr(S, "_retrieve_graph_relations", fake_graph)
+    monkeypatch.setattr(S, "_search_relations", fake_graph)
     result = await S.retrieve_memories_structured("u1", "项目北斗依赖什么？")
     assert result.degraded is True
     assert result.degrade_reason == "store_unavailable"
@@ -157,8 +157,10 @@ async def test_retrieved_relations_carry_identity_from_the_graph_store(monkeypat
             }
         ]
 
-    monkeypatch.setattr("core.memory.graph.search_graph_relations", fake_search)
-    relations = await S._retrieve_graph_relations(user_id="u1", workspace_id="default", query="项目北斗", limit=5)
+    monkeypatch.setattr("core.memory.graph.store.search_graph_relations", fake_search)
+    relations = await S._search_relations(
+        S._Question("u1", "项目北斗", "default")
+    )
     relation = relations[0]
     assert relation.relation_id == "grel_x1"
     assert relation.predicate == "depends_on"

@@ -95,7 +95,7 @@ def provisioning(monkeypatch, tmp_path, found_state, generations):
     monkeypatch.setattr(opensandbox.SandboxManager, "create", AsyncMock(return_value=manager))
     adopted = SimpleNamespace(id="orphan", close=AsyncMock())
     monkeypatch.setattr(opensandbox.Sandbox, "connect", AsyncMock(return_value=adopted))
-    monkeypatch.setattr("core.infra.ephemeral.get_ephemeral_state", lambda: State())
+    monkeypatch.setattr("core.foundation.infra.ephemeral.get_ephemeral_state", lambda: State())
     monkeypatch.setattr("personal_agent.workspace.persona.ensure_seeded", lambda ident: None)
     monkeypatch.setenv("PERSONAL_AGENT_VOLUME_ROOT", str(tmp_path))
     monkeypatch.setenv("PERSONAL_AGENT_LOCAL_VOLUME_ROOT", str(tmp_path))
@@ -154,7 +154,7 @@ def test_maintenance_marks_degraded_only_on_real_failures(monkeypatch, failure, 
 
 @pytest.mark.parametrize("legacy", [True, False])
 def test_only_a_computer_with_legacy_space_mounts_is_replaced(legacy):
-    from core.files.constants import MOUNT_REVISION_TAG
+    from core.workspace.files.constants import MOUNT_REVISION_TAG
     metadata = {MOUNT_REVISION_TAG: "any"} if legacy else {"hugagent-owner": "personal-agent"}
     box = SimpleNamespace(id="box", kill=AsyncMock(), get_info=AsyncMock(return_value=SimpleNamespace(metadata=metadata)))
     provider = object.__new__(PersonalSandboxProvider)
@@ -172,7 +172,7 @@ def test_only_a_computer_with_legacy_space_mounts_is_replaced(legacy):
 
 def test_new_computer_mounts_no_account_spaces(monkeypatch, tmp_path):
     provider, manager, admission, _, row = provisioning(monkeypatch, tmp_path, "Terminated", [1, 2])
-    monkeypatch.setattr("core.files.spaces.mounts.provision_volumes",
+    monkeypatch.setattr("core.workspace.sandbox.spaces.mounts.provision_volumes",
                         Mock(side_effect=AssertionError("must not mount account spaces")))
 
     asyncio.run(provider._provision("pa", "box", "owner", 1))

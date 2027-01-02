@@ -11,7 +11,7 @@ from datetime import datetime
 
 from sqlalchemy import select
 
-from core.db.models import ChatMessage
+from core.foundation.db.models import ChatMessage
 from personal_agent.memory import layout, lint, page, seed, snapshots, sources, state as memory_state, store, usage, versions
 from personal_agent.memory.dreaming import report, runs
 from personal_agent.scheduling.schedules import user_zone, zone

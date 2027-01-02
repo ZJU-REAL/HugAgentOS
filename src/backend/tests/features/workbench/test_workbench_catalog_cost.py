@@ -5,7 +5,7 @@ import json
 import pytest
 from sqlalchemy.orm.attributes import flag_modified
 
-from core.db.models import InstalledPlugin, UserShadow
+from core.foundation.db.models import InstalledPlugin, UserShadow
 from tests.features.workbench.workbench_plugin_support import import_package, package as base, ui_of
 from tests.http_support import make_api_client, make_user
 

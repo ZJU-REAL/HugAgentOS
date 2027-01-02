@@ -8,11 +8,11 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy.orm import Session
 
-from core.db.personal_schema import ce_metadata
-from core.db.edition import ce_create_all
-from core.db.models import UserShadow
+from core.foundation.db.upgrades.personal_schema import ce_metadata
+from core.foundation.db.edition import ce_create_all
+from core.foundation.db.models import UserShadow
 from personal_agent.models import PersonalDevice
-from core.harness.registry import registry
+from core.foundation.harness.registry import extension_points
 
 
 def migration(connection):
@@ -60,12 +60,12 @@ def test_ce_session_serialization_exposes_personal_agent_without_license(tmp_pat
     assert importlib.util.find_spec("edition_ee") is None
     engine = sa.create_engine(f"sqlite:///{tmp_path / 'auth.db'}")
     ce_create_all(engine)
-    monkeypatch.setattr(registry.registration_state(), 'enabled', set())
+    monkeypatch.setattr(extension_points.registration_state(), 'enabled', set())
     with Session(engine) as db:
         db.add(UserShadow(user_id="owner", user_center_id="owner", username="Owner"))
         db.commit()
         assert not _serialize_user(db, {"user_id": "owner"})["can_use_personal_agent"]
-        registry.mark_enabled("personal_agent")
+        extension_points.mark_enabled("personal_agent")
         assert _serialize_user(db, {"user_id": "owner"})["can_use_personal_agent"]
         assert not _serialize_user(db, {"user_id": "missing"})["can_use_personal_agent"]
     engine.dispose()

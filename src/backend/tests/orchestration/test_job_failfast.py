@@ -6,7 +6,7 @@
 
 import asyncio
 
-import core.jobs.supervisor as jobs_supervisor
+import core.jobs.execution.supervisor as jobs_supervisor
 import pytest
 from tests.orchestration.job_sdk_test_support import _logs, _updates, sdk  # noqa: F401
 
@@ -81,7 +81,7 @@ def test_map_runs_every_item_exactly_once(sdk):
 
 
 def _mk_job(db, job_id="job_t1"):
-    from core.db.models import Job
+    from core.foundation.db.models import Job
 
     job = Job(job_id=job_id, user_id="u1", chat_id="c1", name="t", status="running")
     db.add(job)
@@ -90,7 +90,7 @@ def _mk_job(db, job_id="job_t1"):
 
 
 def _mk_items(db, job_id, statuses):
-    from core.db.models import JobItem
+    from core.foundation.db.models import JobItem
 
     for i, st in enumerate(statuses):
         db.add(JobItem(job_id=job_id, item_key=f"k{i}", status=st))
@@ -148,9 +148,9 @@ async def test_run_and_wait_detaches_instead_of_blocking_forever(monkeypatch):
     """wait=True 撞上长作业时，等够上限就把对话还给用户，作业继续在后台跑。"""
     from types import SimpleNamespace
 
-    import core.jobs.owner as owner
-    import core.jobs.runtime as job_runtime
-    import core.jobs.supervisor as supervisor
+    import core.jobs.execution.owner as owner
+    import core.jobs.execution.supervisor as supervisor
+    import core.jobs.lifecycle as job_lifecycle
 
     owner.bind()
 
@@ -169,7 +169,7 @@ async def test_run_and_wait_detaches_instead_of_blocking_forever(monkeypatch):
     task = asyncio.create_task(fake_drive("job_d", chat_id="c1"))
     monkeypatch.setattr(jobs_supervisor.process_state(), 'entries', {"job_d": SimpleNamespace(task=task)})
 
-    res = await job_runtime.run_and_wait("job_d", chat_id="c1", detach_after=0.05)
+    res = await job_lifecycle.run_and_wait("job_d", detach_after=0.05)
 
     assert res == {"status": "detached"}
     assert started.is_set()

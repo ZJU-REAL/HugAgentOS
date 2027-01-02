@@ -42,23 +42,24 @@ class Toolkit:
 def test_immediate_file_tool_edit_is_published_without_registration_delay(
     projects, tmp_path, monkeypatch
 ):
-    from core.config.settings import settings
-    from core.infra.ephemeral import LocalEphemeralState
-    from core.llm.tools.edit_tool import register_edit
-    from core.llm.tools.read_tool import register_read
-    from core.files.spaces.access import personal_grant
-    from core.files.storage import get_storage
-    from core.projects.edition import ProjectScope
+    from core.foundation.config.settings import settings
+    from core.foundation.infra.ephemeral import LocalEphemeralState
+    from core.agent.tools.workspace_access import WorkspaceAccess
+    from core.agent.tools.files.edit_tool import register_edit
+    from core.agent.tools.files.read_tool import register_read
+    from core.workspace.files.spaces.access import personal_grant
+    from core.workspace.files.storage import get_storage
+    from core.workspace.projects.edition import ProjectScope
 
     config = replace(
         settings,
         storage=replace(settings.storage, path=str(tmp_path / "storage")),
         sandbox=replace(settings.sandbox, provider="opensandbox"),
     )
-    monkeypatch.setattr("core.config.settings.settings", config)
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: False)
+    monkeypatch.setattr("core.foundation.config.settings.settings", config)
+    monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: False)
     ephemeral = LocalEphemeralState()
-    monkeypatch.setattr("core.infra.ephemeral.get_ephemeral_state", lambda: ephemeral)
+    monkeypatch.setattr("core.foundation.infra.ephemeral.get_ephemeral_state", lambda: ephemeral)
 
     with TestClient(projects.app) as client:
         app = create_mcp(client)
@@ -68,15 +69,13 @@ def test_immediate_file_tool_edit_is_published_without_registration_delay(
         editor = data(client.post(f"/v1/applications/{app['id']}/editor"))
         project = data(client.get(f"/v1/projects/{editor['project_id']}"))
         root = get_storage().base_path / personal_grant("owner").prefix
-        monkeypatch.setattr("core.sandbox.get_sandbox_provider", lambda: FileTransport(root))
+        monkeypatch.setattr("core.workspace.sandbox.get_sandbox_provider", lambda: FileTransport(root))
         scope = ProjectScope(
             editor["project_id"], "personal", project["linked_folder_id"], project["folder_name"]
         )
         toolkit = Toolkit()
         for register in (register_read, register_edit):
-            register(
-                toolkit, user_id="owner", project_folder_name=project["folder_name"], scope=scope,
-            )
+            register(toolkit, WorkspaceAccess(user_id="owner", project_folder_name=project["folder_name"], scope=scope))
         path = "/myspace/" + project["folder_name"] + "/mcp.json"
 
         async def edit():

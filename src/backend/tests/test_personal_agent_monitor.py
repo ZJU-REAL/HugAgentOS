@@ -1,6 +1,6 @@
 """Task sessions, generated outputs, desktop ownership and local consent."""
 import pytest
-from core.db.models import Artifact, UserShadow
+from core.foundation.db.models import Artifact, UserShadow
 from personal_agent.models import PersonalWorkItem, PersonalMessageTask, PersonalDeviceCommand
 from personal_agent.context import AgentContext
 from personal_agent.delivery.outputs import listing
@@ -41,7 +41,7 @@ def test_output_counts_cover_history_exclude_inputs_and_other_users(sessions):
 async def test_human_control_is_exclusive_scoped_and_released(sessions,monkeypatch):
     from personal_agent.computer import human_control as human
     from personal_agent.computer import live_stream
-    from core.infra import ephemeral
+    from core.foundation.infra import ephemeral
     state=ephemeral.LocalEphemeralState()
     for module in (human,live_stream):monkeypatch.setattr(module,"get_ephemeral_state",lambda:state)
     with sessions() as db:

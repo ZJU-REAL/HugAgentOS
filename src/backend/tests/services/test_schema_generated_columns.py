@@ -1,6 +1,6 @@
 """Desktop upgrades preserve existing data and live generated projections."""
 from sqlalchemy import Boolean, Column, Computed, MetaData, String, Table, create_engine, text
-from core.db.schema_reconcile import reconcile_metadata_schema
+from core.foundation.db.upgrades.schema_reconcile import reconcile_metadata_schema
 
 
 def test_existing_sqlite_generated_columns_upgrade_without_rebuilding_rows():

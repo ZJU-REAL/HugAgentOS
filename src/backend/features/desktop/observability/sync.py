@@ -12,8 +12,8 @@ from datetime import datetime
 
 import httpx
 
-from core.db.revision_commit import _statement_columns
-from core.db.models import (
+from core.foundation.db.revisions.revision_commit import _statement_columns
+from core.foundation.db.models import (
     ChatMessage, ChatRun, ChatSession, HarnessUsageAttempt, SkillCallLog, SubAgentCallLog, ToolCallLog, UserShadow,
 )
 from features.desktop.models import DesktopOutbox, utc_now_iso

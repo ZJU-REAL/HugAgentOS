@@ -10,7 +10,7 @@ def _check_internal_token(token: Optional[str]) -> None:
     if not expected:
         # Reject outright when the token is unconfigured in production
         # (fail-closed); only non-production (dev) is let through for local integration testing.
-        from core.config.settings import settings
+        from core.foundation.config.settings import settings
 
         if settings.server.is_prod:
             raise HTTPException(

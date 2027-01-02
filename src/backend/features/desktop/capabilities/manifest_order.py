@@ -3,7 +3,7 @@
 from contextlib import contextmanager
 from dataclasses import dataclass
 import threading
-from core.harness.capability_errors import CloudUnavailable
+from core.foundation.harness.capability_errors import CloudUnavailable
 
 class StaleManifest(CloudUnavailable):
     def __init__(self):

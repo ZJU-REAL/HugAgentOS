@@ -11,10 +11,10 @@ import shutil
 import sys
 from pathlib import Path
 
-from core.infra.proc import no_window_kwargs
-from core.sandbox.errors import SandboxError
+from core.foundation.infra.host_os.proc import no_window_kwargs
+from core.workspace.sandbox.errors import SandboxError
 
-from core.config.settings import settings
+from core.foundation.config.settings import settings
 from integrations.yida.constants import YIDA_AUTH_MOUNT, YIDA_AUTH_SUBDIR, YIDA_WORKSPACE_MOUNT
 
 logger = logging.getLogger(__name__)
@@ -120,8 +120,8 @@ async def run_local(
 
 
 async def run_sandbox(user_id: str, sub_command: str, timeout: int) -> tuple[str, int]:
-    from core.sandbox.factory import get_sandbox_provider
-    from core.sandbox.protocol import ProcessRequest
+    from core.workspace.sandbox.factory import get_sandbox_provider
+    from core.workspace.sandbox.protocol import ProcessRequest
 
     provider = get_sandbox_provider()
     session_id = f"yida-connect-{user_id}"

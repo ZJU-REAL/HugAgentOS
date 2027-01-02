@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from typing import Optional
 
-from core.auth.backend import UserContext, get_current_user
-from core.db.engine import get_db
-from core.infra.exceptions import ResourceNotFoundError
-from core.infra.responses import success_response
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.db.engine import get_db
+from core.foundation.infra.exceptions import ResourceNotFoundError
+from core.foundation.infra.responses import success_response
 from fastapi import APIRouter, Depends, Path
 from features.knowledge.api import kb_helpers
 from features.knowledge.api.kb_operations import reindex_kb_document_response

@@ -19,7 +19,7 @@ depends_on = None
 
 
 def upgrade():
-    from core.db.data_repair import copy_permission_bit
+    from core.foundation.db.upgrades.data_repair import copy_permission_bit
 
     copy_permission_bit(op.get_bind(), "can_use_evolution", "can_use_memory")
 

@@ -74,7 +74,7 @@ def generate_captions(db, assets: Sequence, *, loop=None) -> int:
             row.caption_status = "skipped"
         db.commit()
         return 0
-    from core.files.storage import get_storage
+    from core.workspace.files.storage import get_storage
     storage = get_storage()
     images = [a for a in assets if a.kind == "image"]
     budget, overflow = images[:MAX_CAPTIONS_PER_DOC], images[MAX_CAPTIONS_PER_DOC:]

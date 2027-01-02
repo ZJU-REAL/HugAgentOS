@@ -7,7 +7,7 @@ import logging
 import time
 
 import httpx
-from core.infra.responses import generate_trace_id
+from core.foundation.infra.responses import generate_trace_id
 
 logger = logging.getLogger(__name__)
 

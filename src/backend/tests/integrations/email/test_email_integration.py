@@ -7,7 +7,7 @@ import integrations.email.mounts as integrations_email_mounts
 import integrations.email.service as es
 import integrations.email.storage as integrations_email_storage
 import pytest
-from core.auth.backend import UserContext
+from core.foundation.auth.backend import UserContext
 from integrations.email.repository import EmailConnectionRepository
 from integrations.email.service import EmailService, detect_provider, render_config_toml
 from integrations.email.storage import email_himalaya_config

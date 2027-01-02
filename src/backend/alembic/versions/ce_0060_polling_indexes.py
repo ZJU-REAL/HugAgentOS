@@ -6,7 +6,7 @@ Create Date: 2026-12-24
 """
 
 from alembic import op
-from core.db.polling_indexes import create_polling_indexes, drop_polling_indexes
+from core.foundation.db.upgrades.polling_indexes import create_polling_indexes, drop_polling_indexes
 
 revision = "ce_0060"
 down_revision = "ce_0059"

@@ -3,22 +3,22 @@
 import asyncio
 
 import api.transports.run_sse as run_sse
-import core.chat.runtime.admission as admission
+import core.chat.worker.launch as admission
 import pytest
-from core.db.engine import Base
-from core.db.models import ChatRun
+from core.foundation.db.engine import Base
+from core.foundation.db.models import ChatRun
 from core.chat.service import ChatService
 from tests.api.test_chat_stream_sequencer import _patch_common_chat_route, _route_database, _user
 
 
 def _prepared_route(monkeypatch, Session):
-    from core.db import engine as db_engine
+    from core.foundation.db import engine as db_engine
 
     _patch_common_chat_route(monkeypatch)
     monkeypatch.setattr(db_engine, "SessionLocal", Session)
 
-    async def start(**kwargs):
-        return kwargs["accepted_run"]
+    async def start(run, turn_input):
+        return run
 
     async def follow(*args, **kwargs):
         yield "data: [DONE]\n\n"
@@ -34,7 +34,7 @@ def test_a_rerun_deletes_only_from_the_chosen_message(monkeypatch, tmp_path, ope
     hidden compaction checkpoint is no message of any client."""
     from api.routes.v1.chats import reruns
     from core.chat.operations import schemas as models
-    from core.db.models import ChatMessage
+    from core.foundation.db.models import ChatMessage
 
     engine, Session = _route_database(tmp_path)
     Base.metadata.create_all(engine)
@@ -63,7 +63,7 @@ def test_a_rerun_deletes_only_from_the_chosen_message(monkeypatch, tmp_path, ope
 def test_a_message_of_another_chat_is_no_target(monkeypatch, tmp_path):
     from api.routes.v1.chats import reruns
     from core.chat.operations import schemas as models
-    from core.db.models import ChatSession
+    from core.foundation.db.models import ChatSession
     from fastapi import HTTPException
 
     engine, Session = _route_database(tmp_path)
@@ -86,9 +86,9 @@ def test_a_message_of_another_chat_is_no_target(monkeypatch, tmp_path):
 @pytest.mark.parametrize("override", [False, True])
 def test_rerun_model_and_mode_survive_admission(monkeypatch, tmp_path, operation, override):
     from api.routes.v1.chats import reruns
-    from core.db import engine as db_engine
+    from core.foundation.db import engine as db_engine
     from core.chat.operations import schemas as models
-    from core.chat.operations import session_context
+    from core.chat.admission import session_context
 
     engine, Session = _route_database(tmp_path)
     Base.metadata.create_all(engine)
@@ -110,8 +110,8 @@ def test_rerun_model_and_mode_survive_admission(monkeypatch, tmp_path, operation
         lambda db, req, uid: req.model_provider_id,
     )
 
-    async def start(**kwargs):
-        return kwargs["accepted_run"]
+    async def start(run, turn_input):
+        return run
 
     async def follow(*args, **kwargs):
         yield "data: [DONE]\n\n"

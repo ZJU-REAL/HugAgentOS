@@ -2,19 +2,20 @@
 
 import asyncio
 import json
+import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import core.chat.runtime.worker as runtime_worker
-import core.db.engine as db_engine
-import core.sandbox.commands.events as commands_events
-import core.sandbox.commands.runtime as commands_runtime
+import core.chat.worker.lifecycle as runtime_worker
+import core.foundation.db.engine as db_engine
+import core.workspace.sandbox.commands.events as commands_events
+import core.workspace.sandbox.commands.runtime as commands_runtime
 import pytest
-from core.db import models
-from core.sandbox.commands.runtime import CommandRuntime
-from core.sandbox.commands import store
+from core.foundation.db import models
+from core.workspace.sandbox.commands.runtime import CommandRuntime
+from core.workspace.sandbox.commands import store
 from sqlalchemy.orm import sessionmaker
-from tests.orchestration.command_test_support import source_run
+from tests.orchestration.command_test_support import CommandProvider, source_run
 from tests.db_support import file_engine
 
 
@@ -23,7 +24,7 @@ def command_db(tmp_path, monkeypatch):
     engine = file_engine(str(tmp_path / 'commands.db'))
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     monkeypatch.setattr(store, "SessionLocal", factory)
-    import core.sandbox.commands.events as events
+    import core.workspace.sandbox.commands.events as events
     isolated_events = events.MemoryCommandEvents()
     monkeypatch.setattr(commands_events, "get_command_events", lambda: isolated_events)
     with factory() as db:
@@ -35,12 +36,12 @@ def command_db(tmp_path, monkeypatch):
     engine.dispose()
 
 def request():
-    from core.sandbox.protocol import ProcessRequest
+    from core.workspace.sandbox.protocol import ProcessRequest
     return ProcessRequest(script_content="sleep 1", script_name="test.sh", language="bash",
                           session_id="c", user_id="u", timeout=30)
 
 async def test_handoff_does_not_restart_and_readers_are_independent(command_db):
-    provider = SimpleNamespace(name="test", touch_session=AsyncMock(),
+    provider = CommandProvider(touch_session=AsyncMock(),
         start_process=AsyncMock(return_value={"status":"running","session_id":"p","stdout":"first","stderr":""}),
         write_stdin=AsyncMock(return_value={"status":"exited","session_id":None,"stdout":"second","stderr":"","exit_code":0}))
     runtime = CommandRuntime()
@@ -69,9 +70,9 @@ async def test_cross_owner_cannot_read_or_cancel(command_db):
 @pytest.fixture
 async def http_provider(tmp_path, monkeypatch):
     import httpx
-    from core.sandbox.providers.script_runner.provider import ScriptRunnerProvider
-    from core.sandbox.runner import server
-    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path / "workspace"))
+    from core.workspace.sandbox.providers.script_runner import ScriptRunnerProvider
+    from core.workspace.sandbox.runner import server
+    monkeypatch.setattr("core.workspace.sandbox.path_rules.paths.WORKSPACE", str(tmp_path / "workspace"))
     monkeypatch.setattr(server, "_AUTH_TOKEN", "")
     monkeypatch.setenv("DEPLOY_PROFILE", "local")
     provider = ScriptRunnerProvider()
@@ -95,13 +96,12 @@ async def http_provider(tmp_path, monkeypatch):
     await client.aclose()
 
 async def test_real_process_background_concurrency_and_cancel(command_db, http_provider, monkeypatch, tmp_path):
-    from core.llm.tools.sandbox_tool import register_bash
+    from core.agent.tools.workspace_access import WorkspaceAccess
+    from core.agent.tools.sandbox.bash_tool import register_bash
     runtime = CommandRuntime()
     monkeypatch.setattr(commands_runtime, "runtime", runtime)
-    from core.llm.ports import process_state
-    monkeypatch.setattr(process_state(), "commands", runtime)
-    monkeypatch.setattr("core.sandbox.get_sandbox_provider", lambda: http_provider)
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: False)
+    monkeypatch.setattr("core.workspace.sandbox.get_sandbox_provider", lambda: http_provider)
+    monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: False)
     class Tools:
         def __init__(self): self.functions = {}
         def append(self, tool):
@@ -109,7 +109,7 @@ async def test_real_process_background_concurrency_and_cancel(command_db, http_p
             _ = {"func_description": tool.description, "permission": getattr(tool, "dispatch_spec", None)}
             self.functions[fn.__name__] = fn
     tools = Tools()
-    register_bash(tools, loader=None, chat_id="c", user_id="u")
+    register_bash(tools, WorkspaceAccess(chat_id="c", user_id="u"), loader=None)
     def data(response): return json.loads(response.content[0].text)
     marker = tmp_path / "launches"
     command = f"printf x >> '{marker}'; printf first; sleep 1; printf second"
@@ -135,7 +135,7 @@ async def test_launch_cannot_be_stolen_by_reconciler(command_db):
         started.set()
         await release.wait()
         return {"status":"exited","stdout":"once","stderr":"","exit_code":0}
-    provider = SimpleNamespace(name="test", start_process=launch)
+    provider = CommandProvider(start_process=launch)
     first, other = CommandRuntime(), CommandRuntime()
     launching = asyncio.create_task(first.start(provider, request(), chat_id="c",
                                                 source_run_id=None))
@@ -146,7 +146,7 @@ async def test_launch_cannot_be_stolen_by_reconciler(command_db):
     assert result["stdout"] == "once"
 
 async def test_adoption_is_atomic_and_starts_one_collector(command_db):
-    provider = SimpleNamespace(name="test", touch_session=AsyncMock(),
+    provider = CommandProvider(touch_session=AsyncMock(),
         write_stdin=AsyncMock(return_value={"status":"running","session_id":"old",
                                            "stdout":"one","stderr":""}))
     runtime = CommandRuntime()
@@ -164,9 +164,9 @@ async def test_busy_react_delivery_and_final_output_race(command_db):
     from agentscope.agent import Agent
     from agentscope.message import Msg, TextBlock
     from agentscope.model import ChatModelBase, ChatResponse
-    from core.sandbox.commands.completion_hook import command_completion_hooks
+    from core.workspace.sandbox.commands.completion_hook import command_completion_hooks
     from tests.orchestration.hook_support import make_adapter
-    from core.llm.runtime.state import AgentRuntimeState
+    from core.agent.loop.state import AgentRuntimeState
     row = store.create(request(), "c", None)
     store.attach(row["task_id"], "owner", {"status":"running","session_id":"p"}, None)
     seen = []
@@ -192,8 +192,8 @@ async def test_busy_react_delivery_and_final_output_race(command_db):
     assert store.snapshot(row["task_id"])["notice_status"] == "delivered"
 
 async def test_idle_completion_uses_real_run_admission_and_executor(command_db, monkeypatch):
-    from core.chat.sequencer import ChatSequencer
-    import core.sandbox.commands.notifications as notifications
+    from core.chat.admission.sequencer import ChatSequencer
+    import core.chat.worker.command_wakeup as notifications
     monkeypatch.setattr(db_engine, "SessionLocal", command_db)
     with command_db() as db:
         accepted = ChatSequencer(db).accept_main_run(chat_id="c", user_id="u",
@@ -209,39 +209,38 @@ async def test_idle_completion_uses_real_run_admission_and_executor(command_db, 
     store.attach(row["task_id"], "owner", {"status":"running","session_id":"p"}, None)
     store.collect(row["task_id"], "owner", {"status":"exited","exit_code":0,"stdout":"done"})
     invocations = []
-    async def worker(**kwargs):
-        invocations.append(kwargs)
+    async def worker(target, turn_input, **_kwargs):
+        invocations.append(turn_input)
         with command_db() as db:
-            run = db.get(models.ChatRun, kwargs["run_id"])
+            run = db.get(models.ChatRun, target.run_id)
             run.status, run.writer_slot = "completed", None
             db.commit()
-    monkeypatch.setattr(runtime_worker, "_run_workflow", worker)
+    monkeypatch.setattr(runtime_worker, "_run_turn", worker)
     await notifications.dispatch()
     await asyncio.sleep(0.1)
     await notifications.dispatch()
     assert len(invocations) == 1
-    assert invocations[0]["context"]["model_provider_id"] == "original-provider"
-    assert invocations[0]["model_name"] == "original-model"
-    assert row["task_id"] in invocations[0]["effective_user_message"]
+    assert invocations[0].context["model_provider_id"] == "original-provider"
+    assert invocations[0].model_name == "original-model"
+    assert row["task_id"] in invocations[0].effective_user_message
     assert store.snapshot(row["task_id"])["notice_status"] == "delivered"
 
 
-async def test_recovery_preserves_terminal_result_and_cursor(command_db, monkeypatch):
+async def test_recovery_preserves_terminal_result_and_cursor(command_db):
     row = store.create(request(), "c", None)
     store.attach(row["task_id"], "dead", {"status":"running","session_id":"old"},
                  {"provider":"opensandbox","cursor":7})
     store.release_lease(row["task_id"], "dead")
     recover = AsyncMock(return_value={"status":"exited","session_id":None,
         "stdout":"remaining","stderr":"","exit_code":0,"execution_cursor":20})
-    monkeypatch.setattr(commands_runtime, "recover_execution", recover)
-    provider = SimpleNamespace(start_process=AsyncMock())
+    provider = CommandProvider(start_process=AsyncMock(), recover_execution=recover)
     runtime = CommandRuntime()
     await runtime.recover(provider)
     latest = store.snapshot(row["task_id"])
     assert latest["status"] == "completed"
     assert latest["stdout"] == "remaining"
     assert latest["execution_ref"]["cursor"] == 20
-    assert recover.call_args.args[1]["cursor"] == 7
+    assert recover.call_args.args[0]["cursor"] == 7
     provider.start_process.assert_not_called()
 
 async def test_deadline_stops_real_process_without_relaunch(command_db, http_provider):
@@ -260,7 +259,7 @@ async def test_deadline_stops_real_process_without_relaunch(command_db, http_pro
 
 async def test_failed_model_request_keeps_durable_notice(command_db):
     run_id = source_run(command_db)
-    from core.sandbox.commands.completion_hook import command_completion_hooks
+    from core.workspace.sandbox.commands.completion_hook import command_completion_hooks
     from tests.orchestration.hook_support import make_adapter
     row = store.create(request(), "c", None)
     store.attach(row["task_id"], "owner", {"status":"running","session_id":"p"}, None)
@@ -278,7 +277,7 @@ async def test_failed_model_request_keeps_durable_notice(command_db):
 async def test_command_http_authorization_and_nonconsuming_ui(command_db):
     import httpx
     from api.routes.v1.commands import router
-    from core.auth.backend import UserContext, get_current_user
+    from core.foundation.auth.backend import UserContext, get_current_user
     from fastapi import FastAPI
     row = store.create(request(), "c", None)
     store.attach(row["task_id"], "owner", {"status":"exited","exit_code":0,"stdout":"result"}, None)
@@ -297,7 +296,7 @@ async def test_command_http_authorization_and_nonconsuming_ui(command_db):
         assert (await client.get("/v1/commands?chat_id=c")).json()["data"] == []
 
 async def test_immediate_shutdown_stops_owned_process(command_db):
-    provider = SimpleNamespace(name="test", touch_session=AsyncMock(),
+    provider = CommandProvider(touch_session=AsyncMock(),
         start_process=AsyncMock(return_value={"status":"running","session_id":"p"}),
         write_stdin=AsyncMock(return_value={"status":"exited","exit_code":130}))
     runtime = CommandRuntime()
@@ -309,7 +308,7 @@ async def test_immediate_shutdown_stops_owned_process(command_db):
     assert not runtime.providers
 
 async def test_cancel_does_not_publish_intermediate_terminal_notice(command_db, monkeypatch):
-    import core.sandbox.commands.notifications as notifications
+    import core.chat.worker.command_wakeup as notifications
     stopped = asyncio.Event()
     release = asyncio.Event()
     async def poll(pid, **kwargs):
@@ -319,7 +318,7 @@ async def test_cancel_does_not_publish_intermediate_terminal_notice(command_db, 
             return {"status":"exited","exit_code":130,"stdout":"last"}
         await asyncio.sleep(0.02)
         return {"status":"running","session_id":"p"}
-    provider = SimpleNamespace(name="test", touch_session=AsyncMock(),
+    provider = CommandProvider(touch_session=AsyncMock(),
         start_process=AsyncMock(return_value={"status":"running","session_id":"p"}), write_stdin=poll)
     runtime = CommandRuntime()
     result = await runtime.start(provider, request(), chat_id="c", source_run_id=None, background=True)
@@ -341,7 +340,7 @@ async def test_deleted_chat_keeps_monitor_until_stop_confirmed(command_db):
         if kwargs["chars"] or len(calls) == 1:
             return {"status":"running","session_id":"p","stdout":"part"}
         return {"status":"exited","exit_code":130,"stdout":"end"}
-    provider = SimpleNamespace(name="test", touch_session=AsyncMock(),
+    provider = CommandProvider(touch_session=AsyncMock(),
         start_process=AsyncMock(return_value={"status":"running","session_id":"p"}), write_stdin=poll)
     runtime = CommandRuntime()
     result = await runtime.start(provider, request(), chat_id="c", source_run_id=None, background=True)
@@ -363,6 +362,8 @@ def _running(command_db, reference):
 
 @pytest.mark.parametrize("reference", [None, {"execution_id": "e", "cursor": 4}])
 def test_an_observation_without_news_stores_what_a_full_one_does(command_db, monkeypatch, reference):
+    now = time.time()
+    monkeypatch.setattr(store.time, "time", lambda: now)
     quiet, full = _running(command_db, reference), _running(command_db, reference)
     observed = {"status": "running", "stdout": "", "stderr": "", "execution_time_ms": 900,
                 "stdin_supported": False, "execution_cursor": 4}

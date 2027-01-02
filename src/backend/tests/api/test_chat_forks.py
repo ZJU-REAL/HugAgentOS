@@ -3,7 +3,7 @@
 from uuid import uuid4
 
 import pytest
-from core.db.models import ChatCompactionState, ChatMessage, ChatRun, ChatSession
+from core.foundation.db.models import ChatCompactionState, ChatMessage, ChatRun, ChatSession
 from core.chat.service import ChatService
 from core.chat.compaction.service import load_session_history
 from tests.api.chat_fork_fixtures import fork_env  # noqa: F401
@@ -29,7 +29,8 @@ def test_fork_copies_prefix_as_independent_replayable_history(fork_env):
         assert copied.usage is None
         assert copied.extra_data["forked_usage"]["total_tokens"] == 15
         assert db.get(ChatMessage, "a1").usage["total_tokens"] == 15
-        ChatService(db).delete_messages_from("source", "u1")
+        db.query(ChatMessage).filter_by(chat_id="source").delete()
+        db.commit()
     assert client.get(f"/v1/chats/{cid}/messages").json()["data"]["items"] == messages
 
 
@@ -116,7 +117,7 @@ def test_empty_chat_and_all_running_history_do_not_create_branch(fork_env):
 
 
 def test_future_checkpoint_is_not_inherited_and_tool_context_is_replayed(fork_env):
-    from core.llm.runtime.model_steps import record_assistant_step, record_tool_result_step
+    from core.agent.context.model_steps import record_assistant_step, record_tool_result_step
 
     client, sessions, _ = fork_env
     source = {"provider": "test", "model": "test", "protocol": "openai"}
@@ -162,7 +163,7 @@ def test_future_checkpoint_is_not_inherited_and_tool_context_is_replayed(fork_en
 
 
 def test_project_access_is_checked_on_creation_and_retry(fork_env):
-    from core.db.models import Project
+    from core.foundation.db.models import Project
 
     client, sessions, _ = fork_env
     with sessions() as db:
@@ -258,13 +259,13 @@ def test_same_request_cannot_reuse_other_source_or_deleted_branch(fork_env):
 
 def test_branching_does_not_change_usage_or_billing_reports(fork_env):
     from api.deps import require_config
-    from api.routes.v1 import admin_billing, admin_usage_logs, me_logs
+    from api.routes.v1 import admin_billing, me_logs
     from features.desktop.models import DesktopRecord
-    from core.db.models import ModelPricing, ModelProvider, UserShadow
+    from core.foundation.db.models import ModelPricing, ModelProvider, UserShadow
 
     client, sessions, _ = fork_env
     client.app.dependency_overrides[require_config] = lambda: None
-    for module in (admin_billing, admin_usage_logs, me_logs):
+    for module in (admin_billing, me_logs):
         client.app.include_router(module.router)
     with sessions() as db:
         for model in (UserShadow, ModelPricing, ModelProvider, DesktopRecord):
@@ -273,21 +274,19 @@ def test_branching_does_not_change_usage_or_billing_reports(fork_env):
         db.commit()
     paths = [
         "/v1/me/logs/usage/summary",
-        "/v1/admin/usage-logs/summary",
         "/v1/admin/billing/summary",
     ]
     before = [client.get(path) for path in paths]
-    assert [r.status_code for r in before] == [200] * 3
+    assert [r.status_code for r in before] == [200] * len(paths)
     before_data = [r.json()["data"] for r in before]
     assert all(sum(row["total_requests"] for row in rows) == 2 for rows in before_data)
     assert all(sum(row["total_tokens"] for row in rows) == 15 for rows in before_data)
     assert fork(client).status_code == 201
     after_data = [client.get(path).json()["data"] for path in paths]
     assert after_data == before_data
-    for path in ["/v1/me/logs/usage", "/v1/admin/usage-logs"]:
-        result = client.get(path)
-        assert result.status_code == 200
-        assert len(result.json()["data"]["items"]) == 2
+    result = client.get("/v1/me/logs/usage")
+    assert result.status_code == 200
+    assert len(result.json()["data"]["items"]) == 2
 
 
 def test_compacting_a_branch_leaves_the_source_alone(fork_env, monkeypatch):
@@ -296,7 +295,7 @@ def test_compacting_a_branch_leaves_the_source_alone(fork_env, monkeypatch):
     from dataclasses import replace
 
     from core.chat.compaction import service as compaction
-    from core.config import settings as config_settings
+    from core.foundation.config import settings as config_settings
 
     client, sessions, _ = fork_env
     with sessions() as db:
@@ -311,7 +310,7 @@ def test_compacting_a_branch_leaves_the_source_alone(fork_env, monkeypatch):
     async def summarize(history, *, timeout):
         return "fork prefix summary"
 
-    monkeypatch.setattr("core.chat.compaction.summary._summarize", summarize)
+    monkeypatch.setattr("core.chat.compaction.summary.summarize", summarize)
     with sessions() as db:
         history = load_session_history(ChatService(db), cid, "owner")
     history, compacted = asyncio.run(

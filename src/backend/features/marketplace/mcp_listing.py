@@ -4,8 +4,8 @@ from __future__ import annotations
 from typing import Any, Dict, Optional
 
 from core.capabilities.constants import KIND_MCP
-from core.db.models import AdminMcpServer
-from core.infra.exceptions import ResourceNotFoundError
+from core.foundation.db.models import AdminMcpServer
+from core.foundation.infra.exceptions import ResourceNotFoundError
 from features.marketplace import (
     edition as ml,
     managed_items,

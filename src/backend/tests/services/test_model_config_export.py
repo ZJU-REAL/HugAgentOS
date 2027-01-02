@@ -6,8 +6,15 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from core.db.engine import Base
-from core.models.repository import assign_role, create_provider, export_all, get_provider, import_all
+from core.foundation.db.engine import Base
+from core.models.repository import (
+    assign_role,
+    create_provider,
+    export_all,
+    get_provider,
+    import_all,
+    update_provider,
+)
 
 
 @pytest.fixture
@@ -113,3 +120,35 @@ def test_legacy_import_accepts_explicit_key(model_db):
     exported["providers"][0]["api_key"] = "test-replacement-key"
     import_all(model_db, exported)
     assert get_provider(model_db, provider.provider_id).api_key == "test-replacement-key"
+
+
+def _effort_config(*keys, default="high"):
+    return {
+        "supports_reasoning_effort": True,
+        "reasoning_effort_levels": [{"key": key, "value": f"{key}-value"} for key in keys],
+        "default_reasoning_effort": default,
+    }
+
+
+def test_every_write_stores_thinking_levels_from_low_to_high(model_db):
+    clicked = _effort_config("high", "xhigh", "low", "max")
+    ordered = _effort_config("low", "high", "xhigh", "max")
+
+    row = add_model(model_db, extra_config=clicked)
+    assert row.extra_config == ordered
+    assert update_provider(model_db, row.provider_id, extra_config=clicked).extra_config == ordered
+
+    exported = export_all(model_db)
+    exported["providers"][0]["extra_config"] = clicked
+    assert import_all(model_db, exported)["changed"] is False
+    exported["providers"][0]["provider_id"] = "imported"
+    import_all(model_db, exported)
+    assert get_provider(model_db, "imported").extra_config == ordered
+
+
+def test_import_rejects_unknown_thinking_levels(model_db):
+    add_model(model_db)
+    exported = export_all(model_db)
+    exported["providers"][0]["extra_config"] = _effort_config("high", "turbo")
+    with pytest.raises(ValueError):
+        import_all(model_db, exported)

@@ -10,7 +10,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Literal, Optional
 
-from core.config.settings import settings
+from core.foundation.config.settings import settings
+from core.foundation.infra.ephemeral import get_ephemeral_state
 from core.models.config import ModelConfigService, ResolvedModelConfig
 from core.models.vision.prompt import build_vision_prompt
 from core.models.vision.provider import VisionProvider
@@ -34,7 +35,7 @@ _MAGIC: tuple[tuple[bytes, str], ...] = (
 )
 
 
-def sniff_mime(image_bytes: bytes, declared: str = "") -> Optional[str]:
+def sniff_mime(image_bytes: bytes) -> Optional[str]:
     """Identify true image MIME type from magic bytes; returns None if unrecognized."""
     for magic, mime in _MAGIC:
         if image_bytes.startswith(magic):
@@ -127,7 +128,7 @@ class VisionBridge:
         if len(image_bytes) > MAX_IMAGE_BYTES:
             logger.warning("[vision] image rejected: %d bytes exceeds limit %d", len(image_bytes), MAX_IMAGE_BYTES)
             return None
-        if (real_mime := sniff_mime(image_bytes, mime_type)) is None:
+        if (real_mime := sniff_mime(image_bytes)) is None:
             logger.warning("[vision] image rejected: unrecognized format (declared=%s)", mime_type)
             return None
         if (cfg := resolve_vision_config()) is None:
@@ -155,7 +156,7 @@ class VisionBridge:
     ) -> Optional[VisionResult]:
         started = time.monotonic()
         provider = VisionProvider(cfg)
-        prompt = build_vision_prompt(image_kind="inline", focus=focus)
+        prompt = build_vision_prompt(focus=focus)
         call = await provider.describe(image_bytes, mime_type, prompt, timeout=CALL_TIMEOUT_SECONDS)
         attempts = [{"mode": call.mode or "n/a", "ok": call.ok, "error": call.error or None}]
         if not call.ok:
@@ -189,8 +190,6 @@ class VisionBridge:
     @staticmethod
     async def _cache_get(key: str) -> Optional[VisionResult]:
         try:
-            from core.infra.ephemeral import get_ephemeral_state
-
             if not (raw := await get_ephemeral_state().get(key)):
                 return None
             payload = json.loads(raw)
@@ -210,8 +209,6 @@ class VisionBridge:
     @staticmethod
     async def _cache_set(key: str, result: VisionResult) -> None:
         try:
-            from core.infra.ephemeral import get_ephemeral_state
-
             payload = json.dumps(
                 {
                     "evidence": result.evidence.model_dump(exclude_none=True),

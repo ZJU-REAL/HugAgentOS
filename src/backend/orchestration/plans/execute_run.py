@@ -8,12 +8,12 @@ from contextlib import aclosing
 from typing import Any, Dict, List, Optional
 
 import core.chat.service as services_ChatService_module
-import core.db.engine as engine
-import core.db.models as models
+import core.foundation.db.engine as engine
+import core.foundation.db.models as models
 import core.runs.events.writer as writer  # noqa: F401 - monkeypatched by tests
 import core.runs.ownership as ownership  # noqa: F401 - monkeypatched by tests
-from core.db.threads import run_in_session
-from core.infra.logging import get_logger
+from core.foundation.db.threads import run_in_session
+from core.foundation.infra.logging import get_logger
 from orchestration._run_lifecycle import WorkflowRunLifecycle
 
 logger = get_logger(__name__)
@@ -25,7 +25,7 @@ def _is_automation_chat(db, chat_id: str) -> bool:
 
 
 def _execution_snapshot(db, plan_id, user_id, completed_steps, total_steps, result_text):
-    from core.chat.plans import PlanService
+    from core.chat.plans.service import PlanService
 
     plan = PlanService(db).get_plan(plan_id, user_id)
     if not plan:
@@ -51,10 +51,10 @@ async def _run_plan_execute_workflow(
     journal_owner: Optional[str] = None,
 ) -> None:
     """Background plan-execute worker. Streams via XADD, persists at end."""
-    from core.chat.tool_log import attach_tool_result as _attach_tool_result
-    from core.chat.tool_log import upsert_tool_call as _upsert_tool_call
-    from core.files.artifacts.service import persist_artifacts as _persist_artifacts
-    from core.llm.runtime import workspace as _workspace_mod
+    from core.agent.loop import pinned_files as _workspace_mod
+    from core.chat.messages.tool_log import attach_tool_result as _attach_tool_result
+    from core.chat.messages.tool_log import upsert_tool_call as _upsert_tool_call
+    from core.workspace.files.artifacts.service import persist_artifacts as _persist_artifacts
     from orchestration.plans.execution import astream_execute_plan
 
     lifecycle = WorkflowRunLifecycle(
@@ -111,7 +111,7 @@ async def _run_plan_execute_workflow(
             usage=exec_usage,
             commit=False,
         )
-        from core.projects.edition import project_scope_from_chat_id
+        from core.workspace.projects.edition import project_scope_from_chat_id
 
         _persist_artifacts(
             persist_db,

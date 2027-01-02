@@ -1,9 +1,9 @@
 """Knowledge spaces, source documents, assets, chunks and wiki metadata."""
-from core.db.engine import Base
-from core.db.utc_datetime import UTCDateTime
-from core.infra.time import utc_now
+from core.foundation.db.engine import Base
+from core.foundation.db.utc_datetime import UTCDateTime
+from core.foundation.infra.time import utc_now
 from sqlalchemy import BigInteger, CheckConstraint, Column, ForeignKey, Index, Integer, String, Text, text
-from core.db.models.column_types import JSONType
+from core.foundation.db.models.column_types import JSONType
 from sqlalchemy.orm import relationship
 from features.knowledge.constants import WIKI_EDIT_SOURCE_PIPELINE, WIKI_PAGE_TYPE_SUMMARY
 
@@ -252,6 +252,6 @@ def _cleanup_user_knowledge(session, user):
     from features.knowledge.cleanup import purge_user_knowledge
     purge_user_knowledge(session, user.user_id)
 
-from core.harness.registry import register_user_cleanup
+from core.foundation.db.user_cleanup import register_user_cleanup
 
 register_user_cleanup(_cleanup_user_knowledge)

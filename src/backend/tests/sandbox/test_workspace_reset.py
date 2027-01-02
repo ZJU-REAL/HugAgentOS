@@ -4,8 +4,8 @@ import shlex
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from core.sandbox.providers.opensandbox import lifecycle
-from core.sandbox.providers.opensandbox.provider import OpenSandboxProvider
+from core.workspace.sandbox.providers.opensandbox.instances import lifecycle
+from core.workspace.sandbox.providers.opensandbox.provider import OpenSandboxProvider
 
 
 def _provider_and_session(exit_code=0):
@@ -17,7 +17,7 @@ def _provider_and_session(exit_code=0):
 
 
 async def test_reset_runs_the_script_with_run_identity_and_kept_names():
-    from core.sandbox.ownership import prepare_command
+    from core.workspace.sandbox.ownership import prepare_command
 
     provider, sess, run = _provider_and_session()
     assert await provider._wipe_workspace(sess) is True

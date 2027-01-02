@@ -6,12 +6,17 @@ from types import SimpleNamespace
 import pytest
 from agentscope.agent import ContextConfig
 from agentscope.skill import Skill, SkillLoaderBase
-from core.config import settings as config_settings
-from core.llm.constants import KIND_TOOL_CALL, KIND_TOOL_RESULT, KIND_USER_INPUT, POLICY_NEVER
-from core.llm.context.compacting_agent import CompactingAgent
-from core.llm.context.items import ContextItem, make_text_context_item
-from core.llm.context.rendering import next_request_sequence, render_context_item
-from core.llm.runtime.state import AgentRuntimeState
+from core.agent.context.items import ContextItem, make_text_context_item
+from core.agent.context.messages.live_input import next_request_sequence, render_context_item
+from core.agent.loop.compacting_agent import CompactingAgent
+from core.agent.loop.state import AgentRuntimeState
+from core.foundation.config import settings as config_settings
+from core.foundation.harness.constants import (
+    KIND_TOOL_CALL,
+    KIND_TOOL_RESULT,
+    KIND_USER_INPUT,
+    POLICY_NEVER,
+)
 
 
 class CountingSkillLoader(SkillLoaderBase):
@@ -104,8 +109,8 @@ def bare_compacting_agent(
 @pytest.fixture
 def media_db(tmp_path, monkeypatch):
     """Tool media stored in a temporary SQLite database, with an empty read cache."""
-    from core.db.models import ToolMediaBlob
-    from core.llm.runtime import tool_media_store
+    from core.agent.context import tool_media_store
+    from core.foundation.db.models import ToolMediaBlob
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
 

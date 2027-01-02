@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from core.infra.crypto import encrypt_secret
+from core.foundation.infra.crypto import encrypt_secret
 from integrations.channels.adapters import slack_socket
 from integrations.channels.adapters.slack import SlackAdapter
 from integrations.channels.adapters.slack_messages import markdown_to_mrkdwn

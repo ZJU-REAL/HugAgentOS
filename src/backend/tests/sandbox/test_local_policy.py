@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import core.sandbox.permissions.evaluator as lp_evaluator
-import core.sandbox.permissions.paths as lp_paths
+import core.workspace.sandbox.permissions.evaluator as lp_evaluator
+import core.workspace.sandbox.permissions.paths as lp_paths
 import pytest
-from core.sandbox.constants import ALLOW, CONFIRM, DELETE, DENY
-from core.sandbox.permissions.models import Grant, Policy
+from core.workspace.sandbox.constants import ALLOW, CONFIRM, DELETE, DENY
+from core.workspace.sandbox.permissions.models import Grant, Policy
 
 WS = "/workspace"
 STRICT = Policy(workspace_write="block", out_of_scope="block")
@@ -133,7 +133,7 @@ def test_direct_path_access(path, intent, options, expected):
 
 
 def test_broad_writable_root_is_known_to_overlap_system_paths():
-    assert lp_paths._is_under("/etc/hosts", "/", "posix") is True
+    assert lp_paths.is_under("/etc/hosts", "/", "posix") is True
     assert lp_paths.intersects_system_write_area("/") is True
     assert lp_paths.intersects_system_write_area("/srv/alice/project") is False
 

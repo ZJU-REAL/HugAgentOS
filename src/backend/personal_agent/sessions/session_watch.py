@@ -11,10 +11,10 @@ import uuid
 from datetime import timedelta
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from core.db.engine import SessionLocal
-from core.db.models import ChatMessage, ChatRun, ChatSession, Project
-from core.db.repository.chat import ChatMessageRepository
-from core.infra.time import utc_now
+from core.foundation.db.engine import SessionLocal
+from core.foundation.db.models import ChatMessage, ChatRun, ChatSession, Project
+from core.foundation.db.repository.chat import ChatMessageRepository
+from core.foundation.infra.time import utc_now
 from personal_agent.models import PersonalAgent, PersonalMessageInbox, PersonalSessionOperation as Operation, PersonalWorkItem
 from core.runs.constants import TERMINAL_STATUSES
 from personal_agent.constants import SESSION_RUN_EVENT, SESSION_TOOL_KEY_PREFIX, TASK_ACTIVE_STATUSES
@@ -157,7 +157,7 @@ def report(task_id, agent_id, run_id, key, text):
 
 def projects(db, uid):
     """The user's most recently active projects, with the same visibility as the projects page."""
-    from core.projects.edition import ProjectService
+    from core.workspace.projects.edition import ProjectService
     try:
         items, total = ProjectService(db).list_visible(uid, sort="-last_activity_at", page=1, page_size=STATE_PROJECTS)
     except Exception:

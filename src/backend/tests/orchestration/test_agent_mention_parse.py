@@ -8,7 +8,7 @@ built from the result tells the main model to call an agent nobody mentioned.
 from __future__ import annotations
 
 import pytest
-from core.agent_runtime.targets import _parse_agent_mentions as parse
+from core.agent.turn.preparation.subagents import parse_agent_mentions as parse
 
 _AGENTS_CN = [
     {"name": "搜索", "agent_id": "A"},

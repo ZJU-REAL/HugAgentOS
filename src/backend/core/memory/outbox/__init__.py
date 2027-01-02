@@ -1,14 +1,18 @@
-"""Durable memory scheduling API. Database rows own delivery and recovery state."""
+"""Durable memory jobs: a row in ``memory_outbox`` owns its delivery and recovery.
+
+``enqueue`` admits, ``worker`` drains, ``leases`` claims, ``jobs`` does the work, ``effect_lane``
+keeps L2 writes of one user in order, ``settlement`` acknowledges and closes the turn.
+``settlement_port`` is where ``core.evolution.settlement`` registers the turn card.
+"""
 
 from core.memory.outbox.common import RetryableMemoryError
 from core.memory.outbox.enqueue import (
-    enqueue_candidate_job,
     enqueue_memory_edit_job,
     enqueue_pipeline_job,
     enqueue_profile_compaction,
     enqueue_profile_edit_job,
 )
-from core.memory.outbox.leases import _claim_specific, get_outbox_job
+from core.memory.outbox.leases import get_outbox_job
 from core.memory.outbox.settlement import reconcile_settlement_jobs
 from core.memory.outbox.worker import (
     MemoryOutboxWorker,
@@ -18,10 +22,8 @@ from core.memory.outbox.worker import (
 )
 
 __all__ = [
-    "_claim_specific",
     "RetryableMemoryError",
     "enqueue_pipeline_job",
-    "enqueue_candidate_job",
     "enqueue_profile_compaction",
     "enqueue_profile_edit_job",
     "enqueue_memory_edit_job",

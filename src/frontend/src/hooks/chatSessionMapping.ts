@@ -19,6 +19,9 @@ export function sessionToChatItem(s: any, prior?: ChatItem): ChatItem {
   const preservedTitle = !backendManual && localManual && prior?.title
     ? prior.title
     : (s.title || '新对话');
+  // The server's project is the truth once the chat has messages. Before the first one, a project
+  // picked in the composer exists only here and is sent with that message.
+  const projectId: string | undefined = s.project_id || (s.message_count ? undefined : prior?.projectId) || undefined;
   return {
     id,
     title: conversationTitle(preservedTitle),
@@ -42,13 +45,8 @@ export function sessionToChatItem(s: any, prior?: ChatItem): ChatItem {
     automationTaskId: typeof meta.automation_task_id === 'string' ? meta.automation_task_id : undefined,
     automationRun: meta.automation_run === true ? true : undefined,
     planProgress: toPlanProgress(meta.plan_progress),
-    // When the backend session hasn't bound project_id (e.g. bound locally via the input-box dropdown, not yet persisted with a message),
-    // keep the locally bound projectId/projectName — otherwise the session would fall back to the default project after refresh. The next send
-    // carries project_id and self-heals into the DB.
-    projectId: (typeof s.project_id === 'string' && s.project_id)
-      ? s.project_id
-      : (prior?.projectId || undefined),
-    projectName: prior?.projectName || undefined,
+    projectId,
+    projectName: projectId && projectId === prior?.projectId ? prior.projectName : undefined,
     modeSlug: typeof meta.mode_slug === 'string' ? meta.mode_slug : prior?.modeSlug,
     thinkingEffort: ['turbo', 'fast', 'low', 'medium', 'high', 'xhigh', 'max'].includes(meta.thinking_effort)
       ? meta.thinking_effort : prior?.thinkingEffort,

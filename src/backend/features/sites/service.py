@@ -11,9 +11,9 @@ import shutil
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
-from core.files.storage import get_storage
-from core.infra.exceptions import BadRequestError
-from core.infra.time import utc_now
+from core.foundation.infra.exceptions import BadRequestError
+from core.foundation.infra.time import utc_now
+from core.workspace.files.storage import get_storage
 from features.sites.constants import MAX_SITE_FILE_BYTES, MAX_SITE_TOTAL_BYTES
 from features.sites.edition import (
     resolve_site_scope,
@@ -94,7 +94,7 @@ class SiteService(SiteManagementMixin):
         entry_file = self._pick_entry_file(cleaned)
 
         if chat_id:
-            from core.db.models import ChatSession
+            from core.foundation.db.models import ChatSession
             if not self.db.query(ChatSession.chat_id).filter(ChatSession.chat_id == chat_id).first():
                 chat_id = None
 
@@ -112,8 +112,8 @@ class SiteService(SiteManagementMixin):
         if self.repo.count_by_user(user_id) >= MAX_SITES_PER_USER:
             raise BadRequestError(f"站点数量已达上限（{MAX_SITES_PER_USER} 个），请先删除不用的站点")
         if project_id:
-            from core.auth.edition import resolve_project_permission
-            from core.db.models import Project
+            from core.foundation.auth.edition import resolve_project_permission
+            from core.foundation.db.models import Project
             from fastapi import HTTPException
             project = self.db.get(Project, project_id)
             if project is None or resolve_project_permission(self.db, user_id, project) not in ("edit", "admin"):

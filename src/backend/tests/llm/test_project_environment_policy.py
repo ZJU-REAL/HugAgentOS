@@ -3,10 +3,13 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
-from core.capabilities.plugins.runtime.models import DeferredPlugin, ProgressiveResolution
-from core.llm.factory.request import AgentRequest
-from core.llm.runtime import project_environment
-from core.llm.runtime.project_environment import ProjectEnvironmentPolicy
+from core.agent.assembly.request import AgentRequest
+from core.agent.assembly.selection import project_environment
+from core.agent.assembly.selection.project_environment import ProjectEnvironmentPolicy
+from core.capabilities.plugins.progressive_loading.models import (
+    DeferredPlugin,
+    ProgressiveResolution,
+)
 from fastapi import HTTPException
 from tests.llm.conftest import FakeToolkit
 
@@ -47,9 +50,9 @@ def test_explicit_outside_capability_is_rejected_before_assembly(outside):
 
 
 def test_dynamic_plugin_loader_refuses_components_outside_frozen_environment():
-    from core.llm.tools.plugin_activation import register_load_plugin
+    from core.agent.tools.plugin_activation import PluginRuntime, register_load_plugin
 
-    toolkit, runtime = FakeToolkit(), {"project_environment": _POLICY}
+    toolkit, runtime = FakeToolkit(), PluginRuntime("u", "c", None, project_environment=_POLICY)
     register_load_plugin(toolkit, {"charts": _plugin("charts", mcp_ids=["foreign"])}, runtime)
     assert "未绑定" in str(asyncio.run(toolkit.fn("charts")).content)
 
@@ -65,7 +68,7 @@ def test_disallowed_plugin_sharing_a_loose_skill_does_not_hide_that_skill():
 
 
 def test_custom_cloud_child_inherits_environment_without_file_context():
-    from core.projects.local_workspace import child_project_context
+    from core.workspace.projects.local_workspace import child_project_context
 
     environment = {
         "project_id": "cloud-project",

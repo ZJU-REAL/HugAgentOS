@@ -7,11 +7,13 @@ import hmac
 import logging
 import secrets
 import uuid
+from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
-from core.db.models import Job, JobCall, JobItem
+from core.foundation.db.models import Job, JobCall, JobItem
+from core.foundation.infra import change_signal
 from core.jobs.constants import LIVE
-from core.infra.time import as_utc, utc_now as _utcnow
+from core.foundation.infra.time import as_utc, utc_now as _utcnow
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
@@ -22,6 +24,20 @@ SETTLED_STATUSES = ("done", "not_found")
 DEFAULT_BUDGET: Dict[str, int] = {
     "max_calls": 5000, "max_tokens": 20_000_000, "max_seconds": 7200, "concurrency": 8,
 }
+
+
+@dataclass(frozen=True)
+class JobSubmission:
+    """A script to run as a job, for whom, and within which limits."""
+
+    user_id: str
+    chat_id: Optional[str]
+    name: str
+    script_path: str
+    script_text: str
+    sandbox_session_id: Optional[str]
+    budget: Optional[Dict[str, Any]] = None
+    start_params: Optional[Dict[str, Any]] = None
 
 
 def new_job_id() -> str:
@@ -37,8 +53,6 @@ def announce_ledger_change(db: Session, job: Job) -> None:
     whoever commits it (this service or the caller's transaction)."""
     if not job.chat_id:
         return
-    from core.infra import change_signal
-
     change_signal.announce_on_commit(db, change_signal.job_ledger_key(job.user_id, job.chat_id))
 
 
@@ -57,19 +71,17 @@ class JobService:
         else:
             self.db.flush()
 
-    def create(
-        self, *, user_id: str, chat_id: Optional[str], name: str, script_path: str,
-        script_text: str, sandbox_session_id: Optional[str],
-        budget: Optional[Dict[str, Any]] = None, start_params: Optional[Dict[str, Any]] = None,
-    ) -> Job:
-        merged = {**DEFAULT_BUDGET, **{k: int(v) for k, v in (budget or {}).items() if isinstance(v, (int, float)) and v > 0}}
-        merged["concurrency"] = max(1, min(int(merged["concurrency"]), 16))
+    def create(self, submission: JobSubmission) -> Job:
+        limits = (submission.budget or {}).items()
+        budget = {**DEFAULT_BUDGET, **{k: int(v) for k, v in limits if isinstance(v, (int, float)) and v > 0}}
+        budget["concurrency"] = max(1, min(int(budget["concurrency"]), 16))
         job = Job(
-            job_id=new_job_id(), user_id=user_id, chat_id=chat_id or None, name=(name or "")[:255],
-            status="pending", script_path=script_path, script_text=script_text or "",
-            sandbox_session_id=sandbox_session_id, budget=merged,
+            job_id=new_job_id(), user_id=submission.user_id, chat_id=submission.chat_id or None,
+            name=(submission.name or "")[:255], status="pending",
+            script_path=submission.script_path, script_text=submission.script_text or "",
+            sandbox_session_id=submission.sandbox_session_id, budget=budget,
             usage={"calls": 0, "tokens": 0, "seconds": 0},
-            extra_data={"token": mint_token(), "start_params": start_params or {}},
+            extra_data={"token": mint_token(), "start_params": submission.start_params or {}},
         )
         self.db.add(job)
         announce_ledger_change(self.db, job)
@@ -83,7 +95,7 @@ class JobService:
 
     def verify_token(self, job_id: str, token: str, *, lock=False) -> Optional[Job]:
         job = self.get(job_id, lock=lock)
-        if job is None or job.status not in ("pending", "running"):
+        if job is None or job.status not in LIVE:
             return None
         stored = str((job.extra_data or {}).get("token") or "")
         return job if stored and _same(stored, token) else None

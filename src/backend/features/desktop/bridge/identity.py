@@ -16,7 +16,7 @@ def require_account_profile(state: Dict[str, Any]) -> str:
     """The profile that owns this account's installations; refuses a token without a subject."""
     from core.capabilities.manifest_protocol import token_subject
     from core.capabilities.reference import profile_id
-    from core.harness.capability_errors import CloudUnavailable
+    from core.foundation.harness.capability_errors import CloudUnavailable
     subject = token_subject(str(state.get("token") or ""))
     if not subject:
         raise CloudUnavailable("capability token carries no subject; cannot map an account profile")
@@ -36,7 +36,7 @@ def state_fingerprint(state: Optional[Dict[str, Any]]) -> str:
 
 def require_current_account(state: Dict[str, Any]) -> None:
     """Reject work captured before logout/account switch, including late HTTP replies."""
-    from core.harness.capability_errors import CloudUnavailable
+    from core.foundation.harness.capability_errors import CloudUnavailable
     if state_fingerprint(get_state()) != state_fingerprint(state):
         raise CloudUnavailable("cloud account changed; retry with the current account")
 
@@ -49,7 +49,7 @@ def account_scope(state: Dict[str, Any]):
 
 def ensure_current_authorization(state: Optional[Dict[str, Any]] = None) -> None:
     """账号仍然有效才允许使用私有字节；这条判定不发网络请求。"""
-    from core.harness.capability_errors import CloudUnavailable
+    from core.foundation.harness.capability_errors import CloudUnavailable
     st = state or get_state()
     if not st:
         raise CloudUnavailable("cloud authorization expired; sign in again")
@@ -63,8 +63,8 @@ def purge_persisted_state() -> None:
     except Exception as exc:
         logger.warning("[cloud-bridge] legacy model credential cleanup unavailable: %s", type(exc).__name__)
     try:
-        from core.db.engine import SessionLocal
-        from core.db.models import ContentBlock
+        from core.foundation.db.engine import SessionLocal
+        from core.foundation.db.models import ContentBlock
         with SessionLocal() as db:
             row = db.get(ContentBlock, BRIDGE_BLOCK_ID)
             if row is not None:

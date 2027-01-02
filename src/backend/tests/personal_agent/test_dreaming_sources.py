@@ -1,7 +1,7 @@
 """Dreaming sources: rendering from the database, genesis replay, settings and tools."""
 import pytest
 
-from core.db.models import ChatMessage
+from core.foundation.db.models import ChatMessage
 from personal_agent.context import AgentContext
 from personal_agent.memory import state as memory_state, store
 from personal_agent.memory.dreaming import collect, render, runs

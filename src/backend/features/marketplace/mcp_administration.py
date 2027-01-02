@@ -3,10 +3,11 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 
 from core.capabilities.constants import KIND_MCP
-from core.capabilities.mcp.management import decrypt_mcp_headers, encrypt_mcp_headers, refresh_mcp_caches
-from core.db.models import AdminMcpServer
-from core.infra.exceptions import BadRequestError
-from core.infra.time import utc_now
+from core.capabilities.mcp.cache_refresh import refresh_mcp_caches
+from core.capabilities.mcp.connection import decrypt_mcp_headers, encrypt_mcp_headers
+from core.foundation.db.models import AdminMcpServer
+from core.foundation.infra.exceptions import BadRequestError
+from core.foundation.infra.time import utc_now
 from features.marketplace import (
     edition as ml,
     mcp_credentials,

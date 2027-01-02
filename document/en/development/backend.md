@@ -68,7 +68,7 @@ The version list pins a compatible mem0, pymilvus and Milvus Lite combination. D
 
 ## Alembic migration flow
 
-1. Change the ORM models in `src/backend/core/db/models/`;
+1. Change the ORM models in `src/backend/core/foundation/db/models/`;
 2. `make migrate-new msg="add xxx table"` to autogenerate the migration (**review the output by hand** — autogenerate cannot be fully trusted);
 3. Apply with `make migrate` (or `alembic upgrade head` inside the container);
 4. If the table is **EE-only**: add its name to `edition_ee/db/edition_tables.py::EE_ONLY_TABLES` (CE does not create empty EE tables; names in the set are existence-asserted).
@@ -81,19 +81,19 @@ Note: the main-repo alembic chain is the EE chain; the CE derived tree uses its 
 
 ```
 api/routes/v1/*.py    route layer: validation, dependency injection, ORM→dict mapping, envelope wrapping
-core/services/*.py    service layer: business logic, permission checks
-core/db/repository/   repository layer: CRUD, soft-delete filtering (deleted_at IS NULL)
-core/db/models/       ORM models
+core/<domain>/, features/<module>/   service layer: business logic, permission checks
+core/foundation/db/repository/   repository layer: CRUD, soft-delete filtering (deleted_at IS NULL)
+core/foundation/db/models/       ORM models
 ```
 
 **No cross-layer calls** (a route reaching directly into ORM queries is a violation). A Service takes a `Session` in its constructor and creates its Repository internally.
 
 ### Unified response envelope
 
-All v1 endpoints return `{ code, message, data, trace_id, timestamp }`; always use the helpers from `core/infra/responses.py`:
+All v1 endpoints return `{ code, message, data, trace_id, timestamp }`; always use the helpers from `core/foundation/infra/responses.py`:
 
 ```python
-from core.infra.responses import success_response, created_response, paginated_response
+from core.foundation.infra.responses import success_response, created_response, paginated_response
 
 return success_response(data={"id": item.id})
 return created_response(data=_item_to_dict(item))          # POST creation with 201
@@ -102,10 +102,10 @@ return paginated_response(items=[...], page=page, page_size=page_size, total_ite
 
 ### Error handling
 
-**Never hand-roll error responses / HTTPException in routes** — raise the exceptions from `core/infra/exceptions.py` and let the global error handler render the envelope:
+**Never hand-roll error responses / HTTPException in routes** — raise the exceptions from `core/foundation/infra/exceptions.py` and let the global error handler render the envelope:
 
 ```python
-from core.infra.exceptions import BadRequestError, ResourceNotFoundError
+from core.foundation.infra.exceptions import BadRequestError, ResourceNotFoundError
 
 raise ResourceNotFoundError("chat_session", chat_id)
 raise BadRequestError("parameter 'name' must not be empty")
@@ -159,9 +159,9 @@ Steps for a new route:
 Each MCP tool is a long-running streamable-http process inside the `mcp` container; the backend connects via `HttpStatefulClient`:
 
 1. Create `src/backend/extensions/mcp_servers/<name>_mcp/` (model it on `internet_search_mcp/`: `server.py` + `_selftest.py`);
-2. Allocate a port in `src/backend/extensions/mcp_servers/_ports.py::PORTS` (port assignments are a stable contract — never reuse or reshuffle); `core/config/mcp_config.py::MCP_SERVERS` derives the connection config from it automatically;
-3. Add display names and descriptions in `src/backend/core/config/display_names.py`;
-4. Add a seed entry to the `mcp` array in `src/backend/core/config/catalog.json` (`id` / `kind: "mcp_server"` / `name` / `desc` / `enabled` / `config.server`) — the catalog is the single source of truth for capability toggles;
+2. Allocate a port in `src/backend/extensions/mcp_servers/_ports.py::PORTS` (port assignments are a stable contract — never reuse or reshuffle); `core/foundation/config/mcp_config.py::MCP_SERVERS` derives the connection config from it automatically;
+3. Add display names and descriptions in `src/backend/core/foundation/config/display_names.py`;
+4. Add a seed entry to the `mcp` array in `src/backend/core/foundation/config/catalog.json` (`id` / `kind: "mcp_server"` / `name` / `desc` / `enabled` / `config.server`) — the catalog is the single source of truth for capability toggles;
 5. Local debugging:
 
 ```bash
@@ -174,7 +174,7 @@ PYTHONPATH=src/backend python -m extensions.mcp_servers.<name>_mcp._selftest
 
 ## Adding a skill (Agent Skill)
 
-Skill loading is multi-source (`core/capabilities/skills/config.py`): built-in (`extensions/skills/default/`, always-on), admin (DB / `/app/storage/admin_skills/`), user, and project sources merge by priority. `extensions/skills/marketplace/` holds install-based marketplace seeds scanned separately by the marketplace service — it is **not** part of the default loading sources.
+Skill loading is multi-source (`core/capabilities/skills/loading/loader.py`): built-in (`extensions/skills/default/`, always-on), admin (DB / `/app/storage/admin_skills/`), user, and project sources merge by priority. `extensions/skills/marketplace/` holds install-based marketplace seeds scanned separately by the marketplace service — it is **not** part of the default loading sources.
 
 Adding a **built-in skill**:
 
@@ -187,9 +187,9 @@ A **marketplace skill** goes under `extensions/skills/marketplace/<skill-id>/` w
 
 ## New-feature checklist
 
-- [ ] ORM model + indexes + timestamps (`core/db/models/`); EE tables added to `EE_ONLY_TABLES`
+- [ ] ORM model + indexes + timestamps (`core/foundation/db/models/`); EE tables added to `EE_ONLY_TABLES`
 - [ ] Repository filters soft deletes; Service carries business logic and permission checks
-- [ ] Routes use envelope responses; errors go through `core/infra/exceptions`
+- [ ] Routes use envelope responses; errors go through `core/foundation/infra/exceptions`
 - [ ] Route registered in `CE_ROUTERS` / `EE_ROUTERS` (EE with a feature bit + manifest exclusion)
 - [ ] Alembic migration generated and reviewed
 - [ ] Tests written; `make selftest` passes
@@ -201,13 +201,13 @@ A **marketplace skill** goes under `extensions/skills/marketplace/<skill-id>/` w
 |---|---|
 | FastAPI entry / registration loops | `src/backend/api/app.py` |
 | Router registry | `src/backend/api/routes/v1/__init__.py` |
-| Response envelope | `src/backend/core/infra/responses.py` |
-| Exception hierarchy | `src/backend/core/infra/exceptions.py` |
+| Response envelope | `src/backend/core/foundation/infra/responses.py` |
+| Exception hierarchy | `src/backend/core/foundation/infra/exceptions.py` |
 | Dependency injection | `src/backend/api/deps.py` |
-| ORM / table boundary | `src/backend/core/db/models/`, `src/backend/edition_ee/db/edition_tables.py` |
-| MCP port table / connection config | `src/backend/extensions/mcp_servers/_ports.py`, `src/backend/core/config/mcp_config.py` |
-| Capability catalog | `src/backend/core/config/catalog.json` |
-| Skill loading | `src/backend/core/capabilities/skills/` (`config.py` / `loader.py` / `registry.py`) |
-| Workflow orchestration | `src/backend/core/agent_runtime/runner.py` |
+| ORM / table boundary | `src/backend/core/foundation/db/models/`, `src/backend/edition_ee/db/edition_tables.py` |
+| MCP port table / connection config | `src/backend/extensions/mcp_servers/_ports.py`, `src/backend/core/foundation/config/mcp_config.py` |
+| Capability catalog | `src/backend/core/foundation/config/catalog.json` |
+| Skill loading | `src/backend/core/capabilities/skills/` (`skill_spec.py` / `loading/` / `store/`) |
+| Workflow orchestration | `src/backend/core/agent/turn/main_turn.py` |
 
 See also: [Frontend Development Guide](frontend.md) · [API Overview](../api/overview.md) · [MCP Tools](../modules/mcp-tools.md) · [Agent Skills](../modules/agent-skills.md)

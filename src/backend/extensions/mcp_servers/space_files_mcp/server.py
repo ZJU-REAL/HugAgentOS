@@ -5,8 +5,8 @@ import json
 from typing import Literal
 
 from core.capabilities.manifest_protocol import canonical_hash
-from core.files.spaces.access import resolve_grants
-from core.files.spaces.files import SpaceFiles
+from core.workspace.files.spaces.access import resolve_grants
+from core.workspace.files.spaces.files import SpaceFiles
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from extensions.mcp_servers.constants import READ_TOOL, WRITE_TOOL
@@ -85,8 +85,8 @@ def resolve(user, name, schema_hash):
 
 
 def execute(user, tool_name, arguments):
-    from core.db.engine import SessionLocal
-    from core.files.storage import get_storage
+    from core.foundation.db.engine import SessionLocal
+    from core.workspace.files.storage import get_storage
 
     try:
         args = ARGUMENTS[tool_name].model_validate(arguments)

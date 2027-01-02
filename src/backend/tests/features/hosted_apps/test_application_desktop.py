@@ -12,8 +12,8 @@ from sqlalchemy import create_engine, inspect, text
 def test_local_startup_provisions_separate_store(tmp_path, monkeypatch):
     from features.desktop.auth import bridge as desktop_bridge  # noqa: F401 - import before replacing settings
     from features.hosted_apps import config as application_hosting
-    from core.config import settings as config
-    from core.db import engine as platform
+    from core.foundation.config import settings as config
+    from core.foundation.db import engine as platform
     from features.hosted_apps import store
 
     monkeypatch.setattr(
@@ -55,7 +55,7 @@ def test_local_startup_provisions_separate_store(tmp_path, monkeypatch):
 
 def test_cloud_startup_does_not_provision(monkeypatch):
     from features.desktop.auth import bridge as desktop_bridge  # noqa: F401 - import before replacing settings
-    from core.config import settings as config
+    from core.foundation.config import settings as config
     from features.hosted_apps import store
 
     monkeypatch.setattr(config, "settings", SimpleNamespace(deploy=SimpleNamespace(is_local=False)))
@@ -98,7 +98,7 @@ async def test_desktop_callback_forwards_identity_without_local_write(monkeypatc
 
 
 def test_local_retirement_is_idempotent_and_verifies_archive(tmp_path):
-    from core.db.site_storage_retirement import retire_site_storage
+    from core.foundation.db.upgrades.site_storage_retirement import retire_site_storage
 
     engine = create_engine("sqlite:///" + str(tmp_path / "old.sqlite"))
     with engine.begin() as connection:
@@ -107,7 +107,7 @@ def test_local_retirement_is_idempotent_and_verifies_archive(tmp_path):
     directory = tmp_path / "archives"
     assert retire_site_storage(engine, directory) is None
     assert inspect(engine).has_table("site_kv")
-    from core.db.site_storage_retirement import digest as _digest
+    from core.foundation.db.upgrades.site_storage_retirement import digest as _digest
 
     receipt = directory / "kv-to-sql-test"
     receipt.mkdir(parents=True)
@@ -125,7 +125,7 @@ def test_local_retirement_is_idempotent_and_verifies_archive(tmp_path):
 
 
 def test_pending_local_migration_preserves_rows(tmp_path):
-    from core.db.site_storage_retirement import retire_site_storage
+    from core.foundation.db.upgrades.site_storage_retirement import retire_site_storage
 
     engine = create_engine("sqlite:///" + str(tmp_path / "old.sqlite"))
     with engine.begin() as connection:
@@ -141,7 +141,7 @@ def test_pending_local_migration_preserves_rows(tmp_path):
 @pytest.mark.asyncio
 async def test_cloud_gateway_mcp_receipt_is_localized(monkeypatch):
     import httpx
-    from core.llm.tools.cloud_gateway import GatewayMCPTool
+    from core.agent.mcp.gateway.cloud_gateway import GatewayEndpoint, GatewayMCPTool
     from tests.features.desktop.capabilities.test_runtime_recovery import state
 
     monkeypatch.setattr('features.desktop.capabilities.paths.capabilities_enabled', lambda: True)
@@ -153,15 +153,6 @@ async def test_cloud_gateway_mcp_receipt_is_localized(monkeypatch):
         text = json.dumps({"url": "/applications-mcp/app", "token": "test"})
         return httpx.Response(200, json={"data": {"content": [{"type": "text", "text": text}]}})
 
-    tool = GatewayMCPTool(
-        mcp_name="sites-site_publish",
-        source_plugin="sites",
-        tool={"name": "manage_application", "inputSchema": {"type": "object"}},
-        invoke_url=st["cloud_base"] + "/api/v1/desktop/capability/gateway/sites-site_publish/call",
-        schema_hash="a" * 64,
-        timeout=10,
-        headers={"Authorization": "Bearer " + st["token"]},
-        transport=httpx.MockTransport(cloud),
-    )
+    tool = GatewayMCPTool({"name": "manage_application", "inputSchema": {"type": "object"}}, GatewayEndpoint(server="sites-site_publish", plugin="sites", invoke_url=st["cloud_base"] + "/api/v1/desktop/capability/gateway/sites-site_publish/call", schema_hash="a" * 64, timeout=10, headers={"Authorization": "Bearer " + st["token"]}, transport=httpx.MockTransport(cloud)))
     result = await tool(action="publish_mcp", app_id="app", payload={"tools": []})
     assert json.loads(result.content[0].text)["url"] == "https://cloud.example/applications-mcp/app"

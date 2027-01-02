@@ -7,13 +7,14 @@ from typing import Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
-from core.auth.backend import UserContext, get_current_user
-from core.db.engine import get_db
-from core.infra.time import utc_now
-from core.db.models import Artifact, ChatSession
-from core.files.storage import get_storage
-from core.files.uploads import store_upload
-from core.projects.source import ProjectSourceService
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.db.engine import get_db
+from core.foundation.infra.time import utc_now
+from core.foundation.db.models import Artifact, ChatSession
+from core.workspace.files.storage import get_storage
+from core.workspace.files.artifacts.service import Upload
+from core.workspace.files.uploads import SpaceCopy, store_upload
+from core.workspace.projects.source import ProjectSourceService
 from .file_text import router as text_router
 
 
@@ -23,7 +24,7 @@ router = APIRouter(prefix="/v1/file", tags=["file"])
 def project_upload_target(db, space, user_id, project_id):
     """Where a project chat's upload lands: (space grant, personal folder id, directory) of the
     project's folder, or None to keep the My Space root (no access, no bound folder, read-only)."""
-    from core.files.spaces.projects import project_location
+    from core.workspace.files.spaces.projects import project_location
     try:
         project = ProjectSourceService(db).authorized_project(project_id, user_id, write=False)
         # "personal" is the uploader's own space, so only the owner's project folder is reachable.
@@ -59,7 +60,7 @@ def upload_user_file(
     if not file.filename:
         raise HTTPException(status_code=400, detail="文件名不能为空")
 
-    from core.db.personal_file_names import validate_filename
+    from core.foundation.db.personal.file_names import validate_filename
     validate_filename(file.filename)
     # No fixed size cap here: the per-file cap is the role/team/user "my_space_upload_limit_mb"
     # setting, enforced below once the target space is known.
@@ -71,7 +72,7 @@ def upload_user_file(
     # Every upload, chat attachments included, also lands in a space: the given folder, else a
     # project chat's project folder, else the My Space root.
     # Callers without a personal space (API keys, public-chat visitors) keep the artifact only.
-    from core.files.spaces.files import SpaceFiles
+    from core.workspace.files.spaces.files import SpaceFiles
     space: Optional[SpaceFiles] = SpaceFiles(db, user_id, get_storage())
     try:
         grant = space.grant("personal", write=True)
@@ -80,18 +81,18 @@ def upload_user_file(
     if user.public_chat_visitor and not folder_id:
         space = None
     if space is not None:
-        from core.auth.capabilities import enforce_upload_limit
+        from core.foundation.auth.capabilities import enforce_upload_limit
         enforce_upload_limit(db, user_id, "my_space_upload_limit_mb", len(file_bytes), "我的空间")
 
     # A scoped key's chat id names its own session; create it on the first-turn upload.
     upload_meta = {}
     db_chat_id: Optional[str] = None
     if user.public_chat_visitor or (chat_id and (user.api_key_agent_id or user.api_key_project_id)):
-        from core.chat.public import prepare_scoped_upload
+        from core.chat.sharing.public_links import prepare_scoped_upload
         upload_meta = prepare_scoped_upload(db, user, chat_id, folder_id)
         db_chat_id = chat_id
     elif chat_id:
-        from core.auth.edition import resolve_chat_access
+        from core.foundation.auth.edition import resolve_chat_access
         session = db.get(ChatSession, chat_id)
         # Someone else's chat is treated like one that does not exist yet: the file is only stored.
         if session and resolve_chat_access(db, user_id, session) != "none":
@@ -109,9 +110,11 @@ def upload_user_file(
     # this file parses it server-side and caches both fields for later reads.
     try:
         artifact = store_upload(
-            db, user_id=user_id, content=file_bytes, filename=file.filename, mime_type=file.content_type,
-            chat_id=db_chat_id, folder_id=folder_id or None, upload_key=upload_key, extra=upload_meta,
-            space=space, grant=grant if space is not None else None, directory=directory or "",
+            db,
+            Upload(user_id, file.filename, file.content_type, db_chat_id, folder_id or None, extra=upload_meta),
+            file_bytes,
+            upload_key=upload_key,
+            copy=SpaceCopy(space, grant, directory or "") if space is not None else None,
         )
     except HTTPException:
         db.rollback()
@@ -130,8 +133,8 @@ def upload_user_file(
 
 
 def _writable_artifact(db, file_id, user_id, *, lock=False):
-    from core.auth.edition import resolve_artifact_access
-    from core.files.edition import artifact_access_metadata
+    from core.foundation.auth.edition import resolve_artifact_access
+    from core.workspace.files.edition import artifact_access_metadata
 
     query = db.query(Artifact).filter(
         Artifact.artifact_id == file_id, Artifact.deleted_at.is_(None),
@@ -160,12 +163,13 @@ def overwrite_file(
     if not file_bytes:
         raise HTTPException(status_code=400, detail="文件内容为空")
 
-    from core.files.artifacts.local_reference import is_local_file_ref, overwrite_reference
+    from core.workspace.files.artifacts.local_reference import is_local_file_ref, overwrite_reference
     if is_local_file_ref(file_id):
         return overwrite_reference(file_id, str(user.user_id), file_bytes, db)
 
-    from core.files.artifacts.service import discard_object, discard_replaced
-    from core.files.artifacts.space_files import is_space_key, write_file
+    from core.workspace.files.artifacts.service import discard_object, discard_replaced
+    from core.workspace.files.artifacts.space_files import write_file
+    from core.workspace.files.artifacts.space_rows import is_space_key
     artifact = _writable_artifact(db, file_id, str(user.user_id))
     if is_space_key(artifact.storage_key):
         db.commit()  # no transaction may stay open while waiting for the space's own lock

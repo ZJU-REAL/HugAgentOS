@@ -48,8 +48,8 @@ def test_concurrent_uploads_each_get_a_distinct_name(client):
 def test_direct_database_insert_cannot_bypass_uniqueness(client):
     import pytest
     from fastapi import HTTPException
-    from core.db.engine import get_db
-    from core.db.models import Artifact
+    from core.foundation.db.engine import get_db
+    from core.foundation.db.models import Artifact
     from sqlalchemy import insert
 
     client.post("/v1/file/upload", files={"file": ("report.txt", b"first")})
@@ -70,9 +70,9 @@ def test_file_and_folder_share_one_namespace(client):
 
 
 def test_chat_upload_lands_in_my_space_and_avoids_space_only_files(client):
-    from core.auth.backend import get_current_user
-    from core.files.spaces.access import personal_grant
-    from core.files.storage import get_storage
+    from core.foundation.auth.backend import get_current_user
+    from core.workspace.files.spaces.access import personal_grant
+    from core.workspace.files.storage import get_storage
     from tests.http_support import make_user
 
     # Only an upload into a chat reads the caller's API-key scope.

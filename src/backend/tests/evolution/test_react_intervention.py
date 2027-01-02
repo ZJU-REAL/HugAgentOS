@@ -16,6 +16,7 @@ from core.evolution.constants import (
     SIGNAL_TOOL_ERROR_STREAK,
 )
 from core.evolution.profiles.agent_profile import InterventionRule
+from core.evolution.profiles import stall_hook
 from core.evolution.profiles.stall_hook import stall_hooks
 from tests.orchestration.hook_support import make_adapter
 
@@ -140,3 +141,17 @@ def test_no_rules_means_no_behaviour_change():
     for _ in range(5):
         loop.call("search_web", {"q": "x"}, state=ToolResultState.ERROR)
     assert loop.reminders == []
+
+
+@pytest.mark.parametrize(
+    "text, normalized",
+    [
+        ("run 6f1c2f0e-1b7a-4c33-9d25-0a1b2c3d4e5f done", "run # done"),
+        ("id CALL_0123456789abcdef0123 kept", "id # kept"),
+        ("at 2026-12-31T08:09:10.5+08:00 and 2026-12-31", "at # and 2026-12-31"),
+        ('{"b": 1, "a_id": "x", "t": "2026-12-31 08:09:10"}', '{"b": 1, "t": "#"}'),
+        ("nothing volatile: 12-34, 0xff", "nothing volatile: 12-34, 0xff"),
+    ],
+)
+def test_ids_and_times_do_not_make_two_results_differ(text, normalized):
+    assert stall_hook._normalized(text) == normalized

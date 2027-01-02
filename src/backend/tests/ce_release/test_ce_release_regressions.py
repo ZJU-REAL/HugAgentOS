@@ -17,8 +17,9 @@ from sqlalchemy.orm import Session
 
 @pytest.fixture(scope="module", autouse=True)
 def initialized_ce_database():
-    from core.db.engine import SessionLocal, init_db
-    from core.auth.local_user_bootstrap import ensure_ce_default_admin
+    from core.foundation.db.bootstrap import init_db
+    from core.foundation.db.engine import SessionLocal
+    from core.foundation.auth.accounts.local_user_bootstrap import ensure_ce_default_admin
 
     init_db()
     db = SessionLocal()
@@ -168,8 +169,8 @@ def test_ce_self_service_skill_and_mcp_do_not_import_admin_routes(
     monkeypatch,
 ):
     from api.routes.v1 import me_capabilities
-    from core.db.engine import SessionLocal
-    from core.db.models import AdminMcpServer, AdminSkill
+    from core.foundation.db.engine import SessionLocal
+    from core.foundation.db.models import AdminMcpServer, AdminSkill
 
     assert "api.routes.v1.admin_" not in inspect.getsource(me_capabilities)
 
@@ -217,8 +218,8 @@ def test_ce_self_service_skill_and_mcp_do_not_import_admin_routes(
 
 
 def test_ce_schema_reconcile_repairs_legacy_sqlite_columns(tmp_path):
-    from core.db.edition import ce_create_all, ce_reconcile_schema
-    from core.db.models import AdminSkill, ChatSession, ModelProvider
+    from core.foundation.db.edition import ce_create_all, ce_reconcile_schema
+    from core.foundation.db.models import AdminSkill, ChatSession, ModelProvider
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
 
@@ -366,8 +367,8 @@ def test_ce_model_steps_migration_preserves_existing_messages(tmp_path):
     import importlib.util
     from alembic.migration import MigrationContext
     from alembic.operations import Operations
-    from core.db.edition import ce_create_all
-    from core.db.models import ChatMessage, ChatSession
+    from core.foundation.db.edition import ce_create_all
+    from core.foundation.db.models import ChatMessage, ChatSession
     from sqlalchemy import create_engine
     from sqlalchemy.orm import Session
 

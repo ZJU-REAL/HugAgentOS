@@ -35,7 +35,7 @@ def exists(db, agent, sid):
         from personal_agent.models import PersonalWorkItem
         task = db.get(PersonalWorkItem, ident)
         return task is not None and task.agent_id == agent.id
-    from core.db.models import ChatMessage
+    from core.foundation.db.models import ChatMessage
     from personal_agent.conversation.conversations import require_session
     message = db.get(ChatMessage, ident)
     if message is None or (kind == "conv") != (message.chat_id == agent.chat_id): return False

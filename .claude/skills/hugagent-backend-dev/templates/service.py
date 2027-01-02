@@ -2,21 +2,25 @@
 
 Replace ${Feature}, ${feature} with actual names.
 Feature module: features/${feature}/service.py. Core domain: core/<domain>/<module>.py
-(there is no core/services/ package any more — services live with the domain that owns them).
+(services live with the domain that owns them).
 
 Rules:
   - Synchronous; constructor takes a Session and builds its repositories
-  - Raises core.infra.exceptions.* (never HTTPException, never returns error dicts)
+  - Raises core.foundation.infra.exceptions.* (never HTTPException, never returns error dicts)
   - Ownership / permission checks live here, not in the route
   - No network I/O inside a method that holds the Session: do DB work, return, await network
-    in the async caller, then open a new DB step (core.db.threads)
+    in the async caller, then open a new DB step (core.foundation.db.threads)
   - Module ≤ 500 lines; split by responsibility before it grows past that
 """
 
 import uuid
 from typing import List, Optional, Tuple
 
-from core.infra.exceptions import BadRequestError, ResourceNotFoundError, ResourceOwnershipError
+from core.foundation.infra.exceptions import (
+    AccessDeniedError,
+    BadRequestError,
+    ResourceNotFoundError,
+)
 from features.${feature}.models import ${Feature}
 from features.${feature}.repository import ${Feature}Repository
 from sqlalchemy.orm import Session
@@ -32,7 +36,7 @@ class ${Feature}Service:
         if item is None:
             raise ResourceNotFoundError("${feature}", item_id)
         if item.user_id != user_id:
-            raise ResourceOwnershipError("${feature}", item_id)
+            raise AccessDeniedError("无权访问该资源")
         return item
 
     def list_items(self, user_id: str, page: int, page_size: int) -> Tuple[List[${Feature}], int]:

@@ -2,20 +2,20 @@
 
 > 最后更新：2026-12-28
 
-HugAgentOS 的认证与权限体系覆盖三条互相独立的链路：**终端用户认证**（本地账号 / 企业 SSO / 个人 API-Key）、**管理凭证**（`CONFIG_TOKEN` Bearer 令牌与 `can_system_config` 能力位）以及**资源级权限**（团队文件、项目、会话分享的细粒度访问控制）。整套实现集中在 `src/backend/core/auth/`，FastAPI 依赖注入入口在 `src/backend/api/deps.py`。
+HugAgentOS 的认证与权限体系覆盖三条互相独立的链路：**终端用户认证**（本地账号 / 企业 SSO / 个人 API-Key）、**管理凭证**（`CONFIG_TOKEN` Bearer 令牌与 `can_system_config` 能力位）以及**资源级权限**（团队文件、项目、会话分享的细粒度访问控制）。整套实现集中在 `src/backend/core/foundation/auth/`，FastAPI 依赖注入入口在 `src/backend/api/deps.py`。
 
 社区版（CE）以单用户 / 单租户为中心；团队、邀请码、企业 SSO 等组织级能力属**商业版（EE）**，通过路由注册表（`api/routes/v1/__init__.py`）与 License 能力位双重门控，详见 [版本与授权](../editions/overview.md)。
 
 ## 认证模式（AUTH_MODE）
 
-`AUTH_MODE` 环境变量决定后端如何校验请求身份，由 `core/auth/backend.py` 实现。支持两种模式，其他值会拒绝启动：
+`AUTH_MODE` 环境变量决定后端如何校验请求身份，由 `core/foundation/auth/backend.py` 实现。支持两种模式，其他值会拒绝启动：
 
 | 模式 | 适用场景 | 校验方式 |
 |---|---|---|
 | `remote` | 对接外部用户中心（历史模式） | 携带 Bearer token 调用 `{AUTH_API_URL}/verify` 远端校验，带重试（`AUTH_RETRY_COUNT`）与超时（`AUTH_API_TIMEOUT`） |
 | `session`（默认） | 本地账号与 SSO 票据登录 | 校验 `jx_session` Cookie 对应的 Redis 会话；**不接受**普通 Bearer token |
 
-`get_current_user`（`core/auth/backend.py`）的判定优先级在所有模式下一致：
+`get_current_user`（`core/foundation/auth/backend.py`）的判定优先级在所有模式下一致：
 
 1. **Cookie 会话**（`jx_session` → Redis 查询）——任何模式下优先；Cookie 存在但会话过期时直接返回 401（code `30003`），不降级。
 2. **个人 API-Key**（`sk-jx-` 前缀 Bearer）——所有模式下有效；形似 API-Key 但校验失败时一律 401，绝不静默降级为匿名。
@@ -33,7 +33,7 @@ HugAgentOS 的认证与权限体系覆盖三条互相独立的链路：**终端�
 - `POST /login` — 账号密码登录提交
 - `POST /register` — CE 始终拒绝自助注册；其他版本可由 `page_config.auth.allow_register` 控制
 
-密码哈希在 `core/auth/password.py`，最小长度由 `PASSWORD_MIN_LENGTH`（默认 8）控制。本地账号存储于 `local_users` 表（`core/db/models` 的 `LocalUser`），与影子用户表一对一关联。登录或注册成功后，后端签发一次性票据（`core/auth/login_ticket_store.py`，5 分钟内有效、只能用一次），带 `?ticket=...` 跳回应用，应用再用它换取会话。`redirect` 参数只取路径，且只能是应用自己的页面：外部地址、已发布站点（`/site/`）、文件和接口路径都会改为回到首页，避免票据泄露。
+密码哈希在 `core/foundation/auth/accounts/password.py`，最小长度由 `PASSWORD_MIN_LENGTH`（默认 8）控制。本地账号存储于 `local_users` 表（`core/foundation/db/models` 的 `LocalUser`），与影子用户表一对一关联。登录或注册成功后，后端签发一次性票据（`core/foundation/auth/login/tickets.py`，5 分钟内有效、只能用一次），带 `?ticket=...` 跳回应用，应用再用它换取会话。`redirect` 参数只取路径，且只能是应用自己的页面：外部地址、已发布站点（`/site/`）、文件和接口路径都会改为回到首页，避免票据泄露。
 
 系统没有内置测试账号，也没有免密入口。开发环境同样需要登录：用 `CONFIG_TOKEN` 进入 `/config` 创建账号。
 
@@ -71,13 +71,11 @@ SSO 提供方响应必须是 JSON 对象，且成功码必须为有限数值 0�
 
 ### 会话管理
 
-`core/auth/session.py` 负责会话生命周期：
+`core/foundation/auth/login/session.py` 负责会话生命周期：
 
 - Redis Key 格式 `jx:session:{sha256(token)}`，值为 JSON 用户数据
 - TTL 由 `SESSION_TTL_HOURS` 控制（默认 8 小时）
 - `SESSION_STORE_TYPE=memory` 时可退化为进程内字典（无 Redis 的最小部署）
-
-> CE 派生树物理不含 `core/auth/session.py` 时，`backend.py` 的 Cookie 解析会安静短路到 Bearer 路径（接缝 C5）。
 
 ## 用户体系
 
@@ -98,7 +96,7 @@ SSO 提供方响应必须是 JSON 对象，且成功码必须为有限数值 0�
 
 ### 接口层（CE/EE 拆分接缝）
 
-`core/auth/personal_permissions_iface.py` 是权限符号的**唯一导入入口**：主干代码（deps / files / chats / projects / kb 等）一律从这里导入，不直接引用具体实现。EE 主仓中它纯转发三个真实现；CE 派生树用单租户 stub 整体替换本文件，三个真实现物理不存在：
+`core/foundation/auth/personal_permissions_iface.py` 是权限符号的**唯一导入入口**：主干代码（deps / files / chats / projects / kb 等）一律从这里导入，不直接引用具体实现。EE 主仓中它纯转发三个真实现；CE 派生树用单租户 stub 整体替换本文件，三个真实现物理不存在：
 
 | 实现文件 | 职责 |
 |---|---|
@@ -166,7 +164,7 @@ SSO 提供方响应必须是 JSON 对象，且成功码必须为有限数值 0�
 | `PATCH /v1/me/api-keys/{key_id}` | 启用 / 禁用 |
 | `DELETE /v1/me/api-keys/{key_id}` | 撤销 |
 
-Key 形如 `sk-jx-...`，在**所有 AUTH_MODE 下**都可作为 Bearer 调用业务 API（外部程序化调用通常没有 Cookie）。校验逻辑（启用 / 未撤销 / 未过期 / 用户权限位仍开启）集中在 `core/auth/api_keys.py::resolve_api_key`。
+Key 形如 `sk-jx-...`，在**所有 AUTH_MODE 下**都可作为 Bearer 调用业务 API（外部程序化调用通常没有 Cookie）。校验逻辑（启用 / 未撤销 / 未过期 / 用户权限位仍开启）集中在 `core/foundation/auth/scoped_access/api_keys.py::resolve_api_key`。
 
 禁用或撤销 API Key 会拒绝新请求，并取消该 Key 已接收且仍在等待、运行或暂停待处理的对话任务。取消会停止后台执行并结束 SSE 流；已完成的外部工具操作不会撤回。重新启用 Key 不会恢复已取消任务。调用记录进入“需要处理”等停止状态后，耗时固定在停止时间。
 
@@ -186,18 +184,19 @@ Key 形如 `sk-jx-...`，在**所有 AUTH_MODE 下**都可作为 Bearer 调用�
 
 | 主题 | 路径 |
 |---|---|
-| 认证后端（两种模式 + 判定优先级） | `src/backend/core/auth/backend.py` |
-| 会话管理（Redis） | `src/backend/core/auth/session.py` |
+| 认证后端（两种模式 + 判定优先级） | `src/backend/core/foundation/auth/backend.py` |
+| 请求对应的平台账号（桌面宿主、会话 Cookie、Bearer） | `src/backend/core/foundation/auth/login/account_identity.py` |
+| 会话管理（Redis） | `src/backend/core/foundation/auth/login/session.py` |
 | SSO 票据交换 | `src/backend/edition_ee/auth/sso.py`、`src/backend/edition_ee/routes/auth.py` |
-| 本地登录注册页 | `src/backend/api/routes/v1/login.py`、`src/backend/core/auth/login_ticket_store.py` |
-| 密码哈希 | `src/backend/core/auth/password.py` |
-| 权限接口层（CE/EE 接缝） | `src/backend/core/auth/personal_permissions_iface.py` |
+| 本地登录注册页 | `src/backend/api/routes/v1/login.py`、`src/backend/core/foundation/auth/login/tickets.py` |
+| 密码哈希 | `src/backend/core/foundation/auth/accounts/password.py` |
+| 权限接口层（CE/EE 接缝） | `src/backend/core/foundation/auth/personal_permissions_iface.py` |
 | 团队角色 / 文件权限（EE） | `src/backend/edition_ee/constants.py`、`src/backend/edition_ee/auth/roles.py`、`src/backend/edition_ee/auth/team_permissions.py` |
 | 项目 / 会话分享权限（EE） | `src/backend/edition_ee/auth/project_permissions.py`、`src/backend/edition_ee/auth/chat_share_permissions.py` |
 | 管理凭证依赖 | `src/backend/api/deps.py` |
 | 用户资料 / 偏好 | `src/backend/api/routes/v1/users.py` |
 | 用户权限位管理 | `src/backend/edition_ee/routes/config_users.py` |
-| 个人 API-Key | `src/backend/api/routes/v1/api_keys.py`、`src/backend/core/auth/api_keys.py` |
+| 个人 API-Key | `src/backend/api/routes/v1/api_keys.py`、`src/backend/core/foundation/auth/scoped_access/api_keys.py` |
 | 能力中心自助（owner 隔离） | `src/backend/api/routes/v1/me_capabilities.py` |
 | 邀请码 | `src/backend/edition_ee/auth/invite.py`、`src/backend/edition_ee/routes/config_invites.py` |
 | 团队管理 | `src/backend/edition_ee/routes/config_teams.py`、`src/backend/edition_ee/routes/me_teams.py` |

@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-import core.db.engine as dbe
+import core.foundation.db.engine as dbe
 import pytest
-from core.db.models import ChatSession, UserShadow
-from core.llm.runtime import session_capabilities
+from core.agent.assembly.selection import session_capabilities
+from core.foundation.db.models import ChatSession, UserShadow
 from sqlalchemy import create_engine
 from tests.db_support import session_factory, share_factory
 
@@ -60,7 +60,7 @@ def test_record_and_restore_direct_capabilities(sticky_env, monkeypatch):
 
 
 def test_activation_leaves_the_other_keys_of_the_chat_alone(sticky_env):
-    from core.db.json_merge import merge_json
+    from core.foundation.db.json_merge import merge_json
     from sqlalchemy import event
 
     # Another writer (plan progress, a loaded plugin) lands between the read and the write.

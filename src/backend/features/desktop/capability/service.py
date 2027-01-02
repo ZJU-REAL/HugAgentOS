@@ -15,8 +15,8 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 from urllib.parse import urlsplit, urlunsplit
 
-from core.db.engine import SessionLocal
-from core.db.models import ContentBlock
+from core.foundation.db.engine import SessionLocal
+from core.foundation.db.models import ContentBlock
 from features.desktop.capability.credentials import CapabilityContentRejected
 from features.desktop.capability.entities import build_user_agent_manifest, build_user_plugin_manifest, resolve_agent_bundle, resolve_plugin_bundle
 
@@ -196,7 +196,7 @@ async def verify_capability_token(token: str, *, device_id: str = "", issuer: st
         nonce = payload.get("n")
         if not isinstance(nonce, str) or not re.fullmatch(r"[0-9a-f]{16}", nonce):
             return None
-        from core.auth.session import find_session_by_hash
+        from core.foundation.auth.login.session import find_session_by_hash
         current = await find_session_by_hash(digest)
         if not current or str(current.get("user_id") or "") != user_id:
             return None

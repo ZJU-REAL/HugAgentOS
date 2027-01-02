@@ -8,18 +8,18 @@ oldest end.
 
 import pytest
 from agentscope.message import Msg, TextBlock, ThinkingBlock, ToolCallBlock, ToolResultBlock
-from core.llm.constants import (
+from core.agent.context.assembler import ContextAssembler
+from core.agent.context.messages.adapter import AgentScopeContextAdapter
+from core.agent.context.messages.history import session_to_msgs
+from core.agent.context.model_steps import record_assistant_step, replay_rows
+from core.foundation.harness.constants import (
     KIND_THINKING,
     KIND_TOOL_CALL,
     KIND_TOOL_RESULT,
     KIND_USER_INPUT,
     POLICY_NEVER,
 )
-from core.llm.context.adapter import AgentScopeContextAdapter
-from core.llm.context.ir import ContextAssembler
-from core.llm.runtime.message_compat import session_to_msgs
-from core.llm.runtime.model_steps import record_assistant_step, replay_rows
-from core.models.chat_models import ReasoningEchoChatFormatter
+from core.models.chat.factory import ReasoningEchoChatFormatter
 from tests.llm.context_test_support import request_message
 
 

@@ -11,12 +11,12 @@ from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
 import pytest
-from core.db.engine import Base
-from core.db.models import ChatSession, UserShadow
-from core.infra.time import utc_now
+from core.foundation.db.engine import Base
+from core.foundation.db.models import ChatSession, UserShadow
+from core.foundation.infra.time import utc_now
 from features.automation.models import ScheduledTask, ScheduledTaskRun
 from features.automation.runs import AutomationRunRepository, owned_run_guard
-from core.runs.journal import RunJournal
+from core.runs.journal.run_journal import RunJournal
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from tests.db_support import session_factory

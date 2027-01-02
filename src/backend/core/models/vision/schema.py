@@ -6,7 +6,7 @@ import json
 import re
 from typing import Any, Optional
 
-from core.infra.model_output import extract_first_json_object
+from core.foundation.infra.text.json_output import extract_first_json_object
 from pydantic import BaseModel, Field, field_validator
 
 

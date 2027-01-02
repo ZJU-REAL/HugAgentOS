@@ -1,13 +1,12 @@
 """MemoryContext — the unified context carrier for memory operations.
 
-Carries user_id / workspace_id / chat_id / the sensitivity levels readable by the
-current user; every memory read/write/audit interface receives it, keeping the
-parameter lists from sprawling across the project.
+Whose memory, in which workspace, on behalf of which turn: every write and audit
+interface receives it, and the outbox stores it with the job.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Literal, Optional
 
 Confidentiality = Literal["public", "internal", "sensitive"]
@@ -23,9 +22,6 @@ class MemoryContext:
             Government scenarios use the office id, enterprise scenarios the
             department id, personal SaaS is always "default".
         chat_id: optional, current chat id (used for audit replay)
-        allowed_levels: sensitivity levels readable by the current role; defaults to
-            ["public", "internal", "sensitive"] (a user reads all of their own);
-            admins viewing others' memories should shrink it to ["public", "internal"]
         confidentiality: sensitivity of the memory entry currently being operated on
             (optional, audit only)
         actor: initiator of the operation, defaults to user_id; may be "system" for
@@ -35,7 +31,6 @@ class MemoryContext:
     user_id: str
     workspace_id: str = "default"
     chat_id: Optional[str] = None
-    allowed_levels: tuple[Confidentiality, ...] = ("public", "internal", "sensitive")
     confidentiality: Optional[Confidentiality] = None
     actor: Optional[str] = None
     # Permanent memory is written only after the user's explicit consent (off by
@@ -64,7 +59,3 @@ class MemoryContext:
     def effective_scope_user_id(self) -> str:
         """Return the memory scope identifier, or the real user by default."""
         return self.scope_user_id or self.user_id
-
-    def with_confidentiality(self, level: Confidentiality) -> "MemoryContext":
-        """Return a copy that differs only in the confidentiality field."""
-        return replace(self, confidentiality=level)

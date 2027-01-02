@@ -3,7 +3,7 @@
 import asyncio
 
 import pytest
-from core.infra import ephemeral
+from core.foundation.infra import ephemeral
 from orchestration.automations import automation_lease as module
 from orchestration.automations.automation_scheduler import AutomationScheduler
 

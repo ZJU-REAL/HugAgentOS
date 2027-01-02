@@ -7,13 +7,11 @@ are enforced independently by the feature services in both editions.
 
 from fastapi import HTTPException
 
-from core.auth.capabilities import user_has_capability
-from core.config.settings import settings
-from core.db.models import UserShadow
-from core.harness.registry import is_enabled
-from personal_agent.constants import MODULE_NAME
-
-CAPABILITY = "can_use_personal_agent"
+from core.foundation.auth.capabilities import user_has_capability
+from core.foundation.config.settings import settings
+from core.foundation.db.models import UserShadow
+from core.foundation.harness.registry import is_enabled
+from personal_agent.constants import CAPABILITY, MODULE_NAME
 
 def module_enabled() -> bool:
     return is_enabled(MODULE_NAME)

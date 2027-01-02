@@ -5,8 +5,8 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from core.config.settings import settings
-from core.db.threads import run_db
+from core.foundation.config.settings import settings
+from core.foundation.db.threads import run_db
 from orchestration.workers._worker_base import DailyCronScheduler, acquire_day_lock
 
 logger = logging.getLogger(__name__)

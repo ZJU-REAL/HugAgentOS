@@ -9,9 +9,9 @@ import base64
 from types import SimpleNamespace
 
 import pytest
-from core.files import artifact_bytes
-from core.files.artifacts import reader
-from core.llm.runtime import file_context
+from core.agent.context.additions import file_context
+from core.workspace.files import artifact_bytes
+from core.workspace.files.artifacts import reader
 
 
 @pytest.fixture
@@ -19,7 +19,7 @@ def downloads(monkeypatch):
     """Storage keys read; only ``owner`` can load the artifact's metadata."""
     keys = []
     storage = SimpleNamespace(download_bytes=lambda key: keys.append(key) or b"artifact-bytes")
-    monkeypatch.setattr("core.files.storage.get_storage", lambda: storage)
+    monkeypatch.setattr("core.workspace.files.storage.get_storage", lambda: storage)
     monkeypatch.setattr(reader, "resolve_artifact_storage", lambda fid, name="file": (fid, name))
     monkeypatch.setattr(
         reader,

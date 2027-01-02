@@ -1,16 +1,17 @@
 """Task evaluation reads: the reminder list and one chat's existing evaluations."""
 
-import core.auth.backend as auth_backend
+import core.foundation.auth.backend as auth_backend
 import core.chat.context as chat_context
-import core.chat.operations.session_context as chat_session_context
+import core.chat.admission.session_context as chat_session_context
 import core.chat.service as chat_service_module
-import core.db.engine as db_engine
-from core.auth.backend import UserContext
-from core.auth.capabilities import require_capability
-from core.chat import evaluation, evaluation_gate
-from core.config.store import evaluation_gate_options as gate_options
-from core.infra.exceptions import ResourceNotFoundError
-from core.infra.responses import success_response
+import core.foundation.db.engine as db_engine
+from core.foundation.auth.backend import UserContext
+from core.foundation.auth.capabilities import require_capability
+from core.chat.evaluation import feedback as evaluation
+from core.chat.evaluation import gate as evaluation_gate
+from core.foundation.config.store import evaluation_gate_options as gate_options
+from core.foundation.infra.exceptions import ResourceNotFoundError
+from core.foundation.infra.responses import success_response
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 from core.chat.constants import EVALUATION_REMINDER_LIMIT

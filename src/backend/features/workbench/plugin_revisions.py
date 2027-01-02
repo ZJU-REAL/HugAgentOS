@@ -9,12 +9,12 @@ from features.workbench import catalog
 from features.workbench.external import fail
 from features.workbench.coordination import configuration, records, runtime
 from features.workbench.plugin_upgrades import history_id, binding_token, current_revision, permission_set
-from core.db.models import ContentBlock, InstalledPlugin
-from core.infra.time import utc_now
+from core.foundation.db.models import ContentBlock, InstalledPlugin
+from core.foundation.infra.time import utc_now
 from core.capabilities.plugins.packaging.runtime_assets import materialize
 from sqlalchemy import or_
 
-from core.capabilities.plugins.resources.installation import Installation
+from core.capabilities.plugin_resources.installation import Installation
 from features.workbench.installation_binding import exact as resolve
 from features.workbench.constants import PLUGIN_LEASE_PREFIX, PLUGIN_REVISION_PREFIX, PLUGIN_UPGRADE_PREFIX
 
@@ -151,7 +151,7 @@ def close(db, user_id, key, revision, instance_id):
 
 def collect(db):
     """Called by the existing resource janitor. Only history-managed archives are collected."""
-    from core.db.models.plugin_resource import PluginResource, PluginResourcePackage
+    from core.foundation.db.models.plugin_resource import PluginResource, PluginResourcePackage
     configuration(db)
     leases = records(db, PLUGIN_LEASE_PREFIX)
     retained = {r.payload["revision"] for r in leases if r.payload["expiresAt"] > time.time()}

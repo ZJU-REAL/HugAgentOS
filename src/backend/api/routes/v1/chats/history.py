@@ -2,13 +2,13 @@
 
 from typing import Optional
 
-import core.auth.backend as auth_backend
-import core.db.engine as db_engine
+import core.foundation.auth.backend as auth_backend
+import core.foundation.db.engine as db_engine
 import core.chat.service as chat_services_ChatService_module
-from core.auth.backend import UserContext
-from core.infra.text_bounds import bound_result_for_display
-from core.infra.exceptions import ResourceNotFoundError
-from core.infra.responses import success_response
+from core.foundation.auth.backend import UserContext
+from core.foundation.infra.text.text_bounds import bound_result_for_display
+from core.foundation.infra.exceptions import ResourceNotFoundError
+from core.foundation.infra.responses import success_response
 from core.chat.compaction.usage_projection import get_chat_context_state
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session

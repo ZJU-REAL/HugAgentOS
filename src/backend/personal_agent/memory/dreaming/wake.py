@@ -11,8 +11,8 @@ import logging
 import threading
 import time
 
-from core.config.settings import settings
-from core.infra.redis import create_sync_client, get_redis, redis_configured
+from core.foundation.config.settings import settings
+from core.foundation.infra.redis import create_sync_client, get_redis, redis_configured
 
 KEY = "jx:pa_dreaming_wake"
 log = logging.getLogger(__name__)

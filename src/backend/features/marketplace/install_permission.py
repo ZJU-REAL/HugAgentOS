@@ -18,8 +18,8 @@ def market_install_gate(
     """
     if not owner_user_id:
         return lambda kind, slug: True
-    from core.auth.capabilities import resolve_user_capabilities
-    from core.auth.constants import MARKET_INSTALL_FLAG
+    from core.foundation.auth.capabilities import resolve_user_capabilities
+    from core.foundation.auth.constants import MARKET_INSTALL_FLAG
     from features.marketplace import edition as ml
 
     caps = caps if caps is not None else resolve_user_capabilities(db, owner_user_id)

@@ -6,7 +6,7 @@ Create Date: 2026-12-26
 """
 
 from alembic import op
-from core.evolution import release_history_upgrade
+from core.foundation.db.upgrades import release_history_upgrade
 
 revision = "ce_evofix01"
 down_revision = "ce_fixfiles01"

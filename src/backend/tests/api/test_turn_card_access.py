@@ -5,8 +5,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.routes.v1 import evolution, memories
-from core.auth.backend import UserContext, get_current_user
-from core.db.models import ChatMessage, ChatSession, UserShadow
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.db.models import ChatMessage, ChatSession, UserShadow
 from core.evolution.constants import METADATA_KEY
 from core.evolution.settlement import settlement_store
 from core.memory import outbox

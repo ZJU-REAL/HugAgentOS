@@ -9,16 +9,16 @@ import platform
 import time
 
 import httpx
-from core.db.models import ContentBlock, UserShadow
-from core.db.threads import run_db, run_in_session
-from core.infra.exceptions import AccessDeniedError, BadRequestError
+from core.foundation.db.models import ContentBlock, UserShadow
+from core.foundation.db.threads import run_db, run_in_session
+from core.foundation.infra.exceptions import AccessDeniedError, BadRequestError
+from core.foundation.infra.network.outbound_http import tls_context
 from features.desktop.auth import bridge as bridge_auth
 from features.desktop.bridge import identity as bridge_identity
 from integrations.channels.constants import DELIVERY_LEASE_S
 from integrations.channels.models import ChannelConnection
 from integrations.channels.protocol import ChannelCaps, HistoryItem, InboundMsg, SendResult
 from integrations.channels.relay_rpc import pack_bytes, unpack_bytes
-from integrations.http_client import tls_context
 from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
@@ -49,7 +49,7 @@ async def cloud_post(captured, path, payload):
         raise BadRequestError("渠道执行服务响应格式无效")
     if response.status_code in (401, 403):
         raise AccessDeniedError(str(data.get("message") or "渠道授权已失效，请重新登录"))
-    # All channel routes use core.infra.responses, including registration and replies.
+    # All channel routes use core.foundation.infra.responses, including registration and replies.
     if not response.is_success or data.get("code") not in (10000, 10001):
         raise BadRequestError(str(data.get("message") or "渠道执行服务不可用"))
     if "data" not in data:
@@ -133,7 +133,7 @@ class DesktopChannelAdapter:
 
     async def cancel(self):
         if self.run_id and self.owner_id:
-            from core.harness.registry.run_cancellation import cancel_run
+            from core.foundation.harness.registry.core_services import cancel_run
 
             await cancel_run(self.run_id, user_id=self.owner_id)
 

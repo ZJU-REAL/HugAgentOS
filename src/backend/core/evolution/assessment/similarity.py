@@ -5,10 +5,14 @@ from __future__ import annotations
 import logging
 import math
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from core.evolution.constants import METHOD_EMBEDDING, METHOD_LEXICAL, METHOD_NONE
+from core.evolution.edition import active_ontology_contents
+from core.models.retrieval import embedding
 
 logger = logging.getLogger(__name__)
 
@@ -16,8 +20,18 @@ EMBED_THRESHOLD = 0.70
 LEXICAL_THRESHOLD = 0.28
 MIN_TEXT_LEN = 6
 
-_ALIAS_CACHE: Optional[Dict[str, str]] = None
 _PUNCT = re.compile(r"[\s，。？！、；：,.?!;:()（）\[\]【】\"\'`~—\-_/\\|]+")
+
+
+@dataclass
+class _Shared:
+    """What the cycle that is running has already read, if one is (:func:`shared_embeddings`)."""
+
+    vectors: Dict[str, List[float]] = field(default_factory=dict)
+    aliases: Optional[Dict[str, str]] = None
+
+
+_SHARED: ContextVar[Optional[_Shared]] = ContextVar("_SHARED", default=None)
 
 
 @dataclass
@@ -63,43 +77,27 @@ class IntentCluster:
 
 
 def load_entity_aliases() -> Dict[str, str]:
-    """Load ``alias -> canonical`` table from active ontology packs (process-cached)."""
-    global _ALIAS_CACHE
-    if _ALIAS_CACHE is not None:
-        return _ALIAS_CACHE
+    """The ``alias -> canonical`` table of the ontology packs in force; read once per cycle."""
+    shared = _SHARED.get() or _Shared()
+    if shared.aliases is not None:
+        return shared.aliases
     aliases: Dict[str, str] = {}
     try:
-        from core.db.engine import SessionLocal
-        from core.db.models import OntologyPack, OntologyPackVersion
-
-        with SessionLocal() as db:
-            version_ids = [
-                p.active_version_id
-                for p in db.query(OntologyPack).filter(OntologyPack.active_version_id.isnot(None)).all()
-            ]
-            if version_ids:
-                for version in db.query(OntologyPackVersion).filter(OntologyPackVersion.version_id.in_(version_ids)).all():
-                    content = getattr(version, "content", None) or {}
-                    if not isinstance(content, dict):
-                        continue
-                    for concept in content.get("concepts") or []:
-                        if not isinstance(concept, dict) or not (canonical := str(concept.get("name") or "").strip()):
-                            continue
-                        for alias in concept.get("aliases") or []:
-                            if (alias_text := str(alias).strip()) and alias_text != canonical:
-                                aliases[alias_text.lower()] = canonical
+        contents = active_ontology_contents()
     except Exception as exc:  # noqa: BLE001
         logger.debug("[similarity] alias table unavailable: %s", exc)
-    _ALIAS_CACHE = aliases
+        contents = []
+    for concept in (concept for content in contents for concept in content.get("concepts") or []):
+        if not isinstance(concept, dict):
+            continue
+        canonical = str(concept.get("name") or "").strip()
+        if not canonical:
+            continue
+        for alias in concept.get("aliases") or []:
+            if (text := str(alias).strip()) and text != canonical:
+                aliases[text.lower()] = canonical
+    shared.aliases = aliases
     return aliases
-
-
-def canonicalise(text: str, aliases: Optional[Dict[str, str]] = None) -> str:
-    """Rewrite known aliases longest-first to their canonical form."""
-    table = load_entity_aliases() if aliases is None else aliases
-    if not table:
-        return text
-    return _rewrite(text, _alias_patterns(table))
 
 
 def _alias_patterns(table: Dict[str, str]) -> List[Tuple[re.Pattern, str]]:
@@ -125,11 +123,6 @@ def ngrams(text: str, n: int = 3) -> set:
     if len(cleaned) < n:
         return {cleaned} if cleaned else set()
     return {cleaned[i : i + n] for i in range(len(cleaned) - n + 1)}
-
-
-def lexical_similarity(a: str, b: str) -> float:
-    """Jaccard overlap of character n-grams."""
-    return _jaccard(ngrams(a), ngrams(b))
 
 
 def _jaccard(ga: set, gb: set) -> float:
@@ -177,18 +170,31 @@ class VectorIndex:
                 yield other, similarity
 
 
-def _embed_all(texts: Sequence[str]) -> Optional[List[List[float]]]:
+@contextmanager
+def shared_embeddings() -> Iterator[None]:
+    """Within the block every text is embedded once, however many engines ask for it."""
+    token = _SHARED.set(_Shared())
     try:
-        from core.models.embedding import embed_batch
+        yield
+    finally:
+        _SHARED.reset(token)
 
-        vectors = embed_batch(list(texts))
-    except Exception as exc:  # noqa: BLE001
-        logger.info("[similarity] embedding unavailable, falling back to n-grams: %s", exc)
-        return None
-    if not vectors or len(vectors) != len(texts) or not all(vectors):
-        logger.info("[similarity] embedding returned an incomplete batch; using n-grams")
-        return None
-    return vectors
+
+def embed_texts(texts: Sequence[str]) -> Optional[List[List[float]]]:
+    """A vector per text, or None when the embedding service cannot give all of them."""
+    vectors = (_SHARED.get() or _Shared()).vectors
+    missing = [text for text in dict.fromkeys(texts) if text not in vectors]
+    if missing:
+        try:
+            fresh = embedding.embed_batch(missing)
+        except Exception as exc:  # noqa: BLE001
+            logger.info("[similarity] embedding unavailable: %s", exc)
+            return None
+        if not fresh or len(fresh) != len(missing) or not all(fresh):
+            logger.info("[similarity] embedding returned an incomplete batch")
+            return None
+        vectors.update(zip(missing, fresh))
+    return [vectors[text] for text in texts]
 
 
 def _greedy_cluster(count: int, first_match: Callable[[List[int], int], Optional[int]]) -> List[List[int]]:
@@ -206,7 +212,7 @@ def _greedy_cluster(count: int, first_match: Callable[[List[int], int], Optional
 
 
 def cluster_intents(
-    episodes: Sequence[Dict[str, Any]], *, min_support: int = 2, prefer_embeddings: bool = True,
+    episodes: Sequence[Dict[str, Any]], *, min_support: int = 2,
 ) -> Tuple[List[IntentCluster], str]:
     """Group episodes by request intent; returns ``(clusters, method)``."""
     usable = [
@@ -219,7 +225,7 @@ def cluster_intents(
     patterns = _alias_patterns(aliases)
     texts = [_rewrite(str(ep.get("objective") or ep.get("objective_preview") or ""), patterns) for ep in usable]
 
-    vectors = _embed_all(texts) if prefer_embeddings else None
+    vectors = embed_texts(texts)
     if vectors is not None:
         method, nearby = METHOD_EMBEDDING, VectorIndex(vectors)
 

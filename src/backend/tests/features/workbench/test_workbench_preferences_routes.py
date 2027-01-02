@@ -22,7 +22,7 @@ def test_navigation_is_independent_durable_conditional_and_keeps_unavailable_ref
 
 
 def test_user_environment_isolation_and_reset_do_not_change_other_preferences(client, db_session):
-    from core.db.models import UserShadow
+    from core.foundation.db.models import UserShadow
 
     own = {"theme": "dark", "preferences": {"language": "en"}}
     db_session.add(UserShadow(user_id="alice", username="Alice", extra_data=own))
@@ -93,7 +93,7 @@ def test_environment_and_json_boundaries_are_enforced(client):
 
 
 def test_preferences_do_not_grant_discovery_or_mutate_admin_policy(client, db_session):
-    from core.db.models import UserShadow
+    from core.foundation.db.models import UserShadow
 
     db_session.add(UserShadow(user_id="alice", username="Alice", extra_data={"allowed_apps": []}))
     db_session.commit()

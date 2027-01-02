@@ -9,8 +9,8 @@ import pytest
 from sqlalchemy import update
 from sqlalchemy.orm import sessionmaker
 
-from core.db.models import ChatMessage, ChatSession
-from core.db.models.chat_runs import ChatRun
+from core.foundation.db.models import ChatMessage, ChatSession
+from core.foundation.db.models.chat_runs import ChatRun
 from personal_agent.device_link import chat_changes
 from tests.db_support import memory_engine
 from tests.personal_agent.test_device_link import Cloud, mailbox, make_link, home  # noqa: F401 - home is autouse

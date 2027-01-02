@@ -19,7 +19,7 @@ import asyncio
 import logging
 import threading
 from typing import Dict, Optional
-from core.db.threads import off_loop
+from core.foundation.db.threads import off_loop
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +58,7 @@ class ChannelManager:
     def _reconcile_connections(self) -> None:
         # The elected process alone runs this loop. HTTP workers persist desired
         # state; they must not start competing receivers or rely on process memory.
-        from core.db.engine import SessionLocal
+        from core.foundation.db.engine import SessionLocal
         from integrations.channels.repository import ChannelConnectionRepository
 
         with SessionLocal() as db:
@@ -200,7 +200,7 @@ class ChannelManager:
     @staticmethod
     def _load_conn(channel_id: str):
         """Load and detach conn from the session before returning (credentials live in the config dict and remain readable after detaching)."""
-        from core.db.engine import SessionLocal
+        from core.foundation.db.engine import SessionLocal
         from integrations.channels.repository import ChannelConnectionRepository
 
         with SessionLocal() as db:
@@ -280,7 +280,7 @@ class ChannelManager:
 
     @staticmethod
     def _set_status(channel_id: str, status: str, last_error: Optional[str] = None) -> None:
-        from core.db.engine import SessionLocal
+        from core.foundation.db.engine import SessionLocal
         from integrations.channels.repository import ChannelConnectionRepository
 
         try:

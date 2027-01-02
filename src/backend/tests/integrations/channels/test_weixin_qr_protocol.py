@@ -3,7 +3,7 @@
 import httpx
 import pytest
 from integrations.channels.adapters.weixin import WeixinAdapter
-from core.infra.ephemeral import LocalEphemeralState
+from core.foundation.infra.ephemeral import LocalEphemeralState
 from tests.integrations.channels.bot_support import mock_http
 from tests.integrations.channels.test_channel_desktop_relay_api import api  # noqa: F401
 
@@ -20,7 +20,7 @@ async def test_poll_timeout_keeps_waiting(monkeypatch):
 def test_confirmation_without_credentials_does_not_report_success(api, monkeypatch, token):
     client, _, _ = api
     ephemeral = LocalEphemeralState()
-    monkeypatch.setattr("core.infra.ephemeral.get_ephemeral_state", lambda: ephemeral)
+    monkeypatch.setattr("core.foundation.infra.ephemeral.get_ephemeral_state", lambda: ephemeral)
 
     def respond(request):
         if request.url.path.endswith("/get_bot_qrcode"):
@@ -41,7 +41,7 @@ def test_confirmation_without_credentials_does_not_report_success(api, monkeypat
 def test_terminal_qr_states_do_not_create_bot(api, monkeypatch, status):
     client, _, _ = api
     ephemeral = LocalEphemeralState()
-    monkeypatch.setattr("core.infra.ephemeral.get_ephemeral_state", lambda: ephemeral)
+    monkeypatch.setattr("core.foundation.infra.ephemeral.get_ephemeral_state", lambda: ephemeral)
 
     def respond(request):
         data = (

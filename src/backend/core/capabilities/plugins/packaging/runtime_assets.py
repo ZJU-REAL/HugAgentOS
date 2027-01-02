@@ -7,7 +7,8 @@ import shutil
 import tempfile
 import zipfile
 from pathlib import Path
-from core.db.models.plugin_resource import PluginResourcePackage
+
+from core.foundation.db.models.plugin_resource import PluginResourcePackage
 
 MAX_PACKAGE = 50 * 1024 * 1024
 _REVISION = re.compile(r"[a-f0-9]{64}")

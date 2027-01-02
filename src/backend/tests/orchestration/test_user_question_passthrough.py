@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import core.agent_runtime.runner as runner
+import core.agent.turn.main_turn as runner
 import pytest
 from tests.orchestration.conftest import patch_streaming_workflow
 

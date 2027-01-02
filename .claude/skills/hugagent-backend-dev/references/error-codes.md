@@ -1,6 +1,6 @@
 # 错误码完整参考
 
-所有错误码定义在 `core/infra/exceptions.py`，全局 handler 在 `api/middleware/error_handler.py`。
+所有错误码定义在 `core/foundation/infra/exceptions.py`，全局 handler 在 `api/middleware/error_handler.py`。
 
 ## 码段分配
 

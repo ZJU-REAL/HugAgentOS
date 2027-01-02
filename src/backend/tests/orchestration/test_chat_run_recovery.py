@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import api.routes.v1.chats.run_views as chat_run_views
-import core.agent_runtime.runner as runner
-import core.chat.runtime.admission as admission
-import core.chat.runtime.worker as worker
-import core.runs.runtime as runtime
+import core.agent.turn.main_turn as runner
+import core.chat.worker.launch as admission
+import core.chat.worker.lifecycle as worker
+import core.runs.tasks as tasks
 import fakeredis.aioredis
 import pytest
 from agentscope.agent import Agent, ReActConfig
@@ -16,9 +16,11 @@ from agentscope.model import ChatResponse, ChatUsage
 from agentscope.permission import PermissionContext, PermissionMode
 from agentscope.tool import FunctionTool, Toolkit
 from api.routes.v1 import chats as chat_routes
-from core.auth.backend import UserContext
-from core.db.models import ChatRun, ChatSession
-from core.llm.runtime.state import AgentRuntimeState
+from core.agent.loop.state import AgentRuntimeState
+from core.chat.worker.turn_state import TurnInput, TurnTarget
+from core.foundation.auth.backend import UserContext
+from core.foundation.db.models import ChatRun, ChatSession
+from core.runs import control
 from core.runs.tool_effects.journal import ToolEffectJournal
 from core.runs.tool_effects.recovery import recover_incomplete_tool_effects
 from tests.orchestration.conftest import accept_chat_run, start_test_run
@@ -27,7 +29,9 @@ from tests.orchestration.recovery_test_support import recovery_env
 
 
 @pytest.mark.asyncio
-async def test_start_run_commits_acceptance_and_snapshot_before_registering_worker(recovery_env, monkeypatch):
+async def test_start_run_commits_acceptance_and_snapshot_before_registering_worker(
+    recovery_env, monkeypatch
+):
     sessions = recovery_env
     observed = {}
 
@@ -35,12 +39,15 @@ async def test_start_run_commits_acceptance_and_snapshot_before_registering_work
         with sessions() as db:
             row = db.get(ChatRun, run_id)
             observed.update(
-                exists=row is not None, status=row.status, phase=row.run_phase,
-                snapshot=dict(row.recovery_snapshot or {}), name=name,
+                exists=row is not None,
+                status=row.status,
+                phase=row.run_phase,
+                snapshot=dict(row.recovery_snapshot or {}),
+                name=name,
             )
         coro.close()
 
-    monkeypatch.setattr(runtime, "register_run_task", register)
+    monkeypatch.setattr(tasks, "register_run_task", register)
 
     run = await start_test_run(
         admission,
@@ -49,11 +56,18 @@ async def test_start_run_commits_acceptance_and_snapshot_before_registering_work
         request_payload={"kind": "chat", "message": "hello"},
     )
 
-    assert (observed["exists"], observed["status"], observed["phase"]) == (True, "pending", "accepted")
+    assert (observed["exists"], observed["status"], observed["phase"]) == (
+        True,
+        "pending",
+        "accepted",
+    )
     assert observed["snapshot"]["kind"] == "chat"
     args = observed["snapshot"]["worker_args"]
     assert args["session_messages"][-1]["content"] == "hello"
-    assert (args["effective_user_message"], args["model_name"]) == ("hello with context", "test-model")
+    assert (args["effective_user_message"], args["model_name"]) == (
+        "hello with context",
+        "test-model",
+    )
     assert run.run_id.startswith("run_")
 
 
@@ -66,19 +80,33 @@ def test_list_active_runs_spans_chats_and_hides_background_kinds(recovery_env):
 
     live_one = accept_chat_run(sessions, "run-live-1", chat_id="chat-1", user_id="user-1")
     live_two = accept_chat_run(sessions, "run-live-2", chat_id="chat-2", user_id="user-1")
-    accept_chat_run(sessions, "run-automation", chat_id="chat-2", user_id="user-1", kind="automation_prompt", recovery_snapshot={"kind": "automation_prompt"})
-    accept_chat_run(sessions, "run-personal-agent", chat_id="pa_chat_abc", user_id="user-1", kind="personal_agent_turn", recovery_snapshot={"kind": "personal_agent_turn"})
+    accept_chat_run(
+        sessions,
+        "run-automation",
+        chat_id="chat-2",
+        user_id="user-1",
+        kind="automation_prompt",
+        recovery_snapshot={"kind": "automation_prompt"},
+    )
+    accept_chat_run(
+        sessions,
+        "run-personal-agent",
+        chat_id="pa_chat_abc",
+        user_id="user-1",
+        kind="personal_agent_turn",
+        recovery_snapshot={"kind": "personal_agent_turn"},
+    )
     accept_chat_run(sessions, "run-other-user", chat_id="chat-3", user_id="user-2")
 
-    listed, _ = runtime.list_active_runs_for_user("user-1")
+    listed, _ = control.list_active_runs_for_user("user-1")
     assert {row.chat_id for row in listed} == {"chat-1", "chat-2"}
-    assert "pa_chat_abc" not in runtime.list_active_runs_for_user("user-1", 3600)[1]
+    assert "pa_chat_abc" not in control.list_active_runs_for_user("user-1", 3600)[1]
     assert {row.run_id for row in listed} == {live_one.run_id, live_two.run_id}
 
     with sessions() as db:
         db.get(ChatRun, live_one.run_id).status = "completed"
         db.commit()
-    assert {row.chat_id for row in runtime.list_active_runs_for_user("user-1")[0]} == {"chat-2"}
+    assert {row.chat_id for row in control.list_active_runs_for_user("user-1")[0]} == {"chat-2"}
 
 
 def test_active_runs_route_returns_chat_ids_and_outranks_the_detail_route(recovery_env):
@@ -134,6 +162,7 @@ async def test_public_worker_keeps_ambiguous_agent_tool_call_recoverable(recover
 
     class ToolModel:
         from agentscope.formatter import OpenAIChatFormatter
+
         formatter = OpenAIChatFormatter()
         model = "ambiguous-tool"
         context_size = 32768
@@ -141,7 +170,11 @@ async def test_public_worker_keeps_ambiguous_agent_tool_call_recoverable(recover
         async def __call__(self, messages, tools=None, **_kwargs):
             del messages, tools
             return ChatResponse(
-                content=[ToolCallBlock(id="ambiguous-provider-call", name="exploding_probe", input='{"value":1}')],
+                content=[
+                    ToolCallBlock(
+                        id="ambiguous-provider-call", name="exploding_probe", input='{"value":1}'
+                    )
+                ],
                 is_last=False,
                 usage=ChatUsage(input_tokens=1, output_tokens=1, time=0.01),
             )
@@ -169,11 +202,17 @@ async def test_public_worker_keeps_ambiguous_agent_tool_call_recoverable(recover
             yield {}
 
     monkeypatch.setattr(runner, "astream_chat_workflow", workflow)
-    await worker._run_workflow(
-        run_id=row.run_id, chat_id=row.chat_id, user_id=row.user_id, message_id=row.message_id,
-        session_messages=[{"role": "user", "content": "run"}],
-        effective_user_message="run", raw_user_message="run",
-        context={"user_id": row.user_id}, model_name="test-model",
+    await worker._run_turn(
+        TurnTarget(
+            run_id=row.run_id, chat_id=row.chat_id, user_id=row.user_id, message_id=row.message_id
+        ),
+        TurnInput(
+            session_messages=[{"role": "user", "content": "run"}],
+            effective_user_message="run",
+            raw_user_message="run",
+            context={"user_id": row.user_id},
+            model_name="test-model",
+        ),
     )
 
     with sessions() as db:

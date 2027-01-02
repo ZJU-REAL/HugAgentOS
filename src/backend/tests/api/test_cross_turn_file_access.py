@@ -6,8 +6,8 @@ import pytest
 from sqlalchemy import event
 
 import core.chat.context as chat_context
-from core.db.models import Artifact, ChatMessage, ChatSession, UserFolder, UserShadow
-from core.llm.runtime.file_context import build_historical_files_context
+from core.foundation.db.models import Artifact, ChatMessage, ChatSession, UserFolder, UserShadow
+from core.agent.context.additions.file_context import build_historical_files_context
 from tests.db_support import memory_engine, session_factory, share_factory
 
 _USER_FILES = ("user", {"attachments": [{"file_id": "ua_1"}]})

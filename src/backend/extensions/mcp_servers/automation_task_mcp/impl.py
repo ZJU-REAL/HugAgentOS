@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional, Tuple
 def _effect_receipt(db, *, effect_id: str, user_id: str, tool_name: str):  # noqa: ANN001
     if not effect_id:
         return None
-    from core.db.models import ChatRun, ToolEffectLedger, ToolEffectReceipt, RemoteToolEffect
+    from core.foundation.db.models import ChatRun, ToolEffectLedger, ToolEffectReceipt, RemoteToolEffect
 
     valid = (
         db.query(ToolEffectLedger.event_id)
@@ -47,7 +47,7 @@ def _commit_effect_receipt(
 ) -> Dict[str, Any]:
     from sqlalchemy.exc import IntegrityError
 
-    from core.db.models import ToolEffectReceipt
+    from core.foundation.db.models import ToolEffectReceipt
 
     db.add(
         ToolEffectReceipt(
@@ -156,7 +156,7 @@ def list_conversations(*, user_id: str) -> Dict[str, Any]:
     """列出本人渠道 bot 产生过的会话（群/私聊），供跨会话投递时按名称定位目标。"""
     if not user_id:
         return {"ok": False, "message": "❌ 无法确定用户身份。"}
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
     from integrations.channels.service import list_owner_conversations
 
     with SessionLocal() as db:
@@ -187,7 +187,7 @@ def _resolve_create_targets(
     if val == "inapp":
         return [{"type": "inapp"}], None
     # 指定某个渠道会话：按 conversation_id 反查归属本人的 channel_id
-    from core.db.models import ChatSession
+    from core.foundation.db.models import ChatSession
 
     sess = (
         db.query(ChatSession)
@@ -230,7 +230,7 @@ def create_task(
     if not _valid_cron(cron_expression):
         return {"ok": False, "message": f"❌ cron 表达式无效：{cron_expression}"}
 
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
     from features.automation.delivery_targets import describe_targets
 
     with SessionLocal() as db:
@@ -291,7 +291,7 @@ def create_task(
 def list_tasks(*, user_id: str, status: str = "active") -> Dict[str, Any]:
     if not user_id:
         return {"ok": False, "message": "❌ 无法确定用户身份。"}
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
 
     status_filter = None if status in ("", "all", None) else status
     with SessionLocal() as db:
@@ -306,7 +306,7 @@ def list_tasks(*, user_id: str, status: str = "active") -> Dict[str, Any]:
 
 
 def get_task(*, user_id: str, task_ref: str) -> Dict[str, Any]:
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
     from features.automation.service import AutomationService
     from features.automation.constants import SUMMARY_LIMIT_BRIEF
 
@@ -336,7 +336,7 @@ def update_task(
 ) -> Dict[str, Any]:
     if cron_expression and not _valid_cron(cron_expression):
         return {"ok": False, "message": f"❌ cron 表达式无效：{cron_expression}"}
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
 
     patch: Dict[str, Any] = {}
     if cron_expression:
@@ -394,7 +394,7 @@ def _toggle(
     *,
     tool_effect_id: str = "",
 ) -> Dict[str, Any]:
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
 
     with SessionLocal() as db:
         if action == "delete":

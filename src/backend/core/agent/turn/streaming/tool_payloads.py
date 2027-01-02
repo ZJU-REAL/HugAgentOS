@@ -1,0 +1,195 @@
+"""SSE tool-result payload builders.
+
+Pure presentation helpers that turn raw tool outputs into the compact
+``file_preview`` / ``skill_detail`` payloads the frontend renders as tool cards.
+They hold no orchestration logic, only formatting.
+"""
+
+from __future__ import annotations
+
+import os
+from typing import Any, Dict
+
+from core.capabilities.catalog.details import get_skill_curated_detail
+from core.chat.constants import FAST_EMIT_TOOLS
+
+_FILE_PREVIEW_MAX_LINES = 8
+_FILE_PREVIEW_MAX_CHARS = 400
+
+
+def _truncate_preview(text: str) -> str:
+    """Truncate to ≤ 8 lines and ≤ 400 chars for compact tool-card display."""
+    if not isinstance(text, str) or not text:
+        return ""
+    lines = text.splitlines()
+    if len(lines) > _FILE_PREVIEW_MAX_LINES:
+        lines = lines[:_FILE_PREVIEW_MAX_LINES] + ["…"]
+    snippet = "\n".join(lines)
+    if len(snippet) > _FILE_PREVIEW_MAX_CHARS:
+        snippet = snippet[:_FILE_PREVIEW_MAX_CHARS].rstrip() + "…"
+    return snippet
+
+
+def _file_name(path: Any) -> str:
+    return os.path.basename(str(path).replace("\\", "/")) or "文件"
+
+
+def _empty_preview(name: str, path: Any, extra: Dict[str, Any]) -> Dict[str, Any]:
+    """The card of a file whose content is not shown."""
+    return {"kind": "file_preview", "name": name, "path": path, "preview": "", "extra": extra}
+
+
+def _present(result: Dict[str, Any], keys: tuple, *, absent: tuple = (None, "")) -> Dict[str, Any]:
+    return {k: result[k] for k in keys if k in result and result[k] not in absent}
+
+
+def build_view_text_file_payload(tool_args: Any, tool_content: Any) -> Dict[str, Any]:
+    """Build the view_text_file SSE payload: send only file metadata + a short preview, avoiding pushing the whole file to the frontend."""
+    args = tool_args if isinstance(tool_args, dict) else {}
+    file_path = str(args.get("file_path", "") or "")
+    name = os.path.basename(file_path.replace("\\", "/")) if file_path else "文件"
+
+    text = tool_content if isinstance(tool_content, str) else str(tool_content or "")
+    total_chars = len(text)
+    ranges = args.get("ranges")
+    return {
+        "kind": "file_preview",
+        "name": name,
+        "path": file_path or None,
+        "mime_type": None,
+        "total_chars": total_chars,
+        "returned_chars": total_chars,
+        "has_more": False,
+        "line_count": text.count("\n") + (1 if text and not text.endswith("\n") else 0),
+        "extra": {"ranges": ranges} if isinstance(ranges, list) and ranges else {},
+        "preview": _truncate_preview(text),
+    }
+
+
+def build_read_tool_payload(tool_args: Any, result: Any) -> Dict[str, Any]:
+    """Trim the result of the PascalCase `Read` tool (core/agent/tools/files/read_tool.py).
+
+    Read returns several types:
+      - text       → {file_path, content, start_line, end_line, total_lines, truncated, ...}
+      - binary     → {file_path, size, hint}
+      - too_large  → {file_path, size, hint}
+      - error      → {error: '...'}
+    All mapped uniformly to file_preview: content replaced with a ≤8-line preview, the rest of the metadata shown as chips.
+    """
+    args = tool_args if isinstance(tool_args, dict) else {}
+    if not isinstance(result, dict):
+        return _empty_preview(_file_name(args.get("file_path", "")), args.get("file_path"), {})
+
+    path = result.get("file_path") or args.get("file_path") or ""
+    name = _file_name(path)
+    if "error" in result:
+        return _empty_preview(name, path or None, {"error": result.get("error")})
+
+    rtype = result.get("type", "text")
+    if rtype in ("binary", "too_large"):
+        extra: Dict[str, Any] = {"type": rtype}
+        size = result.get("size")
+        if isinstance(size, int):
+            extra["size_bytes"] = size
+        if result.get("hint"):
+            extra["hint"] = result["hint"]
+        return _empty_preview(name, path or None, extra)
+
+    return {
+        "kind": "file_preview",
+        "name": name,
+        "path": path or None,
+        "mime_type": None,
+        "total_chars": None,
+        "returned_chars": None,
+        "has_more": bool(result.get("truncated")),
+        "line_count": result.get("total_lines"),
+        "extra": _present(
+            result,
+            ("start_line", "end_line", "truncated", "persistent", "physical_path"),
+            absent=(None, "", False),
+        ),
+        "preview": _truncate_preview(result.get("content")),
+    }
+
+
+def build_read_artifact_payload(result: Any) -> Dict[str, Any]:
+    """Trim the read_artifact result: drop the full content text, keep only metadata + a short preview."""
+    if not isinstance(result, dict):
+        return {
+            "kind": "file_preview",
+            "name": "artifact",
+            "path": None,
+            "mime_type": None,
+            "preview": "",
+            "extra": {},
+        }
+    # output structure from the read_artifact tool (see core/agent/tools/reading/read_artifact_tool.py)
+    return {
+        "kind": "file_preview",
+        "name": result.get("filename") or result.get("file_id") or "artifact",
+        "path": None,
+        "mime_type": result.get("mime_type"),
+        "total_chars": result.get("total_chars"),
+        "returned_chars": result.get("returned_chars"),
+        "has_more": bool(result.get("has_more")),
+        "line_count": None,
+        "extra": _present(
+            result,
+            (
+                "file_id",
+                "offset",
+                "next_offset",
+                "read_chars_so_far",
+                "budget_remaining",
+                "sheet_names",
+                "slide_count",
+                "slide_index",
+            ),
+        ),
+        "preview": _truncate_preview(result.get("content")),
+    }
+
+
+def build_skill_load_payload(skill_id: str) -> Dict[str, Any]:
+    """Build the SSE payload for the load_skill tool result: lightweight structured data, same shape as the capability center.
+
+    Returns something like {"kind": "skill_detail", "skill_id", "name", "description", "version", "tags", "detail"}.
+    detail is the user_intro markdown; when skill_id is not found, only placeholder fields are filled and the frontend falls back to a default display.
+    Reads the database and possibly SKILL.md: async callers run it in a thread.
+    """
+    sid = (skill_id or "").strip()
+    spec = get_skill_curated_detail(sid) if sid else None
+    if not spec:
+        return {
+            "kind": "skill_detail",
+            "skill_id": sid,
+            "name": sid or "技能",
+            "description": "",
+            "version": "",
+            "tags": [],
+            "detail": "",
+        }
+    return {
+        "kind": "skill_detail",
+        "skill_id": spec.get("id", sid),
+        "name": spec.get("name", sid),
+        "description": spec.get("description", ""),
+        "version": spec.get("version", ""),
+        "tags": list(spec.get("tags", []) or []),
+        "detail": spec.get("detail", ""),
+    }
+
+
+def tool_args_ready(tool_name: str, tool_args: Any) -> bool:
+    """Check if tool_call args are complete enough to emit to the frontend.
+
+    For view_text_file we need file_path to decide if it's a skill load.
+    For tools in FAST_EMIT_TOOLS we emit immediately (even with empty args)
+    so the UI shows the card right away, then update when args arrive.
+    """
+    if not tool_args:
+        return tool_name in FAST_EMIT_TOOLS
+    if tool_name == "view_text_file":
+        return bool(isinstance(tool_args, dict) and tool_args.get("file_path"))
+    return True

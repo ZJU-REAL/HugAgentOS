@@ -6,15 +6,15 @@ from pathlib import Path
 import pytest
 from api.app import app
 from api.routes import files as file_routes
-from core.auth.public_identity import resolve_public_user
-from core.chat import public
+from core.foundation.auth.scoped_access.public_identity import resolve_public_user
+from core.chat.sharing import public_links as public
 from core.chat.schemas import ChatRequest
-from core.auth.agent_api import prepare_agent_api_request
-from core.config.settings import settings
-from core.db.engine import SessionLocal
-from core.db.models import Artifact, UserAgent
-from core.files.storage import factory
-from core.files.storage.local import LocalStorageBackend
+from core.foundation.auth.scoped_access.agent_api import prepare_agent_api_request
+from core.foundation.config.settings import settings
+from core.foundation.db.engine import SessionLocal
+from core.foundation.db.models import Artifact, UserAgent
+from core.workspace.files.storage import factory
+from core.workspace.files.storage.local import LocalStorageBackend
 from fastapi.testclient import TestClient
 from tests.http_support import session_boundary
 
@@ -109,7 +109,7 @@ def test_the_owner_opens_the_file_and_another_account_does_not(clients, read):
 def link(clients, monkeypatch):
     """A public chat link of the owner's agent, and ``visitor``'s conversation with a file in it."""
     monkeypatch.setattr(
-        "core.auth.capabilities.resolve_user_capabilities", lambda *_: {"can_use_api_key": True}
+        "core.foundation.auth.capabilities.resolve_user_capabilities", lambda *_: {"can_use_api_key": True}
     )
     with SessionLocal() as db:
         token = public.create_link(db, "owner", "agents", "agent")["token"]

@@ -10,7 +10,7 @@ import time
 import uuid
 from typing import Optional
 
-from core.infra.logging import get_logger
+from core.foundation.infra.logging import get_logger
 from features.knowledge.wiki import jobs as job_queue
 from features.knowledge.wiki.config import WikiConfig, resolve_wiki_config, wiki_enabled
 from features.knowledge.wiki.finalize import finalize_kb_wiki
@@ -63,7 +63,7 @@ class WikiIngestWorker:
                 await asyncio.wait_for(self._stopping.wait(), timeout=delay)
 
     def _run_one(self) -> bool:
-        from core.db.engine import SessionLocal
+        from core.foundation.db.engine import SessionLocal
         from features.knowledge.models import KBSpace
         with SessionLocal() as db:
             job = job_queue.claim_next_job(db, self.worker_id)

@@ -6,15 +6,15 @@ import asyncio
 import contextlib
 from types import SimpleNamespace
 
-import core.agent_runtime.runner as runner
-import core.chat.runtime.admission as admission
+import core.agent.turn.main_turn as runner
+import core.chat.worker.launch as admission
 import core.runs.events.subscription as subscription
 import core.runs.ownership as ownership
-import core.runs.runtime as runtime
+from core.runs import control
 import core.runs.tasks as tasks
 import pytest
 from core.chat.compaction.history import normalize_rows
-from core.db.models import ChatMessage, ChatRun
+from core.foundation.db.models import ChatMessage, ChatRun
 from core.runs import constants as run_constants
 from tests.orchestration.conftest import chat_run_env as cancel_env, start_test_run  # noqa: F401
 
@@ -34,7 +34,7 @@ async def _await_worker(worker) -> None:
 async def _start_and_cancel(workflow, monkeypatch, ready: asyncio.Event):
     run = await _start(workflow, monkeypatch, ready)
     worker = tasks.process_state().active_runs[run.run_id]
-    assert await runtime.cancel_run(run.run_id, user_id="user-1") is True
+    assert await control.cancel_run(run.run_id, user_id="user-1") is True
     await _await_worker(worker)
     return run
 
@@ -172,7 +172,7 @@ async def test_first_response_timeout_ends_silent_run(chat_run_env, monkeypatch,
     try:
         await asyncio.wait_for(asyncio.shield(worker), timeout=1)
         assert closed.is_set()
-        assert runtime.get_run(run.run_id).status == "failed"
+        assert control.get_run(run.run_id).status == "failed"
         events = [event async for event in subscription.follow_run(run.run_id)]
         errors = [event for event in events if event.get("type") == "error"]
         assert errors[0]["error"] == "当前模型调用量大，算力资源紧张，请稍后再试！"
@@ -206,8 +206,8 @@ async def test_visible_response_disarms_initial_deadline(chat_run_env, monkeypat
     worker = tasks.process_state().active_runs[run.run_id]
     try:
         await asyncio.wait_for(continued.wait(), timeout=1)
-        assert runtime.get_run(run.run_id).status == "running"
+        assert control.get_run(run.run_id).status == "running"
     finally:
-        await runtime.cancel_run(run.run_id, user_id="user-1")
+        await control.cancel_run(run.run_id, user_id="user-1")
         await _await_worker(worker)
-    assert runtime.get_run(run.run_id).status == "cancelled"
+    assert control.get_run(run.run_id).status == "cancelled"

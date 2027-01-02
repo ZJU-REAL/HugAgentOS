@@ -16,11 +16,11 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
-from core.db.engine import Base
-from core.db.identity_dedup import merge_duplicate_user_shadows
-from core.db.models import ChatSession, UserShadow
-from core.db.repository import UserRepository
-from core.auth.users import UserService
+from core.foundation.db.engine import Base
+from core.foundation.db.upgrades.identity_dedup import merge_duplicate_user_shadows
+from core.foundation.db.models import ChatSession, UserShadow
+from core.foundation.db.repository import UserRepository
+from core.foundation.auth.accounts.users import UserService
 
 CENTER_ID = "cloud:example.test:443:42"
 BASE = datetime(2026, 1, 1)
@@ -121,7 +121,7 @@ def test_merge_keeps_earliest_row_and_repoints_its_chats(db, tmp_path):
 
 def test_merge_moves_the_access_revision_and_a_no_op_does_not(db, tmp_path):
     """合并改了会话等的归属，运行中的智能体要在下一次工具调用时重新核对授权。"""
-    from core.db.access_revision import read_revision
+    from core.foundation.db.revisions.access_revision import read_revision
 
     _add_shadow(db, "user_keep", BASE)
     before = read_revision(db)
@@ -153,7 +153,7 @@ def test_merge_rolls_back_when_the_backup_cannot_be_written(db, tmp_path):
 
 def test_merge_drops_rows_that_would_collide_on_a_per_user_table(db, tmp_path):
     """每用户一行的表（如本地账号）改指会撞唯一键：保留行那份才是在用的。"""
-    from core.db.models import LocalUser
+    from core.foundation.db.models import LocalUser
 
     _add_shadow(db, "user_keep", BASE)
     _add_shadow_bypassing_constraint(db, "user_dup", BASE + timedelta(milliseconds=1))
@@ -188,8 +188,8 @@ def duplicated(request, tmp_path):
 
 def test_merge_keeps_everything_the_duplicate_owned(duplicated, tmp_path):
     """归属列不叫 user_id 的内容（项目、渠道机器人、私有技能、授权）也要跟着改指，一样不少。"""
-    from core.db import models
-    from core.db.models import AdminSkill, CatalogOverride, Project
+    from core.foundation.db import models
+    from core.foundation.db.models import AdminSkill, CatalogOverride, Project
     from integrations.channels.models import ChannelConnection
 
     organization = hasattr(models, "Team")  # 社区版没有团队和知识库授权
@@ -232,7 +232,7 @@ def test_merge_keeps_everything_the_duplicate_owned(duplicated, tmp_path):
 
 
 def test_merge_renames_a_project_that_collides_by_name(duplicated, tmp_path):
-    from core.db.models import Project
+    from core.foundation.db.models import Project
 
     db = duplicated
     db.execute(text(
@@ -253,7 +253,7 @@ def test_merge_renames_a_project_that_collides_by_name(duplicated, tmp_path):
 
 def test_merge_refuses_to_drop_a_row_that_still_owns_others(duplicated, tmp_path):
     """删掉一行会级联删掉下级数据时，备份只含这一行，所以整体不合并。"""
-    from core.db.models import LocalUser
+    from core.foundation.db.models import LocalUser
 
     db = duplicated
     db.add_all([LocalUser(user_id="user_keep", password_hash="a"), LocalUser(user_id="user_dup", password_hash="b")])
@@ -274,8 +274,8 @@ def test_merge_refuses_to_drop_a_row_that_still_owns_others(duplicated, tmp_path
 def test_backup_directory_is_the_mounted_storage_on_a_server(monkeypatch, tmp_path):
     from types import SimpleNamespace
 
-    from core.config import settings as config
-    from core.db.identity_dedup import default_backup_dir
+    from core.foundation.config import settings as config
+    from core.foundation.db.upgrades.identity_dedup import default_backup_dir
 
     monkeypatch.setenv("HUGAGENT_HOME", str(tmp_path / "home"))
     for local, expected in ((True, tmp_path / "home" / "backups"), (False, tmp_path / "storage" / "migration-backups")):

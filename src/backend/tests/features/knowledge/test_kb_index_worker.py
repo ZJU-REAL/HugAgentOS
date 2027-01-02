@@ -50,7 +50,7 @@ def test_run_one_fetches_source_from_storage_and_passes_params_through(
     monkeypatch, snapshot
 ):
     storage = _FakeStorage(payload=b"hello world")
-    monkeypatch.setattr('core.files.storage.get_storage', lambda: storage)
+    monkeypatch.setattr('core.workspace.files.storage.get_storage', lambda: storage)
 
     seen = {}
     monkeypatch.setattr(
@@ -76,7 +76,7 @@ def test_run_one_settles_the_document_when_the_source_cannot_be_read(
 ):
     """取不回原文不能把任务默默丢掉——那正是文档永远停在「索引中」的老毛病。"""
     monkeypatch.setattr(
-        'core.files.storage.get_storage', lambda: _FakeStorage(boom=OSError("gone"))
+        'core.workspace.files.storage.get_storage', lambda: _FakeStorage(boom=OSError("gone"))
     )
     monkeypatch.setattr(
         'features.knowledge.processing.vectorise_document_background',
@@ -160,7 +160,7 @@ def test_only_a_passing_outage_is_retried(monkeypatch, memory_sessions, error, s
         db.add(kb_document("doc_a", kb_id="kb_w", status="processing"))
         db.commit()
         snapshot = index_queue.claim_next(db, "w")
-    monkeypatch.setattr('core.files.storage.get_storage', lambda: _FakeStorage(payload=b"x"))
+    monkeypatch.setattr('core.workspace.files.storage.get_storage', lambda: _FakeStorage(payload=b"x"))
 
     def boom(**_kwargs):
         raise error

@@ -11,15 +11,15 @@ the real files itself:
 """
 
 from __future__ import annotations
-from core.db.threads import run_db
-from core.harness import log_context
 
 import time
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
-from core.harness.registry.capability_runtime import child_scope
-from core.infra.logging import get_logger
-from core.infra.json_output import parse_json_lenient as _parse_json_lenient
+from core.foundation.db.threads import run_db
+from core.foundation.harness.registry.capability_runtime import child_scope
+from core.foundation.infra.logging import get_logger
+from core.foundation.infra.text.json_output import parse_json_lenient as _parse_json_lenient
+from core.foundation.observability import log_context
 from orchestration.loops.constants import CONTINUE, DONE, NEED_HUMAN, OFF_TRACK
 
 logger = get_logger(__name__)
@@ -160,10 +160,10 @@ async def review_requirement(
     Returns ``{verdict, criteria_hit, evidence, progress, feedback}``; any exception or parse
     failure conservatively continues (never misjudged as done).
     """
-    from core.llm.factory import create_agent_executor
-    from core.llm.mcp.manager import close_clients
-    from core.llm.runtime.streaming import StreamingAgent
-    from core.harness import log_writer
+    from core.agent.assembly import AgentRequest, create_agent_executor
+    from core.agent.loop.streaming.streaming_agent import StreamingAgent
+    from core.agent.mcp.cleanup import close_clients
+    from core.foundation.observability import log_writer
 
     phase = "复核" if second_pass else "核验"
     await emit_quietly(
@@ -223,25 +223,30 @@ async def review_requirement(
         # hand-rolled reviewer definition. The spec lives in a static module
         # tuple, so it is always present; a prompt-load failure raises into the
         # except below (spawn failed → conservative continue).
-        from core.capabilities.agents.builtin import build_builtin_runtime_profile, get_builtin_subagent
+        from core.capabilities.agents.builtin import (
+            build_builtin_runtime_profile,
+            get_builtin_subagent,
+        )
 
         _spec = get_builtin_subagent("builtin.reviewer")
         agent, clients = await create_agent_executor(
-            user_agent=await run_db(build_builtin_runtime_profile, _spec, None),
-            current_user_id=user_id,
-            model_name=model_name,
-            # 评审模型可在「模型管理 → 角色分配 → 自主循环评审与规划」独立配置；
-            # 显式 model_name（evaluator_model）优先，角色未配置回落 main_agent。
-            model_role="loop_reviewer",
-            sandbox_session_id=session_id,  # key: same sandbox as the worker → reads real output
-            project_ctx=project_ctx,  # key: scope to the project folder (where site source lives)
-            chat_id=chat_id,
-            enabled_skill_ids=[],  # pure verification, load no business skills
-            isolated=True,  # independent MCP client, avoid cross-task cancel-scope
-            # Same tight tool-result cap as the loop worker: the reviewer greps
-            # the same huge draft files, and evidence only needs excerpts.
-            tool_result_limit=loop_tool_result_limit(),
-            capability_scope=capability_scope,
+            AgentRequest(
+                user_agent=await run_db(build_builtin_runtime_profile, _spec, None),
+                current_user_id=user_id,
+                model_name=model_name,
+                # 评审模型可在「模型管理 → 角色分配 → 自主循环评审与规划」独立配置；
+                # 显式 model_name（evaluator_model）优先，角色未配置回落 main_agent。
+                model_role="loop_reviewer",
+                sandbox_session_id=session_id,  # key: same sandbox as the worker → reads real output
+                project_ctx=project_ctx,  # key: scope to the project folder (where site source lives)
+                chat_id=chat_id,
+                enabled_skill_ids=[],  # pure verification, load no business skills
+                isolated=True,  # independent MCP client, avoid cross-task cancel-scope
+                # Same tight tool-result cap as the loop worker: the reviewer greps
+                # the same huge draft files, and evidence only needs excerpts.
+                tool_result_limit=loop_tool_result_limit(),
+                capability_scope=capability_scope,
+            )
         )
     except (
         Exception
@@ -259,7 +264,7 @@ async def review_requirement(
     text = ""
     # The review phase can also stream for minutes with no sandbox calls —
     # same keepalive as the worker phase so the shared session survives it.
-    from core.sandbox.sessions.keepalive import start_session_keepalive
+    from core.workspace.sandbox.sessions.keepalive import start_session_keepalive
 
     _keepalive_task = start_session_keepalive(session_id)
     try:

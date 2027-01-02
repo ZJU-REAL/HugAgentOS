@@ -4,7 +4,7 @@
 
 > This document is the full environment-variable reference for the Docker Compose deployment. The **No-Docker Quick Install** local-mode variables (`DEPLOY_PROFILE=local`, etc.) are written automatically by the installer; see [No-Docker Quick Install](quick-install.md) and the "No-Docker local mode" section at the end of `.env.example`.
 
-This reference is sourced from `.env.example` and `src/backend/core/config/settings.py`, listing every environment variable by group. The backend reads the environment once at process startup (the `settings` singleton); `.env` / `.env.<ENV>` files are merged with the precedence "process env > env-specific file > base `.env`". `docker-compose.yml` injects `.env` variables into each container, and some variables carry additional compose-level defaults.
+This reference is sourced from `.env.example` and `src/backend/core/foundation/config/settings.py`, listing every environment variable by group. The backend reads the environment once at process startup (the `settings` singleton); `.env` / `.env.<ENV>` files are merged with the precedence "process env > env-specific file > base `.env`". `docker-compose.yml` injects `.env` variables into each container, and some variables carry additional compose-level defaults.
 
 "Edition" column: **CE** = usable in the Community Edition; **EE** = tied to Enterprise Edition capabilities (see [Edition Comparison](../editions/overview.md) for the boundary). The default column shows the `.env.example` sample value or the in-code fallback (marked "code default").
 
@@ -224,7 +224,6 @@ the database has no value.
 | `OPENSANDBOX_POOL_MAX_TOTAL` | CE: `4`; full: `20` | Deployment-wide sandbox capacity (all workers, warm, active and evaluation instances), enforced by the backend's shared admission ledger; read by the backend only |
 | `OPENSANDBOX_CREATE_CONCURRENCY` | `4` | Concurrent creations sent to the controller; protects the Docker daemon |
 | `OPENSANDBOX_ADMISSION_WAIT_S` | `30` | How long an interactive creation waits for a free slot (s); "capacity exhausted" is reported only after a fresh reconciliation |
-| `OPENSANDBOX_USER_HEADROOM` | `2` | Slots pre-warm never takes (capped at capacity minus one) |
 | `OPENSANDBOX_SNAPSHOT_ENABLED` | `true` | Snapshot persistence master switch (snapshot+kill when idle, restore on reconnect) |
 | `OPENSANDBOX_SNAPSHOT_RETENTION_DAYS` | `7` | Snapshot retention (GC sweeps expired rows) |
 
@@ -332,9 +331,9 @@ See the [License mechanism](../editions/license.md) for details.
 | Feature | Files |
 |---|---|
 | Variable samples (deployment starting point) | `.env.example` |
-| Centralized settings (single read point) | `src/backend/core/config/settings.py` |
+| Centralized settings (single read point) | `src/backend/core/foundation/config/settings.py` |
 | Compose-level injection and defaults | `docker-compose.yml`, `docker/sandbox/compose.cube.yml` |
-| Sandbox provider selection | `src/backend/core/sandbox/`, `settings.py::SandboxSettings` |
+| Sandbox provider selection | `src/backend/core/workspace/sandbox/`, `settings.py::SandboxSettings` |
 | Memory settings | `settings.py::MemorySettings`, `src/backend/core/memory/` (service.py / pipeline.py) |
 | Feedback GitHub configuration | `src/backend/edition_ee/services/system_config.py`, `feedback_service.py` |
 | License / edition facade | `settings.py::LicenseSettings / EditionSettings` |

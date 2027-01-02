@@ -155,7 +155,7 @@ def skill_description(ident, rel):
     except WorkspaceUnavailable: return None
     if text is None: return None
     try:
-        from core.capabilities.skills.registry import split_frontmatter
+        from core.capabilities.skills.skill_spec import split_frontmatter
         raw = split_frontmatter(text)[0].get("description") or ""
     except Exception:  # noqa: BLE001 - without a description the path still works
         raw = ""
@@ -187,7 +187,7 @@ def task_skills(ident, config):
 def task_plugins(ident, config):
     """The synced plugins config (from runtime_config) still grants, each a DeferredPlugin with only
     the granted skills and MCP servers, sorted by slug. Their skill paths: plugin_skill_paths."""
-    from core.capabilities.plugins.runtime.models import DeferredPlugin
+    from core.capabilities.plugins.progressive_loading.models import DeferredPlugin
     granted = {p["id"]: p for p in (config or {}).get("plugins", []) if not blocked(p["id"])}
     out = []
     for slug, entry in sorted(synced(ident, PLUGINS).items()):

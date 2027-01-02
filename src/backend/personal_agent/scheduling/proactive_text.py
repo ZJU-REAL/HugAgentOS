@@ -4,8 +4,8 @@ a message (is_quiet_text, is_duplicate)."""
 import re
 from datetime import timedelta
 
-from core.db.models import ChatMessage
-from core.infra.time import utc_now
+from core.foundation.db.models import ChatMessage
+from core.foundation.infra.time import utc_now
 from personal_agent.constants import HEARTBEAT_EVENT
 from personal_agent.conversation.conversations import light_messages
 from personal_agent.scheduling.proactive_list import checklist_items, read_checklist

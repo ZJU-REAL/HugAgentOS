@@ -4,7 +4,7 @@ import io
 
 import pytest
 
-from core.files.artifacts.summary import build_summary
+from core.workspace.files.artifacts.summary import build_summary
 
 
 # ── Plain text & markdown ─────────────────────────────────────────────────────
@@ -77,7 +77,7 @@ def test_build_summary_never_raises():
 
 
 def test_from_text_markdown_uses_line_truncation():
-    from core.files.artifacts.summary import build_summary_from_text
+    from core.workspace.files.artifacts.summary import build_summary_from_text
     text = "\n".join(f"# H{i}" for i in range(50))
     out = build_summary_from_text(text, "notes.md", "text/markdown")
     assert "# H0" in out

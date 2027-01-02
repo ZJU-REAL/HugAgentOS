@@ -4,7 +4,7 @@
 import pytest
 from pydantic import ValidationError
 
-from core.chat.context import build_effective_user_message
+from core.chat.messages.rendering import build_effective_user_message
 from core.chat.schemas import ChatRequest, QuoteFileSource, QuoteMessageSource
 
 FILE_QUOTE = {

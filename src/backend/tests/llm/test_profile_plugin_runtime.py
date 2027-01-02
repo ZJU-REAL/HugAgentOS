@@ -1,10 +1,14 @@
 """A profile agent's load_plugin holder reaches the factory."""
 
-import inspect
 from types import SimpleNamespace
 
-from core.llm.factory.prompts import system
-from core.llm.factory.tools.definitions import ToolAssembly
+from core.agent.assembly.capability_selection import CapabilitySelection
+from core.agent.assembly.prompts import system
+from core.agent.assembly.prompts.draft import PromptDraft
+from core.agent.assembly.request import AgentRequest
+from core.agent.assembly.scope import AssemblyScope
+from core.agent.assembly.tools.assembled import AssembledTools
+from core.foundation.harness.execution_manifest import PromptManifestBuilder
 
 
 async def test_profile_hands_its_holder_to_the_factory(monkeypatch):
@@ -12,14 +16,16 @@ async def test_profile_hands_its_holder_to_the_factory(monkeypatch):
         return "profile prompt"
 
     profile = SimpleNamespace(system_prompt=prompt)
-    monkeypatch.setattr("core.harness.registry.agent_profile", lambda name: profile)
-    request, toolkit = SimpleNamespace(profile="personal_agent"), ToolAssembly()
-    parameters = [name for name in inspect.signature(system.system_prompt).parameters][1:]
+    monkeypatch.setattr("core.foundation.harness.registry.agent_profile", lambda name: profile)
+    request, tools = AgentRequest(profile="personal_agent"), AssembledTools()
 
     async def assemble():
-        kwargs = {**dict.fromkeys(parameters), "toolkit": toolkit}
-        return (await system.system_prompt(request, **kwargs))[2:]
+        draft = PromptDraft(PromptManifestBuilder())
+        await system.write_system_prompt(
+            request, AssemblyScope(), CapabilitySelection(), tools, draft, kb_catalog=""
+        )
+        return tools.plugin_runtime, draft.text
 
     assert await assemble() == (None, "profile prompt")  # no holder, no load_plugin
-    toolkit.plugin_runtime = {"toolkit": None}
-    assert (await assemble())[0] is toolkit.plugin_runtime
+    tools.native.plugin_runtime = object()
+    assert (await assemble())[0] is tools.native.plugin_runtime

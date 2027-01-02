@@ -1,8 +1,8 @@
 """Resumable sub-agent sessions and the prompt rules that drive them."""
 
 import pytest
-from core.infra.ephemeral import LocalEphemeralState
-from core.llm.subagents import sessions
+from core.agent.subagents import sessions
+from core.foundation.infra.ephemeral import LocalEphemeralState
 
 
 @pytest.fixture

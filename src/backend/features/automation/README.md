@@ -4,7 +4,7 @@
 
 对外接口包括原 `/v1/automations` 路由、MCP 任务服务调用的公开服务方法，以及 orchestration 调度器/恢复器使用的任务接口。路由顺序与权限键不变，调度器仍留在 orchestration。模型 `ScheduledTask`、`ScheduledTaskRun` 在 FULL 和 CE 均通过安装清单注册，表名与关系不变；执行状态新增 pending，升级脚本与本机 schema hook 同步更新状态约束。
 
-依赖内核数据库、运行账本、项目权限、沙箱和临时状态接口。显式功能依赖为 **automation → desktop**：`tool_routing` 核验当前设备与账号授权，再选择本机任务执行；cloud 路径不使用此能力。当前 core.auth.desktop_bridge/core.capabilities 的物理路径待 P5 按清单迁移。
+依赖内核数据库、运行账本、项目权限、沙箱和临时状态接口。显式功能依赖为 **automation → desktop**：`tool_routing` 核验当前设备与账号授权，再选择本机任务执行；cloud 路径不使用此能力。
 
 P5 边界待办：桌面工具执行器当前反向调用本模块的路由与副作用服务，属于原始导入基线中的循环债务；不能作为最终允许的反向依赖保留，应通过已注册的工具适配接口接入。本批不改变既有授权和幂等语义。
 
@@ -18,4 +18,4 @@ P5 边界待办：桌面工具执行器当前反向调用本模块的路由与�
 
 接纳由 admission.admit 管理：条件更新消费触发信号并插入 pending 记录，同事务提交；禁止恢复独立清空触发信号或提前推进排期的旧路径。
 
-`task_history.list_task_history` 为智能体工具 `list_task_history` 提供查询：由当前会话定位任务并校验归属，只返回该任务以往的成功结果，供推荐、选题类任务避免重复。模块在 `extension.register_tools` 中注册查询，工具本身位于 `core/llm/tools/task_history_tool.py`，只在定时执行时装配；它不依赖可选的“定时任务”插件。清理引用标记复用 **automation → integrations.channels** 的文本函数。
+`task_history.list_task_history` 为智能体工具 `list_task_history` 提供查询：由当前会话定位任务并校验归属，只返回该任务以往的成功结果，供推荐、选题类任务避免重复。模块在 `extension.register_tools` 中注册查询，工具本身位于 `core/agent/tools/reading/task_history_tool.py`，只在定时执行时装配；它不依赖可选的“定时任务”插件。清理引用标记复用 **automation → integrations.channels** 的文本函数。

@@ -8,7 +8,7 @@ Data rollback requires restoring that backup; ordinary features are retained.
 """
 from alembic import op
 
-from core.db.batch_retirement import retire_batch_execution
+from core.foundation.db.upgrades.batch_retirement import retire_batch_execution
 
 revision = "ce_0025"
 down_revision = "ce_0024"

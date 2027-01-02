@@ -9,7 +9,7 @@ def provision_owner(url):
     if parsed.get_backend_name() != "postgresql" or parsed.username != "application_admin":
         raise RuntimeError("Provisioning requires the dedicated application_admin connection")
     from features.hosted_apps.config import application_hosting_settings
-    from core.db.engine import DATABASE_URL
+    from core.foundation.db.engine import DATABASE_URL
     target = make_url(application_hosting_settings.database_url)
     platform = make_url(DATABASE_URL)
     identity = lambda value: (value.get_backend_name(), value.host, value.port or 5432, value.database)

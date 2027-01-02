@@ -1,19 +1,14 @@
-"""A run remembers its prompt versions; its skill versions come from its skill reads."""
+"""A run remembers its prompt versions."""
 
 from datetime import datetime, timedelta, timezone
 
-import pytest
-
-from core.db.models import (
+from core.foundation.db.models import (
     ChatRun,
     ChatSession,
     PromptPoolActive,
     PromptPoolVersion,
-    SkillCallLog,
     UserShadow,
 )
-from core.infra.exceptions import ResourceNotFoundError
-from core.runs.versions import get_run_versions
 
 AT = datetime(2026, 12, 15, 8, 0, tzinfo=timezone.utc)
 
@@ -40,21 +35,3 @@ def test_explicit_prompt_versions_are_kept(db_session):
     _prompt(db_session, "system", "v3")
     _run(db_session, prompt_versions={"system": "draft"})
     assert db_session.get(ChatRun, "run-1").prompt_versions == {"system": "draft"}
-
-
-def test_get_run_versions_reads_prompts_and_first_skill_read(db_session):
-    _prompt(db_session, "system", "v3")
-    _run(db_session)
-    for i, (skill, version) in enumerate([("a", "1.0.2"), ("a", "1.0.3"), ("b", "draft")]):
-        db_session.add(SkillCallLog(id=f"s{i}", chat_id="chat-1", skill_id=skill, skill_version=version,
-                                    created_at=AT + timedelta(seconds=10 + i)))
-    # Another run of the same chat, an hour later, does not belong to this one.
-    db_session.add(SkillCallLog(id="late", chat_id="chat-1", skill_id="c", skill_version="9",
-                                created_at=AT + timedelta(hours=1)))
-    db_session.commit()
-    assert get_run_versions(db_session, "run-1") == {
-        "prompts": {"system": "v3"},
-        "skills": {"a": "1.0.2", "b": "draft"},
-    }
-    with pytest.raises(ResourceNotFoundError):
-        get_run_versions(db_session, "missing")

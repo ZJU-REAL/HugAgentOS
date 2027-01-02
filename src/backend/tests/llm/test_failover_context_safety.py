@@ -4,9 +4,9 @@ import pytest
 from agentscope.message import UserMsg
 from agentscope.model import ChatResponse
 from core.models import failover
-from core.llm.context.safety import ContextBudgetExceeded
-from core.llm.runtime.manifest_agent import ManifestBoundAgent
-from core.llm.tools.ontology_toolkit import OntologyFilteredToolkit
+from core.agent.context.budget.admission import ContextBudgetExceeded
+from core.agent.loop.manifest_agent import ManifestBoundAgent
+from core.agent.loop.toolkit import OntologyFilteredToolkit
 from tests.llm.test_model_failover import _build, _Candidate, _status
 
 

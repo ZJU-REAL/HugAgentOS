@@ -5,12 +5,12 @@ import json
 import pytest
 from agentscope.message import UserMsg
 from agentscope.tool import FunctionTool, ToolChunk
-from core.llm.context import attachment_hook
-from core.llm.context.safety import ContextBudgetExceeded
-from core.llm.runtime.manifest_agent import ManifestBoundAgent
-from core.llm.runtime.message_compat import session_to_msgs
-from core.llm.runtime.state import AgentRuntimeState
-from core.llm.tools.ontology_toolkit import OntologyFilteredToolkit
+from core.agent.context.additions import attachment_hook
+from core.agent.context.budget.admission import ContextBudgetExceeded
+from core.agent.context.messages.history import session_to_msgs
+from core.agent.loop.manifest_agent import ManifestBoundAgent
+from core.agent.loop.state import AgentRuntimeState
+from core.agent.loop.toolkit import OntologyFilteredToolkit
 from core.models.constants import IMAGE_TOKEN_RESERVE
 from tests.llm.conftest import CaptureModel
 from tests.llm.context_test_support import request_message

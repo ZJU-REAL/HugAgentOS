@@ -1,6 +1,6 @@
 """The per-user connection row of a CLI integration."""
 
-from core.db.models import UserShadow
+from core.foundation.db.models import UserShadow
 from integrations.dingtalk.repository import DingTalkConnectionRepository
 from tests.db_support import file_engine, session_factory
 

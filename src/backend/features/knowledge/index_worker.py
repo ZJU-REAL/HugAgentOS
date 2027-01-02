@@ -11,8 +11,8 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, Optional
 
-from core.infra.change_signal import watch
-from core.infra.logging import get_logger
+from core.foundation.infra.change_signal import watch
+from core.foundation.infra.logging import get_logger
 from features.knowledge import index_queue
 from features.knowledge.constants import INDEX_QUEUE_SIGNAL
 
@@ -142,14 +142,14 @@ class KBIndexWorker:
         future.add_done_callback(_done)
 
     def _release_stale(self) -> None:
-        from core.db.engine import SessionLocal
+        from core.foundation.db.engine import SessionLocal
         with SessionLocal() as db:
             released = index_queue.release_stale(db)
         if released:
             logger.info("[kb-index] 回收了 %d 篇僵死文档，已重新排队", released)
 
     def _release_own(self) -> None:
-        from core.db.engine import SessionLocal
+        from core.foundation.db.engine import SessionLocal
         with SessionLocal() as db:
             released = index_queue.release_claims(db, dict(self._claims))
         logger.info("[kb-index] 停机，%d 篇没跑完的文档已退回队列", released)
@@ -157,18 +157,18 @@ class KBIndexWorker:
     def _beat(self) -> None:
         if not self._claims:
             return
-        from core.db.engine import SessionLocal
+        from core.foundation.db.engine import SessionLocal
         with SessionLocal() as db:
             index_queue.heartbeat(db, dict(self._claims))
 
     def _claim_one(self) -> Optional[dict]:
-        from core.db.engine import SessionLocal
+        from core.foundation.db.engine import SessionLocal
         with SessionLocal() as db:
             return index_queue.claim_next(db, self.worker_id)
 
     def _run_one(self, snapshot: dict, loop: "asyncio.AbstractEventLoop | None" = None) -> None:
-        from core.db.engine import SessionLocal
-        from core.files.storage import get_storage
+        from core.foundation.db.engine import SessionLocal
+        from core.workspace.files.storage import get_storage
         from features.knowledge import processing
         document_id, claim = snapshot["document_id"], snapshot["claim"]
         try:

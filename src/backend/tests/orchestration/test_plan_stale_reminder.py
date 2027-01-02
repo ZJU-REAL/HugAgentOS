@@ -4,9 +4,9 @@ import json
 from types import SimpleNamespace
 
 import pytest
-from core.harness.hooks import HookStage, Invocation
-from core.llm.context.workspace_hooks import PlanStaleHook, PlanStartHook
-from core.llm.runtime.context_hook_adapter import append_hook_context, context_tool_calls
+from core.agent.context.additions.workspace_hooks import PlanStaleHook, PlanStartHook
+from core.agent.loop.hooks.context_hook_adapter import append_hook_context, context_tool_calls
+from core.foundation.harness.hooks import HookStage, Invocation
 from tests.clock_support import FakeClock
 
 _PLAN_REMINDER_INTERVAL = PlanStaleHook().interval

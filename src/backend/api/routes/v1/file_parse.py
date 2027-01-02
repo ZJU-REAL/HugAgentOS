@@ -3,9 +3,9 @@
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from starlette.concurrency import run_in_threadpool
 
-from core.auth.backend import get_current_user, UserContext
-from core.files.constants import PARSER_SUPPORTED_EXTENSIONS
-from core.files.content.file_parser import parse_file
+from core.foundation.auth.backend import get_current_user, UserContext
+from core.workspace.files.constants import PARSER_SUPPORTED_EXTENSIONS
+from core.workspace.files.content.parsers.file_parser import parse_file
 
 router = APIRouter(prefix="/v1/file", tags=["file"])
 

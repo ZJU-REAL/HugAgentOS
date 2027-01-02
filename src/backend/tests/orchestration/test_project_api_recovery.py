@@ -3,14 +3,14 @@
 from copy import deepcopy
 from types import SimpleNamespace
 
-import core.chat.runtime.recovery as runtime_recovery
-import core.chat.runtime.recovery_snapshot as recovery_snapshot
+import core.chat.worker.recovery.orphan_runs as runtime_recovery
+import core.chat.worker.recovery.saved_answer as recovery_snapshot
 import core.runs.ownership as ownership
-import core.runs.runtime as runtime
+import core.runs.tasks as tasks
 import pytest
-from core.db.engine import Base
-from core.db.models import ChatRun, ChatSession, ContentBlock, TaskNumberCounter
-from core.runs.api_recovery import validate_recovery_context
+from core.chat.worker.recovery.scope_check import validate_recovery_context
+from core.foundation.db.engine import Base
+from core.foundation.db.models import ChatRun, ChatSession, ContentBlock, TaskNumberCounter
 from sqlalchemy import create_engine
 from tests.db_support import session_factory, share_factory
 
@@ -18,7 +18,15 @@ from tests.db_support import session_factory, share_factory
 @pytest.fixture
 def recovery(tmp_path, monkeypatch):
     engine = create_engine(f"sqlite:///{tmp_path / 'project-recovery.db'}")
-    Base.metadata.create_all(engine, tables=[ChatSession.__table__, ChatRun.__table__, TaskNumberCounter.__table__, ContentBlock.__table__])
+    Base.metadata.create_all(
+        engine,
+        tables=[
+            ChatSession.__table__,
+            ChatRun.__table__,
+            TaskNumberCounter.__table__,
+            ContentBlock.__table__,
+        ],
+    )
     sessions = session_factory(engine)
     share_factory(monkeypatch, sessions)
     scope = {
@@ -150,9 +158,7 @@ def decision(context):
 def test_worker_restore_rejects_drift_before_starting_worker(recovery, monkeypatch):
     _, _, context = recovery
     context["project_id"] = "two"
-    monkeypatch.setattr(
-        runtime, 'register_run_task', lambda *a, **k: pytest.fail("must not start")
-    )
+    monkeypatch.setattr(tasks, "register_run_task", lambda *a, **k: pytest.fail("must not start"))
     damaged = decision(context)
     restored = runtime_recovery._restore_recovered_chat(damaged)
     assert runtime_recovery._register_recovered_chat(damaged, restored) is False
@@ -164,7 +170,7 @@ async def test_completed_snapshot_rejects_missing_scope_before_committing(recove
     parked = []
     monkeypatch.setattr(
         ownership,
-        'journal',
+        "journal",
         lambda: SimpleNamespace(
             needs_attention=lambda *a, **k: parked.append(k) or True,
             claim=lambda *a, **k: pytest.fail("must not claim damaged snapshot"),
@@ -179,5 +185,5 @@ async def test_completed_snapshot_rejects_missing_scope_before_committing(recove
             "project_id": "two",
         },
     )
-    assert await recovery_snapshot._commit_recovered_chat_snapshot(damaged) is False
+    assert await recovery_snapshot.commit_recovered_chat_snapshot(damaged) is False
     assert parked

@@ -3,7 +3,7 @@
 import pytest
 
 from core.evolution.cycle import ordering
-from core.evolution.cycle.promotion_types import OrderingConstraint
+from core.evolution.cycle.ordering import OrderingConstraint
 
 
 def _episodes(count, task_type, tools, verdict="success"):

@@ -55,7 +55,7 @@ The edition boundary is aligned with the public pricing page. The table below re
 
 ## How edition and license manifest at runtime
 
-Two environment variables define the deployment shape (`EditionSettings` / `LicenseSettings` in `src/backend/core/config/settings.py`):
+Two environment variables define the deployment shape (`EditionSettings` / `LicenseSettings` in `src/backend/core/foundation/config/settings.py`):
 
 | Shape | Configuration | Behavior |
 |---|---|---|
@@ -95,7 +95,7 @@ COMPOSE_PROFILES=mem0 docker compose up -d
 
 | Topic | Path |
 |---|---|
-| Edition / license settings | `src/backend/core/config/settings.py` (`EditionSettings` / `LicenseSettings`) |
+| Edition / license settings | `src/backend/core/foundation/config/settings.py` (`EditionSettings` / `LicenseSettings`) |
 | License state machine | `src/backend/edition_ee/licensing/manager.py` |
 | EE feature enum | `src/backend/edition_ee/licensing/features.py` |
 | Router registry (CE/EE tables) | `src/backend/api/routes/v1/__init__.py` |

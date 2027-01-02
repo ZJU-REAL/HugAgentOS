@@ -10,10 +10,10 @@ from dataclasses import replace
 from typing import Optional
 
 from features.desktop.capabilities import registry
-from core.harness.capability_errors import PermissionDenied
+from core.foundation.harness.capability_errors import PermissionDenied
 from core.capabilities.constants import LOCAL_PROFILE
 from features.desktop.capabilities.runtime import state as runtime
-from core.db.models import ContentBlock
+from core.foundation.db.models import ContentBlock
 from sqlalchemy import Text, cast, or_
 from features.desktop.constants import CAPABILITY_RUN_PREFIX
 

@@ -112,7 +112,7 @@ def test_weixin_push_file_requires_token_and_target():
 
 def test_inbound_history_preserves_tool_calls(db_session):
     from core.chat.service import ChatService
-    from core.llm.runtime.model_steps import record_assistant_step, record_tool_result_step
+    from core.agent.context.model_steps import record_assistant_step, record_tool_result_step
 
     _mk_user(db_session, uid="owner1")
     cs = ChatService(db_session)

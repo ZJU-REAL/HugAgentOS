@@ -9,21 +9,21 @@ import asyncio
 import json
 from contextvars import Context
 
-import core.agent_runtime.runner as runner
-import core.db.engine as db_engine
+import core.agent.turn.main_turn as runner
+import core.foundation.db.engine as db_engine
 import httpx
 import pytest
-from core.files.artifacts import store
+from core.workspace.files.artifacts import store
 from integrations.channels.adapters.lark import LarkAdapter
 from integrations.channels.registry import get_adapter
 from integrations.channels.models import ChannelConnection
-from core.db.models import UserShadow
-from core.infra.ephemeral import LocalEphemeralState
-from core.llm.runtime import workspace
+from core.foundation.db.models import UserShadow
+from core.foundation.infra.ephemeral import LocalEphemeralState
+from core.agent.loop import pinned_files as workspace
 from integrations.channels import desktop_worker as worker
-from core.files.artifacts.service import persist_artifacts
+from core.workspace.files.artifacts.service import persist_artifacts
 from integrations.channels.relay_dispatch import dispatch_to_desktop
-from core.files.storage import LocalStorageBackend
+from core.workspace.files.storage import LocalStorageBackend
 from tests.integrations.channels.bot_support import mock_http
 from tests.integrations.channels.test_channel_desktop_http import cloud  # noqa: F401
 from tests.integrations.channels.test_channel_desktop_relay_api import api  # noqa: F401
@@ -102,7 +102,7 @@ async def test_binding_ingress_local_run_reply_file_and_complete(
         monkeypatch.setattr(LarkAdapter, name, method)
     monkeypatch.setattr("integrations.channels.service._start_long_conn", lambda *args: None)
     ephemeral = LocalEphemeralState()
-    monkeypatch.setattr("core.infra.ephemeral.get_ephemeral_state", lambda: ephemeral)
+    monkeypatch.setattr("core.foundation.infra.ephemeral.get_ephemeral_state", lambda: ephemeral)
     provider_requests = []
     cloud_paths = []
     qr_states = iter(["wait", "scaned", "confirmed"])
@@ -242,8 +242,8 @@ async def test_binding_ingress_local_run_reply_file_and_complete(
     monkeypatch.setenv("STORAGE_TYPE", "local")
     monkeypatch.setattr(store, "_STORE_DIR", tmp_path / "storage" / "artifacts")
     storage = LocalStorageBackend()
-    monkeypatch.setattr('core.files.storage.get_storage', lambda: storage)
-    monkeypatch.setattr('core.files.artifacts.service.persist_artifacts', persist_artifacts)
+    monkeypatch.setattr('core.workspace.files.storage.get_storage', lambda: storage)
+    monkeypatch.setattr('core.workspace.files.artifacts.service.persist_artifacts', persist_artifacts)
 
     async def workflow(**kwargs):
         seen.update(kwargs)

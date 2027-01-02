@@ -16,6 +16,7 @@ from tests.orchestration.tool_effect_support import (
     begin_test_intent,
     create_engine,
     effect_env,
+    execute_tool,
     expire_leases,
     ledger_event_types,
     pytest,
@@ -34,7 +35,7 @@ async def test_intent_commit_failure_never_calls_tool_function():
     invoked = 0
 
     class BrokenJournal:
-        def begin_intent(self, **_kwargs):
+        def begin_intent(self, *_args, **_kwargs):
             raise ToolIntentCommitError("database unavailable")
 
     async def tool():
@@ -44,7 +45,7 @@ async def test_intent_commit_failure_never_calls_tool_function():
 
     gateway = ToolEffectGateway(BrokenJournal(), ToolRecoveryRegistry())
     with pytest.raises(ToolIntentCommitError):
-        await gateway.execute(
+        await execute_tool(gateway,
             run_id="run-1", owner="worker", tool_call_id="call-1",
             tool_name="write", args={"path": "/tmp/a"}, invoke=tool,
         )
@@ -65,7 +66,7 @@ async def test_concurrent_same_idempotency_key_executes_once(effect_env):
         return {"value": 42}
 
     async def call():
-        return await gateway.execute(
+        return await execute_tool(gateway,
             run_id="run-concurrent", owner="worker", tool_call_id="provider-call-a",
             tool_name="safe_read", args={"query": "same"}, idempotency_key="stable-key", invoke=tool,
         )
@@ -133,7 +134,7 @@ async def test_slow_tools_do_not_hold_database_connections_during_io(tmp_path):
         return {"ok": True}
 
     async def call(s: str):
-        return await gateway.execute(
+        return await execute_tool(gateway,
             run_id=f"pool-run-{s}", owner=f"pool-owner-{s}", tool_call_id=f"pool-call-{s}",
             tool_name="slow_read", args={"suffix": s}, invoke=slow_tool,
         )
@@ -157,8 +158,8 @@ async def test_distinct_provider_calls_with_same_args_are_distinct_effects(effec
         invoked += 1
         return {"call": invoked}
 
-    first = await gateway.execute(run_id="run-distinct", owner="worker", tool_call_id="call-a", tool_name="write", args={"path": "/same"}, invoke=tool)
-    second = await gateway.execute(run_id="run-distinct", owner="worker", tool_call_id="call-b", tool_name="write", args={"path": "/same"}, invoke=tool)
+    first = await execute_tool(gateway, run_id="run-distinct", owner="worker", tool_call_id="call-a", tool_name="write", args={"path": "/same"}, invoke=tool)
+    second = await execute_tool(gateway, run_id="run-distinct", owner="worker", tool_call_id="call-b", tool_name="write", args={"path": "/same"}, invoke=tool)
     assert (first, second, invoked) == ({"call": 1}, {"call": 2}, 2)
 
 
@@ -178,7 +179,7 @@ async def test_parallel_distinct_tools_commit_both_results_on_sqlite(effect_env)
         return {"value": value}
 
     async def call(suffix: str):
-        return await gateway.execute(
+        return await execute_tool(gateway,
             run_id="run-parallel-distinct", owner="worker", tool_call_id=f"parallel-{suffix}",
             tool_name="Read", args={"path": f"/{suffix}"}, invoke=lambda: tool(suffix),
         )
@@ -201,14 +202,14 @@ async def test_explicit_key_is_principal_scoped_and_rejects_different_arguments(
         invoked += 1
         return {"ok": True}
 
-    await gateway.execute(run_id="run-key-a", owner="worker-a", tool_call_id="call-a", tool_name="safe", args={"value": 1}, idempotency_key="global-key", invoke=tool)
-    result = await gateway.execute(run_id="run-key-b", owner="worker-b", tool_call_id="call-b", tool_name="safe", args={"value": 1}, idempotency_key="global-key", invoke=tool)
+    await execute_tool(gateway, run_id="run-key-a", owner="worker-a", tool_call_id="call-a", tool_name="safe", args={"value": 1}, idempotency_key="global-key", invoke=tool)
+    result = await execute_tool(gateway, run_id="run-key-b", owner="worker-b", tool_call_id="call-b", tool_name="safe", args={"value": 1}, idempotency_key="global-key", invoke=tool)
     assert result == {"ok": True} and invoked == 1
     with pytest.raises(ToolIdempotencyConflict):
-        await gateway.execute(run_id="run-key-b", owner="worker-b", tool_call_id="call-c", tool_name="safe", args={"value": 2}, idempotency_key="global-key", invoke=tool)
+        await execute_tool(gateway, run_id="run-key-b", owner="worker-b", tool_call_id="call-c", tool_name="safe", args={"value": 2}, idempotency_key="global-key", invoke=tool)
 
     make_run("run-key-other-user", owner="worker-other", user_id="user-2", chat_id="chat-2")
-    other_result = await gateway.execute(run_id="run-key-other-user", owner="worker-other", tool_call_id="call-other", tool_name="safe", args={"value": 1}, idempotency_key="global-key", invoke=tool)
+    other_result = await execute_tool(gateway, run_id="run-key-other-user", owner="worker-other", tool_call_id="call-other", tool_name="safe", args={"value": 1}, idempotency_key="global-key", invoke=tool)
     assert other_result == {"ok": True} and invoked == 2
 
 
@@ -234,7 +235,7 @@ async def test_expired_replay_safe_intent_is_replayed(effect_env):
         invoked += 1
         return {"replayed": True}
 
-    result = await ToolEffectGateway(ledger, registry).execute(
+    result = await execute_tool(ToolEffectGateway(ledger, registry),
         run_id="run-replay", owner="recovery-worker", tool_call_id="new-provider-call",
         tool_name="safe_read", args={"query": "recover me"}, idempotency_key="recover-key", invoke=tool,
     )

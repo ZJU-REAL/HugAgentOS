@@ -5,24 +5,24 @@ from __future__ import annotations
 import asyncio
 import contextlib
 
-import core.agent_runtime.runner as runner
-import core.chat.runtime.admission as admission
+import core.agent.turn.main_turn as runner
 import core.runs.events.writer as writer
-import core.runs.runtime as runtime
+from core.runs import control
 import core.runs.tasks as tasks
-import core.chat.runtime.inflight_draft as inflight_draft
+import core.chat.worker.reply.inflight_draft as inflight_draft
 import pytest
 from tests.clock_support import eventually
-from core.db.models import ChatMessage
-from core.llm.runtime.model_steps import assistant_row_replay
+from core.foundation.db.models import ChatMessage
+from core.agent.context.model_steps import assistant_row_replay
 from core.chat.compaction.history import normalize_rows
 from tests.orchestration.test_model_steps_pipeline import _result, _run, _step
 from tests.orchestration.test_model_steps_pipeline import run_env as run_env
+from tests.run_support import launch_unsequenced_run
 
 
 async def _start_run(run_env):
     """Launch the stubbed workflow and give it the assistant row it writes to."""
-    run = await admission.start_run(
+    run = await launch_unsequenced_run(
         chat_id="chat-1",
         user_id="user-1",
         session_messages=[{"role": "user", "content": "q"}],
@@ -110,7 +110,7 @@ async def test_cancelling_mid_tool_closes_the_dangling_call_in_the_record(run_en
         await asyncio.Event().wait()
 
     monkeypatch.setattr(runner, "astream_chat_workflow", workflow)
-    run = await admission.start_run(
+    run = await launch_unsequenced_run(
         chat_id="chat-1",
         user_id="user-1",
         session_messages=[{"role": "user", "content": "hello"}],
@@ -122,7 +122,7 @@ async def test_cancelling_mid_tool_closes_the_dangling_call_in_the_record(run_en
     )
     await asyncio.wait_for(streamed.wait(), timeout=2)
     worker = tasks.process_state().active_runs.get(run.run_id)
-    assert await runtime.cancel_run(run.run_id, user_id="user-1")
+    assert await control.cancel_run(run.run_id, user_id="user-1")
     with contextlib.suppress(asyncio.CancelledError, asyncio.TimeoutError):
         await asyncio.wait_for(worker, timeout=3)
 

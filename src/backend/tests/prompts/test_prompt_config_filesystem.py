@@ -8,10 +8,10 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from core.db import engine as db_engine
-from core.db.prompt_pool_upgrade import create_prompt_pool_tables
-from core.db.models import AdminPromptPart, ContentBlock
-from core.llm import prompt_storage as pvs
+from core.foundation.db import engine as db_engine
+from core.foundation.db.upgrades.prompt_pool_upgrade import create_prompt_pool_tables
+from core.foundation.db.models import AdminPromptPart, ContentBlock
+from core.agent.prompt_pool import storage as pvs
 from prompts import prompt_runtime
 from prompts import project_section
 from prompts.prompt_config import PromptConfig, SystemPromptConfig

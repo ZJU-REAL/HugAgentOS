@@ -11,8 +11,8 @@ from types import SimpleNamespace
 
 import core.runs.events.subscription as run_subscription
 from api.routes.v1 import agent_responses
-from core.auth.backend import UserContext
 from core.chat.schemas import ChatRequest
+from core.foundation.auth.backend import UserContext
 
 
 async def _stream_frames(monkeypatch) -> list[str]:

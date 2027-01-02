@@ -2,8 +2,8 @@
 
 from types import SimpleNamespace
 
-from core.llm.mcp import server_guidance
-from core.llm.mcp.lifetime import MCPResource
+from core.agent.mcp import server_guidance
+from core.agent.mcp.lifetime import MCPResource
 from tests.llm.mcp_test_support import connected, http_cfg, library, probe_server
 
 

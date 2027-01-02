@@ -3,9 +3,9 @@
 import pytest
 from api.deps import require_config
 from api.routes.v1 import content
-from core.db.models import ContentBlock
-from core.files.content.content_blocks import ContentSnapshotError, import_docs_snapshot
-from core.infra.time import utc_now
+from core.foundation.db.models import ContentBlock
+from core.foundation.infra.time import utc_now
+from core.workspace.site_content.snapshots import ContentSnapshotError, import_docs_snapshot
 from tests.http_support import make_api_client
 
 

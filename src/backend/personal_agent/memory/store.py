@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 from sqlalchemy import select
 
-from core.infra.exceptions import AppException, BadRequestError, ResourceNotFoundError
+from core.foundation.infra.exceptions import AppException, BadRequestError, ResourceNotFoundError
 from personal_agent.memory import layout, lint, page, state, versions
 from personal_agent.memory.models import PersonalMemoryVersion
 from personal_agent.memory.sources import checker, parse

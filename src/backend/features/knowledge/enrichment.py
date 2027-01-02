@@ -31,7 +31,7 @@ def _strip_markdown(text: str) -> str:
 
 def resolve_main_endpoint():
     """main_agent 端点，带上它说的协议——KB 的两处抽取都得走对那条线。"""
-    from core.models.completions.single_turn import Endpoint
+    from core.models.completions.endpoint import Endpoint
     try:
         from core.models.config import ModelConfigService
         cfg = ModelConfigService.get_instance().resolve("main_agent")
@@ -56,7 +56,7 @@ def resolve_main_model_config() -> tuple[str, str, str]:
 def call_main_model(*, system: str, user: str, temperature: float, max_tokens: int, timeout: int = 30) -> str:
     """跑一次主模型补全；未配置时返回空串，调用方按「这一步没产出」处理。"""
     import requests as _requests
-    from core.models.completions.single_turn import build_request, parse_response, turns
+    from core.models.completions.endpoint import build_request, parse_response, turns
     endpoint = resolve_main_endpoint()
     if not endpoint.base_url or not endpoint.model_name:
         return ""

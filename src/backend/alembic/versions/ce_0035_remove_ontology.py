@@ -8,7 +8,7 @@ backup; conversations and every other feature are retained.
 """
 from alembic import op
 
-from core.db.ontology_retirement import retire_ontology
+from core.foundation.db.upgrades.ontology_retirement import retire_ontology
 
 revision = "ce_0035"
 down_revision = "ce_0034"

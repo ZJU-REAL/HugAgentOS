@@ -16,7 +16,7 @@ import contextlib
 from typing import Optional
 
 from features.distillation.models import PersonaDistillJob
-from core.infra.logging import get_logger
+from core.foundation.infra.logging import get_logger
 from orchestration.workers._worker_base import (
     claim_next,
     drain_queue,

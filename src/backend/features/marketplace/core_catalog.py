@@ -27,12 +27,12 @@ class MarketplaceCatalogProvider:
         return plugin_market.list_plugins(db, user_id)
 
     def install_marketplace_skill(self, db, slug, *, owner_user_id):
-        from features.marketplace import skill_installation
-        return skill_installation.install_marketplace_skill(db, slug, owner_user_id=owner_user_id)
+        from features.marketplace import skill_versions
+        return skill_versions.install_marketplace_skill(db, slug, owner_user_id=owner_user_id)
 
     def install_marketplace_agent(self, db, slug, *, owner_user_id):
-        from features.marketplace import agent_installation
-        return agent_installation.install_marketplace_agent(db, slug, owner_user_id=owner_user_id)
+        from features.marketplace import agent_versions
+        return agent_versions.install_marketplace_agent(db, slug, owner_user_id=owner_user_id)
 
     def market_package(self, db, slug):
         from features.marketplace.models import PluginMarketPackage
@@ -54,7 +54,7 @@ class MarketplaceCatalogProvider:
         return action
 
     def delete_package(self, db, slug):
-        from core.infra.exceptions import ResourceNotFoundError
+        from core.foundation.infra.exceptions import ResourceNotFoundError
         row = self.market_package(db, slug)
         if row is None:
             raise ResourceNotFoundError("plugin_market_package", slug)

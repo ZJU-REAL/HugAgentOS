@@ -7,8 +7,9 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
-from core.llm.mcp import discovery
-from core.llm.mcp.discovery import ServerSkipped, breaker_key, discover_for_run, listing_key
+from core.agent.mcp import breaker, discovery
+from core.agent.mcp.breaker import ServerSkipped
+from core.agent.mcp.discovery import breaker_key, discover_for_run, listing_key
 from tests.llm.conftest import running
 from tests.llm.mcp_test_support import (
     by_kind,
@@ -26,7 +27,10 @@ from tests.llm.mcp_test_support import (
 def revision(monkeypatch):
     """The capability revision, unchanged for the whole test unless it moves one on purpose."""
     current = {"value": "rev-1"}
-    monkeypatch.setattr("core.db.capability_revision.current_revision", lambda: current["value"])
+    monkeypatch.setattr(
+        "core.foundation.db.revisions.capability_revision.current_revision",
+        lambda: current["value"],
+    )
     monkeypatch.delenv("MCP_DISCOVERY_COOLDOWN_SECONDS", raising=False)
     monkeypatch.delenv("MCP_ASSEMBLY_DISCOVERY_TIMEOUT_SECONDS", raising=False)
     discovery.reset()
@@ -87,7 +91,7 @@ def remote(monkeypatch):
         return await discover_for_run("remote", http_cfg("http://remote.example/mcp", **extra))
 
     control = SimpleNamespace(calls=0, script=[], up=up, down=down, discover=discover)
-    monkeypatch.setattr("core.llm.mcp.lifetime.discover", scripted)
+    monkeypatch.setattr("core.agent.mcp.lifetime.discover", scripted)
     return control
 
 
@@ -135,7 +139,7 @@ async def test_cooldown_admits_one_retry_and_recovery_closes_the_breaker(monkeyp
             await remote.discover()  # one retry at a time
         release.set()
         await retry
-    assert discovery._failures == {} and remote.calls == 3
+    assert breaker._failures == {} and remote.calls == 3
 
 
 async def test_cancelled_retry_lets_the_next_run_try(monkeypatch, remote):
@@ -150,7 +154,7 @@ async def test_cancelled_retry_lets_the_next_run_try(monkeypatch, remote):
     async with running(remote.discover()):
         await asyncio.sleep(0.01)
     await remote.discover()
-    assert remote.calls == 3 and discovery._failures == {}
+    assert remote.calls == 3 and breaker._failures == {}
 
 
 def test_breaker_is_per_server_unless_the_server_carries_user_credentials():
@@ -243,7 +247,7 @@ async def test_changed_listing_keeps_the_server_usable_and_is_replaced():
             assert texts(await tools["borrow"](title="Emma")) == ["borrowed Emma"]
             assert texts(await tools["lookup"](title="Dune")) == ["found Dune"]
             assert stale.session.connect_error is None and stale.session.surface_changed
-        assert discovery._failures == {}
+        assert breaker._failures == {}
         # The connection replaced the listing: the next run sees the change without listing again.
         fresh, sent = await _listed(url)
         assert sent == [] and "renew" in by_name(fresh)
@@ -266,7 +270,7 @@ async def test_removed_or_reannotated_tool_is_refused_alone():
                 refused = await by_name(stale)[name](title="Emma")
                 assert state_of(refused) == "error" and reason in texts(refused)[0]
             assert "9-17" in texts(await by_kind(stale)["resource"]())[0]
-        assert discovery._failures == {}
+        assert breaker._failures == {}
 
 
 async def test_cached_server_that_went_away_fails_the_call_and_opens_the_breaker(monkeypatch):
@@ -294,40 +298,37 @@ async def test_closing_an_unused_deferred_session_needs_no_connection():
 
 
 async def _assemble(servers):
-    from core.llm.factory.models import RequiredCapabilities
-    from core.llm.factory.request import AgentRequest
-    from core.llm.factory.tools.mcp_connections import mcp_connections
-    from core.llm.mcp.manager import close_clients
-    from core.sandbox.permissions.authority import ApprovalAuthority
+    from core.agent.assembly.capability_selection import McpServers
+    from core.agent.assembly.request import AgentRequest
+    from core.agent.assembly.scope import AssemblyScope
+    from core.agent.assembly.tools.mcp_connections import mcp_connections
+    from core.agent.mcp.cleanup import close_clients
 
-    notes, started = [], time.monotonic()
+    scope, started = AssemblyScope(), time.monotonic()
     result = await mcp_connections(
         AgentRequest(chat_id="chat", current_user_id="alice", isolated=True),
-        _authority=ApprovalAuthority.ACCOUNT,
-        _elapsed=lambda: "",
-        _log=SimpleNamespace(info=lambda *a: None, warning=lambda *a: None),
-        _note_unavailable=notes.append,
-        required=RequiredCapabilities(),
-        _required_connector_server_keys=[],
-        _required_plugin_server_keys=[],
-        enabled_mcp_keys=list(servers),
-        enabled_servers=servers,
+        scope,
+        McpServers(keys=list(servers), configs=servers),
     )
     elapsed = time.monotonic() - started
-    await close_clients(result[5])
-    assert [resource.name for resource in result[5]] == ["library"]
-    return notes, elapsed
+    await close_clients(result.mcp_resources)
+    assert [resource.name for resource in result.mcp_resources] == ["library"]
+    return scope.notices, elapsed
 
 
 async def test_assembly_tells_a_skipped_server_from_a_failed_one(monkeypatch):
     monkeypatch.setenv("MCP_ASSEMBLY_DISCOVERY_TIMEOUT_SECONDS", "0.5")
     loader = SimpleNamespace(load_all_metadata=lambda: {})
-    monkeypatch.setattr("core.capabilities.skills.loader_factory.get_skill_loader", lambda: loader)
+    monkeypatch.setattr(
+        "core.capabilities.skills.loading.loader_factory.get_skill_loader", lambda: loader
+    )
 
     async def no_native(_configs):
         return None
 
-    monkeypatch.setattr("core.harness.registry.local_publication.ensure_native_servers", no_native)
+    monkeypatch.setattr(
+        "core.foundation.harness.registry.host_runtime.ensure_native_servers", no_native
+    )
     async with probe_server(library()) as (url, _), silent_server() as silent_url:
         servers = {"library": http_cfg(url), "silent": http_cfg(silent_url)}
         failed, first_elapsed = await _assemble(servers)
@@ -341,7 +342,7 @@ async def test_assembly_tells_a_skipped_server_from_a_failed_one(monkeypatch):
 
 async def test_any_working_connection_closes_the_breaker(monkeypatch):
     """An admin probe (or plugin activation) reaches the server through lifetime.discover."""
-    from core.llm.mcp.lifetime import discover
+    from core.agent.mcp.lifetime import discover
 
     monkeypatch.setenv("MCP_ASSEMBLY_DISCOVERY_TIMEOUT_SECONDS", "0.3")
     async with silent_server() as silent_url:
@@ -350,22 +351,22 @@ async def test_any_working_connection_closes_the_breaker(monkeypatch):
                 await _listed(silent_url)
     async with probe_server(library()) as (url, _):
         await (await discover("library", http_cfg(url, discovery_timeout=300))).close()
-        assert discovery._failures == {}
+        assert breaker._failures == {}
         # The administrator fixed the address; the next assembly is not held back.
         await _listed(url)
 
 
 async def test_configuration_changes_forget_listings_and_failures(remote):
-    from core.capabilities.mcp.management import refresh_mcp_caches
+    from core.capabilities.mcp.cache_refresh import refresh_mcp_caches
 
     remote.script = [remote.down]
     with pytest.raises(ConnectionError):
         await remote.discover()
     listing = SimpleNamespace(descriptors=[], context=[], instructions="", signature="s")
     discovery._remember("listing", "other-server", "rev-1", listing)
-    assert discovery._listings and discovery._failures
+    assert discovery._listings and breaker._failures
     await asyncio.to_thread(refresh_mcp_caches)  # admin create/update/toggle/delete call this
-    assert discovery._listings == {} and discovery._failures == {}
+    assert discovery._listings == {} and breaker._failures == {}
 
 
 def test_state_is_safe_across_event_loop_threads():
@@ -378,7 +379,7 @@ def test_state_is_safe_across_event_loop_threads():
             discovery._failed(f"server-{i % 7}", fuse)
             discovery._remember(f"{fuse}-listing", fuse, "rev-1", listing)
             discovery._cached(f"{fuse}-listing", "rev-1")
-            discovery.record_success(f"server-{i % 5}")
+            breaker.record_success(f"server-{i % 5}")
 
     with ThreadPoolExecutor(6) as pool:
         list(pool.map(churn, range(6)))  # re-raises what a worker raised

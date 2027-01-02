@@ -8,7 +8,7 @@ import pytest
 @pytest.fixture()
 def pushed(monkeypatch) -> List[Dict[str, Any]]:
     """截获 _subagent_stream 旁路上真正被推出去的事件。"""
-    from core.llm.subagents import stream as _subagent_stream
+    from core.agent.subagents import stream as _subagent_stream
 
     events: List[Dict[str, Any]] = []
     monkeypatch.setattr(_subagent_stream, "is_active", lambda chat_id: True)
@@ -19,7 +19,7 @@ def pushed(monkeypatch) -> List[Dict[str, Any]]:
 def test_ui_progress_carries_numbers_and_dodges_the_swallowed_sub_type(pushed):
     import core.jobs.notifications as job_runtime
 
-    job_runtime._emit_ui_progress(
+    job_runtime.emit_ui_progress(
         "chat_1",
         "job_1",
         "补全展品",
@@ -45,11 +45,11 @@ def test_ui_progress_carries_numbers_and_dodges_the_swallowed_sub_type(pushed):
 
 def test_ui_progress_binds_to_the_current_tool_call(pushed):
     import core.jobs.notifications as job_runtime
-    from core.harness.tool_call_context import CURRENT_TOOL_CALL_ID
+    from core.foundation.harness.tool_call_context import CURRENT_TOOL_CALL_ID
 
     token = CURRENT_TOOL_CALL_ID.set("call_abc")
     try:
-        job_runtime._emit_ui_progress("chat_1", "job_1", "", {"total": 10, "settled": 1})
+        job_runtime.emit_ui_progress("chat_1", "job_1", "", {"total": 10, "settled": 1})
     finally:
         CURRENT_TOOL_CALL_ID.reset(token)
 

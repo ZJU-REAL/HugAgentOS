@@ -16,9 +16,9 @@ import threading
 from contextlib import asynccontextmanager
 
 import pytest
-from core.llm.mcp import chat_sessions, discovery
-from core.llm.mcp.discovery import discover_for_run
-from core.llm.mcp.session import Session
+from core.agent.mcp import breaker, chat_sessions, discovery
+from core.agent.mcp.discovery import discover_for_run
+from core.agent.mcp.session import Session
 from mcp import types
 from tests.llm.mcp_test_support import (
     by_name,
@@ -34,7 +34,10 @@ from tests.llm.mcp_test_support import (
 @pytest.fixture(autouse=True)
 async def revision(monkeypatch):
     current = {"value": "rev-1"}
-    monkeypatch.setattr("core.db.capability_revision.current_revision", lambda: current["value"])
+    monkeypatch.setattr(
+        "core.foundation.db.revisions.capability_revision.current_revision",
+        lambda: current["value"],
+    )
     discovery.reset()
     yield current
     await chat_sessions.close_chat()
@@ -97,7 +100,7 @@ async def test_chats_and_users_never_share_a_connection():
 
 @pytest.mark.parametrize("change", ["revision", "refresh"])
 async def test_a_configuration_change_retires_the_chat_connection(revision, change):
-    from core.capabilities.mcp.management import refresh_mcp_caches
+    from core.capabilities.mcp.cache_refresh import refresh_mcp_caches
 
     async with probe_server(library()) as (url, _):
         first = await _turn(url)
@@ -236,7 +239,7 @@ async def test_a_chat_stdio_process_is_reused_and_never_starts_beyond_the_caps(
     async with bound(of("chat-1")):
         with pytest.raises(chat_sessions.CapacityReached):
             await _turn(of("chat-2"), chat="chat-2")
-        assert discovery._failures == {}  # a full pool says nothing about the server
+        assert breaker._failures == {}  # a full pool says nothing about the server
         assert len([e for e in chat_sessions._entries.values() if not e.http]) == 1
 
 
@@ -288,11 +291,11 @@ async def test_the_idle_timer_does_not_hold_the_run_context(monkeypatch):
 
 
 async def test_the_builtin_audience_is_resolved_once_per_connection(monkeypatch):
-    from core.llm.constants import MCP_INVOCATION_HEADER
-    from core.llm.mcp import invocation
+    from core.agent.mcp import client
+    from core.capabilities.constants import MCP_INVOCATION_HEADER
 
     resolved = []
-    monkeypatch.setattr(invocation, "audience_for", lambda url: resolved.append(url) or "library")
+    monkeypatch.setattr(client, "audience_for", lambda url: resolved.append(url) or "library")
     monkeypatch.setenv("BACKEND_INTERNAL_TOKEN", "test-signing-key")
     async with probe_server(library()) as (url, _):
         async with bound(http_cfg(url, headers={MCP_INVOCATION_HEADER: "x"})) as resource:

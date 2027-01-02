@@ -8,11 +8,11 @@ from fastapi import APIRouter, Depends, Path, Request, Query
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
-from core.auth.backend import UserContext, get_current_user
-from core.db.engine import get_db
-from core.db.threads import run_in_session
-from core.infra.exceptions import ResourceNotFoundError
-from core.infra.responses import success_response
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.db.engine import get_db
+from core.foundation.db.threads import run_in_session
+from core.foundation.infra.exceptions import ResourceNotFoundError
+from core.foundation.infra.responses import success_response
 from features.workbench.ui import data_proxy as proxy
 from features.workbench.ui import contributions as plugin_ui
 from features.workbench.ui.contract import find_data_source
@@ -85,7 +85,7 @@ def get_plugin_web_asset(
 def web_asset_response(db, slug, user_id, asset_path, install_id=None, *, _installation=None):
     """Serve authenticated or ticket-authorized static files with identical isolation."""
     from features.sites.service import guess_site_mime
-    from core.capabilities.plugins.resources.installation import resolve, safe_path
+    from core.capabilities.plugin_resources.installation import resolve, safe_path
     selected = _installation or resolve(db, slug, user_id, install_id)
     target = safe_path(selected.package / "web", asset_path)
     if not target.is_file():

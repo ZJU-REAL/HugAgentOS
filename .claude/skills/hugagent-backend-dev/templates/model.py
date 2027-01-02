@@ -4,20 +4,20 @@ Replace ${Feature}, ${feature}, ${table_name} with actual names.
 
 Where it goes:
   - Feature module  → features/${feature}/models.py   (loaded via INSTALLED_FEATURES by app and alembic)
-  - Core domain     → core/db/models/<domain>.py and re-export in core/db/models/__init__.py
+  - Core domain     → core/foundation/db/models/<domain>.py and re-export in core/foundation/db/models/__init__.py
   - EE-only table   → edition_ee/db/models/… and add the table name to edition_ee/db/edition_tables.py::EE_ONLY_TABLES
 
 Conventions enforced by tests (tests/test_utc_conventions.py, tests/test_db_import_order.py):
   - Timestamps: UTCDateTime(timezone=True) + default=utc_now (never datetime.utcnow / naive datetimes)
   - JSON: JSONType (JSON on SQLite, JSONB on PostgreSQL) — models must work on both
   - Soft delete via deleted_at; FKs declare ondelete
-  - Model modules import only core.db / core.infra leaves, never services or routes
+  - Model modules import only core.foundation.db / core.foundation.infra leaves, never services or routes
 """
 
-from core.db.engine import Base
-from core.db.models.column_types import JSONType
-from core.db.utc_datetime import UTCDateTime
-from core.infra.time import utc_now
+from core.foundation.db.engine import Base
+from core.foundation.db.models.column_types import JSONType
+from core.foundation.db.utc_datetime import UTCDateTime
+from core.foundation.infra.time import utc_now
 from sqlalchemy import Boolean, CheckConstraint, Column, ForeignKey, Index, Integer, String, Text
 
 

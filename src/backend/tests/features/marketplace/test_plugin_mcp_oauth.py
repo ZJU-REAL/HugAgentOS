@@ -1,15 +1,18 @@
 """Plugin connectors behind OAuth: every user signs in with their own account."""
+
 from __future__ import annotations
 
 import json
 from unittest.mock import AsyncMock
 
 import pytest
-from core.capabilities.mcp import oauth, plugin_oauth, user_grants
-from core.capabilities.mcp.service import McpServerConfigService
+from core.capabilities.mcp.configured_servers import McpServerConfigService
+from core.capabilities.mcp.oauth import install_flow as oauth
+from core.capabilities.mcp.oauth import plugin_sign_in as plugin_oauth
+from core.capabilities.mcp.oauth import user_grants
 from core.capabilities.plugins.management import lifecycle
-from core.db.models import AdminMcpServer, InstalledPlugin, McpUserGrant
-from core.infra.exceptions import ResourceNotFoundError
+from core.foundation.db.models import AdminMcpServer, InstalledPlugin, McpUserGrant
+from core.foundation.infra.exceptions import ResourceNotFoundError
 from tests.db_support import memory_engine, patch_session_local, session_factory
 from tests.features.marketplace.mcp_marketplace_support import MemoryState, oauth_flow
 
@@ -22,7 +25,7 @@ def db(monkeypatch):
     factory = patch_session_local(
         monkeypatch,
         session_factory(engine),
-        "core.capabilities.mcp.service",
+        "core.capabilities.mcp.configured_servers",
         user_grants,
     )
     try:
@@ -33,14 +36,30 @@ def db(monkeypatch):
 
 
 def _install(db, *, owner=None, enabled=True):
-    db.add(AdminMcpServer(
-        server_id="acme_mcp", display_name="Acme", description="", transport="streamable_http",
-        url=URL, headers={}, is_enabled=enabled, owner_user_id=owner, source_plugin="acme",
-    ))
-    db.add(InstalledPlugin(
-        install_id="p1", slug="acme", name="Acme", version="1.0.0", owner_user_id=owner,
-        source="imported_claude", component_ids={"skills": [], "mcp": ["acme_mcp"]},
-    ))
+    db.add(
+        AdminMcpServer(
+            server_id="acme_mcp",
+            display_name="Acme",
+            description="",
+            transport="streamable_http",
+            url=URL,
+            headers={},
+            is_enabled=enabled,
+            owner_user_id=owner,
+            source_plugin="acme",
+        )
+    )
+    db.add(
+        InstalledPlugin(
+            install_id="p1",
+            slug="acme",
+            name="Acme",
+            version="1.0.0",
+            owner_user_id=owner,
+            source="imported_claude",
+            component_ids={"skills": [], "mcp": ["acme_mcp"]},
+        )
+    )
     db.commit()
 
 
@@ -56,7 +75,9 @@ async def _sign_in(monkeypatch, user):
 
     monkeypatch.setattr(oauth, "probe_mcp_connectivity", probe)
     flow = oauth_flow(
-        flow_id=f"flow-{user}", owner_user_id=user, installed_by=user,
+        flow_id=f"flow-{user}",
+        owner_user_id=user,
+        installed_by=user,
         grant_target=plugin_oauth.PluginGrantTarget("p1", "acme_mcp", user),
     )
     await oauth.run_flow(flow)
@@ -109,8 +130,6 @@ async def test_token_is_not_sent_to_a_changed_address_or_disabled_connector(db, 
     row.url, row.is_enabled = URL, False
     db.commit()
     assert "acme_mcp" not in McpServerConfigService().get_owned_servers("u1", enabled_only=False)
-
-
 
 
 @pytest.mark.asyncio

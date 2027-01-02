@@ -3,8 +3,8 @@ import pytest
 from sqlalchemy import select
 from integrations.channels.protocol import InboundMsg
 from integrations.channels.models import ChannelConnection
-from core.db.models import ChatMessage, Artifact
-from core.db.repository.chat import ChatSessionRepository
+from core.foundation.db.models import ChatMessage, Artifact
+from core.foundation.db.repository.chat import ChatSessionRepository
 from personal_agent.models import PersonalAgent, PersonalWorkItem
 from personal_agent.context import AgentContext
 from personal_agent.identity.config import locked_agent
@@ -136,7 +136,7 @@ async def test_channel_delivery_uses_source_session_for_file_and_message(session
         def upload_bytes(self, content, key): return key
         def delete(self, key): pass
     patch_pa_db(monkeypatch, sessions, delivery)
-    monkeypatch.setattr('core.files.storage.get_storage', lambda: Storage())
+    monkeypatch.setattr('core.workspace.files.storage.get_storage', lambda: Storage())
     state={"owner":"worker","run_id":"run","generation":generation}
     receipt = delivery._publish(task_id, "owner", state, "delivery-id", "artifact-id", "hash",
                                b"report", "report.txt", "text/plain", "finished")

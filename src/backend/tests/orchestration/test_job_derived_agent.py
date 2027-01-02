@@ -1,20 +1,20 @@
 """Workflow forks keep the main-agent surface and independent run state."""
-from core.llm.runtime import streaming as streaming_module
 
 import asyncio
 import json
 from types import SimpleNamespace
 
-import core.jobs.agent as agent
-import core.jobs.files as files
-import core.jobs.runtime as jobs_runtime
+import core.jobs.execution.agent as agent
+import core.jobs.execution.files as files
+import core.jobs.lifecycle as job_lifecycle
 import pytest
-from core.llm.factory.request import AgentRequest
+from core.agent.assembly.request import AgentRequest
+from core.agent.loop.streaming import streaming_agent as streaming_module
 from tests.db_support import memory_engine
 
 
 def test_snapshot_keeps_parent_and_deferred_capabilities_without_run_identity():
-    from core.jobs.agent import snapshot_parent_runtime
+    from core.jobs.execution.agent import snapshot_parent_runtime
 
     request = AgentRequest(
         enabled_skill_ids=["research"],
@@ -53,15 +53,15 @@ def test_snapshot_keeps_parent_and_deferred_capabilities_without_run_identity():
 
 
 def test_derived_executor_uses_main_factory_and_independent_prompt(monkeypatch):
-    import core.jobs.agent as jobs
-    import core.llm.factory as factory
-    import core.llm.mcp.manager as mcp
-    import core.llm.runtime.streaming as streaming
+    import core.agent.assembly as factory
+    import core.agent.loop.streaming.streaming_agent as streaming
+    import core.agent.mcp.cleanup as mcp
+    import core.jobs.execution.agent as jobs
 
     calls, prompts, closed = [], [], []
 
-    async def construct(**kwargs):
-        calls.append(kwargs)
+    async def construct(request):
+        calls.append(request)
         return SimpleNamespace(), ["client"]
 
     async def close(clients):
@@ -77,7 +77,7 @@ def test_derived_executor_uses_main_factory_and_independent_prompt(monkeypatch):
 
     monkeypatch.setattr(factory, "create_agent_executor", construct)
     monkeypatch.setattr(mcp, "close_clients", close)
-    monkeypatch.setattr(streaming_module, 'StreamingAgent', Stream)
+    monkeypatch.setattr(streaming_module, "StreamingAgent", Stream)
     monkeypatch.setattr(agent, "resolve_subagents", lambda *_args: [{"agent_id": "builtin.worker"}])
     runtime = {
         "enabled_skill_ids": ["skill"],
@@ -90,28 +90,30 @@ def test_derived_executor_uses_main_factory_and_independent_prompt(monkeypatch):
     result = asyncio.run(
         jobs.run_derived_agent(
             "task",
-            parent_runtime=runtime,
-            user_id="user",
-            chat_id="chat",
-            run_id="child-run",
-            journal_owner="owner",
-            model_name="model",
-            model_provider_id="provider",
+            jobs.DerivedRun(
+                parent_runtime=runtime,
+                user_id="user",
+                chat_id="chat",
+                run_id="child-run",
+                journal_owner="owner",
+                model_name="model",
+                model_provider_id="provider",
+            ),
         )
     )
     assert result == ("done", False)
     cfg = calls[0]
-    assert cfg["enabled_skill_ids"] == ["skill"]
-    assert cfg["enabled_kb_ids"] == ["kb"]
-    assert cfg["visible_subagents"] == [{"agent_id": "builtin.worker"}]
-    assert cfg["approval_mode"] == "full"
-    assert cfg["derived_main"] is True
-    assert cfg["sandbox_session_id"] == "sandbox"
-    assert cfg["chat_mode"] == "thinking"
-    assert cfg["run_id"] == "child-run"
-    assert cfg["isolated"] is True and cfg["top_level_chat"] is False
-    assert cfg.get("workflow_mode", False) is False
-    assert "max_iters" not in cfg and "read_only" not in cfg and "disable_tools" not in cfg
+    assert cfg.enabled_skill_ids == ["skill"]
+    assert cfg.enabled_kb_ids == ["kb"]
+    assert cfg.visible_subagents == [{"agent_id": "builtin.worker"}]
+    assert cfg.approval_mode == "full"
+    assert cfg.derived_main is True
+    assert cfg.sandbox_session_id == "sandbox"
+    assert cfg.chat_mode == "thinking"
+    assert cfg.run_id == "child-run"
+    assert cfg.isolated is True and cfg.top_level_chat is False
+    assert cfg.workflow_mode is False
+    assert cfg.max_iters is None and not cfg.read_only and cfg.allow_bash and not cfg.disable_tools
     assert prompts[0][0] == [{"role": "user", "content": "task"}]
     assert closed == ["client"]
 
@@ -120,10 +122,10 @@ def test_derived_executor_uses_main_factory_and_independent_prompt(monkeypatch):
 async def test_child_executor_inherits_full_approval(monkeypatch):
     import contextvars
 
+    import core.agent.assembly as factory
     import core.capabilities.agents.builtin as builtins
-    import core.llm.factory as factory
     from agentscope.message import AssistantMsg
-    from core.llm.subagents.execution import run_subagent
+    from core.agent.subagents.execution import SubagentTask, run_subagent
 
     captured = []
 
@@ -133,8 +135,8 @@ async def test_child_executor_inherits_full_approval(monkeypatch):
         async def reply(self, **_kwargs):
             return AssistantMsg(name="child", content="done")
 
-    async def construct(**kwargs):
-        captured.append(kwargs)
+    async def construct(request):
+        captured.append(request)
         return Child(), []
 
     monkeypatch.setattr(factory, "create_agent_executor", construct)
@@ -142,22 +144,23 @@ async def test_child_executor_inherits_full_approval(monkeypatch):
     # call_subagent starts the child as a task in an empty ContextVar context.
     out = await asyncio.get_running_loop().create_task(
         run_subagent(
-            "builtin.worker",
-            "worker",
-            "task",
-            "",
-            "user",
-            parent_runtime={"approval_mode": "full", "sandbox_session_id": "sandbox"},
+            SubagentTask(
+                "builtin.worker",
+                "worker",
+                "task",
+                user_id="user",
+                parent_runtime={"approval_mode": "full", "sandbox_session_id": "sandbox"},
+            )
         ),
         context=contextvars.Context(),
     )
-    assert out[0] is True
-    assert captured[0]["approval_mode"] == "full"
+    assert out.ok is True
+    assert captured[0].approval_mode == "full"
 
 
 @pytest.mark.asyncio
 async def test_job_fence_cancels_the_agent_and_waits_for_cleanup():
-    from core.jobs.agent import run_with_job_fence
+    from core.jobs.execution.agent import run_with_job_fence
 
     started, stopped = asyncio.Event(), asyncio.Event()
     checks = 0
@@ -182,19 +185,21 @@ async def test_job_fence_cancels_the_agent_and_waits_for_cleanup():
 
 
 def test_missing_parent_config_does_not_fall_back_to_light_executor():
-    from core.jobs.agent import run_derived_agent
+    from core.jobs.execution.agent import DerivedRun, run_derived_agent
 
     with pytest.raises(ValueError, match="重新提交"):
         asyncio.run(
             run_derived_agent(
                 "task",
-                parent_runtime=None,
-                user_id="user",
-                chat_id="chat",
-                run_id="run",
-                journal_owner="owner",
-                model_name=None,
-                model_provider_id=None,
+                DerivedRun(
+                    parent_runtime=None,
+                    user_id="user",
+                    chat_id="chat",
+                    run_id="run",
+                    journal_owner="owner",
+                    model_name=None,
+                    model_provider_id=None,
+                ),
             )
         )
 
@@ -208,10 +213,10 @@ def test_real_main_factory_delegates_from_workflow_fork(tmp_path):
     script = """
 import asyncio, json, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import core.db.models
-from core.db.engine import Base, engine, SessionLocal
+import core.foundation.db.models
+from core.foundation.db.engine import Base, engine, SessionLocal
 from core.models.repository import create_provider, assign_role
-from core.jobs.agent import run_derived_agent
+from core.jobs.execution.agent import DerivedRun, run_derived_agent
 Base.metadata.create_all(engine)
 requests = []
 # Inspect real permission services for both factory-created roles.
@@ -219,18 +224,18 @@ from features import register_product_tools, register_run_capabilities
 register_product_tools()
 register_run_capabilities()
 # The scripted model counts requests, so keep the first-use thinking-off probe out (as conftest does).
-from core.models import thinking_off
+from core.models.probing import thinking_off
 async def unsettled(endpoint, key): return None
 thinking_off._settle = unsettled
-import core.llm.factory as factory
+import core.agent.assembly as factory
 from agentscope.message import ToolCallBlock
-from core.sandbox.constants import DOMAIN_APPROVAL
-from core.sandbox.permissions.dispatch_models import PermissionIntent, ToolPermissionSpec
+from core.workspace.sandbox.constants import DOMAIN_APPROVAL
+from core.workspace.sandbox.permissions.tickets import PermissionIntent, ToolPermissionSpec
 original_factory = factory.create_agent_executor
 checked = []
-async def checked_factory(**kwargs):
-    agent, clients = await original_factory(**kwargs)
-    if kwargs.get("derived_main"):
+async def checked_factory(request):
+    agent, clients = await original_factory(request)
+    if request.derived_main:
         assert agent.react_config.max_iters > 10, agent.react_config.max_iters
     service = agent.toolkit._tool_permission_service
     service.registry.register("approval_probe", ToolPermissionSpec("probe", lambda *_: (
@@ -238,7 +243,7 @@ async def checked_factory(**kwargs):
     )), source="test")
     outcome = await service.authorize(ToolCallBlock(id="probe", name="approval_probe", input="{}"))
     assert outcome.proceed and "approved_by_preset:full" in outcome.ticket.reasons
-    checked.append("child" if kwargs.get("user_agent") else "main")
+    checked.append("child" if request.user_agent else "main")
     return agent, clients
 factory.create_agent_executor = checked_factory
 class Handler(BaseHTTPRequestHandler):
@@ -265,7 +270,7 @@ server = ThreadingHTTPServer(('127.0.0.1',0),Handler)
 threading.Thread(target=server.serve_forever,daemon=True).start()
 with SessionLocal() as db:
     # Tool dispatch reads the job owner's live account policy.
-    db.add(core.db.models.UserShadow(user_id='test-user', username='test-user'))
+    db.add(core.foundation.db.models.UserShadow(user_id='test-user', username='test-user'))
     db.commit()
     provider = create_provider(db, display_name='local-test', provider_type='chat',
         base_url=f'http://127.0.0.1:{server.server_port}/v1', api_key='test-only', model_name='local-test',
@@ -273,14 +278,14 @@ with SessionLocal() as db:
     provider_id = provider.provider_id
     assign_role(db,'main_agent',provider_id)
 async def main():
-    from core.runs.journal import durable_run_binding
+    from core.runs.binding import durable_run_binding
     async with durable_run_binding(user_id="test-user", chat_id="test-chat",
         kind="internal_job_agent", external_id="test", request_payload={}) as binding:
-        result = await run_derived_agent('Delegate to the worker, then report.',
+        result = await run_derived_agent('Delegate to the worker, then report.', DerivedRun(
         parent_runtime={'enabled_skill_ids':[], 'enabled_mcp_ids':[], 'enabled_kb_ids':[],
                         'subagent_ids':['builtin.worker'], 'chat_mode':'fast', 'sandbox_session_id':'sandbox'},
         user_id='test-user',chat_id=binding.chat_id,run_id=binding.run_id,journal_owner=binding.owner,
-        model_name='local-test',model_provider_id=provider_id)
+        model_name='local-test',model_provider_id=provider_id))
     assert result == ('PARENT_OK', False), result
 asyncio.run(main())
 assert checked == ["main", "child"], checked
@@ -314,15 +319,15 @@ def submitted_job(monkeypatch):
     import base64
     from contextlib import asynccontextmanager
 
-    import core.db.engine as db_engine
-    import core.jobs.files as files
-    import core.jobs.runtime as job_runtime
+    import core.foundation.db.engine as db_engine
+    import core.jobs.execution.files as files
+    import core.jobs.lifecycle as job_lifecycle
     from api.routes.v1 import internal_jobs, job_callback_session
-    from core.db.engine import Base
-    from core.jobs.agent import snapshot_parent_runtime
-    from core.llm.tools.job_tool import register_run_job
-    from core.runs import journal as run_journal
+    from core.agent.tools.job_tool import job_operations, register_run_job
+    from core.foundation.db.engine import Base
+    from core.jobs.execution.agent import snapshot_parent_runtime
     from core.jobs.store import JobService
+    from core.runs import binding as run_binding
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from sqlalchemy import create_engine
@@ -336,18 +341,9 @@ def submitted_job(monkeypatch):
     internal_jobs._job_gates.clear()
     ids = []
 
-    async def start(**kwargs):
+    async def start(submission, **_kwargs):
         with sessions() as db:
-            row = JobService(db).create(
-                user_id=kwargs["user_id"],
-                chat_id=kwargs["chat_id"],
-                name=kwargs["name"],
-                script_path=kwargs["script_path"],
-                script_text=kwargs["script_text"],
-                sandbox_session_id=kwargs["session_id"],
-                budget=kwargs["budget"],
-                start_params=kwargs["start_params"],
-            )
+            row = JobService(db).create(submission)
             ids.append((row.job_id, row.extra_data["token"]))
         return ids[-1][0]
 
@@ -358,9 +354,9 @@ def submitted_job(monkeypatch):
     async def binding(**_kwargs):
         yield SimpleNamespace(chat_id="chat", run_id="run", owner="owner")
 
-    monkeypatch.setattr(jobs_runtime, "start_job", start)
-    monkeypatch.setattr(files, "_sbx_bash", bash)
-    monkeypatch.setattr(run_journal, "durable_run_binding", binding)
+    monkeypatch.setattr(job_lifecycle, "start_job", start)
+    monkeypatch.setattr(files, "run_bash", bash)
+    monkeypatch.setattr(run_binding, "durable_run_binding", binding)
 
     class Toolkit:
         def append(self, tool):
@@ -380,11 +376,13 @@ def submitted_job(monkeypatch):
     toolkit = Toolkit()
     register_run_job(
         toolkit,
-        user_id="user",
-        chat_id="chat",
-        sandbox_session_id="sandbox",
-        allowed_tools=["search"],
-        parent_runtime=runtime,
+        job_operations(
+            user_id="user",
+            chat_id="chat",
+            sandbox_session_id="sandbox",
+            allowed_tools=["search"],
+            parent_runtime=runtime,
+        ),
     )
     asyncio.run(toolkit.call(script_path="/workspace/job.py"))
     app = FastAPI()
@@ -411,8 +409,8 @@ def test_callback_uses_saved_main_snapshot_and_never_repeats_actions(
     client, (job_id, token), runtime, sessions = submitted_job
     calls = []
 
-    async def execute(prompt, **kwargs):
-        calls.append(kwargs)
+    async def execute(prompt, run):
+        calls.append(run)
         return output, infra_failure
 
     monkeypatch.setattr(internal_jobs, "run_derived_agent", execute)
@@ -423,8 +421,8 @@ def test_callback_uses_saved_main_snapshot_and_never_repeats_actions(
     )
     assert response.status_code == status, response.text
     assert len(calls) == 1
-    assert calls[0]["parent_runtime"] == json.loads(json.dumps(runtime))
-    assert calls[0]["tools"] is None
+    assert calls[0].parent_runtime == json.loads(json.dumps(runtime))
+    assert calls[0].tools is None
     with sessions() as db:
         assert JobService(db).get(job_id).usage["calls"] == 1
     denied = client.post(
@@ -436,7 +434,7 @@ def test_callback_uses_saved_main_snapshot_and_never_repeats_actions(
 
 
 def test_sdk_does_not_repeat_an_agent_after_network_result_is_unknown():
-    from core.jobs.sdk import SDK_SOURCE
+    from core.jobs.execution.sdk import SDK_SOURCE
 
     ns = {}
     exec(compile(SDK_SOURCE, "<sdk>", "exec"), ns)

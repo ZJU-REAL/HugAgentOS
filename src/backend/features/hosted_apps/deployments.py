@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 
-from core.infra.time import utc_now
+from core.foundation.infra.time import utc_now
 from features.hosted_apps.relational import table_definition
 from features.hosted_apps.schema import ToolDefinition
 from features.hosted_apps.store import application_engine, applications, mcp_deployments, owned_application, require_store, write_connection

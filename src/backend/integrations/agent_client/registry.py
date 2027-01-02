@@ -1,6 +1,6 @@
 """Local-process session leases. Secret-bearing tool configs never enter durable storage.
 
-This module is the provider behind ``core.harness.registry.client_sessions``.
+This module is the provider behind ``core.foundation.harness.registry.client_sessions``.
 """
 from copy import deepcopy
 from dataclasses import dataclass
@@ -50,7 +50,7 @@ def update(user, chat, lease_id, mode):
             lease.mode = mode
 
 def active(user, chat):
-    from core.config.local_mode import local_mode_enabled
+    from core.foundation.config.local_mode import local_mode_enabled
     if not local_mode_enabled():
         return None
     with _lock:
@@ -63,7 +63,7 @@ def approval_mode(user, chat=None, run_id=None):
     A revoked or expired lease raises instead of answering None: work it once
     owned must never fall back to the account's preset.
     """
-    from core.config.local_mode import local_mode_enabled
+    from core.foundation.config.local_mode import local_mode_enabled
     if not local_mode_enabled() or not (chat or run_id):
         return None
     with _lock:
@@ -110,12 +110,12 @@ async def revoke(user, chat, lease_id):
     cleaned = False
     try:
         if lease.run_id:
-            from core.runs.runtime import cancel_run, ChatRunNotFound
+            from core.runs.control import cancel_run, ChatRunNotFound
             try:
                 await cancel_run(lease.run_id, user_id=user)
             except ChatRunNotFound:
                 pass  # Admission rechecks immediately after starting the run.
-        from core.llm.mcp.chat_sessions import close_chat
+        from core.agent.mcp.chat_sessions import close_chat
         await close_chat(chat)
         cleaned = True
     finally:

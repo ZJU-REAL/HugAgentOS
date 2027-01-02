@@ -8,7 +8,7 @@ import asyncio
 import time
 from datetime import datetime
 
-from core.db.engine import SessionLocal
+from core.foundation.db.engine import SessionLocal
 from personal_agent.memory import seed, store
 from personal_agent.memory.dreaming import agents, collect, finish, loop, runs
 from personal_agent.scheduling.schedules import user_zone, zone

@@ -7,7 +7,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 from fastapi import HTTPException
-from core.capabilities.plugins.resources.installation import safe_path
+from core.capabilities.plugin_resources.installation import safe_path
 from features.sites.service import guess_site_mime
 
 MAX_PAGE_BYTES = 8 * 1024 * 1024

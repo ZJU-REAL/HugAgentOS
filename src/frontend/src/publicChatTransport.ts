@@ -5,7 +5,7 @@ interface PublicChatCredential { token: string }
 let credential: PublicChatCredential | null = null;
 export function setPublicChatCredential(value: PublicChatCredential | null) { credential = value; }
 
-// The routes the server accepts for a link (core/auth/public_chat.py and the agent/project API scopes).
+// The routes the server accepts for a link (core/foundation/auth/scoped_access/public_chat.py and the agent/project API scopes).
 // chat-modes stays on the link too: the link's composer does not offer the account's own modes.
 const LINK_ROUTE = /^(?:\/api)?\/(?:v1\/(?:public-chats|chats|chat-runs|chat-modes|agents\/responses|models\/capabilities|audio|tool-approval|file\/upload)(?:[/?]|$)|files\/)/;
 

@@ -3,11 +3,10 @@
 import asyncio
 
 import pytest
-from sqlalchemy.orm import sessionmaker
-
-from core.db.models import SubAgentCallLog, ToolCallLog
-from core.harness import log_writer
+from core.foundation.db.models import SubAgentCallLog, ToolCallLog
+from core.foundation.observability import log_writer
 from orchestration.loops import reviewer
+from sqlalchemy.orm import sessionmaker
 from tests.db_support import patch_session_local
 
 
@@ -27,20 +26,24 @@ class _ReadingReviewer:
 
 @pytest.mark.asyncio
 async def test_reviewer_tool_calls_are_stored_under_the_review(db_session, monkeypatch):
-    async def create_agent(**kwargs):
+    async def create_agent(request):
         return object(), []
 
     async def close_clients(clients):
         pass
 
     patch_session_local(
-        monkeypatch, sessionmaker(bind=db_session.get_bind()), "core.harness.log_records"
+        monkeypatch,
+        sessionmaker(bind=db_session.get_bind()),
+        "core.foundation.observability.log_records",
     )
-    monkeypatch.setattr("core.llm.factory.create_agent_executor", create_agent)
-    monkeypatch.setattr("core.llm.mcp.manager.close_clients", close_clients)
-    monkeypatch.setattr("core.llm.runtime.streaming.StreamingAgent", _ReadingReviewer)
+    monkeypatch.setattr("core.agent.assembly.create_agent_executor", create_agent)
+    monkeypatch.setattr("core.agent.mcp.cleanup.close_clients", close_clients)
     monkeypatch.setattr(
-        "core.sandbox.sessions.keepalive.start_session_keepalive",
+        "core.agent.loop.streaming.streaming_agent.StreamingAgent", _ReadingReviewer
+    )
+    monkeypatch.setattr(
+        "core.workspace.sandbox.sessions.keepalive.start_session_keepalive",
         lambda session_id: asyncio.create_task(asyncio.sleep(60)),
     )
 

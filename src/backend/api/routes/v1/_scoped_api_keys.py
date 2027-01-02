@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from typing import Optional
 
-from core.auth.api_keys import ApiKeyService
-from core.auth.capabilities import resolve_user_capabilities
-from core.auth.constants import API_KEY_ALLOWED_EXPIRY_DAYS
-from core.db.threads import run_in_session
-from core.infra.responses import created_response, success_response
+from core.foundation.auth.capabilities import resolve_user_capabilities
+from core.foundation.auth.constants import API_KEY_ALLOWED_EXPIRY_DAYS
+from core.foundation.auth.scoped_access.api_keys import ApiKeyService
+from core.foundation.db.threads import run_in_session
+from core.foundation.infra.responses import created_response, success_response
 from fastapi import HTTPException, Response
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
@@ -94,7 +94,7 @@ def create_scoped_key(
 def reveal_scoped_key(
     db: Session, user_id: str, key_id: str, response: Response, *, scope_field: str, **scope_kw
 ):
-    from core.infra.crypto import decrypt_secret
+    from core.foundation.infra.crypto import decrypt_secret
 
     response.headers["Cache-Control"] = "no-store"
     row = find_scoped_key(db, user_id, key_id, **scope_kw)
@@ -122,7 +122,7 @@ async def toggle_scoped_key(
 
     data = await run_in_session(_toggle)
     if not enabled:
-        from core.auth.api_key_runs import stop_cancelled_key_workers
+        from core.foundation.auth.scoped_access.api_key_runs import stop_cancelled_key_workers
 
         await stop_cancelled_key_workers(key_id, user_id)
     return success_response(data=data)
@@ -134,7 +134,7 @@ async def revoke_scoped_key(user_id: str, key_id: str, **scope_kw):
         ApiKeyService(db).revoke_key(user_id, key_id, **scope_kw)
 
     await run_in_session(_revoke)
-    from core.auth.api_key_runs import stop_cancelled_key_workers
+    from core.foundation.auth.scoped_access.api_key_runs import stop_cancelled_key_workers
 
     await stop_cancelled_key_workers(key_id, user_id)
     return success_response(data={"id": key_id, "revoked": True})

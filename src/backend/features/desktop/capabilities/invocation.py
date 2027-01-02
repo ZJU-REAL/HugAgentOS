@@ -5,7 +5,7 @@ from features.desktop.capabilities import skill_candidates as skill_catalog
 from features.desktop.capabilities import skills
 
 from features.desktop.capabilities import connectors, plugins, registry
-from core.harness.capability_errors import NameConflict
+from core.foundation.harness.capability_errors import NameConflict
 
 def cloud_plugin_selection(ident, *, user_id):
     from features.desktop.capabilities.local_plugin_runtime import configs, enabled_for
@@ -35,7 +35,7 @@ def cloud_plugin_selection(ident, *, user_id):
         return None
     row = matches[0]
     from features.desktop.capabilities.preparation import ensure_cloud_ready
-    from core.harness.capability_errors import CapabilityError
+    from core.foundation.harness.capability_errors import CapabilityError
     if row.enabled and not row.ready:
         # 用户在对话里直接选了一个尚未下载的云端插件：按需准备定义与组件。
         try:

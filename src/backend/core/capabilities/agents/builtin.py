@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from typing import Any, Dict, Iterable, List, Mapping, Optional
 
 from core.capabilities.constants import BUILTIN_AGENT_PREFIX
-from core.harness.registry.model_services import render_prompt_part
+from core.foundation.harness.registry.core_services import render_prompt_part
 from extensions.paths import DEFAULT_AGENTS_DIR
 
 logger = logging.getLogger(__name__)

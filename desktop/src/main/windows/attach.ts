@@ -5,13 +5,25 @@ import type { BrowserWindow, Event } from 'electron';
 import { installContextMenu } from '../menu/context-menu.ts';
 import { installNavigation } from '../navigation/index.ts';
 import type { Shell } from '../app/types.ts';
+import { createAuthPopupPolicy } from './auth-popup.ts';
 import { hideWindow } from './hide.ts';
 import { isDesktopWindow } from './labels.ts';
 
 export function attachShellWindow(shell: Shell, win: BrowserWindow, label: string): void {
   const wc = win.webContents;
-  // Links never open new windows: deny every window.open / target=_blank.
-  wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+  if (isDesktopWindow(label)) {
+    // Allow at most one isolated external HTTPS popup per desktop window for OAuth/SSO.
+    const popups = createAuthPopupPolicy({
+      log: (scope, message) => shell.log(scope, message),
+      parentWindow: win,
+    });
+    wc.setWindowOpenHandler((details) => popups.handleWindowOpen(details));
+    wc.on('did-create-window', (child) => popups.attachPopup(child));
+    win.once('closed', () => popups.dispose());
+  } else {
+    // Non-desktop shell windows (e.g. quick ask) never open popups.
+    wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+  }
   shell.zoom.attach(win);
   installContextMenu(win);
   recoverFromCrash(shell, win);

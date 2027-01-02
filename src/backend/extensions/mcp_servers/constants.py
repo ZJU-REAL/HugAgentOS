@@ -7,7 +7,7 @@ from __future__ import annotations
 
 # ── Vocabularies ────────────────────────────────────────────────────────────
 # Runtime headers the backend injects into every MCP request (wire contract with
-# core/llm/factory/tools/mcp_config.py and core/llm/api_runtime/agent.py; values
+# core/agent/assembly/tools/mcp_config.py and core/agent/api_access/scope.py; values
 # must not change). Read via ``_context.header`` by every server package.
 
 # Calling user id; _context.current_user, site_publish, retrieve_dataset_content, browser_runtime.
@@ -70,17 +70,17 @@ INDUSTRY_RESPONSE_MAX_CHARS = 25_000
 # ── Paths and file names ────────────────────────────────────────────────────
 
 # Baidu Qianfan web search endpoint.
-# Used by core/infra/probes/service_probes.py, internet_search_mcp/providers.py.
+# Used by core/foundation/infra/probes/service_probes.py, internet_search_mcp/providers.py.
 BAIDU_SEARCH_URL = "https://qianfan.baidubce.com/v2/ai_search/web_search"
 
 # LangSearch web search endpoint.
-# Used by core/infra/probes/service_probes.py, internet_search_mcp/providers.py.
+# Used by core/foundation/infra/probes/service_probes.py, internet_search_mcp/providers.py.
 LANGSEARCH_SEARCH_URL = "https://api.langsearch.com/v1/web-search"
 
 # Tavily search endpoint.
-# Used by core/infra/probes/service_probes.py, internet_search_mcp/providers.py.
+# Used by core/foundation/infra/probes/service_probes.py, internet_search_mcp/providers.py.
 TAVILY_SEARCH_URL = "https://api.tavily.com/search"
 
 # DeepSeek search endpoint.
-# Used by core/infra/probes/service_probes.py, internet_search_mcp/providers.py.
+# Used by core/foundation/infra/probes/service_probes.py, internet_search_mcp/providers.py.
 DEEPSEEK_SEARCH_URL = "https://api.deepseek.com/v1/tools/search"

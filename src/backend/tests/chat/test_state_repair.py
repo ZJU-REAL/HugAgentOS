@@ -3,13 +3,14 @@
 from datetime import timedelta
 
 import pytest
-from core.chat import state_repair
-from core.chat.compaction.service import _load_history
-from core.chat.sequencer import ChatSequencer
+from core.foundation.db.upgrades import chat_state_repair as state_repair
+from core.chat.compaction.service import load_history
+from core.chat.admission.sequencer import ChatSequencer
 from core.chat.service import ChatService
-from core.db.models import ChatCompactionState, ChatMessage, ChatRun, ChatSession, MessageFeedback, UserShadow
-from core.infra.time import utc_now
+from core.foundation.db.models import ChatCompactionState, ChatMessage, ChatRun, ChatSession, MessageFeedback, UserShadow
+from core.foundation.infra.time import utc_now
 from sqlalchemy import text, update
+from tests.run_support import add_checkpoint
 
 
 @pytest.fixture
@@ -43,8 +44,7 @@ def _chat(db, chat_id: str, *, question: str = "question 2", finished_after: boo
     db.commit()
     db.query(ChatMessage).filter_by(message_id=run.message_id).update({"content": "FINAL ANSWER"})
     db.commit()
-    checkpoint = svc.add_compaction_checkpoint(
-        chat_id, summary_text="SUMMARY", replacement_history=[{"role": "user", "content": "SUMMARY"}],
+    checkpoint = add_checkpoint(svc, chat_id, summary_text="SUMMARY", replacement_history=[{"role": "user", "content": "SUMMARY"}],
         replacement_manifest={"phase": phase},
     )
     if finished_after:
@@ -68,14 +68,12 @@ def test_only_summaries_that_hide_something_are_dropped(db):
     # An edit removed the first summary, then a second one was taken over the tail alone.
     first = _chat(db, "edited")
     ChatService(db).add_message("edited", "user", "later")
-    ChatService(db).add_compaction_checkpoint(
-        "edited", summary_text="S2", replacement_history=[{"role": "user", "content": "S2"}],
+    add_checkpoint(ChatService(db), "edited", summary_text="S2", replacement_history=[{"role": "user", "content": "S2"}],
     )
     # The same, with the first summary still there: an ordinary second compaction.
     _chat(db, "rolled")
     ChatService(db).add_message("rolled", "user", "later")
-    rolled = ChatService(db).add_compaction_checkpoint(
-        "rolled", summary_text="S2", replacement_history=[{"role": "user", "content": "S2"}],
+    rolled = add_checkpoint(ChatService(db), "rolled", summary_text="S2", replacement_history=[{"role": "user", "content": "S2"}],
     ).message_id
     db.query(ChatMessage).filter_by(message_id=first.message_id).delete()
 
@@ -84,7 +82,7 @@ def test_only_summaries_that_hide_something_are_dropped(db):
         assert _state(db, "sound")[0] == sound and _state(db, "command")[0] == command and _state(db, "rolled")[0] == rolled
         for chat_id in ("mid", "overtaken", "orphaned", "edited"):
             assert _state(db, chat_id) == (None, 0), chat_id
-            history = str(_load_history(ChatService(db), chat_id))
+            history = str(load_history(ChatService(db), chat_id))
             assert "EARLY QUESTION" in history and "FINAL ANSWER" in history
     assert ChatService(db).acquire_compaction_snapshot("edited", owner="w", lease_seconds=5).covered_seq > 0
 

@@ -9,7 +9,7 @@ these names for backward compatibility.
 from __future__ import annotations
 
 import os
-from core.llm import prompt_versions as prompt_versions_module
+from core.agent.prompt_pool import versions as prompt_versions_module
 
 from prompts.prompt_runtime import _load_db_prompt_parts  # noqa: E402 (cycle-safe)
 from prompts.constants import PROJECT_MODE_PART_ID
@@ -119,7 +119,7 @@ def _build_project_section(
     from prompts.provider import render_template
 
     name = (project_name or "").strip() or "(未命名项目)"
-    from core.files.edition import folder_scope_label
+    from core.workspace.files.edition import folder_scope_label
     scope_text = folder_scope_label(folder_kind)
 
 

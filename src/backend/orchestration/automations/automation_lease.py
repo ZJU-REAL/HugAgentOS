@@ -3,9 +3,9 @@
 import asyncio
 import uuid
 
-from core.infra import ephemeral
-from core.infra.background import spawn
-from core.infra.logging import get_logger
+from core.foundation.infra import ephemeral
+from core.foundation.infra.concurrency.background import spawn
+from core.foundation.infra.logging import get_logger
 
 logger = get_logger(__name__)
 LEASE_TTL_SECONDS = 60

@@ -1,10 +1,10 @@
 """A persisted history row becomes its AgentScope message in one conversion."""
 
 import pytest
-from core.llm.constants import SESSION_CONTEXT_META_KEY
-from core.llm.context import items as items_module
-from core.llm.context.adapter import AgentScopeContextAdapter
-from core.llm.runtime.message_compat import session_to_msgs
+from core.agent.constants import SESSION_CONTEXT_META_KEY
+from core.agent.context import items as items_module
+from core.agent.context.messages.adapter import AgentScopeContextAdapter
+from core.agent.context.messages.history import session_to_msgs
 
 _REMINDER = {
     "kind": "reminder",

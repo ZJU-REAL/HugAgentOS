@@ -1,7 +1,9 @@
 """Validate plugin icons and apply display metadata without marketplace storage."""
 from typing import Any, Dict
-from core.infra.exceptions import BadRequestError
+
 from core.capabilities.constants import MAX_ICON_LEN, MAX_ICON_URL_LEN
+from core.foundation.infra.exceptions import BadRequestError
+
 
 def validate_icon(icon: str) -> str:
     """Validate an icon value from the UI picker; returns the stripped value ('' = clear)."""
@@ -23,9 +25,6 @@ def validate_icon(icon: str) -> str:
 
 def overlay_market_meta(item: Dict[str, Any], meta: Dict[str, Any]) -> None:
     """Apply effective display metadata onto a market list/detail dict (in place)."""
-    if meta.get("display_name"):
-        item["name"] = meta["display_name"]
-    if meta.get("category"):
-        item["category"] = meta["category"]
-    if meta.get("icon"):
-        item["icon"] = meta["icon"]
+    for key, source in (("name", "display_name"), ("category", "category"), ("icon", "icon")):
+        if meta.get(source):
+            item[key] = meta[source]

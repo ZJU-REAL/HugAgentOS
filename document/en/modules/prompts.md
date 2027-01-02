@@ -6,7 +6,7 @@ System prompts in HugAgentOS are not hardcoded strings — they form a **DB-firs
 
 ## Assembly (prompts/prompt_runtime.py)
 
-`build_system_prompt(config, ctx)` is the single entry point for the main agent's system prompt, called by `core/llm/factory/build.py` on every agent build. Resolution priority:
+`build_system_prompt(config, ctx)` is the single entry point for the main agent's system prompt, called by `core/agent/assembly/build.py` on every agent build. Resolution priority:
 
 ```
 1. Active pool version       the kind="system" version that prompt_pool_active points to (a prompt_pool_versions row)
@@ -30,7 +30,7 @@ src/backend/prompts/prompt_text/default/system/
 └── 40_format.system.md        # output format + [ref:tool-N] citation contract
 ```
 
-After the base prompt, runtime appends dynamic sections per context: the tools & skills notice (`_TOOLS_AND_SKILLS_NOTICE`), the lightweight KB catalog (`prompts/kb_lite_section.py`), the project-mode section (`prompts/project_section.py`, injected only for project chats), the code-execution segment and batch-mode hint (appended by `factory/build.py`), and the sub-agent routing table (`core/llm/subagents/tool.py::build_subagent_prompt_section`).
+After the base prompt, runtime appends dynamic sections per context: the tools & skills notice (`_TOOLS_AND_SKILLS_NOTICE`), the lightweight KB catalog (`prompts/kb_lite_section.py`), the project-mode section (`prompts/project_section.py`, injected only for project chats), the code-execution segment and batch-mode hint (appended by `core/agent/assembly/`), and the sub-agent routing table (`core/agent/subagents/prompts.py::build_subagent_prompt_section`).
 
 ### Caching
 
@@ -49,7 +49,7 @@ Pool management and runtime assembly share this read path. After an active versi
 
 ### Execution manifest and runtime binding
 
-Before an Agent can execute, `core/harness/execution_manifest.py::PromptManifestBuilder` records the exact final request surface. Every ordered prompt section records `id`, origin, trust level, priority, cache class, budget, token estimate, content hash and version. Every final tool definition similarly hashes its name, complete description, canonical parameter schema, permission policy and recovery policy. Tool definitions are sorted by stable id; prompt sections retain their deliberate prefix order.
+Before an Agent can execute, `core/foundation/harness/execution_manifest.py::PromptManifestBuilder` records the exact final request surface. Every ordered prompt section records `id`, origin, trust level, priority, cache class, budget, token estimate, content hash and version. Every final tool definition similarly hashes its name, complete description, canonical parameter schema, permission policy and recovery policy. Tool definitions are sorted by stable id; prompt sections retain their deliberate prefix order.
 
 The builder emits `prompt_hash`, `prompt_manifest_hash`, `tool_manifest_hash`, `context_hash` and one `aggregate_hash`. Manifest construction and AgentScope model input consume the same run-scoped frozen tool/skill snapshot, so the recorded surface cannot differ from the request. Progressive plugin activation invalidates that snapshot and publishes an explicit next `surface_generation` before the next model call.
 
@@ -59,15 +59,15 @@ Prompt text, project instructions, file names, tool descriptions and schemas are
 
 ### Canonical Context IR
 
-Immediately before every model call, `core/llm/context/ir.py` converts the complete request context into immutable `ContextItem` records. User input, assistant history, account identity, frozen memory, project/file material, attachments, tool calls/results, compaction summaries, steer messages and harness reminders therefore carry machine-readable `kind`, `origin`, `trust`, visibility, priority, item budget, truncation policy, content reference/hash, cache class and creation sequence. Compatibility rendering may still use a `user` role for memory and mid-turn reminders, but their provenance is no longer inferred from XML tags or from that role.
+Immediately before every model call, `core/agent/context/assembler.py` converts the complete request context into immutable `ContextItem` records. User input, assistant history, account identity, frozen memory, project/file material, attachments, tool calls/results, compaction summaries, steer messages and harness reminders therefore carry machine-readable `kind`, `origin`, `trust`, visibility, priority, item budget, truncation policy, content reference/hash, cache class and creation sequence. Compatibility rendering may still use a `user` role for memory and mid-turn reminders, but their provenance is no longer inferred from XML tags or from that role.
 
 `ContextAssembler` applies a deterministic order and an explicit message budget: the model window minus a 15% response reserve and the canonical final-tool-schema reserve. Critical system/current-user items cannot be silently displaced; optional items are selected by priority; text and tool outputs use declared head/tail policies; and every tool call/result pair is kept, shortened or excluded as one unit. The sanitized context manifest explains every inclusion, truncation and exclusion without retaining plaintext. Its hash is folded into the request's `context_hash` and `aggregate_hash`, then rebound to the run's Asset Bundle.
 
-`core/llm/context/adapter.py::AgentScopeContextAdapter` is the sole Context IR ↔ AgentScope message conversion seam. Persisted session metadata survives history replay, while final model roles and SSE behavior remain compatible. `ManifestBoundAgent` performs final assembly through the public `Agent.reply` path after the run-scoped tool/skill surface has been frozen.
+`core/agent/context/messages/adapter.py::AgentScopeContextAdapter` is the sole Context IR ↔ AgentScope message conversion seam. Persisted session metadata survives history replay, while final model roles and SSE behavior remain compatible. `ManifestBoundAgent` performs final assembly through the public `Agent.reply` path after the run-scoped tool/skill surface has been frozen.
 
 ## Prompt version pool (prompt_pool_*)
 
-The pool stores multiple prompt sets row by row in three tables; the service layer is `core/llm/prompt_versions.py` (reads and writes go through `core/llm/prompt_storage.py`):
+The pool stores multiple prompt sets row by row in three tables; the service layer is `core/agent/prompt_pool/versions.py` (reads and writes go through `core/agent/prompt_pool/storage.py`):
 
 | Table | Holds |
 |---|---|
@@ -78,13 +78,13 @@ The pool stores multiple prompt sets row by row in three tables; the service lay
 Concurrent-save rules:
 
 - **Only its own row**: saving a version updates just that row in `prompt_pool_versions`; editing version A never touches version B, the activation map or custom kinds, so administrators saving different versions at the same time do not affect each other.
-- **Stale saves merge automatically**: the editor sends the copy it loaded (`base`) and its `revision`. If someone saved that version since, the server (`core/llm/prompt_merge.py`, `prompt_storage.save_merged`) merges part by part, then line by line inside a part both sides changed. Only where both changed the same lines does the later save win, and the other text is kept as a new version `<id>-conflict-<time>` (its name carries "冲突副本"), which the editor shows as a notice. A version deleted in the meantime is recreated from the saved edits. Nothing blocks the editor and no conflict markers are written. Calls without `revision` / `base` (scripts, older clients) are written as is.
+- **Stale saves merge automatically**: the editor sends the copy it loaded (`base`) and its `revision`. If someone saved that version since, the server (`core/agent/prompt_pool/merge.py`, `prompt_storage.save_merged`) merges part by part, then line by line inside a part both sides changed. Only where both changed the same lines does the later save win, and the other text is kept as a new version `<id>-conflict-<time>` (its name carries "冲突副本"), which the editor shows as a notice. A version deleted in the meantime is recreated from the saved edits. Nothing blocks the editor and no conflict markers are written. Calls without `revision` / `base` (scripts, older clients) are written as is.
 - **Part edits merge**: editing, reordering or seeding a single part re-reads the latest parts under a row lock and changes only the target part, instead of writing back the editor's stale copy.
 - **409 only on create**: creating a version whose id already exists returns HTTP 409; saving an existing version no longer does.
 - **Seeding only adds parts never offered before**: `seed_from_filesystem()` adds to a default version only the built-in md parts it has never been offered (offered part ids are recorded in `prompt_pool_versions.seeded_part_ids`), so built-in parts an administrator deleted stay deleted. Admin GET requests no longer write to the database.
 - **The active version cannot be deleted**: the foreign key rejects it; activate another version first.
 
-The previous layout kept the whole pool in a single `ContentBlock(id="prompt_versions")` row (payload `{active, versions, custom_kinds}`) rewritten as one document on every save. On upgrade it is **converted once** into the three tables: FULL runs migration `promptpool01`, CE runs `ce_0055`, and SQLite does it during the startup schema reconcile (`core/db/engine.py`). The conversion logic lives in `core/db/prompt_pool_upgrade.py`, and the old row is no longer read afterwards. Cross-environment snapshots keep the legacy document shape `{active, versions, custom_kinds}` (see "Cross-environment migration" below).
+The previous layout kept the whole pool in a single `ContentBlock(id="prompt_versions")` row (payload `{active, versions, custom_kinds}`) rewritten as one document on every save. On upgrade it is **converted once** into the three tables: FULL runs migration `promptpool01`, CE runs `ce_0055`, and SQLite does it during the startup schema reconcile (`core/foundation/db/engine.py`). The conversion logic lives in `core/foundation/db/upgrades/prompt_pool_upgrade.py`, and the old row is no longer read afterwards. Cross-environment snapshots keep the legacy document shape `{active, versions, custom_kinds}` (see "Cross-environment migration" below).
 
 - **Six kinds** (`VALID_KINDS`): `system` (main agent), `code_exec` (code-execution segment), `distillation` (skill distillation), `plan_mode` (plan mode), `subagents` (independent prompts for the platform-default Explorer, Worker, and Reviewer), and `turbo` (the standalone turbo-mode prompt).
 - Each version carries `(kind, id, name, description, parts[])`, a part being `{part_id, display_name, content, sort_order, is_enabled}`.
@@ -116,12 +116,12 @@ their own enablement state.
 
 | kind | Runtime consumer | Resolution order |
 |---|---|---|
-| `code_exec` | `factory/build.py` appends this segment (the code-capability prompt) to the system prompt when `CODE_CAPABILITY_ENABLED=true`; the single source of truth is `prompt_version_service.render_code_capability_segment()`, also used by the console preview | active DB version → `prompts/prompt_text/code_exec/system/*.system.md` |
+| `code_exec` | `core/agent/assembly/` appends this segment (the code-capability prompt) to the system prompt when `CODE_CAPABILITY_ENABLED=true`; the single source of truth is `core/agent/prompt_pool/rendering.py`, also used by the console preview | active DB version → `prompts/prompt_text/code_exec/system/*.system.md` |
 | `distillation` | Skill distillation (`features/distillation/`, distilling conversation trajectories into reusable skills) | active DB version → `prompts/prompt_text/distillation/skill_distiller.system.md` |
 | `plan_mode` | The plan-generation sub-agent (`orchestration/plans/`) | active `plan_mode` DB version → legacy `system/90_plan_mode` part → `prompts/prompt_text/plan_mode/plan_mode.system.md` → hardcoded fallback |
-| `turbo` | Turbo mode (when the chat-mode picker is set to Turbo, `factory/build.py` **replaces** the assembled main system prompt with this one). The tool set is admin-configurable via Config "System Config → Turbo" (`turbo.mcp_server_ids`, defaulting to internet search / web fetch / KB retrieval, **independent of catalog enable/disable state**); explicitly summoned skills / @sub-agents / plugins may join per turn (`turbo.manual_invoke_enable`); the react-iteration cap is configurable (`turbo.max_iters`, default 4). The single source of truth is `prompt_version_service.render_turbo_system_prompt()` | active `turbo` DB version → `prompts/prompt_text/turbo/turbo.system.md` → hardcoded fallback |
-| `intent_router` | User intent recognition (the strategy text appended to the end of the main request when the intent router, `mode_slug=auto`, recognizes a turn: decision principles plus the "smart keep" principle). The candidate list, current mode and JSON-only requirement are appended at runtime by `core/chat/mode_route_decision.py` | active `intent_router` DB version → `prompts/prompt_text/intent_router/intent_router.system.md` |
-| `evaluation_gate` | Answer evaluation gate (when the evaluation gate is on, the principles for deciding after each answer whether to ask the user to rate it). The annotations of already rated / gated answers and the JSON-only requirement are appended at runtime by `core/chat/evaluation_gate.py` | active `evaluation_gate` DB version → `prompts/prompt_text/evaluation_gate/evaluation_gate.system.md` |
+| `turbo` | Turbo mode (when the chat-mode picker is set to Turbo, `core/agent/assembly/` **replaces** the assembled main system prompt with this one). The tool set is admin-configurable via Config "System Config → Turbo" (`turbo.mcp_server_ids`, defaulting to internet search / web fetch / KB retrieval, **independent of catalog enable/disable state**); explicitly summoned skills / @sub-agents / plugins may join per turn (`turbo.manual_invoke_enable`); the react-iteration cap is configurable (`turbo.max_iters`, default 4). The single source of truth is `prompt_version_service.render_turbo_system_prompt()` | active `turbo` DB version → `prompts/prompt_text/turbo/turbo.system.md` → hardcoded fallback |
+| `intent_router` | User intent recognition (the strategy text appended to the end of the main request when the intent router, `mode_slug=auto`, recognizes a turn: decision principles plus the "smart keep" principle). The candidate list, current mode and JSON-only requirement are appended at runtime by `core/chat/modes/route_decision.py` | active `intent_router` DB version → `prompts/prompt_text/intent_router/intent_router.system.md` |
+| `evaluation_gate` | Answer evaluation gate (when the evaluation gate is on, the principles for deciding after each answer whether to ask the user to rate it). The annotations of already rated / gated answers and the JSON-only requirement are appended at runtime by `core/chat/evaluation/gate.py` | active `evaluation_gate` DB version → `prompts/prompt_text/evaluation_gate/evaluation_gate.system.md` |
 | `automation_task` | Scheduled tasks (appended together with the `list_task_history` tool when the main agent runs a scheduled trigger; user follow-ups, sub-agents and loop tasks do not get it) | active `automation_task` DB version → `prompts/prompt_text/automation_task/automation_task.system.md` |
 
 Sub-agents do not use the full pool assembly: `prompt_runtime.py::build_subagent_system_prompt()` builds around the user-defined `system_prompt`, reusing the `20_tools_policy` / `65_citations` / `60_format` parts from the active version (or files). See [Chat & Agent Orchestration](chat.md).
@@ -155,12 +155,12 @@ The same flow works for offline production (image-pack delivery, persistent DB v
 | Runtime assembly + caching | `src/backend/prompts/prompt_runtime.py` |
 | Providers (filesystem/inline/minimal) | `src/backend/prompts/provider.py` |
 | Config (provider/parts/PROMPT_DIR) | `src/backend/prompts/prompt_config.py`, `prompts/config/default.json` |
-| Version pool service | `src/backend/core/llm/prompt_versions.py`, `core/llm/prompt_storage.py` |
-| Save merging | `src/backend/core/llm/prompt_merge.py` |
-| Version pool table models | `src/backend/core/db/models/prompt_pool.py` |
-| Legacy document → rows conversion | `src/backend/core/db/prompt_pool_upgrade.py`, migration `alembic/versions/promptpool01_prompt_pool_rows.py` (CE: `ce_0055_prompt_pool_rows.py`) |
+| Version pool service | `src/backend/core/agent/prompt_pool/versions.py`, `core/agent/prompt_pool/storage.py` |
+| Save merging | `src/backend/core/agent/prompt_pool/merge.py` |
+| Version pool table models | `src/backend/core/foundation/db/models/prompt_pool.py` |
+| Legacy document → rows conversion | `src/backend/core/foundation/db/upgrades/prompt_pool_upgrade.py`, migration `alembic/versions/promptpool01_prompt_pool_rows.py` (CE: `ce_0055_prompt_pool_rows.py`) |
 | Console routes | `src/backend/api/routes/v1/prompt_management.py` |
-| Migration endpoints (export/import) | `src/backend/api/routes/v1/content.py`, `core/files/content/content_blocks.py` |
+| Migration endpoints (export/import) | `src/backend/api/routes/v1/content.py`, `core/workspace/site_content/snapshots.py` |
 | System prompt fallback files | `src/backend/prompts/prompt_text/default/system/` |
 | Scenario prompt fallbacks | `src/backend/prompts/prompt_text/{code_exec,distillation,plan_mode,turbo}/` |
 | Dynamic sections | `src/backend/prompts/kb_lite_section.py`, `prompts/project_section.py` |

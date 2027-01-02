@@ -10,9 +10,13 @@ from dataclasses import dataclass
 from typing import Collection, List, Optional
 
 from core.capabilities.constants import LOCAL_PROFILE
-from core.capabilities.plugins.runtime import models as plugin_runtime_models
-from core.capabilities.plugins.runtime import resolution as plugin_resolution
-from core.harness.capability_errors import CapabilityError, IntegrityFailed, PackageMissing
+from core.capabilities.plugins.progressive_loading import models as plugin_runtime_models
+from core.capabilities.plugins.progressive_loading import resolution as plugin_resolution
+from core.foundation.harness.capability_errors import (
+    CapabilityError,
+    IntegrityFailed,
+    PackageMissing,
+)
 from features.desktop.bridge import bundles as desktop_cloud_bundles
 from features.desktop.bridge import identity as bridge_identity
 from features.desktop.capabilities import device_catalog, registry, skill_account, skills

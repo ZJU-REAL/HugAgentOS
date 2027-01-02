@@ -1,6 +1,6 @@
 """Community custom sub-agent service."""
 
-from core.capabilities.agents.base import UserAgentBaseService
+from core.capabilities.agents.service import UserAgentBaseService
 
 UserAgentService = UserAgentBaseService
 

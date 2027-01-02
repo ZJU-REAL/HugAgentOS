@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from core.infra import change_signal
+from core.foundation.infra import change_signal
 
 
 @pytest.mark.asyncio

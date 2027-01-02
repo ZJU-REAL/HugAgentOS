@@ -7,12 +7,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.models import api_protocol_backfill as backfill
-from core.models import reasoning_fields
+from core.models.probing import backfill, reasoning_field, thinking_off
 from core.models import repository as model_repository
-from core.models import thinking_off
 from core.models.constants import PROTOCOL_CHAT, PROTOCOL_RESPONSES
-from core.models.providers import protocol_probe
+from core.models.probing import protocol_probe
 from tests.db_support import share_factory
 
 CHAT = {"api_protocol": PROTOCOL_CHAT}
@@ -62,14 +60,14 @@ def harness(monkeypatch):
         found = verdict(model_name)
         return protocol_probe.ProtocolProbeResult(protocol=found or "", status_code=400 if found else 0)
 
-    async def field(*, model_name, **_kw):
-        return verdict(model_name)
+    async def field(target):
+        return verdict(target.model_name)
 
     async def control(endpoint, **_kw):
         return verdict(endpoint.model_name)
 
     monkeypatch.setattr(protocol_probe, "detect_api_protocol", protocol)
-    monkeypatch.setattr(reasoning_fields, "probe_chat_reasoning_field", field)
+    monkeypatch.setattr(reasoning_field, "probe_chat_reasoning_field", field)
     monkeypatch.setattr(thinking_off, "probe_thinking_off", control)
     return state
 

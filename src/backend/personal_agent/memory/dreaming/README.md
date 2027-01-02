@@ -16,7 +16,7 @@
 
 ## 模型与工具
 
-- `loop.run` 直接调 AgentScope 的 chat model（`core.models.chat_models.build_model_for_mode`，fast 模式、不流式），不经过 agent factory：Dreaming 不需要技能、MCP、沙箱和审批，只要 5 个自己的文件工具。
+- `loop.run` 直接调 AgentScope 的 chat model（`core.models.chat.factory.build_model_for_mode`，fast 模式、不流式），不经过 agent factory：Dreaming 不需要技能、MCP、沙箱和审批，只要 5 个自己的文件工具。
 - 模型用 `config["dreaming"]["model_provider_id"]`（可选的便宜模型），没有就用智能体自己的 `model_provider_id`，再没有就是平台默认。
 - `tools.Toolbox`：`read` / `write` / `edit` / `glob` / `grep`，只能碰 `memory/`；来源是内存里的只读虚拟文件 `sources/<n>.txt`，不写进工作区。写入一律走 `memory.store`，analyzer 带来源 id（writer=ANALYZER），organizer 可以留占位、重写索引（writer=ORGANIZER）。没有删除、网络和 shell。
 - 提示词在 `memory/prompts/analyzer.system.md`、`organizer.system.md`，改写自 Anthropic 的 knowledge-wiki 与 memory_distill 示例。

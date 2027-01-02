@@ -18,7 +18,7 @@ import { proxyHandler } from './transport.ts';
 import { resourceUpgrade } from './websocket.ts';
 import { rejectUpgrade } from '../util/ws.ts';
 import { zoomDelta } from '../windows/zoom-steps.ts';
-import { HTML_TYPE, PROXY_DEFAULT_TUNING, RESOURCE_STREAM } from '../constants.ts';
+import { FRAME_ANCESTORS_SELF, HTML_TYPE, PROXY_DEFAULT_TUNING, RESOURCE_STREAM } from '../constants.ts';
 
 type Route = { method: 'GET' | 'POST'; handle: (req: http.IncomingMessage, res: http.ServerResponse, url: URL) => void | Promise<void> };
 
@@ -29,7 +29,11 @@ function requestUrl(req: http.IncomingMessage): URL | null {
 
 function sendHtml(req: http.IncomingMessage, res: http.ServerResponse, html: string): void {
   const body = Buffer.from(html);
-  res.writeHead(200, { 'content-type': HTML_TYPE, 'content-length': body.length });
+  res.writeHead(200, {
+    'content-type': HTML_TYPE,
+    'content-length': body.length,
+    'content-security-policy': FRAME_ANCESTORS_SELF,
+  });
   res.end(req.method === 'HEAD' ? undefined : body);
 }
 

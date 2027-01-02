@@ -5,8 +5,8 @@ import time
 
 import pytest
 
-from core.config import local_mode
-from core.infra import dns_cache
+from core.foundation.config import local_mode
+from core.foundation.infra.network import dns_cache
 
 
 @pytest.fixture(autouse=True)

@@ -8,9 +8,9 @@ from core.capabilities.constants import SKILL_MD_NAME
 from core.capabilities.skills import installation as package_installation
 from core.capabilities.skills.binary_files import is_binary_value, pack_directory
 from core.capabilities.skills.deps.detector import detect_dependencies
-from core.capabilities.skills.registry import load_skill_metadata_from_str
+from core.capabilities.skills.skill_spec import load_skill_metadata_from_str
 from core.capabilities.skills.store import write as skill_store
-from core.infra.exceptions import BadRequestError, ResourceNotFoundError
+from core.foundation.infra.exceptions import BadRequestError, ResourceNotFoundError
 from core.ontology.build_validator import ensure_ontology_build_valid
 from features.marketplace import constants, skill_metadata
 from features.marketplace.constants import MANIFEST_NAME, REQUIRED_SECRETS_SNAPSHOT

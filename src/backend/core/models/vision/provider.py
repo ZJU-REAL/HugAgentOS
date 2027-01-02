@@ -9,10 +9,9 @@ import time
 from dataclasses import dataclass
 from typing import Any, Optional
 
-import httpx
-
-from core.harness.usage import AttemptUsage, attempt_status_for_exception
+from core.foundation.harness.usage import AttemptUsage, attempt_status_for_exception
 from core.models.config import ResolvedModelConfig
+from core.models.http_clients import bearer_headers, post_once
 from core.models.providers.registry import get_spec
 from core.models.usage import record_external_model_attempt
 from core.models.vision.prompt import JSON_TEMPLATE_INSTRUCTION
@@ -156,9 +155,7 @@ class VisionProvider:
         elif mode == MODE_JSON_OBJECT:
             payload["response_format"] = {"type": "json_object"}
 
-        headers = {"Content-Type": "application/json"}
-        if self.cfg.api_key:
-            headers["Authorization"] = f"Bearer {self.cfg.api_key}"
+        headers = bearer_headers(self.cfg.api_key)
         url = f"{self.base_url}/chat/completions"
         if self.cfg.provider == "azure_openai":
             extra = self.cfg.provider_extra or {}
@@ -230,8 +227,7 @@ class VisionProvider:
 
     @staticmethod
     async def _post_json(url: str, headers: dict[str, str], payload: dict[str, Any], timeout: float) -> dict[str, Any]:
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            response = await client.post(url, headers=headers, json=payload)
+        response = await post_once(url, headers=headers, json=payload, timeout=timeout)
         if response.status_code >= 400:
             raise RuntimeError(f"HTTP {response.status_code}: {response.text[:400]}")
         return response.json()

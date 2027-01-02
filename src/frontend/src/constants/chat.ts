@@ -17,14 +17,14 @@ export const CHAT_REFERENCE_MIME = 'application/x-hugagent-chat';
 /** 建站插件的 slug；对应后端 src/backend/core/capabilities/constants.py 的 DEFAULT_BOOTSTRAP_PLUGIN_SLUGS 中的 "sites"。 消费方：stores/chatModeActions、stores/chatStore。 */
 export const SITES_PLUGIN_SLUG = 'sites';
 
-/** Labels shared by the chat card and the task monitor (one place to add or retire an option). 用户评价结论的显示名；取值对应后端 core/chat/evaluation.py。 消费方：api/evaluation、constants/taskMonitor。 */
+/** Labels shared by the chat card and the task monitor (one place to add or retire an option). 用户评价结论的显示名；取值对应后端 core/chat/evaluation/feedback.py。 消费方：api/evaluation、constants/taskMonitor。 */
 export const EVALUATION_VERDICT_LABEL: Record<EvaluationVerdict, string> = {
   adopt: t('满意'),
   revise: t('需修改'),
   reject: t('不满意'),
 };
 
-/** 评价卡片当前可选的「不满意原因」；取值对应后端 core/chat/evaluation.py 的原因表。 消费方：api/evaluation。 */
+/** 评价卡片当前可选的「不满意原因」；取值对应后端 core/chat/evaluation/feedback.py 的原因表。 消费方：api/evaluation。 */
 export const CURRENT_REASON_LABEL: Record<EvaluationReason, string> = {
   accuracy: t('模型回答不准确'),
   source: t('数据获取来源不准确'),
@@ -46,7 +46,7 @@ export const EVALUATION_REASON_LABEL: Record<StoredEvaluationReason, string> = {
 export const EVALUATION_REASONS = Object.keys(CURRENT_REASON_LABEL) as EvaluationReason[];
 
 // Category → display label + accent colour (aligned with design tokens).
-// 上下文用量的分类和颜色；key 对应后端 core/llm/context/usage.py 的 BREAKDOWN_KEYS。 消费方：chat/ContextGauge、monitor/RunMonitorRail。
+// 上下文用量的分类和颜色；key 对应后端 core/agent/context/budget/usage.py 的 BREAKDOWN_KEYS。 消费方：chat/ContextGauge、monitor/RunMonitorRail。
 export const CONTEXT_CATEGORIES: Array<{ key: keyof ContextBreakdown; label: string; color: string }> = [
   { key: 'messages', label: '对话消息', color: 'var(--color-primary)' },
   { key: 'tools', label: '工具调用', color: 'var(--color-tint-purple)' },
@@ -91,7 +91,7 @@ export const CHAT_MODE_DEFAULTS = {
 /** 输入框斜杠命令「初始化项目」的 id。 消费方：chat/useComposerSuggestions。 */
 export const PROJECT_INIT_COMMAND_ID = 'project-init';
 
-/** 发给后端的命令原文（后端 core/services/project_init.py 的 INIT_COMMANDS 与之对应）。 消费方：chat/useComposerSuggestions、utils/projectCommands。 */
+/** 发给后端的命令原文（后端 core/chat/admission/project_init.py 的 INIT_COMMANDS 与之对应）。 消费方：chat/useComposerSuggestions、utils/projectCommands。 */
 export const PROJECT_INIT_COMMAND_MESSAGE = '/init';
 
 /** Selector for every element `headingLevel` may recognise. 消费方：canvas/outline/domOutline、canvas/selection/canvasLocator。 */

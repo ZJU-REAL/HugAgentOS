@@ -2,10 +2,10 @@
 
 import pytest
 from core.models import repository as model_repository
-from core.db.models import UserShadow
-from core.infra.exceptions import BadRequestError
+from core.foundation.db.models import UserShadow
+from core.foundation.infra.exceptions import BadRequestError
 from core.memory.settings import MemorySettingsService
-from core.auth.users import UserService
+from core.foundation.auth.accounts.users import UserService
 
 
 def _create_user(db_session, *, extra_data=None) -> UserShadow:

@@ -12,7 +12,7 @@ from core.evolution.constants import (
     ROLLED_BACK,
     SHADOW,
 )
-from core.evolution.cycle import release as R
+from core.evolution.release import stages as R
 
 _STAGES = (DRAFT, REPLAY_PASSED, SHADOW, CANARY, ACTIVE, RETIRED, REJECTED, ROLLED_BACK)
 
@@ -35,9 +35,7 @@ def test_only_the_declared_stage_transitions_are_legal():
         (ACTIVE, ROLLED_BACK),
         (RETIRED, ROLLED_BACK),  # undoing a retirement
     }
-    with pytest.raises(R.ReleaseError) as e:
-        R.assert_transition(DRAFT, ACTIVE)
-    assert e.value.code == "illegal_transition"
+    assert not R.is_legal_transition(DRAFT, ACTIVE)
 
 
 _FULL_CHAIN = ["replay", "shadow", "canary", "human_approval"]

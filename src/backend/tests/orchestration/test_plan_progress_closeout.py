@@ -4,7 +4,7 @@
 """
 
 import pytest
-from core.db.models import ChatSession, Job
+from core.foundation.db.models import ChatSession, Job
 from sqlalchemy.orm import sessionmaker
 from tests.db_support import memory_engine, share_factory
 
@@ -26,7 +26,7 @@ def db_session(monkeypatch):
     Session = sessionmaker(bind=engine)
     share_factory(monkeypatch, Session)
 
-    import core.chat.plan_progress as pp_mod
+    import core.chat.plans.progress as pp_mod
 
     monkeypatch.setattr(pp_mod, "SessionLocal", Session, raising=False)
 
@@ -38,7 +38,11 @@ def db_session(monkeypatch):
 
 def test_settle_does_not_fake_completion(db_session):
     """收尾只表示"没有下一轮了"，绝不能把没做的步骤改成 completed。"""
-    from core.chat.plan_progress import load_plan_progress, save_plan_progress, settle_plan_progress
+    from core.chat.plans.progress import (
+        load_plan_progress,
+        save_plan_progress,
+        settle_plan_progress,
+    )
 
     save_plan_progress("chat_1", PLAN_5)
     settle_plan_progress("chat_1")
@@ -55,16 +59,18 @@ def test_settle_does_not_fake_completion(db_session):
 
 def test_new_user_turn_clears_the_plan(db_session):
     """用户开了新一轮 → 上一段任务的计划栏作废，不该在新任务上空转。"""
-    from core.chat.plan_progress import clear_plan_progress, load_plan_progress, save_plan_progress
+    from core.chat.plans.progress import clear_plan_progress, load_plan_progress, save_plan_progress
 
     save_plan_progress("chat_1", PLAN_5)
-    clear_plan_progress("chat_1")
+    with db_session() as db:
+        clear_plan_progress(db, "chat_1")
+        db.commit()
     assert load_plan_progress("chat_1") is None
 
 
 def test_live_job_blocks_settling(db_session):
     """作业还在后台跑 → 本轮结束不收尾（交付轮还会来更新它）。"""
-    from core.chat.plan_progress import chat_has_live_job
+    from core.chat.plans.progress import chat_has_live_job
 
     assert chat_has_live_job("chat_1") is False
     with db_session() as db:
@@ -91,15 +97,17 @@ def test_live_job_blocks_settling(db_session):
 
 def test_finish_wake_prompt_reads_the_checklist_back(db_session):
     """终态唤醒必须把清单原样念给模型，并把收尾排在交付之前。"""
-    from core.chat.plan_progress import save_plan_progress
-    from core.chat.runtime.job_wakeup import _wake_prompt
-    from core.db.models import Job as JobModel
+    from core.chat.plans.progress import save_plan_progress
+    from core.chat.worker.job_wakeup import _wake_prompt
+    from core.foundation.db.models import Job as JobModel
 
     save_plan_progress("chat_1", PLAN_5)
-    from core.chat.plan_progress import load_plan_progress
+    from core.chat.plans.progress import load_plan_progress
 
     job = JobModel(job_id="job_1", name="问答记录分类", status="completed")
-    prompt = _wake_prompt(job, {"total": 265, "done": 265, "remaining": 0}, load_plan_progress("chat_1"))
+    prompt = _wake_prompt(
+        job, {"total": 265, "done": 265, "remaining": 0}, load_plan_progress("chat_1")
+    )
 
     assert "update_plan" in prompt
     assert "跑批量作业" in prompt and "in_progress" in prompt, "清单没念出来，模型只能凭记忆重建"

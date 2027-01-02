@@ -13,6 +13,7 @@ import copy
 import hashlib
 import json
 from typing import Any, Dict, List, Optional
+
 from core.capabilities.constants import EXECUTOR_META_KEY, SKILL_MD_NAME
 
 CAPABILITY_MANIFEST_VERSION = 2

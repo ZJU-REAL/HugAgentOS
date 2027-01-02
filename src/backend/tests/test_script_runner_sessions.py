@@ -4,14 +4,14 @@ import asyncio
 import base64
 
 import pytest
-from core.sandbox.runner import server
+from core.workspace.sandbox.runner import server
 from fastapi import HTTPException
 from tests.sandbox.runner_client import run_runner
 
 
 @pytest.fixture(autouse=True)
 def _workspace(monkeypatch, tmp_path):
-    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path))
+    monkeypatch.setattr("core.workspace.sandbox.path_rules.paths.WORKSPACE", str(tmp_path))
     return tmp_path
 
 

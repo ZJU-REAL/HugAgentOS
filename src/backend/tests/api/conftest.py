@@ -3,13 +3,13 @@ import httpx
 import pytest
 from sqlalchemy.orm import sessionmaker
 
-import core.auth.users as chat_services_UserService_module
+import core.foundation.auth.accounts.users as chat_services_UserService_module
 import core.chat.context as chat_context
-import core.chat.operations.agent_targets as chat_agent_targets
-import core.chat.operations.request_context as chat_request_context
-import core.chat.operations.session_context as chat_session_context
-from core.auth.backend import UserContext
-from core.db.models import ChatCompactionState, ChatMessage, ChatRun, ChatSession, TaskNumberCounter, UserShadow
+import core.chat.admission.agent_targets as chat_agent_targets
+import core.chat.admission.request_context as chat_request_context
+import core.chat.admission.session_context as chat_session_context
+from core.foundation.auth.backend import UserContext
+from core.foundation.db.models import ChatCompactionState, ChatMessage, ChatRun, ChatSession, TaskNumberCounter, UserShadow
 from tests.db_support import file_engine
 
 
@@ -64,7 +64,7 @@ def patch_common_chat_route(monkeypatch) -> None:
     monkeypatch.setattr(chat_session_context, "ensure_main_model_configured", lambda: None)
     monkeypatch.setattr(
         chat_agent_targets,
-        "_resolve_chat_agent_targets",
+        "resolve_chat_agent_targets",
         lambda _db, request, _user_id: (request, None, request.message, None),
     )
     monkeypatch.setattr(chat_session_context, "resolve_selected_model_provider_id", lambda *_args: None)
@@ -74,18 +74,18 @@ def patch_common_chat_route(monkeypatch) -> None:
         lambda request, _: request.model_name,
     )
     monkeypatch.setattr(chat_context, "resolve_enabled_capabilities", lambda *_args: (None, None, None))
-    monkeypatch.setattr(chat_session_context, "_ensure_chat_session", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(chat_session_context, "ensure_chat_session", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(chat_request_context, "build_ctx", lambda *_args, **_kwargs: {})
-    monkeypatch.setattr(chat_request_context, "_build_user_extra_data", lambda *_args: {})
+    monkeypatch.setattr(chat_request_context, "build_user_extra_data", lambda *_args: {})
 
 
 def allow_api_keys(monkeypatch) -> None:
     """Every account may use API keys; stored key material is a marker, not a ciphertext."""
     monkeypatch.setattr(
-        "core.auth.capabilities.resolve_user_capabilities", lambda *_: {"can_use_api_key": True}
+        "core.foundation.auth.capabilities.resolve_user_capabilities", lambda *_: {"can_use_api_key": True}
     )
-    monkeypatch.setattr("core.infra.crypto.encrypt_secret", lambda _: "test-ciphertext")
-    monkeypatch.setattr("core.infra.crypto.decrypt_secret", lambda _: "test-only-secret")
+    monkeypatch.setattr("core.foundation.infra.crypto.encrypt_secret", lambda _: "test-ciphertext")
+    monkeypatch.setattr("core.foundation.infra.crypto.decrypt_secret", lambda _: "test-only-secret")
 
 
 def http_client(app):

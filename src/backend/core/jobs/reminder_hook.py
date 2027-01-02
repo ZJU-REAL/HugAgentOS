@@ -1,8 +1,13 @@
 """Job-ledger reminder contributed by the execution host."""
 import asyncio
 from typing import Optional
-from core.harness.hooks import Decision, FailureMode, HookSpec, HookStage
-from core.llm.constants import KIND_REMINDER
+
+import core.foundation.db.engine as db_engine
+from core.foundation.db.models import Job
+from core.foundation.harness.constants import KIND_REMINDER
+from core.foundation.harness.hooks import Decision, FailureMode, HookSpec, HookStage
+from core.foundation.infra import change_signal
+from core.jobs.store import JobService
 
 
 class JobLedgerHook:
@@ -17,11 +22,7 @@ class JobLedgerHook:
         self._gate = None  # settled at the version the ledger was last found settled at
 
     def _ledger_lines(self) -> list[str]:
-        from core.db.engine import SessionLocal
-        from core.db.models import Job
-        from core.jobs.store import JobService
-
-        with SessionLocal() as db:
+        with db_engine.SessionLocal() as db:
             jobs = (
                 db.query(Job)
                 .filter(Job.chat_id == self._chat_id, Job.user_id == self._user_id)
@@ -51,7 +52,6 @@ class JobLedgerHook:
         if not self._chat_id:
             return
         if self._gate is None:
-            from core.infra import change_signal
             self._gate = change_signal.Gate(change_signal.job_ledger_key(self._user_id, self._chat_id))
         version = self._gate.moved()
         if version is None:

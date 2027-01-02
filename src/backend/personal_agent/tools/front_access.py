@@ -5,8 +5,8 @@ as far as the turn's Grants go."""
 
 from contextlib import contextmanager
 
-from core.db.engine import SessionLocal
-from core.db.models import ChatMessage
+from core.foundation.db.engine import SessionLocal
+from core.foundation.db.models import ChatMessage
 from personal_agent.context import AgentContext
 
 

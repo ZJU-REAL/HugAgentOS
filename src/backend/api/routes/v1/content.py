@@ -12,12 +12,12 @@ from pathlib import Path
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
-from core.files.content.content_blocks_constants import DEFAULT_APP_CONFIG
-from core.files.constants import DOCS_BLOCK_MAP
-from core.files.content.branding import normalize_app_config
-from core.db.engine import get_db
-from core.db.models import ContentBlock
-from core.infra.responses import success_response
+from core.workspace.site_content.constants import DEFAULT_APP_CONFIG
+from core.workspace.site_content.constants import DOCS_BLOCK_MAP
+from core.workspace.site_content.branding import normalize_app_config
+from core.foundation.db.engine import get_db
+from core.foundation.db.models import ContentBlock
+from core.foundation.infra.responses import success_response
 
 router = APIRouter(prefix="/v1/content", tags=["Content"])
 

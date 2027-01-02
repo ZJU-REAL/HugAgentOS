@@ -1,9 +1,9 @@
 """Dispatch only never-started Plan/Loop runs, using their accepted arguments."""
 
 import asyncio
-from core.db import engine
-from core.db.models import ChatRun
-from core.runs import runtime
+from core.foundation.db import engine
+from core.foundation.db.models import ChatRun
+import core.runs.tasks as tasks
 
 
 def _arguments(run_id):
@@ -27,7 +27,7 @@ async def dispatch_pending(run):
     args = await asyncio.to_thread(_arguments, run.run_id)
     if args is None:
         return False
-    runtime.register_run_task(
+    tasks.register_run_task(
         run.run_id,
         worker(run_id=run.run_id, chat_id=run.chat_id, user_id=run.user_id,
                message_id=run.message_id, **args),

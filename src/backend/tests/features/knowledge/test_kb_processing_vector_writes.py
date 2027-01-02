@@ -6,8 +6,8 @@ import time
 
 import pytest
 
-from core.infra.time import utc_now
-from core.models import embedding as vector_embedding
+from core.foundation.infra.time import utc_now
+from core.models.retrieval import embedding as vector_embedding
 from features.knowledge import (
     enrichment,
     index_queue,
@@ -153,7 +153,7 @@ def test_enrichment_runs_in_parallel_but_bounded_and_keeps_chunk_order(monkeypat
 def test_a_rate_limited_enrichment_call_is_retried(monkeypatch):
     import requests
 
-    from core.models.completions import single_turn
+    from core.models.completions import endpoint as completions
 
     class Reply:
         def __init__(self, status_code):
@@ -169,8 +169,8 @@ def test_a_rate_limited_enrichment_call_is_retried(monkeypatch):
     replies = [Reply(429), Reply(200)]
     monkeypatch.setattr(enrichment.time, "sleep", lambda _s: None)
     monkeypatch.setattr(requests, "post", lambda *a, **k: replies.pop(0))
-    endpoint = single_turn.Endpoint(base_url="http://m", api_key="k", model_name="m")
+    endpoint = completions.Endpoint(base_url="http://m", api_key="k", model_name="m")
     monkeypatch.setattr(enrichment, "resolve_main_endpoint", lambda: endpoint)
-    monkeypatch.setattr(single_turn, "build_request", lambda *a, **k: ("http://m", {}, {}))
-    monkeypatch.setattr(single_turn, "parse_response", lambda *a: single_turn.Completion(text="甲,乙", usage={}))
+    monkeypatch.setattr(completions, "build_request", lambda *a, **k: ("http://m", {}, {}))
+    monkeypatch.setattr(completions, "parse_response", lambda *a: completions.Completion(text="甲,乙", usage={}))
     assert enrichment.extract_keywords_llm("正文", 2) == ["甲", "乙"]

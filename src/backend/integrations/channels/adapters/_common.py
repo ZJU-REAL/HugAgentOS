@@ -8,9 +8,9 @@ import time
 from typing import Any, Awaitable, Callable, Dict, Optional
 
 import httpx
-from core.infra.crypto import decrypt_secret
+from core.foundation.infra.crypto import decrypt_secret
+from core.foundation.infra.network.outbound_http import tls_context
 from integrations.channels.protocol import SendResult, chunk_text
-from integrations.http_client import tls_context
 
 logger = logging.getLogger(__name__)
 

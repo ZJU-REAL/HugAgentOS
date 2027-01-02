@@ -9,7 +9,7 @@ Create Date: 2026-12-26
 
 from alembic import op
 
-from core.db.concurrent_indexes import create_indexes, drop_indexes
+from core.foundation.db.upgrades.concurrent_indexes import create_indexes, drop_indexes
 
 revision = "ce_dbfixindex01"
 down_revision = "ce_fixknowledge01"

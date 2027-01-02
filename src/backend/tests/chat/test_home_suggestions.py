@@ -8,13 +8,13 @@ from types import SimpleNamespace
 import pytest
 from api.middleware.error_handler import setup_error_handlers
 from api.routes.v1.home_suggestions import router
-from core.auth.backend import get_current_user
-from core.chat import home_suggestions as hs
-from core.db import engine as db_engine
-from core.db.engine import get_db
-from core.db.models import ChatMessage, ChatRun, ChatSession, ContentBlock, UserShadow
-from core.infra.time import utc_now
-from core.models.completions.single_turn import Completion
+from core.chat.suggestions import home as hs
+from core.foundation.auth.backend import get_current_user
+from core.foundation.db import engine as db_engine
+from core.foundation.db.engine import get_db
+from core.foundation.db.models import ChatMessage, ChatRun, ChatSession, ContentBlock, UserShadow
+from core.foundation.infra.time import utc_now
+from core.models.completions.endpoint import Completion
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from orchestration.workers import home_suggestions_scheduler as scheduler
@@ -48,7 +48,7 @@ def model(monkeypatch):
         return Completion(text=reply, usage={})
 
     monkeypatch.setattr(hs, "complete", complete)
-    monkeypatch.setattr(hs, "_resolve_followup_endpoint", lambda: object())
+    monkeypatch.setattr(hs, "resolve_followup_endpoint", lambda: object())
     return state
 
 
@@ -121,7 +121,7 @@ def test_a_user_only_sees_their_own(db):
 
 
 def test_login_is_required(db, monkeypatch):
-    monkeypatch.setattr("core.auth.backend._auth_mode", lambda: "session")
+    monkeypatch.setattr("core.foundation.auth.login.account_identity.auth_mode", lambda: "session")
     assert client(db, user_id=None).get("/v1/home-suggestions").status_code == 401
 
 

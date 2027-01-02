@@ -5,7 +5,7 @@ from typing import List, Literal, Optional
 from core.chat.schemas import ChatMode
 
 from pydantic import BaseModel, Field, field_validator
-from core.llm.constants import MAX_USER_QUESTIONS
+from core.agent.constants import MAX_USER_QUESTIONS
 from core.chat.constants import MESSAGE_CONTENT_MAX
 
 
@@ -26,6 +26,9 @@ class UpdateChatRequest(BaseModel):
     pinned: Optional[bool] = Field(None, description="Pin status")
     favorite: Optional[bool] = Field(None, description="Favorite status")
     metadata: Optional[dict] = Field(None, description="Additional metadata")
+    project_id: Optional[str] = Field(
+        None, max_length=64, description="Move the chat to this project; an explicit null takes it out"
+    )
 
 
 class UpdateSidebarOrderRequest(BaseModel):
@@ -110,7 +113,7 @@ class FileConfirmBody(BaseModel):
 class SteerChatRunRequest(BaseModel):
     steer_id: str = Field(..., min_length=1, max_length=64, description="前端待发送卡片 ID")
     # Bounded by chat_steer_queue.message (CHECK length <= 10000, see
-    # core/chat/steer_queue.py); raising it needs a schema migration first.
+    # core/chat/steering/queue.py); raising it needs a schema migration first.
     message: str = Field(..., min_length=1, max_length=10000, description="追加给当前 run 的指令")
     delivery_mode: Literal["steer", "followUp", "nextRun"] = "steer"
     replace_latest: bool = True

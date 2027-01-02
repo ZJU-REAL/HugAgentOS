@@ -6,10 +6,10 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import text
 
-from core.db.models import Artifact, ContentBlock, UserShadow
-from core.files.storage import get_storage
-from core.infra.ephemeral import LocalEphemeralState
-from core.infra.time import utc_now
+from core.foundation.db.models import Artifact, ContentBlock, UserShadow
+from core.workspace.files.storage import get_storage
+from core.foundation.infra.ephemeral import LocalEphemeralState
+from core.foundation.infra.time import utc_now
 from features.workbench import diagnostics, directory_revision, plugin_revisions, revocation_sweep
 from features.workbench.api import workbench_events
 from features.workbench.migration import apply, inventory, rollback

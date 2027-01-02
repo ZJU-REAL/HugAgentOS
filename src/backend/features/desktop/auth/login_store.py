@@ -7,8 +7,8 @@ import time
 
 from redis.exceptions import WatchError
 
-from core.config.settings import settings
-from core.infra.redis import get_redis
+from core.foundation.config.settings import settings
+from core.foundation.infra.redis import get_redis
 from features.desktop.constants import POLL_INTERVAL
 
 TTL_SECONDS = 300

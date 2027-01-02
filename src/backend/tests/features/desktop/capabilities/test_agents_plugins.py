@@ -19,7 +19,7 @@ from core.capabilities.manifest_protocol import (
     validate_entity_manifest,
 )
 from core.capabilities.reference import profile_id
-from core.db.models import InstalledPlugin, UserAgent, UserShadow
+from core.foundation.db.models import InstalledPlugin, UserAgent, UserShadow
 from features.desktop.bridge import bundles, identity as bridge_identity
 from features.desktop.capabilities import agents as caps_agents, registry, store
 from features.desktop.capabilities.dependency import Context
@@ -65,7 +65,7 @@ def cloud_db(tmp_path, monkeypatch):
     factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
     monkeypatch.setattr(entities, "SessionLocal", factory)
     monkeypatch.setattr(
-        "core.capabilities.plugins.management.admin_config._has_admin_config_for_slug", lambda slug: False
+        "core.capabilities.plugins.management.admin_config.declares_admin_config", lambda slug: False
     )
     with factory() as db:
         db.add(UserShadow(user_id="cloud-u", username="c"))

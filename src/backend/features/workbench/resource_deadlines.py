@@ -4,8 +4,8 @@ import json
 from fastapi import HTTPException
 from features.workbench.coordination import runtime
 from features.workbench import activity, origin
-from core.capabilities.plugins.resources.deadlines import provider_for
-from core.capabilities.plugins.resources.owners import runtime_session
+from core.capabilities.plugin_resources.workers.deadlines import provider_for
+from core.capabilities.plugin_resources.owners import runtime_session
 
 def invalidate(db, row):
     rid, user = row.resource_id, row.user_id
@@ -23,7 +23,7 @@ def invalidate(db, row):
     activity.save(db, user, current)  # Retain the exact charged cleanup reservation.
 
 def _arming(db, resource_id, require_background):
-    from core.capabilities.plugins.resources import store
+    from core.capabilities.plugin_resources import store
     row = db.get(store.PluginResource, resource_id)
     if row is None or row.application_key is None or row.chat_id is not None:
         return None  # Ordinary chat resources retain their existing lifetime.
@@ -70,12 +70,12 @@ def _arming(db, resource_id, require_background):
     }
 
 def _invalidate(db, resource_id):
-    from core.capabilities.plugins.resources import store
+    from core.capabilities.plugin_resources import store
     invalidate(db, db.get(store.PluginResource, resource_id))
 
 async def arm(resource_id, *, require_background=False):
     """Hand the lease deadline to the runner; revoke the lease if delivery is uncertain."""
-    from core.db.threads import run_in_session
+    from core.foundation.db.threads import run_in_session
     timer = await run_in_session(_arming, resource_id, require_background)
     if timer is None:
         return

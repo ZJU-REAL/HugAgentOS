@@ -5,8 +5,8 @@ from __future__ import annotations
 import pytest
 from core.capabilities.constants import KIND_PLUGIN, KIND_SKILL
 from core.capabilities.reference import cloud_ref, profile_id
-from core.db.engine import get_db
-from core.db.models import AdminSkill
+from core.foundation.db.engine import get_db
+from core.foundation.db.models import AdminSkill
 from features.desktop import plugin_resolution as desktop_plugin_resolution
 from features.desktop.bridge import identity as bridge_identity
 from features.desktop.capabilities import device_catalog, plugins, registry, skill_account, skill_candidates

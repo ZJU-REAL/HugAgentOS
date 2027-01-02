@@ -18,19 +18,19 @@ def _reload_with_env(monkeypatch, provider_module, env):
         monkeypatch.setenv(k, v)
     # settings.py loads the project's .env by itself, which would leak deployment config.
     monkeypatch.setattr(dotenv, "dotenv_values", lambda *a, **k: {})
-    names = ("core.config.settings", provider_module, "core.sandbox.factory")
+    names = ("core.foundation.config.settings", provider_module, "core.workspace.sandbox.factory")
     return [importlib.reload(importlib.import_module(name)) for name in names][-1]
 
 
 def _reload_settings_and_factory(monkeypatch, **env):
-    return _reload_with_env(monkeypatch, "core.sandbox.providers.script_runner.provider", env)
+    return _reload_with_env(monkeypatch, "core.workspace.sandbox.providers.script_runner", env)
 
 
 def _reload_cube(monkeypatch, **env):
     # The warm pool is off by default so create call counts stay exact.
     defaults = dict(SANDBOX_PROVIDER="cube", CUBE_TEMPLATE="tpl-test", CUBE_POOL_MIN_IDLE="0")
     return _reload_with_env(
-        monkeypatch, "core.sandbox.providers.cube.provider", {**defaults, **env}
+        monkeypatch, "core.workspace.sandbox.providers.cube.provider", {**defaults, **env}
     )
 
 
@@ -89,7 +89,7 @@ def _fake_sbx(sandbox_id="sbx-1", stdout="ok\n", stderr="", exit_code=0, run_exc
 
 
 def _bash_req(**over):
-    from core.sandbox import ProcessRequest
+    from core.workspace.sandbox import ProcessRequest
 
     kw = dict(
         script_content="echo hi",
@@ -132,8 +132,10 @@ def fake_sandbox_manager():
 
 def patch_open_settings(monkeypatch, value):
     """Isolate the configuration of the concrete OpenSandbox components under test."""
-    for name in ("creation", "lifecycle", "snapshots", "volumes", "tracking", "reclamation"):
-        module = importlib.import_module("core.sandbox.providers.opensandbox." + name)
+    for name in ("creation", "lifecycle", "snapshots", "tracking", "reclamation"):
+        module = importlib.import_module(
+            "core.workspace.sandbox.providers.opensandbox.instances." + name
+        )
         if hasattr(module, "settings"):
             monkeypatch.setattr(module, "settings", value)
     for owner in ("dingtalk", "lark", "email", "yida"):

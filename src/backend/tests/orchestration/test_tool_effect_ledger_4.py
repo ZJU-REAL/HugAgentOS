@@ -228,7 +228,7 @@ def test_tool_call_log_is_a_projection_linked_to_authoritative_effect(effect_env
 
 
 def test_prune_settled_drops_only_old_rows_of_settled_runs(effect_env):
-    from core.db.models import ChatRunOperation, HarnessEventLog, HarnessUsageAttempt
+    from core.foundation.db.models import ChatRunOperation, HarnessEventLog, HarnessUsageAttempt
 
     sessions, make_run = effect_env
     clock = MutableClock()
@@ -256,7 +256,7 @@ def test_prune_settled_drops_only_old_rows_of_settled_runs(effect_env):
 
 def test_prune_settled_eventually_reclaims_needs_attention_runs(effect_env):
     """needs_attention 保留得更久，但不是永远。"""
-    from core.db.models import HarnessEventLog
+    from core.foundation.db.models import HarnessEventLog
     from core.runs.tool_effects.retention import ATTENTION_RETENTION_FACTOR as _ATTENTION_RETENTION_FACTOR
 
     sessions, make_run = effect_env

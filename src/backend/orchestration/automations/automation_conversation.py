@@ -5,22 +5,23 @@ import json
 import uuid
 from typing import Dict, Optional, Tuple
 
-import core.chat.runtime.admission as admission
-import core.chat.runtime.handoff as handoff
-import core.runs.runtime as runtime
+from core.chat.worker import launch
+from core.chat.worker.turn_state import TurnInput
+import core.chat.worker.ending.handoff as handoff
+from core.runs import control
 import orchestration.loops.admission as _orchestration_loops_admission
 from core.chat.context import build_runtime_context, resolve_enabled_capabilities
-from core.config.constants import DEFAULT_CHAT_MODEL_ALIAS
-from core.db import engine as db_engine
-from core.db.models import ChatMessage, ChatRun
+from core.foundation.config.constants import DEFAULT_CHAT_MODEL_ALIAS
+from core.foundation.db import engine as db_engine
+from core.foundation.db.models import ChatMessage, ChatRun
 from features.automation.models import ScheduledTaskRun
 from core.models import selection as user_model_selection
 from features.automation.capabilities import TaskCapabilities
 from features.automation.execution import task_execution_context
 from features.automation.service import AutomationService
-from core.chat.sequencer import ChatSequencer
+from core.chat.admission.sequencer import ChatSequencer
 from core.chat.service import ChatService
-from core.db.threads import run_db, run_in_session
+from core.foundation.db.threads import run_db, run_in_session
 
 
 class ConversationStopped(Exception):
@@ -80,7 +81,7 @@ async def _wait(run, *, automation_run_id=None, lease_token=None) -> Tuple[str, 
     """
     try:
         while True:
-            current = await asyncio.to_thread(runtime.get_run, run.run_id)
+            current = await asyncio.to_thread(control.get_run, run.run_id)
             if current is None:
                 raise RuntimeError("会话执行记录不存在")
             if current.status == "pending":
@@ -155,13 +156,8 @@ async def resume_conversation(
 
 def _accept_prompt_run(db, **kwargs):
     accepted = ChatSequencer(db).accept_main_run(**kwargs)
-    db.refresh(accepted.run)
     db.expunge(accepted.run)
     return accepted.run
-
-
-def _abandon_run(db, run_id, reason):
-    ChatSequencer(db).abandon_pending_run(run_id, reason=reason)
 
 
 def _loop_target(db, user_id, task_name, loop_id, task_id):
@@ -223,7 +219,7 @@ async def execute_prompt(
         capabilities.agent_ids,
         capabilities.mcp_ids,
     )
-    from core.ontology.runtime_policy import build_user_ontology_runtime
+    from core.ontology.enforcement.runtime_policy import build_user_ontology_runtime
 
     ontology_enabled, ontology_runtime = await run_db(
         build_user_ontology_runtime, user_id=user_id, task=prompt
@@ -256,15 +252,11 @@ async def execute_prompt(
         "chat_mode": context["chat_mode"],
         "enable_thinking": context["enable_thinking"],
     }
-    worker_args = {
-        "session_messages": [{"role": "user", "content": prompt}],
-        "effective_user_message": prompt, "raw_user_message": prompt,
-        "context": context, "model_name": model,
-    }
+    turn_input = TurnInput([{"role": "user", "content": prompt}], prompt, prompt, context, model)
     accepted_run = await run_in_session(
         _accept_prompt_run,
         on_accept=_accept_link(
-            automation_run_id, task_id, lease_token, {"kind": "chat", "worker_args": worker_args}
+            automation_run_id, task_id, lease_token, turn_input.recovery_snapshot()
         ),
         chat_id=chat_id,
         user_id=user_id,
@@ -272,18 +264,7 @@ async def execute_prompt(
         request_payload=payload,
         model=model,
     )
-    try:
-        run = await admission.start_run(
-            accepted_run=accepted_run,
-            chat_id=chat_id,
-            user_id=user_id,
-            request_payload=payload,
-            **worker_args,
-        )
-    except BaseException as exc:
-        await run_in_session(_abandon_run, accepted_run.run_id, str(exc) or type(exc).__name__)
-        raise
-
+    run = await launch.start_run(accepted_run, turn_input)
     return await _wait(run, automation_run_id=automation_run_id, lease_token=lease_token)
 
 
@@ -296,7 +277,7 @@ async def execute_loop(
     if isinstance(target, str):
         return None, target, {}
     chat_id, goal_spec, budget, project_context = target
-    if await run_db(runtime.get_active_run_for_chat, chat_id, user_id):
+    if await run_db(control.get_active_run_for_chat, chat_id, user_id):
         return chat_id, "loop 已在推进中，跳过本次触发", {}
     run = await _orchestration_loops_admission.start_autonomous_loop_run(
         on_accept=_accept_link(automation_run_id, task_id, lease_token),

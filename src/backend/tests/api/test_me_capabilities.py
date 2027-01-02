@@ -4,12 +4,12 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import sessionmaker
 
-import core.db.models  # noqa: F401  (register every table on Base.metadata)
+import core.foundation.db.models  # noqa: F401  (register every table on Base.metadata)
 from api.routes.v1.users import router as users_router
-from core.auth.api_keys import ApiKeyService
-from core.auth.capabilities import account_capability_payload
-from core.auth.constants import BOOL_CAPABILITY_DEFAULTS, PAGE_ADMIN_FLAGS
-from core.db.models import LocalUser, UserShadow
+from core.foundation.auth.scoped_access.api_keys import ApiKeyService
+from core.foundation.auth.capabilities import account_capability_payload
+from core.foundation.auth.constants import BOOL_CAPABILITY_DEFAULTS, PAGE_ADMIN_FLAGS
+from core.foundation.db.models import LocalUser, UserShadow
 from tests.db_support import share_session
 from tests.db_support import memory_engine
 from tests.http_support import make_api_client

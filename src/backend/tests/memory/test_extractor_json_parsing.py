@@ -8,8 +8,9 @@ turn had nothing worth remembering.
 """
 
 import pytest
-from core.memory.extractors import procedural
-from core.memory.extractors._base import parse_json
+from core.memory.llm import parse_json
+from core.memory.writing.extractors import procedural
+from core.memory.writing.trajectory import RecentTrajectory
 
 
 @pytest.mark.parametrize(
@@ -47,17 +48,17 @@ async def test_verified_correction_retries_with_focused_procedure_prompt(monkeyp
         prompts.append(prompt)
         return next(replies)
 
-    monkeypatch.setattr(procedural, "run_llm_with_prompt", fake_llm)
+    monkeypatch.setattr("core.memory.llm.run_llm_with_prompt", fake_llm)
     result = await procedural.extract(
         "那为什么之前一直失败？",
         "之前误把网页抓取失败当成无法下载，改用 curl 后成功。",
         5,
-        recent_trajectory=(
+        RecentTrajectory(
             "[ASSISTANT] 沙盒无网络，无法下载\n"
             "[USER] 你把 OSS 链接下载到沙盒再交付\n"
-            "[ASSISTANT] curl 下载成功并验证完整"
+            "[ASSISTANT] curl 下载成功并验证完整",
+            verified_correction=True,
         ),
-        verified_correction=True,
     )
 
     assert result["procedures"][0]["strength"] == "strong"

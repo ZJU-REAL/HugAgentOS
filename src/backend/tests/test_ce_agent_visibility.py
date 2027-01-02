@@ -3,8 +3,8 @@
 from pathlib import Path
 
 import pytest
-from core.db.edition import ce_create_all
-from core.db.models import UserAgent, UserShadow
+from core.foundation.db.edition import ce_create_all
+from core.foundation.db.models import UserAgent, UserShadow
 from core.capabilities.agents.edition import UserAgentService
 from sqlalchemy import create_engine, inspect
 from sqlalchemy.orm import sessionmaker
@@ -25,7 +25,7 @@ def test_ce_schema_has_no_team_membership_table():
 )
 def test_ce_list_for_user_has_no_organization_repository_contracts():
     """A fresh CE database and repository expose only personal/admin agents."""
-    from core.db.edition import UserAgentRepository
+    from core.foundation.db.edition import UserAgentRepository
 
     engine = create_engine("sqlite:///:memory:")
     ce_create_all(engine)

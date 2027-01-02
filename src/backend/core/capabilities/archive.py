@@ -1,6 +1,7 @@
 """Portable package file validation shared by zip and in-memory installations."""
 
 from __future__ import annotations
+
 import io
 import os
 import stat
@@ -9,13 +10,15 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Dict, Iterable, List, Tuple
-from core.harness.capability_errors import IntegrityFailed
+
 from core.capabilities.constants import (
-    ARCHIVE_MAX_MEMBERS,
     ARCHIVE_MAX_MEMBER_BYTES,
+    ARCHIVE_MAX_MEMBERS,
     ARCHIVE_MAX_TOTAL_BYTES,
     WINDOWS_RESERVED_NAMES,
 )
+from core.foundation.harness.capability_errors import IntegrityFailed
+from core.foundation.infra.host_os.directory_links import is_directory_link, native_path
 
 MAX_DEPTH = 24
 
@@ -168,15 +171,13 @@ def iter_file_stats(root: Path) -> Iterable[Tuple[str, Path, os.stat_result]]:
     Never descend into links or reparse points. Returning each entry's lstat
     avoids repeating filesystem calls for type checks, signatures and sizes.
     """
-    from core.infra.directory_links import native_path as _native, is_directory_link
-
     if is_directory_link(root):
         raise IntegrityFailed("package root must be a real directory")
     pending = [root]
     files = []
     while pending:
         directory = pending.pop()
-        with os.scandir(_native(directory)) as entries:
+        with os.scandir(native_path(directory)) as entries:
             for entry in entries:
                 path = directory / entry.name
                 metadata = entry.stat(follow_symlinks=False)
