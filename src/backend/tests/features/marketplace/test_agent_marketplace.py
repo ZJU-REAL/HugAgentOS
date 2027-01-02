@@ -6,7 +6,7 @@ from features.marketplace import agent_installation
 from features.marketplace import agent_submissions
 
 import pytest
-from core.db.models import AdminMcpServer, AdminSkill, UserAgent, UserShadow
+from core.foundation.db.models import AdminMcpServer, AdminSkill, UserAgent, UserShadow
 
 from core.capabilities.agents.edition import UserAgentService
 

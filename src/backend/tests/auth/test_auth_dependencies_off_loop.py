@@ -7,8 +7,9 @@ from fastapi import HTTPException
 from starlette.requests import Request
 
 from api import deps
-from core.auth import backend
-from core.harness.registry import authentication
+from core.foundation.auth import backend
+from core.foundation.auth.login import account_identity
+from core.foundation.harness.registry import host_identity
 from features.desktop.constants import BRIDGE_SECRET_ENV
 
 
@@ -53,13 +54,13 @@ async def test_api_key_resolution_runs_in_a_worker_thread(monkeypatch, threads):
 
 
 async def test_public_chat_resolution_runs_in_a_worker_thread(monkeypatch, threads):
-    from core.auth import public_chat
+    from core.foundation.auth.scoped_access import public_chat
 
     async def signed_in(_request):
         return "user:u1"
 
     monkeypatch.setattr(public_chat, "authenticate_public_chat", threads(_user()))
-    monkeypatch.setattr("core.auth.public_identity.resolve_public_identity", signed_in)
+    monkeypatch.setattr("core.foundation.auth.scoped_access.public_identity.resolve_public_identity", signed_in)
     await backend.get_current_user(_request(headers={"X-Public-Chat": "token"}), None)
     await backend.require_auth(False)(_request(headers={"X-Public-Chat": "token"}))
     assert len(threads.seen) == 2
@@ -67,16 +68,16 @@ async def test_public_chat_resolution_runs_in_a_worker_thread(monkeypatch, threa
 
 
 async def test_only_claimed_requests_reach_the_host_resolver_in_a_worker_thread(monkeypatch, threads):
-    state = authentication.registration_state()
+    state = host_identity.authentication_state()
     monkeypatch.setattr(state, "claims", None)
     monkeypatch.setattr(state, "resolver", None)
-    assert await backend._resolve_host_user(_request()) is None
+    assert await account_identity.resolve_host_user(_request()) is None
 
     monkeypatch.setattr(state, "claims", lambda request: request.headers.get("x-host") == "1")
     monkeypatch.setattr(state, "resolver", threads(_user()))
-    assert await backend._resolve_host_user(_request()) is None
+    assert await account_identity.resolve_host_user(_request()) is None
     assert threads.seen == []
-    assert (await backend._resolve_host_user(_request(headers={"X-Host": "1"}))).user_id == "u1"
+    assert (await account_identity.resolve_host_user(_request(headers={"X-Host": "1"}))).user_id == "u1"
     _off_loop(threads)
 
 

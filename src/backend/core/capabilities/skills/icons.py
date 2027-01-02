@@ -9,11 +9,13 @@ from __future__ import annotations
 import logging
 from typing import Dict, Optional
 
+from core.capabilities.constants import MAX_ICON_LEN
+from core.foundation.db.models import ContentBlock
+from core.foundation.db.revisions import capability_revision
+from core.foundation.db.write_locks import reserve_sqlite_writer
+from core.foundation.infra.exceptions import BadRequestError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
-
-from core.db.models import ContentBlock
-from core.capabilities.constants import MAX_ICON_LEN
 
 logger = logging.getLogger(__name__)
 
@@ -60,20 +62,19 @@ def _commit_change(db: Session) -> None:
     The icons share ``content_blocks`` with unrelated rows (the revisions among
     them), so the revision's table watch cannot cover them: the write marks it.
     """
-    from core.db import capability_revision
-
     capability_revision.mark_on_commit(db)
     db.commit()
 
 
 def _locked_block(db: Session) -> Optional[ContentBlock]:
     """The icon row, held until the commit: all icons share it, so each write merges its own."""
-    from core.projects.source import reserve_sqlite_writer
-
     reserve_sqlite_writer(db)
     return (
-        db.query(ContentBlock).filter(ContentBlock.id == ICON_BLOCK_ID)
-        .populate_existing().with_for_update().first()
+        db.query(ContentBlock)
+        .filter(ContentBlock.id == ICON_BLOCK_ID)
+        .populate_existing()
+        .with_for_update()
+        .first()
     )
 
 
@@ -96,8 +97,9 @@ def set_skill_icon(db: Session, skill_id: str, icon: Optional[str]) -> str:
     """Set one skill's icon (empty clears it); returns the stored value."""
     icon = (icon or "").strip()
     if len(icon) > MAX_ICON_LEN:
-        from core.infra.exceptions import BadRequestError
-        raise BadRequestError(message=f"图标过大（上限 {MAX_ICON_LEN // 1000}KB），请换更小的图或用内置图标")
+        raise BadRequestError(
+            message=f"图标过大（上限 {MAX_ICON_LEN // 1000}KB），请换更小的图或用内置图标"
+        )
 
     row = _locked_block(db)
     icons = dict(row.payload) if (row and isinstance(row.payload, dict)) else {}

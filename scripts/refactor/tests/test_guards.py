@@ -43,10 +43,10 @@ def test_deleted_tracked_file_cannot_satisfy_ce_path_gate(tmp_path):
 
 
 def test_ce_overlay_cannot_restore_moved_repository_exports(tmp_path):
-    path = tmp_path / "overlay/src/backend/core/db/repository/__init__.py"
+    path = tmp_path / "overlay/src/backend/core/foundation/db/repository/__init__.py"
     path.parent.mkdir(parents=True)
     path.write_text("from integrations.email.repository import EmailConnectionRepository\n")
     errors = path_errors(tmp_path, {"overlay": "overlay"}, [])
     assert len(errors) == 1 and "forwards moved ownership" in errors[0]
-    path.write_text("from core.db.repository.user import UserRepository\n")
+    path.write_text("from core.foundation.db.repository.user import UserRepository\n")
     assert path_errors(tmp_path, {"overlay": "overlay"}, []) == []

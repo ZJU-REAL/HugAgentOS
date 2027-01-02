@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import logging
 
-from core.harness.registry.run_capabilities import has_run_capabilities
+from core.foundation.harness.registry.run_capabilities import has_run_capabilities
 from features.desktop.local.skills import editor as local_editor
-from core.auth.backend import UserContext, get_current_user
-from core.db.engine import get_db
-from core.infra.exceptions import BadRequestError, ResourceNotFoundError
-from core.infra.responses import success_response
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.db.engine import get_db
+from core.foundation.infra.exceptions import BadRequestError, ResourceNotFoundError
+from core.foundation.infra.responses import success_response
 from core.capabilities.skills.management import validate_skill_file_path
 from core.capabilities.skills.store import write as skill_store
 from fastapi import APIRouter, Depends, File, Form, Response, UploadFile

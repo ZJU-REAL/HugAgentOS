@@ -9,7 +9,7 @@ import logging
 import time
 
 from features.desktop.capabilities import registry, store
-from core.harness.capability_errors import CloudUnavailable, IntegrityFailed, PackageMissing
+from core.foundation.harness.capability_errors import CloudUnavailable, IntegrityFailed, PackageMissing
 from features.desktop.capabilities.paths import revision_for_hash
 
 _prepare_lock = threading.RLock()

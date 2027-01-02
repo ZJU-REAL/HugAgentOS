@@ -5,7 +5,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-import core.sandbox.providers.opensandbox.provider as osp
+import core.workspace.sandbox.providers.opensandbox.connection as connection
+import core.workspace.sandbox.providers.opensandbox.provider as osp
 
 pytestmark = pytest.mark.usefixtures("provider_database")
 
@@ -21,15 +22,16 @@ async def test_controller_url_shared_by_sdk_health_and_renew(monkeypatch, domain
         opensandbox_domain = domain
         def __getattr__(self, key):
             return getattr(original, key)
-    monkeypatch.setattr(osp, "settings", SimpleNamespace(sandbox=Config()))
+    for module in (osp, connection):
+        monkeypatch.setattr(module, "settings", SimpleNamespace(sandbox=Config()))
     p = osp.OpenSandboxProvider()
     client = SimpleNamespace(
         post=AsyncMock(return_value=SimpleNamespace(status_code=200)),
         get=AsyncMock(return_value=SimpleNamespace(status_code=200)),
     )
-    p._get_http_client = lambda: client
+    p._controller._client = client
     p._session_expiry_s = lambda: 600
-    await p._renew(osp._Session(sandbox=SimpleNamespace(id="recovered")))
+    await p._renew(osp.SandboxSessionRecord(sandbox=SimpleNamespace(id="recovered")))
     assert await p.health()
     config = p._make_config()
     assert config.get_base_url() == expected + "/v1"

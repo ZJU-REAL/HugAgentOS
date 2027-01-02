@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from core.llm.citations.allocator import (
+from core.agent.citations.allocator import (
     CITATION_ALLOCATOR,
     AnchorAllocator,
     anchor_start_for_chat,
@@ -11,7 +11,7 @@ from core.llm.citations.allocator import (
     collect_citation_dicts,
     resolve_allocator,
 )
-from core.llm.citations.anchor import annotate_tool_result
+from core.agent.citations.anchor import annotate_tool_result
 
 
 @pytest.fixture(autouse=True)
@@ -132,7 +132,7 @@ def test_anchor_start_reads_only_the_citations_of_recent_rows(monkeypatch):
     """跨轮续号只从库里取 metadata.citations，不搬整行或整份 metadata。"""
     from sqlalchemy import event
 
-    from core.db.models import ChatMessage, ChatSession
+    from core.foundation.db.models import ChatMessage, ChatSession
     from tests.db_support import memory_engine, session_factory, share_factory
 
     assert anchor_start_for_chat(None) == 1

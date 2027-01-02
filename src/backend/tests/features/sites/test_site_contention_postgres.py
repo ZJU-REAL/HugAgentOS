@@ -14,11 +14,11 @@ import pytest
 from api.health import router as health_router
 from features.sites.api import sites_serve
 from features.sites.api import internal_sites, sites
-from core.db.engine import Base, get_db
+from core.foundation.db.engine import Base, get_db
 from features.sites.models import Site
-from core.db.models import UserShadow
+from core.foundation.db.models import UserShadow
 from features.sites.service import SiteService
-from core.files.storage.local import LocalStorageBackend
+from core.workspace.files.storage.local import LocalStorageBackend
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
@@ -51,7 +51,7 @@ def site_http(tmp_path, monkeypatch):
         Base.metadata.create_all(engine)
         monkeypatch.setenv("STORAGE_PATH", str(tmp_path / "storage"))
         storage = LocalStorageBackend()
-        monkeypatch.setattr('core.files.storage.get_storage', lambda: storage)
+        monkeypatch.setattr('core.workspace.files.storage.get_storage', lambda: storage)
         monkeypatch.setattr('features.sites.service.get_storage', lambda: storage)
         share_factory(monkeypatch, factory)
         monkeypatch.setattr('features.desktop.auth.bridge.bridge_enabled', lambda: False)

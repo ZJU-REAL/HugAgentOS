@@ -1,17 +1,17 @@
-from core.chat.projection.codec import chat_projection_codec
+from core.chat.projection.storage import chat_projection_codec
 from features.desktop.bridge import client_state as bridge_client_state
 from features.desktop.capabilities import skills_state
 
-import core.agent_runtime.runner as runner
-import core.chat.runtime.admission as admission
+import core.agent.turn.main_turn as runner
 import core.runs.events.store as store
 import orchestration.loops.admission as loops_admission
 import pytest
-from core.db.engine import Base
-from core.db.models import Project
+from core.foundation.db.engine import Base
+from core.foundation.db.models import Project
 from features.automation.service import AutomationService
 from sqlalchemy import create_engine
 from tests.db_support import session_factory, share_factory
+from tests.run_support import launch_unsequenced_run
 
 
 async def _authorize():
@@ -20,7 +20,7 @@ async def _authorize():
 
 @pytest.fixture
 def local_project(tmp_path, monkeypatch):
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: True)
+    monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: True)
     monkeypatch.setenv("SCRIPT_RUNNER_WORKSPACE", str(tmp_path / "workspace"))
     (tmp_path / "AGENTS.md").write_text("Summarize changes", encoding="utf-8")
     engine = create_engine(f"sqlite:///{tmp_path / 'local.sqlite'}")
@@ -43,7 +43,7 @@ def desktop_identity(local_project, monkeypatch):
     import time
 
     from features.desktop.capabilities import registry
-    from core.db.models import UserShadow
+    from core.foundation.db.models import UserShadow
 
     factory, _ = local_project
     monkeypatch.setattr(registry, "SessionLocal", factory)
@@ -107,13 +107,13 @@ async def test_scheduler_restores_project_into_real_run_context(local_project, m
     from features.automation.capabilities import TaskCapabilities
     from orchestration.automations.automation_conversation import execute_prompt
     monkeypatch.setattr('core.models.selection.resolve_effective_chat_model_name', lambda: "test")
-    monkeypatch.setattr('core.ontology.runtime_policy.build_user_ontology_runtime', lambda **kw: (False, {}))
+    monkeypatch.setattr('core.ontology.enforcement.runtime_policy.build_user_ontology_runtime', lambda **kw: (False, {}))
     captured = []
     async def workflow(**kwargs):
         captured.append(kwargs["context"])
         yield {"type": "content", "delta": "report complete"}
         yield {"type": "meta", "usage": {}}
-    monkeypatch.setattr('core.agent_runtime.runner.astream_chat_workflow', workflow)
+    monkeypatch.setattr('core.agent.turn.main_turn.astream_chat_workflow', workflow)
     import core.runs.events.store as run_event_stream
     share_factory(monkeypatch, factory)
     monkeypatch.setattr(runner, "astream_chat_workflow", workflow)
@@ -132,7 +132,7 @@ async def test_scheduler_restores_project_into_real_run_context(local_project, m
     assert captured[0]["project_local_path"] == str(path)
     assert captured[0]["project_instructions"] == "Summarize changes"
     assert captured[0]["run_id"] and captured[0]["journal_owner"]
-    from core.db.models import ChatSession
+    from core.foundation.db.models import ChatSession
     with factory() as db:
         assert db.get(ChatSession, chat_id).project_id == "local-project"
 
@@ -146,7 +146,7 @@ def test_public_urls_are_not_host_paths():
 
 @pytest.fixture
 def local_chat(local_project, desktop_identity):
-    from core.db.models import ChatSession
+    from core.foundation.db.models import ChatSession
     factory, _ = local_project
     with factory() as db:
         db.add(ChatSession(chat_id="local-chat", user_id="owner",
@@ -160,7 +160,7 @@ def local_chat(local_project, desktop_identity):
 async def test_local_task_rejects_identity_change_before_execution(local_chat, change, monkeypatch):
     import asyncio
 
-    from core.harness.capability_errors import CloudUnavailable
+    from core.foundation.harness.capability_errors import CloudUnavailable
     from features.automation.tool_routing import local_automation_result
     from extensions.mcp_servers.automation_task_mcp import impl
 
@@ -257,7 +257,7 @@ async def test_scheduled_loop_passes_authorized_local_project_to_executor(local_
     captured = {}
     async def start_loop(**kwargs):
         captured.update(kwargs)
-        return await admission.start_run(chat_id=kwargs["chat_id"], user_id=kwargs["user_id"],
+        return await launch_unsequenced_run(chat_id=kwargs["chat_id"], user_id=kwargs["user_id"],
             session_messages=[], effective_user_message="Research", raw_user_message="Research",
             context={"user_id": kwargs["user_id"]}, model_name="test")
     monkeypatch.setattr(loops_admission, "start_autonomous_loop_run", start_loop)

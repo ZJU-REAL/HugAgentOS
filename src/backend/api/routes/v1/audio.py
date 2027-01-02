@@ -6,13 +6,13 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 from starlette.requests import ClientDisconnect
 
-from core.auth.capabilities import resolve_user_capabilities
-from core.auth.backend import UserContext, require_auth
-from core.db.engine import get_db
-from core.db.threads import run_in_session
-from core.infra.responses import success_response
-from core.chat.audio_transcription import resolve_audio_model, transcribe, validate_wav
-from core.chat.constants import AUDIO_MAX_BYTES, AUDIO_MAX_SECONDS
+from core.foundation.auth.capabilities import resolve_user_capabilities
+from core.foundation.auth.backend import UserContext, require_auth
+from core.foundation.db.engine import get_db
+from core.foundation.db.threads import run_in_session
+from core.foundation.infra.responses import success_response
+from core.models.audio_transcription import resolve_audio_model, transcribe, validate_wav
+from core.models.constants import AUDIO_MAX_BYTES, AUDIO_MAX_SECONDS
 
 router = APIRouter(prefix="/v1/audio", tags=["Audio"])
 # Per-worker admission, no unbounded queue. Every call enters before its first await.

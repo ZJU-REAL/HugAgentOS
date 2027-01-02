@@ -17,7 +17,7 @@ def upgrade() -> None:
     # CE intentionally owns an independent migration chain.  Reusing the CE
     # metadata reconciler creates the new core marketplace tables/columns while
     # continuing to omit every EE-only table and foreign-key dependency.
-    from core.db.edition import ce_reconcile_schema_midway
+    from core.foundation.db.edition import ce_reconcile_schema_midway
 
     ce_reconcile_schema_midway(op.get_bind())
 

@@ -13,14 +13,17 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Sequence, Set
 
-from core.db.engine import SessionLocal
-from core.db.usage_filters import model_usage_message_filter
 from core.evolution.evidence.events import TraceSink
 from core.evolution.evidence.trace_assembler import (
     assemble_episode,
     emit_tool_events,
     tool_rows_for,
 )
+from core.evolution.prefs import resolve_for_user
+from core.foundation.db.engine import SessionLocal
+from core.foundation.db.models import ChatMessage, ChatSession
+from core.foundation.db.models.evolution import EvolutionEpisode
+from core.foundation.db.statistics import model_usage_message_filter
 
 logger = logging.getLogger(__name__)
 
@@ -30,8 +33,6 @@ DEFAULT_BATCH_SIZE = 200
 
 def _candidate_messages(db, *, since: datetime, until: datetime, limit: int) -> List[tuple]:
     """Assistant messages in the window that have no Episode yet."""
-    from core.db.models import ChatMessage
-    from core.db.models.evolution import EvolutionEpisode
 
     existing = db.query(EvolutionEpisode.message_id).subquery()
     return (
@@ -55,7 +56,6 @@ def _candidate_messages(db, *, since: datetime, until: datetime, limit: int) -> 
 
 def _objective_for(db, chat_id: str, before_seq: int) -> str:
     """The user turn that prompted this answer, used as the objective."""
-    from core.db.models import ChatMessage
 
     row = (
         db.query(ChatMessage.content)
@@ -71,8 +71,6 @@ def _objective_for(db, chat_id: str, before_seq: int) -> str:
 
 
 def _users_for(db, chat_ids: Set[str]) -> Dict[str, str]:
-    from core.db.models import ChatSession
-
     return dict(
         db.query(ChatSession.chat_id, ChatSession.user_id)
         .filter(ChatSession.chat_id.in_(chat_ids))
@@ -97,7 +95,6 @@ def _outcome_from_logs(db, message_id: str, rows: Sequence[Any]) -> Optional[Dic
     It is a proxy, not ground truth; ``verdict_source`` lets a reviewer tell it
     apart from an explicit user judgement.
     """
-    from core.db.models import ChatMessage
 
     if not rows:
         return None
@@ -129,6 +126,30 @@ def _outcome_from_logs(db, message_id: str, rows: Sequence[Any]) -> Optional[Dic
     }
 
 
+def _backfill_message(message: Any, *, user_id: str, privacy_class: str) -> bool:
+    """Reconstruct one answer's Episode; whether it was created."""
+    message_id, chat_id = message.message_id, message.chat_id or ""
+    # Read, then write: no session stays open around the ones the writers use.
+    with SessionLocal() as db:
+        objective = _objective_for(db, chat_id, message.chat_seq)
+        calls = tool_rows_for(db, message_id, chat_id)
+        outcome = _outcome_from_logs(db, message_id, calls)
+
+    # Historical runs have tool logs but no trace events;
+    # bridge them so the backfill is actually usable for mining.
+    sink = TraceSink(message_id=message_id, chat_id=chat_id, user_id=user_id)
+    emit_tool_events(sink, rows=calls)
+    episode_id = assemble_episode(
+        sink,
+        objective=objective,
+        outcome=outcome,
+        completed_at=message.created_at,
+        privacy_class=privacy_class,
+        backfilled=True,
+    )
+    return episode_id is not None
+
+
 def backfill_episodes(
     *,
     days: int = 30,
@@ -145,14 +166,19 @@ def backfill_episodes(
     An Episode takes the privacy class its user's setting implies now: whoever has not agreed to
     take part stays out of cross-user mining here just as in a live run.
     """
-    from core.evolution.profiles.user_settings import resolve_for_user
 
     deadline = None if max_seconds is None else time.monotonic() + max_seconds
     privacy: Dict[str, str] = {}
     end = datetime.now(timezone.utc)
     start = end - timedelta(days=days)
 
-    stats: Dict[str, Any] = {"scanned": 0, "created": 0, "skipped": 0, "batches": 0, "complete": False}
+    stats: Dict[str, Any] = {
+        "scanned": 0,
+        "created": 0,
+        "skipped": 0,
+        "batches": 0,
+        "complete": False,
+    }
 
     while True:
         if max_batches is not None and stats["batches"] >= max_batches:
@@ -162,43 +188,22 @@ def backfill_episodes(
         try:
             with SessionLocal() as db:
                 rows = _candidate_messages(db, since=start, until=end, limit=batch_size)
-                users = _users_for(db, {row[1] for row in rows}) if rows else {}
+                users = _users_for(db, {row.chat_id for row in rows}) if rows else {}
             if not rows:
                 stats["complete"] = True
                 break
             created_before = stats["created"]
 
-            for message_id, chat_id, created_at, chat_seq in rows:
+            for row in rows:
                 if deadline is not None and time.monotonic() >= deadline:
                     logger.info("[backfill] time cap reached, stopping early")
                     return stats
                 stats["scanned"] += 1
-                user_id = users.get(chat_id) or ""
+                user_id = users.get(row.chat_id) or ""
                 if user_id not in privacy:
                     privacy[user_id] = resolve_for_user(user_id)["privacy_class"]
-                # Read, then write: no session stays open around the ones the writers use.
-                with SessionLocal() as db:
-                    objective = _objective_for(db, chat_id, chat_seq)
-                    calls = tool_rows_for(db, message_id, chat_id or "")
-                    outcome = _outcome_from_logs(db, message_id, calls)
-
-                # Historical runs have tool logs but no trace events;
-                # bridge them so the backfill is actually usable for mining.
-                sink = TraceSink(message_id=message_id, chat_id=chat_id or "", user_id=user_id)
-                if emit_tool_events(sink, message_id, rows=calls):
-                    sink.flush()
-
-                episode_id = assemble_episode(
-                    message_id=message_id,
-                    chat_id=chat_id or "",
-                    user_id=user_id,
-                    objective=objective,
-                    outcome=outcome,
-                    completed_at=created_at,
-                    privacy_class=privacy[user_id],
-                    backfilled=True,
-                )
-                stats["created" if episode_id else "skipped"] += 1
+                created = _backfill_message(row, user_id=user_id, privacy_class=privacy[user_id])
+                stats["created" if created else "skipped"] += 1
         except Exception as exc:
             logger.warning("[backfill] batch failed, stopping: %s", exc)
             break

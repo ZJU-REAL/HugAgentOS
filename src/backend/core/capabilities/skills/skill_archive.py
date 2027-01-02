@@ -14,13 +14,12 @@ import tempfile
 from pathlib import Path
 from typing import Optional
 
+from core.capabilities.skills.local_folders import get_sandbox_skills_dir
 from core.capabilities.skills.store.files import read_tree, safe_skill_id
-from core.capabilities.skills.store.local import publication_lock
+from core.capabilities.skills.store.local import materialize_local, publication_lock
 
 
 def _archives_dir() -> Path:
-    from core.capabilities.skills.config import get_sandbox_skills_dir
-
     path = get_sandbox_skills_dir().parent / "skill_archives"
     path.mkdir(parents=True, exist_ok=True)
     return path
@@ -61,8 +60,6 @@ def build_skill_tar(skill_id: str, src: Path) -> Optional[Path]:
 
 def build_current_skill_tar(skill_id: str, user_id: str | None = None) -> Optional[Path]:
     """Resolve visibility and freeze current bytes under one publication lock."""
-    from core.capabilities.skills.config import get_sandbox_skills_dir
-    from core.capabilities.skills.store.local import materialize_local
 
     safe_skill_id(skill_id)
     with publication_lock():

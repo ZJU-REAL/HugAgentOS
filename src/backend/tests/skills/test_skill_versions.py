@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlalchemy as sa
 
 from core.capabilities.skills import versions
-from core.db.models import AdminSkill, AdminSkillVersion
+from core.foundation.db.models import AdminSkill, AdminSkillVersion
 
 
 def _content(body: str, version: str = "1.0.0") -> str:
@@ -133,7 +133,7 @@ def test_skills_stay_writable_without_the_history_table():
     from sqlalchemy.orm import sessionmaker
     from sqlalchemy.pool import StaticPool
 
-    from core.db.models import ContentBlock
+    from core.foundation.db.models import ContentBlock
 
     engine = sa.create_engine("sqlite://", poolclass=StaticPool)
     AdminSkill.__table__.create(engine)

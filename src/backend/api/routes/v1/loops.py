@@ -3,15 +3,15 @@
 from typing import Any, Dict, List, Optional
 
 import api.transports.run_sse as run_sse
-import core.runs.runtime as runtime
 import orchestration.loops.admission as admission
-from core.auth.backend import UserContext, get_current_user
 from core.chat.service import ChatService
-from core.db.engine import get_db
-from core.db.reserved_chats import reserved_chat_owner, side_chat
-from core.db.threads import run_in_session
-from core.infra.logging import get_logger
-from core.infra.responses import sse_response, success_response
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.db.engine import get_db
+from core.foundation.db.reserved_chats import reserved_chat_owner, side_chat
+from core.foundation.db.threads import run_in_session
+from core.foundation.infra.logging import get_logger
+from core.foundation.infra.responses import sse_response, success_response
+from core.runs import control
 from fastapi import APIRouter, Depends, HTTPException
 from features.automation.loops import LoopService
 from pydantic import BaseModel, Field
@@ -25,7 +25,7 @@ _ACTIVE_LOOP_STATUSES = ("running", "created", "interrupted", "awaiting_human")
 
 
 def _require_loop_cap(db: Session, user_id: str) -> None:
-    from core.auth.capabilities import resolve_user_capabilities
+    from core.foundation.auth.capabilities import resolve_user_capabilities
 
     if not resolve_user_capabilities(db, user_id).get("can_run_autonomous_loop", False):
         raise HTTPException(status_code=403, detail="无自主循环权限（can_run_autonomous_loop）")
@@ -156,7 +156,7 @@ def _launch_params(db: Session, loop_id: str, req: StartLoopReq, user: UserConte
         db.commit()
 
     saved = svc.get_start_params(loop_id) if is_resume else {}
-    from core.auth.model_selection import resolve_user_model_provider_id
+    from core.foundation.auth.model_selection import resolve_user_model_provider_id
 
     model_provider_id = resolve_user_model_provider_id(
         db, req.model_provider_id or saved.get("model_provider_id"), user_id=user.user_id
@@ -216,7 +216,7 @@ def steer_loop(
 def _cancel_target(db: Session, loop_id: str, user_id: str):
     loop = _get_loop_or_404(LoopService(db), loop_id, user_id)
     chat_id = loop.chat_id or f"loopchat_{loop_id}"
-    if run := runtime.get_active_run_for_chat(chat_id, user_id=user_id):
+    if run := control.get_active_run_for_chat(chat_id, user_id=user_id):
         return run.run_id, None
     if loop.status in _ACTIVE_LOOP_STATUSES:
         loop.status = "cancelled"
@@ -230,4 +230,4 @@ async def cancel_loop(loop_id: str, user: UserContext = Depends(get_current_user
     run_id, settled = await run_in_session(_cancel_target, loop_id, user.user_id)
     if settled is not None:
         return success_response(settled)
-    return success_response({"cancelled": await runtime.cancel_run(run_id, user_id=user.user_id)})
+    return success_response({"cancelled": await control.cancel_run(run_id, user_id=user.user_id)})

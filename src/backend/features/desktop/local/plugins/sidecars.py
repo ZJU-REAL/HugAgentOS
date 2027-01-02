@@ -5,8 +5,8 @@ from __future__ import annotations
 from urllib.parse import urlsplit
 
 def native_bindings(configs):
-    from core.config.mcp_config import mcp_http_url as _mcp_http_url
-    from core.config.settings import settings
+    from core.foundation.config.mcp_config import mcp_http_url as _mcp_http_url
+    from core.foundation.config.settings import settings
     from extensions.mcp_servers._ports import PORTS
     if not settings.deploy.is_local:
         return set()
@@ -25,5 +25,5 @@ def native_bindings(configs):
     }
 
 async def ensure_native_servers(configs):
-    from core.infra.local_runtime.dynamic_servers import ensure_dynamic_servers
+    from core.foundation.infra.local_runtime.dynamic_servers import ensure_dynamic_servers
     await ensure_dynamic_servers(native_bindings(configs))

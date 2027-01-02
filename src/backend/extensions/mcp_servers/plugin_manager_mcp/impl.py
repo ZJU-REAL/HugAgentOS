@@ -17,7 +17,7 @@ def _is_installed(db, slug: str, user_id: str) -> bool:
     按列直查而不是拼 install_id：``slug@owner`` 是 plugin_service 的内部约定，
     在这里复刻一份就等于把它变成公开契约。
     """
-    from core.db.models import InstalledPlugin
+    from core.foundation.db.models import InstalledPlugin
     from sqlalchemy import or_
 
     return (
@@ -36,7 +36,7 @@ def _is_installed(db, slug: str, user_id: str) -> bool:
 def search_plugin_market(*, user_id: str, query: str = "", category: str = "") -> Dict[str, Any]:
     if not user_id:
         return no_user()
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
 
     q = (query or "").strip().lower()
     cat = (category or "").strip()
@@ -81,7 +81,7 @@ def get_plugin_info(*, user_id: str, slug: str) -> Dict[str, Any]:
     slug = (slug or "").strip()
     if not slug:
         return {"ok": False, "message": "❌ 请提供插件 slug。"}
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
     from core.capabilities.plugins import management as plugin_service
 
     with SessionLocal() as db:
@@ -145,7 +145,7 @@ def install_plugin(
     slug = (slug or "").strip()
     if not slug:
         return {"ok": False, "message": "❌ 请提供要安装的插件 slug。"}
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
     from core.capabilities.plugins import management as plugin_service
 
     with SessionLocal() as db:

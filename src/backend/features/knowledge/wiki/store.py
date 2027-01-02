@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from core.infra.time import utc_now
+from core.foundation.infra.time import utc_now
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 from features.knowledge.models import KBWikiFolder, KBWikiPage

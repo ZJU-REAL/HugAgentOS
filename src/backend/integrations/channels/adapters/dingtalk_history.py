@@ -10,8 +10,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 import httpx
 from datetime import datetime, timezone
-from integrations.http_client import tls_context
-from core.db.threads import run_db
+from core.foundation.infra.network.outbound_http import tls_context
+from core.foundation.db.threads import run_db
 from integrations.channels.protocol import ChannelResourceError, HistoryItem, InboundMsg
 from integrations.channels.constants import DINGTALK_API_BASE
 logger = logging.getLogger(__name__)

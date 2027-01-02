@@ -6,9 +6,9 @@ import stat
 import zipfile
 import pytest
 from core.capabilities import archive as archive
-from core.infra import directory_links as junction
+from core.foundation.infra.host_os import directory_links as junction
 from features.desktop.capabilities import store
-from core.harness.capability_errors import IntegrityFailed
+from core.foundation.harness.capability_errors import IntegrityFailed
 
 
 @pytest.mark.parametrize("current", ["inside", "outside"])

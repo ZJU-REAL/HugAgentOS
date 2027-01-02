@@ -1,8 +1,8 @@
 """Retired indexes: gone from every database, and nothing they served lost its index."""
 
 import sqlalchemy as sa
-from core.db import data_repair, retired_indexes
-from core.db.engine import Base
+from core.foundation.db.engine import Base
+from core.foundation.db.upgrades import data_repair, retired_indexes
 
 
 def _index_names(engine, table):

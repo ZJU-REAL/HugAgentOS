@@ -5,7 +5,7 @@
 """
 
 from __future__ import annotations
-from core.infra.time import utc_now
+from core.foundation.infra.time import utc_now
 
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -14,9 +14,9 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 import sqlalchemy as sa
 from features.knowledge.constants import INDEX_QUEUE_SIGNAL
 from features.knowledge.models import KBDocument, KBSpace
-from core.db.json_merge import merge_json
-from core.infra.change_signal import announce_on_commit
-from core.infra.logging import get_logger
+from core.foundation.db.json_merge import merge_json
+from core.foundation.infra.change_signal import announce_on_commit
+from core.foundation.infra.logging import get_logger
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 

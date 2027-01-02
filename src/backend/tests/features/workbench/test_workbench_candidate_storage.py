@@ -46,7 +46,7 @@ def test_cloud_candidate_replacement_cleanup_failure_quota_and_retry(client, db_
 
 
 def test_rejected_candidate_cannot_delete_another_users_current_package(client, db_session):
-    from core.db.models import UserShadow
+    from core.foundation.db.models import UserShadow
     from tests.features.workbench.test_workbench_upgrade_routes import upgraded
 
     install = upload(client)

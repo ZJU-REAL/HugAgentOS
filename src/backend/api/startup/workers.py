@@ -5,7 +5,7 @@ import os
 import time
 from typing import Callable
 
-from core.infra.logging import get_logger
+from core.foundation.infra.logging import get_logger
 
 logger = get_logger(__name__)
 
@@ -30,9 +30,9 @@ async def _start_registered_worker(env_name: str, label: str, state_key: str, fa
         if worker is None:
             return None
         await worker.start()
-        from core.infra import runtime_state
+        from core.foundation.infra.concurrency import background
 
-        runtime_state.register(state_key, worker)
+        background.register_worker(state_key, worker)
         return worker
     except Exception as exc:
         logger.warning("[startup] %s failed to start: %s", label, exc)
@@ -64,7 +64,7 @@ async def _shutdown_idle_session_reaper():
 
 async def _startup_idle_session_reaper():
     try:
-        from core.sandbox import get_sandbox_provider
+        from core.workspace.sandbox import get_sandbox_provider
 
         reap = getattr(get_sandbox_provider(), "reap_idle_sessions", None)
         if reap is None:
@@ -83,9 +83,9 @@ async def _startup_idle_session_reaper():
 
         global _idle_reaper_task
         _idle_reaper_task = asyncio.create_task(_run())
-        from core.infra import runtime_state
+        from core.foundation.infra.concurrency import background
 
-        runtime_state.register("idle_session_reaper", _idle_reaper_task)
+        background.register_worker("idle_session_reaper", _idle_reaper_task)
         logger.info("[startup] idle sandbox-session reaper started")
     except Exception as exc:  # noqa: BLE001
         logger.warning("[startup] idle session reaper failed to start: %s", exc)
@@ -108,7 +108,7 @@ async def _startup_preload():
                 logger.warning("[startup] %s preload failed: %s", label, exc)
 
         def _load_skill_metadata() -> None:
-            from core.capabilities.skills.loader_factory import get_skill_loader
+            from core.capabilities.skills.loading.loader_factory import get_skill_loader
 
             logger.info("[startup] Skill metadata loaded: %d skills", len(get_skill_loader().load_all_metadata()))
 
@@ -120,11 +120,11 @@ async def _startup_preload():
                 skill_store_hooks.start_reconciling()
                 logger.info("[startup] Skill store reconcile scheduled")
             else:
-                from core.capabilities.skills.config import sync_builtin_skills_to_sandbox_dir
+                from core.capabilities.skills.local_folders import sync_builtin_skills_to_sandbox_dir
 
                 logger.info("[startup] Built-in skills synced to sandbox dir: %d", sync_builtin_skills_to_sandbox_dir())
             try:
-                from core.capabilities.skills.config import get_user_skills_root
+                from core.capabilities.skills.local_folders import get_user_skills_root
 
                 get_user_skills_root()
             except Exception as exc:  # noqa: BLE001
@@ -139,7 +139,7 @@ async def _startup_preload():
                 logger.warning("[startup] pre-create yida shared workspace failed: %s", exc)
 
         def _warm_runtime_catalog() -> None:
-            from core.capabilities.catalog.runtime import warmup_runtime_catalog_cache
+            from core.capabilities.catalog.public_catalog import warmup_runtime_catalog_cache
 
             warmup_runtime_catalog_cache()
             logger.info("[startup] Runtime catalog DB overlay warmed")
@@ -150,8 +150,8 @@ async def _startup_preload():
             warm_collections()
 
         def _backfill_nav() -> None:
-            from core.db.engine import SessionLocal
-            from core.files.content.branding import backfill_login_logo, backfill_navigation_entries
+            from core.foundation.db.engine import SessionLocal
+            from core.workspace.site_content.branding import backfill_login_logo, backfill_navigation_entries
 
             with SessionLocal() as db:
                 if changed := backfill_navigation_entries(db):
@@ -174,7 +174,7 @@ async def _startup_preload():
             await _run_sync(label, fn)
         logger.info("[startup] Preload complete in %.2fs", time.monotonic() - start)
 
-    from core.infra.background import spawn
+    from core.foundation.infra.concurrency.background import spawn
 
     spawn(_run(), name="startup.preload")
 
@@ -224,11 +224,11 @@ async def _startup_channel_manager():
         return
     try:
         from integrations.channels.manager import get_manager
-        from core.infra import runtime_state
+        from core.foundation.infra.concurrency import background
 
         mgr = get_manager()
         await mgr.start_all()
-        runtime_state.register("channel_manager", mgr)
+        background.register_worker("channel_manager", mgr)
     except Exception as exc:
         logger.warning("[startup] Channel manager failed to start: %s", exc)
 
@@ -253,9 +253,9 @@ async def _startup_home_suggestions_scheduler():
 
 async def _shutdown_pools():
     """Close chat MCP sessions, workers, observations, and Redis on shutdown."""
-    from core.harness.observation_writer import flush_observations
-    from core.infra.redis import close_redis
-    from core.llm.mcp.chat_sessions import close_chat
+    from core.foundation.harness.observation_writer import flush_observations
+    from core.foundation.infra.redis import close_redis
+    from core.agent.mcp.chat_sessions import close_chat
 
     await close_chat()
     for name, coro in (

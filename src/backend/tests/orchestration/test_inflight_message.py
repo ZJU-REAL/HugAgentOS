@@ -9,16 +9,17 @@ import asyncio
 import contextlib
 from types import SimpleNamespace
 
-import core.agent_runtime.runner as runner
-import core.chat.runtime.admission as admission
-import core.chat.runtime.inflight_draft as inflight_draft
+import core.agent.turn.main_turn as runner
+import core.chat.worker.launch as admission
+import core.chat.worker.reply.inflight_draft as inflight_draft
 import core.runs.tasks as tasks
 import pytest
-from core.chat import inflight
-from core.db.models import ChatMessage, ChatRun, ChatSession
-from core.chat.sequencer import ChatSequencer
+from core.chat.messages import inflight
+from core.foundation.db.models import ChatMessage, ChatRun, ChatSession
+from core.chat.admission.sequencer import ChatSequencer
+from core.chat.worker.turn_state import TurnInput
 from core.chat.compaction.history import normalize_rows
-from core.runs.journal import RunJournal
+from core.runs.journal.run_journal import RunJournal
 from core.chat.constants import IN_FLIGHT_KEY
 
 
@@ -42,15 +43,14 @@ async def _start(workflow, monkeypatch, sessions):
             request_payload={"message": "hello"},
         )
     return await admission.start_run(
-        accepted_run=accepted.run,
-        chat_id="chat-1",
-        user_id="user-1",
-        session_messages=[{"role": "user", "content": "hello"}],
-        effective_user_message="hello",
-        raw_user_message="hello",
-        context={"user_id": "user-1"},
-        request_payload={"message": "hello"},
-        model_name="test-model",
+        accepted.run,
+        TurnInput(
+            [{"role": "user", "content": "hello"}],
+            "hello",
+            "hello",
+            {"user_id": "user-1"},
+            "test-model",
+        ),
     )
 
 

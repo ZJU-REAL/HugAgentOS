@@ -14,8 +14,8 @@ from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import pytest
-from core.db.models import ChatMessage, ChatSession, UserShadow
-from core.infra.time import utc_now
+from core.foundation.db.models import ChatMessage, ChatSession, UserShadow
+from core.foundation.infra.time import utc_now
 from personal_agent import access
 from personal_agent.context import AgentContext
 from personal_agent.conversation import message_routing
@@ -42,7 +42,7 @@ def engine():
         pytest.skip("Requires a throwaway PostgreSQL via PA_LOCKS_TEST_DATABASE_URL")
     parsed = make_url(url)
     assert parsed.get_backend_name() == "postgresql" and parsed.database.startswith("pa_locks_test"), "Never use a business database"
-    from core.db.engine import Base
+    from core.foundation.db.engine import Base
     import integrations.channels.models, integrations.email.models  # noqa: E401,F401
 
     engine = create_engine(url, pool_size=10, connect_args={"options": "-c lock_timeout=8000 -c deadlock_timeout=200"})
@@ -55,7 +55,7 @@ def engine():
 def world(engine, monkeypatch):
     factory = session_factory(engine)
     factory.configure(autoflush=False)  # as in production
-    monkeypatch.setattr("core.db.engine.SessionLocal", factory)
+    monkeypatch.setattr("core.foundation.db.engine.SessionLocal", factory)
     for name, module in list(sys.modules.items()):
         if name.startswith("personal_agent.") and hasattr(module, "SessionLocal"): monkeypatch.setattr(module, "SessionLocal", factory)
     monkeypatch.setattr(access, "allowed", lambda *_: True)

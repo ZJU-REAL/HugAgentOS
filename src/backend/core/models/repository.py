@@ -7,11 +7,12 @@ from typing import Optional
 
 from sqlalchemy.orm import Session, joinedload
 
-from core.db.model_config_revision import bump_revision
-from core.db.models import ModelProvider, ModelRoleAssignment
-from core.infra.time import utc_now
+from core.foundation.db.revisions.model_config_revision import bump_revision
+from core.foundation.db.models import ModelProvider, ModelRoleAssignment
+from core.foundation.infra.time import utc_now
 from core.models.constants import ROLE_DEFINITIONS
 from core.models.providers.registry import get_spec
+from core.models.thinking.reasoning_effort import ordered_reasoning_config, validate_reasoning_config
 
 _IMPORT_UPDATE_FIELDS = (
     "display_name", "provider_type", "provider", "base_url", "api_key",
@@ -66,7 +67,7 @@ def create_provider(
         provider_id=str(uuid.uuid4()), display_name=display_name, provider_type=provider_type,
         provider=provider, base_url=base_url, api_key=api_key, model_name=model_name,
         gateway_group=gateway_group or None, weight=weight, priority=priority,
-        extra_config=extra_config or {}, is_active=is_active,
+        extra_config=ordered_reasoning_config(extra_config or {}), is_active=is_active,
     )
     db.add(row)
     bump_revision(db)
@@ -79,6 +80,8 @@ def update_provider(db: Session, provider_id: str, **fields) -> Optional[ModelPr
     provider = get_provider(db, provider_id)
     if provider is None:
         return None
+    if fields.get("extra_config"):
+        fields["extra_config"] = ordered_reasoning_config(fields["extra_config"])
     for key, val in fields.items():
         if val is not None and hasattr(provider, key):
             setattr(provider, key, val)
@@ -189,11 +192,50 @@ def export_all(db: Session) -> dict:
     }
 
 
+def _validate_import_graph(db: Session, data: dict, overwrite: bool) -> None:
+    """Check the model/role graph an import would leave behind, before it changes any row."""
+    providers = {
+        row.provider_id: {
+            "provider_type": row.provider_type,
+            "provider": row.provider,
+            "extra_config": row.extra_config or {},
+        }
+        for row in db.query(ModelProvider).all()
+    }
+    for row in data.get("providers", []):
+        key = row.get("provider_id")
+        if not key:
+            raise ValueError("模型配置缺少 provider_id")
+        if key in providers and not overwrite:
+            continue
+        value = providers[key] = {**providers.get(key, {}), **row}
+        if value.get("provider_type") not in get_spec(value.get("provider")).supports_types:
+            raise ValueError("模型用途与所选协议不匹配")
+        if error := validate_reasoning_config(value.get("extra_config") or {}):
+            raise ValueError(error)
+    roles = {row.role_key: row.provider_id for row in db.query(ModelRoleAssignment).all()}
+    roles.update(
+        {
+            row["role_key"]: row["provider_id"]
+            for row in data.get("role_assignments", [])
+            if row.get("role_key") in ROLE_DEFINITIONS
+        }
+    )
+    for key, provider_id in roles.items():
+        if key not in ROLE_DEFINITIONS:
+            continue
+        provider = providers.get(provider_id)
+        definition = ROLE_DEFINITIONS[key]
+        if not provider or provider.get("provider_type") != definition["type"]:
+            raise ValueError(f"模型类型与角色不匹配：{key}")
+        required = definition.get("requires")
+        if required and not (provider.get("extra_config") or {}).get(required):
+            raise ValueError(f"模型缺少角色所需能力：{key}")
+
+
 def import_all(db: Session, data: dict, overwrite: bool = True) -> dict:
     """Import providers + role assignments; re-importing identical topology is a no-op."""
-    from core.models.import_validation import validate_import_graph
-
-    validate_import_graph(db, data, overwrite)
+    _validate_import_graph(db, data, overwrite)
     imported_providers = imported_roles = 0
     changed = False
 
@@ -209,7 +251,7 @@ def import_all(db: Session, data: dict, overwrite: bool = True) -> dict:
                 value = p[key]
                 if key == "extra_config":
                     secrets = _secret_keys(existing.provider)
-                    value = {**{k: v for k, v in (existing.extra_config or {}).items() if k in secrets}, **(value or {})}
+                    value = {**{k: v for k, v in (existing.extra_config or {}).items() if k in secrets}, **ordered_reasoning_config(value or {})}
                 if getattr(existing, key) != value:
                     setattr(existing, key, value)
                     row_changed = True
@@ -223,7 +265,7 @@ def import_all(db: Session, data: dict, overwrite: bool = True) -> dict:
                 provider=p.get("provider", "openai_compatible"), base_url=p["base_url"],
                 api_key=p.get("api_key", ""), model_name=p["model_name"],
                 gateway_group=p.get("gateway_group") or None, weight=p.get("weight", 1),
-                priority=p.get("priority", 0), extra_config=p.get("extra_config", {}),
+                priority=p.get("priority", 0), extra_config=ordered_reasoning_config(p.get("extra_config") or {}),
                 is_active=p.get("is_active", True),
             ))
         imported_providers += 1

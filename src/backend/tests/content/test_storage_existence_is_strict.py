@@ -4,10 +4,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from core.files.storage.local import LocalStorageBackend
-from core.files.storage.oss import OSSStorageBackend
-from core.files.storage.s3 import S3StorageBackend
-from core.infra.exceptions import StorageError
+from core.foundation.infra.exceptions import StorageError
+from core.workspace.files.storage.local import LocalStorageBackend
+from core.workspace.files.storage.oss import OSSStorageBackend
+from core.workspace.files.storage.s3 import S3StorageBackend
 
 
 def _raising(error):

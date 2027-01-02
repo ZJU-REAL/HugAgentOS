@@ -5,7 +5,7 @@ from features.desktop.bridge import identity as bridge_identity
 
 import copy
 from urllib.parse import urlsplit
-from core.harness.capability_errors import CloudUnavailable
+from core.foundation.harness.capability_errors import CloudUnavailable
 
 PREFIX = "desktop-capability:"
 _GATEWAY = "/api/v1/desktop/capability/gateway/models/"
@@ -111,8 +111,8 @@ def prepare_request_headers(api_key, base_url, captured_state=None):
 
 def scrub_legacy_rows():
     """One-way upgrade cleanup: remove old capability tokens from device model rows."""
-    from core.db.engine import SessionLocal
-    from core.db.models import ModelProvider
+    from core.foundation.db.engine import SessionLocal
+    from core.foundation.db.models import ModelProvider
     with SessionLocal() as db:
         rows = db.query(ModelProvider).filter(ModelProvider.api_key.like("dcap%.%")).all()
         for row in rows:

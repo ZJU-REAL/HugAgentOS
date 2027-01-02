@@ -30,14 +30,14 @@ must execute in separate rounds.
 └─────────┘        │        │   :9104  reserved (retired chart MCP)          │
      │             │        │   :9105  reserved (former report export MCP)   │
  Native MCP Client │        │   :9106  web_fetch                              │
-  mcp_pool.py)     └───┬────┘   :9108  automation_task (automation plugin)    │
+  (agent/mcp)      └───┬────┘   :9108  automation_task (automation plugin)    │
                        │        9109–9111 reserved (former office MCPs)       │
                        │        :9112  skill_manager                          │
                        │        :9118  database (one connector per data source, EE)│
                        └──────────────────────────────────────────────────────┘
 ```
 
-The built-in registry, `src/backend/extensions/mcp_servers/registry.py`, declares installation placement, package names, and base ports. `_ports.py` applies desktop port offsets: both `core/config/mcp_config.py` (which builds the backend-side `http://mcp:NNNN/mcp/` URLs) and `extensions/mcp_servers/_launcher.py` (which binds those ports inside the container) read from it.
+The built-in registry, `src/backend/extensions/mcp_servers/registry.py`, declares installation placement, package names, and base ports. `_ports.py` applies desktop port offsets: both `core/foundation/config/mcp_config.py` (which builds the backend-side `http://mcp:NNNN/mcp/` URLs) and `extensions/mcp_servers/_launcher.py` (which binds those ports inside the container) read from it.
 
 > Historical note: office-document editing and export (word / excel / ppt /
 > pdf) have moved out of the `mcp` container into
@@ -74,7 +74,7 @@ The retrieval entry point for knowledge-base RAG; one server exposes three tools
 - **`list_datasets()`**: lists every knowledge base (public + private) available to the current user, including names, descriptions and document lists, so the model can explore before retrieving;
 - **`retrieve_local_kb(kb_id, query, top_k)`**: retrieval against the platform's self-hosted private knowledge bases.
 
-It is the only **per-request** server: for each chat request the backend injects the allowed KB IDs, current user ID and reranker flag as **HTTP headers** (`X-Allowed-Dataset-Ids` / `X-Allowed-Kb-Ids` / `X-Current-User-Id` / `X-Reranker-Enabled`; see `core/llm/factory/build.py::_apply_runtime_kb_constraints`), and the server reads them from `ctx.request_context` to enforce multi-user isolation. See the [knowledge base module](knowledge-base.md).
+It is the only **per-request** server: for each chat request the backend injects the allowed KB IDs, current user ID and reranker flag as **HTTP headers** (`X-Allowed-Dataset-Ids` / `X-Allowed-Kb-Ids` / `X-Current-User-Id` / `X-Reranker-Enabled`; see `core/agent/assembly/build.py::_apply_runtime_kb_constraints`), and the server reads them from `ctx.request_context` to enforce multi-user isolation. See the [knowledge base module](knowledge-base.md).
 
 ### internet_search — web search (CE)
 
@@ -238,7 +238,7 @@ priority order:
      injects `"cite_id": "eN"` into each entry in place; the model copies the id as-is.
 2. **Standard list shape → one registry line**: list-style tools returning
    `{"items": [{"title": …, "content": …}]}` just need an `items_paths` + field-alias
-   entry in `core/llm/citations/hook.py::TOOL_SPECS` — per-item numbering with no
+   entry in `core/agent/citations/hook.py::TOOL_SPECS` — per-item numbering with no
    tool code change.
 3. **Do nothing → automatic fallback**: a generic heuristic finds the unique dict-array
    field at the top level (or one level under `result`) and numbers items; when nothing is
@@ -263,7 +263,7 @@ MCP execution budgets exclude time waiting for user answers. Valid questions pau
 
 ## Unified tool-permission gateway
 
-`core/llm/tool_permissions/` provides the run-scoped
+`core/agent/tools/permissions/` provides the run-scoped
 `ToolPermissionRegistry` and `ToolPermissionMiddleware`. The registry is a
 **governed-tool list**, not a mandatory declaration table:
 
@@ -309,9 +309,9 @@ tools that should be governed need a registry rule.
 
 ## Registration: DB-driven config + catalog gating
 
-The source of truth for MCP server configuration is the `admin_mcp_servers` table (ORM: `core/db/models/`), read through `core/capabilities/mcp/service.py::McpServerConfigService` with a 30-second TTL cache, using native client configuration (`transport / command / args / env / url / headers`). `core/config/mcp_config.py` remains as the URL builder for the built-in servers (first-deployment seeds).
+The source of truth for MCP server configuration is the `admin_mcp_servers` table (ORM: `core/foundation/db/models/`), read through `core/capabilities/mcp/configured_servers.py::McpServerConfigService` with a 30-second TTL cache, using native client configuration (`transport / command / args / env / url / headers`). `core/foundation/config/mcp_config.py` remains as the URL builder for the built-in servers (first-deployment seeds).
 
-Whether a server is **visible to the model** additionally passes through [catalog](catalog.md) gating: each entry in the `mcp` section of `core/config/catalog.json` corresponds to a server_id, and a server whose `is_enabled(id, "mcp_server")` is false will not be registered with the agent even if connected.
+Whether a server is **visible to the model** additionally passes through [catalog](catalog.md) gating: each entry in the `mcp` section of `core/foundation/config/catalog.json` corresponds to a server_id, and a server whose `is_enabled(id, "mcp_server")` is false will not be registered with the agent even if connected.
 
 ## System-config administrator-defined MCP servers
 
@@ -368,7 +368,6 @@ A fresh deployment seeds five **platform-curated templates**. They appear in the
 | GitHub MCP | Fine-grained PAT or OAuth App sign-in | GitHub's official remote MCP supports neither DCR nor CIMD. An administrator can configure one shared OAuth App in the marketplace editor so users only grant consent; otherwise each user enters their own Client ID/Secret. |
 | GitLab MCP | Browser OAuth (recommended) or an access token with `mcp` scope | GitLab's official MCP is Beta; browser sign-in supports DCR, PKCE, and refresh tokens. Regular PATs may not connect. |
 | Alibaba Cloud Observability MCP | A configured personal SSE endpoint | Configure AK/SK first in ModelScope Hosted, Function Compute, or another protected environment. The platform does not collect the cloud AK/SK directly. |
-| Floo MCP | Floo API Key (`FLOO_KEY`) | Floo's official remote MCP at `https://api.getfloo.com/mcp` (streamable HTTP; OAuth also supported). Runtime configuration automatically builds `Authorization: Bearer …`. Floo lets agents build and run production web apps: hosting, Postgres, auth, scheduled jobs and storage. Write tools such as app creation and deploys require explicit confirmation at install. Docs: https://getfloo.com/docs/guides/mcp |
 
 Curated templates use `per_install` discovery: marketplace details show representative official capabilities, while installation connects with that user's credential, discovers the concrete tool schemas, reassesses risk, and saves the result only on the user's private MCP. Templates with write operations, such as GitHub and GitLab, are pre-classified as high risk and require explicit confirmation.
 
@@ -440,18 +439,18 @@ docker-compose up -d --build mcp
 | `src/backend/extensions/mcp_servers/_serve.py` | Unified stdio / streamable-http entry point |
 | `src/backend/extensions/mcp_servers/registry.py` | Installation placement, exposure, packages, and base ports |
 | `src/backend/extensions/mcp_servers/_ports.py` | Deployment port mapping |
-| `src/backend/core/llm/mcp/lifetime.py` | Native MCP client ownership and discovery |
-| `src/backend/core/llm/mcp/manager.py` | MCPClient construction + bare tool-name restoration |
-| `src/backend/core/llm/tool_permissions/` | Governed-tool registry, decisions, approval routing, and execution tickets |
-| `src/backend/core/capabilities/mcp/service.py` | DB-driven server config service (30 s cache) |
+| `src/backend/core/agent/mcp/lifetime.py` | Native MCP client ownership and discovery |
+| `src/backend/core/agent/mcp/cleanup.py` | MCPClient construction + bare tool-name restoration |
+| `src/backend/core/agent/tools/permissions/` | Governed-tool registry, decisions, approval routing, and execution tickets |
+| `src/backend/core/capabilities/mcp/configured_servers.py` | DB-driven server config service (30 s cache) |
 | `src/backend/features/marketplace/` | Marketplace publishing, review, installation, visibility, and security controls |
-| `src/backend/core/capabilities/mcp/oauth.py` | OAuth 2.1 login, SDK metadata discovery, encrypted token storage, and refresh |
-| `src/backend/core/capabilities/mcp/plugin_oauth.py`, `user_grants.py` | Sign-in for plugin-bundled MCPs and per-user tokens |
-| `src/backend/core/capabilities/mcp/oauth_client.py` | Fixed callback URL, CIMD client metadata document, and authorization-server inspection |
+| `src/backend/core/capabilities/mcp/oauth/install_flow.py` | OAuth 2.1 login, SDK metadata discovery, encrypted token storage, and refresh |
+| `src/backend/core/capabilities/mcp/oauth/plugin_sign_in.py`, `user_grants.py` | Sign-in for plugin-bundled MCPs and per-user tokens |
+| `src/backend/core/capabilities/mcp/oauth/client_identity.py` | Fixed callback URL, CIMD client metadata document, and authorization-server inspection |
 | `src/backend/features/marketplace/mcp_oauth_clients.py` | Client registration modes and shared admin OAuth Apps |
 | `src/backend/features/marketplace/` | Periodic remote tool-snapshot revalidation and drift monitoring |
-| `src/backend/core/config/mcp_config.py` | Built-in server URL builder (http://mcp:NNNN/mcp/) |
-| `src/backend/core/config/catalog.json` | Capability catalog: MCP enable/disable seeds |
+| `src/backend/core/foundation/config/mcp_config.py` | Built-in server URL builder (http://mcp:NNNN/mcp/) |
+| `src/backend/core/foundation/config/catalog.json` | Capability catalog: MCP enable/disable seeds |
 | `src/backend/api/routes/v1/admin_mcp_servers.py` | Admin custom-MCP API |
 | `src/backend/features/datasources/` | Data source CRUD, `db_<id>` connector-row reconcile, driver engines, and tool definitions (EE) |
 | `src/backend/api/routes/v1/me_capabilities.py` | User self-service private MCP / skill API |

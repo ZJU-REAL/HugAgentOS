@@ -1,17 +1,17 @@
 """Personal sub-agent API for the community edition."""
 
 from __future__ import annotations
-from core.db.constants import DEFAULT_AGENT_MAX_ITERS
+from core.foundation.db.constants import DEFAULT_AGENT_MAX_ITERS
 
 import logging
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote
 
-from core.auth.backend import UserContext, get_current_user
-from core.auth.capabilities import require_capability
-from core.db.engine import get_db
-from core.infra.exceptions import BadRequestError
-from core.infra.responses import error_response, success_response
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.auth.capabilities import require_capability
+from core.foundation.db.engine import get_db
+from core.foundation.infra.exceptions import BadRequestError
+from core.foundation.infra.responses import error_response, success_response
 from core.capabilities.agents.markdown import agent_filename, agent_to_markdown, parse_agents_upload
 from core.capabilities.constants import AGENT_DESCRIPTION_MAX_LENGTH
 from core.capabilities.agents.edition import UserAgentService
@@ -273,7 +273,7 @@ def update_agent(
     if projected is not None:
         return success_response(data=projected)
 
-    from core.capabilities.agents.base import require_edit_permission
+    from core.capabilities.agents.service import require_edit_permission
 
     require_edit_permission(db, user.user_id, data)
 

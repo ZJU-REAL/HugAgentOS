@@ -1,7 +1,7 @@
 """Counts and paginated owner-scoped generated files."""
 import mimetypes
 from sqlalchemy import select,func,case,or_,and_
-from core.db.models import Artifact
+from core.foundation.db.models import Artifact
 from personal_agent.models import PersonalWorkItem
 
 def query(svc):

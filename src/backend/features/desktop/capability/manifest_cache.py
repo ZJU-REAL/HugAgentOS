@@ -14,7 +14,7 @@ _entries: Dict[Tuple[str, str], Tuple[float, Optional[str], Dict[str, Any]]] = {
 
 def capability_stamp() -> Optional[str]:
     """The shared capability revision (None when it cannot be read)."""
-    from core.db.capability_revision import current_revision
+    from core.foundation.db.revisions.capability_revision import current_revision
     return current_revision()
 
 def _fresh(kind: str, user_id: str, stamp: Optional[str]) -> Optional[Dict[str, Any]]:

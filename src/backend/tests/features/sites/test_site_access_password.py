@@ -6,10 +6,10 @@ from types import SimpleNamespace
 import pytest
 from features.sites.api import sites_serve
 from features.sites.rate_limit import UNLOCK_LIMIT
-from core.db.models import UserShadow
+from core.foundation.db.models import UserShadow
 from features.sites import password as site_password
 from features.sites.service import SiteService
-from core.infra.exceptions import BadRequestError, ResourceNotFoundError
+from core.foundation.infra.exceptions import BadRequestError, ResourceNotFoundError
 from fastapi.testclient import TestClient
 from features.sites.constants import ACCESS_COOKIE_NAME
 from tests.http_support import make_api_app, make_api_client, make_user

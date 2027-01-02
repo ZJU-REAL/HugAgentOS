@@ -80,35 +80,36 @@ for item in items:
 
 
 async def acceptance(root, data, backend_socket, runner_socket):
-    import core.jobs.callback as callback
-    import core.jobs.files as files
-    import core.jobs.owner as owner
-    import core.jobs.runtime as job_runtime
-    import core.jobs.state as state
-    import core.jobs.supervisor as supervisor
+    import core.jobs.execution.callback as callback
+    import core.jobs.execution.files as files
+    import core.jobs.execution.owner as owner
+    import core.jobs.lifecycle as job_lifecycle
+    from core.jobs import attempts
+    import core.jobs.execution.supervisor as supervisor
     import uvicorn
     from agentscope.message import ToolCallBlock
     from api.routes.v1 import internal_jobs
-    from core.db.engine import Base, SessionLocal, engine
-    from core.db.models import UserShadow
-    from core.llm.factory.tools.definitions import ToolAssembly
-    from core.llm.tools.job_tool import register_run_job
-    from core.sandbox import get_sandbox_provider
-    from core.harness.registry.job_operations import register_job_operations
-    from core.harness.registry.local_files import register_local_file_services
+    from core.foundation.db.engine import Base, SessionLocal, engine
+    from core.foundation.db.models import UserShadow
+    from core.agent.assembly.tools.definitions import ToolAssembly
+    from core.agent.tools.job_tool import job_operations
+    from core.agent.tools.job_tool import register_run_job
+    from core.workspace.sandbox import get_sandbox_provider
+    from core.agent.tools.job_tool import register_job_operations
+    from core.foundation.harness.registry.host_runtime import register_local_file_services
     from core.jobs.tool_operations import job_operations
-    from core.llm.tool_permissions.service import ToolPermissionService
-    from core.sandbox.permissions.dispatch_models import (
+    from core.agent.tools.permissions.service import ToolPermissionService
+    from core.workspace.sandbox.permissions.tickets import (
         CURRENT_PERMISSION_TICKET,
         PermissionRuntime,
     )
-    from core.sandbox.permissions.os_gate import backend_name
-    from core.sandbox.permissions.tool_specs import (
+    from core.workspace.sandbox.permissions.os_gate import backend_name
+    from core.workspace.sandbox.permissions.tool_specs import (
         ToolPermissionRegistry,
         builtin_tool_permission,
     )
-    from core.sandbox.runner import server as runner
-    from core.sandbox.workspace.resolution import workspace_directory
+    from core.workspace.sandbox.runner import server as runner
+    from core.workspace.sandbox.path_rules.resolution import workspace_directory
     from features.desktop.local import grants, snapshots
     from fastapi import FastAPI
 
@@ -187,9 +188,11 @@ async def acceptance(root, data, backend_socket, runner_socket):
         collector = ToolAssembly()
         register_run_job(
             collector,
-            user_id=user_id,
-            chat_id=None,
-            sandbox_session_id=session_id,
+            job_operations(
+                user_id=user_id,
+                chat_id=None,
+                sandbox_session_id=session_id,
+            ),
         )
         tool = next(t for t in collector if t.name == "run_job")
         assert tool is not None, "run_job registration failed"
@@ -232,7 +235,7 @@ async def acceptance(root, data, backend_socket, runner_socket):
             if progress["status"] in ("completed", "failed"):
                 break
             await asyncio.sleep(0.025)
-        final = await asyncio.wait_for(job_runtime.run_and_wait(jid), timeout=10)
+        final = await asyncio.wait_for(job_lifecycle.run_and_wait(jid), timeout=10)
         assert final["status"] == "completed" and final["stats"]["done"] == 5, final
         assert any(0 < row["done"] < 5 and row["status"] == "running" for row in observed), observed
         assert any(
@@ -242,7 +245,7 @@ async def acceptance(root, data, backend_socket, runner_socket):
             event["lifecycle"] == "completed" and event["http_status"] == 200 for event in events
         )
         assert sum(event["op"] == "update" and event["http_status"] == 200 for event in events) == 5
-        row = state.snapshot(jid)
+        row = attempts.snapshot(jid)
         receipt_path = row["meta"]["execution"]["directory"] + "/lifecycle.final"
         receipt = json.loads(await provider.get_file(session_id, receipt_path, user_id=user_id))
         assert receipt["status"] == "completed"
@@ -276,7 +279,7 @@ async def acceptance(root, data, backend_socket, runner_socket):
 
         # A deterministic Windows registry proxy model, under native SAFE_ENV.
         # It never reads or writes the user's proxy configuration.
-        from core.jobs.sdk import SDK_SOURCE
+        from core.jobs.execution.sdk import SDK_SOURCE
         from tests.sandbox.runner_client import run_spawn
 
         assert not runner.SAFE_ENV.get("NO_PROXY")

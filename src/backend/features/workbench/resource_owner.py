@@ -1,6 +1,6 @@
 """Workbench-specific binding and revision policy for generic plugin resources."""
 from fastapi import HTTPException
-from core.capabilities.plugins.resources.owners import execution_scope
+from core.capabilities.plugin_resources.owners import execution_scope
 
 def application_binding(db, user_id, key, install_id, revision, scope, module_id, selected=None):
     from features.workbench import catalog

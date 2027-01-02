@@ -9,17 +9,21 @@ from __future__ import annotations
 from typing import Optional
 
 from api.routes.v1._scoped_api_keys import api_key_fields
-from core.auth.backend import UserContext, get_current_user
-from core.auth.capabilities import resolve_user_capabilities
-from core.db.engine import get_db
-from core.db.threads import run_in_session
-from core.infra.exceptions import AccessDeniedError, BadRequestError, ResourceNotFoundError
-from core.infra.responses import created_response, success_response
-from core.auth.api_keys import ApiKeyService
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.auth.capabilities import resolve_user_capabilities
+from core.foundation.auth.constants import API_KEY_ALLOWED_EXPIRY_DAYS
+from core.foundation.auth.scoped_access.api_keys import ApiKeyService
+from core.foundation.db.engine import get_db
+from core.foundation.db.threads import run_in_session
+from core.foundation.infra.exceptions import (
+    AccessDeniedError,
+    BadRequestError,
+    ResourceNotFoundError,
+)
+from core.foundation.infra.responses import created_response, success_response
 from fastapi import APIRouter, Depends, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
-from core.auth.constants import API_KEY_ALLOWED_EXPIRY_DAYS
 
 router = APIRouter(prefix="/v1/me/api-keys", tags=["API Keys"])
 
@@ -106,7 +110,7 @@ def reveal_api_key(
             data={"reason": "api_key_not_revealable"},
         )
 
-    from core.infra.crypto import decrypt_secret
+    from core.foundation.infra.crypto import decrypt_secret
 
     plaintext = decrypt_secret(row.key_enc)
     if not plaintext:
@@ -133,7 +137,7 @@ async def toggle_api_key(
     user: UserContext = Depends(get_current_user),
 ):
     """切换某个 API-Key 的启用状态。"""
-    from core.auth.api_key_runs import stop_cancelled_key_workers
+    from core.foundation.auth.scoped_access.api_key_runs import stop_cancelled_key_workers
 
     data = await run_in_session(_toggle, str(user.user_id), key_id, body.enabled)
     if not body.enabled:
@@ -153,7 +157,7 @@ async def revoke_api_key(
     user: UserContext = Depends(get_current_user),
 ):
     """撤销（软删除）某个 API-Key，撤销后立即失效且不可恢复。"""
-    from core.auth.api_key_runs import stop_cancelled_key_workers
+    from core.foundation.auth.scoped_access.api_key_runs import stop_cancelled_key_workers
 
     await run_in_session(_revoke, str(user.user_id), key_id)
     await stop_cancelled_key_workers(key_id, str(user.user_id))

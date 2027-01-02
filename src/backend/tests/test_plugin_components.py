@@ -10,8 +10,8 @@ import pytest
 from core.capabilities.plugins import management as ps
 from core.capabilities.plugins.packaging import sources as plugin_sources
 from core.capabilities.plugins.packaging.archive import extract_plugin_zip
-from core.db.models import AdminMcpServer, AdminSkill, InstalledPlugin
-from core.infra.exceptions import BadRequestError
+from core.foundation.db.models import AdminMcpServer, AdminSkill, InstalledPlugin
+from core.foundation.infra.exceptions import BadRequestError
 from features.marketplace import plugin_market
 from tests.db_support import share_session
 from tests.plugin_test_support import _make_standard_plugin, _zip_cc_plugin
@@ -30,6 +30,24 @@ def _make_zip(entries: dict[str, str]) -> bytes:
 def test_import_zip_rejects_backslash_path_traversal():
     raw = _make_zip({"plugin.json": json.dumps({"name": "unsafe-plugin"}), "..\\outside.txt": "blocked"})
     with pytest.raises(BadRequestError, match="非法压缩包条目"):
+        with extract_plugin_zip(raw):
+            pass
+
+
+@pytest.mark.parametrize(
+    ("limit", "value", "message"),
+    [
+        ("ARCHIVE_MAX_TOTAL_BYTES", 3000, "解压后过大"),
+        ("ARCHIVE_MAX_MEMBER_BYTES", 1500, "单个文件过大"),
+        ("ARCHIVE_MAX_MEMBERS", 2, "文件过多"),
+    ],
+)
+def test_import_zip_is_refused_before_it_expands_too_far(monkeypatch, limit, value, message):
+    from core.capabilities.plugins.packaging import archive
+
+    raw = _make_zip({"plugin.json": json.dumps({"name": "big"}), "a.txt": "0" * 2000, "b.txt": "0" * 2000})
+    monkeypatch.setattr(archive, limit, value)
+    with pytest.raises(BadRequestError, match=message):
         with extract_plugin_zip(raw):
             pass
 
@@ -88,9 +106,9 @@ def test_publish_zip_to_market_then_install(tmp_path, db_session):
 
 def test_route_import_and_uninstall_e2e(tmp_path, db_session, monkeypatch):
     from api.app import app
-    from core.auth.backend import UserContext, get_current_user
-    from core.db.engine import get_db
-    from core.db.models import UserShadow
+    from core.foundation.auth.backend import UserContext, get_current_user
+    from core.foundation.db.engine import get_db
+    from core.foundation.db.models import UserShadow
     from fastapi.testclient import TestClient
 
     db_session.add(UserShadow(user_id=OWNER, username="Tester", extra_data={"can_import_plugin": True}))
@@ -189,7 +207,7 @@ def test_market_meta_icon_validation(db_session):
 
 def test_capability_logo_tool_ownership(tmp_path, db_session):
     from features.marketplace.api.catalog_ownership import _load_owned_capability_items
-    from core.capabilities.catalog.runtime import _public_db_mcp_items
+    from core.capabilities.catalog.public_catalog import _public_db_mcp_items
     ps.import_plugin_from_zip(db_session, _zip_cc_plugin(tmp_path), owner_user_id=None, secrets={"api_token": "test"})
     server = db_session.query(AdminMcpServer).filter(AdminMcpServer.source_plugin == "hello-toolkit").first()
     server.tools_json = [{"name": "logo_test_tool", "inputSchema": {"secret": "do-not-expose"}}, {"description": "invalid"}]

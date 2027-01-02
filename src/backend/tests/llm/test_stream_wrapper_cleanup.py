@@ -2,8 +2,8 @@
 from contextvars import ContextVar
 from types import SimpleNamespace
 import pytest
-from core.llm.runtime import stream_loop
-from core.llm.runtime.streaming import StreamingAgent
+from core.agent.loop.streaming import stream_loop
+from core.agent.loop.streaming.streaming_agent import StreamingAgent
 
 
 @pytest.mark.asyncio

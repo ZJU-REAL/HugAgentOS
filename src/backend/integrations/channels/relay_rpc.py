@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from core.db.threads import run_in_session
+from core.foundation.db.threads import run_in_session
 
 import base64
 from dataclasses import asdict
@@ -11,7 +11,7 @@ from integrations.channels.constants import MAX_INBOUND_FILE_BYTES
 from integrations.channels.protocol import InboundMsg, SendResult
 from integrations.channels.registry import get_adapter
 from integrations.channels.models import ChannelRelayOperation
-from core.infra.exceptions import BadRequestError
+from core.foundation.infra.exceptions import BadRequestError
 from integrations.channels.relay import ChannelRelayService
 from sqlalchemy.exc import IntegrityError
 

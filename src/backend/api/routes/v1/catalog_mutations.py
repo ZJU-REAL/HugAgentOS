@@ -1,12 +1,12 @@
 """Capability catalog preference mutations."""
 import re
 from typing import Any, Dict, Optional
-from core.auth.backend import UserContext, get_current_user
-from core.capabilities.catalog.runtime import get_runtime_catalog
-from core.db.engine import get_db
-from core.harness.registry.execution_catalog import local_plugin_configs
-from core.infra.exceptions import BadRequestError
-from core.infra.responses import success_response
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.capabilities.catalog.public_catalog import get_runtime_catalog
+from core.foundation.db.engine import get_db
+from core.foundation.harness.registry.device_catalog import local_plugin_configs
+from core.foundation.infra.exceptions import BadRequestError
+from core.foundation.infra.responses import success_response
 from core.capabilities.catalog.overrides import CatalogService
 from core.capabilities.constants import OVERRIDE_MARKET_INSTALLED
 from fastapi import APIRouter, Depends, Path

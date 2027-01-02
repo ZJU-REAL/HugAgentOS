@@ -1,7 +1,7 @@
 """社区版初始迁移：建出 CE 全部基线表（不建 EE 专属表）。
 
 CE 走独立迁移链（不复用商业版历史迁移）。基线直接使用派生树中
-``core.db.models`` 的 CE-only SQLAlchemy 元数据执行 ``create_all``——
+``core.foundation.db.models`` 的 CE-only SQLAlchemy 元数据执行 ``create_all``——
 方言感知（SQLite/PostgreSQL 通吃），与 ``api.app`` 启动兜底
 ``init_db`` 的 CE 分支同源，不会冲突（两者都幂等）。
 
@@ -24,7 +24,7 @@ depends_on = None
 
 
 def upgrade() -> None:
-    from core.db.edition import ce_create_all
+    from core.foundation.db.edition import ce_create_all
 
     ce_create_all(op.get_bind())
 

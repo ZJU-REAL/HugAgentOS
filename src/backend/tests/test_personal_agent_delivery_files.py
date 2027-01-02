@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.sandbox.errors import SandboxError
+from core.workspace.sandbox.errors import SandboxError
 from personal_agent.computer.sandbox import PersonalSandboxProvider
 
 

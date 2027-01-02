@@ -5,13 +5,13 @@ from datetime import datetime, timezone
 import pytest
 from sqlalchemy.orm import Session
 
-import core.runs.runtime as runtime
-from core.auth.backend import UserContext
-from core.chat.read_state import advance, read_seqs
-from core.chat.sidebar_status import sidebar_run_statuses
-from core.db.engine import Base
-from core.db.models import ChatMessage, ChatReadState, ChatRun, ChatSession, UserShadow
-from core.infra.exceptions import ResourceNotFoundError
+from core.runs import control
+from core.foundation.auth.backend import UserContext
+from core.chat.sessions.read_state import advance, read_seqs
+from core.chat.sessions.sidebar_status import sidebar_run_statuses
+from core.foundation.db.engine import Base
+from core.foundation.db.models import ChatMessage, ChatReadState, ChatRun, ChatSession, UserShadow
+from core.foundation.infra.exceptions import ResourceNotFoundError
 from tests.db_support import file_engine, memory_engine
 
 
@@ -83,7 +83,7 @@ def test_cannot_read_or_mark_another_users_chat(db):
         mark(db, "mine", "a1")
     assert db.query(ChatReadState).count() == 0
     from api.routes.v1.chats import sessions as routes
-    from core.infra.exceptions import AppException
+    from core.foundation.infra.exceptions import AppException
 
     with pytest.raises((ResourceNotFoundError, AppException)):
         routes.get_chat(chat_id="theirs", user=user(), db=db)
@@ -111,13 +111,13 @@ def test_sidebar_statuses_report_server_read_state(db, monkeypatch):
     # Through the route the sidebar polls.
     from api.routes.v1.chats import run_views
 
-    monkeypatch.setattr(runtime, "list_active_runs_for_user", lambda *args: ([], []))
+    monkeypatch.setattr(control, "list_active_runs_for_user", lambda *args: ([], []))
     data = run_views.list_active_chat_runs(user=user(), db=db, include_status=True, recent_seconds=0)["data"]
     assert {row["chat_id"]: row["read"] for row in data["statuses"]} == {"done": True, "legacy": False}
 
 
 def test_sqlite_bootstrap_seeds_when_it_creates_the_table(tmp_path, monkeypatch):
-    import core.db.engine as engine_module
+    import core.foundation.db.bootstrap as engine_module
 
     engine = file_engine(tmp_path / 'local.db')
     ChatReadState.__table__.drop(engine)
@@ -126,7 +126,6 @@ def test_sqlite_bootstrap_seeds_when_it_creates_the_table(tmp_path, monkeypatch)
         add_chat(db, "old", messages=[("u1", "user"), ("a1", "assistant")])
         db.commit()
     monkeypatch.setattr(engine_module, "engine", engine)
-    monkeypatch.setattr(engine_module, "_init_schema", lambda: Base.metadata.create_all(engine))
     engine_module.init_db()
     with Session(engine) as db:
         assert read_seqs(db, "owner", ["old"]) == {"old": 2}

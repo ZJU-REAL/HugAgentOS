@@ -1,7 +1,7 @@
 """Marketplace package resolution with versioned, bundled and uploaded precedence."""
 import base64
-from core.infra.exceptions import ResourceNotFoundError
-from core.capabilities.plugins.management import packages as plugin_packages
+from core.foundation.infra.exceptions import ResourceNotFoundError
+from core.capabilities.plugins.management import market_packages
 from core.capabilities.plugins.packaging import sources as plugin_sources
 from core.capabilities.plugins.packaging.archive import extract_plugin_zip
 from core.capabilities.plugins.packaging.importer import normalize_plugin_dir
@@ -12,7 +12,7 @@ class MarketplacePackageSource:
         from features.marketplace.versions.store import active, decode
         from features.marketplace.versions.sources import normalized_plugin
         if plugin_sources.resolve_plugin_dir(slug) is None and (
-            db is None or plugin_packages.market_row(db, slug) is None
+            db is None or market_packages.market_row(db, slug) is None
         ):
             raise ResourceNotFoundError("plugin", slug)
         snapshot = active(db, "plugin", slug)
@@ -22,7 +22,7 @@ class MarketplacePackageSource:
         if plugin_dir is not None:
             return normalize_plugin_dir(plugin_dir)
         if db is not None:
-            row = plugin_packages.market_row(db, slug)
+            row = market_packages.market_row(db, slug)
             if row is not None:
                 with extract_plugin_zip(base64.b64decode(row.package_b64)) as plugin_root:
                     return normalize_plugin_dir(plugin_root)

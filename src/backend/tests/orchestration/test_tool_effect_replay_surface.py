@@ -7,7 +7,7 @@ from tests.db_support import share_factory
 
 @pytest.mark.asyncio
 async def test_replay_uses_enabled_surface_not_turn_invocations(monkeypatch):
-    import core.runs.tool_effect_recovery as tool_effect_recovery
+    import core.runs.tool_effects.adapters as tool_effect_recovery
 
     context = {
         "enabled_mcps": ["web_search", "automation_task"],
@@ -38,20 +38,20 @@ async def test_replay_uses_enabled_surface_not_turn_invocations(monkeypatch):
     class Built(Exception):
         pass
 
-    async def create(**kw):
-        made.append(kw)
+    async def create(request):
+        made.append(request)
         raise Built
 
     share_factory(monkeypatch, Db)
-    monkeypatch.setattr("core.harness.registry.run_capabilities.has_run_capabilities", lambda: False)
-    monkeypatch.setattr("core.llm.factory.create_agent_executor", create)
+    monkeypatch.setattr("core.foundation.harness.registry.run_capabilities.has_run_capabilities", lambda: False)
+    monkeypatch.setattr("core.agent.assembly.create_agent_executor", create)
     intent = SimpleNamespace(
         run_id="run", tool_name="create_scheduled_task", tool_call_id="call",
         effect_id="effect", redacted_args={},
     )
     with pytest.raises(Built):
         await tool_effect_recovery.replay_tool_intent(intent)
-    assert made[0]["enabled_mcp_ids"] == ["web_search", "automation_task"]
-    assert made[0]["enabled_skill_ids"] == ["report-skill"]
-    assert made[0]["enabled_kb_ids"] == ["kb-1"]
-    assert made[0]["scheduled_task_turn"] is True
+    assert made[0].enabled_mcp_ids == ["web_search", "automation_task"]
+    assert made[0].enabled_skill_ids == ["report-skill"]
+    assert made[0].enabled_kb_ids == ["kb-1"]
+    assert made[0].scheduled_task_turn is True

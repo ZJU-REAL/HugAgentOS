@@ -1,18 +1,17 @@
 """Version numbers and change history for user-defined agents."""
 from __future__ import annotations
-from core.capabilities.constants import DEFAULT_AGENT_VERSION, VERSIONED_FIELDS
-from core.infra.time import utc_now
+
 import re
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
-from core.db.models import UserAgent
 
-def normalize_value(value: Any) -> Any:
-    if isinstance(value, Decimal):
-        return float(value)
-    if isinstance(value, list):
-        return list(value)
-    return value
+from core.capabilities.constants import DEFAULT_AGENT_VERSION, VERSIONED_FIELDS
+from core.foundation.db.models import UserAgent
+from core.foundation.infra.time import utc_now
+
+
+def _comparable(value: Any) -> Any:
+    return float(value) if isinstance(value, Decimal) else value
 
 
 def now_iso() -> str:
@@ -23,18 +22,17 @@ def collect_changed_fields(agent: UserAgent, data: Dict[str, Any]) -> List[str]:
     return [
         field for field in VERSIONED_FIELDS
         if field in data
-        and normalize_value(getattr(agent, field, None)) != normalize_value(data.get(field))
+        and _comparable(getattr(agent, field, None)) != _comparable(data.get(field))
     ]
 
 
-def read_version(base_service_type, extra_config: Optional[Dict[str, Any]]) -> str:
+def read_version(extra_config: Optional[Dict[str, Any]]) -> str:
     if not isinstance(extra_config, dict):
         return DEFAULT_AGENT_VERSION
-    raw = extra_config.get("version")
-    return base_service_type._normalize_version(raw if isinstance(raw, str) else "")
+    return _normalize_version(extra_config.get("version"))
 
 
-def read_change_history(base_service_type, extra_config: Optional[Dict[str, Any]]) -> List[Dict[str, str]]:
+def read_change_history(extra_config: Optional[Dict[str, Any]]) -> List[Dict[str, str]]:
     if not isinstance(extra_config, dict):
         return []
     raw_history = extra_config.get("change_history")
@@ -55,22 +53,20 @@ def read_change_history(base_service_type, extra_config: Optional[Dict[str, Any]
             {
                 "timestamp": timestamp,
                 "content": content,
-                "version": base_service_type._normalize_version(
-                    version if isinstance(version, str) else ""
-                ),
+                "version": _normalize_version(version),
                 "operator_name": (
                     operator_name
                     if isinstance(operator_name, str) and operator_name.strip()
                     else "未知用户"
                 ),
-                "details": base_service_type._normalize_change_details(item.get("details")),
+                "details": _change_details(item.get("details")),
             }
         )
     return history
 
 
-def increment_version(base_service_type, version: str) -> str:
-    normalized = base_service_type._normalize_version(version)
+def increment_version(version: str) -> str:
+    normalized = _normalize_version(version)
     match = re.match(r"^[Vv](\d+)\.(\d+)$", normalized)
     if not match:
         return "V1.1"
@@ -97,14 +93,14 @@ def build_change_details(
     return [
         {
             "field": VERSIONED_FIELDS[field],
-            "before": stringify_detail_value(field, getattr(agent, field, None)),
-            "after": stringify_detail_value(field, data.get(field)),
+            "before": _detail_text(field, getattr(agent, field, None)),
+            "after": _detail_text(field, data.get(field)),
         }
         for field in changed_fields
     ]
 
 
-def stringify_detail_value(field: str, value: Any) -> str:
+def _detail_text(field: str, value: Any) -> str:
     if field == "is_enabled":
         return "启用" if bool(value) else "关闭"
     if value is None:
@@ -117,7 +113,7 @@ def stringify_detail_value(field: str, value: Any) -> str:
     return text if text else "未填写"
 
 
-def normalize_change_details(details: Any) -> List[Dict[str, str]]:
+def _change_details(details: Any) -> List[Dict[str, str]]:
     if not isinstance(details, list):
         return []
 
@@ -131,7 +127,7 @@ def normalize_change_details(details: Any) -> List[Dict[str, str]]:
     ]
 
 
-def normalize_version(version: str) -> str:
+def _normalize_version(version: Any) -> str:
     if not isinstance(version, str) or not version.strip():
         return DEFAULT_AGENT_VERSION
     raw = version.strip()

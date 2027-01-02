@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import pytest
 
-from core.memory.sanitizer import invalidate_rules_cache, sanitize
+from core.memory import sanitizer
+from core.memory.sanitizer import sanitize
 
 
 @pytest.fixture(autouse=True)
-def _clean_cache():
-    invalidate_rules_cache()
-    yield
-    invalidate_rules_cache()
+def _clean_cache(monkeypatch):
+    monkeypatch.setattr(sanitizer, "_STATE", sanitizer.SanitizerState())
 
 
 @pytest.mark.parametrize(
@@ -20,14 +19,14 @@ def _clean_cache():
 )
 def test_classified_text_is_rejected_whole(term):
     result = sanitize(f"这份材料标注了 {term} ，电话 13812345678")
-    assert result.reject is True and result.text is None and result.clean is False
+    assert result.reject is True and result.text is None
     assert f"classified:{term}" in result.hits
 
 
 @pytest.mark.parametrize("text", ["用户查询过 Q3 营收 32.1 亿元", "", None])
 def test_clean_text_passes_through(text):
     result = sanitize(text)
-    assert (result.text, result.hits, result.reject, result.clean) == (text or "", [], False, True)
+    assert (result.text, result.hits, result.reject) == (text or "", [], False)
 
 
 @pytest.mark.parametrize(
@@ -49,7 +48,7 @@ def test_clean_text_passes_through(text):
 def test_sensitive_value_is_redacted(secret, rule):
     result = sanitize(f"内容 {secret} 结束")
     assert secret not in result.text and f"[REDACTED:{rule}]" in result.text
-    assert rule in result.hits and result.reject is False and result.clean is False
+    assert rule in result.hits and result.reject is False
 
 
 def test_every_pattern_in_one_text_is_redacted():

@@ -20,9 +20,10 @@ def test_schema_only_composition_provisions_without_api_or_workers(tmp_path):
     run_script(tmp_path, """
 import sys
 from features.installed import INSTALLED_FEATURES
-from core.harness.registry import load_models
-from core.harness.registry.schema_lifecycle import load_schema_lifecycle
-from core.db.engine import init_db, engine
+from core.foundation.harness.registry import load_models
+from core.foundation.harness.registry import load_schema_lifecycle
+from core.foundation.db.bootstrap import init_db
+from core.foundation.db.engine import engine
 from features.hosted_apps.store import application_engine, require_store
 load_models(INSTALLED_FEATURES)
 load_schema_lifecycle(INSTALLED_FEATURES)
@@ -39,7 +40,7 @@ assert 'api.app' not in sys.modules
 
 def test_schema_callback_replacement_order_and_failures(tmp_path):
     run_script(tmp_path, """
-from core.harness.registry.schema_lifecycle import register_schema_lifecycle, initialize_local_schema
+from core.foundation.harness.registry.extension_points import register_schema_lifecycle, initialize_local_schema
 seen=[]
 register_schema_lifecycle('first', lambda: seen.append('old'))
 register_schema_lifecycle('second', lambda: seen.append('second'))

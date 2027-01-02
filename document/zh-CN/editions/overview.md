@@ -55,7 +55,7 @@ python scripts/build_ce.py        # 生成 dist/ce/（CE 派生树）
 
 ## 版本与 License 的运行时表达
 
-后端用两个环境变量界定形态（`src/backend/core/config/settings.py` 中的 `EditionSettings` / `LicenseSettings`）：
+后端用两个环境变量界定形态（`src/backend/core/foundation/config/settings.py` 中的 `EditionSettings` / `LicenseSettings`）：
 
 | 形态 | 配置 | 行为 |
 |---|---|---|
@@ -94,7 +94,7 @@ COMPOSE_PROFILES=mem0 docker compose up -d
 
 | 主题 | 路径 |
 |---|---|
-| 版本 / License 配置 | `src/backend/core/config/settings.py`（`EditionSettings` / `LicenseSettings`） |
+| 版本 / License 配置 | `src/backend/core/foundation/config/settings.py`（`EditionSettings` / `LicenseSettings`） |
 | License 状态机 | `src/backend/edition_ee/licensing/manager.py` |
 | EE 能力位枚举 | `src/backend/edition_ee/licensing/features.py` |
 | 路由注册表（CE/EE 两表） | `src/backend/api/routes/v1/__init__.py` |

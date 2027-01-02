@@ -86,8 +86,8 @@ def run_e2e_cli(
         else:
             raise RuntimeError("Isolated backend did not become ready; inspect its logs.")
         seed = (
-            "from core.db.engine import SessionLocal\n"
-            "from core.auth.local_users import LocalUserService\n"
+            "from core.foundation.db.engine import SessionLocal\n"
+            "from core.foundation.auth.accounts.local_users import LocalUserService\n"
             "from core.models.repository import create_provider, assign_role\n"
             "with SessionLocal() as db:\n"
             f"    provider = create_provider(db, display_name='Component E2E', provider_type='chat', base_url='http://model:8081/v1', api_key='e2e-placeholder', model_name={model_name!r}, extra_config={{'api_protocol':'chat_completions','supports_thinking':True,'context_length':32000}})\n"

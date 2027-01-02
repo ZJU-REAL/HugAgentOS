@@ -4,10 +4,10 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from api.deps import require_system_settings
-from core.db.threads import run_in_session
+from core.foundation.db.threads import run_in_session
 from core.models.repository import get_provider
-from core.infra.responses import success_response
-from core.models.providers.reasoning_probe import discover_reasoning_efforts
+from core.foundation.infra.responses import success_response
+from core.models.probing.reasoning_probe import discover_reasoning_efforts
 
 router = APIRouter()
 

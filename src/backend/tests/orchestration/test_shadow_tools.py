@@ -4,9 +4,9 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
-from core.agent_runtime.shadow import ShadowTools
-from core.harness import run_overrides
-from core.sandbox import ProcessResult
+from core.agent.turn.shadow import ShadowTools
+from core.foundation.harness import run_overrides
+from core.workspace.sandbox import ProcessResult
 
 
 class _Provider:
@@ -30,10 +30,12 @@ def install(monkeypatch, tmp_path):
     (tmp_path / "ledger").mkdir()
     (tmp_path / "ledger" / "query.py").write_text("print('draft')\n")
     loader = SimpleNamespace(get_skill_dir=lambda sid: str(tmp_path / sid))
-    monkeypatch.setattr("core.capabilities.skills.loader_factory.get_skill_loader", lambda: loader)
+    monkeypatch.setattr(
+        "core.capabilities.skills.loading.loader_factory.get_skill_loader", lambda: loader
+    )
 
     def _install(provider):
-        monkeypatch.setattr("core.sandbox.get_sandbox_provider", lambda: provider)
+        monkeypatch.setattr("core.workspace.sandbox.get_sandbox_provider", lambda: provider)
         return ShadowTools("u1", "shadow_1", drafts=["ledger"])
 
     return _install

@@ -13,6 +13,11 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from core.evolution.constants import EV_MEMORY_RETRIEVED, EV_SKILL_SELECTED
+from core.foundation.db.models.evolution import (
+    EvolutionCandidate,
+    EvolutionEpisode,
+    EvolutionTraceEvent,
+)
 from sqlalchemy import case, func
 
 logger = logging.getLogger(__name__)
@@ -35,16 +40,22 @@ def compute_cycle(db, *, index: int) -> Optional[Dict[str, Any]]:
 
     Not zeros: zero is a measurement, "we do not know" is not.
     """
-    from core.db.models.evolution import EvolutionCandidate, EvolutionEpisode, EvolutionTraceEvent
 
     start, end = _cycle_bounds(index)
+
     def created_within(model):
         return (model.created_at >= start, model.created_at < end)
 
     score = EvolutionEpisode.quality_score
-    episodes, graded, succeeded = db.query(
-        func.count(), func.count(score), func.count(case((score >= 0.65, 1))),
-    ).filter(*created_within(EvolutionEpisode)).one()
+    episodes, graded, succeeded = (
+        db.query(
+            func.count(),
+            func.count(score),
+            func.count(case((score >= 0.65, 1))),
+        )
+        .filter(*created_within(EvolutionEpisode))
+        .one()
+    )
     if episodes < MIN_EPISODES_PER_CYCLE:
         return None
 
@@ -54,8 +65,10 @@ def compute_cycle(db, *, index: int) -> Optional[Dict[str, Any]]:
     for event_type, payload in (
         db.query(EvolutionTraceEvent.event_type, EvolutionTraceEvent.payload)
         .join(EvolutionEpisode, EvolutionEpisode.episode_id == EvolutionTraceEvent.episode_id)
-        .filter(EvolutionTraceEvent.event_type.in_((EV_SKILL_SELECTED, EV_MEMORY_RETRIEVED)),
-                *created_within(EvolutionEpisode))
+        .filter(
+            EvolutionTraceEvent.event_type.in_((EV_SKILL_SELECTED, EV_MEMORY_RETRIEVED)),
+            *created_within(EvolutionEpisode),
+        )
     ):
         payload = payload or {}
         if event_type == EV_SKILL_SELECTED:
@@ -65,9 +78,14 @@ def compute_cycle(db, *, index: int) -> Optional[Dict[str, Any]]:
         else:
             memory_hits += int(payload.get("injected") or 0)
 
-    candidates, manual = db.query(
-        func.count(), func.count(func.nullif(EvolutionCandidate.approved_by, "")),
-    ).filter(*created_within(EvolutionCandidate)).one()
+    candidates, manual = (
+        db.query(
+            func.count(),
+            func.count(func.nullif(EvolutionCandidate.approved_by, "")),
+        )
+        .filter(*created_within(EvolutionCandidate))
+        .one()
+    )
 
     return {
         "cycle": index,

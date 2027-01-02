@@ -13,7 +13,13 @@ from typing import Iterable
 from core.capabilities.constants import SKILL_MD_NAME
 from core.capabilities.skills.store import files as skill_files
 from core.capabilities.skills.store import layout, sources
-from core.files.storage.parallel import each
+from core.foundation.config import local_mode
+from core.foundation.db import engine
+from core.foundation.harness.registry import run_capabilities
+from core.workspace.files import storage as object_storage
+from core.workspace.files.spaces.tree import tree_entries
+from core.workspace.files.storage.parallel import each
+from sqlalchemy import text
 
 logger = logging.getLogger(__name__)
 
@@ -23,21 +29,11 @@ _RECONCILE_KEY = "skill-store:reconcile"
 
 
 def enabled() -> bool:
-    from core.harness.registry.run_capabilities import has_run_capabilities
-
-    return not has_run_capabilities() and not os.getenv("HUGAGENT_CAPS_ROOT", "").strip()
+    return not run_capabilities.has_run_capabilities() and not os.getenv("HUGAGENT_CAPS_ROOT", "").strip()
 
 
 def uses_published_skills() -> bool:
-    from core.config.local_mode import local_mode_enabled
-
-    return enabled() and not local_mode_enabled()
-
-
-def _storage():
-    from core.files.storage import get_storage
-
-    return get_storage()
+    return enabled() and not local_mode.local_mode_enabled()
 
 
 def _advisory_key(name: str) -> int:
@@ -46,10 +42,7 @@ def _advisory_key(name: str) -> int:
 
 @contextmanager
 def _locked(name: str, *, wait: bool = True):
-    from sqlalchemy import text
-    from core.db.engine import SessionLocal
-
-    db = SessionLocal()
+    db = engine.SessionLocal()
     try:
         if db.get_bind().dialect.name == "postgresql":
             key = {"k": _advisory_key(name)}
@@ -80,7 +73,7 @@ def _locked(name: str, *, wait: bool = True):
 def read_marker(skill_id: str, storage=None, *, strict: bool = False) -> dict:
     """What was published for a skill. ``strict`` tells a missing marker (empty) from an
     unreadable one (raises); otherwise both are empty and one request answers."""
-    storage = storage or _storage()
+    storage = storage or object_storage.get_storage()
     key = layout.marker_key(skill_id)
     try:
         if strict and not storage.exists(key):
@@ -98,8 +91,6 @@ def read_marker(skill_id: str, storage=None, *, strict: bool = False) -> dict:
 
 
 def _listing(storage, prefix: str) -> dict[str, None]:
-    from core.files.spaces.tree import tree_entries
-
     try:
         entries = tree_entries(storage, prefix, limit=1_000_000)
     except Exception:  # noqa: BLE001
@@ -178,7 +169,7 @@ def sync(skill_ids: Iterable[str]) -> int:
     ids = sorted({sid for sid in skill_ids if sid})
     if not ids or not enabled():
         return 0
-    storage, changed = _storage(), 0
+    storage, changed = object_storage.get_storage(), 0
     for skill_id in ids:
         try:
             skill_files.safe_skill_id(skill_id)
@@ -192,7 +183,7 @@ def sync(skill_ids: Iterable[str]) -> int:
 
 
 def published_ids(storage=None) -> set[str]:
-    storage, found, cursor = storage or _storage(), set(), None
+    storage, found, cursor = storage or object_storage.get_storage(), set(), None
     while True:
         try:
             page = storage.list_directory(layout.markers_prefix(), cursor=cursor, limit=1000)
@@ -220,7 +211,7 @@ def reconcile(*, wait: bool = False) -> int:
     with _locked(_RECONCILE_KEY, wait=wait) as got:
         if not got:
             return 0
-        storage = _storage()
+        storage = object_storage.get_storage()
         wanted, published = sources.desired(None), published_ids(storage)
 
         def stale(skill_id: str) -> bool:

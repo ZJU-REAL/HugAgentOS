@@ -1,4 +1,4 @@
-"""供应商给的 tool_call id 不可信时，身份在入口处补全（core/models/tool_call_identity）。
+"""供应商给的 tool_call id 不可信时，身份在入口处补全（core/models/chat/tool_call_identity）。
 
 下游一律按 id 认人：一个空 id 或在同一条响应里重复的 id，等于让两次并行调用共用一张卡、
 互相覆盖结果。
@@ -9,7 +9,7 @@ import asyncio
 import pytest
 from agentscope.message import ToolCallBlock
 from agentscope.model import ChatResponse
-from core.models.tool_call_identity import ToolCallIdentity, ToolCallIdentityMixin
+from core.models.chat.tool_call_identity import ToolCallIdentity, ToolCallIdentityMixin
 
 
 def _response(*calls, is_last=True):

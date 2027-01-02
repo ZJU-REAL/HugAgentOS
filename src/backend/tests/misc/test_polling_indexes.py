@@ -3,8 +3,8 @@
 import re
 
 import sqlalchemy as sa
-from core.db import polling_indexes
-from core.db.engine import Base
+from core.foundation.db.engine import Base
+from core.foundation.db.upgrades import polling_indexes
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.schema import CreateIndex
 

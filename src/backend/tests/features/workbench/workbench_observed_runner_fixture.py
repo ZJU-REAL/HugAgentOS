@@ -9,7 +9,7 @@ from tests.features.workbench.workbench_observer_paths import LoopbackOnly, guar
 
 guard_environment("SCRIPT_RUNNER_WORKSPACE")
 guard_cli_binding()
-from core.sandbox.runner import server
+from core.workspace.sandbox.runner import server
 
 app = LoopbackOnly(server.app)
 

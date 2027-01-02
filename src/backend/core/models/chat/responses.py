@@ -1,0 +1,304 @@
+"""OpenAI **Responses** 线路：OpenAI 兼容上游的默认协议，与 OpenAICompatChatModel 对应。
+
+``/chat/completions`` 没有放思考的地方，而思考模型要求把上一步的思考原样带回（否则
+调过工具的那轮 400），chat 线只能靠 ``ReasoningEchoChatFormatter`` 补字段。Responses 把
+思考做成独立的 ``reasoning`` 条目，排在它产生的 ``function_call`` 前即可。走哪条由
+``providers/protocol_probe`` 在配置期探测出的 ``extra_config.api_protocol`` 决定，不靠厂商名猜。
+
+AgentScope 自带的 ``OpenAIResponseModel`` 回发 reasoning 条目时只带 id，没有 ``content``
+和 ``encrypted_content``，而思考回传正依赖这两样（见 ``codex-rs/core/src/client.rs``、
+``codex-rs/protocol/src/models.rs``）。本模块留下上游给出的整条条目，下一轮原样发回，
+不解释也不重拼；上游没多给东西时自然空转。
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from functools import lru_cache
+from typing import Any, AsyncGenerator, Optional, get_args
+
+from agentscope.formatter import OpenAIResponseFormatter
+from agentscope.message import Msg, ThinkingBlock
+from agentscope.model import ChatResponse, OpenAIResponseModel
+from agentscope.tool._types import ToolChoice
+from core.models.chat.reasoning_replay import ReasoningReplayMixin
+from core.models.chat.tool_call_identity import ToolCallIdentityMixin
+from core.models.chat.tool_result_media import NoDiskToolMediaMixin
+from core.models.chat.tool_schemas import wire_tools
+from core.models.providers.image_tokens import ImageTokenCountingMixin
+from core.models.providers.openai_compat import OpenAICompatClientMixin, OpenAIWire
+from core.models.thinking.reasoning_fields import (
+    is_responses_reasoning_item,
+    responses_reasoning_text,
+)
+from core.models.thinking.thinking_off import with_prompt_switch
+
+WIRE_PROTOCOL = "openai_responses"
+
+# 挂在 ThinkingBlock 上（它声明了 extra="allow"），随块一起进历史。
+REASONING_ITEMS_ATTR = "reasoning_items"
+
+# 只有这两个终态事件会带上完整的 response 对象（含 output 数组）。
+_TERMINAL_EVENTS = ("response.completed", "response.incomplete")
+
+# 对齐 codex：让上游把思考加密串交还给我们自己保管，服务端不留会话状态。
+_REASONING_INCLUDE = ["reasoning.encrypted_content"]
+
+
+@lru_cache(maxsize=1)
+def _wire_reasoning_efforts() -> frozenset[str]:
+    """Which effort values ``reasoning.effort`` actually accepts, read off the SDK type."""
+    values: set[str] = set()
+
+    def walk(annotation: Any) -> None:
+        for arg in get_args(annotation):
+            if isinstance(arg, str):
+                values.add(arg)
+            else:
+                walk(arg)
+
+    walk(OpenAIResponseModel.Parameters.model_fields["reasoning_effort"].annotation)
+    return frozenset(values)
+
+
+# 产品档位名与 Responses 的词汇表大多同名，只有「超高」产品叫 max、API 叫 xhigh。必须翻译
+# 而不是丢掉：DeepSeek 的 Responses 端点只认 reasoning.effort（不看 chat_template_kwargs），
+# 丢掉等于把用户选的「思考·超高」悄悄变成不思考。
+_PRODUCT_TO_WIRE_EFFORT = {"max": "xhigh"}
+
+
+def native_reasoning_effort(effort: Optional[str]) -> Optional[str]:
+    """把产品的思考档位翻译成 ``reasoning.effort`` 认得的词。
+
+    词汇表从 SDK 的类型声明里读；翻译后的值不在其中就不发这个字段，免得上游直接 400
+    （实测两个自建端点对 ``effort: "max"`` 就是如此）。
+    """
+    if not effort:
+        return None
+    wire = _PRODUCT_TO_WIRE_EFFORT.get(effort, effort)
+    return wire if wire in _wire_reasoning_efforts() else None
+
+
+def _as_dict(item: Any) -> dict[str, Any]:
+    """把 SDK 返回的条目对象转成可原样回发的 dict。"""
+    if isinstance(item, dict):
+        return dict(item)
+    dump = getattr(item, "model_dump", None)
+    if callable(dump):
+        try:
+            return dump(exclude_none=True)
+        except TypeError:
+            return dump()
+    return {}
+
+
+class _ReasoningItemCapture:
+    """透传上游 SSE，旁路留下完整 reasoning 条目。
+
+    AgentScope 原生解析思考原文与摘要；保留事件身份及分段索引，避免合并不同条目。
+
+    旁路而非重写解析器：那 130 行逐事件拼装跟着 SDK 版本走，抄过来就得跟着维护。
+    """
+
+    def __init__(self, stream: Any) -> None:
+        self._stream = stream
+        self.items: list[dict[str, Any]] = []
+
+    async def __aenter__(self):
+        await self._stream.__aenter__()
+        return self
+
+    async def __aexit__(self, exc_type, exc_value, traceback):
+        return await self._stream.__aexit__(exc_type, exc_value, traceback)
+
+    def __aiter__(self):  # noqa: ANN204
+        return self._iter()
+
+    async def _iter(self):  # noqa: ANN202
+        async for event in self._stream:
+            kind = getattr(event, "type", None)
+            if kind in _TERMINAL_EVENTS:
+                self._collect(getattr(event, "response", None))
+            yield event
+
+    def _collect(self, response: Any) -> None:
+        for item in getattr(response, "output", None) or []:
+            if is_responses_reasoning_item(item) and (data := _as_dict(item)):
+                self.items.append(data)
+
+
+def _attach_reasoning_items(content: Any, items: list[dict[str, Any]]) -> None:
+    """把完整条目挂到这一轮产出的 ThinkingBlock 上，顺带兜住没走增量通道的思考。
+
+    有的上游只在终态条目里给思考正文，一帧增量都不发，界面上会是个空思考块。
+    只在块本身没有正文时才回填，绝不覆盖已经流出来的内容。
+    """
+    if not items:
+        return
+    for block in content or []:
+        if isinstance(block, ThinkingBlock):
+            setattr(block, REASONING_ITEMS_ATTR, [dict(item) for item in items])
+            if not (block.thinking or "").strip():
+                block.thinking = responses_reasoning_text(items)
+            return
+
+
+def _restore_reasoning_items(msgs: list[Msg], items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """把 AgentScope 发的精简 reasoning 条目换回上游原本给的那一条。
+
+    AgentScope 只保留最后一个 reasoning 条目的 id，一轮有多条时也只发一条占位。这里按 id
+    找回整组，按上游给的顺序原样铺开，紧挨着它产生的 ``function_call``。
+    """
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for msg in msgs:
+        for block in msg.content or []:
+            if not isinstance(block, ThinkingBlock):
+                continue
+            captured = getattr(block, REASONING_ITEMS_ATTR, None) or []
+            if not captured:
+                continue
+            anchor = str(captured[-1].get("id") or "")
+            if anchor:
+                groups[anchor] = captured
+
+    if not groups:
+        return items
+
+    restored: list[dict[str, Any]] = []
+    for item in items:
+        if isinstance(item, dict) and is_responses_reasoning_item(item):
+            captured = groups.get(str(item.get("id") or ""))
+            if captured:
+                restored.extend(dict(one) for one in captured)
+                continue
+        restored.append(item)
+    return restored
+
+
+class ResponsesReplayFormatter(ReasoningReplayMixin, NoDiskToolMediaMixin, OpenAIResponseFormatter):
+    """Responses 线格式化：思考按上游原样回传，工具媒体绝不落盘。
+
+    ``ReasoningReplayMixin`` 负责跨模型安全——只有同一 provider/model/protocol 产出的
+    思考才会被当作原生思考回传，别的模型留下的不回传。
+    """
+
+    def _format_response_data_block(self, block: Any) -> Any:
+        """给每个 ``input_image`` 补上 ``detail``——严格实现少了它直接 400。
+
+        AgentScope 只产出 ``type`` + ``image_url``，而 ``ResponseInputImageParam`` 把
+        ``detail`` 列为必填。OpenAI 和 DeepSeek 官方端点不校验，vLLM 严格校验，整轮请求
+        直接 ``detail Field required``。用户上传的图和工具返回的图都走这个方法。
+        """
+        item = super()._format_response_data_block(block)  # type: ignore[misc]
+        if isinstance(item, dict) and item.get("type") == "input_image":
+            item.setdefault("detail", "auto")
+        return item
+
+    async def format(self, msgs: list[Msg]) -> list[dict[str, Any]]:
+        items = await super().format(msgs)
+        # Some Responses gateways only dispatch typed message items, not role/content shorthand.
+        for item in items:
+            if "role" in item and "content" in item:
+                item.setdefault("type", "message")
+        return _restore_reasoning_items(msgs, items)
+
+
+class OpenAICompatResponsesModel(
+    OpenAICompatClientMixin,
+    ToolCallIdentityMixin,
+    ImageTokenCountingMixin,
+    OpenAIResponseModel,
+):
+    """OpenAIResponseModel 子类：复用本项目的 http 客户端、失败记账与思考留存。"""
+
+    wire_protocol = WIRE_PROTOCOL
+
+    def __init__(
+        self,
+        wire: OpenAIWire,
+        *,
+        parameters: "OpenAIResponseModel.Parameters",
+        reasoning_effort: str | int | None = None,
+        reasoning_effort_is_wire: bool = False,
+    ) -> None:
+        super().__init__(
+            parameters=parameters,
+            formatter=ResponsesReplayFormatter(**wire.replay_kwargs(self.wire_protocol)),
+            **wire.sdk_kwargs(),
+        )
+        self._bind_wire(wire)
+        self._reasoning_effort = (
+            reasoning_effort
+            if reasoning_effort_is_wire
+            else native_reasoning_effort(reasoning_effort)
+        )
+
+    async def _call_api(  # type: ignore[override]
+        self,
+        model_name: str,
+        messages: list[Msg],
+        tools: list[dict] | None = None,
+        tool_choice: ToolChoice | None = None,
+        **generate_kwargs: Any,
+    ) -> ChatResponse | AsyncGenerator[ChatResponse, None]:
+        formatted_input = await self.formatter.format(messages)
+        if self._thinking_off_prompt:
+            formatted_input = with_prompt_switch(formatted_input)
+
+        kwargs: dict[str, Any] = {
+            "model": model_name,
+            "input": formatted_input,
+            "stream": self.stream,
+            # 思考归客户端保管：不在服务端留状态，加密串随响应发回来，我们自己存。
+            "store": False,
+            "include": list(_REASONING_INCLUDE),
+        }
+        if self.parameters.max_tokens is not None:
+            kwargs["max_output_tokens"] = self.parameters.max_tokens
+        if self.parameters.temperature is not None:
+            kwargs["temperature"] = self.parameters.temperature
+        if self._reasoning_effort:
+            kwargs["reasoning"] = {"effort": self._reasoning_effort}
+        if self._extra_body:
+            override = generate_kwargs.pop("extra_body", None) or {}
+            kwargs["extra_body"] = {**self._extra_body, **override}
+
+        kwargs.update(generate_kwargs)
+
+        fmt_tools, fmt_tool_choice = wire_tools(self, tools, tool_choice)
+        if fmt_tools:
+            kwargs["tools"] = fmt_tools
+        if fmt_tool_choice is not None:
+            kwargs["tool_choice"] = fmt_tool_choice
+
+        return await self._issue_with_accounting(
+            self.client.responses.create,
+            kwargs,
+            model_name,
+            self._parse_completion_response,
+        )
+
+    async def _parse_stream_response(  # type: ignore[override]
+        self,
+        start_datetime: datetime,
+        response: Any,
+    ) -> AsyncGenerator[ChatResponse, None]:
+        capture = _ReasoningItemCapture(response)
+        async for chunk in super()._parse_stream_response(start_datetime, capture):
+            if getattr(chunk, "is_last", False):
+                _attach_reasoning_items(chunk.content, capture.items)
+            yield chunk
+
+    def _parse_completion_response(  # type: ignore[override]
+        self,
+        start_datetime: datetime,
+        response: Any,
+    ) -> ChatResponse:
+        parsed = super()._parse_completion_response(start_datetime, response)
+        items = [
+            _as_dict(item)
+            for item in getattr(response, "output", None) or []
+            if is_responses_reasoning_item(item)
+        ]
+        _attach_reasoning_items(parsed.content, [one for one in items if one])
+        return parsed

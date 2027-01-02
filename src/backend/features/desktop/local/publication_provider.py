@@ -42,10 +42,6 @@ class DesktopLocalPublication:
         from features.desktop.capabilities.skills import view_generation
         return view_generation()
 
-    def skill_root(self):
-        from features.desktop.capabilities.paths import kind_root
-        return kind_root("skill")
-
     def merge_visible_agents(self, user_id, rows):
         from features.desktop.capabilities.agents import merge_visible
         return merge_visible(user_id, rows)

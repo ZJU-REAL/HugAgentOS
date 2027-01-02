@@ -6,7 +6,7 @@ import pytest
 from core.chat.schemas import ChatRequest
 from core.chat.operations.schemas import EditAndResendRequest, SteerChatRunRequest
 from core.chat.service import ChatService
-from core.db.models import ChatMessage, ChatSession
+from core.foundation.db.models import ChatMessage, ChatSession
 from pydantic import ValidationError
 
 LIMIT = 100_000

@@ -6,7 +6,7 @@ from typing import Any, Dict, Optional
 
 from core.capabilities.constants import SKILL_MD_NAME
 from core.capabilities.skills.installation import compute_install_id as compute_install_id
-from core.infra.exceptions import BadRequestError
+from core.foundation.infra.exceptions import BadRequestError
 import features.marketplace.skill_catalog as market_owner_skill_catalog
 import features.marketplace.skill_installation as market_owner_skill_installation
 from features.marketplace.constants import MANIFEST_NAME, REQUIRED_SECRETS_SNAPSHOT

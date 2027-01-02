@@ -12,11 +12,11 @@ from api.routes.v1._scoped_api_keys import (
     revoke_scoped_key,
     toggle_scoped_key,
 )
-from core.auth.agent_api import list_agent_api_calls, require_agent_manager
-from core.auth.backend import UserContext, get_current_user
-from core.auth.capabilities import resolve_user_capabilities
-from core.db.engine import get_db
-from core.infra.responses import paginated_response
+from core.foundation.auth.scoped_access.agent_api import list_agent_api_calls, require_agent_manager
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.auth.capabilities import resolve_user_capabilities
+from core.foundation.db.engine import get_db
+from core.foundation.infra.responses import paginated_response
 from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.orm import Session
 

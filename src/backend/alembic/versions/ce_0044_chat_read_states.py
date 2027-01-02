@@ -15,7 +15,7 @@ Revises: ce_0043
 from alembic import op
 import sqlalchemy as sa
 
-from core.db.utc_datetime import UTCDateTime
+from core.foundation.db.utc_datetime import UTCDateTime
 
 revision = "ce_0044"
 down_revision = "ce_0043"

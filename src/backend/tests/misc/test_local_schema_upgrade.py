@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from sqlalchemy import create_engine, inspect, text
 
-from core.db.local_schema_upgrade import reconcile_local_chat_sequences
+from core.foundation.db.upgrades.local_schema_upgrade import reconcile_local_chat_sequences
 
 
 def _legacy_db():

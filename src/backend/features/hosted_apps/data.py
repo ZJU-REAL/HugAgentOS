@@ -7,7 +7,7 @@ import json
 from itertools import groupby
 from uuid import uuid4
 
-from core.infra.time import utc_now
+from core.foundation.infra.time import utc_now
 from fastapi import HTTPException
 from features.hosted_apps.relational import json_record, table_definition, validated_row
 from features.hosted_apps.schema import ApplicationDefinition, RecordBatch, TableDefinition

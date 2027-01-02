@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import re
 
-from core.sandbox.workspace.identity import safe_user_id
-from core.config.environment import deployment_environment
-from core.capabilities.constants import SKILL_OWN_MOUNT, SKILL_SHARED_MOUNT
+from core.foundation.config.environment import deployment_environment
+from core.workspace.files.constants import SKILL_OWN_MOUNT, SKILL_SHARED_MOUNT
+from core.workspace.sandbox.path_rules.paths import safe_user_id
 
 SHARED_SCOPE = "shared"
 

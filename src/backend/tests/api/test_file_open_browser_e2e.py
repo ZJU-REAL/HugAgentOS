@@ -17,10 +17,10 @@ from sqlalchemy.orm import sessionmaker
 import uvicorn
 
 from api.routes.files import router
-from core.auth.backend import UserContext, get_current_user
-from core.config import settings as settings_module
-from core.db.engine import get_db
-from core.db.models import Artifact
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.config import settings as settings_module
+from core.foundation.db.engine import get_db
+from core.foundation.db.models import Artifact
 from tests.db_support import share_factory
 from tests.db_support import file_engine
 
@@ -71,7 +71,7 @@ else:
     settings = settings_module.settings
     monkeypatch.setattr(settings_module, "settings", replace(settings, deploy=replace(settings.deploy, profile="local")))
     # Use the real local storage implementation, isolated from the singleton.
-    from core.files.storage.local import LocalStorageBackend
+    from core.workspace.files.storage.local import LocalStorageBackend
     monkeypatch.setattr("api.routes.files.get_storage", LocalStorageBackend)
 
     engine = file_engine(tmp_path / 'fixture.db')

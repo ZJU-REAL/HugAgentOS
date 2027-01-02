@@ -43,9 +43,9 @@ async def test_user_cancel_at_first_event_persists_interrupted_message(monkeypat
     async def expire(run_id):
         expired.append(run_id)
 
-    from core.llm.runtime import workspace
-    from core.files.artifacts import service as artifact_service
-    from core.projects import edition as project_scope
+    from core.agent.loop import pinned_files as workspace
+    from core.workspace.files.artifacts import service as artifact_service
+    from core.workspace.projects import edition as project_scope
 
     monkeypatch.setattr(execute_run.ownership, "journal", lambda: journal)
     monkeypatch.setattr(execute_run.ownership, "cancelled_by_user", lambda _: True)

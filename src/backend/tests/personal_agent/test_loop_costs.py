@@ -6,7 +6,7 @@ import time
 from types import SimpleNamespace
 
 import pytest
-from core.db.models import ChatMessage, ChatSession, UserShadow
+from core.foundation.db.models import ChatMessage, ChatSession, UserShadow
 from personal_agent.constants import DREAMING_KEY, FILE_MEMORY_KEY, SESSION_TOOL_KEY_PREFIX
 from personal_agent.models import (
     PersonalAgent,
@@ -109,7 +109,7 @@ def test_a_claim_does_not_touch_owners_whose_turn_is_live(world):
 def test_the_session_watch_sorts_out_reported_runs_in_one_go(world):
     from datetime import timedelta
 
-    from core.infra.time import utc_now
+    from core.foundation.infra.time import utc_now
     from personal_agent.sessions.session_watch import unreported
 
     with world.factory() as db:
@@ -193,7 +193,7 @@ def test_the_dreaming_plan_reads_all_runs_at_once(world):
 
 
 def test_journal_scans_stay_in_the_agents_own_conversations(world):
-    from core.infra.time import utc_now
+    from core.foundation.infra.time import utc_now
     from personal_agent.constants import CHANNEL_MARKER
     from personal_agent.memory.dreaming import runs
 

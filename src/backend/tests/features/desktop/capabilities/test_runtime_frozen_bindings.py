@@ -8,9 +8,9 @@ import time
 import pytest
 
 from core.capabilities.manifest_protocol import build_skill_manifest
-from core.db.models import ContentBlock
-from core.harness.capability_errors import CapabilityError, CloudUnavailable
-from core.llm.tools.skill_tool import register_sandboxed_view_text_file
+from core.foundation.db.models import ContentBlock
+from core.foundation.harness.capability_errors import CapabilityError, CloudUnavailable
+from core.agent.tools.reading.skill_tool import register_view_text_file
 from features.desktop.bridge import client as bridge_client, client_state as bridge_client_state, identity as bridge_identity, skills as cloud_skills
 from features.desktop.capabilities import agents, plugins, readiness, registry, runtime, store
 from features.desktop.capabilities.dependency import Context
@@ -105,7 +105,7 @@ async def test_skill_reader_uses_frozen_loader_and_cannot_read_other_profile(
 
     toolkit = Toolkit()
     loaded = set()
-    register_sandboxed_view_text_file(
+    register_view_text_file(
         toolkit, [str((run.view_dir / "example").resolve())], loader, loaded_skill_ids=loaded
     )
     response = await toolkit.read("/workspace/skills/example/SKILL.md")

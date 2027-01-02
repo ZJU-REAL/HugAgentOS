@@ -9,11 +9,11 @@ console, so a chat client can never promote anything.
 
 from typing import Optional
 
-from core.auth.backend import UserContext, get_current_user
+from core.foundation.auth.backend import UserContext, get_current_user
 from core.evolution.constants import SETTLE_PENDING
-from core.infra.exceptions import BadRequestError
+from core.foundation.infra.exceptions import BadRequestError
 from core.evolution.settlement.settlement_store import load_summary, readable_message_id
-from core.infra.responses import success_response
+from core.foundation.infra.responses import success_response
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
@@ -22,8 +22,8 @@ router = APIRouter(prefix="/v1/evolution", tags=["Evolution"])
 
 async def _require_evolution(user: UserContext = Depends(get_current_user)) -> None:
     """403 unless the account holds the evolution-console permission (``can_use_evolution``)."""
-    from core.auth.capabilities import require_capability
-    from core.db.threads import run_in_session
+    from core.foundation.auth.capabilities import require_capability
+    from core.foundation.db.threads import run_in_session
 
     await run_in_session(
         require_capability, str(user.user_id), "can_use_evolution", "未开通进化控制台"
@@ -65,7 +65,7 @@ def get_evolution_settings(user: UserContext = Depends(get_current_user)):
     simply follows ``evolution_prefs.enabled``. This endpoint stays because
     already-shipped desktop bundles still read it.
     """
-    from core.evolution.profiles.user_settings import resolve_for_user
+    from core.evolution.prefs import resolve_for_user
 
     return success_response(data=resolve_for_user(user.user_id))
 
@@ -76,7 +76,7 @@ def update_evolution_settings(
     user: UserContext = Depends(get_current_user),
 ):
     """Legacy alias: writes the same switch as PATCH /evolution/prefs."""
-    from core.evolution.profiles.user_settings import update_for_user
+    from core.evolution.prefs import update_for_user
 
     try:
         return success_response(data=update_for_user(user.user_id, body.enabled))
@@ -92,7 +92,7 @@ def get_contributions(user: UserContext = Depends(get_current_user)):
     it actually do?" — and reports each candidate's true governance state rather
     than an optimistic one.
     """
-    from core.evolution.profiles.personal_review import summarise_contributions
+    from core.evolution.release.personal_review import summarise_contributions
 
     return success_response(data=summarise_contributions(user.user_id))
 
@@ -106,7 +106,7 @@ def list_my_candidates(user: UserContext = Depends(get_current_user)):
     not one person's call to make.
     """
     from core.evolution.constants import OWN_EVIDENCE_THRESHOLD
-    from core.evolution.profiles.personal_review import pending_for_user
+    from core.evolution.release.personal_review import pending_for_user
 
     return success_response(
         data={
@@ -122,8 +122,8 @@ def approve_my_candidate(
     user: UserContext = Depends(get_current_user),
 ):
     """Accept a candidate as a private skill for this user."""
-    from core.evolution.cycle.activation_types import ActivationError
-    from core.evolution.profiles.personal_review import approve_for_user
+    from core.evolution.release.policy import ActivationError
+    from core.evolution.release.personal_review import approve_for_user
 
     try:
         return success_response(data=approve_for_user(candidate_id, user.user_id))
@@ -143,7 +143,7 @@ class PrefsPatch(BaseModel):
 @router.get("/prefs", summary="获取我的进化配置")
 def get_prefs(user: UserContext = Depends(get_current_user)):
     """The current user's evolution preferences."""
-    from core.evolution.profiles.prefs import resolve_prefs
+    from core.evolution.prefs import resolve_prefs
 
     return success_response(
         data={
@@ -157,7 +157,7 @@ def update_prefs_api(
     body: PrefsPatch,
     user: UserContext = Depends(get_current_user),
 ):
-    from core.evolution.profiles.prefs import update_prefs
+    from core.evolution.prefs import update_prefs
 
     patch = {k: v for k, v in body.model_dump().items() if v is not None}
 
@@ -187,6 +187,6 @@ def run_my_cycle(user: UserContext = Depends(get_current_user)):
     Personal scope, so it needs no administrator: it can only ever mine this
     user's evidence and produce candidates only they can accept.
     """
-    from core.evolution.profiles.personal import run_personal_cycle
+    from core.evolution.cycle.personal import run_personal_cycle
 
     return success_response(data=run_personal_cycle(user.user_id))

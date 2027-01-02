@@ -10,13 +10,13 @@ import time
 
 from sqlalchemy import update
 
-from core.db.models import ChatSteerQueueItem
-from core.db.models.command import CommandTask
-from core.infra.time import utc_now
+from core.foundation.db.models import ChatSteerQueueItem
+from core.foundation.db.models.command import CommandTask
+from core.foundation.infra.time import utc_now
 from personal_agent.computer import computer_wait
 from personal_agent.models import PersonalAgent
 from personal_agent.tasks.worker import blocked, interrupt, notify, pause, wait_for_user, waits_only_on_its_question
-from core.sandbox.constants import COMMAND_LIVE_STATUSES
+from core.workspace.sandbox.constants import COMMAND_LIVE_STATUSES
 from personal_agent.constants import AWAITING_APPROVAL, HANDOVER_STATUSES
 
 # 408 / 429 / 5xx and refused, reset or timed-out connections (§6.5).

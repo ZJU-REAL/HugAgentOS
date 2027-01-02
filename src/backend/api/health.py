@@ -1,5 +1,5 @@
 """Health-check, readiness, and liveness endpoints."""
-from core.infra.time import utc_now
+from core.foundation.infra.time import utc_now
 
 
 from fastapi import APIRouter
@@ -7,10 +7,10 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from core.chat.schemas import HealthResponse
-from core.config.settings import settings
-from core.db.threads import run_in_session
-from core.infra.logging import get_logger
-from core.files.storage import get_storage
+from core.foundation.config.settings import settings
+from core.foundation.db.threads import run_in_session
+from core.foundation.infra.logging import get_logger
+from core.workspace.files.storage import get_storage
 
 logger = get_logger(__name__)
 
@@ -57,7 +57,7 @@ async def readiness_check():
 
     if settings.redis.url:
         try:
-            from core.infra.redis import get_redis
+            from core.foundation.infra.redis import get_redis
 
             await get_redis().ping()
             checks["redis"] = True

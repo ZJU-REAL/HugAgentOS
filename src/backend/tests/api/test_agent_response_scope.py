@@ -1,16 +1,16 @@
 
-import core.chat.runtime.admission as runtime_admission
-import core.chat.operations.admission as admission
+import core.chat.worker.launch as runtime_admission
+import core.chat.admission.start as admission
 
 """Scoped admission must not interpret account-wide delegation commands."""
 
-import core.chat.operations.agent_targets as chat_agent_targets
-import core.chat.operations.request_context as chat_request_context
-import core.chat.operations.session_context as chat_session_context
+import core.chat.admission.agent_targets as chat_agent_targets
+import core.chat.admission.request_context as chat_request_context
+import core.chat.admission.session_context as chat_session_context
 import pytest
 from core.chat.schemas import ChatRequest
-from core.db.models import ChatRun, UserAgent
-from core.auth import agent_api as agent_api_service
+from core.foundation.db.models import ChatRun, UserAgent
+from core.foundation.auth.scoped_access import agent_api as agent_api_service
 from sqlalchemy.orm import sessionmaker
 from tests.api.test_agent_api_scope import _key, _user, db
 from tests.api.test_agent_response_admission import _patch_common_chat_route
@@ -27,7 +27,7 @@ async def test_scope_preserves_message_and_never_enumerates_other_agents(
     key, _ = _key(db)
     _patch_common_chat_route(monkeypatch)
     share_factory(monkeypatch, sessionmaker(bind=db.bind))
-    monkeypatch.setattr(chat_session_context, "load_session_messages", lambda *_: [])
+    monkeypatch.setattr(chat_session_context, "load_accepted_messages", lambda *_: [])
 
     def forbidden_resolution(*args, **kwargs):
         raise AssertionError("Scoped requests must not resolve owner-wide agent commands")
@@ -36,18 +36,18 @@ async def test_scope_preserves_message_and_never_enumerates_other_agents(
         enabled = {"memory_enabled": True, "memory_write_enabled": True, "ontology_enabled": True}
         return (["owner-skill"], ["other-agent"], ["owner-mcp"]), enabled
 
-    context_args, captured = {}, {}
+    context_args, captured = [], {}
 
     def context(*args, **kwargs):
-        context_args.update(kwargs)
+        context_args.append(args[5])
         return {"user_id": "owner", "chat_id": "api-chat", "agent_id": key.agent_id}
 
-    async def start(**kwargs):
-        captured.update(kwargs, payload=dict(kwargs["accepted_run"].request_payload))
-        return kwargs["accepted_run"]
+    async def start(run, turn_input):
+        captured.update(vars(turn_input), payload=dict(run.request_payload))
+        return run
 
-    monkeypatch.setattr(chat_agent_targets, "_resolve_chat_agent_targets", forbidden_resolution)
-    monkeypatch.setattr("core.chat.operations.admission._read_preferences", preferences)
+    monkeypatch.setattr(chat_agent_targets, "resolve_chat_agent_targets", forbidden_resolution)
+    monkeypatch.setattr("core.chat.admission.start._read_preferences", preferences)
     monkeypatch.setattr(chat_request_context, "build_ctx", context)
     monkeypatch.setattr(runtime_admission, "start_run", start)
     message = "调用「Two」子智能体：原样保留的内容"
@@ -60,7 +60,7 @@ async def test_scope_preserves_message_and_never_enumerates_other_agents(
     scope = captured["context"]["agent_api_scope"]
     assert scope["agent_id"] == "ua_one"
     for option in ("memory_enabled", "memory_write_enabled", "ontology_enabled"):
-        assert context_args[option] is False
+        assert getattr(context_args[0], option) is False
     assert db.get(ChatRun, result.run_id).request_payload["agent_api_scope"] == scope
     logs, total = agent_api_service.list_agent_api_calls(db, "owner", "ua_one")
     assert total == 1 and logs[0]["run_id"] == result.run_id

@@ -8,11 +8,15 @@ after the stream closes.
 
 from __future__ import annotations
 
+import json
 import logging
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+from core.foundation.db.engine import SessionLocal
+from core.foundation.db.models.evolution import EvolutionTraceEvent
 
 logger = logging.getLogger(__name__)
 
@@ -46,8 +50,6 @@ class TraceEvent:
 def _shrink(payload: Dict[str, Any]) -> tuple[Dict[str, Any], str]:
     """Keep events small; hand back a reference when the payload is a body."""
     try:
-        import json
-
         encoded = json.dumps(payload, ensure_ascii=False, default=str)
     except Exception:
         return {"_unserializable": True}, ""
@@ -55,6 +57,35 @@ def _shrink(payload: Dict[str, Any]) -> tuple[Dict[str, Any], str]:
         return payload, ""
     ref = f"oversized:{len(encoded)}"
     return {"_truncated": True, "_bytes": len(encoded)}, ref
+
+
+def split_stored(db, message_id: str, events: Sequence[TraceEvent]) -> Tuple[int, List[TraceEvent]]:
+    """How many events the run already has stored, and which of ``events`` are not among them
+    (by ``seq``): repeating a write is a no-op."""
+    rows = db.query(EvolutionTraceEvent.seq).filter(EvolutionTraceEvent.message_id == message_id)
+    stored = {seq for (seq,) in rows}
+    return len(stored), [event for event in events if event.seq not in stored]
+
+
+def event_rows(
+    events: Sequence[TraceEvent], *, episode_id: Optional[str] = None
+) -> List[EvolutionTraceEvent]:
+    return [EvolutionTraceEvent(**vars(event), episode_id=episode_id) for event in events]
+
+
+def persist_events(events: Sequence[TraceEvent]) -> int:
+    """Store one run's events outside an episode; returns how many were new. Never raises."""
+    if not events:
+        return 0
+    try:
+        with SessionLocal() as db:
+            _stored, new = split_stored(db, events[0].message_id, events)
+            db.add_all(event_rows(new))
+            db.commit()
+            return len(new)
+    except Exception as exc:
+        logger.warning("[trace-store] persist failed (%d events): %s", len(events), exc)
+        return 0
 
 
 class TraceSink:
@@ -121,12 +152,6 @@ class TraceSink:
         """Persist buffered events. Idempotent; safe to call more than once."""
         if self._flushed or not self._events:
             return 0
-        try:
-            from core.evolution.evidence.trace_store import persist_events
-
-            written = persist_events(self._events)
-            self._flushed = True
-            return written
-        except Exception as exc:
-            logger.warning("[trace] flush failed for run=%s: %s", self.run_id, exc)
-            return 0
+        written = persist_events(self._events)
+        self._flushed = written > 0
+        return written

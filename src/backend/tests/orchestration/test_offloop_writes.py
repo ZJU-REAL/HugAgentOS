@@ -8,16 +8,16 @@ import asyncio
 import threading
 from contextlib import contextmanager
 
-import core.chat.runtime.steering as steering
-import core.jobs.state as state
-import core.jobs.supervisor as supervisor
+import core.chat.worker.reply.steering as steering
+import core.jobs.execution.supervisor as supervisor
+import core.runs.events.store as store
 import core.runs.events.writer as writer
 import pytest
-from core.chat import titles
-from core.chat.runtime.turn_state import TurnState
-from core.chat.tool_log import SegmentRecorder
-from core.db.models import ChatMessage, ChatRun
-from core.jobs.store import JobService
+from core.chat.sessions import titles
+from core.chat.worker.turn_state import TurnInput, TurnState, TurnTarget
+from core.foundation.db.models import ChatMessage, ChatRun
+from core.jobs import attempts
+from core.jobs.store import JobService, JobSubmission
 from core.runs.ownership import journal
 from sqlalchemy import event
 from tests.orchestration.conftest import accept_chat_run
@@ -41,11 +41,8 @@ def statements_by_thread(engine):
 def _steered_turn(sessions):
     accept_chat_run(sessions, "r1", message_id="m1")
     assert journal().claim("r1", owner="w", lease_seconds=60)
-    turn = TurnState(
-        chat_id="chat-1", context={}, message_id="m1", model_name="x", run_id="r1", user_id="user-1"
-    )
-    turn.owner, turn.current_message_id, turn.journal = "w", "m1", journal()
-    turn.segments = SegmentRecorder()
+    turn = TurnState.of(TurnTarget("r1", "chat-1", "user-1", "m1"), TurnInput([], "", "", {}, "x"))
+    turn.owner, turn.journal = "w", journal()
     turn.full_response = "已写的一半"
     turn.segments.add_text(turn.full_response)
     turn.emitted = []
@@ -105,11 +102,11 @@ async def test_a_terminal_marker_reserves_its_offsets_off_the_loop(chat_run_env)
     accept_chat_run(chat_run_env, "r1")
     assert journal().cancel("r1", reason="test")
     with statements_by_thread(chat_run_env.kw["bind"]) as (on_loop, elsewhere):
-        await writer._write_terminal_to_stream(
+        await writer.write_terminal_to_stream(
             "r1", chat_id="chat-1", error_text="停", cancelled=True
         )
     assert on_loop == [] and elsewhere
-    events = [event for _cursor, event in await writer._events().read("r1")]
+    events = [event for _cursor, event in await store.get_run_event_stream().read("r1")]
     assert [e["type"] for e in events] == ["error", "__terminal__"]
     assert events[0]["_offset"] < events[1]["_offset"]
 
@@ -150,17 +147,19 @@ async def test_a_job_monitor_polls_off_the_loop(job_sessions):
         job_id = (
             JobService(db)
             .create(
-                user_id="u",
-                chat_id=None,
-                name="n",
-                script_path="p",
-                script_text="s",
-                sandbox_session_id="sbx",
+                JobSubmission(
+                    user_id="u",
+                    chat_id=None,
+                    name="n",
+                    script_path="p",
+                    script_text="s",
+                    sandbox_session_id="sbx",
+                )
             )
             .job_id
         )
         JobService(db).mark_running(job_id)
-    execution = Running(job_id, state.begin_attempt(job_id, "u"))
+    execution = Running(job_id, attempts.begin_attempt(job_id, "u"))
     with statements_by_thread(job_sessions.kw["bind"]) as (on_loop, elsewhere):
         entry = supervisor.attach(execution)
         while execution.polls < 2:
@@ -168,4 +167,4 @@ async def test_a_job_monitor_polls_off_the_loop(job_sessions):
         entry.task.cancel()
         await asyncio.gather(entry.task, return_exceptions=True)
     assert on_loop == [] and elsewhere
-    assert state.snapshot(job_id)["status"] == "interrupted"
+    assert attempts.snapshot(job_id)["status"] == "interrupted"

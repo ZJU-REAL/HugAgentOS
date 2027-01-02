@@ -9,8 +9,8 @@ import json
 
 import pytest
 from agentscope.message import TextBlock, ThinkingBlock, ToolCallBlock, ToolResultBlock
-from core.llm.runtime import model_steps as M
-from core.llm.runtime import tool_media_store
+from core.agent.context import model_steps as M
+from core.agent.context import tool_media_store
 from sqlalchemy import text as sql
 from tests.llm.context_test_support import media_db  # noqa: F401
 

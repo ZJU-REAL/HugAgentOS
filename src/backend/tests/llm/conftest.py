@@ -148,8 +148,8 @@ async def _async_none(*_args, **_kwargs):
 @pytest.fixture
 def patch_vision_bridge(monkeypatch):
     """Install a fake VisionProvider + VisionBridge config and reset singleton on teardown."""
-    from core.files import artifact_bytes as shared_artifact_bytes
     from core.models.vision import service as svc
+    from core.workspace.files import artifact_bytes as shared_artifact_bytes
 
     def _install(
         responses: list[str] | None = None,
@@ -206,9 +206,12 @@ def make_permission_service(
     source: str = "test",
     **runtime_kwargs: Any,
 ):
-    from core.llm.tool_permissions import ToolPermissionService
-    from core.sandbox.permissions.dispatch_models import PermissionRuntime
-    from core.sandbox.permissions.tool_specs import ToolPermissionRegistry, builtin_tool_permission
+    from core.agent.tools.permissions import ToolPermissionService
+    from core.workspace.sandbox.permissions.tickets import PermissionRuntime
+    from core.workspace.sandbox.permissions.tool_specs import (
+        ToolPermissionRegistry,
+        builtin_tool_permission,
+    )
 
     registry = ToolPermissionRegistry()
     for entry in entries:
@@ -232,7 +235,7 @@ def make_permission_service(
 @contextmanager
 def bound_ticket(ticket):
     """Run the block as the dispatch that owns ``ticket``."""
-    from core.sandbox.permissions.dispatch_models import CURRENT_PERMISSION_TICKET
+    from core.workspace.sandbox.permissions.tickets import CURRENT_PERMISSION_TICKET
 
     token = CURRENT_PERMISSION_TICKET.set(ticket)
     try:
@@ -242,7 +245,10 @@ def bound_ticket(ticket):
 
 
 def path_ticket(tool: str, target, *modes: str):
-    from core.sandbox.permissions.dispatch_models import PermissionIntent, PermissionTicket
+    from core.workspace.sandbox.permissions.tickets import (
+        PermissionIntent,
+        PermissionTicket,
+    )
 
     intents = tuple(PermissionIntent("local_path", mode, str(target), "test") for mode in modes)
     return PermissionTicket(tool, "call", "", "test", intents)
@@ -282,27 +288,25 @@ async def pending_on(registry, chat: str, count: int = 1):
 @pytest.fixture
 def local_interactions(monkeypatch):
     """Questions and confirmations use one in-process store, without Redis."""
-    from core.infra.ephemeral import LocalEphemeralState
-    from core.llm.tools import confirmation
+    from core.agent.interaction import confirmation
+    from core.foundation.infra.ephemeral import LocalEphemeralState
 
     store = LocalEphemeralState()
-    monkeypatch.setattr("core.infra.ephemeral.get_ephemeral_state", lambda: store)
-    monkeypatch.setattr("core.llm.runtime.interaction_store.get_ephemeral_state", lambda: store)
+    monkeypatch.setattr("core.foundation.infra.ephemeral.get_ephemeral_state", lambda: store)
+    monkeypatch.setattr("core.agent.interaction.store.get_ephemeral_state", lambda: store)
     monkeypatch.setattr(confirmation.state.process_state(), "CHATS", {})
     return store
 
 
 @contextmanager
-def local_gate_context(grants=(), policy=None, *, sandbox_env: bool = False):
-    from core.sandbox.permissions.models import Policy
+def local_gate_context(grants=(), policy=None):
+    from core.workspace.sandbox.permissions.models import Policy
 
     patches = [
-        patch("core.config.local_mode.local_mode_enabled", return_value=True),
+        patch("core.foundation.config.local_mode.local_mode_enabled", return_value=True),
         patch("features.desktop.local.grants.grants_for_gate", return_value=list(grants)),
         patch("features.desktop.local.grants.policy_for_gate", return_value=Policy() if policy is None else policy),
     ]
-    if sandbox_env:
-        patches.insert(0, patch.dict("os.environ", {"SANDBOX_TOOLS_ENABLED": "true"}))
     for p in patches:
         p.start()
     try:

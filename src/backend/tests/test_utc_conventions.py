@@ -5,8 +5,8 @@ import pytest
 from sqlalchemy import Column, DateTime, Integer, TIMESTAMP, create_engine
 from sqlalchemy.orm import declarative_base, sessionmaker
 
-from core.db.utc_datetime import UTCDateTime
-from core.infra.time import utc_now
+from core.foundation.db.utc_datetime import UTCDateTime
+from core.foundation.infra.time import utc_now
 
 
 def test_sqlite_round_trip_preserves_instant_and_timezone():
@@ -32,8 +32,8 @@ def test_sqlite_round_trip_preserves_instant_and_timezone():
 
 
 def test_all_model_timestamp_defaults_are_aware():
-    from core.db.engine import Base
-    from core.db import models  # noqa: F401
+    from core.foundation.db.engine import Base
+    from core.foundation.db import models  # noqa: F401
     checked = 0
     for table in Base.metadata.tables.values():
         for column in table.columns:
@@ -68,8 +68,8 @@ def test_runtime_has_no_naive_utc_clock():
 
 
 def test_database_connection_and_migration_rendering():
-    from core.db.connection import utc_connect_args
-    from core.db.utc_datetime import render_utc_type
+    from core.foundation.db.utc_datetime import utc_connect_args
+    from core.foundation.db.utc_datetime import render_utc_type
     assert utc_connect_args("postgresql+psycopg://localhost/test") == {"options": "-c timezone=UTC"}
     assert utc_connect_args("sqlite://") == {}
     assert render_utc_type("type", UTCDateTime(), None) == "sa.TIMESTAMP(timezone=True)"

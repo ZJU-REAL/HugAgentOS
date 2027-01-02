@@ -1,16 +1,16 @@
 """Stage explicitly attached task files for initial and steered inputs."""
 import asyncio
 import posixpath
-from core.db.models import Artifact
-from core.db.artifact_scope import is_personal_artifact
-from core.db.threads import run_in_session
+from core.foundation.db.models import Artifact
+from core.foundation.db.personal.file_names import is_personal_artifact
+from core.foundation.db.threads import run_in_session
 from personal_agent.constants import FILE_MAX_BYTES
 
 
 async def stage_inputs(task_id, uid, box, artifact_ids):
     if not artifact_ids:
         return ""
-    from core.files.storage import get_storage
+    from core.workspace.files.storage import get_storage
     from personal_agent.computer.sandbox import get_personal_sandbox_provider
     provider = get_personal_sandbox_provider()
     prompt = ""

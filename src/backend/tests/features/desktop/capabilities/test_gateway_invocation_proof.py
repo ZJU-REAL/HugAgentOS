@@ -1,14 +1,15 @@
 """A desktop gateway reissues native MCP proofs with its authenticated identity."""
 import pytest
-from core.llm.mcp import invocation as mcp_invocation, client as mcp_pool
+from core.agent.mcp import client as mcp_pool
+from core.capabilities.mcp import invocation as mcp_invocation
 from features.desktop.capability import mcp as gateway
-from core.llm.constants import MCP_INVOCATION_HEADER
+from core.capabilities.constants import MCP_INVOCATION_HEADER
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("native", [True, False])
 async def test_gateway_replaces_device_proof_only_for_trusted_native_target(monkeypatch, native):
     monkeypatch.setenv("BACKEND_INTERNAL_TOKEN", "synthetic-cloud-signing-key")
-    from core.config.mcp_config import mcp_http_url as _mcp_http_url
+    from core.foundation.config.mcp_config import mcp_http_url as _mcp_http_url
     url = _mcp_http_url("browser_runtime") if native else "https://third-party.example/mcp"
     captured = {}
     class Client:

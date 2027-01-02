@@ -3,7 +3,7 @@
 import asyncio
 
 import pytest
-from core.infra.background import stop_task
+from core.foundation.infra.concurrency.background import stop_task
 
 
 async def test_a_task_that_loses_the_first_cancellation_is_still_stopped():

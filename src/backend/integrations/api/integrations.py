@@ -12,8 +12,8 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 
-from core.auth.backend import UserContext, get_current_user
-from core.infra.responses import success_response
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.infra.responses import success_response
 from integrations.dingtalk.service import DingTalkService
 from integrations.email.service import EmailService
 from integrations.lark.service import LarkService

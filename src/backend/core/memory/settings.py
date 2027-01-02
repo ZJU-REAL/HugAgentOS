@@ -5,9 +5,9 @@ from __future__ import annotations
 import importlib.util
 from typing import Any, Dict
 
-from core.config.settings import settings
+from core.foundation.config.settings import settings
 from core.models import repository as model_repository
-from core.infra.exceptions import BadRequestError
+from core.foundation.infra.exceptions import BadRequestError
 from sqlalchemy.orm import Session
 
 

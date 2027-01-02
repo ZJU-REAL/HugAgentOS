@@ -9,21 +9,21 @@ import time as _time
 from contextlib import aclosing
 from typing import Any, AsyncIterator, Dict, List, Optional
 
-from core.config.constants import DEFAULT_CHAT_MODEL_ALIAS
-from core.db.threads import run_db, run_in_session
-from core.harness import log_context, log_writer
-from core.infra.logging import LogContext
-from core.infra.task_lifecycle import cancel_and_join
-from core.infra.time import utc_now
-from core.llm.constants import KIND_ATTACHMENT, KIND_REMINDER, POLICY_NEVER
-from core.llm.context.items import make_text_context_item
-from core.llm.context.rendering import (
+from core.agent.assembly import AgentRequest, create_agent_executor
+from core.agent.context.items import make_text_context_item
+from core.agent.context.messages.live_input import (
     append_context_text,
     next_request_sequence,
     render_context_item,
 )
-from core.llm.factory import create_agent_executor
-from core.llm.mcp.manager import close_clients
+from core.agent.mcp.cleanup import close_clients
+from core.foundation.config.constants import DEFAULT_CHAT_MODEL_ALIAS
+from core.foundation.db.threads import run_db, run_in_session
+from core.foundation.harness.constants import KIND_ATTACHMENT, KIND_REMINDER, POLICY_NEVER
+from core.foundation.infra.concurrency.background import cancel_and_join
+from core.foundation.infra.logging import LogContext
+from core.foundation.infra.time import utc_now
+from core.foundation.observability import log_context, log_writer
 from orchestration.plans.mode import (
     _build_file_context,
     _prepare_history,
@@ -93,8 +93,8 @@ async def _start_step(run: PlanRun, step: Any, header: tuple) -> StepRun:
 
 async def _build_step_agent(current: StepRun) -> tuple[Any, Any]:
     """The step's agent with the chat's history loaded, and the message to send it."""
-    from core.harness.registry.capability_runtime import child_scope
-    from core.llm.runtime.message_compat import session_to_msgs
+    from core.agent.context.messages.history import session_to_msgs
+    from core.foundation.harness.registry.capability_runtime import child_scope
 
     run, step = current.run, current.step
     mcp_ids = _merge_enabled(run.enabled_mcp_ids, step.expected_tools or [])
@@ -117,19 +117,21 @@ async def _build_step_agent(current: StepRun) -> tuple[Any, Any]:
         [a.get("agent_id") for a in visible_agents] if visible_agents else [],
     )
     agent, mcp_clients = await create_agent_executor(
-        run_id=run.run_id,
-        capability_scope=child_scope("", "plan", run.plan_id, step.step_id),
-        enabled_mcp_ids=mcp_ids,
-        enabled_skill_ids=skill_ids,
-        enabled_kb_ids=run.enabled_kb_ids,
-        visible_subagents=visible_agents or None,
-        current_user_id=run.user_id,
-        model_name=run.model_name,
-        chat_id=run.chat_id,
-        max_iters=int(os.environ.get("PLAN_STEP_MAX_ITERS", "5")),
-        project_ctx=run.project_ctx,
-        automation_run=run.automation_run,
-        ontology_runtime=current.ontology_runtime,
+        AgentRequest(
+            run_id=run.run_id,
+            capability_scope=child_scope("", "plan", run.plan_id, step.step_id),
+            enabled_mcp_ids=mcp_ids,
+            enabled_skill_ids=skill_ids,
+            enabled_kb_ids=run.enabled_kb_ids,
+            visible_subagents=visible_agents or None,
+            current_user_id=run.user_id,
+            model_name=run.model_name,
+            chat_id=run.chat_id,
+            max_iters=int(os.environ.get("PLAN_STEP_MAX_ITERS", "5")),
+            project_ctx=run.project_ctx,
+            automation_run=run.automation_run,
+            ontology_runtime=current.ontology_runtime,
+        )
     )
     # Owned by the plan from here on, so no later failure or cancel leaks them.
     run.mcp_clients.extend(mcp_clients)
@@ -185,11 +187,11 @@ async def _heartbeats_until_done(
 
 async def _review_step(current: StepRun) -> AsyncIterator[Dict[str, Any]]:
     """Run the ontology output review a step's activated policy asks for."""
-    from core.ontology.output_review_state import requires_output_review
+    from core.ontology.review.output_review_state import requires_output_review
 
     if not current.text or not requires_output_review(current.ontology_runtime):
         return
-    from core.ontology.reviewer import review_ontology_output
+    from core.ontology.review.reviewer import review_ontology_output
 
     run, step_id = current.run, current.step.step_id
     level = current.ontology_runtime.get("review_level", "checkpoint")

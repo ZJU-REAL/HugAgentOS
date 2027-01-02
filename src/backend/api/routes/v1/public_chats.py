@@ -1,12 +1,12 @@
 """Manage a resource's public URL and bootstrap isolated browser conversations."""
 
-from core.auth.backend import UserContext, get_current_user
-from core.auth.public_chat import public_session_matches
-from core.db.engine import get_db
-from core.db.threads import run_in_session
-from core.db.models import ChatSession, Project, UserAgent
-from core.infra.responses import success_response
-from core.chat import public as service
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.auth.scoped_access.public_chat import public_session_matches
+from core.foundation.db.engine import get_db
+from core.foundation.db.threads import run_in_session
+from core.foundation.db.models import ChatSession, Project, UserAgent
+from core.foundation.infra.responses import success_response
+from core.chat.sharing import public_links as service
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -50,7 +50,7 @@ async def toggle_link(
     response: Response,
     user: UserContext = Depends(get_current_user),
 ):
-    from core.db.models import ContentBlock
+    from core.foundation.db.models import ContentBlock
 
     def toggle(db):
         data = service.set_enabled(db, user.user_id, kind, resource_id, body.enabled)
@@ -62,7 +62,7 @@ async def toggle_link(
     response.headers["Cache-Control"] = "no-store"
     data, key_id = await run_in_session(toggle)
     if not body.enabled:
-        from core.auth.api_key_runs import stop_cancelled_key_workers
+        from core.foundation.auth.scoped_access.api_key_runs import stop_cancelled_key_workers
 
         await stop_cancelled_key_workers(key_id, user.user_id)
     return success_response(data=data)

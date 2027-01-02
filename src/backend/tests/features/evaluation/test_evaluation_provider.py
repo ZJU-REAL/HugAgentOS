@@ -4,10 +4,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from core.infra.ephemeral import LocalEphemeralState
-from core.sandbox.constants import EXECD_TOKEN_ENV
-from core.sandbox.errors import SandboxError
-from core.sandbox.protocol import ProcessRequest
+from core.foundation.infra.ephemeral import LocalEphemeralState
+from core.workspace.sandbox.constants import EXECD_TOKEN_ENV
+from core.workspace.sandbox.errors import SandboxError
+from core.workspace.sandbox.protocol import ProcessRequest
 from features.evaluation.sandbox_provider import binding, process_guard as evaluation_process_guard
 from features.evaluation.sandbox_provider.provider import EvaluationSandboxProvider
 

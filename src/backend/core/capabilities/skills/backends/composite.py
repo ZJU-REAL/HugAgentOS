@@ -1,10 +1,12 @@
-"""Composite backend for merging multiple skill sources."""
+"""Merges several skill sources into one id -> SkillFileInfo map."""
 
 from __future__ import annotations
 
 import threading
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from core.capabilities.manifest_protocol import skill_content_hash
+from core.capabilities.skills.backends.filesystem import FilesystemBackend
 from core.capabilities.skills.backends.protocol import SkillBackendProtocol, SkillFileInfo
 
 MergeHook = Callable[
@@ -14,7 +16,10 @@ _UNBUILT = object()
 
 
 class CompositeBackend:
-    """Combines multiple skill backends into a change-token-cached id -> SkillFileInfo map."""
+    """The merged map is rebuilt when a source's change token moves.
+
+    The higher priority wins an id, unless ``merge`` (the desktop's rule) decides.
+    """
 
     def __init__(
         self,
@@ -45,80 +50,50 @@ class CompositeBackend:
                 self._map_token = token
             return self._skill_map
 
-    def refresh(self) -> None:
-        self._map_token = _UNBUILT
-
-    def _merge_by_priority(self) -> Dict[str, SkillFileInfo]:
-        merged: Dict[str, SkillFileInfo] = {}
+    def _merge_skill_files(self) -> Dict[str, SkillFileInfo]:
+        groups: Dict[str, List[SkillFileInfo]] = {}
         for backend in sorted(self._backends, key=lambda b: b.priority):
             for info in backend.list_skill_files():
-                prev = merged.get(info.skill_id)
-                if prev is None or info.priority >= prev.priority:
-                    merged[info.skill_id] = info
-        return merged
-
-    def _merge_skill_files(self) -> Dict[str, SkillFileInfo]:
+                groups.setdefault(info.skill_id, []).append(info)
         if self._merge is not None:
-            groups: Dict[str, List[SkillFileInfo]] = {}
-            for backend in self._backends:
-                for info in backend.list_skill_files():
-                    groups.setdefault(info.skill_id, []).append(info)
-            return self._merge(groups, self.content_hash)
-        return self._merge_by_priority()
+            return self._merge(groups, self._content_hash)
+        return {skill_id: infos[-1] for skill_id, infos in groups.items()}
 
-    def _owner_backend(self, source_name: str) -> Optional[SkillBackendProtocol]:
-        return next((b for b in self._backends if b.source_name == source_name), None)
+    def _owner(self, info: SkillFileInfo) -> SkillBackendProtocol:
+        return next(b for b in self._backends if b.source_name == info.source_name)
 
-    def content_hash(self, info: SkillFileInfo) -> str:
-        from core.capabilities.manifest_protocol import skill_content_hash
+    def _text(self, info: SkillFileInfo) -> str:
+        if info.is_database:
+            return self._owner(info).read_skill_file(info.skill_id)
+        return info.file_path.read_text(encoding="utf-8")
 
+    def _extra_files(self, info: SkillFileInfo) -> dict:
+        if info.is_database:
+            return self._owner(info).get_extra_files(info.skill_id)
+        folder = info.file_path.parent
+        return FilesystemBackend(folder.parent, info.source_name).get_extra_files(folder.name)
+
+    def _content_hash(self, info: SkillFileInfo) -> str:
         if info.origin and info.origin.get("content_hash"):
             return str(info.origin["content_hash"])
-        owner = self._owner_backend(info.source_name)
-        if info.is_database:
-            content = owner.read_skill_file(info.skill_id) if owner else ""
-        elif info.content is not None:
-            content = info.content
-        else:
-            content = info.file_path.read_text(encoding="utf-8")
-        extra = owner.get_extra_files(info.skill_id) if owner is not None and hasattr(owner, "get_extra_files") else {}
-        return skill_content_hash(content, extra)
+        return skill_content_hash(self._text(info), self._extra_files(info))
 
     def list_skill_files(self) -> List[SkillFileInfo]:
         return list(self._map.values())
 
-    def read_snapshot(self, skill_id: str) -> tuple[str, dict, str | None]:
-        info = self.get_skill_info(skill_id)
-        if info is None:
-            raise FileNotFoundError(skill_id)
-        backend = next(b for b in self._backends if b.source_name == info.source_name)
-        reader = getattr(backend, "read_snapshot", None)
-        if callable(reader):
-            return reader(skill_id)
-        return self.read_skill_file(skill_id), self.get_extra_files(skill_id), (info.metadata or {}).get("owner_user_id")
+    def get_skill_info(self, skill_id: str) -> SkillFileInfo | None:
+        return self._map.get(skill_id)
 
     def read_skill_file(self, skill_id: str) -> str:
         info = self._map.get(skill_id)
         if info is None:
             raise FileNotFoundError(f"Skill not found in any backend: {skill_id}")
-        if info.is_database:
-            owner = self._owner_backend(info.source_name)
-            if owner is None:
-                raise FileNotFoundError(f"Owning backend not found for DB skill: {skill_id}")
-            return owner.read_skill_file(skill_id)
-        return info.content if info.content is not None else info.file_path.read_text(encoding="utf-8")
+        return self._text(info)
 
     def get_extra_files(self, skill_id: str) -> dict:
         info = self._map.get(skill_id)
-        if info is None:
-            return {}
-        if info.source_name in ("cloud", "device-store") and not info.is_database:
-            from core.capabilities.skills.backends.filesystem import FilesystemBackend
+        return self._extra_files(info) if info is not None else {}
 
-            path = info.file_path.parent
-            return FilesystemBackend(path.parent, info.source_name).get_extra_files(path.name)
-        owner = self._owner_backend(info.source_name)
-        return owner.get_extra_files(skill_id) if owner is not None and hasattr(owner, "get_extra_files") else {}
-
-    def get_skill_info(self, skill_id: str) -> SkillFileInfo | None:
-        return self._map.get(skill_id)
+    def read_snapshot(self, info: SkillFileInfo) -> tuple[str, dict, str | None]:
+        """``(SKILL.md, extra files, owner)`` of a database skill, read in one query."""
+        return self._owner(info).read_snapshot(info.skill_id)

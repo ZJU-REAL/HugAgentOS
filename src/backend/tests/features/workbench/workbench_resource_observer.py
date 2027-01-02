@@ -4,10 +4,10 @@ from urllib.parse import urlsplit
 
 import httpx
 from features.workbench.diagnostic_resources import snapshot
-from core.auth.backend import UserContext, require_auth
-from core.db.engine import get_db
-from core.infra.responses import success_response
-from core.infra.local_runtime.runner_auth import auth_headers
+from core.foundation.auth.backend import UserContext, require_auth
+from core.foundation.db.engine import get_db
+from core.foundation.infra.responses import success_response
+from core.foundation.infra.local_runtime.runner_auth import auth_headers
 from fastapi import Depends, HTTPException, Response
 from tests.features.workbench.workbench_observer_paths import guard_cli_binding, guard_environment, require_loopback
 
@@ -21,7 +21,7 @@ def install(app):
         response: Response, user: UserContext = Depends(require_auth()), db=Depends(get_db)
     ):
         response.headers["Cache-Control"] = "private, no-store"
-        from core.sandbox.factory import get_sandbox_provider
+        from core.workspace.sandbox.factory import get_sandbox_provider
 
         provider = get_sandbox_provider()
         value = snapshot(db, user.user_id)

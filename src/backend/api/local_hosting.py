@@ -16,7 +16,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from core.infra.logging import get_logger
+from core.foundation.infra.logging import get_logger
 
 logger = get_logger(__name__)
 

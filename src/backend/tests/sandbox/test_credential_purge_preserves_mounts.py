@@ -23,8 +23,8 @@ from pathlib import Path
 import pytest
 from sqlalchemy.orm import sessionmaker
 
-import core.db.models  # noqa: F401  registers all models (FKs depend on users_shadow)
-from core.db.models import UserShadow
+import core.foundation.db.models  # noqa: F401  registers all models (FKs depend on users_shadow)
+from core.foundation.db.models import UserShadow
 from tests.db_support import memory_engine, share_factory
 
 # The bind-mount subpaths the volume builders declare, per platform. These are

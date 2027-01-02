@@ -3,10 +3,10 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
-from core.auth.backend import UserContext, get_current_user
-from core.db.engine import get_db
-from core.files.storage import get_storage
-from core.infra.exceptions import ResourceNotFoundError
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.db.engine import get_db
+from core.foundation.infra.exceptions import ResourceNotFoundError
+from core.workspace.files.storage import get_storage
 from fastapi import APIRouter, Depends, File, Form, Path, UploadFile
 from features.knowledge.api import kb_helpers
 from features.knowledge.api.kb_operations import preview_chunks_response

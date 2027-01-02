@@ -5,7 +5,7 @@ Every other test of that chain replaces ``local_api.execute``, ``_bridge_headers
 unnoticed. This test replaces none of them: it starts the real backend in the desktop local
 profile on an ephemeral port and runs each operation through it.
 
-The scenario runs in a child process (this file as a script): ``core.config.settings``
+The scenario runs in a child process (this file as a script): ``core.foundation.config.settings``
 snapshots the environment on first import. No network, no sidecars, everything under a tmp
 dir. ``chat.send`` is not covered: it needs a model.
 """
@@ -65,7 +65,7 @@ def _child() -> None:
 
     ensure_schema_and_seed()
 
-    import core.infra.local_runtime.startup as local_startup
+    import core.foundation.infra.local_runtime.startup as local_startup
 
     async def _no_sidecars():
         return None
@@ -76,7 +76,7 @@ def _child() -> None:
     import uvicorn
 
     from api.app import app
-    from core.config.settings import settings
+    from core.foundation.config.settings import settings
     from features.desktop.auth.bridge import bridge_headers
     from features.desktop.constants import BRIDGE_SECRET_ENV
     from features.desktop.bridge.identity import shell_user_center_id

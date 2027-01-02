@@ -8,12 +8,12 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-import core.chat.operations.request_context as chat_request_context
+import core.chat.admission.request_context as chat_request_context
 import core.chat.context as chat_context
-import core.db.engine as db_engine
+import core.foundation.db.engine as db_engine
 from fastapi.testclient import TestClient
 import pytest
-from core.db.models import ChatCompactionState, ChatMessage, ChatSession, Project
+from core.foundation.db.models import ChatCompactionState, ChatMessage, ChatSession, Project
 from sqlalchemy.orm import sessionmaker
 from tests.http_support import make_api_app, make_user
 from tests.db_support import file_engine
@@ -99,7 +99,7 @@ def test_referencable_chats_are_scoped_to_owner_and_project(
 def test_send_time_and_replay_render_the_same_reference_block(db_factory):
     """引用名片在发送时落库，重放时按落库的快照渲染——两边必须完全一致。"""
     from core.chat.schemas import ChatRequest
-    from core.chat.context import build_effective_user_message
+    from core.chat.messages.rendering import build_effective_user_message
     from core.chat.compaction.history import normalize_rows
 
     _seed(db_factory)
@@ -111,8 +111,8 @@ def test_send_time_and_replay_render_the_same_reference_block(db_factory):
     )
 
     with db_factory() as db:
-        block = chat_request_context._resolve_reference_block(db, request, "u1")
-        extra = chat_request_context._build_user_extra_data(request)
+        block = chat_request_context.resolve_reference_block(db, request, "u1")
+        extra = chat_request_context.build_user_extra_data(request)
 
     assert "项目内旧会话" in block
     assert "chat_id=p-old" in block
@@ -146,8 +146,8 @@ def test_unreadable_reference_is_dropped_instead_of_leaking(db_factory):
     )
 
     with db_factory() as db:
-        block = chat_request_context._resolve_reference_block(db, request, "u1")
-        extra = chat_request_context._build_user_extra_data(request)
+        block = chat_request_context.resolve_reference_block(db, request, "u1")
+        extra = chat_request_context.build_user_extra_data(request)
 
     assert block == ""
     assert "referenced_chats" not in extra

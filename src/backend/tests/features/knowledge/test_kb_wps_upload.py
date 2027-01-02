@@ -8,9 +8,9 @@ import subprocess
 
 import pytest
 
-from core.files.content.file_validation import validate_kb_file
-from core.infra.exceptions import InvalidFileTypeError
-from core.files.content.office import find_libreoffice_binary
+from core.workspace.files.content.file_validation import validate_kb_file
+from core.foundation.infra.exceptions import InvalidFileTypeError
+from core.workspace.files.content.office import find_libreoffice_binary
 from features.knowledge.constants import MIME_TO_SUFFIX
 from features.knowledge.parser_extract import extract_text_with_assets
 

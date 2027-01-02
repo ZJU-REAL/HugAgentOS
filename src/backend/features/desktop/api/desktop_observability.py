@@ -5,9 +5,9 @@ from typing import Literal
 
 from api.deps import require_config
 from features.desktop.api.capability_dependencies import require_capability_user as _require_capability_user
-from core.db.engine import SessionLocal, get_db
+from core.foundation.db.engine import SessionLocal, get_db
 from features.desktop.models import DesktopSyncDevice
-from core.infra.responses import paginated_response, success_response
+from core.foundation.infra.responses import paginated_response, success_response
 from features.desktop.observability.projection import ingest, list_records, user_names
 from features.desktop.constants import MAX_BATCH_BYTES
 from fastapi import APIRouter, Depends, HTTPException, Query, Request

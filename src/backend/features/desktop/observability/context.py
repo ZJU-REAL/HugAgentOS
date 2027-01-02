@@ -2,12 +2,12 @@
 
 import uuid
 
-from core.harness.log_context import model_call_id
+from core.foundation.observability.log_context import model_call_id
 
 def context_headers(*, model=False):
-    from core.infra.logging import chat_id_var, trace_id_var
+    from core.foundation.infra.logging import chat_id_var, trace_id_var
     from core.models.usage import CURRENT_MODEL_USAGE
-    from core.harness.log_context import current_message_id as _current_message_id
+    from core.foundation.observability.log_context import current_message_id as _current_message_id
     values = {
         "x-observation-chat-id": chat_id_var.get(),
         "x-observation-trace-id": trace_id_var.get(),
@@ -21,7 +21,7 @@ def context_headers(*, model=False):
         model_call_id.set(call_id)
         values["x-observation-call-id"] = call_id
     else:
-        from core.harness.tool_effect_context import CURRENT_TOOL_EFFECT
+        from core.foundation.harness.tool_call_context import CURRENT_TOOL_EFFECT
         effect = CURRENT_TOOL_EFFECT.get()
         if effect:
             values["x-observation-call-id"] = effect.result_id

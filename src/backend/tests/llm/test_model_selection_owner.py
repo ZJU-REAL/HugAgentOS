@@ -7,17 +7,18 @@ request would actually be sent to.
 
 from __future__ import annotations
 
-import logging
 from types import SimpleNamespace
 
 import pytest
 
-from core.harness.hooks import HookStage, Invocation
-from core.llm.factory.request import AgentRequest
-from core.llm.factory.runtime import model_selection as factory_selection
-from core.llm.runtime import model_cache
-from core.llm.runtime.model_selection_adapter import apply_model_selection, model_selection_input
-from core.models import chat_models, failover
+from core.foundation.harness.hooks import HookStage, Invocation
+from core.agent.assembly.request import AgentRequest
+from core.agent.assembly.scope import AssemblyScope
+from core.agent.assembly.construction import model_selection as factory_selection
+from core.agent.loop import model_cache
+from core.agent.loop.hooks.agentscope_hook_adapter import apply_model_selection, model_selection_input
+from core.models import failover
+from core.models.chat import factory as chat_models
 from core.models.config import ResolvedModelConfig
 from core.models.selection_hook import select_model
 
@@ -67,7 +68,7 @@ def world(monkeypatch):
         resolve_failover_chain = staticmethod(lambda primary: [primary])
 
     _SERVICE = Service()
-    monkeypatch.setattr(config_module, "ModelConfigService", Service)
+    monkeypatch.setattr(config_module.ModelConfigService, "get_instance", Service.get_instance)
     state = model_cache.process_state()
     monkeypatch.setattr(state, "model_cache", {})
     monkeypatch.setattr(state, "cached_version", -1)
@@ -77,10 +78,7 @@ def world(monkeypatch):
 async def _run(request: AgentRequest, *, context_provider="", context_chat_mode=None, enable_thinking=True):
     """Assemble like the factory, then reply once like the hook adapter does."""
     pinned, model = await factory_selection.model_selection(
-        request,
-        _elapsed=lambda: "0ms",
-        _log=logging.getLogger("test"),
-        _shared_subagent_cfg=None,
+        request, AssemblyScope()
     )
     # ``middleware_stack`` seeds the runtime state from the request; the per-reply
     # request context then overwrites an unpinned run's provider (loops send none).

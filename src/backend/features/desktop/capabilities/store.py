@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Callable, Dict, Iterator, List, Optional
 
 from core.capabilities import archive as archive
-from core.harness.capability_errors import IntegrityFailed
+from core.foundation.harness.capability_errors import IntegrityFailed
 from core.capabilities.constants import INVENTORY_NAME, KIND_AGENT, KIND_PLUGIN, KIND_SKILL, SKILL_MD_NAME
 from features.desktop.capabilities.paths import component_dir, assert_managed_path, kind_root, profile_dir, staging_root
 

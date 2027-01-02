@@ -8,7 +8,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 import uuid
 
-from core.db.models import ChatSession
+from core.foundation.db.models import ChatSession
 
 from personal_agent.models import PersonalAgent
 from personal_agent.identity.config import update_config, validate_avatar
@@ -177,7 +177,7 @@ class IdentityService:
 
     def _permitted_model(self, value):
         """The model id, checked against the allowlist of the chat model picker; None when it is empty."""
-        from core.auth.model_selection import resolve_user_model_provider_id
+        from core.foundation.auth.model_selection import resolve_user_model_provider_id
         wanted = (value or "").strip()
         model = resolve_user_model_provider_id(self.db, wanted, user_id=self.user_id) if wanted else None
         if wanted and model is None: raise ValueError("Model switching is not available to this user")

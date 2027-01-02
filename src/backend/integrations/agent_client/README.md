@@ -4,4 +4,4 @@
 
 租约期间该会话的权限档以租约为准（每轮受理时冻结为 run_mode），客户端 MCP 只加入该会话的 run；没有租约的请求不能进入已被租用的会话。租约撤销或过期后的任何查询都抛错，不回落到账号权限。撤销时取消失败会保留不可用占位，直到引擎重启。
 
-core 只依赖 `core.harness.registry.client_sessions` 端口；本模块在 `setup()` 中注册 `registry` 作为实现并挂载路由。FULL 和 CE 均安装。
+core 只依赖 `core.foundation.harness.registry.client_sessions` 端口；本模块在 `setup()` 中注册 `registry` 作为实现并挂载路由。FULL 和 CE 均安装。

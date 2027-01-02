@@ -9,7 +9,7 @@ from weakref import WeakKeyDictionary
 
 import pytest
 
-import core.infra.redis as redis_module
+import core.foundation.infra.redis as redis_module
 import core.runs.events.store as run_events
 
 

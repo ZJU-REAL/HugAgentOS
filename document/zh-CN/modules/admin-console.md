@@ -59,7 +59,7 @@ HugAgentOS 只有**一个管理入口** `/config`，同时承载内容运营（�
 手动为一个用户生成（不受管理员开关限制），在后端容器内执行：
 
 ```bash
-python -c "import asyncio; from core.chat.home_suggestions import generate_for_user; print(asyncio.run(generate_for_user('<user_id>')))"
+python -c "import asyncio; from core.chat.suggestions.home import generate_for_user; print(asyncio.run(generate_for_user('<user_id>')))"
 ```
 
 社区版包含接口与任务，但没有页面配置的管理入口，因此开关保持关闭。
@@ -127,7 +127,7 @@ GitHub 绑定默认在此面板维护，也可用 `FEEDBACK_GITHUB_*` 环境变�
 
 `/v1/admin/billing`（`api/routes/v1/admin_billing.py`，`CONFIG_TOKEN`）：计费汇总统计、按模型定价（pricing CRUD）、计费明细 CSV 导出。
 
-`/v1/admin/usage-logs`（`api/routes/v1/admin_usage_logs.py`，`CONFIG_TOKEN`）：按用户的智能体调用日志查询（token 用量、模型、错误状态）、统计汇总、去重模型名列表。
+`/v1/admin/usage-logs`（`api/routes/v1/admin_usage_logs.py`，`CONFIG_TOKEN`）：对话运行日志（一次运行一行：Token 用量、模型、状态）、各状态运行次数与 Token 合计、去重模型名列表。Token 和模型以实际模型调用为准，与任务监控相同；没有调用记录的旧运行沿用当时保存的用量。
 
 桌面双模式的执行位置按会话保存，普通聊天、计划生成与执行、自主循环及其续跑和取消均沿用同一执行端。本机任务可以通过云端网关调用模型。设备后台将日志同步为只读管理副本。云端 `/config` 的技能、智能体、对话、工具和模型调用日志各使用一个统一列表，合并云端记录与已收到的本机记录；运行端标记区分“本机”和“云端”。各列表统一筛选、排序和分页，不再提供独立的本机列表、任务来源选择框或设备同步状态区。设备离线时保留已收到的记录。运行端表示任务执行位置，不表示模型部署位置。
 

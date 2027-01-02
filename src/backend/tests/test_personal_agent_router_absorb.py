@@ -5,8 +5,8 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import select
 
-from core.db.models import ChatMessage
-from core.harness.hooks import DecisionKind
+from core.foundation.db.models import ChatMessage
+from core.foundation.harness.hooks import DecisionKind
 from personal_agent.models import PersonalFrontTurn, PersonalMessageInbox
 from personal_agent.channels import channel_bridge
 from tests.test_personal_agent import personal_agent_on  # noqa: F401  (module on, user permitted)

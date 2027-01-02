@@ -21,7 +21,7 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from core.sandbox.processes.dispatch import _on_service_loop
+from core.workspace.sandbox.processes.dispatch import on_service_loop
 
 
 class _FakeProvider:
@@ -32,7 +32,7 @@ class _FakeProvider:
         # 必须保持 unset：已 set 的 Event 上 wait() 不碰循环，跨循环也不会抛。
         self._bound_primitive = asyncio.Event()
 
-    @_on_service_loop
+    @on_service_loop
     async def touch_sdk(self):
         # 挂一个真实等待者，让 Event 绑定当前运行循环；换个循环再来就抛
         # "is bound to a different event loop"，与生产日志逐字一致。
@@ -48,7 +48,7 @@ async def _run_in_own_loop(coro_factory):
     """在独立线程的独立事件循环里跑一次，模拟工作线程里的临时循环。
 
     必须走 ``run_in_executor`` 等它，**不能**同步 ``join()``：转发的前提就是服务
-    循环在等待期间照常运转（见 ``dispatch._on_service_loop`` 的无死锁说明），
+    循环在等待期间照常运转（见 ``dispatch.on_service_loop`` 的无死锁说明），
     同步阻塞服务循环会直接死锁。
     """
     box = {}
@@ -88,7 +88,7 @@ async def test_exception_propagates_back_across_loops():
     class _FailingProvider:
         _service_loop = asyncio.get_running_loop()
 
-        @_on_service_loop
+        @on_service_loop
         async def blow_up(self):
             raise LookupError("sandbox gone")
 

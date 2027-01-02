@@ -7,7 +7,7 @@ import os
 import subprocess
 import sys
 
-import core.agent_runtime.runner as runner
+import core.agent.turn.main_turn as runner
 import pytest
 from tests.orchestration.conftest import patch_streaming_workflow
 
@@ -15,13 +15,13 @@ _FRESH_PROCESS_BOOTSTRAP = """
 import asyncio
 import json
 
-import core.db.models
-from core.db.engine import Base, engine, SessionLocal
-from core.llm import factory as agent_factory
-import core.capabilities.skills.loader_factory as skill_loader
+import core.foundation.db.models
+from core.foundation.db.engine import Base, engine, SessionLocal
+from core.agent import assembly as agent_factory
+import core.capabilities.skills.loading.loader_factory as skill_loader
 
 from features import register_product_tools, register_package_sources, register_run_capabilities, register_model_credentials
-from core.harness.registry import load_models
+from core.foundation.harness.registry import load_models
 from features.installed import INSTALLED_FEATURES
 register_product_tools()
 register_package_sources()
@@ -104,12 +104,13 @@ def test_real_factory_public_reply_rebinds_or_fails_closed(tmp_path):
         r"""
 from agentscope.message import TextBlock, UserMsg
 from agentscope.model import ChatResponse, ChatUsage
-from core.db.models import Project, UserShadow
-from core.db.models.evolution import EvolutionEpisode
-from core.evolution.cycle import runtime_binding as rb
+from core.foundation.db.models import Project, UserShadow
+from core.foundation.db.models.evolution import EvolutionEpisode
+from core.evolution import runtime_binding as rb
 from core.evolution.evidence import trace_assembler
-from core.evolution.profiles.console_view import episode_to_dict
-from core.llm.runtime.agentscope_hook_adapter import AgentScopeHookAdapter
+from core.evolution.evidence.events import TraceSink
+from core.evolution.release.console_view import episode_to_dict
+from core.agent.loop.hooks.agentscope_hook_adapter import AgentScopeHookAdapter
 
 with SessionLocal() as db:
     db.add(UserShadow(user_id="owner-context-71", username="Context Owner"))
@@ -138,14 +139,14 @@ class CaptureModel:
         return 1
 
 async def build(run_id, project_ctx=None):
-    agent, clients = await agent_factory.create_agent_executor(
+    agent, clients = await agent_factory.create_agent_executor(agent_factory.AgentRequest(
         disable_tools=True,
         run_id=run_id,
         current_user_id="owner-context-71",
         workspace_id="workspace-context-71",
         max_iters=1,
         project_ctx=project_ctx,
-    )
+    ))
     model = CaptureModel()
     agent.model = model
     agent.state.model_pinned = True
@@ -166,7 +167,6 @@ async def build(run_id, project_ctx=None):
     return agent, model, clients
 
 async def main():
-    rb.reset_for_tests()
     success, capture, success_clients = await build(
         "run-context-success-71",
         project_ctx={
@@ -176,7 +176,7 @@ async def main():
         },
     )
     await success.reply(UserMsg(name="custom-user", content="hello final context"))
-    success_bundle = rb.resolve_bundle_for_run("run-context-success-71")
+    success_bundle = success._jx_asset_bundle
     assert success_bundle is not None and success_bundle.partial is False
     final_manifest = success_bundle.execution_manifest
     assert final_manifest["context_manifest_hash"]
@@ -201,12 +201,11 @@ async def main():
         raise RuntimeError("simulated evidence store failure")
     rb.rebind_execution_manifest = fail_rebind
     await failed.reply(UserMsg(name="user", content="still answer the user"))
-    assert rb.resolve_bundle_for_run("run-context-failed-71") is None
+    assert failed._jx_asset_bundle is None
 
     episode_id = trace_assembler.assemble_episode(
-        message_id="message-context-failed-71",
-        run_id="run-context-failed-71",
-        bundle=rb.resolve_bundle_for_run("run-context-failed-71"),
+        TraceSink(message_id="message-context-failed-71", run_id="run-context-failed-71"),
+        bundle=failed._jx_asset_bundle,
     )
     with SessionLocal() as db:
         episode = db.query(EvolutionEpisode).filter_by(episode_id=episode_id).one()

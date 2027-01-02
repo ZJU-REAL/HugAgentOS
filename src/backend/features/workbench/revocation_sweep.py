@@ -9,13 +9,13 @@ from starlette.concurrency import run_in_threadpool
 
 from features.workbench.revocation import stage_unavailable, _close_workers
 from features.workbench.constants import BADGE_TTL_S, EXTERNAL_PREFIXES, PLUGIN_LEASE_PREFIX
-from core.infra.ephemeral import get_ephemeral_state
-from core.infra.leader import coordination_required
-from core.infra.time import utc_now
-from core.db.engine import SessionLocal
-from core.db.threads import run_in_session
-from core.db.models import ContentBlock
-from core.db.models.plugin_resource import PluginResource
+from core.foundation.infra.ephemeral import get_ephemeral_state
+from core.foundation.infra.concurrency.leader import coordination_required
+from core.foundation.infra.time import utc_now
+from core.foundation.db.engine import SessionLocal
+from core.foundation.db.threads import run_in_session
+from core.foundation.db.models import ContentBlock
+from core.foundation.db.models.plugin_resource import PluginResource
 
 _SWEEP_LOCK = "jx:workbench:revocation-sweep:lock"
 _SWEEP_LOCK_SECONDS = 300

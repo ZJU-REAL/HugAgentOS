@@ -2,9 +2,9 @@
 
 from typing import Optional
 
-from core.auth.backend import UserContext, get_current_user
-from core.db.engine import get_db
-from core.infra.responses import paginated_response, success_response
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.db.engine import get_db
+from core.foundation.infra.responses import paginated_response, success_response
 from fastapi import APIRouter, Depends, Query
 from features.sites.constants import MAX_PASSWORD_LENGTH
 from features.sites.edition import (

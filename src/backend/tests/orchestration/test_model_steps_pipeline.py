@@ -6,16 +6,16 @@ import asyncio
 import contextlib
 from types import SimpleNamespace
 
-import core.agent_runtime.runner as runner
-import core.chat.runtime.admission as admission
-import core.db.engine as db_engine
+import core.agent.turn.main_turn as runner
+import core.chat.worker.launch as admission
+import core.foundation.db.engine as db_engine
 import core.runs.tasks as tasks
 import pytest
 from agentscope.message import Msg, TextBlock, ThinkingBlock, ToolCallBlock, ToolResultBlock
 from agentscope.model import ChatResponse
-from core.db.models import ChatMessage
-from core.harness.hooks import HookBus
-from core.llm.runtime.agentscope_hook_adapter import AgentScopeHookAdapter
+from core.agent.loop.hooks.agentscope_hook_adapter import AgentScopeHookAdapter
+from core.foundation.db.models import ChatMessage
+from core.foundation.harness.hooks import HookBus
 from tests.orchestration.conftest import start_test_run
 
 
@@ -75,7 +75,7 @@ def _fake(name: str, **fields):
 
 
 async def _stream_events(events, state):
-    from core.llm.runtime.streaming import StreamingAgent
+    from core.agent.loop.streaming.streaming_agent import StreamingAgent
 
     async def reply_stream(inputs=None):  # noqa: ANN001, ARG001
         for event in events:

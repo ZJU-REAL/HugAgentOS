@@ -11,7 +11,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import pytest
-from core.db.models import ChatMessage, ChatSession
+from core.foundation.db.models import ChatMessage, ChatSession
 from personal_agent.workspace import file_memory, persona
 from personal_agent.models import PersonalAgent
 from personal_agent.context import AgentContext

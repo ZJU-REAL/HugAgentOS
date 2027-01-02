@@ -5,9 +5,9 @@ from types import SimpleNamespace
 import pytest
 
 from core.evolution.constants import ACTIVE, CANARY, DRAFT, REPLAY_PASSED, ROLLED_BACK, SHADOW
-from core.evolution.cycle.activation_policy import entry_stage
-from core.evolution.cycle.activation_types import ActivationError
-from core.evolution.evidence.exposure import filter_skill_ids, visible_evolved_skill_ids
+from core.evolution.release.policy import entry_stage
+from core.evolution.release.policy import ActivationError
+from core.evolution.release.exposure import filter_skill_ids, visible_evolved_skill_ids
 
 
 def _enter(risk_tier, status=REPLAY_PASSED, *, force=False, owner=None):

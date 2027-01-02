@@ -2,14 +2,14 @@
 
 from features.workbench.coordination import records, runtime
 
-from core.db.threads import run_in_session
+from core.foundation.db.threads import run_in_session
 import asyncio
 import logging
 from copy import deepcopy
 
-from core.db.models import ContentBlock
-from core.db.models.plugin_resource import PluginResource, PluginResourceAssetTicket, PluginResourceTicket
-from core.capabilities.plugins.resources import service
+from core.foundation.db.models import ContentBlock
+from core.foundation.db.models.plugin_resource import PluginResource, PluginResourceAssetTicket, PluginResourceTicket
+from core.capabilities.plugin_resources.workers import service
 from sqlalchemy import delete, or_
 from features.workbench.constants import EXTERNAL_PREFIXES, PLUGIN_LEASE_PREFIX
 

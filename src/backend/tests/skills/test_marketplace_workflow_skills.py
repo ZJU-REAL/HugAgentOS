@@ -31,7 +31,7 @@ def _run(script: Path, *args: str, cwd: Path, ok_codes=(0,)) -> dict:
 
 @pytest.mark.parametrize("slug", SKILLS)
 def test_skill_ships_manifest_and_frontmatter(slug):
-    from core.capabilities.skills.registry import split_frontmatter
+    from core.capabilities.skills.skill_spec import split_frontmatter
     from features.marketplace import skill_metadata
 
     manifest = skill_metadata.read_manifest(slug)

@@ -283,7 +283,7 @@ export function uploadErrorMessage(status: number, payload: unknown): string {
   if (payload && typeof payload === 'object') {
     const record = payload as JsonObject;
     const code = typeof record.code === 'number' ? record.code : null;
-    // 21001 FileTooLargeError, 21002 InvalidFileTypeError — see core/infra/exceptions.py
+    // 21001 FileTooLargeError, 21002 InvalidFileTypeError — see core/foundation/infra/exceptions.py
     if (code === 21001) {
       const data = (record.data ?? {}) as JsonObject;
       const max = typeof data.max_size === 'number' ? data.max_size : null;

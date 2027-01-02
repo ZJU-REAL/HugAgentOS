@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Callable
 
 from agentscope.tool._response import ToolChunk
-from core.db.threads import off_loop
+from core.foundation.db.threads import off_loop
 from personal_agent.tools.responses import response
 
 

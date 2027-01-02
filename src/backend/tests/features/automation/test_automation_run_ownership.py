@@ -4,7 +4,7 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
-from core.infra import ephemeral
+from core.foundation.infra import ephemeral
 from features.automation.models import ScheduledTaskRun
 from features.automation.runs import AutomationRunRepository
 from features.automation.service import AutomationService
@@ -74,8 +74,8 @@ async def test_obsolete_observer_does_not_cancel_adopted_child(factory, monkeypa
     async def cancel_run(*args, **kwargs):
         cancelled.append(args)
 
-    monkeypatch.setattr(conversation.runtime, "get_run", get_run)
-    monkeypatch.setattr(conversation.runtime, "cancel_run", cancel_run)
+    monkeypatch.setattr(conversation.control, "get_run", get_run)
+    monkeypatch.setattr(conversation.control, "cancel_run", cancel_run)
     child = SimpleNamespace(run_id="child", chat_id="chat", user_id="user")
     observer = asyncio.create_task(
         conversation._wait(child, automation_run_id=run_id, lease_token="old")

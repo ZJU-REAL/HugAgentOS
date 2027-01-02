@@ -2,10 +2,10 @@
 
 from pathlib import Path
 
-import core.files.artifacts.store as store
+import core.workspace.files.artifacts.store as store
 import pytest
 from api.routes.files import download_file
-from core.files.artifacts.refs import extract_file_refs, resolve_artifact_storage_key
+from core.workspace.files.artifacts.refs import extract_file_refs, resolve_artifact_storage_key
 from fastapi import BackgroundTasks, HTTPException
 from tests.http_support import make_user
 

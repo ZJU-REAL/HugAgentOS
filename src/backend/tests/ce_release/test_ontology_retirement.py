@@ -4,7 +4,7 @@ import json
 
 import sqlalchemy as sa
 
-from core.db.ontology_retirement import ONTOLOGY_TABLES, has_ontology_data, retire_ontology
+from core.foundation.db.upgrades.ontology_retirement import ONTOLOGY_TABLES, has_ontology_data, retire_ontology
 
 
 def _seed(engine):

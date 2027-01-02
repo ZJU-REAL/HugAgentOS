@@ -1,6 +1,6 @@
 """Index the chat a branch was made from.
 
-Deleting a chat asks which branches still show its uploads (``core.files.artifacts.chat_snapshots``);
+Deleting a chat asks which branches still show its uploads (``core.chat.operations.attachment_snapshots``);
 the answer sits in ``chat_sessions.metadata`` and took a read of every user's chats. PostgreSQL
 only, built ``CONCURRENTLY`` so chats are never blocked. A build that was interrupted leaves an
 invalid index behind, which the next run replaces.
@@ -12,7 +12,7 @@ Create Date: 2026-12-26
 
 import sqlalchemy as sa
 from alembic import op
-from core.db.concurrent_indexes import unhurried
+from core.foundation.db.upgrades.concurrent_indexes import unhurried
 
 revision = "ce_fixfiles01"
 down_revision = "ce_chatstate01"

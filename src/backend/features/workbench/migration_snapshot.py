@@ -6,7 +6,7 @@ import stat
 from hashlib import sha256
 from pathlib import Path
 
-from core.db.models import AdminMcpServer, AdminSkill, CatalogOverride, ContentBlock, InstalledPlugin, UserShadow
+from core.foundation.db.models import AdminMcpServer, AdminSkill, CatalogOverride, ContentBlock, InstalledPlugin, UserShadow
 from sqlalchemy import or_
 from features.workbench.constants import EXTERNAL_PREFIXES, PLUGIN_LEASE_PREFIX, RECEIPT
 

@@ -4,10 +4,10 @@ import os
 from uuid import uuid4
 
 import pytest
-from core.db.engine import Base
-from core.db.models import ChatRun, ChatSession, UserShadow
-from core.runs.journal import RunJournal
-from core.runs.snapshot_json import merged_snapshot, snapshot_value, snapshot_with_context
+from core.foundation.db.engine import Base
+from core.foundation.db.models import ChatRun, ChatSession, UserShadow
+from core.runs.journal.run_journal import RunJournal
+from core.runs.journal.snapshot_json import merged_snapshot, snapshot_value, snapshot_with_context
 from sqlalchemy import create_engine, event, text
 from tests.db_support import file_engine, session_factory
 

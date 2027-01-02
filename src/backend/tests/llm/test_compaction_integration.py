@@ -7,17 +7,18 @@ from datetime import timezone
 from types import SimpleNamespace
 
 import pytest
+from core.agent.context import compaction as C
+from core.agent.context.budget import estimation
+from core.agent.context.model_steps import record_assistant_step, record_tool_result_step
 from core.chat.compaction import service as S
 from core.chat.compaction import summary
 from core.chat.compaction.usage_projection import get_chat_context_state
 from core.chat.service import ChatService
-from core.db.models import ChatSession
-from core.llm.context import budget
-from core.llm.context import compaction as C
-from core.llm.runtime.model_steps import record_assistant_step, record_tool_result_step
-from core.models.completions.single_turn import Endpoint
+from core.foundation.db.models import ChatSession
+from core.models.completions.endpoint import Endpoint
 from tests.db_support import share_factory
 from tests.llm.context_test_support import set_compaction
+from tests.run_support import add_checkpoint
 
 CHAT_ID = "chat_compact_test"
 ORIGIN = {"provider": "p", "model": "m", "protocol": "openai_chat"}
@@ -49,7 +50,8 @@ def _add(svc, message_id, text, *, tool_output=None):
 
 
 def _checkpoint(svc, content):
-    return svc.add_compaction_checkpoint(
+    return add_checkpoint(
+        svc,
         CHAT_ID,
         summary_text=C.format_summary_text("s"),
         replacement_history=[{"role": "user", "content": content}],
@@ -62,7 +64,7 @@ def _patch_summary(monkeypatch, text):
             raise AssertionError("the summary model must not be called")
         return text
 
-    monkeypatch.setattr(summary, "_summarize", summarize)
+    monkeypatch.setattr(summary, "summarize", summarize)
 
 
 def test_full_cycle_commits_when_the_hook_bus_is_active(svc, monkeypatch):
@@ -76,7 +78,7 @@ def test_full_cycle_commits_when_the_hook_bus_is_active(svc, monkeypatch):
     _add(svc, "a1", "已插入 nbacheng", tool_output="详情" * 4000)
     _add(svc, "u2", "查 dromara")
     _add(svc, "a2", "已插入 dromara", tool_output="项目" * 4000)
-    before = json.dumps(S._load_history(svc, CHAT_ID), ensure_ascii=False)
+    before = json.dumps(S.load_history(svc, CHAT_ID), ensure_ascii=False)
     assert "详情" * 4000 in before and "项目" * 4000 in before
 
     set_compaction(monkeypatch, keep_recent_tokens=0)
@@ -89,7 +91,7 @@ def test_full_cycle_commits_when_the_hook_bus_is_active(svc, monkeypatch):
     assert all(type(row) is dict for row in checkpoint.extra_data["replacement_history"])
 
     _add(svc, "u3", "列出所有记录")
-    texts = [C._message_text(row["content"]) for row in S._load_history(svc, CHAT_ID)]
+    texts = [C._message_text(row["content"]) for row in S.load_history(svc, CHAT_ID)]
     assert "详情详情" not in str(texts) and "已插入" not in str(texts)
     assert C.is_summary_message(texts[0]) and "nbacheng粉丝219" in texts[0]
     assert texts[-1] == "列出所有记录"
@@ -107,7 +109,7 @@ def test_disabled_falls_back_to_full_replay(svc, monkeypatch):
     set_compaction(monkeypatch, enabled=False)
     _add(svc, "a1", "a1")
     _checkpoint(svc, "SHOULD_NOT_APPEAR")
-    history = str(S._load_history(svc, CHAT_ID))
+    history = str(S.load_history(svc, CHAT_ID))
     assert "SHOULD_NOT_APPEAR" not in history and "a1" in history
 
 
@@ -125,7 +127,7 @@ def test_context_state_uses_compacted_baseline_and_visible_boundary(svc):
         "covered_through_message_id": covered.message_id,
         "covered_through_chat_seq": covered.chat_seq,
         "covered_message_count": 2,
-        "replacement_tokens": budget.estimate_history_tokens(
+        "replacement_tokens": estimation.estimate_history_tokens(
             [{"role": "user", "content": "第一轮摘要"}]
         ),
     }
@@ -155,7 +157,7 @@ def test_pre_turn_in_turn_view_keeps_current_user_last(svc, monkeypatch, keep_re
 
     out, compacted = asyncio.run(
         S.maybe_run_pre_turn_compaction(
-            CHAT_ID, S._load_history(svc, CHAT_ID), model_name="any", context_window=128_000
+            CHAT_ID, S.load_history(svc, CHAT_ID), model_name="any", context_window=128_000
         )
     )
     stored = svc.get_latest_compaction_checkpoint(CHAT_ID).extra_data["replacement_history"]
@@ -180,7 +182,7 @@ def test_summary_request_recovers_only_from_an_exceeded_window(
 ):
     endpoint = Endpoint("http://fake", "k", "test-model", api_protocol="chat_completions")
     monkeypatch.setattr(summary, "_resolve_summarizer_model", lambda: endpoint)
-    monkeypatch.setattr(summary, "_load_base_system_prompt", lambda: "SYS PROMPT")
+    monkeypatch.setattr(summary, "load_base_system_prompt", lambda: "SYS PROMPT")
     calls = []
 
     class Client:
@@ -205,7 +207,7 @@ def test_summary_request_recovers_only_from_an_exceeded_window(
     history = [{"role": "user", "content": f"历史消息{i}，" * 30} for i in range(30)]
     history.append({"role": "tool", "content": [result]})
 
-    assert asyncio.run(summary._summarize(history, timeout=5)) == expected
+    assert asyncio.run(summary.summarize(history, timeout=5)) == expected
     assert len(calls) == calls_made
     # The system head and the closing instruction survive; the oldest history goes first.
     assert calls[-1][0]["role"] == "system"

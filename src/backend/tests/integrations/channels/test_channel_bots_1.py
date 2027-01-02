@@ -132,8 +132,8 @@ def test_lark_parse_post_extracts_text_and_images():
 
 
 def test_inbound_ingest_attachments_stores_artifact(db_session, monkeypatch):
-    import core.files.storage as cs
-    from core.db.models import Artifact
+    import core.workspace.files.storage as cs
+    from core.foundation.db.models import Artifact
 
     conn = _mk_conn(db_session)
     _share_sessions(monkeypatch, db_session)

@@ -3,7 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 from features.desktop.gateway.observability import ObservedGatewayRoute
 router = APIRouter(prefix="/v1/desktop/capability", tags=["Desktop Capability"], route_class=ObservedGatewayRoute)
-from core.infra.responses import success_response
+from core.foundation.infra.responses import success_response
 from fastapi import HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
@@ -14,8 +14,8 @@ class CapabilityTokenBody(BaseModel):
 async def issue_token(body: CapabilityTokenBody, request: Request, response: Response):
     """Only an actual live cloud cookie session can mint a desktop credential."""
     import hashlib
-    from core.auth.session import validate_session
-    from core.config.settings import settings
+    from core.foundation.auth.login.session import validate_session
+    from core.foundation.config.settings import settings
     from features.desktop.capability.service import issue_capability_token, session_authorization_epoch
     cookie = request.cookies.get(settings.session.cookie_name, "")
     try:

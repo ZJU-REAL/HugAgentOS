@@ -8,7 +8,7 @@ Create Date: 2026-08-18
 ``kbasset01`` 不会进 CE —— manifest 把主仓 alembic 链整体排除，CE 走自己这条。
 
 ⚠️ 建表**必须条件化**（同 ce_0005 / ce_0006）：``ce_0001`` 用 ``ce_create_all`` 直接照
-SQLAlchemy 模型建库，而 ``KBAsset`` 已经进了 ``core.db.models`` 的导出，所以**全新安装**
+SQLAlchemy 模型建库，而 ``KBAsset`` 已经进了 ``core.foundation.db.models`` 的导出，所以**全新安装**
 走到这一步时表早就存在了——无条件 ``create_table`` 会让每一次全新部署的
 ``alembic upgrade head`` 死在 "table kb_assets already exists"。只有在该模型之前建出来的
 老 CE 库才真的需要这条迁移建表。

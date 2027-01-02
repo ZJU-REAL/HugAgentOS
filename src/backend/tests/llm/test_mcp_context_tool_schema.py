@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import jsonschema
 import pytest
-from core.llm.mcp.context_tools import ContextTool
+from core.agent.mcp.context_tools import ContextTool
 
 
 def test_template_schema_is_what_the_agent_validates_against():

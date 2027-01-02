@@ -5,11 +5,11 @@ from __future__ import annotations
 from datetime import timezone
 from typing import Any, Dict
 
-from core.llm.context.usage import build_compaction_context_usage
-from core.config import settings as config_settings
-from core.llm.context import budget as compaction
-from core.db.models import ChatMessage
-from core.llm.constants import CONTEXT_USAGE_SCHEMA_VERSION
+from core.agent.constants import CONTEXT_USAGE_SCHEMA_VERSION
+from core.agent.context.budget import estimation
+from core.agent.context.budget.usage import build_compaction_context_usage
+from core.foundation.config import settings as config_settings
+from core.foundation.db.models import ChatMessage
 
 # Latest turns searched for a context usage snapshot.
 _USAGE_SCAN_ROWS = 50
@@ -54,7 +54,7 @@ def get_chat_context_state(chat_service: Any, chat_id: str) -> Dict[str, Any]:
     if checkpoint is None:
         return {"context_usage": usage, "context_compaction": None}
     extra = getattr(checkpoint, "extra_data", None) or {}
-    covered_seq = chat_service._checkpoint_covered_seq(checkpoint)
+    covered_seq = chat_service.checkpoint_covered_seq(checkpoint)
     replacement = extra.get("replacement_history")
     replacement = replacement if isinstance(replacement, list) else []
     state = {
@@ -64,7 +64,7 @@ def get_chat_context_state(chat_service: Any, chat_id: str) -> Dict[str, Any]:
         "covered_message_count": chat_service.message_repo.count_visible_through_seq(
             chat_id, covered_seq
         ),
-        "replacement_tokens": compaction.estimate_history_tokens(replacement),
+        "replacement_tokens": estimation.estimate_history_tokens(replacement),
     }
     created = getattr(checkpoint, "created_at", None)
     # SQLite returns naive UTC timestamps. Never interpret them in host time.
@@ -84,7 +84,7 @@ def get_chat_context_state(chat_service: Any, chat_id: str) -> Dict[str, Any]:
     if not isinstance(replacement_usage, dict):
         # Old checkpoints have no frozen instruction surface. Estimate only
         # their replacement, retaining attribution from the previous call.
-        estimate = compaction.estimate_context_budget(
+        estimate = estimation.estimate_context_budget(
             messages=extra.get("replacement_history") or []
         )
         replacement_usage = build_compaction_context_usage(

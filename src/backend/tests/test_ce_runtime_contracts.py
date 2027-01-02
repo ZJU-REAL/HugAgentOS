@@ -22,14 +22,14 @@ def test_ce_has_no_commercial_license_package():
 def test_ce_has_no_enterprise_modules_or_model_exports():
     import importlib.util
 
-    import core.db.models as models
+    import core.foundation.db.models as models
 
     for module_name in (
         "edition_ee",
         "features.knowledge.dify_kb",
-        "core.auth.team_permissions",
+        "core.foundation.auth.team_permissions",
         "core.services.team_service",
-        "core.db.repository.team",
+        "core.foundation.db.repository.team",
     ):
         try:
             spec = importlib.util.find_spec(module_name)
@@ -71,7 +71,7 @@ def test_ce_runtime_sources_have_no_commercial_symbols():
 
 def test_ce_openapi_and_tables_have_no_organization_contracts():
     from api.app import app
-    from core.db.engine import Base
+    from core.foundation.db.engine import Base
 
     openapi = app.openapi()
     paths = set(openapi["paths"])
@@ -141,10 +141,11 @@ def test_dingtalk_status_env_does_not_import_ee_sandbox_module(monkeypatch, tmp_
 
 
 def test_ce_ignores_stale_query_database_builtin(db_session, monkeypatch):
-    from core.capabilities.catalog.runtime import get_runtime_catalog, invalidate_runtime_catalog_cache
-    from core.db.models import AdminMcpServer
-    from core.capabilities.mcp import service as mcp_service
-    from core.capabilities.mcp.service import McpServerConfigService
+    from core.capabilities.catalog.public_catalog import get_runtime_catalog, invalidate_runtime_catalog_cache
+    from core.foundation.db.models import AdminMcpServer
+    from core.capabilities.mcp import configured_servers
+    from core.capabilities.mcp.builtin_servers import prune_removed_builtin_mcp_servers
+    from core.capabilities.mcp.configured_servers import McpServerConfigService
     from extensions.mcp_servers._ports import PORTS
 
     assert "query_database" not in PORTS
@@ -167,7 +168,7 @@ def test_ce_ignores_stale_query_database_builtin(db_session, monkeypatch):
         ]
     )
     db_session.commit()
-    monkeypatch.setattr(mcp_service, "SessionLocal", lambda: db_session)
+    monkeypatch.setattr(configured_servers, "SessionLocal", lambda: db_session)
 
     servers = McpServerConfigService().get_all_servers(enabled_only=True)
 
@@ -180,7 +181,7 @@ def test_ce_ignores_stale_query_database_builtin(db_session, monkeypatch):
     assert "query_database" not in catalog_mcp_ids
     assert "custom_remote_mcp" in catalog_mcp_ids
 
-    assert mcp_service.prune_removed_builtin_mcp_servers(db_session) == ["query_database"]
+    assert prune_removed_builtin_mcp_servers(db_session) == ["query_database"]
     assert db_session.get(AdminMcpServer, "query_database") is None
     assert db_session.get(AdminMcpServer, "custom_remote_mcp") is not None
 
@@ -201,7 +202,7 @@ def test_ce_local_launcher_covers_default_plugin_mcp_servers():
 
 
 def test_ce_fresh_database_bootstraps_default_plugins(db_session):
-    from core.db.models import AdminMcpServer, ContentBlock, InstalledPlugin
+    from core.foundation.db.models import AdminMcpServer, ContentBlock, InstalledPlugin
     from core.capabilities.plugins import management as plugin_service
 
     assert plugin_service.ensure_default_plugins_bootstrapped(db_session) is True
@@ -224,7 +225,7 @@ def test_ce_fresh_database_bootstraps_default_plugins(db_session):
 
 
 def test_ce_launcher_and_catalog_cover_core_mcp_servers():
-    from core.capabilities.mcp.service import BUILTIN_MCP_SERVERS
+    from core.capabilities.mcp.builtin_specs import BUILTIN_MCP_SERVERS
     from extensions.mcp_servers._launcher import PORTS as LAUNCHER_PORTS
     from extensions.mcp_servers._ports import PORTS, package_name
 
@@ -244,8 +245,8 @@ def test_ce_launcher_and_catalog_cover_core_mcp_servers():
 
 
 def test_ce_fresh_database_seeds_core_mcp_servers_enabled(db_session):
-    from core.db.models import AdminMcpServer
-    from core.capabilities.mcp.service import seed_builtin_mcp_servers_if_empty
+    from core.foundation.db.models import AdminMcpServer
+    from core.capabilities.mcp.builtin_servers import seed_builtin_mcp_servers_if_empty
 
     expected = {
         "retrieve_dataset_content",
@@ -277,7 +278,7 @@ def test_serve_cli_accepts_explicit_public_bind():
 
 
 def test_configure_chat_model_persists_context_window(monkeypatch):
-    from core.db import engine
+    from core.foundation.db import engine
 
     class FakeDb:
         closed = False
@@ -309,15 +310,17 @@ def test_configure_chat_model_persists_context_window(monkeypatch):
 
 
 def test_ce_schema_has_no_ontology_tables():
-    import core.db.models  # noqa: F401  register all model metadata
-    from core.db.engine import Base
-    from core.db.ontology_retirement import ONTOLOGY_TABLES
+    import core.foundation.db.models  # noqa: F401  register all model metadata
+    from core.foundation.db.engine import Base
+    from core.foundation.db.upgrades.ontology_retirement import ONTOLOGY_TABLES
 
     assert not set(ONTOLOGY_TABLES) & set(Base.metadata.tables)
 
 
 def test_ce_ontology_runtime_is_always_off():
-    from core.ontology import output_review_state, runtime_pack, runtime_policy
+    from core.ontology.review import output_review_state
+    from core.ontology.enforcement import runtime_pack
+    from core.ontology.enforcement import runtime_policy
 
     enabled, runtime = runtime_policy.build_user_ontology_runtime(user_id="u", task="t")
     assert enabled is False
@@ -334,7 +337,7 @@ def test_ce_schema_can_create_without_enterprise_foreign_keys(db_session):
 
 def test_ce_site_contract_has_no_organization_scope():
     from api.app import app
-    from core.db.engine import Base
+    from core.foundation.db.engine import Base
 
     schemas = app.openapi()["components"]["schemas"]
     assert "team_id" not in schemas["UpdateSiteRequest"]["properties"]
@@ -368,10 +371,10 @@ def test_ce_registers_native_api_key_routes():
 
 
 def test_ce_opensandbox_provider_is_shared_runtime(monkeypatch):
-    from core.sandbox.providers.edition import PersistentSandboxProvider
-    from core.sandbox.providers.opensandbox.provider import OpenSandboxProvider
+    from core.workspace.sandbox.providers.edition import PersistentSandboxProvider
+    from core.workspace.sandbox.providers.opensandbox.provider import OpenSandboxProvider
 
-    from core.files.spaces.sandbox import SpaceSandboxMixin
+    from core.workspace.sandbox.spaces.grant_check import SpaceSandboxMixin
 
     assert issubclass(PersistentSandboxProvider, OpenSandboxProvider)
     assert issubclass(PersistentSandboxProvider, SpaceSandboxMixin)
@@ -381,10 +384,10 @@ def test_ce_opensandbox_provider_is_shared_runtime(monkeypatch):
 
 def test_ce_factory_selects_opensandbox_without_enterprise_code(monkeypatch):
     from types import SimpleNamespace
-    from core.sandbox import factory
-    from core.sandbox.providers.opensandbox.provider import OpenSandboxProvider
+    from core.workspace.sandbox import factory
+    from core.workspace.sandbox.providers.opensandbox.provider import OpenSandboxProvider
 
-    from core.sandbox.providers.edition import PersistentSandboxProvider
+    from core.workspace.sandbox.providers.edition import PersistentSandboxProvider
 
     monkeypatch.setattr(factory, "settings", SimpleNamespace(sandbox=SimpleNamespace(provider="opensandbox")))
     factory.reset_provider_cache()
@@ -407,8 +410,8 @@ def _personal_name_migration():
 
 def test_ce_personal_name_migration_after_current_baseline(monkeypatch):
     import sqlalchemy as sa
-    from core.db.edition import ce_create_all
-    from core.db.constants import PERSONAL_FILE_INDEX_NAMES
+    from core.foundation.db.edition import ce_create_all
+    from core.foundation.db.constants import PERSONAL_FILE_INDEX_NAMES
 
     migration = _personal_name_migration()
     engine = sa.create_engine("sqlite://")
@@ -424,7 +427,7 @@ def test_ce_personal_name_migration_after_current_baseline(monkeypatch):
 def test_ce_personal_name_migration_builds_indexes_and_rejects_duplicates(monkeypatch):
     import pytest
     import sqlalchemy as sa
-    from core.db.constants import PERSONAL_FILE_INDEX_NAMES
+    from core.foundation.db.constants import PERSONAL_FILE_INDEX_NAMES
 
     migration = _personal_name_migration()
     engine = sa.create_engine("sqlite://")

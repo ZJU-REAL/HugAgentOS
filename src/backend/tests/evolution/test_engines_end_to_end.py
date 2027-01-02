@@ -3,8 +3,8 @@
 import pytest
 
 from core.capabilities.skills.store import write as skill_store
-from core.db.models import AdminSkill
-from core.db.models.evolution import (
+from core.foundation.db.models import AdminSkill
+from core.foundation.db.models.evolution import (
     EvolutionAgentProfile,
     EvolutionCandidate,
     EvolutionEpisode,
@@ -14,15 +14,17 @@ from core.db.models.evolution import (
 )
 from core.evolution.assessment import similarity as S
 from core.evolution.constants import OP_MERGE
-from core.evolution.cycle import episode_views, graph_candidates, skill_release, undo
+from core.evolution.cycle import engines, episode_views
+from core.evolution.release import skill_release
+from core.evolution.release import undo
 from core.evolution.evidence import trace_assembler as TA
-from core.evolution.generators import memory_apply as MA
-from core.evolution.generators import skill_gen
-from core.evolution.generators.memory_ops import MemoryOp
-from core.evolution.generators.skill_evidence import DraftResult
+from core.evolution.release import memory_ops as MA
+from core.evolution.cycle.candidates import skill as skill_gen
+from core.evolution.release.memory_ops import MemoryOp
+from core.evolution.drafting.skill import DraftResult
 from core.evolution.profiles import agent_profile, profile_selection
 from core.memory.constants import OP_REWEIGHT
-from core.memory.weights import invalidate, load_overlay
+from core.memory.recall.weights import invalidate, load_overlay
 
 
 def _weights(user="u1"):
@@ -61,11 +63,11 @@ def _run_intent_engine(db, monkeypatch, generate):
                 )
             )
     db.commit()
-    monkeypatch.setattr(S, "_embed_all", lambda texts: None)
+    monkeypatch.setattr(S, "embed_texts", lambda texts: None)
     monkeypatch.setattr(skill_gen, "generate_skill_document", generate)
     views = episode_views.load_episode_views(limit=50)
     assert len(views) == 4
-    graph_candidates.run_other_engines(views, dry_run=False)
+    engines.run_fleet_engines(views, dry_run=False)
     return db.query(EvolutionCandidate).all()
 
 
@@ -130,8 +132,8 @@ def test_a_skill_compiled_from_several_peoples_memories_demotes_each_store(db):
         MA.demote_promoted_memories(
             candidate_id="cand-fleet", user_id=owner, memory_refs=[ref], skill_id="evo-fin"
         )
-    assert _weights("u1") == {"mref-a": MA.PROMOTION_WEIGHT}
-    assert _weights("u2") == {"mref-b": MA.PROMOTION_WEIGHT}
+    assert _weights("u1") == {"mref-a": MA._PROMOTION_WEIGHT}
+    assert _weights("u2") == {"mref-b": MA._PROMOTION_WEIGHT}
     MA.revert_memory_ops(candidate_id="cand-fleet")
     assert _weights("u1") == {} and _weights("u2") == {}
 
@@ -192,7 +194,7 @@ def released(db, monkeypatch):
         MA.demote_promoted_memories(
             candidate_id="cand-9", user_id="u1", memory_refs=["mref-a"], skill_id="evo-fin"
         )
-        assert _weights() == {"mref-a": MA.PROMOTION_WEIGHT}
+        assert _weights() == {"mref-a": MA._PROMOTION_WEIGHT}
         return refreshes
 
     return seed
@@ -286,7 +288,7 @@ def test_an_unreadable_profile_store_degrades_to_the_builtin(db, monkeypatch):
     def db_down():
         raise RuntimeError("db down")
 
-    monkeypatch.setattr("core.db.engine.SessionLocal", db_down)
+    monkeypatch.setattr("core.foundation.db.engine.SessionLocal", db_down)
     assert profile_selection.load_active_profile(task_type="finance").profile_id == "builtin"
 
 

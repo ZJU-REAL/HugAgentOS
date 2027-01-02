@@ -9,8 +9,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Iterable, List
 
-from core.infra import directory_links as junction
-from core.harness.capability_errors import ViewUnavailable
+from core.foundation.infra.host_os import directory_links as junction
+from core.foundation.harness.capability_errors import ViewUnavailable
 
 @dataclass
 class ViewReport:

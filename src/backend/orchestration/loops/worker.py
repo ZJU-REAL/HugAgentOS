@@ -7,8 +7,8 @@ import time
 from contextlib import aclosing
 from typing import Any, Callable, Dict, Optional
 
-from core.db.threads import run_db
-from core.infra.logging import get_logger
+from core.foundation.db.threads import run_db
+from core.foundation.infra.logging import get_logger
 from orchestration.loops.reviewer import EmitFn, loop_tool_result_limit
 
 logger = get_logger(__name__)
@@ -42,30 +42,32 @@ async def run_worker_iteration(
     capability_scope: str = "",
 ) -> Dict[str, Any]:
     """Run a fresh tools-enabled agent bound to the persistent sandbox."""
-    from core.llm.citations.allocator import (
+    from core.agent.assembly import AgentRequest, create_agent_executor
+    from core.agent.citations.allocator import (
         AnchorAllocator,
         attach_allocator,
         collect_citation_dicts,
     )
-    from core.llm.factory import create_agent_executor
-    from core.llm.mcp.manager import close_clients
-    from core.llm.runtime.streaming import StreamingAgent
-    from core.ontology.output_review_state import requires_output_review
-    from core.sandbox.sessions.keepalive import start_session_keepalive
+    from core.agent.loop.streaming.streaming_agent import StreamingAgent
+    from core.agent.mcp.cleanup import close_clients
+    from core.ontology.review.output_review_state import requires_output_review
+    from core.workspace.sandbox.sessions.keepalive import start_session_keepalive
 
     agent, clients = await create_agent_executor(
-        current_user_id=user_id,
-        model_name=model_name,
-        model_provider_id=model_provider_id,
-        sandbox_session_id=session_id,
-        project_ctx=project_ctx,
-        chat_id=chat_id,
-        automation_run=automation_run,
-        isolated=True,
-        max_iters=worker_max_iters,
-        ontology_runtime=ontology_runtime,
-        tool_result_limit=loop_tool_result_limit(),
-        capability_scope=capability_scope,
+        AgentRequest(
+            current_user_id=user_id,
+            model_name=model_name,
+            model_provider_id=model_provider_id,
+            sandbox_session_id=session_id,
+            project_ctx=project_ctx,
+            chat_id=chat_id,
+            automation_run=automation_run,
+            isolated=True,
+            max_iters=worker_max_iters,
+            ontology_runtime=ontology_runtime,
+            tool_result_limit=loop_tool_result_limit(),
+            capability_scope=capability_scope,
+        )
     )
     sa = StreamingAgent(agent, clients)
     text, tool_calls, trace, citations = "", 0, [], []
@@ -164,7 +166,7 @@ async def run_worker_iteration(
             await close_clients(clients)
 
     if hold_output and text:
-        from core.ontology.reviewer import review_ontology_output
+        from core.ontology.review.reviewer import review_ontology_output
 
         level = runtime.get("review_level", "checkpoint")
         if emit:

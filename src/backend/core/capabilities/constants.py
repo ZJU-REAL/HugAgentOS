@@ -4,14 +4,14 @@ Only the standard library and other ``constants`` modules may be imported here.
 Kinds, file names and block ids below are stored, packaged or sent to clients:
 move them, never edit them.
 
-Not here on purpose: ``catalog/runtime.DEFAULT_MCP_ICONS`` merges edition icons at
-import time, and ``catalog/common.CATALOG_PATH`` reads the environment.
+Not here on purpose: ``catalog/public_catalog.DEFAULT_MCP_ICONS`` merges edition icons at
+import time.
 """
 
 # ── Value vocabularies ───────────────────────────────────────────────────────
 
 # Capability kinds: install ids, marketplace listing rows, desktop capability store
-# (identity_rules.py, features/marketplace, features/desktop, core/projects).
+# (reference.py, features/marketplace, features/desktop, core/workspace/projects).
 KIND_SKILL = "skill"
 # Plugin capability kind.
 KIND_PLUGIN = "plugin"
@@ -22,12 +22,15 @@ KIND_MCP = "mcp"
 # Every capability kind (core/capabilities/reference.py).
 KINDS = (KIND_SKILL, KIND_PLUGIN, KIND_AGENT, KIND_MCP)
 
+# Buckets of catalog.json and of every catalog answer (capabilities/catalog).
+CATALOG_BUCKETS = ("skills", "agents", "mcp", "kb")
+
 # Profile id of capabilities installed on this device (desktop capability store, skill tool).
 LOCAL_PROFILE = "local"
 # Profile id of capabilities shipped with the product (desktop capability store, skill tool).
 BUILTIN_PROFILE = "builtin"
 
-# Device names Windows reserves in any path segment (identity_rules.safe_segment, archive.py).
+# Device names Windows reserves in any path segment (reference.safe_segment, archive.py).
 WINDOWS_RESERVED_NAMES = {
     "CON",
     "PRN",
@@ -40,10 +43,10 @@ WINDOWS_RESERVED_NAMES = {
 # 平台内置角色（探索员/执行员/审查员）不是 UserAgent 行，前缀固定；"我的智能体"要滤掉它们。
 # Agent id prefix of built-in roles (agents/builtin.py, agent_manager_mcp).
 BUILTIN_AGENT_PREFIX = "builtin."
-# Version given to a new user agent (agents/base.py, version_history.py).
+# Version given to a new user agent (agents/service.py, version_history.py).
 DEFAULT_AGENT_VERSION = "V1.0"
 # Agent fields recorded in version history, with their display labels
-# (agents/base.py, version_history.py).
+# (agents/service.py, version_history.py).
 VERSIONED_FIELDS = {
     "name": "名称",
     "description": "简介",
@@ -71,7 +74,7 @@ OVERRIDE_MARKET_INSTALLED = "market_installed"
 # client_name registered with remote MCP OAuth servers (mcp/oauth_client.py, mcp/oauth.py).
 MCP_OAUTH_CLIENT_NAME = "HugAgentOS MCP Client"
 
-# Plugin-owned management contract key in a tool's ``_meta`` (plugins/management/contract.py,
+# Plugin-owned management contract key in a tool's ``_meta`` (plugins/management/manager_tools.py,
 # manifest_protocol.py).
 EXECUTOR_META_KEY = "org.hugagent/executor"
 # Version of that contract; desktop executors refuse other versions
@@ -136,7 +139,7 @@ ZIP_SKIP_DIR_PARTS = {"__pycache__", ".git", ".svn", ".hg", "__MACOSX"}
 # ── Limits and timeouts ──────────────────────────────────────────────────────
 
 # 智能体简介上限：用户端创建/更新时校验，主智能体「可用子智能体」表按同一长度截断。
-# (api/personal_agents.py, edition_ee/routes/agents.py, core/llm/subagents/prompts.py;
+# (api/personal_agents.py, edition_ee/routes/agents.py, core/agent/subagents/prompts.py;
 # frontend mirror in src/frontend/src/utils/constants.ts)
 AGENT_DESCRIPTION_MAX_LENGTH = 200
 
@@ -164,6 +167,8 @@ MAX_ICON_URL_LEN = 500
 
 # Entry file of a skill package (skills, plugin packaging, features/marketplace, features/desktop).
 SKILL_MD_NAME = "SKILL.md"
+# File of a skill package declaring its executable scripts (skills/loading).
+SKILL_SCRIPTS_NAME = "_scripts.json"
 # Credentials file inside an installed skill: never shown, exported or published
 # (skills/installation.py, plugins/management, features/marketplace). Skill scripts read
 # it by this name (document/zh-CN/modules/agent-skills.md).
@@ -174,12 +179,14 @@ INVENTORY_NAME = ".inventory.json"
 LOCAL_BOOTSTRAP_MARKER_NAME = ".default-plugins-v1"
 
 # Skill paths seen inside a sandbox; model-visible and part of the mount contract
-# (skills/store/layout.py, core/llm skill tools, core/files/spaces/mounts.py,
+# (skills/store/layout.py, core/agent skill tools, core/workspace/sandbox/spaces/mounts.py,
 # deploy_kit/kubernetes/space_mounts.py, docker/space-mount.py).
 SKILL_VIEW_ROOT = "/workspace/skills"
-# Where skill object-storage prefixes are mounted inside a sandbox.
-SKILL_MOUNT_ROOT = "/workspace/.skills"
-# Mount of the shared skills prefix.
-SKILL_SHARED_MOUNT = SKILL_MOUNT_ROOT + "/shared"
-# Mount of the sandbox user's own skills prefix.
-SKILL_OWN_MOUNT = SKILL_MOUNT_ROOT + "/own"
+
+# Request header carrying the signed invocation proof to built-in MCP servers
+# (capabilities/mcp/invocation, core/agent/mcp, features/desktop/capability/mcp).
+MCP_INVOCATION_HEADER = "X-Hugagent-Invocation"
+
+# Request header naming the plugin that issued an MCP call
+# (capabilities/mcp/invocation, client, factory/tools/mcp_config, features/desktop/capability/mcp).
+MCP_PLUGIN_HEADER = "X-Hugagent-Plugin-Id"

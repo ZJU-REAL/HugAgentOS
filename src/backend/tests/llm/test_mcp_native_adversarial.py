@@ -4,8 +4,8 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
-from core.llm.mcp import chat_sessions
-from core.llm.mcp.lifetime import discover
+from core.agent.mcp import chat_sessions
+from core.agent.mcp.lifetime import discover
 from mcp import types
 from mcp.server.lowlevel import Server
 from mcp.server.mcpserver import MCPServer
@@ -137,7 +137,7 @@ async def test_connector_revoked_while_user_is_answering(monkeypatch):
         allowed = False
         return {"status": "answered", "answers": [{"id": "name", "custom": "Ada"}]}
 
-    monkeypatch.setattr("core.llm.tools.user_questions.ask", answer)
+    monkeypatch.setattr("core.agent.interaction.user_questions.ask", answer)
     schema = {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}
     params = types.ElicitRequestFormParams(message="Name", requested_schema=schema)
     with pytest.raises(PermissionError):
@@ -165,7 +165,7 @@ async def test_outer_cancellation_cancels_pending_model_work():
 
 
 async def test_discovery_repeated_cancel_waits_for_owner_exit(monkeypatch):
-    from core.llm.mcp import session as session_module
+    from core.agent.mcp import session as session_module
 
     entered, exiting, finish = asyncio.Event(), asyncio.Event(), asyncio.Event()
 

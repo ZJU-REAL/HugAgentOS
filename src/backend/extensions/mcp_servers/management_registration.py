@@ -4,7 +4,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 from mcp.server.mcpserver import Context
 from mcp.types import ToolAnnotations
-from core.capabilities.plugins.management.contract import tools
+from core.capabilities.plugins.management.manager_tools import tools
 from core.capabilities.constants import EXECUTOR_MANAGERS
 from core.capabilities.plugins.management.errors import management_error
 

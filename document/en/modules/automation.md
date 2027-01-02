@@ -67,7 +67,7 @@ Plan mode decomposes a complex task into structured steps before executing them,
 1. **Generate (Phase 1)**: `POST /v1/plans/generate` (SSE streaming) — the AI analyzes the task description and produces a plan draft with a title, description, and step list; each step can declare `expected_tools` / `expected_skills` / `expected_agents`.
 2. **Execute (Phase 2)**: `POST /v1/plans/{plan_id}/execute` (SSE streaming) — steps run sequentially, each with its own agent; step status, tool-call logs, and AI output are persisted incrementally.
 
-Data model (`core/db/models/agent.py`): `Plan` (state machine `draft → approved → running → completed/failed/cancelled`) + `PlanStep` (ordered by `step_order`, recording `result_summary` / `tool_calls_log` / `ai_output` / `error_message`).
+Data model (`core/foundation/db/models/agent.py`): `Plan` (state machine `draft → approved → running → completed/failed/cancelled`) + `PlanStep` (ordered by `step_order`, recording `result_summary` / `tool_calls_log` / `ai_output` / `error_message`).
 
 REST API (`/v1/plans`, `api/routes/v1/plans.py`): `GET ""` list, `GET/PATCH/DELETE /{plan_id}` detail / edit (steps can be edited before confirmation) / delete, `POST /{plan_id}/cancel` cancel. The plan-mode system prompt supports DB version-pool management with a filesystem fallback at `prompts/prompt_text/plan_mode/plan_mode.system.md` — see [Prompt System](prompts.md).
 
@@ -100,8 +100,8 @@ Every morning an Industry morning brief execution conversation is created. The s
 | Automation service (cron computation / state machine) | `src/backend/features/automation/service.py` |
 | Task / run-record models | `src/backend/features/automation/models.py` |
 | Plan REST API | `src/backend/api/routes/v1/plans.py` |
-| Plan generation / execution orchestration | `src/backend/orchestration/plans/`, `src/backend/core/chat/plans.py` |
-| Plan / step models | `src/backend/core/db/models/agent.py` |
+| Plan generation / execution orchestration | `src/backend/orchestration/plans/`, `src/backend/core/chat/plans/service.py` |
+| Plan / step models | `src/backend/core/foundation/db/models/agent.py` |
 | Frontend automation UI | `src/frontend/src/components/automation/` (`AutomationPanel.tsx`, `AutomationTaskPage.tsx`, etc.) |
 | Frontend state | `src/frontend/src/stores/automationStore.ts`, `automationChatStore.ts` |
 

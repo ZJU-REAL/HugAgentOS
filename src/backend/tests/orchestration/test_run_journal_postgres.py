@@ -12,8 +12,8 @@ from threading import Barrier
 from uuid import uuid4
 
 import pytest
-from core.chat.runtime.handoff import _commit_queued_handoff_in_session
-from core.db.models import (
+from core.chat.worker.ending.handoff import commit_queued_handoff_in_session
+from core.foundation.db.models import (
     ChatMessage,
     ChatRun,
     ChatSession,
@@ -23,9 +23,10 @@ from core.db.models import (
     UserShadow,
 )
 from core.chat.service import ChatService
-from core.runs.journal import RunJournal
-from core.chat.steer_queue import SteerQueue, SteerQueueConflict
+from core.runs.journal.run_journal import RunJournal
+from core.chat.steering.queue import SteerQueue, SteerQueueConflict
 from core.runs.tool_effects.journal import ToolEffectJournal
+from core.runs.tool_effects.types import ToolCall
 from sqlalchemy import create_engine, inspect, text
 from tests.db_support import session_factory
 
@@ -164,7 +165,7 @@ def test_migrated_postgres_schema_and_atomic_claim():
             race_run_id,
             owner="pg-race-finisher",
             status="completed",
-            commit_effect=lambda db: _commit_queued_handoff_in_session(
+            commit_effect=lambda db: commit_queued_handoff_in_session(
                 db,
                 source_run_id=race_run_id,
                 chat_id=chat_id,
@@ -218,14 +219,16 @@ def test_migrated_postgres_schema_and_atomic_claim():
         return (
             ToolEffectJournal(sessions)
             .begin_intent(
-                run_id=run_id,
-                owner=run_owner,
+                ToolCall(
+                    run_id=run_id,
+                    owner=run_owner,
+                    tool_call_id="pg-tool-call",
+                    tool_name="Read",
+                    args={"path": "/workspace/a.txt"},
+                    idempotency_key=f"pg-effect-{suffix}",
+                ),
                 claim_owner=claim_owner,
-                tool_call_id="pg-tool-call",
-                tool_name="Read",
-                args={"path": "/workspace/a.txt"},
                 recovery_policy="replay_safe",
-                idempotency_key=f"pg-effect-{suffix}",
             )
             .action
         )
@@ -276,7 +279,7 @@ def test_migrated_postgres_schema_and_atomic_claim():
 def test_compaction_snapshot_lock_does_not_block_message_writes():
     """The chat-row lock taken while snapshotting must not fence message writes.
 
-    ``ChatService._ensure_message_sequences`` locks the parent ``chat_sessions``
+    ``ChatService.ensure_message_sequences`` locks the parent ``chat_sessions``
     row before a compaction snapshot reads the history. Inserting into
     ``chat_messages`` takes ``FOR KEY SHARE`` on that same row for the foreign
     key, and ``FOR KEY SHARE`` conflicts with ``FOR UPDATE``. When the snapshot
@@ -300,7 +303,7 @@ def test_compaction_snapshot_lock_does_not_block_message_writes():
         try:
             # Reproduce the snapshot's lock exactly, then leave the transaction
             # open the way a suspended coroutine does.
-            ChatService(holder)._ensure_message_sequences(chat_id)
+            ChatService(holder).ensure_message_sequences(chat_id)
 
             with sessions() as writer:
                 # Without the fix this waits forever; the timeout turns the

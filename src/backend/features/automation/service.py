@@ -5,8 +5,8 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from core.infra.logging import get_logger
-from core.infra.time import utc_now
+from core.foundation.infra.logging import get_logger
+from core.foundation.infra.time import utc_now
 from features.automation import scheduling
 from features.automation.constants import SUMMARY_LIMIT_BRIEF
 from features.automation.models import ScheduledTask, ScheduledTaskRun
@@ -170,7 +170,7 @@ class AutomationService:
 
     def _retire_task_chats(self, task_id: str, user_id: str) -> None:
         import sqlalchemy as sa
-        from core.db.models import ChatSession
+        from core.foundation.db.models import ChatSession
 
         chat_ids = {
             cid for (cid,) in self.db.query(ScheduledTaskRun.chat_id).filter(

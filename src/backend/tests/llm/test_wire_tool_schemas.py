@@ -21,9 +21,9 @@ from agentscope.model import (
 )
 from agentscope.tool import ToolChoice
 
-from core.models.providers.openai_compat import OpenAICompatChatModel
-from core.models.responses import OpenAICompatResponsesModel
-from core.models.tool_schemas import FrozenToolSchemas, slim_tool_schemas, wire_tools
+from core.models.providers.openai_compat import OpenAICompatChatModel, OpenAIWire
+from core.models.chat.responses import OpenAICompatResponsesModel
+from core.models.chat.tool_schemas import FrozenToolSchemas, slim_tool_schemas, wire_tools
 
 
 def _schemas() -> list[dict]:
@@ -67,14 +67,14 @@ def test_slimming_collapses_nullable_and_cleans_descriptions_without_touching_in
 
 
 def _model(cls, sdk_model, http_client=None):  # noqa: ANN001, ANN202
-    return cls(
+    wire = OpenAIWire(
         credential=OpenAICredential(api_key="k", base_url="http://model.test/v1"),
         model="m",
-        parameters=sdk_model.Parameters(),
         stream=False,
         http_client=http_client or httpx.AsyncClient(),
         context_size=8192,
     )
+    return cls(wire, parameters=sdk_model.Parameters())
 
 
 _chat_model = partial(_model, OpenAICompatChatModel, OpenAIChatModel)

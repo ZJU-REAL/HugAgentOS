@@ -7,11 +7,11 @@ from unittest.mock import AsyncMock
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from core.db.models import Base, ChatSandboxSnapshot
-from core.infra.time import utc_now
-from core.sandbox.providers.opensandbox.provider import OpenSandboxProvider
-from core.sandbox.providers.opensandbox import snapshots
-from core.sandbox.sessions import registry
+from core.foundation.db.models import Base, ChatSandboxSnapshot
+from core.foundation.infra.time import utc_now
+from core.workspace.sandbox.providers.opensandbox.connection import Controller
+from core.workspace.sandbox.providers.opensandbox.provider import OpenSandboxProvider
+from core.workspace.sandbox.sessions import registry
 
 
 async def test_missing_binding_does_not_block_other_worker_session(monkeypatch):
@@ -26,8 +26,8 @@ async def test_missing_binding_does_not_block_other_worker_session(monkeypatch):
     client = SimpleNamespace(get=AsyncMock(side_effect=[missing, response]))
     provider = object.__new__(OpenSandboxProvider)
     provider._sessions = {}
-    provider._domain = "http://controller"
-    provider._get_http_client = lambda: client
+    provider._controller = Controller("http://controller", "", 5)
+    provider._controller._client = client
     provider._get_session_lock = AsyncMock(side_effect=lambda _: asyncio.Lock())
     session = SimpleNamespace(last_active_ts=time.monotonic())
     provider._attach_session = AsyncMock(return_value=session)
@@ -41,7 +41,7 @@ async def test_snapshot_gc_cannot_remove_concurrent_replacement(tmp_path, monkey
     engine = create_engine(f"sqlite:///{tmp_path / 'snap.sqlite'}")
     Base.metadata.create_all(engine, tables=[Base.metadata.tables["chat_sandbox_snapshots"]])
     factory = sessionmaker(bind=engine)
-    monkeypatch.setattr(snapshots, "_get_db_session_local", lambda: factory)
+    monkeypatch.setattr("core.foundation.db.engine.SessionLocal", factory)
     with factory() as db:
         db.add(ChatSandboxSnapshot(chat_id="chat", snapshot_id="old", sandbox_id="sandbox",
                                   expires_at=utc_now()-timedelta(hours=1)))
@@ -53,7 +53,7 @@ async def test_snapshot_gc_cannot_remove_concurrent_replacement(tmp_path, monkey
             row.snapshot_id = "new"
             row.expires_at = utc_now() + timedelta(days=1)
             db.commit()
-    provider._delete_snapshot = delete_remote
+    provider._controller = SimpleNamespace(delete_snapshot=delete_remote)
     await provider._snapshot_gc_once()
     with factory() as db:
         assert db.get(ChatSandboxSnapshot, "chat").snapshot_id == "new"

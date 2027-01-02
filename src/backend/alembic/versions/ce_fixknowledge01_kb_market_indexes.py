@@ -10,7 +10,7 @@ sources are matched in Python), and every page write maintained them, the full t
 
 import sqlalchemy as sa
 from alembic import op
-from core.db.concurrent_indexes import unhurried
+from core.foundation.db.upgrades.concurrent_indexes import unhurried
 
 revision = "ce_fixknowledge01"
 down_revision = "ce_evofix01"

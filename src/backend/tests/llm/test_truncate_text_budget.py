@@ -5,8 +5,8 @@ import json
 import random
 import time
 
-from core.llm.context.content import truncate_text
-from core.llm.subagents import sessions
+from core.agent.context.content import truncate_text
+from core.agent.subagents import sessions
 
 
 def test_cut_fills_the_budget_and_keeps_only_the_ends():

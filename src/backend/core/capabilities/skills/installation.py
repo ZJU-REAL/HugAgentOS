@@ -1,12 +1,14 @@
 """Shared skill installation identity, content and credentials transformations."""
 from __future__ import annotations
+
 import hashlib
 import json
 import re
 from typing import Any, Dict, List, Optional
-from core.capabilities.skills.registry import split_frontmatter
-from core.infra.exceptions import BadRequestError
+
 from core.capabilities.constants import SECRETS_FILENAME
+from core.capabilities.skills.skill_spec import split_frontmatter
+from core.foundation.infra.exceptions import BadRequestError
 
 
 def strip_frontmatter(raw: str) -> str:

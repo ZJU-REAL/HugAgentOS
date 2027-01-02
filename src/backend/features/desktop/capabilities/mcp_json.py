@@ -15,8 +15,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from features.desktop.capabilities import credentials
-from core.infra.file_lock import locked
-from core.capabilities.identity_rules import safe_segment
+from core.foundation.infra.host_os.file_lock import locked
+from core.capabilities.reference import safe_segment
 from features.desktop.capabilities.paths import mcp_json_path, meta_root
 
 SCHEMA_VERSION = 2

@@ -142,7 +142,7 @@ async def test_task_run_records_telemetry_and_watch_view(db_factory):
     from fastapi.testclient import TestClient
 
     from api.deps import require_config
-    from core.harness.hooks import HookStage, Invocation
+    from core.foundation.harness.hooks import HookStage, Invocation
     from personal_agent.api import watch
     from personal_agent.context import AgentContext
     from personal_agent.models import PersonalWorkItem

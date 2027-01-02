@@ -14,20 +14,20 @@ from __future__ import annotations
 
 # Governed asset kinds (``AssetRef.kind``). Prompt is included because prompts
 # already have an activation pointer, so it is the cheapest asset to govern.
-ASSET_MEMORY = "memory"  # memory asset; runtime_binding, credit targets, prefs mechanisms, timescales
-ASSET_SKILL = "skill"  # skill asset; runtime_binding, credit targets, candidate generators, prefs
-ASSET_WORKFLOW = "workflow"  # workflow asset; runtime_binding, prefs mechanisms, timescales
-ASSET_ONTOLOGY = "ontology"  # ontology asset; runtime_binding, credit targets, timescales
+ASSET_MEMORY = "memory"  # memory asset; runtime_binding, credit targets, prefs mechanisms
+ASSET_SKILL = "skill"  # skill asset; runtime_binding, credit targets, cycle/candidates, prefs
+ASSET_WORKFLOW = "workflow"  # workflow asset; runtime_binding, prefs mechanisms
+ASSET_ONTOLOGY = "ontology"  # ontology asset; runtime_binding, credit targets
 ASSET_PROMPT = "prompt"  # prompt asset; runtime_binding, credit targets
 ASSET_MODEL = "model"  # model asset; runtime_binding, credit targets (capability mismatch)
 ASSET_KB = "kb"  # knowledge-base asset; runtime_binding
 
 # Credit-assignment target that is not an asset kind (persisted in ``selected``).
-T_ORCHESTRATION = "orchestration"  # orchestration fault; evidence/credit, cycle/composition_candidates
+T_ORCHESTRATION = "orchestration"  # orchestration fault; evidence/credit, cycle/candidates/orchestration
 
-# Release stages a candidate travels through (``release.py``); persisted stage
+# Release stages a candidate travels through (``release/stages.py``); persisted stage
 # column with a DB CHECK constraint, mirrored by the frontend.
-DRAFT = "draft"  # first stage; release, candidate_records, skill_candidate_engine
+DRAFT = "draft"  # first stage; release, cycle/candidates/records, cycle/candidates/skill
 REPLAY_PASSED = "replay_passed"  # passed offline replay; release, activation, personal_review
 SHADOW = "shadow"  # runs alongside, never user-visible; release, skill_release, exposure
 CANARY = "canary"  # partial traffic; release, skill_release, usage_evidence, exposure
@@ -35,9 +35,9 @@ ACTIVE = "active"  # live version; release, activation, skill_release, profile_r
 RETIRED = "retired"  # retired after being active; release, skill_release
 REJECTED = "rejected"  # refused before activation; release
 ROLLED_BACK = "rolled_back"  # rolled back to the recorded target; release, skill_release, EE admin route
-TERMINAL_STAGES = (RETIRED, REJECTED, ROLLED_BACK)  # no longer live; personal_review, activation_policy
-UNDONE_STAGES = (REJECTED, ROLLED_BACK)  # a release that no longer describes its asset; exposure, activation_policy
-IN_FLIGHT_STAGES = (DRAFT, REPLAY_PASSED, SHADOW, CANARY)  # not yet live; activation, activation_policy
+TERMINAL_STAGES = (RETIRED, REJECTED, ROLLED_BACK)  # no longer live; personal_review, release policy
+UNDONE_STAGES = (REJECTED, ROLLED_BACK)  # a release that no longer describes its asset; exposure, release policy
+IN_FLIGHT_STAGES = (DRAFT, REPLAY_PASSED, SHADOW, CANARY)  # not yet live; activation, release policy
 
 # System config key of the learning loop's master switch (default on); cycle/trigger, EE admin route.
 LOOP_ENABLED_KEY = "evolution.enabled"
@@ -47,13 +47,13 @@ ROLLBACK_GUARDRAIL = "guardrail"  # automatic guardrail rollback; skill_release
 ROLLBACK_MANUAL = "manual"  # operator rollback; skill_release, EE admin route
 
 # Candidate risk tiers (``risk_tier`` column); decide the verification required.
-RISK_LOW = "low"  # ir, activation_policy, personal
-RISK_MEDIUM = "medium"  # ir, cycle candidate generators, loop
-RISK_HIGH = "high"  # ir, cycle candidate generators, loop, skill_candidate_engine
+RISK_LOW = "low"  # ir, release policy, personal
+RISK_MEDIUM = "medium"  # ir, cycle/candidates, loop
+RISK_HIGH = "high"  # ir, cycle/candidates, loop, cycle/candidates/skill
 
 # Evidence event types (DB ``event_type``), kept as readable plain strings.
-EV_MEMORY_RETRIEVED = "memory.retrieved"  # agent_runtime evolution integration, episode_views, metrics
-EV_SKILL_SELECTED = "skill.selected"  # agent_runtime evolution integration, episode_views, metrics
+EV_MEMORY_RETRIEVED = "memory.retrieved"  # core/agent/turn/wrap_up/evolution, episode_views, metrics
+EV_SKILL_SELECTED = "skill.selected"  # core/agent/turn/wrap_up/evolution, episode_views, metrics
 # The model opened a skill's SKILL.md: the only evidence a skill was used, not
 # merely offered. Retirement and merge decisions read this, never selection.
 EV_SKILL_OPENED = "skill.opened"  # trace_assembler, episode_views
@@ -67,17 +67,14 @@ REL_ASSEMBLED_INTO = "assembled_into"  # skill → agent profile; lineage, profi
 REL_ROLLED_BACK_TO = "rolled_back_to"  # skill version → prior version; lineage, skill_release
 REL_PERSONALIZED_BY = "personalized_by"  # L1 policy → skill (runtime binding); evidence/lineage
 
-# Evidence-pack layer name for L2 procedures (``profile/procedure/graph``
-# vocabulary; the graph layer is ``core.memory.constants.LAYER_GRAPH``).
-LAYER_PROCEDURE = "procedure"  # evidence_contract, evidence_resolver
 
 # Pattern kinds found by the promotion miner.
-PATTERN_REPEATED_FAILURE = "repeated_failure"  # patterns, candidate_records
+PATTERN_REPEATED_FAILURE = "repeated_failure"  # patterns, cycle/candidates/records
 PATTERN_SUCCESS_SUBSEQUENCE = "success_subsequence"  # patterns, promotion, loop, personal
 
 # Retirement actions proposed for an exposed skill.
 ACTION_LOWER_EXPOSURE = "lower_exposure"  # retirement, EE admin route
-ACTION_REWRITE = "rewrite"  # retirement, composition_candidates, EE admin route
+ACTION_REWRITE = "rewrite"  # cycle/retirement, cycle/candidates/retirement, EE admin route
 ACTION_RETIRE = "retire"  # retirement, EE admin route
 ACTION_ROLLBACK = "rollback"  # retirement, EE admin route
 
@@ -117,7 +114,7 @@ ALLOWED_ACTIONS = (
 )  # every action a profile rule may name; agent_profile
 
 # Candidate target kind for agent profiles (persisted ``target_kind``).
-TARGET_KIND = "agent_profile"  # composition_candidates, profile_release
+TARGET_KIND = "agent_profile"  # cycle/candidates/orchestration, release/profile_release
 
 # Intent-similarity method recorded on a cluster.
 METHOD_EMBEDDING = "embedding"  # assessment/similarity
@@ -126,24 +123,24 @@ METHOD_NONE = "unavailable"  # no similarity service; similarity, promotion
 
 # Memory maintenance operation and scope (evolution side; the weight-ledger
 # operations live in ``core.memory.constants``).
-OP_MERGE = "merge"  # memory_ops, memory_findings, memory_apply
-SCOPE_USER = "user"  # memory_ops, memory_findings
+OP_MERGE = "merge"  # memory_ops, findings, release memory_ops
+SCOPE_USER = "user"  # memory_ops, findings
 
 # Finding kinds from the memory store scan.
-FINDING_DUPLICATE = "duplicate"  # memory_scan, memory_findings
-FINDING_CONTRADICTION = "contradiction"  # memory_scan, memory_findings
-FINDING_STALE = "stale"  # memory_scan, memory_findings
+FINDING_DUPLICATE = "duplicate"  # memory_scan, findings
+FINDING_CONTRADICTION = "contradiction"  # memory_scan, findings
+FINDING_STALE = "stale"  # memory_scan, findings
 
 # Outcome of one skill-candidate generation attempt.
-STATUS_CREATED = "created"  # skill_candidate_engine, loop, memory_candidates
-STATUS_DRY_RUN = "dry_run"  # skill_candidate_engine, loop, memory_candidates
-STATUS_NOT_WRITTEN = "not_written"  # skill_candidate_engine, memory_candidates
-STATUS_REJECTED = "rejected"  # skill_candidate_engine, loop, memory_candidates
+STATUS_CREATED = "created"  # cycle/candidates/skill, loop, cycle/candidates/intent
+STATUS_DRY_RUN = "dry_run"  # cycle/candidates/skill, loop, cycle/candidates/intent
+STATUS_NOT_WRITTEN = "not_written"  # cycle/candidates/skill, cycle/candidates/intent
+STATUS_REJECTED = "rejected"  # cycle/candidates/skill, loop, cycle/candidates/intent
 
-# Draft rejection codes shared by the skill and prompt generators; they surface
+# Draft rejection codes shared by the skill and prompt drafts; they surface
 # in ``DraftResult.violations`` and candidate results.
-REJECT_CODE_BLOCK = "contains_code_block"  # skill_drafting, prompt_gen
-REJECT_EMPTY = "empty_draft"  # skill_drafting, prompt_gen
+REJECT_CODE_BLOCK = "contains_code_block"  # drafting/skill_text, drafting/prompt
+REJECT_EMPTY = "empty_draft"  # drafting/skill_text, drafting/prompt
 
 # Per-turn evolution settlement lifecycle (message metadata, frontend card).
 SETTLE_PENDING = "pending"  # settlement, api/routes/v1/evolution
@@ -151,8 +148,8 @@ SETTLE_SETTLED = "settled"  # settlement
 SETTLE_EMPTY = "empty"  # settlement
 
 # Privacy class of evolution evidence (``privacy_class`` column).
-PRIVACY_PRIVATE = "private"  # user_settings, trigger, episode_views, personal_review
-PRIVACY_TENANT = "tenant"  # user_settings, trace_assembler, agent_runtime evolution integration
+PRIVACY_PRIVATE = "private"  # prefs, trigger, episode_views, personal_review
+PRIVACY_TENANT = "tenant"  # prefs, trace_assembler, core/agent/turn/wrap_up/evolution
 
 # Ontology binding modes in a user's evolution prefs (frontend mirror).
 ONTOLOGY_NONE = "none"  # prefs
@@ -160,11 +157,14 @@ ONTOLOGY_ANY = "any"  # prefs
 ONTOLOGY_SPECIFIC = "specific"  # prefs
 ONTOLOGY_MODES = (ONTOLOGY_NONE, ONTOLOGY_ANY, ONTOLOGY_SPECIFIC)  # prefs, api/routes/v1/evolution
 
+# Relations that allow one target per source; cycle/graph_scan, evidence/pack
+FUNCTIONAL_PREDICATES = frozenset({"depends_on", "belongs_to", "responsible_for", "located_in"})
+
 # Keys and markers written into user metadata, messages and skills.
-PREFS_KEY = "evolution_prefs"  # user metadata key; prefs, user_settings
-METADATA_KEY = "evolution"  # message metadata key for settlement; settlement_store, memory_service
-EVOLUTION_PREFIX = "evo-"  # id prefix of evolved skills; activation, evidence/exposure
-TRIAL_SUFFIX = "-next"  # id suffix of an upgrade under trial beside the live skill; activation, evidence/exposure
+PREFS_KEY = "evolution_prefs"  # user metadata key; prefs
+METADATA_KEY = "evolution"  # message metadata key for settlement; settlement_store, memory_adapter
+EVOLUTION_PREFIX = "evo-"  # id prefix of evolved skills; activation, release/exposure
+TRIAL_SUFFIX = "-next"  # id suffix of an upgrade under trial beside the live skill; activation, release/exposure
 TRIAL_KEY = "trial_skill_id"  # ``guardrails`` key naming that row; activation, skill_release, undo, exposure
 
 # ── Limits and thresholds ────────────────────────────────────────────────────
@@ -177,7 +177,3 @@ SKILL_MIN_SUCCESS_RATE = 0.7  # success rate a skill pattern needs; patterns, pr
 # release scales with how much traffic saw it before anyone noticed.
 CANARY_STEPS = (5, 25, 100)  # release, skill_release
 OWN_EVIDENCE_THRESHOLD = 0.6  # own-evidence share for personal approval; personal_review, api evolution
-
-# ── Paths and file names ─────────────────────────────────────────────────────
-
-MANIFEST_FILE = "evolution_manifest.json"  # evolved skill manifest; applicability, activation

@@ -2,8 +2,8 @@
 
 import json
 
-from core.db.threads import run_in_session
-from core.infra.responses import success_response
+from core.foundation.db.threads import run_in_session
+from core.foundation.infra.responses import success_response
 from fastapi import APIRouter, Header, HTTPException, Request
 from features.hosted_apps.data import ApplicationDataService
 from features.hosted_apps.operations import perform_operation
@@ -36,7 +36,9 @@ def _site_app(service: ApplicationDataService, site_id: str) -> dict:
 
 @internal_router.post("/operation")
 async def internal_operation(body: InternalOperation, x_internal_token: str | None = Header(None)):
-    from core.harness.registry.host_runtime import requires_remote_execution as bridge_enabled
+    from core.foundation.harness.registry.host_runtime import (
+        requires_remote_execution as bridge_enabled,
+    )
     from features.sites.api.internal_site_auth import _check_internal_token
 
     _check_internal_token(x_internal_token)
@@ -51,7 +53,9 @@ async def internal_operation(body: InternalOperation, x_internal_token: str | No
 
 @internal_router.post("/publish-mcp")
 async def internal_publish_mcp(body: InternalMCPPublish, x_internal_token: str | None = Header(None)):
-    from core.harness.registry.host_runtime import requires_remote_execution as bridge_enabled
+    from core.foundation.harness.registry.host_runtime import (
+        requires_remote_execution as bridge_enabled,
+    )
     from features.sites.api.internal_site_auth import _check_internal_token
 
     _check_internal_token(x_internal_token)

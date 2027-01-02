@@ -6,10 +6,10 @@ from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
-from core.db.json_merge import merge_json
-from core.db.models import AgentLoop, LoopIteration
-from core.infra.logging import get_logger
-from core.infra.time import utc_now
+from core.foundation.db.json_merge import merge_json
+from core.foundation.db.models import AgentLoop, LoopIteration
+from core.foundation.infra.logging import get_logger
+from core.foundation.infra.time import utc_now
 
 logger = get_logger(__name__)
 

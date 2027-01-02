@@ -9,10 +9,10 @@ from types import SimpleNamespace
 import pytest
 from agentscope.message import TextBlock, ToolCallBlock
 
-from core.agent_runtime import evaluation_gating
-from core.config.store import evaluation_gate_options as gate_options
-from core.db.models import ChatMessage, ChatRun, ChatSession, MessageFeedback, UserShadow
-from core.infra.time import utc_now
+from core.chat.evaluation import gating as evaluation_gating
+from core.foundation.config.store import evaluation_gate_options as gate_options
+from core.foundation.db.models import ChatMessage, ChatRun, ChatSession, MessageFeedback, UserShadow
+from core.foundation.infra.time import utc_now
 from sqlalchemy.orm import sessionmaker
 from core.chat.constants import EVALUATION_GATE_PENDING_KEY, EVALUATION_GATE_STORAGE_KEY
 from tests.db_support import memory_engine
@@ -70,7 +70,7 @@ def db(monkeypatch):
 
 @pytest.fixture
 def usage_log(monkeypatch):
-    from core.harness import usage
+    from core.foundation.harness import usage
 
     recorded = []
 
@@ -85,7 +85,7 @@ def usage_log(monkeypatch):
 @pytest.fixture
 def models(monkeypatch):
     """Route model selection to a FakeModel; record which provider/mode was asked for."""
-    from core.llm.runtime import model_cache
+    from core.agent.loop import model_cache
     from core.models import config as config_module
 
     state = SimpleNamespace(model=None, picked=[], assigned={})
@@ -167,7 +167,7 @@ async def test_tool_call_and_model_errors_fall_back(db, models, usage_log, monke
     def broken(*_args, **_kwargs):
         raise RuntimeError("no provider")
 
-    from core.llm.runtime import model_cache
+    from core.agent.loop import model_cache
 
     monkeypatch.setattr(model_cache, "get_main_model", broken)
     decided = await evaluation_gating.run_gate(run_id="r2", chat_id="c1", message_id="a2")
@@ -206,22 +206,22 @@ async def test_a_superseded_run_does_not_write_onto_the_rerun(db, models, usage_
 ])
 async def test_complete_turn_marks_and_spawns_from_one_decision(monkeypatch, chunk, expected,
                                                                 spawns):
-    from core.chat import evaluation_gate as gate_module
-    from core.chat.runtime import completion
+    from core.chat.evaluation import gate as gate_module
+    from core.chat.worker.ending import completion
 
     spawned, written = [], {}
     monkeypatch.setattr(evaluation_gating, "spawn", lambda **kw: spawned.append(kw))
     monkeypatch.setattr(gate_module, "gate_expected", lambda db, run_id: expected)
-    monkeypatch.setattr(completion.followups, "_spawn_followup_task", lambda **kw: None)
-    monkeypatch.setattr(completion.compaction, "_spawn_compaction_task", lambda **kw: None)
-    monkeypatch.setattr(completion.compaction, "_should_schedule_compaction", lambda **kw: False)
-    monkeypatch.setattr(completion._workspace_mod, "get_pinned", lambda: [])
-    monkeypatch.setattr(completion._workspace_mod, "get_pinned_file_ids", lambda: [])
-    monkeypatch.setattr(completion.snapshots, "_flush_thinking", lambda turn: None)
-    monkeypatch.setattr(completion.snapshots, "_thinking_payload", lambda turn: None)
-    monkeypatch.setattr(completion.snapshots, "_model_steps_payload", lambda turn: None)
-    monkeypatch.setattr(completion, "_persist_artifacts", lambda *a, **kw: None)
-    monkeypatch.setattr(completion.handoff, "_commit_queued_handoff_in_session",
+    monkeypatch.setattr(completion.after_turn, "spawn_suggestions", lambda **kw: None)
+    monkeypatch.setattr(completion.post_turn, "spawn_prewarm", lambda **kw: None)
+    monkeypatch.setattr(completion.post_turn, "should_schedule", lambda **kw: False)
+    monkeypatch.setattr(completion.pinned_files, "get_pinned", lambda: [])
+    monkeypatch.setattr(completion.pinned_files, "get_pinned_file_ids", lambda: [])
+    monkeypatch.setattr(completion.saving, "flush_thinking", lambda turn: None)
+    monkeypatch.setattr(completion.saving, "stored_thinking", lambda turn: None)
+    monkeypatch.setattr(completion.saving, "stored_steps", lambda turn: None)
+    monkeypatch.setattr(completion, "persist_artifacts", lambda *a, **kw: None)
+    monkeypatch.setattr(completion.handoff, "commit_queued_handoff_in_session",
                         lambda *a, **kw: None)
 
     class Service:
@@ -231,7 +231,7 @@ async def test_complete_turn_marks_and_spawns_from_one_decision(monkeypatch, chu
         def upsert_message(self, **kw):
             written.update(kw["extra_data"])
 
-    monkeypatch.setattr(completion.services_ChatService_module, "ChatService", Service)
+    monkeypatch.setattr(completion, "ChatService", Service)
 
     def complete(*_a, commit_effect, **_kw):
         commit_effect(object())  # the completion write runs the decision
@@ -241,14 +241,14 @@ async def test_complete_turn_marks_and_spawns_from_one_decision(monkeypatch, chu
         return None
 
     turn = SimpleNamespace(
-        compaction_budget_inputs={}, model_name="m", run_started_monotonic=0.0,
+        compaction_budget_inputs={}, model_name="m", duration_ms=0,
         chat_id="c1", current_message_id="a2", context={"model_provider_id": "prov-main"},
         emit=emit, segments=SimpleNamespace(payload=lambda: []), thinking_parts=[],
         thinking_log=[], model_steps=[], round_block=None, tool_calls_log=[],
         journal=SimpleNamespace(save_snapshot=lambda *a, **kw: None, complete=complete),
         run_id="r2", owner="w", full_response="答", offsets=SimpleNamespace(last=1),
         lease_task=SimpleNamespace(cancel=lambda: None), latest_user_message="问",
-        user_id="u1", current_chat_seq=4, metadata={},
+        user_id="u1", current_chat_seq=4,
     )
     await completion.complete_turn(turn, chunk)
     marked = written.get(EVALUATION_GATE_PENDING_KEY) is True

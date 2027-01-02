@@ -9,9 +9,9 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from core.auth import session
-from core.config.settings import settings
-from core.db.models import ContentBlock, UserShadow
+from core.foundation.auth.login import session
+from core.foundation.config.settings import settings
+from core.foundation.db.models import ContentBlock, UserShadow
 from features.workbench import external_auth
 from features.workbench.api import workbench, workbench_auth
 from tests.clock_support import FakeClock

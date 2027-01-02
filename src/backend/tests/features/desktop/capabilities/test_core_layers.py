@@ -6,11 +6,11 @@ from pathlib import Path
 
 import pytest
 from core.capabilities import archive as archive
-from core.infra import directory_links as junction
+from core.foundation.infra.host_os import directory_links as junction
 from features.desktop.capabilities import paths
 from features.desktop.capabilities import store
 from features.desktop.capabilities import view
-from core.harness.capability_errors import IntegrityFailed
+from core.foundation.harness.capability_errors import IntegrityFailed
 from features.desktop.capabilities.resolver import Candidate, resolve
 from tests.features.desktop.capabilities._cloud_identity import zip_files
 

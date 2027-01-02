@@ -13,9 +13,9 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 import uvicorn
 
-from core.config.settings import settings
-from core.auth.session import create_session, validate_session
-from core.infra.responses import success_response
+from core.foundation.config.settings import settings
+from core.foundation.auth.login.session import create_session, validate_session
+from core.foundation.infra.responses import success_response
 from features.desktop.api.desktop_login import router
 
 object.__setattr__(settings, "session", dataclasses.replace(settings.session, store_type="memory"))

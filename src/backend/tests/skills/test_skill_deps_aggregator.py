@@ -7,8 +7,8 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from core.db.engine import Base
-from core.db.models import AdminSkill
+from core.foundation.db.engine import Base
+from core.foundation.db.models import AdminSkill
 from core.capabilities.skills.deps.aggregator import aggregate_all, write_manifests
 
 

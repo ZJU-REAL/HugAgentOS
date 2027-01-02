@@ -12,7 +12,7 @@ from __future__ import annotations
 PROJECT_MODE_PART_ID = "project_mode"
 PROJECT_MODE_DISPLAY_NAME = "项目模式段（动态附加）"
 
-# Prompt parts skipped per capability kind (desktop_workspace; api prompt_management, core/llm/prompt_rendering).
+# Prompt parts skipped per capability kind (desktop_workspace; api prompt_management, core/agent/prompt_pool/rendering).
 SKIP_PARTS = {
     "code_exec": {"system/00_sandbox_environment", "system/10_tools_and_capabilities"},
 }

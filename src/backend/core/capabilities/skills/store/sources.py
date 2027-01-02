@@ -10,8 +10,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable, Optional
 
-from core.capabilities.skills.store import files as skill_files
 from core.capabilities.constants import SKILL_MD_NAME
+from core.capabilities.skills.store import files as skill_files
+from core.foundation.db import engine
+from core.foundation.db.models import AdminSkill
+from core.foundation.db.revisions import capability_revision
+from extensions.paths import SKILLS_DIR
 
 
 @dataclass(frozen=True)
@@ -29,8 +33,6 @@ class Source:
 
 
 def builtin_root() -> Path:
-    from extensions.paths import SKILLS_DIR
-
     return (SKILLS_DIR / "default").resolve()
 
 
@@ -74,10 +76,8 @@ def _db_fingerprint(updated_at, version) -> str:
 
 
 def _db_load(skill_id: str):
-    from core.db.engine import SessionLocal
-    from core.db.models import AdminSkill
 
-    with SessionLocal() as db:
+    with engine.SessionLocal() as db:
         row = (
             db.query(AdminSkill.skill_content, AdminSkill.extra_files, AdminSkill.owner_user_id,
                      AdminSkill.updated_at, AdminSkill.version)
@@ -91,10 +91,8 @@ def _db_load(skill_id: str):
 
 
 def _db_rows(skill_ids: Optional[Iterable[str]]):
-    from core.db.engine import SessionLocal
-    from core.db.models import AdminSkill
 
-    with SessionLocal() as db:
+    with engine.SessionLocal() as db:
         query = db.query(
             AdminSkill.skill_id, AdminSkill.owner_user_id, AdminSkill.updated_at, AdminSkill.version
         ).filter(AdminSkill.dep_status == "ready")
@@ -153,9 +151,7 @@ def desired_cached(skill_ids: Optional[Iterable[str]] = None) -> dict[str, list[
     a state older than the last commit it could observe (publishers always call
     ``desired`` itself, under the skill's lock).
     """
-    from core.db.capability_revision import current_revision
-
-    revision = current_revision()
+    revision = capability_revision.current_revision()
     if revision is None:
         return desired(skill_ids)
     if _DESIRED["revision"] != revision:

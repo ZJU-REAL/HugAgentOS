@@ -9,11 +9,11 @@ import time
 from types import SimpleNamespace
 
 import pytest
-from core.files import artifact_bytes as shared_artifact_bytes
-from core.files.artifacts import reader as artifact_reader
-from core.files.content import file_parser
-from core.llm.context import attachment_hook
-from core.llm.runtime.file_context import build_file_context
+from core.agent.context.additions import attachment_hook
+from core.agent.context.additions.file_context import build_file_context
+from core.workspace.files import artifact_bytes as shared_artifact_bytes
+from core.workspace.files.artifacts import reader as artifact_reader
+from core.workspace.files.content.parsers import file_parser
 from tests.orchestration.hook_support import inject_attachments
 
 

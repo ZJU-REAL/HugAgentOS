@@ -14,10 +14,10 @@ from sqlalchemy.orm import sessionmaker
 
 
 def bind_capability_index(tmp_dir: Path, monkeypatch: pytest.MonkeyPatch):
-    import core.db.models  # noqa: F401 - populate metadata
+    import core.foundation.db.models  # noqa: F401 - populate metadata
     from features.desktop.capabilities import registry
-    from core.db.engine import Base
-    from core.db.models import ContentBlock
+    from core.foundation.db.engine import Base
+    from core.foundation.db.models import ContentBlock
     from features.desktop.models import DeviceCapabilityComponent, DeviceCapabilityInstallation, DeviceCapabilityNamePreference, DeviceCapabilityTransaction
 
     engine = create_engine(

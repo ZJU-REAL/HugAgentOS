@@ -10,7 +10,7 @@ import uuid
 import pytest
 from sqlalchemy import select
 
-from core.db.models import ChatMessage
+from core.foundation.db.models import ChatMessage
 from personal_agent.context import AgentContext
 from personal_agent.conversation.message_routing import admit
 from personal_agent.identity.config import update_config
@@ -440,7 +440,7 @@ async def test_a_task_started_in_answer_to_a_summary_is_marked_by_the_platform(f
     answers a proactive summary is decided by code: the user quotes the summary, or it is the agent's
     latest message and at most a day old. The mark makes its outward actions need approval one by one."""
     from datetime import timedelta
-    from core.infra.time import utc_now
+    from core.foundation.infra.time import utc_now
     from personal_agent.scheduling.proactive_tasks import FOLLOWUP
     _, event = await task_result(factory, "(email:4813)\n王总问报价，草稿在 /workspace/drafts/reply.md。")
     await turn(event, scripted("(email:4813)\n王总来信问报价，我起草了回复。"))

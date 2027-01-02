@@ -6,8 +6,8 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import select, func
 from sqlalchemy.orm import sessionmaker
-from core.db.models import UserShadow, ChatMessage
-from core.llm.runtime.model_steps import record_assistant_step, record_tool_result_step
+from core.foundation.db.models import UserShadow, ChatMessage
+from core.agent.context.model_steps import record_assistant_step, record_tool_result_step
 from personal_agent.models import PersonalFrontTurn, PersonalMessageInbox, PersonalWorkItem
 from personal_agent.context import AgentContext
 from personal_agent.conversation.message_routing import admit, pending
@@ -28,12 +28,12 @@ def sessions(monkeypatch):
     from personal_agent.conversation.router import context, reply, scheduler, steering, turn as router_turn
     from personal_agent.tools import front_access, front_memory
     patch_pa_db(monkeypatch, factory, context, reply, scheduler, steering, router_turn, front_access, front_memory)
-    from core.runs import journal as run_journal
+    from core.runs import binding as run_binding
 
     @asynccontextmanager
     async def binding(**options):
         yield SimpleNamespace(run_id="run_" + uuid.uuid4().hex, owner="journal", chat_id=options["chat_id"])
-    monkeypatch.setattr(run_journal, "durable_run_binding", binding)
+    monkeypatch.setattr(run_binding, "durable_run_binding", binding)
     for name in ("PERSONAL_AGENT_LOCAL_VOLUME_ROOT", "PERSONAL_AGENT_VOLUME_ROOT"): monkeypatch.delenv(name, raising=False)
     yield factory
     engine.dispose()
@@ -98,7 +98,7 @@ def claim(owner="worker"):
     from personal_agent.conversation.router import scheduler, triggers
     turn_id = scheduler.claim(owner)
     if turn_id is None: return None, []
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
     with SessionLocal() as db: return turn_id, [trigger.message_id for trigger in triggers.claimed(db, turn_id)]
 
 

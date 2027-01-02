@@ -15,10 +15,10 @@ import uuid
 from sqlalchemy import and_, or_, select, update
 from sqlalchemy.exc import OperationalError
 
-from core.db.engine import SessionLocal
-from core.db.threads import run_in_session
-from core.db.models import Artifact, ChatMessage, ChatSession
-from core.infra.time import as_utc
+from core.foundation.db.engine import SessionLocal
+from core.foundation.db.threads import run_in_session
+from core.foundation.db.models import Artifact, ChatMessage, ChatSession
+from core.foundation.infra.time import as_utc
 from personal_agent import access
 from personal_agent.channels import owner_binding
 from personal_agent.channels.owner_binding import access as channel_access
@@ -60,7 +60,7 @@ def exported_artifact(db, chat_id, artifact_id):
     return item
 
 def load_file(chat_id, artifact_id):
-    from core.files.storage import get_storage
+    from core.workspace.files.storage import get_storage
     with SessionLocal() as db:
         item = exported_artifact(db, chat_id, artifact_id)
         if item is None:

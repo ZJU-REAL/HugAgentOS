@@ -13,7 +13,7 @@ import anyio
 import httpx
 from orchestration.configuration import register_configuration
 register_configuration()
-from core.config.store.runtime_env import get_runtime_value
+from core.foundation.config.store.mcp_server_env import get_runtime_value
 
 from .merge import merge_sources
 from .models import SearchRequest

@@ -1,18 +1,18 @@
 """Scheduled runs expose the same live conversation boundary as interactive runs."""
 from tests.orchestration.automation_test_support import execute_queued
-from core.chat.projection.codec import chat_projection_codec
+from core.chat.projection.storage import chat_projection_codec
 
 import asyncio
 
-import core.agent_runtime.runner as runner
-import core.chat.runtime.compaction as compaction
-import core.chat.runtime.followups as followups
-import core.db.engine as db_engine
+import core.agent.turn.main_turn as runner
+import core.chat.compaction.post_turn as compaction
+import core.chat.suggestions.after_turn as followups
+import core.foundation.db.engine as db_engine
 import core.runs.events.store as store
 import core.runs.events.store as run_event_stream
-import core.runs.runtime as runtime
+from core.runs import control
 import pytest
-from core.db.engine import Base
+from core.foundation.db.engine import Base
 from features.automation.service import AutomationService
 from core.chat.service import ChatService
 from orchestration.automations.automation_scheduler import AutomationScheduler
@@ -25,21 +25,21 @@ def live_env(tmp_path, monkeypatch):
     engine = create_engine(f"sqlite:///{tmp_path / 'live.sqlite'}")
     Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine, expire_on_commit=False)
-    monkeypatch.setattr("core.db.engine.SessionLocal", factory)
+    monkeypatch.setattr("core.foundation.db.engine.SessionLocal", factory)
     monkeypatch.setattr(db_engine, "SessionLocal", factory)
-    monkeypatch.setattr('core.chat.steer.SessionLocal', factory)
-    monkeypatch.setattr(followups, "_spawn_followup_task", lambda **kw: None)
-    monkeypatch.setattr(compaction, "_spawn_compaction_task", lambda **kw: None)
+    monkeypatch.setattr('core.chat.steering.service.SessionLocal', factory)
+    monkeypatch.setattr(followups, "spawn_suggestions", lambda **kw: None)
+    monkeypatch.setattr(compaction, "spawn_prewarm", lambda **kw: None)
     stream = run_event_stream.LocalRunEventStream(chat_projection_codec())
     monkeypatch.setattr(store, "get_run_event_stream", lambda: stream)
     monkeypatch.setattr(
         'core.models.selection.resolve_effective_chat_model_name', lambda: "test-model"
     )
     monkeypatch.setattr(
-        'core.ontology.runtime_policy.build_user_ontology_runtime', lambda **kw: (False, {})
+        'core.ontology.enforcement.runtime_policy.build_user_ontology_runtime', lambda **kw: (False, {})
     )
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: False)
-    from core.infra import ephemeral
+    monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: False)
+    from core.foundation.infra import ephemeral
 
     state = ephemeral.LocalEphemeralState()
     monkeypatch.setattr(ephemeral, "get_ephemeral_state", lambda: state)
@@ -79,7 +79,7 @@ async def test_running_scheduled_conversation_can_replay_progress_and_be_stopped
         yield {"type": "meta", "usage": {"total_tokens": 2}}
 
     monkeypatch.setattr(runner, "astream_chat_workflow", workflow)
-    monkeypatch.setattr('core.agent_runtime.runner.astream_chat_workflow', workflow)
+    monkeypatch.setattr('core.agent.turn.main_turn.astream_chat_workflow', workflow)
     scheduler = AutomationScheduler()
     executing = asyncio.create_task(execute_queued(scheduler, task_id, "owner"))
     try:
@@ -88,15 +88,15 @@ async def test_running_scheduled_conversation_can_replay_progress_and_be_stopped
             history = AutomationService(db).get_task_runs(task_id, "owner")
             assert history[0].chat_id, "Running task must link its conversation immediately"
             chat_id = history[0].chat_id
-        active = runtime.get_active_run_for_chat(chat_id, "owner")
+        active = control.get_active_run_for_chat(chat_id, "owner")
         assert active is not None, "Running automation must be discoverable by normal chat recovery"
-        assert runtime.get_active_run_for_chat(chat_id, "other") is None
+        assert control.get_active_run_for_chat(chat_id, "other") is None
         events = await stream.read(active.run_id)
         assert any(event.get("delta") == "Researching" for _, event in events)
         assert await stream.read(active.run_id) == events, "Navigation/refresh can replay progress"
-        with pytest.raises(runtime.ChatRunPermissionDenied):
-            await runtime.cancel_run(active.run_id, user_id="other")
-        await runtime.cancel_run(active.run_id, user_id="owner")
+        with pytest.raises(control.ChatRunPermissionDenied):
+            await control.cancel_run(active.run_id, user_id="other")
+        await control.cancel_run(active.run_id, user_id="owner")
         await asyncio.wait_for(executing, 5)
         with factory() as db:
             service = AutomationService(db)
@@ -115,7 +115,7 @@ async def test_scheduled_prompt_accepts_instruction_and_delivers_final_segment(
     live_env, monkeypatch
 ):
     factory, stream, task_id = live_env
-    from core.chat.steer import put_pending_steer, take_pending_steer
+    from core.chat.steering.service import put_pending_steer, take_pending_steer
 
     entered, release = asyncio.Event(), asyncio.Event()
 
@@ -142,7 +142,7 @@ async def test_scheduled_prompt_accepts_instruction_and_delivers_final_segment(
         await asyncio.wait_for(entered.wait(), 5)
         with factory() as db:
             chat_id = AutomationService(db).get_task_runs(task_id, "owner")[0].chat_id
-        active = runtime.get_active_run_for_chat(chat_id, "owner")
+        active = control.get_active_run_for_chat(chat_id, "owner")
         accepted = await put_pending_steer(
             active.run_id,
             {

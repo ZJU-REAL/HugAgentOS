@@ -60,32 +60,31 @@ API：`POST /v1/chats/{chat_id}/fork`，请求体包含必填 UUID `request_id`�
 ## 一次对话的端到端流程
 
 ```
-浏览器 ── POST /v1/agents/responses (stream=true) ──▶ api/routes/v1/agent_responses.py::agent_response
-   │   1. _ensure_main_model_configured()   主模型未配置直接 503
-   │   2. 鉴权 / 会话归属校验 / 读取用户能力与记忆开关
-   │   3. core/chat/context.py::build_runtime_context()  组装 workflow context
+浏览器 ── POST /v1/agents/responses (stream=true) ──▶ api/routes/v1/agent_responses.py
    ▼
-orchestration/chat_run_executor.py::start_run()
-   │   建 ChatRun 行 + 启动后台 asyncio.Task（与 HTTP 连接解耦）
-   │   每个 chunk 转成 SSE 事件 XADD 到 Redis Stream jx:chat:run:{run_id}:events
+core/chat/admission/          检查主模型、权限与会话归属，读取用户能力与记忆开关，
+   │                          保存用户消息，登记 ChatRun
    ▼
-orchestration/workflow.py::astream_chat_workflow()
-   │   ├─ orchestration/memory_integration.py  非阻塞记忆检索（后台 task + 预算超时）
-   │   ├─ core/capabilities/catalog/resolver.py      解析本次启用的 skills/mcp/kb
-   │   ├─ core/llm/factory/build.py::create_agent_executor()
-   │   │     MCP 连接池 + 技能注册 + 文件工具 + 系统提示词 + 中间件 → Agent
-   │   ├─ core/llm/context/window_policy.py          历史按 token 预算裁剪
-   │   └─ orchestration/streaming.py::StreamingAgent.stream()
-   │         消费 agent.reply_stream()，归并 25 种细粒度事件并保留工具参数增量
+core/chat/worker/             后台任务领取 ChatRun（与 HTTP 连接解耦）
+   │                          每个事件写入 Redis Stream jx:chat:run:{run_id}:events
    ▼
-SSE follower：chat_run_executor.follow_run_as_sse()
+core/agent/turn/main_turn.py::astream_chat_workflow()
+   │   ├─ memory/             非阻塞记忆检索（后台 task + 预算超时）
+   │   ├─ preparation/        解析本次的模式、目标与能力，历史按 token 预算装入
+   │   ├─ core/agent/assembly/build.py::create_agent_executor()
+   │   │     能力选择 → 工具与 MCP → 系统提示词 → 模型 → Agent
+   │   ├─ streaming/          驱动 core/agent/loop/streaming/ 的 StreamingAgent：
+   │   │     消费 agent.reply_stream()，归并 25 种细粒度事件并保留工具参数增量
+   │   └─ wrap_up/            收尾，交给记忆与进化
+   ▼
+api/transports/run_sse.py     跟随事件日志
        XRANGE 重放 + XREAD 续播 → data: {...}\n\n → 浏览器
-       （前端解析逻辑在 src/frontend/src/hooks/useStreaming.ts + App.tsx）
+       （前端解析逻辑在 src/frontend/src/hooks/chatStream/）
 ```
 
 ### Run 解耦与断线续播
 
-每次发送消息会创建一条 `ChatRun` 并启动后台任务（`core/chat/runtime/`），事件写入 Redis Stream（`maxlen=5000`；默认 TTL 为最长人机等待 7200 秒加 1800 秒恢复余量）。HTTP 连接只是"跟随者"，因此：
+每次发送消息会创建一条 `ChatRun` 并启动后台任务（`core/chat/worker/`），事件写入 Redis Stream（`maxlen=5000`；默认 TTL 为最长人机等待 7200 秒加 1800 秒恢复余量）。HTTP 连接只是"跟随者"，因此：
 
 | 能力 | 端点 |
 |---|---|
@@ -133,27 +132,27 @@ SSE follower：chat_run_executor.follow_run_as_sse()
 | 替我批准 | `auto` | 普通写入 / 编辑直接放行；**删除类操作**（`DESTRUCTIVE_OPS`）与本地策略标了 `danger:<类别>` 的命令仍然停下来问 |
 | 完全放开 | `full` | 所有工具确认一律不再询问 |
 
-档位在 `core/llm/tool_permissions/` 里统一声明（`APPROVAL_ASK` / `APPROVAL_AUTO` / `APPROVAL_FULL`），随对话上下文传到 `PermissionRuntime`，是所有工具确认闸的唯一判据；任何一档都只跳过"问"这一步，本地安全策略判定的硬拒绝仍然拒绝。"这次危不危险"由 `core/sandbox/permissions/models.py::danger_categories()` 从裁决理由里的 `danger:` 前缀还原，不靠匹配提示文案。读到早期版本存下的 `standard` / `readonly` 时按最保守的 `ask` 兜底。
+档位在 `core/agent/tools/permissions/` 里统一声明（`APPROVAL_ASK` / `APPROVAL_AUTO` / `APPROVAL_FULL`），随对话上下文传到 `PermissionRuntime`，是所有工具确认闸的唯一判据；任何一档都只跳过"问"这一步，本地安全策略判定的硬拒绝仍然拒绝。"这次危不危险"由 `core/workspace/sandbox/permissions/models.py::danger_categories()` 从裁决理由里的 `danger:` 前缀还原，不靠匹配提示文案。读到早期版本存下的 `standard` / `readonly` 时按最保守的 `ask` 兜底。
 
 渠道机器人、定时任务这类无人值守入口走 `default_allow` 分支，不受该档位影响。
 
-**桌面端沿用同一档，不再另存一份权限档。** 原来的「本机操作权限档」（严格 / 标准 / 放开，存本机 `local_grants.json`，接口 `/v1/local/approval-mode`）已整体删除；本机执行策略改由 `core/services/local_grant_service.policy_for_gate(approval_mode)` 按本档位翻译：`full` 全部放行，`ask` / `auto` 走用户配置的分类处置与内置默认。OS 文件沙箱约束同样按档位声明（`LOCAL_CONFINEMENT_BY_MODE`）：`ask` / `auto` 优先约束、缺执行器时降级告警，`full` 显式不约束，读不出本机安全配置时落到 `FAIL_CLOSED_MODE` 这个记号档、要求强制隔离。桌面端仍保留的「授权目录 / 危险命令分类处置」（`/v1/local/grants`、`/v1/local/policy`）管的是"本机哪些目录能动"，与档位是两件事，入口仍在胶囊底部。
+**桌面端沿用同一档，不再另存一份权限档。** 原来的「本机操作权限档」（严格 / 标准 / 放开，存本机 `local_grants.json`，接口 `/v1/local/approval-mode`）已整体删除；本机执行策略改由 `features/desktop/local/grants.policy_for_gate(approval_mode)` 按本档位翻译：`full` 全部放行，`ask` / `auto` 走用户配置的分类处置与内置默认。OS 文件沙箱约束同样按档位声明（`LOCAL_CONFINEMENT_BY_MODE`）：`ask` / `auto` 优先约束、缺执行器时降级告警，`full` 显式不约束，读不出本机安全配置时落到 `FAIL_CLOSED_MODE` 这个记号档、要求强制隔离。桌面端仍保留的「授权目录 / 危险命令分类处置」（`/v1/local/grants`、`/v1/local/policy`）管的是"本机哪些目录能动"，与档位是两件事，入口仍在胶囊底部。
 
-### Agent 构建要点（core/llm/factory/build.py）
+### Agent 构建要点（core/agent/assembly/build.py）
 
 `create_agent_executor()` 是所有模式（主对话、计划、批量、子智能体、自动化）共用的工厂：
 
-- **MCP 工具**：经 catalog + 用户覆盖 + 请求上下文三层过滤后（见 [能力目录](catalog.md)），stable 服务复用进程级连接池（`core/llm/mcp/`），per-request 服务（如 `retrieve_dataset_content` 需带每请求 HTTP header）每次新建；用户自助添加的私有 MCP 按 owner 现查合入。
-- **技能**：经 `core/capabilities/skills/loader.py` 注册为 AgentScope Agent Skills，并放行 `view_text_file` 读取 SKILL.md（详见 [技能系统](agent-skills.md)）。
+- **MCP 工具**：经 catalog + 用户覆盖 + 请求上下文三层过滤后（见 [能力目录](catalog.md)），stable 服务复用进程级连接池（`core/agent/mcp/`），per-request 服务（如 `retrieve_dataset_content` 需带每请求 HTTP header）每次新建；用户自助添加的私有 MCP 按 owner 现查合入。
+- **技能**：经 `core/capabilities/skills/loading/loader.py` 注册为 AgentScope Agent Skills，并放行 `view_text_file` 读取 SKILL.md（详见 [技能系统](agent-skills.md)）。
 - **文件/沙箱工具**：`bash`、`sandbox_put_artifact`、`sandbox_get_artifact` 无条件注册；Read/Edit/Write/Glob/Grep/Delete/Move/mkdir + MySpace 工具受 `CODE_CAPABILITY_ENABLED` 门控。与 pi coding-agent 一致，Edit/Write 不要求先 Read：Edit 只校验 `old_string` 唯一匹配（精确失败后忽略行尾空白与引号/破折号差异再试），同一文件的 Edit/Write 串行执行。
-- **中间件**（洋葱模型，`core/llm/runtime/`）：`DynamicModelMiddleware`（按 chat_mode 切模型，见 [模型接入](model-providers.md)）、`FileContextMiddleware`（注入上传/历史文件上下文）、`SteerMiddleware`（工具结果之后、下一轮推理之前注入追加指令）、`WorkspacePinHintMiddleware`、`FinishPinGuardMiddleware`。
+- **钩子**（`core/agent/loop/hooks/` 把 AgentScope 的回调接到 `core/foundation/harness/hooks.py` 的统一钩子）：按 chat_mode 选模型（见 [模型接入](model-providers.md)）、注入上传与历史文件上下文、在工具结果之后和下一轮推理之前注入追加指令、提示固定文件到工作区、收尾检查。
 - **上下文压缩**：`CompactingAgent` 把轮前、轮内和轮末三个触发时机接入同一个持久化 checkpoint 引擎，并共用 Codex 风格交接提示词；`ContextConfig` 只保留工具结果限长。压缩只使用统一协调器，不再运行框架的第二条摘要回退。压缩失败时保留原始上下文；最终请求仍超预算时保存断点并暂停，不继续调用回复模型。
 - **权限**：所有已注册工具 seed 原生 `PermissionRule(ALLOW)`，保留 AgentScope 内置工具的危险操作检查（不使用一刀切 BYPASS）。
 - **迭代上限**：主智能体默认 `max_iters=50`，隔离子智能体默认 10。
 
 ## SSE 事件类型与负载
 
-`core/llm/runtime/streaming.py::StreamingAgent` 把 AgentScope 2.0 `reply_stream` 的细粒度事件归并为内部事件；工具参数小分片按 256 字符或 50ms 合批，兼顾实时可见与 SSE 事件量。`workflow.py` 与 `chats.py::_stream_sse_response` 再补充会话级字段后落到 wire 上。前端实际收到的事件：
+`core/agent/loop/streaming/streaming_agent.py::StreamingAgent` 把 AgentScope 2.0 `reply_stream` 的细粒度事件归并为内部事件；工具参数小分片按 256 字符或 50ms 合批，兼顾实时可见与 SSE 事件量。`workflow.py` 与 `chats.py::_stream_sse_response` 再补充会话级字段后落到 wire 上。前端实际收到的事件：
 
 | `type` | 含义 | 关键字段 |
 |---|---|---|
@@ -198,7 +197,7 @@ data: {"type":"meta","route":"main","citations":[...],"usage":{"prompt_tokens":3
 data: [DONE]
 ```
 
-`meta` 之后，`chat_run_executor.py` 持久化助手消息、回填 artifact，并起后台任务生成追问问题（`core/chat/followups.py`，结果写进消息 `extra_data.follow_up_questions`，前端经 `GET /v1/chats/{chat_id}/messages/{message_id}/followups` 拉取）。
+`meta` 之后，`core/chat/worker/` 持久化助手消息、回填 artifact，并起后台任务生成追问问题（`core/chat/suggestions/followups.py`，结果写进消息 `extra_data.follow_up_questions`，前端经 `GET /v1/chats/{chat_id}/messages/{message_id}/followups` 拉取）。
 
 `usage` 是本轮所有模型调用的累计计费数据；上下文仪表使用的是
 `context_usage`，即最近一次主模型调用的 `prompt_tokens + completion_tokens`，
@@ -211,7 +210,7 @@ data: [DONE]
 `GET /v1/chats/{chat_id}/context-usage` 单独读取。
 
 思考只走独立通道：OpenAI 兼容接口的 `reasoning_content` 或 `reasoning` 字段、Responses 的
-reasoning 条目在运行时都是独立的思考块（项目代码只在 `core/models/reasoning_fields.py` 认这些字段；回传历史时用模型配置里探测出的字段，见[模型供应商](model-providers.md)），流式发 `thinking` 事件（关闭思考时丢弃；关思考在线上用哪个开关按模型探测，见[模型供应商](model-providers.md)），
+reasoning 条目在运行时都是独立的思考块（项目代码只在 `core/models/thinking/reasoning_fields.py` 认这些字段；回传历史时用模型配置里探测出的字段，见[模型供应商](model-providers.md)），流式发 `thinking` 事件（关闭思考时丢弃；关思考在线上用哪个开关按模型探测，见[模型供应商](model-providers.md)），
 落库到 `thinking` 列；`content` 只有正文，后端和前端都不再解析正文里的
 `<think>` 标签。前端把思考与工具调用放入统一过程区，并把全部可见正文合并为一个连续的 Markdown 块；历史渲染不再按正文字符位置切分。
 
@@ -232,9 +231,9 @@ reasoning 条目在运行时都是独立的思考块（项目代码只在 `core/
 
 引用让回答里的每个事实可溯源到具体工具结果。编号权收归后端唯一真源——模型只**复制**编号、不做任何计算，链路分四段：
 
-1. **发号回注（后端中间件）**：`core/llm/runtime/` 挂在 AgentScope 2.0 的 `on_acting` 钩子上，在工具结果回给模型前调用 `core/llm/citations/hook.py` 完成 提取 → 发号 → 回注：为每条可引用条目分配会话内单调唯一的锚点 id（`e1`、`e2`、…，跨工具、跨调用、跨轮不重复，新一轮从该会话历史消息的最大锚点续号），并把 `"cite_id": "e7"` 就地写进结果 JSON（纯文本结果在文末追加 `[cite_id: e7]` 行）。**发号器绑在 agent 实例上**（`attach_allocator()` / `resolve_allocator()`）——编排层与中间件由此共享同一个计数器；ContextVar 只作子智能体链路的兜底，因为 `astream_chat_workflow` 是 async generator，其上下文与 agent 实际执行所在的 task 并不互通。提取按四层降级：工具自声明 `__citations__` → 工具规格注册表（`TOOL_SPECS` 配置，列表路径 + 中英字段别名）→ 通用启发式（唯一字典数组字段）→ 整份结果 1 个锚点；操作型工具（写文件、pin 等，`SKIP_TOOLS`）直接放行。任何异常原样放行、绝不阻断对话。
+1. **发号回注（后端钩子）**：`core/agent/loop/hooks/` 挂在 AgentScope 2.0 的 `on_acting` 钩子上，在工具结果回给模型前调用 `core/agent/citations/hook.py` 完成 提取 → 发号 → 回注：为每条可引用条目分配会话内单调唯一的锚点 id（`e1`、`e2`、…，跨工具、跨调用、跨轮不重复，新一轮从该会话历史消息的最大锚点续号），并把 `"cite_id": "e7"` 就地写进结果 JSON（纯文本结果在文末追加 `[cite_id: e7]` 行）。**发号器绑在 agent 实例上**（`attach_allocator()` / `resolve_allocator()`）——编排层与中间件由此共享同一个计数器；ContextVar 只作子智能体链路的兜底，因为 `astream_chat_workflow` 是 async generator，其上下文与 agent 实际执行所在的 task 并不互通。提取按四层降级：工具自声明 `__citations__` → 工具规格注册表（`TOOL_SPECS` 配置，列表路径 + 中英字段别名）→ 通用启发式（唯一字典数组字段）→ 整份结果 1 个锚点；操作型工具（写文件、pin 等，`SKIP_TOOLS`）直接放行。任何异常原样放行、绝不阻断对话。
 2. **提示词约定**：系统提示词（`prompts/prompt_text/default/system/40_format.system.md` 的兜底版本，运行时以 DB 激活版本为准）只需一条与工具数量无关的通用规则：把结果里标注的 `cite_id` 原样复制进 `[锚文本](cite:e7)`（或句末 `[来源](cite:e7)`），禁止自行编号。
-3. **编排层消费**：每个 `tool_result` 事件经 `collect_citation_dicts()` 按 `tool_id` 从发号器注册表精确取 `CitationItem`（`id` / `tool_name` / `tool_id` / `title` / `url` / `snippet` / `source_type` / `item_index`）；发号器缺位（旧对话回放等）时回退 `core/llm/citations/` 的旧偏移提取。`source_type` 取值：CE 内置 `internet`、`knowledge_base`、`database`；`industry_news`、`ai_news`、`chain_info`、`company_profile` 等行业引用类型由商业版 EE 扩展。
+3. **编排层消费**：每个 `tool_result` 事件经 `collect_citation_dicts()` 按 `tool_id` 从发号器注册表精确取 `CitationItem`（`id` / `tool_name` / `tool_id` / `title` / `url` / `snippet` / `source_type` / `item_index`）；发号器缺位（旧对话回放等）时回退 `core/agent/citations/` 的旧偏移提取。`source_type` 取值：CE 内置 `internet`、`knowledge_base`、`database`；`industry_news`、`ai_news`、`chain_info`、`company_profile` 等行业引用类型由商业版 EE 扩展。
 4. **前端渲染**：citations 随 `tool_result` 与 `meta` 事件下发并随消息持久化（落库的就是注号后的结果，回放/分享与生成时编号一致）。`components/citation/CitationMarkdownBlock.tsx` 并行识别三种标记——`[锚文本](cite:eN)`（渲染为带悬浮出处卡片的文字链接）、`[[eN]]`（obsidian 双链容错）、旧格式 `[ref:工具名-序号]`（历史消息，渲染为角标）；工具卡片条目上同步显示 `cite_id` 小徽章（`jx-tr-citeTag`），没有专属渲染器的工具由通用列表渲染器兜底成标准卡片。
 
 **工具开发约定**：需要精确控制引用粒度的工具（自研或 MCP），在返回 JSON 里带 `__citations__` 字段——`[{"title": "...", "url": "...", "snippet": "...", "source_type": "..."}, …]`，条目顺序与结果正文对应；中间件优先采用并就地注入 `cite_id`。未自声明的工具按注册表配置或启发式提取，最差整份结果 1 个锚点——**任何工具默认可引用**。详见《[MCP 工具](mcp-tools.md)》的引用声明一节。
@@ -327,9 +326,9 @@ Enter / Tab 确认和 Escape 返回或关闭。个人在能力中心关闭的技
 - **专属会话**：从子智能体详情页进入的会话使用 `agent_id`，后续轮次持续由该子智能体执行。
 - **主智能体自主编排**：既没有结构化 `@`，也没有命中严格自然语言调用语法时，主智能体可
   按任务需要调用
-  `core/llm/subagents/tool.py` 注册的 `call_subagent`。子智能体作为任务在父事件循环上运行，使用空的 ContextVar 上下文和自己独占的 MCP 会话，结果
+  `core/agent/subagents/dispatch.py` 注册的 `call_subagent`。子智能体作为任务在父事件循环上运行，使用空的 ContextVar 上下文和自己独占的 MCP 会话，结果
   回传给主智能体整合。同一事件循环上（跨所有会话）最多同时运行 `SUBAGENT_MAX_CONCURRENT`
-  （16，`core/llm/constants.py`）个子智能体，其余分派排队等空位。这一路径适合多子智能体并行、任务拆分和跨领域汇总。
+  （16，`core/agent/constants.py`）个子智能体，其余分派排队等空位。这一路径适合多子智能体并行、任务拆分和跨领域汇总。
 
 ## 智能路由（自动选择对话模式）
 
@@ -344,14 +343,14 @@ Enter / Tab 确认和 Escape 返回或关闭。个人在能力中心关闭的技
 - **前端卡片与持久化**：识别开始时发出 `tool_name="intent_recognition"`、显示名「用户意图识别」的 `tool_call` 事件，结束后发出 `status="success"` 的 `tool_result`（`result` 含 `mode_slug / mode_name / reason / confidence / source / switched / previous_mode_slug / candidates / latency_ms / fallback_cause`，`source` 取 `llm / kept / single_candidate / first_turn_sticky / fallback`），两者都在任何模型输出之前。卡片按普通工具记录落库，刷新历史后仍在；助手消息元数据同时写入 `intent_route`。
 - **恢复、steer 与 handoff**：识别结果写进运行上下文的 `routed_mode_slug` / `intent_route`，并同步到运行恢复快照与请求载荷；恢复、steer、handoff 沿用它而不重新识别，任务监控也按 `routed_mode_slug` 显示模式。重新生成和编辑重发仍是 `auto` 时重新识别，前端显式选了某个模式时就用那个模式。
 
-相关源码：`core/chat/mode_router.py`、`core/chat/mode_route_decision.py`（领域规则）、`core/agent_runtime/intent_routing.py`（识别请求与前缀复用）、`core/config/store/intent_router_options.py`（配置读取）。
+相关源码：`core/chat/modes/router.py`、`core/chat/modes/route_decision.py`（领域规则）、`core/agent/turn/preparation/intent_routing.py`（识别请求与前缀复用）、`core/foundation/config/store/intent_router_options.py`（配置读取）。
 
 ## 评价判定（要不要请用户评价这条回答）
 
-会话评价默认对每条可评价的回答都显示评价卡（满意 / 需修改 / 不满意），只有定时任务、循环任务等后台运行除外（`core/chat/evaluation.py::is_evaluable`）。开启「评价判定」后，每条回答完成时后台再问一次轻量模型「这条回答要不要请用户评价」：寒暄与简单问答、同一会话里重复的追问、过程中的中间回合不再弹评价栏。
+会话评价默认对每条可评价的回答都显示评价卡（满意 / 需修改 / 不满意），只有定时任务、循环任务等后台运行除外（`core/chat/evaluation/feedback.py::is_evaluable`）。开启「评价判定」后，每条回答完成时后台再问一次轻量模型「这条回答要不要请用户评价」：寒暄与简单问答、同一会话里重复的追问、过程中的中间回合不再弹评价栏。
 
 - **开关**：Config「系统配置 → 评价判定」的 `evaluation_gate.enable`（默认关闭）与 `evaluation_gate.timeout_ms`（默认 5000）。关闭或配置读取出错时一切照旧：不调模型，已存的判定结果也一律忽略。只对开启后的新回答生效，历史回答不回溯。
-- **触发**：`core/chat/runtime/completion.py` 在完成本轮的那次写入里调用 `evaluation_gate.gate_expected`（开关开着且运行可评价，人工压缩回合除外）：结论为真时在同一次写入里给消息打上 `extra_data.evaluation_gate_pending = true`，落库后再与追问生成并列派发后台任务，不阻塞流式输出结束。派发与读取侧的 `gating` 只认这一个结论，计划执行、计划生成、快照恢复等不走这条路径的完成不会打标记，也就不会被当成「判定中」。
+- **触发**：`core/chat/worker/ending/completion.py` 在完成本轮的那次写入里调用 `evaluation_gate.gate_expected`（开关开着且运行可评价，人工压缩回合除外）：结论为真时在同一次写入里给消息打上 `extra_data.evaluation_gate_pending = true`，落库后再与追问生成并列派发后台任务，不阻塞流式输出结束。派发与读取侧的 `gating` 只认这一个结论，计划执行、计划生成、快照恢复等不走这条路径的完成不会打标记，也就不会被当成「判定中」。
 - **判定输入**：从会话已存的历史重建，而不是复用主请求前缀——回合完成时聊天 worker 手里没有智能体对象，运行时在发出 `meta` 之前已经关闭了流式智能体，且落库的回答可能已被本体输出审查改写过，主请求的前缀无法可靠复现。输入是最近 30 条用户 / 助手消息（不含工具过程，每条只取开头，待判定的回答多取一些），旧回答旁标注「用户已评价：满意」或「已判定：无需评价」，让模型识别重复问题。系统提示是提示词管理 `evaluation_gate` 的判断原则，运行时再追加输出格式；超出模型窗口时从最早的历史开始截掉，本轮问答始终保留。
 - **模型**：模型管理里的 `evaluation_gate` 角色；未指派时跟随这段对话实际使用的主模型（`model_provider_id`），关闭思考。用量按 `evaluation_gate` 来源记入运行用量账本。
 - **输出与回退**：模型只输出 `{"need_evaluation": true/false, "reason": "20 字以内"}`，宽松解析。超时、模型报错、输出无法解析、模型调用工具时一律按需要评价处理（`source: "fallback"`，`cause` 记 `timeout / model_error / parse_error / tool_call`），对话不受影响。
@@ -359,13 +358,13 @@ Enter / Tab 确认和 Escape 返回或关闭。个人在能力中心关闭的技
 - **读取侧**（都按需推导，判定出结果之前什么都不写）：`GET /v1/chats/{chat_id}/feedback` 在 `items` / `excluded` 之外返回 `not_needed`（判定为无需评价的回答，不显示评价卡，用户仍可主动评价，`POST` 评价照常接受）和 `gating`（带「判定中」标记、已完成、还没有判定结果、交付时间在 `timeout_ms + 10s` 之内的回答，前端先不显示评价卡），以及本次响应所用的开关状态 `gate_enabled`；超出这个时间仍没有结果的回答按需要评价处理。开关关闭时两个列表都是 `[]`。`GET /v1/chats/evaluations/pending` 不提醒 `not_needed` 的回答，也暂不提醒还在判定中的回答。任务监控里这类未评价的回答状态为 `not_needed`（无需评价）：不算待评价、默认采纳或待抽检，不进抽检池的优先档，也不计入评价率的分母——分母本身以 `quality.asked`（`GET /v1/config/task-monitor/board` 的 `data.quality.asked` 与 `data.overview.quality.asked`）返回。判定、追问、意图识别这些辅助模型调用的 token 计入运行的用量，但不计入模型调用次数、失败与重试，也不会把任务抬到更高的复杂度档。
 - **写入安全**：追问和判定在本轮完成后几乎同时往同一条消息的 `extra_data` 合并各自的键，`ChatMessageRepository.update_extra_data` 用一条原子 UPDATE 做顶层合并（PostgreSQL `jsonb ||`，SQLite `json_set`），不会互相覆盖。判断原则读取失败或为空时记警告并改用随包的 `evaluation_gate.system.md`。
 
-相关源码：`core/chat/evaluation_gate.py`（领域规则与读取侧列表）、`core/agent_runtime/evaluation_gating.py`（后台任务与模型调用）、`core/config/store/evaluation_gate_options.py`（配置读取）。
+相关源码：`core/chat/evaluation/gate.py`（领域规则与读取侧列表）、`core/chat/evaluation/gating.py`（后台任务与模型调用）、`core/foundation/config/store/evaluation_gate_options.py`（配置读取）。
 
 ## 默认模式与模式切换权限
 
 管理员在权限配置（角色 / 团队 / 用户编辑器的「对话体验」分组）里给每个人设两样东西：
 
-- **默认模式**（`default_chat_mode`）：新对话进入的模式。可选「智能路由」或任一启用的官方模式，私有模式不能被指派。按「个人 → 角色 → 团队」第一个设了的为准，都没设即标准模式；同一层多个角色或团队设得不同时取能力最强的一个（智能路由 > 标准 > 极速 > 其他按 slug 字母序）。保存时校验模式存在且启用（`core/chat/mode_policy.py::validate_default_mode`）。
+- **默认模式**（`default_chat_mode`）：新对话进入的模式。可选「智能路由」或任一启用的官方模式，私有模式不能被指派。按「个人 → 角色 → 团队」第一个设了的为准，都没设即标准模式；同一层多个角色或团队设得不同时取能力最强的一个（智能路由 > 标准 > 极速 > 其他按 slug 字母序）。保存时校验模式存在且启用（`core/chat/modes/policy.py::validate_default_mode`）。
 - **模式切换**（`can_switch_chat_mode`，默认开）：关闭后输入框的模式位锁定，只显示默认模式和一把小锁，智能路由卡片里也不再提供「换个模式重答」。服务端在发送、重新生成、编辑重发三条入口都先调 `apply_mode_policy`，把请求里的 `mode_slug` 换成默认模式，再走项目初始化（`/init` 仍强制标准模式）和后续装配；所以锁定不依赖前端。迁移 `modeperm01` 给已有角色补上这一位，按角色配置的用户升级后不会被锁。
 
 实际生效的默认模式必须是用户能跑的：模式已停用或不存在、或默认是智能路由但用户没有 `can_use_intent_router` / 系统开关没开时，一律按标准模式（`effective_default_slug`）。`GET /v1/chat-modes` 在 `modes` 之外下发 `default_slug` 与 `can_switch`，前端模式位据此初始化新对话并决定是否锁定。
@@ -397,7 +396,7 @@ framing 的后端估算。当前回合结束后若后台压缩已启动，`meta.
 
 ## 超长工具结果 offload
 
-`core/llm/context/offloader.py::SandboxOffloader` 实现 AgentScope 2.0 `Offloader` 协议：上下文压缩/工具结果截断时，溢出部分不再被静默丢弃，而是落盘到沙箱 `/workspace/.offload/`（`tool_<id>.txt` / `context_<hash>.txt`），框架会在给模型的 `<system-reminder>` 里附上路径，模型可用 `Read` / `bash` 按需读回。仅在沙箱工具启用（`SANDBOX_TOOLS_ENABLED=true`，默认开）时挂载，写失败永不抛异常、返回降级说明。
+`core/agent/context/offloader.py::SandboxOffloader` 实现 AgentScope 2.0 `Offloader` 协议：上下文压缩/工具结果截断时，溢出部分不再被静默丢弃，而是落盘到沙箱 `/workspace/.offload/`（`tool_<id>.txt` / `context_<hash>.txt`），框架会在给模型的 `<system-reminder>` 里附上路径，模型可用 `Read` / `bash` 按需读回。仅在沙箱工具启用（`SANDBOX_TOOLS_ENABLED=true`，默认开）时挂载，写失败永不抛异常、返回降级说明。
 
 ## 会话分享（Chat Shares）
 
@@ -422,22 +421,22 @@ framing 的后端估算。当前回合结束后若后台压缩已启动，`meta.
 | 主题 | 路径 |
 |---|---|
 | 聊天路由 / SSE 出口 | `src/backend/api/routes/v1/chats/__init__.py` |
-| Run 解耦 / Redis Stream / 续播 | `src/backend/core/chat/runtime/`，`api/routes/v1/chat_runs.py` |
-| 流式编排主流程 | `src/backend/core/agent_runtime/runner.py` |
-| 事件映射（reply_stream → SSE） | `src/backend/core/llm/runtime/streaming.py` |
+| Run 解耦 / Redis Stream / 续播 | `src/backend/core/chat/worker/`，`api/routes/v1/chat_runs.py` |
+| 流式编排主流程 | `src/backend/core/agent/turn/main_turn.py` |
+| 事件映射（reply_stream → SSE） | `src/backend/core/agent/loop/streaming/streaming_agent.py` |
 | 运行时上下文装配 | `src/backend/core/chat/context.py` |
-| Agent 工厂 | `src/backend/core/llm/factory/build.py` |
-| 中间件 | `src/backend/core/llm/runtime/`（纯函数 helper 在 `core/harness/hooks.py`） |
-| 引用抽取 | `src/backend/core/llm/citations/` |
-| 跨会话引用（名片 / 摘要 / 分页） | `src/backend/core/chat/references.py` |
-| 跨会话历史工具 | `src/backend/core/llm/tools/chat_history_tool.py` |
+| Agent 工厂 | `src/backend/core/agent/assembly/build.py` |
+| 钩子 | `src/backend/core/agent/loop/hooks/`，契约在 `core/foundation/harness/hooks.py` |
+| 引用抽取 | `src/backend/core/agent/citations/` |
+| 跨会话引用（名片 / 摘要 / 分页） | `src/backend/core/chat/sessions/references.py` |
+| 跨会话历史工具 | `src/backend/core/agent/tools/reading/chat_history_tool.py` |
 | 引用前端渲染 | `src/frontend/src/utils/citations.ts`，`src/frontend/src/components/citation/` |
 | 计划模式 | `src/backend/orchestration/plans/`，`api/routes/v1/plans.py` |
-| 子智能体工具 | `src/backend/core/llm/subagents/tool.py`，`edition_ee/routes/agents.py` |
+| 子智能体工具 | `src/backend/core/agent/subagents/dispatch.py`，`edition_ee/routes/agents.py` |
 | 标题摘要 / 上下文压缩 / 窗口保护 | `src/backend/core/models/completions/summarizer.py`、`compaction.py`、`core/chat/compaction/service.py`、`context_manager.py` |
-| 超长结果 offload | `src/backend/core/llm/context/offloader.py` |
+| 超长结果 offload | `src/backend/core/agent/context/offloader.py` |
 | 会话分享 | `src/backend/api/routes/v1/chat_shares.py` |
-| 追问生成 | `src/backend/core/chat/followups.py` |
+| 追问生成 | `src/backend/core/chat/suggestions/followups.py` |
 | 前端流式解析 / 追加消息 | `src/frontend/src/hooks/chatStream.ts`，`useStreaming.ts`，`components/chat/QueuedMessageCard.tsx` |
 
 ### 桌面端工具权限与操作确认

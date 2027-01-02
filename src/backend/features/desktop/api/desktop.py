@@ -11,7 +11,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
 from features.desktop.bridge.release_events import ReleaseEvents
-from core.infra.logging import get_logger
+from core.foundation.infra.logging import get_logger
 
 logger = get_logger(__name__)
 

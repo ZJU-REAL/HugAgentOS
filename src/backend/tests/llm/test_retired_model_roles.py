@@ -1,6 +1,6 @@
 """老库里残留的已下线角色（``code_exec``）指派行既不显示，也不能卡住供应商的删除与改类型。"""
 
-from core.db.models import ModelRoleAssignment
+from core.foundation.db.models import ModelRoleAssignment
 from core.models.repository import (
     create_provider,
     list_role_assignments,

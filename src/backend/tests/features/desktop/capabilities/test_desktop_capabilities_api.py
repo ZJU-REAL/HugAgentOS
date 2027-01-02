@@ -16,8 +16,9 @@ from core.capabilities.manifest_protocol import (
     canonical_hash,
 )
 from core.capabilities.reference import profile_id
-from core.capabilities.skills import config as skill_config
-from core.infra import directory_links as junction
+from core.capabilities.skills import local_folders
+from core.capabilities.skills.loading import loader as skill_loader
+from core.foundation.infra.host_os import directory_links as junction
 from features.desktop.api.desktop_capabilities import router
 from features.desktop.bridge import identity as bridge_identity, managed_connectors as bridge_managed_connectors
 from features.desktop.capabilities import registry, skill_account, skill_paths, store
@@ -50,7 +51,7 @@ def client(tmp_path, monkeypatch, index_db, cloud):
     builtin = tmp_path / "builtin"
     (builtin / "ppt-design").mkdir(parents=True)
     (builtin / "ppt-design" / "SKILL.md").write_text(_md("ppt-design", "old"))
-    monkeypatch.setattr(skill_config, "_builtin_skills_dir", lambda: builtin)
+    monkeypatch.setattr(skill_loader, "builtin_root", lambda: builtin)
     monkeypatch.setattr(skill_paths, "builtin_dir", lambda: builtin)
     bridge_identity.reset_for_tests()
     monkeypatch.setattr("features.desktop.auth.bridge.bridge_enabled", lambda: True)
@@ -79,7 +80,7 @@ def test_sync_prepares_everything(client):
     assert items[_iid("ppt-design")]["resolution"] == {"outcome": "chosen", "reason": "account_unique"}
     assert items["skill:builtin:ppt-design"]["resolution"]["outcome"] == "shadowed"
 
-    view = skill_config.get_user_skills_dir(USER)
+    view = local_folders.get_user_skills_dir(USER)
     assert junction.is_directory_link(view / "market-x")
     assert "cloud" in (view / "ppt-design" / "SKILL.md").read_text()
 

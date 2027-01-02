@@ -4,7 +4,7 @@ import json
 from typing import Any, Dict, List, Optional
 
 from core.capabilities.constants import SKILL_MD_NAME
-from core.capabilities.skills.registry import split_frontmatter
+from core.capabilities.skills.skill_spec import split_frontmatter
 from features.marketplace import constants, submission_workflow as wf
 from features.marketplace.constants import MANIFEST_NAME, MARKETPLACE_CATEGORIES, REQUIRED_SECRETS_SNAPSHOT
 from features.marketplace.models import MarketplaceSubmission

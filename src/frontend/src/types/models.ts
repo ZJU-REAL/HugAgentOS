@@ -25,7 +25,7 @@ export interface ModelProvider {
   provider_id: string;
   display_name: string;
   provider_type: ProviderType;
-  provider: string;        // vendor/protocol id (see backend core/llm/providers/registry.py)
+  provider: string;        // vendor/protocol id (see backend core/models/providers/registry.py)
   base_url: string;
   api_key: string;       // masked in responses
   model_name: string;
@@ -88,19 +88,23 @@ export interface UsageLogEntry {
   username: string;
   session_title: string;
   model: string | null;
+  /** 云端是运行状态；本机只有 completed / failed。 */
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'needs_attention' | 'cancelled';
   prompt_tokens: number;
   completion_tokens: number;
   total_tokens: number;
-  has_error: boolean;
   created_at: string;
 }
 
-export interface UsageSummaryItem {
-  group_key: string;
-  display_name?: string;
-  total_requests: number;
-  prompt_tokens: number;
-  completion_tokens: number;
+/** 对话日志的运行次数，与任务监控同一口径；desktop 是任务监控看不到的本机调用。 */
+export interface RunCounts {
+  total: number;
+  completed: number;
+  failed: number;
+  needs_attention: number;
+  cancelled: number;
+  active: number;
+  desktop: number;
   total_tokens: number;
 }
 

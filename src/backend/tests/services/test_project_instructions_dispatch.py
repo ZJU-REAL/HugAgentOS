@@ -5,16 +5,16 @@ from __future__ import annotations
 import json
 
 import pytest
+from core.agent.tools.workspace_access import WorkspaceAccess
 from core.chat.schemas import ChatRequest
-from core.projects.instructions import ProjectInstructionsService
-from core.projects.edition import build_project_ctx
-from core.projects.edition import ProjectService
+from core.workspace.projects.edition import ProjectService, build_project_ctx
+from core.workspace.projects.instructions import ProjectInstructionsService
 from tests.services.project_instructions_support import env, local, update
 
 
 def test_chat_dispatch_expands_command_and_loads_fresh_rules(env):
-    from core.chat.operations.agent_targets import _resolve_chat_agent_targets
-    from core.chat.operations.request_context import build_ctx as _build_ctx
+    from core.chat.admission.agent_targets import resolve_chat_agent_targets
+    from core.chat.admission.request_context import build_ctx as _build_ctx
 
     db, _ = env
     p = ProjectService(db).create_personal("alice", "Dispatch")
@@ -25,7 +25,7 @@ def test_chat_dispatch_expands_command_and_loads_fresh_rules(env):
         mode_slug="turbo",
         chat_mode="turbo",
     )
-    routed, agent, execution, subcommand = _resolve_chat_agent_targets(db, req, "alice")
+    routed, agent, execution, subcommand = resolve_chat_agent_targets(db, req, "alice")
     assert execution != req.message and "save_project_instructions" in execution
     assert routed.message == "/初始化指令"
     assert agent is None and subcommand is None
@@ -64,8 +64,10 @@ def test_combined_project_patch_preserves_metadata_with_production_session_setti
 
 @pytest.mark.asyncio
 async def test_normal_chat_can_read_canonical_rules_but_has_no_init_write_tool(env):
-    from core.llm.factory.tools.definitions import ToolAssembly
-    from core.llm.tools.project_instructions_tool import register_project_instruction_tools
+    from core.agent.assembly.tools.definitions import ToolAssembly
+    from core.agent.tools.reading.project_instructions_tool import (
+        register_project_instruction_tools,
+    )
 
     db, _ = env
     p = ProjectService(db).create_personal("alice", "Normal")
@@ -90,16 +92,16 @@ async def test_normal_chat_can_read_canonical_rules_but_has_no_init_write_tool(e
 async def test_read_tool_follows_the_live_root_rules_without_changing_nested_rules(
     env, monkeypatch
 ):
-    from core.files.spaces.access import personal_grant
-    from core.files.storage import get_storage
-    from core.llm.factory.tools.definitions import ToolAssembly
-    from core.llm.tools.read_tool import register_read
-    from core.projects.edition import project_scope_from_context
-    from core.projects.files import ProjectFileService
-    from core.sandbox import SandboxError
+    from core.agent.assembly.tools.definitions import ToolAssembly
+    from core.agent.tools.files.read_tool import register_read
+    from core.workspace.files.spaces.access import personal_grant
+    from core.workspace.files.storage import get_storage
+    from core.workspace.projects.edition import project_scope_from_context
+    from core.workspace.projects.files import ProjectFileService
+    from core.workspace.sandbox import SandboxError
 
     db, _ = env
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: False)
+    monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: False)
     p = ProjectService(db).create_personal("alice", "ReadRoot")
     files = ProjectFileService(db)
     files.upload(p, "alice", b"NESTED-314", "child/AGENTS.md", "text/markdown")
@@ -120,14 +122,16 @@ async def test_read_tool_follows_the_live_root_rules_without_changing_nested_rul
         async def put_file(self, *args, **kwargs):
             raise AssertionError("reading must not write to the mounted space")
 
-    monkeypatch.setattr("core.sandbox.get_sandbox_provider", lambda: Provider())
+    monkeypatch.setattr("core.workspace.sandbox.get_sandbox_provider", lambda: Provider())
     collector = ToolAssembly()
     register_read(
         collector,
-        chat_id="read-init-test",
-        user_id="alice",
-        project_folder_name=scope.folder_name,
-        scope=scope,
+        WorkspaceAccess(
+            chat_id="read-init-test",
+            user_id="alice",
+            project_folder_name=scope.folder_name,
+            scope=scope,
+        ),
     )
     read = next(t for t in collector if t.name == "Read")._func
     root = f"/myspace/{scope.folder_name}/AGENTS.md"

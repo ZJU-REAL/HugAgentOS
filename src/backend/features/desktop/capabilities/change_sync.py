@@ -9,7 +9,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import quote
 from fastapi import HTTPException
-from core.db.models import ContentBlock
+from core.foundation.db.models import ContentBlock
 from core.capabilities.skills.binary_files import encode_upload
 from core.capabilities import archive as archive
 from features.desktop.capabilities import registry
@@ -20,11 +20,11 @@ from core.capabilities.constants import (
 )
 from features.desktop.capabilities.paths import assert_managed_path
 from features.desktop.capabilities.change_merge import plan, revision, validate_files, sensitive_paths
-from core.harness.capability_errors import CapabilityError, CloudUnavailable
+from core.foundation.harness.capability_errors import CapabilityError, CloudUnavailable
 from features.desktop.bridge import cloud_http
 from features.desktop.capabilities.mcp_json import McpJsonError
 from sqlalchemy.exc import SQLAlchemyError
-from core.infra.crypto import encrypt_secret, decrypt_secret
+from core.foundation.infra.crypto import encrypt_secret, decrypt_secret
 
 def _key(prefix, user_id, profile, iid):
     return (prefix + hashlib.sha256((str(user_id) + "\0" + str(profile) + "\0" + iid).encode()).hexdigest())
@@ -86,8 +86,8 @@ def locate(user_id, iid, rows=None):
     inst = registry.get(iid) if rows is None else rows.get(iid)
     if kind == "mcp":
         if profile == LOCAL_PROFILE:
-            from core.db.models import AdminMcpServer
-            from core.capabilities.mcp.management import decrypt_mcp_headers
+            from core.foundation.db.models import AdminMcpServer
+            from core.capabilities.mcp.connection import decrypt_mcp_headers
             with registry._session() as db:
                 row = db.get(AdminMcpServer, key)
                 if row is None or row.owner_user_id != str(user_id):

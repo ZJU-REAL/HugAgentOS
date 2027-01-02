@@ -5,17 +5,16 @@ checkpoint as every other phase, instead of AgentScope's separate compressor
 whose summary died with the turn.
 """
 
-import sys
 from types import SimpleNamespace
 
 import pytest
 from agentscope.event import ModelCallEndEvent
 from agentscope.message import DataBlock, Msg, TextBlock, ToolCallBlock, ToolResultBlock
 from agentscope.model import ChatResponse, ChatUsage
+from core.agent.context import compaction as C
+from core.agent.loop.streaming.streaming_agent import StreamingAgent
 from core.chat.compaction import service as S
-from core.harness.registry import compaction as compaction_port
-from core.llm.context import compaction as C
-from core.llm.runtime.streaming import StreamingAgent
+from core.foundation.harness.registry import core_services
 from core.models.constants import IMAGE_TOKEN_RESERVE
 from tests.llm.context_test_support import bare_compacting_agent, set_compaction
 
@@ -53,7 +52,7 @@ def engine(monkeypatch):
         fake.calls.append((chat_id, history))
         return fake.replacement(history) if callable(fake.replacement) else fake.replacement
 
-    monkeypatch.setattr(compaction_port, "run_compaction", run)
+    monkeypatch.setattr(core_services, "run_compaction", run)
     return fake
 
 
@@ -128,7 +127,7 @@ async def test_actual_sdk_event_order_does_not_double_count_response(monkeypatch
         if isinstance(event, ModelCallEndEvent):
             seen = True
             assert len(agent.state.context) == 1
-            _ = [item async for item in streaming._map_event(event)]
+            await streaming.map_event(event)
             assert agent._jx_observation is None, "response has not entered context yet"
     assert seen and len(agent.state.context) == 2
     assert await agent._measure_context_tokens() == 1500
@@ -219,7 +218,7 @@ async def test_no_chat_id_still_compacts_without_checkpoint(engine, monkeypatch)
         summarized.extend(history)
         return "摘要正文"
 
-    monkeypatch.setattr("core.chat.compaction.summary._summarize", summarize)
+    monkeypatch.setattr("core.chat.compaction.summary.summarize", summarize)
     await agent.compress_context()
 
     assert engine.calls == [] and len(summarized) == 2
@@ -237,7 +236,7 @@ def test_trigger_ratio_prefers_a_valid_console_value(monkeypatch, console, expec
     module = SimpleNamespace(
         SystemConfigService=SimpleNamespace(get_instance=lambda: service),
     )
-    monkeypatch.setitem(sys.modules, "core.config.store.system_config", module)
+    monkeypatch.setattr(S, "system_config", module)
     assert S.resolve_trigger_ratio() == expected
 
 

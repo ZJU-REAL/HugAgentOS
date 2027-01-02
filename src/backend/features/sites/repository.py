@@ -3,7 +3,7 @@
 from typing import Any, Dict, Optional
 
 from features.sites.models import Site
-from core.infra.time import utc_now
+from core.foundation.infra.time import utc_now
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 

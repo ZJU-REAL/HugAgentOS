@@ -10,7 +10,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from core.db import engine, threads
+from core.foundation.db import engine, threads
 from tests.db_support import share_factory
 
 
@@ -20,7 +20,7 @@ def test_postgres_engine_takes_its_pool_from_the_budget():
     from pathlib import Path
 
     probe = (
-        "from core.db import engine as e; b = e.thread_budget(); "
+        "from core.foundation.db import engine as e; b = e.thread_budget(); "
         "assert e.engine.pool.size() == b.pool_size == 7 + b.background_threads, e.engine.pool.size(); "
         "assert e.engine.pool._max_overflow == b.overflow"
     )

@@ -19,7 +19,10 @@ depends_on = None
 
 
 def upgrade() -> None:
-    from core.db.prompt_pool_upgrade import create_prompt_pool_tables, move_prompt_pool_to_rows
+    from core.foundation.db.upgrades.prompt_pool_upgrade import (
+        create_prompt_pool_tables,
+        move_prompt_pool_to_rows,
+    )
 
     bind = op.get_bind()
     create_prompt_pool_tables(bind)
@@ -27,7 +30,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    from core.db.prompt_pool_upgrade import move_prompt_pool_to_document
+    from core.foundation.db.upgrades.prompt_pool_upgrade import move_prompt_pool_to_document
 
     bind = op.get_bind()
     move_prompt_pool_to_document(bind)

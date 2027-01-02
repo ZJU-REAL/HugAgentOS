@@ -1,7 +1,7 @@
 """Write-back snapshots + rollback for desktop local files."""
 
 from __future__ import annotations
-from core.infra.time import utc_now
+from core.foundation.infra.time import utc_now
 
 import hashlib
 import os
@@ -14,7 +14,7 @@ _LOCK = threading.Lock()
 _MAX_PER_FILE = 10
 
 def _data_dir() -> Path:
-    from core.config.runtime_env import local_data_dir
+    from core.foundation.config.data_dir import local_data_dir
     return local_data_dir()
 
 def _snap_root() -> Path:
@@ -95,7 +95,7 @@ def list_snapshotted_files() -> List[dict]:
 def maybe_snapshot_local(physical_path: str) -> None:
     """Snapshot before a write when in local mode and the target is a local file."""
     try:
-        from core.config.local_mode import local_mode_enabled
+        from core.foundation.config.local_mode import local_mode_enabled
         if not local_mode_enabled():
             return
         snapshot(os.path.realpath(physical_path))

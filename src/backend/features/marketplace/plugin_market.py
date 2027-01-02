@@ -11,11 +11,11 @@ from core.capabilities.constants import (
     PLUGIN_MARKET_META_BLOCK_ID,
     PLUGIN_MARKET_META_KEYS,
 )
-from core.capabilities.plugins.management import packages as plugin_packages
+from core.capabilities.plugins.management import market_packages
 from core.capabilities.plugins.packaging import sources as plugin_sources
 from core.capabilities.plugins.packaging.presentation import overlay_market_meta, validate_icon
-from core.db.models import ContentBlock, InstalledPlugin
-from core.infra.exceptions import ResourceNotFoundError
+from core.foundation.db.models import ContentBlock, InstalledPlugin
+from core.foundation.infra.exceptions import ResourceNotFoundError
 from features.marketplace.models import PluginMarketPackage, PluginMarketSkillExclusion
 from sqlalchemy.orm import Session, defer
 from sqlalchemy.orm.attributes import flag_modified
@@ -48,7 +48,7 @@ def set_market_meta(
     db: Session, slug: str, *, display_name: Optional[str] = None, category: Optional[str] = None,
     icon: Optional[str] = None, updated_by: Optional[str] = None,
 ) -> Dict[str, Any]:
-    if plugin_sources.resolve_plugin_dir(slug) is None and plugin_packages.market_row(db, slug) is None:
+    if plugin_sources.resolve_plugin_dir(slug) is None and market_packages.market_row(db, slug) is None:
         raise ResourceNotFoundError("plugin", slug)
     row = db.query(ContentBlock).filter(ContentBlock.id == PLUGIN_MARKET_META_BLOCK_ID).first()
     payload = dict(row.payload or {}) if row is not None else {}
@@ -87,7 +87,7 @@ def list_plugins(db: Session, owner_user_id: Optional[str], *, include_disabled:
             seen_slugs.add(meta["slug"])
     for row in db.query(PluginMarketPackage).options(defer(PluginMarketPackage.package_b64)).order_by(PluginMarketPackage.created_at.desc()).all():
         if row.slug not in seen_slugs:
-            items.append(plugin_packages.market_meta_dict(row))
+            items.append(market_packages.market_meta_dict(row))
             seen_slugs.add(row.slug)
     overrides = _market_meta_overrides(db)
     for it in items:

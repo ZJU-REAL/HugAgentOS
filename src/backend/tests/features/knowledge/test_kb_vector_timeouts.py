@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from core.models import embedding_facts
-from core.models import embedding as vector_embedding
+from core.models.retrieval import embedding_facts
+from core.models.retrieval import embedding as vector_embedding
 
 
 def _capture_embedding_post(monkeypatch, spec):

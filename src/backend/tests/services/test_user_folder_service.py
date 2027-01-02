@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import pytest
 
-from core.db.models import UserShadow
-from core.files.spaces.files import SpaceFiles
-from core.files.storage.local import LocalStorageBackend
-from core.projects import user_folders
-from core.projects.project_names import clean_folder_name
-from core.projects.user_folders import UserFolderService
+from core.foundation.db.models import UserShadow
+from core.workspace.files.spaces.files import SpaceFiles
+from core.workspace.files.storage.local import LocalStorageBackend
+from core.workspace.files.spaces import folders as user_folders
+from core.workspace.files.spaces.folders import clean_folder_name
+from core.workspace.files.spaces.folders import UserFolderService
 
 OWNER = "u_test_1"
 OTHER = "u_other"

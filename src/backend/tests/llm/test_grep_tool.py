@@ -3,7 +3,8 @@
 import asyncio
 
 import pytest
-from core.llm.tools import grep_tool
+from core.agent.tools.files import grep_tool
+from core.agent.tools.workspace_access import WorkspaceAccess
 from tests.llm.conftest import FakeToolkit, tool_payload
 
 
@@ -31,13 +32,13 @@ async def test_grep_reports_the_engine_it_found(tmp_path, monkeypatch, engine):
         out, err = await process.communicate()
         return process.returncode, out.decode(), err.decode()
 
-    async def resolve(path, *_args, **_kwargs):
-        return str(tmp_path), None
+    async def resolve(access, path, **_kwargs):
+        return str(tmp_path)
 
-    monkeypatch.setattr(grep_tool, "sandbox_exec_bash", run)
-    monkeypatch.setattr(grep_tool, "resolve_authorized_path", resolve)
+    monkeypatch.setattr("core.agent.tools.workspace_access.sandbox_exec_bash", run)
+    monkeypatch.setattr(WorkspaceAccess, "resolve", resolve)
     toolkit = FakeToolkit()
-    grep_tool.register_grep(toolkit, chat_id="c", user_id="u")
+    grep_tool.register_grep(toolkit, WorkspaceAccess(chat_id="c", user_id="u"))
     payload = tool_payload(await toolkit.fn("needle", output_mode="content"))
 
     assert len(calls) == 1

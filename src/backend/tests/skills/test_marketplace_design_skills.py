@@ -25,7 +25,7 @@ DESIGN_SKILLS = IMPORTED + ["enterprise-brand-guidelines"]
 
 @pytest.mark.parametrize("slug", DESIGN_SKILLS)
 def test_design_skill_manifest_and_frontmatter(slug):
-    from core.capabilities.skills.registry import split_frontmatter
+    from core.capabilities.skills.skill_spec import split_frontmatter
     from features.marketplace import skill_metadata
 
     manifest = skill_metadata.read_manifest(slug)

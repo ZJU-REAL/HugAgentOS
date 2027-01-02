@@ -16,7 +16,7 @@ from typing import Any, Dict, Optional
 
 import httpx
 
-from core.config.settings import settings
+from core.foundation.config.settings import settings
 from hugagent_cli import contract
 from hugagent_cli.contract import endpoint
 

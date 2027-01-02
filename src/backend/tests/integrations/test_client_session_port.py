@@ -1,8 +1,8 @@
 """Core sees client sessions only through its port; the integration plugs in at setup."""
 import pytest
 
-from core.harness.registry import client_sessions
-from core.harness.registry.client_sessions import client_session_services
+from core.foundation.harness.registry import client_sessions
+from core.foundation.harness.registry.client_sessions import client_session_services
 
 
 def test_without_a_provider_no_chat_is_leased(monkeypatch):
@@ -22,7 +22,7 @@ def test_setup_registers_the_lease_provider_and_its_route(monkeypatch):
 
     routers = []
     monkeypatch.setattr(client_session_services(), "provider", None)
-    monkeypatch.setattr("core.harness.registry.register_router",
+    monkeypatch.setattr("core.foundation.harness.registry.register_router",
                         lambda router, policy_key=None: routers.append(router))
 
     assert extension.setup()

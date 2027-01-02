@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 import time
 
-from core.infra.time import utc_now
+from core.foundation.infra.time import utc_now
 from features.knowledge.constants import INDEX_SLUG
 from features.knowledge.models import KBChunk, KBSpace, KBWikiPage
 from features.knowledge.wiki import jobs as job_queue

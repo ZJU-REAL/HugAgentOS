@@ -11,17 +11,17 @@ tests/infra/test_no_session_on_event_loop.py):
   2. Endpoint must await network I/O → `async def` WITHOUT `db: Session = Depends(get_db)`; put each DB step in a
      sync helper and call it with `await run_in_session(helper, ...)`. Never hold a Session across an await.
   3. A `def` endpoint has no event loop: no asyncio.create_task / get_running_loop. Durable work → persist and let a
-     worker pick it up (orchestration/workers/_worker_base.py); loop-bound fire-and-forget → core.infra.background.spawn.
+     worker pick it up (orchestration/workers/_worker_base.py); loop-bound fire-and-forget → core.foundation.infra.concurrency.background.spawn.
 
 Module must import on its own without composing the app (tests/test_route_import_order.py).
 """
 
 from typing import Optional
 
-from core.auth.backend import UserContext, get_current_user
-from core.db.engine import get_db
-from core.db.threads import run_in_session
-from core.infra.responses import created_response, paginated_response, success_response
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.db.engine import get_db
+from core.foundation.db.threads import run_in_session
+from core.foundation.infra.responses import created_response, paginated_response, success_response
 from fastapi import APIRouter, Depends, Query, status
 from features.${feature}.service import ${Feature}Service
 from pydantic import BaseModel, Field, field_validator

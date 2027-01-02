@@ -51,7 +51,7 @@ def _seed_memory(ident, config=None):
 def ensure_seeded(ident):
     """Seed the persona files once (the flag keeps a deliberately deleted file from coming back);
     the wiki's own files are checked every time."""
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
     from personal_agent.models import PersonalAgent
     with SessionLocal() as db:
         row = db.get(PersonalAgent, ident)

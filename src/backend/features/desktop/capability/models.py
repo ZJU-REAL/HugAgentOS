@@ -5,8 +5,8 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional
 
-from core.db.engine import SessionLocal
-from core.db.models import ModelProvider, ModelRoleAssignment
+from core.foundation.db.engine import SessionLocal
+from core.foundation.db.models import ModelProvider, ModelRoleAssignment
 from features.desktop.capability.credentials import CapabilityContentRejected
 from core.capabilities.manifest_protocol import canonical_hash
 from features.desktop.capability.security import _guard_value, _known_cloud_secrets
@@ -19,9 +19,8 @@ def _upstream_model_path(provider: ModelProvider) -> Optional[str]:
     provider_type = str(provider.provider_type or "")
     if provider_type != "chat":
         return _MODEL_PATHS.get(provider_type)
-    from core.models.chat_models import wants_responses
     from core.models.constants import PROTOCOL_RESPONSES
-    from core.models.providers.registry import get_spec
+    from core.models.providers.registry import get_spec, wants_responses
     spec = get_spec(getattr(provider, "provider", None) or "openai_compatible")
     protocol = (provider.extra_config or {}).get("api_protocol")
     if wants_responses(spec, protocol):
@@ -112,7 +111,7 @@ def _model_provider_allowed(db, user_id: str, provider: ModelProvider) -> bool: 
         return True
     if provider.provider_type != "chat":
         return False
-    from core.auth.model_selection import user_can_switch_model
+    from core.foundation.auth.model_selection import user_can_switch_model
     return user_can_switch_model(db, str(user_id))
 
 def resolve_model_gateway_target(user_id: str, provider_id: str) -> Optional[dict]:

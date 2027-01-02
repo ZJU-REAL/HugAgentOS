@@ -27,14 +27,14 @@ HugAgentOS 的工具生态构建在 [MCP（Model Context Protocol）](https://mo
 └─────────┘        │        │   :9104  保留（图表 MCP 已退役）                  │
      │             │        │   :9105  保留（原报告导出 MCP）                  │
  Native MCP Client │        │   :9106  web_fetch（网页抓取）                    │
-  mcp_pool.py)     └───┬────┘   :9108  automation_task（自动化插件提供）      │
+  (agent/mcp)      └───┬────┘   :9108  automation_task（自动化插件提供）      │
                        │        9109–9111 保留（原 excel/ppt/pdf MCP）        │
                        │        :9112  skill_manager（技能管理）              │
                        │        :9118  database（数据库工具，每个数据源一个连接器，EE）│
                        └──────────────────────────────────────────────────────┘
 ```
 
-内置服务的安装位置、包名和基础端口由 `src/backend/extensions/mcp_servers/registry.py` 统一声明。`_ports.py` 应用桌面端口偏移：`core/config/mcp_config.py`（后端拼 `http://mcp:NNNN/mcp/` URL）和 `extensions/mcp_servers/_launcher.py`（容器内绑定端口）都从这里读取。
+内置服务的安装位置、包名和基础端口由 `src/backend/extensions/mcp_servers/registry.py` 统一声明。`_ports.py` 应用桌面端口偏移：`core/foundation/config/mcp_config.py`（后端拼 `http://mcp:NNNN/mcp/` URL）和 `extensions/mcp_servers/_launcher.py`（容器内绑定端口）都从这里读取。
 
 > 历史说明：办公文档编辑与导出（word / excel / ppt / pdf）已整体迁出
 > `mcp` 容器，改为以 [Agent 技能](agent-skills.md)（officecli-docx /
@@ -67,7 +67,7 @@ HugAgentOS 的工具生态构建在 [MCP（Model Context Protocol）](https://mo
 - **`list_datasets()`**：列出当前用户可用的全部知识库（公有 + 私有），含名称、简介与文档列表，供模型先探查再检索；
 - **`retrieve_local_kb(kb_id, query, top_k)`**：检索平台自建私有知识库。
 
-它是唯一的 **per-request** Server：每次对话请求按当前用户把允许访问的知识库 ID、用户 ID、重排序开关通过 **HTTP 请求头**（`X-Allowed-Dataset-Ids` / `X-Allowed-Kb-Ids` / `X-Current-User-Id` / `X-Reranker-Enabled`）注入（见 `core/llm/factory/build.py::_apply_runtime_kb_constraints`），Server 端用 `ctx.request_context` 读头实现多用户隔离。详见[知识库模块](knowledge-base.md)。
+它是唯一的 **per-request** Server：每次对话请求按当前用户把允许访问的知识库 ID、用户 ID、重排序开关通过 **HTTP 请求头**（`X-Allowed-Dataset-Ids` / `X-Allowed-Kb-Ids` / `X-Current-User-Id` / `X-Reranker-Enabled`）注入（见 `core/agent/assembly/build.py::_apply_runtime_kb_constraints`），Server 端用 `ctx.request_context` 读头实现多用户隔离。详见[知识库模块](knowledge-base.md)。
 
 ### internet_search — 联网搜索（CE）
 
@@ -204,7 +204,7 @@ extensions/mcp_servers/<name>_mcp/
    - 中间件（`CitationAnchorMiddleware`）会**优先采用**该声明，就地为每条注入
      `"cite_id": "eN"`，模型引用时原样复制。
 2. **标准列表结构 → 加一行注册表配置**：结果形如 `{"items": [{"title": …, "content": …}]}`
-   的列表型工具，在 `core/llm/citations/hook.py::TOOL_SPECS` 里登记
+   的列表型工具，在 `core/agent/citations/hook.py::TOOL_SPECS` 里登记
    `items_paths` + 字段别名即可逐条编号，不改工具代码。
 3. **什么都不做 → 自动兜底**：通用启发式能识别顶层（或 `result` 下一层）唯一的
    字典数组字段并逐条编号；彻底认不出时整份结果作为 1 个锚点。
@@ -226,7 +226,7 @@ MCP 工具的执行预算不包含等待用户回答的时间。有效提问会�
 
 ## 统一工具权限网关
 
-`core/llm/tool_permissions/` 提供运行级 `ToolPermissionRegistry` 与
+`core/agent/tools/permissions/` 提供运行级 `ToolPermissionRegistry` 与
 `ToolPermissionMiddleware`。Registry 是**受控工具清单**，不是全工具声明表：
 
 - 工具名没有进入 Registry 时保持既有行为，直接放行，不要求新工具声明权限；
@@ -262,9 +262,9 @@ MCP 规则只接受平台/管理员持有的可信连接配置，不采信远端
 
 ## 配置注册：DB 驱动 + catalog 门控
 
-MCP Server 的配置真源是数据库表 `admin_mcp_servers`（ORM：`core/db/models/`），由 `core/capabilities/mcp/service.py::McpServerConfigService` 以 30 秒 TTL 缓存读出，使用原生客户端配置（`transport / command / args / env / url / headers`）。`core/config/mcp_config.py` 保留为内置 Server 的 URL 构造器（首次部署种子）。
+MCP Server 的配置真源是数据库表 `admin_mcp_servers`（ORM：`core/foundation/db/models/`），由 `core/capabilities/mcp/configured_servers.py::McpServerConfigService` 以 30 秒 TTL 缓存读出，使用原生客户端配置（`transport / command / args / env / url / headers`）。`core/foundation/config/mcp_config.py` 保留为内置 Server 的 URL 构造器（首次部署种子）。
 
-是否**对模型可见**还要过一道 [catalog](catalog.md) 门控：`core/config/catalog.json` 中 `mcp` 段的每项对应一个 server_id，`is_enabled(id, "mcp_server")` 为 false 的 Server 即使连接着也不会注册给智能体。
+是否**对模型可见**还要过一道 [catalog](catalog.md) 门控：`core/foundation/config/catalog.json` 中 `mcp` 段的每项对应一个 server_id，`is_enabled(id, "mcp_server")` 为 false 的 Server 即使连接着也不会注册给智能体。
 
 ## 系统配置管理员自定义 MCP
 
@@ -317,7 +317,6 @@ MCP Server 的配置真源是数据库表 `admin_mcp_servers`（ORM：`core/db/m
 | GitHub MCP | Fine-grained PAT，或 OAuth App 登录 | GitHub 官方远程 MCP 不支持 DCR 与 CIMD；管理员可在市场编辑中统一配置 OAuth App，配置后用户只需授权，否则用户需填写自行注册的 Client ID/Secret。 |
 | GitLab MCP | 浏览器 OAuth（推荐），或带 `mcp` scope 的 access token | GitLab 官方 MCP 仍为 Beta；浏览器方式支持 DCR、PKCE 和刷新令牌，普通 PAT 可能无法连接。 |
 | 阿里云可观测 MCP | 已配置好的个人 SSE 地址 | 按阿里云安全建议先在 ModelScope Hosted、函数计算或受保护环境配置 AK/SK；平台不直接接收云 AK/SK。 |
-| Floo MCP | Floo API Key（`FLOO_KEY`） | Floo 官方远程 MCP，地址 `https://api.getfloo.com/mcp`（streamable HTTP，同时支持 OAuth）。运行时自动组装 `Authorization: Bearer …`。Floo 让智能体创建和运行生产环境 Web 应用，提供托管、Postgres、登录、定时任务和文件存储；含应用创建、部署等写工具，安装前需明确确认。文档：https://getfloo.com/docs/guides/mcp |
 
 精选模板使用 `per_install` 工具发现：市场详情展示官方能力示例，安装时再用当前用户的凭据连接官方端点、读取实际工具 Schema、重新评估风险并保存到该用户的私有 MCP。GitHub、GitLab 这类含写操作的模板预先标为高风险，必须明确确认后才能安装。
 
@@ -389,18 +388,18 @@ docker-compose up -d --build mcp
 | `src/backend/extensions/mcp_servers/_serve.py` | stdio / streamable-http 双 transport 统一入口 |
 | `src/backend/extensions/mcp_servers/registry.py` | 安装位置、暴露方式、包名和基础端口 |
 | `src/backend/extensions/mcp_servers/_ports.py` | 实际部署端口映射 |
-| `src/backend/core/llm/mcp/` | MCP 连接池（stdio 池化 / HTTP per-request） |
-| `src/backend/core/llm/mcp/manager.py` | MCPClient 构造 + 工具裸名还原 |
-| `src/backend/core/llm/tool_permissions/` | 受控工具 Registry、权限判定、确认路由与执行票据 |
-| `src/backend/core/capabilities/mcp/service.py` | DB 驱动的 Server 配置服务（30s 缓存） |
+| `src/backend/core/agent/mcp/` | MCP 连接池（stdio 池化 / HTTP per-request） |
+| `src/backend/core/agent/mcp/cleanup.py` | MCPClient 构造 + 工具裸名还原 |
+| `src/backend/core/agent/tools/permissions/` | 受控工具 Registry、权限判定、确认路由与执行票据 |
+| `src/backend/core/capabilities/mcp/configured_servers.py` | DB 驱动的 Server 配置服务（30s 缓存） |
 | `src/backend/features/marketplace/` | 市场发布、审核、安装、可见性与安全控制 |
-| `src/backend/core/capabilities/mcp/oauth.py` | OAuth 2.1 登录、SDK 元数据发现、加密令牌存储与刷新 |
-| `src/backend/core/capabilities/mcp/plugin_oauth.py`、`user_grants.py` | 插件自带 MCP 的登录流程与按用户保存的令牌 |
-| `src/backend/core/capabilities/mcp/oauth_client.py` | 固定回调地址、CIMD 客户端元数据文档、授权服务器能力检测 |
+| `src/backend/core/capabilities/mcp/oauth/install_flow.py` | OAuth 2.1 登录、SDK 元数据发现、加密令牌存储与刷新 |
+| `src/backend/core/capabilities/mcp/oauth/plugin_sign_in.py`、`user_grants.py` | 插件自带 MCP 的登录流程与按用户保存的令牌 |
+| `src/backend/core/capabilities/mcp/oauth/client_identity.py` | 固定回调地址、CIMD 客户端元数据文档、授权服务器能力检测 |
 | `src/backend/features/marketplace/mcp_oauth_clients.py` | 客户端注册方式与管理员统一 OAuth App |
 | `src/backend/features/marketplace/` | 远程工具快照定期复检与漂移监控 |
-| `src/backend/core/config/mcp_config.py` | 内置 Server URL 构造（http://mcp:NNNN/mcp/） |
-| `src/backend/core/config/catalog.json` | 能力目录：MCP 启停门控种子 |
+| `src/backend/core/foundation/config/mcp_config.py` | 内置 Server URL 构造（http://mcp:NNNN/mcp/） |
+| `src/backend/core/foundation/config/catalog.json` | 能力目录：MCP 启停门控种子 |
 | `src/backend/api/routes/v1/admin_mcp_servers.py` | 管理员自定义 MCP API |
 | `src/backend/features/datasources/` | 数据源 CRUD、`db_<id>` 连接器行对账、驱动引擎与工具定义（EE） |
 | `src/backend/api/routes/v1/me_capabilities.py` | 用户自助私有 MCP / 技能 API |

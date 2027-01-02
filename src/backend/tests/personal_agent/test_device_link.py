@@ -276,7 +276,7 @@ def test_links_are_private_and_per_account(home):
 
 @pytest.fixture
 def api(monkeypatch):
-    from core.auth.backend import UserContext
+    from core.foundation.auth.backend import UserContext
     from features.desktop.api import device_link
 
     async def probe(action):

@@ -12,8 +12,8 @@ from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
-from core.capabilities.mcp.management import decrypt_mcp_headers
-from core.db.models import AdminMcpServer
+from core.capabilities.mcp.connection import decrypt_mcp_headers
+from core.foundation.db.models import AdminMcpServer
 from features.marketplace import mcp_credentials, mcp_validation
 from features.marketplace.models import McpMarketInstallation, McpMarketItem, McpMarketVersion
 

@@ -12,13 +12,14 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from core.config.settings import settings
-from core.llm.factory.tools.definitions import ToolAssembly
-from core.sandbox.permissions.dispatch_models import PermissionEnforcementError
-from core.sandbox.runner import server
-from core.sandbox.workspace import resolution as _paths
-from core.sandbox.workspace.desktop import quote_shell_path
-from core.sandbox.workspace.paths import session_root
+from core.agent.assembly.tools.definitions import ToolAssembly
+from core.agent.tools.workspace_access import WorkspaceAccess
+from core.foundation.config.settings import settings
+from core.workspace.sandbox.path_rules import resolution as _paths
+from core.workspace.sandbox.path_rules.desktop import quote_shell_path
+from core.workspace.sandbox.path_rules.paths import session_root
+from core.workspace.sandbox.permissions.tickets import PermissionEnforcementError
+from core.workspace.sandbox.runner import server
 from tests.llm.conftest import (
     FakeToolkit,
     authorized_call,
@@ -32,10 +33,10 @@ from tests.sandbox.runner_client import run_runner
 @pytest.fixture
 def desktop(monkeypatch, tmp_path):
     monkeypatch.setenv("DEPLOY_PROFILE", "local")
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: True)
+    monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: True)
     root = tmp_path / "Application Support" / "张 三"
     root.mkdir(parents=True)
-    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(root))
+    monkeypatch.setattr("core.workspace.sandbox.path_rules.paths.WORKSPACE", str(root))
     return root
 
 
@@ -50,10 +51,12 @@ async def _bash(command, cwd):
 
 @pytest.mark.parametrize("provider", ["cube", "opensandbox"])
 def test_container_relative_files_use_execution_cwd(monkeypatch, provider):
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: False)
-    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", "/workspace")
+    monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: False)
+    monkeypatch.setattr("core.workspace.sandbox.path_rules.paths.WORKSPACE", "/workspace")
     selected = replace(settings, sandbox=replace(settings.sandbox, provider=provider))
-    monkeypatch.setattr(importlib.import_module("core.config.settings"), "settings", selected)
+    monkeypatch.setattr(
+        importlib.import_module("core.foundation.config.settings"), "settings", selected
+    )
     assert _paths.to_physical_path("foo.txt", "owner", session_id="chat") == "/workspace/foo.txt"
 
 
@@ -72,7 +75,7 @@ def test_windows_shell_path_preserves_unicode_spaces_and_drive():
 async def test_skill_runtime_hint_runs_in_current_directory_with_spaces(
     desktop, monkeypatch, tmp_path
 ):
-    from core.llm.tools.skill_tool import register_sandboxed_view_text_file
+    from core.agent.tools.reading.skill_tool import register_view_text_file
 
     skill = tmp_path / "技能 Alice's tools"
     skill.mkdir()
@@ -81,7 +84,7 @@ async def test_skill_runtime_hint_runs_in_current_directory_with_spaces(
     example = SimpleNamespace(name="example", executable_scripts=[{"name": "run.py"}])
     loader = SimpleNamespace(load_skill_full=lambda _: example, get_skill_source=lambda _: "local")
     toolkit = FakeToolkit()
-    register_sandboxed_view_text_file(toolkit, [str(skill)], loader)
+    register_view_text_file(toolkit, [str(skill)], loader)
     lines = "\n".join(tool_texts(await toolkit.fn(str(skill / "SKILL.md")))).splitlines()
     hint = next(line.strip() for line in lines if line.strip().startswith("Bash(command="))
     command = json.loads(hint[len("Bash(command=") : -1])
@@ -94,9 +97,9 @@ async def test_skill_runtime_hint_runs_in_current_directory_with_spaces(
 
 
 async def test_desktop_relative_artifact_roundtrip(desktop, monkeypatch, tmp_path):
-    from core.files.artifacts import store
-    from core.files.artifacts.local_reference import authorized_reference
-    from core.llm.tools import sandbox_tool
+    from core.agent.tools.sandbox import artifact_tools as sandbox_tool
+    from core.workspace.files.artifacts import store
+    from core.workspace.files.artifacts.local_reference import authorized_reference
     from features.desktop.local.grants import add_grant
 
     async def put_file(session_id, path, content, user_id=None):
@@ -108,12 +111,11 @@ async def test_desktop_relative_artifact_roundtrip(desktop, monkeypatch, tmp_pat
         )
 
     uploaded = base64.b64encode(b"input-data").decode()
-    monkeypatch.setenv("SANDBOX_TOOLS_ENABLED", "true")
     monkeypatch.setattr(
-        "core.sandbox.get_sandbox_provider", lambda: SimpleNamespace(put_file=put_file)
+        "core.workspace.sandbox.get_sandbox_provider", lambda: SimpleNamespace(put_file=put_file)
     )
     monkeypatch.setattr(
-        "core.llm.tools.sandbox_artifact_tools._resolve_artifact_files",
+        "core.agent.tools.sandbox.artifact_tools.resolve_artifact_files",
         lambda files, user: (dict.fromkeys(files, uploaded), None),
     )
     monkeypatch.setenv("HUGAGENT_HOME", str(tmp_path / "home"))
@@ -123,8 +125,8 @@ async def test_desktop_relative_artifact_roundtrip(desktop, monkeypatch, tmp_pat
         directory.mkdir(parents=True)
     add_grant(str(root))
     tools, run = ToolAssembly(), {"chat_id": "chat", "user_id": "owner"}
-    sandbox_tool.register_sandbox_put_artifact(tools, **run)
-    sandbox_tool.register_sandbox_get_artifact(tools, **run)
+    sandbox_tool.register_sandbox_put_artifact(tools, WorkspaceAccess(**run))
+    sandbox_tool.register_sandbox_get_artifact(tools, WorkspaceAccess(**run))
     service = make_permission_service(*tools.permission_specs.items(), interactive=False, **run)
 
     async def invoke(name, **args):
@@ -159,9 +161,9 @@ async def test_desktop_relative_artifact_roundtrip(desktop, monkeypatch, tmp_pat
 
 
 async def test_job_commands_preserve_paths_with_spaces(desktop, monkeypatch, tmp_path):
-    from core.jobs import files as job_files
+    from core.jobs.execution import files as job_files
 
-    monkeypatch.setattr(job_files, "_sbx_bash", lambda command, **kwargs: _bash(command, tmp_path))
+    monkeypatch.setattr(job_files, "run_bash", lambda command, **kwargs: _bash(command, tmp_path))
     output = Path(_paths.workspace_directory("chat")) / "导出 数据.txt"
     ok, detail = await job_files.write_sandbox_file(
         str(output), "中文 data", session_id="chat", user_id="owner"

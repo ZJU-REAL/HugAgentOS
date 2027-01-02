@@ -7,10 +7,11 @@ import httpx
 import pytest
 from fastapi import HTTPException
 
-from core.auth import backend, bearer
-from core.config.settings import settings
-from core.db.models import UserShadow
-from core.infra.ephemeral import LocalEphemeralState
+from core.foundation.auth.login import account_identity
+from core.foundation.auth.login import bearer
+from core.foundation.config.settings import settings
+from core.foundation.db.models import UserShadow
+from core.foundation.infra.ephemeral import LocalEphemeralState
 from tests.db_support import share_session
 
 _AsyncClient = httpx.AsyncClient
@@ -75,7 +76,7 @@ def login_audits(monkeypatch):
             assert entry["user_id"] is None or entry["user_id"].startswith("user_")
             actions.append(entry["action"])
 
-    monkeypatch.setattr(backend, "AuditLogRepository", Recorder)
+    monkeypatch.setattr(account_identity, "AuditLogRepository", Recorder)
     return actions
 
 
@@ -123,13 +124,13 @@ def test_unreachable_user_center_is_a_502(monkeypatch, user_center):
 def test_login_is_audited_once_per_verification(db_session, user_center, login_audits, monkeypatch):
     share_session(monkeypatch, db_session)
     for _ in range(3):
-        user = asyncio.run(backend._resolve_bearer_user("good", audit=True))
+        user = asyncio.run(account_identity.resolve_bearer_user("good", audit=True))
     assert user.username == "alice"
     assert db_session.query(UserShadow).filter_by(user_center_id="uc-1").count() == 1
     assert login_audits == ["auth.login.success"]
 
     with pytest.raises(HTTPException) as caught:
-        asyncio.run(backend._resolve_bearer_user("bad", audit=True))
+        asyncio.run(account_identity.resolve_bearer_user("bad", audit=True))
     assert caught.value.status_code == 401
     assert login_audits == ["auth.login.success", "auth.login.failed"]
 

@@ -3,7 +3,7 @@
 Two loops claim work: the Router takes Triggers into Turns (``TURNS_SIGNAL``), the worker takes queued
 tasks into Assignments (``TASKS_SIGNAL``). What can give them something to do is always a committed row,
 so the announcement comes from the commit and not from each place that writes, as in
-``conversation.live``. ``core.infra.change_signal`` carries it to every process.
+``conversation.live``. ``core.foundation.infra.change_signal`` carries it to every process.
 
 What no commit announces is found by the loops' own look every few seconds: a lease that ran out
 because its process died, and an account that got its permission back.
@@ -13,7 +13,7 @@ import logging
 from sqlalchemy import event, inspect
 from sqlalchemy.orm import Session
 
-from core.infra import change_signal
+from core.foundation.infra import change_signal
 from personal_agent.constants import TASKS_SIGNAL, TURNS_SIGNAL
 from personal_agent.identity.config import concurrency
 from personal_agent.models import (

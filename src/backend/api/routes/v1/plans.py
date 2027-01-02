@@ -3,19 +3,22 @@
 from typing import Any, Dict, List, Optional
 
 import api.transports.run_sse as run_sse
-import core.runs.runtime as runtime
 import orchestration.plans.admission as admission
-from core.auth.backend import UserContext, get_current_user
-from core.auth.model_selection import UserModelSelectionError, resolve_user_model_provider_id
-from core.chat.operations.session_context import _ensure_chat_session
-from core.chat.plans import PlanService
+from core.chat.admission.session_context import ChatBinding, ensure_chat_session
+from core.chat.plans.service import PlanService
 from core.chat.service import ChatService
-from core.db.engine import get_db
-from core.db.reserved_chats import side_chat
-from core.db.threads import run_db, run_in_session
-from core.infra.logging import get_logger
-from core.infra.responses import sse_response, success_response
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.auth.model_selection import (
+    UserModelSelectionError,
+    resolve_user_model_provider_id,
+)
+from core.foundation.db.engine import get_db
+from core.foundation.db.reserved_chats import side_chat
+from core.foundation.db.threads import run_db, run_in_session
+from core.foundation.infra.logging import get_logger
+from core.foundation.infra.responses import sse_response, success_response
 from core.models.selection import resolve_effective_chat_model_name
+from core.runs import control
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -78,8 +81,9 @@ def _ensure_plan_session(
     if not chat_id or side_chat(chat_id):
         return None
     try:
-        _ensure_chat_session(
-            ChatService(db), chat_id, user_id, title_seed, plan_chat=True, project_id=project_id,
+        ensure_chat_session(
+            ChatService(db), chat_id, user_id, title_seed,
+            ChatBinding(plan_chat=True, project_id=project_id),
         )
         return chat_id
     except HTTPException:
@@ -108,7 +112,7 @@ def _save_plan_message(
 def _load_chat_history(
     db: Session, chat_id: Optional[str], user_id: str, history_messages: Optional[List[HistoryMessage]] = None,
 ) -> List[Dict[str, Any]]:
-    from core.db.reserved_chats import reserved_chat_owner
+    from core.foundation.db.reserved_chats import reserved_chat_owner
 
     if chat_id and not reserved_chat_owner(chat_id):
         try:
@@ -252,8 +256,8 @@ async def cancel_plan(plan_id: str, user: UserContext = Depends(get_current_user
     run = await run_db(admission.get_run_by_plan_id, plan_id, user.user_id)
     if run is not None:
         try:
-            await runtime.cancel_run(run.run_id, user_id=user.user_id)
-        except runtime.ChatRunPermissionDenied:
+            await control.cancel_run(run.run_id, user_id=user.user_id)
+        except control.ChatRunPermissionDenied:
             pass
         except Exception as exc:
             logger.warning("plan_cancel_run_failed: plan_id=%s run_id=%s err=%s", plan_id, run.run_id, exc)

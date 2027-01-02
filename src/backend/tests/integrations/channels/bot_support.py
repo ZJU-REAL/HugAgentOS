@@ -10,10 +10,10 @@ from types import SimpleNamespace
 import core.runs.events.subscription as subscription
 import httpx
 import pytest
-from core.auth.capabilities import resolve_capabilities
-from core.auth.constants import BOOL_CAPABILITY_DEFAULTS
-from core.db.models import UserShadow
-from core.infra.exceptions import AccessDeniedError, BadRequestError
+from core.foundation.auth.capabilities import resolve_capabilities
+from core.foundation.auth.constants import BOOL_CAPABILITY_DEFAULTS
+from core.foundation.db.models import UserShadow
+from core.foundation.infra.exceptions import AccessDeniedError, BadRequestError
 from integrations.channels import (
     inbound,
     inbound_attachments,
@@ -128,7 +128,7 @@ def _mk_group_session(db, monkeypatch, conv_id="oc_g1", mid="m1"):
 
 def _wecom_conn(token="tk", aes_key_b64=None):
     """Build a fake conn with real Fernet-encrypted credentials."""
-    from core.infra.crypto import encrypt_secret
+    from core.foundation.infra.crypto import encrypt_secret
 
     return SimpleNamespace(
         channel_id="chan_wc",
@@ -157,7 +157,7 @@ def _wecom_encrypt(key32: bytes, msg: str, receiveid: str = "corp1") -> str:
 
 def _reg_channel_tool(user_id, chat_id):
     """从原生工具列表取出附件工具函数。"""
-    from core.llm.factory.tools.definitions import ToolAssembly
+    from core.agent.assembly.tools.definitions import ToolAssembly
     from integrations.channels.tools.attachment import register_channel_attachment
 
     tc = ToolAssembly()

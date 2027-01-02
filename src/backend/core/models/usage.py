@@ -11,9 +11,14 @@ from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from typing import Any
 
-from core.harness.usage import (
-    AttemptUsage, UsageAttempt, UsageRecorder, attempt_status_for_exception, record_usage_safely,
+from core.foundation.harness.usage import (
+    AttemptUsage,
+    UsageAttempt,
+    UsageRecorder,
+    attempt_status_for_exception,
+    record_usage_safely,
 )
+from core.foundation.observability.log_context import model_call_id
 
 
 @dataclass(frozen=True)
@@ -22,10 +27,18 @@ class ModelUsageContext:
     recorder: UsageRecorder
 
 
-CURRENT_MODEL_USAGE: ContextVar[ModelUsageContext | None] = ContextVar("CURRENT_MODEL_USAGE", default=None)
-_RETRY_SEQUENCES: ContextVar[dict[str, int] | None] = ContextVar("MODEL_USAGE_RETRY_SEQUENCES", default=None)
-_RECORDED_FAILURES: ContextVar[frozenset[int]] = ContextVar("MODEL_USAGE_RECORDED_FAILURES", default=frozenset())
-_ATTEMPT_STARTS: ContextVar[dict[str, float] | None] = ContextVar("MODEL_USAGE_ATTEMPT_STARTS", default=None)
+CURRENT_MODEL_USAGE: ContextVar[ModelUsageContext | None] = ContextVar(
+    "CURRENT_MODEL_USAGE", default=None
+)
+_RETRY_SEQUENCES: ContextVar[dict[str, int] | None] = ContextVar(
+    "MODEL_USAGE_RETRY_SEQUENCES", default=None
+)
+_RECORDED_FAILURES: ContextVar[frozenset[int]] = ContextVar(
+    "MODEL_USAGE_RECORDED_FAILURES", default=frozenset()
+)
+_ATTEMPT_STARTS: ContextVar[dict[str, float] | None] = ContextVar(
+    "MODEL_USAGE_ATTEMPT_STARTS", default=None
+)
 
 
 def _reset(var: ContextVar[Any], token: Any) -> None:
@@ -112,14 +125,16 @@ def _read(obj: Any, name: str, default: Any = None) -> Any:
     return default if value is None else value
 
 
-def _usage_from_response(response: Any) -> AttemptUsage:
+def usage_from_response(response: Any) -> AttemptUsage:
     usage = _read(response, "usage")
     if usage is None:
         return AttemptUsage()
     input_details = _read(usage, "input_tokens_details")
     return AttemptUsage(
         prompt_tokens=int(_read(usage, "input_tokens") or _read(usage, "prompt_tokens", 0) or 0),
-        completion_tokens=int(_read(usage, "output_tokens") or _read(usage, "completion_tokens", 0) or 0),
+        completion_tokens=int(
+            _read(usage, "output_tokens") or _read(usage, "completion_tokens", 0) or 0
+        ),
         cache_read_tokens=int(
             _read(usage, "cache_input_tokens")
             or _read(usage, "cache_read_tokens")
@@ -127,14 +142,14 @@ def _usage_from_response(response: Any) -> AttemptUsage:
             or 0
         ),
         cache_write_tokens=int(
-            _read(usage, "cache_creation_input_tokens") or _read(usage, "cache_write_tokens", 0) or 0
+            _read(usage, "cache_creation_input_tokens")
+            or _read(usage, "cache_write_tokens", 0)
+            or 0
         ),
     )
 
 
 async def _record_safely(recorder: UsageRecorder, attempt: UsageAttempt) -> UsageAttempt | None:
-    from core.harness.log_context import model_call_id
-
     if call_id := model_call_id.get():
         attempt = replace(attempt, metadata={**attempt.metadata, "gateway_call_id": call_id})
     return await record_usage_safely(recorder, attempt)
@@ -229,42 +244,39 @@ async def record_external_model_attempt(
     return recorded
 
 
-def instrument_model_usage(model: Any, *, provider: str | None = None) -> Any:
-    """Install one wrapper around the model's physical API method."""
-    if getattr(model, "_jx_usage_instrumented", False):
-        return model
+class _MeasuredCalls:
+    """Records every physical ``_call_api`` request of one model while a run is bound."""
 
-    def provider_name() -> str:
+    def __init__(self, model: Any, original: Any, provider: str | None) -> None:
+        self._model, self._original, self._provider = model, original, provider
+
+    def _provider_name(self) -> str:
+        model = self._model
         return str(
-            provider
+            self._provider
             or getattr(model, "provider_id", "")
             or getattr(model, "provider", "")
             or getattr(model, "provider_name", "")
             or type(model).__name__
         )
 
-    original = getattr(model, "_call_api", None)
-    if original is None or not callable(original):
-        model._jx_usage_instrumented = True
-        return model
-
-    async def measured(model_name: str, *args: Any, **kwargs: Any) -> Any:
+    async def call(self, model_name: str, *args: Any, **kwargs: Any) -> Any:
         if (context := CURRENT_MODEL_USAGE.get()) is None:
-            return await original(model_name, *args, **kwargs)
-
-        from core.harness.log_context import model_call_id
+            return await self._original(model_name, *args, **kwargs)
 
         model_call_id.set("")
         started = time.monotonic()
-        operation = str(model_name or getattr(model, "model", "") or "unknown")
-        key = _attempt_key(model, operation)
+        operation = str(model_name or getattr(self._model, "model", "") or "unknown")
+        key = _attempt_key(self._model, operation)
         _clear_attempt_started(key)
 
-        async def record(status: str, usage: AttemptUsage | None = None, *, stream: bool = False) -> UsageAttempt | None:
+        async def record(
+            status: str, usage: AttemptUsage | None = None, *, stream: bool = False
+        ) -> UsageAttempt | None:
             return await _record_attempt(
                 context,
                 operation=operation,
-                provider=provider_name(),
+                provider=self._provider_name(),
                 status=status,
                 retry_of=_retry_of(key),
                 started=_attempt_started(key, started),
@@ -273,47 +285,57 @@ def instrument_model_usage(model: Any, *, provider: str | None = None) -> Any:
             )
 
         try:
-            response = await original(model_name, *args, **kwargs)
+            response = await self._original(model_name, *args, **kwargs)
         except asyncio.CancelledError:
             await record("cancelled")
-            _set_retry(key, None)
-            _clear_attempt_started(key)
+            _forget_attempt(key)
             raise
         except Exception as exc:
-            if not _failure_was_recorded(exc) and (recorded := await record(attempt_status_for_exception(exc))) is not None:
-                _set_retry(key, recorded.attempt_seq)
+            if not _failure_was_recorded(exc):
+                if (recorded := await record(attempt_status_for_exception(exc))) is not None:
+                    _set_retry(key, recorded.attempt_seq)
             raise
 
-        if not inspect.isasyncgen(response):
-            await record("success", _usage_from_response(response))
-            _set_retry(key, None)
-            _clear_attempt_started(key)
-            return response
+        if inspect.isasyncgen(response):
+            return _measured_stream(response, key, record)
+        await record("success", usage_from_response(response))
+        _forget_attempt(key)
+        return response
 
-        async def measured_stream() -> AsyncGenerator[Any, None]:
-            last, status = None, "cancelled"
-            try:
-                async for item in response:
-                    last = item
-                    yield item
-                status = "success"
-            except asyncio.CancelledError:
-                status = "cancelled"
-                raise
-            except Exception as exc:
-                status = attempt_status_for_exception(exc)
-                raise
-            finally:
-                recorded = await record(status, _usage_from_response(last), stream=True)
-                if status in {"failed", "timeout"}:
-                    if recorded is not None:
-                        _set_retry(key, recorded.attempt_seq)
-                else:
-                    _set_retry(key, None)
-                    _clear_attempt_started(key)
 
-        return measured_stream()
+def _forget_attempt(key: str) -> None:
+    """This operation is over: the next request under ``key`` retries nothing."""
+    _set_retry(key, None)
+    _clear_attempt_started(key)
 
-    model._call_api = measured
+
+async def _measured_stream(
+    response: AsyncGenerator[Any, None], key: str, record: Any
+) -> AsyncGenerator[Any, None]:
+    """Pass the stream on and record it when it ends, with the usage of its last item."""
+    last, status = None, "cancelled"
+    try:
+        async for item in response:
+            last = item
+            yield item
+        status = "success"
+    except Exception as exc:
+        status = attempt_status_for_exception(exc)
+        raise
+    finally:
+        recorded = await record(status, usage_from_response(last), stream=True)
+        if status not in {"failed", "timeout"}:
+            _forget_attempt(key)
+        elif recorded is not None:
+            _set_retry(key, recorded.attempt_seq)
+
+
+def instrument_model_usage(model: Any, *, provider: str | None = None) -> Any:
+    """Install one wrapper around the model's physical API method."""
+    if getattr(model, "_jx_usage_instrumented", False):
+        return model
+    original = getattr(model, "_call_api", None)
+    if callable(original):
+        model._call_api = _MeasuredCalls(model, original, provider).call
     model._jx_usage_instrumented = True
     return model

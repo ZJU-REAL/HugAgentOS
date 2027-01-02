@@ -1,8 +1,8 @@
 """WB19 authenticated diagnostic HTTP seams, using isolated persistence."""
 
 import pytest
-from core.db.engine import get_db
-from core.db.models import UserShadow
+from core.foundation.db.engine import get_db
+from core.foundation.db.models import UserShadow
 from tests.db_support import memory_engine, share_session
 from tests.features.workbench.workbench_plugin_support import act_as
 

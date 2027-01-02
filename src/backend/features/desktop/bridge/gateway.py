@@ -79,7 +79,7 @@ def cloud_gateway_mcp_configs(
     requested = set(enabled_mcp_ids or [])
     for name, group in {**res.conflicts, **res.unusable}.items():
         if name in requested or any(connectors.server_id_of(c) in requested for c in group):
-            from core.harness.capability_errors import NameConflict, PackageMissing
+            from core.foundation.harness.capability_errors import NameConflict, PackageMissing
             error = NameConflict if name in res.conflicts else PackageMissing
             if unavailable_out is not None:
                 unavailable_out.update({connectors.server_id_of(c): error.code for c in group})
@@ -124,7 +124,7 @@ def cloud_gateway_mcp_configs(
 def local_server_ids() -> Set[str]:
     """本机 DB 内全部 MCP 的 server_id。"""
     try:
-        from core.capabilities.mcp.service import McpServerConfigService
+        from core.capabilities.mcp.configured_servers import McpServerConfigService
         return set(McpServerConfigService.get_instance().get_all_servers(enabled_only=False))
     except Exception as exc:  # noqa: BLE001
         logger.debug("[cloud-bridge] local server ids failed: %s", exc)

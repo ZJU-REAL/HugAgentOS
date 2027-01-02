@@ -1,6 +1,6 @@
 """Wrapped SDK diagnostics must never serialize exception payloads."""
 
-from core.harness.capability_errors import PermissionDenied
+from core.foundation.harness.capability_errors import PermissionDenied
 from core.models.providers.openai_compat import _safe_exception_chain
 
 
@@ -13,7 +13,7 @@ def test_diagnostic_keeps_wrapped_authorization_code_without_private_payload():
     assert chain == [
         {"type": "builtins.RuntimeError"},
         {
-            "type": "core.harness.capability_errors.PermissionDenied",
+            "type": "core.foundation.harness.capability_errors.PermissionDenied",
             "code": "permission_denied",
         },
     ]

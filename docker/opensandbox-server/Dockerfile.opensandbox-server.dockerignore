@@ -10,9 +10,9 @@
 !src/
 !src/backend/
 !src/backend/core/
-!src/backend/core/sandbox/
-!src/backend/core/sandbox/sessions/
-!src/backend/core/sandbox/sessions/metadata.py
+!src/backend/core/workspace/sandbox/
+!src/backend/core/workspace/sandbox/sessions/
+!src/backend/core/workspace/sandbox/sessions/metadata.py
 !src/backend/tests/
 !src/backend/tests/sandbox/
 !src/backend/tests/sandbox/test_opensandbox_controller_patch.py

@@ -11,8 +11,8 @@ from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import urlsplit
 
 import httpx
-from core.config.settings import settings
-from integrations.http_client import tls_context
+from core.foundation.config.settings import settings
+from core.foundation.infra.network.outbound_http import tls_context
 from integrations.channels.adapters import slack_messages as sm
 from integrations.channels.adapters._common import (
     cached_bot_id,

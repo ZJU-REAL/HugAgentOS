@@ -8,14 +8,14 @@ from __future__ import annotations
 
 from typing import Optional
 from api.folder_batch_schemas import FolderBatchBody
-from core.files.folder_batch import create_folder_batch
-from core.db.models import UserFolder, UserShadow
+from core.workspace.files.folder_batch import create_folder_batch
+from core.foundation.db.models import UserFolder, UserShadow
 
-from core.auth.backend import UserContext, get_current_user
-from core.db.engine import get_db
-from core.infra.exceptions import AppException, BadRequestError
-from core.infra.responses import success_response
-from core.projects.user_folders import UserFolderService
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.db.engine import get_db
+from core.foundation.infra.exceptions import AppException, BadRequestError
+from core.foundation.infra.responses import success_response
+from core.workspace.files.spaces.folders import UserFolderService
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session

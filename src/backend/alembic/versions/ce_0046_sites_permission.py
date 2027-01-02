@@ -8,7 +8,7 @@ depends_on = None
 
 
 def upgrade():
-    from core.db.data_repair import copy_lab_permission_to_sites
+    from core.foundation.db.upgrades.data_repair import copy_lab_permission_to_sites
     copy_lab_permission_to_sites(op.get_bind())
 
 

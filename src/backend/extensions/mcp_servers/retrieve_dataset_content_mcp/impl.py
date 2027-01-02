@@ -50,7 +50,7 @@ def _list_local_datasets(
     shared_items: List[Dict[str, Any]] = []
     private_items: List[Dict[str, Any]] = []
     try:
-        from core.db.engine import SessionLocal
+        from core.foundation.db.engine import SessionLocal
         from features.knowledge.models import KBSpace
 
         allowed = {item.strip() for item in (allowed_kb_ids or "").split(",") if item.strip()}

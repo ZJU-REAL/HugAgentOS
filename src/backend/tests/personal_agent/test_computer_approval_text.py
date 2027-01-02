@@ -1,7 +1,7 @@
 """What an approval card and an IM notice say about a computer action."""
 from sqlalchemy import select
 
-from core.db.models import ChatMessage
+from core.foundation.db.models import ChatMessage
 from personal_agent.channels import im_actions
 from personal_agent.models import PersonalDevice, PersonalMessageTask
 from tests.test_personal_agent import personal_agent_on, sessions  # noqa: F401

@@ -55,7 +55,7 @@ def _accessible_local_kb_ids(current_user_id: Optional[str]) -> List[str]:
         return []
     try:
         from features.knowledge.edition import get_accessible_local_kb_ids
-        from core.db.engine import SessionLocal
+        from core.foundation.db.engine import SessionLocal
 
         with SessionLocal() as db:
             return sorted(get_accessible_local_kb_ids(db, user_id))

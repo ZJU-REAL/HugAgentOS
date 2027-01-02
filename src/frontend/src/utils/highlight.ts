@@ -14,7 +14,7 @@ export function highlightKeyword(text: string, keyword: string): React.ReactNode
   );
 }
 
-// 引用片段定位：snippet 是后端截断过的证据片段（core/llm/citations/anchor_state.py 的 SNIPPET_MAX），
+// 引用片段定位：snippet 是后端截断过的证据片段（core/agent/citations/tool_specs.py 的 SNIPPET_MAX），
 // 换行、连续空白、尾部省略都会让整段 indexOf 落空，所以分两步：
 //   1. 起点：归一化后取前缀探针，由长到短直到命中（空白宽松）；
 //   2. 终点：从起点沿正文与片段同步往后贴，把整段引用都圈进来。

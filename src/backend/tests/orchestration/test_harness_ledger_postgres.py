@@ -12,11 +12,11 @@ from threading import Barrier
 from uuid import uuid4
 
 import pytest
-from core.db.models import ChatSession, UserShadow
-from core.harness.events import Event
-from core.harness.usage import UsageAttempt
-from core.harness.ledger import DurableEventStore, HarnessUsageLedger
-from core.runs.journal import RunJournal
+from core.foundation.db.models import ChatSession, UserShadow
+from core.foundation.harness.events import Event
+from core.foundation.harness.usage import UsageAttempt
+from core.foundation.observability.ledger import DurableEventStore, HarnessUsageLedger
+from core.runs.journal.run_journal import RunJournal
 from sqlalchemy import create_engine, inspect
 from sqlalchemy.dialects.postgresql import JSONB
 from tests.db_support import session_factory

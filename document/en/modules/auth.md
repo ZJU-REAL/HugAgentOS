@@ -2,20 +2,20 @@
 
 > Last updated: December 28, 2026
 
-The authentication and permission system in HugAgentOS covers three independent tracks: **end-user authentication** (local accounts / enterprise SSO / personal API keys), **administrative credentials** (the `CONFIG_TOKEN` Bearer token and the `can_system_config` capability), and **resource-level permissions** (fine-grained access control over team files, projects, and chat shares). The implementation lives in `src/backend/core/auth/`, with the FastAPI dependency-injection entry points in `src/backend/api/deps.py`.
+The authentication and permission system in HugAgentOS covers three independent tracks: **end-user authentication** (local accounts / enterprise SSO / personal API keys), **administrative credentials** (the `CONFIG_TOKEN` Bearer token and the `can_system_config` capability), and **resource-level permissions** (fine-grained access control over team files, projects, and chat shares). The implementation lives in `src/backend/core/foundation/auth/`, with the FastAPI dependency-injection entry points in `src/backend/api/deps.py`.
 
 The Community Edition (CE) is built around a single-user / single-tenant model; organization-scale capabilities such as teams, invite codes, and enterprise SSO belong to the **Enterprise Edition (EE)** and are double-gated by the route registry (`api/routes/v1/__init__.py`) and license feature flags — see [Editions & Licensing](../editions/overview.md).
 
 ## Authentication modes (AUTH_MODE)
 
-The `AUTH_MODE` environment variable determines how the backend verifies request identity, implemented in `core/auth/backend.py`. Two modes are supported; any other value refuses to start:
+The `AUTH_MODE` environment variable determines how the backend verifies request identity, implemented in `core/foundation/auth/backend.py`. Two modes are supported; any other value refuses to start:
 
 | Mode | Use case | Verification |
 |---|---|---|
 | `remote` | External user-center integration (legacy) | Bearer token is verified against `{AUTH_API_URL}/verify` with retries (`AUTH_RETRY_COUNT`) and timeout (`AUTH_API_TIMEOUT`) |
 | `session` (default) | Local accounts and SSO ticket login | Validates the `jx_session` cookie against a Redis session; plain Bearer tokens are **not** accepted |
 
-The resolution priority in `get_current_user` (`core/auth/backend.py`) is the same across all modes:
+The resolution priority in `get_current_user` (`core/foundation/auth/backend.py`) is the same across all modes:
 
 1. **Cookie session** (`jx_session` → Redis lookup) — tried first in every mode; a present-but-expired cookie returns a hard 401 (code `30003`) without fallback.
 2. **Personal API key** (Bearer token with the `sk-jx-` prefix) — valid in all modes; anything that looks like an API key but fails validation is rejected with 401, never silently downgraded to anonymous.
@@ -33,7 +33,7 @@ With `LOCAL_AUTH_ENABLED=true` (default), `api/routes/v1/login.py` serves a unif
 - `POST /login` — username/password login
 - `POST /register` — always rejects self-service registration in CE; other editions can control it with `page_config.auth.allow_register`
 
-Password hashing lives in `core/auth/password.py`; the minimum length is controlled by `PASSWORD_MIN_LENGTH` (default 8). Local accounts are stored in the `local_users` table (`LocalUser` in `core/db/models`), linked one-to-one to the shadow user table. After a successful sign-in or registration the backend issues a one-time ticket (`core/auth/login_ticket_store.py`, valid for 5 minutes and one use) and redirects to the app with `?ticket=...`; the app exchanges it for a session. Only the path of the `redirect` parameter is used, and only for pages of the app itself: another host is ignored, and published sites (`/site/`), files and API paths become the home page, so the ticket never reaches someone else's page.
+Password hashing lives in `core/foundation/auth/accounts/password.py`; the minimum length is controlled by `PASSWORD_MIN_LENGTH` (default 8). Local accounts are stored in the `local_users` table (`LocalUser` in `core/foundation/db/models`), linked one-to-one to the shadow user table. After a successful sign-in or registration the backend issues a one-time ticket (`core/foundation/auth/login/tickets.py`, valid for 5 minutes and one use) and redirects to the app with `?ticket=...`; the app exchanges it for a session. Only the path of the `redirect` parameter is used, and only for pages of the app itself: another host is ignored, and published sites (`/site/`), files and API paths become the home page, so the ticket never reaches someone else's page.
 
 There are no built-in test accounts and no password-free entry. Development needs a login too: open `/config` with `CONFIG_TOKEN` and create an account.
 
@@ -79,13 +79,11 @@ The SSO provider must return a JSON object with finite numeric success code 0 (i
 
 ### Session management
 
-`core/auth/session.py` owns the session lifecycle:
+`core/foundation/auth/login/session.py` owns the session lifecycle:
 
 - Redis key format `jx:session:{sha256(token)}`, value is JSON-encoded user data
 - TTL controlled by `SESSION_TTL_HOURS` (default 8 hours)
 - `SESSION_STORE_TYPE=memory` degrades to an in-process dict (minimal deployments without Redis)
-
-> When the CE-derived tree physically lacks `core/auth/session.py`, the cookie resolution in `backend.py` quietly short-circuits to the Bearer path (seam C5).
 
 ## User system
 
@@ -106,7 +104,7 @@ User-facing endpoints:
 
 ### Interface layer (CE/EE split seam)
 
-`core/auth/personal_permissions_iface.py` is the **single import point** for permission symbols: mainline code (deps / files / chats / projects / kb, etc.) imports only from here, never from the concrete implementations. In the EE main repo it purely re-exports three real implementations; in the CE-derived tree the whole file is replaced by a single-tenant stub and the three implementation files do not physically exist:
+`core/foundation/auth/personal_permissions_iface.py` is the **single import point** for permission symbols: mainline code (deps / files / chats / projects / kb, etc.) imports only from here, never from the concrete implementations. In the EE main repo it purely re-exports three real implementations; in the CE-derived tree the whole file is replaced by a single-tenant stub and the three implementation files do not physically exist:
 
 | Implementation file | Responsibility |
 |---|---|
@@ -174,7 +172,7 @@ The actual gating, verified against each route file's dependencies:
 | `PATCH /v1/me/api-keys/{key_id}` | Enable / disable |
 | `DELETE /v1/me/api-keys/{key_id}` | Revoke |
 
-Keys look like `sk-jx-...` and can be used as a Bearer token to call business APIs **in every AUTH_MODE** (external programmatic callers usually have no cookies). Validation (enabled / not revoked / not expired / user flag still on) is centralized in `core/auth/api_keys.py::resolve_api_key`.
+Keys look like `sk-jx-...` and can be used as a Bearer token to call business APIs **in every AUTH_MODE** (external programmatic callers usually have no cookies). Validation (enabled / not revoked / not expired / user flag still on) is centralized in `core/foundation/auth/scoped_access/api_keys.py::resolve_api_key`.
 
 Disabling or revoking an API key rejects new requests and cancels its admitted chat tasks that are pending, running, or awaiting attention. Cancellation stops background execution and terminates the SSE stream; completed external tool effects cannot be undone. Re-enabling the key does not resume cancelled tasks. Call duration stays fixed after execution stops, including the needs-attention state.
 
@@ -194,18 +192,19 @@ Key authentication events all land in the audit table (`audit_logs`): login succ
 
 | Topic | Path |
 |---|---|
-| Auth backend (two modes + resolution priority) | `src/backend/core/auth/backend.py` |
-| Session management (Redis) | `src/backend/core/auth/session.py` |
+| Auth backend (two modes + resolution priority) | `src/backend/core/foundation/auth/backend.py` |
+| Account behind a request (desktop host, session cookie, Bearer) | `src/backend/core/foundation/auth/login/account_identity.py` |
+| Session management (Redis) | `src/backend/core/foundation/auth/login/session.py` |
 | SSO ticket exchange | `src/backend/edition_ee/auth/sso.py`, `src/backend/edition_ee/routes/auth.py` |
-| Local login & registration page | `src/backend/api/routes/v1/login.py`, `src/backend/core/auth/login_ticket_store.py` |
-| Password hashing | `src/backend/core/auth/password.py` |
-| Permission interface layer (CE/EE seam) | `src/backend/core/auth/personal_permissions_iface.py` |
+| Local login & registration page | `src/backend/api/routes/v1/login.py`, `src/backend/core/foundation/auth/login/tickets.py` |
+| Password hashing | `src/backend/core/foundation/auth/accounts/password.py` |
+| Permission interface layer (CE/EE seam) | `src/backend/core/foundation/auth/personal_permissions_iface.py` |
 | Team roles / file permissions (EE) | `src/backend/edition_ee/constants.py`, `src/backend/edition_ee/auth/roles.py`, `src/backend/edition_ee/auth/team_permissions.py` |
 | Project / chat-share permissions (EE) | `src/backend/edition_ee/auth/project_permissions.py`, `src/backend/edition_ee/auth/chat_share_permissions.py` |
 | Administrative credential dependencies | `src/backend/api/deps.py` |
 | Profile / preferences | `src/backend/api/routes/v1/users.py` |
 | Per-user permission flags | `src/backend/edition_ee/routes/config_users.py` |
-| Personal API keys | `src/backend/api/routes/v1/api_keys.py`, `src/backend/core/auth/api_keys.py` |
+| Personal API keys | `src/backend/api/routes/v1/api_keys.py`, `src/backend/core/foundation/auth/scoped_access/api_keys.py` |
 | Capability-center self-service (owner isolation) | `src/backend/api/routes/v1/me_capabilities.py` |
 | Invite codes | `src/backend/edition_ee/auth/invite.py`, `src/backend/edition_ee/routes/config_invites.py` |
 | Team management | `src/backend/edition_ee/routes/config_teams.py`, `src/backend/edition_ee/routes/me_teams.py` |

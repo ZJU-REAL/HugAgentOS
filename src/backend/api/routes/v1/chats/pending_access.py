@@ -3,10 +3,10 @@
 from datetime import timedelta
 
 import core.chat.service as chat_services_ChatService_module
-from core.db.models import ChatRun
-from core.db.threads import run_in_session
-from core.infra.responses import success_response
-from core.infra.time import utc_now
+from core.foundation.db.models import ChatRun
+from core.foundation.db.threads import run_in_session
+from core.foundation.infra.responses import success_response
+from core.foundation.infra.time import utc_now
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 

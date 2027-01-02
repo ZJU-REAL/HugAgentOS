@@ -2,9 +2,9 @@
 
 import pytest
 from api.routes.v1 import admin_skills, catalog, me_capabilities
-from core.capabilities.skills.loader_factory import get_skill_loader
-from core.db.engine import get_db
-from core.db.models import AdminSkill
+from core.capabilities.skills.loading.loader_factory import get_skill_loader
+from core.foundation.db.engine import get_db
+from core.foundation.db.models import AdminSkill
 from features.desktop.api import desktop_capabilities
 from features.desktop.capabilities import registry, skill_candidates, skills, store
 from tests.db_support import share_factory
@@ -23,7 +23,7 @@ def local_client(index_db, caps_root, tmp_path, monkeypatch):
     monkeypatch.setattr("features.desktop.bridge.identity.get_state", lambda: None)
     monkeypatch.setattr(me_capabilities, "_require_flag", lambda *args: None)
     monkeypatch.setattr("core.capabilities.skills.management.ensure_ontology_build_valid", lambda *a, **kw: None)
-    monkeypatch.setattr("core.capabilities.catalog.loader.load_catalog", lambda **kwargs: {})
+    monkeypatch.setattr("core.capabilities.skills.cache_refresh.load_catalog", lambda **kwargs: {})
 
     def database():
         with index_db() as db:

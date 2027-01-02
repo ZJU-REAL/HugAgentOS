@@ -67,7 +67,7 @@ HugAgentOS 内置两种「把一句话变成可重复的生产力」机制，两
 1. **生成（Phase 1）**：`POST /v1/plans/generate`（SSE 流式）——AI 分析任务描述，产出含标题、描述、步骤列表的计划草稿；每步可声明 `expected_tools` / `expected_skills` / `expected_agents`（期望用到的工具 / 技能 / 子智能体）。
 2. **执行（Phase 2）**：`POST /v1/plans/{plan_id}/execute`（SSE 流式）——逐步顺序执行，每步用独立的 agent；步骤状态、工具调用日志、AI 输出逐步落库。
 
-数据模型（`core/db/models/agent.py`）：`Plan`（状态机 `draft → approved → running → completed/failed/cancelled`）+ `PlanStep`（按 `step_order` 排序，记录 `result_summary` / `tool_calls_log` / `ai_output` / `error_message`）。
+数据模型（`core/foundation/db/models/agent.py`）：`Plan`（状态机 `draft → approved → running → completed/failed/cancelled`）+ `PlanStep`（按 `step_order` 排序，记录 `result_summary` / `tool_calls_log` / `ai_output` / `error_message`）。
 
 REST 接口（`/v1/plans`，`api/routes/v1/plans.py`）：`GET ""` 列表、`GET/PATCH/DELETE /{plan_id}` 详情 / 修改（可在确认前编辑步骤）/ 删除、`POST /{plan_id}/cancel` 取消。计划生成 / 执行的系统提示词支持 DB 版本池管理，文件兜底在 `prompts/prompt_text/plan_mode/plan_mode.system.md`，见 [提示词系统](prompts.md)。
 
@@ -100,8 +100,8 @@ POST /v1/automations
 | 自动化服务（cron 计算 / 状态机） | `src/backend/features/automation/service.py` |
 | 任务 / 运行记录模型 | `src/backend/features/automation/models.py` |
 | 计划 REST API | `src/backend/api/routes/v1/plans.py` |
-| 计划生成 / 执行编排 | `src/backend/orchestration/plans/`、`src/backend/core/chat/plans.py` |
-| 计划 / 步骤模型 | `src/backend/core/db/models/agent.py` |
+| 计划生成 / 执行编排 | `src/backend/orchestration/plans/`、`src/backend/core/chat/plans/service.py` |
+| 计划 / 步骤模型 | `src/backend/core/foundation/db/models/agent.py` |
 | 前端自动化 UI | `src/frontend/src/components/automation/`（`AutomationPanel.tsx`、`AutomationTaskPage.tsx` 等） |
 | 前端状态 | `src/frontend/src/stores/automationStore.ts`、`automationChatStore.ts` |
 

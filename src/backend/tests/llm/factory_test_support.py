@@ -41,8 +41,8 @@ def run_isolated(tmp_path, scenario, **env) -> None:
 
 
 def prepare_product() -> None:
-    from core.db.engine import Base, engine
-    from core.harness.registry import load_models
+    from core.foundation.db.engine import Base, engine
+    from core.foundation.harness.registry import load_models
     from features import (
         register_model_credentials,
         register_product_tools,

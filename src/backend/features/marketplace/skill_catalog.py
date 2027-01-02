@@ -6,8 +6,8 @@ from typing import Any, Dict, List, Optional
 
 from core.capabilities.constants import KIND_SKILL, SKILL_MD_NAME
 from core.capabilities.skills import installation as package_installation
-from core.db.models import AdminSkill
-from core.infra.exceptions import ResourceNotFoundError
+from core.foundation.db.models import AdminSkill
+from core.foundation.infra.exceptions import ResourceNotFoundError
 from features.marketplace import constants, skill_metadata, submission_workflow as wf
 from features.marketplace.constants import MANIFEST_NAME, MARKETPLACE_CATEGORIES, REQUIRED_SECRETS_SNAPSHOT
 from sqlalchemy.orm import Session

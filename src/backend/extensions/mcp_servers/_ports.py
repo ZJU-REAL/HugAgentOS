@@ -48,6 +48,12 @@ PORTS: dict[str, int] = {
 }
 
 
+def deployed_port(base_port: int) -> int:
+    """Where the service with this registry port listens here; any other port is returned as is."""
+    server_id = next((key for key, port in _BASE_PORTS.items() if port == base_port), None)
+    return PORTS[server_id] if server_id else base_port
+
+
 def package_name(server_id: str) -> str:
     """Return the python package directory name for a given server_id.
 

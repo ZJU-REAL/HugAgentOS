@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from typing import Dict, List, Optional
 
-from core.auth.backend import UserContext, get_current_user
-from core.auth.capabilities import require_capability
-from core.capabilities.mcp import oauth as oauth_module, oauth_client
-from core.db.engine import get_db
-from core.db.threads import run_in_session
-from core.infra.exceptions import ResourceNotFoundError
-from core.infra.responses import created_response, success_response
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.auth.capabilities import require_capability
+from core.capabilities.mcp.oauth import install_flow as oauth_module
+from core.capabilities.mcp.oauth import client_identity
+from core.foundation.db.engine import get_db
+from core.foundation.db.threads import run_in_session
+from core.foundation.infra.exceptions import ResourceNotFoundError
+from core.foundation.infra.responses import created_response, success_response
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from features.marketplace import mcp_installation, mcp_listing, mcp_org, mcp_submissions
@@ -71,7 +72,7 @@ async def start_oauth(body: OAuthStartRequest, request: Request, user: UserConte
     await run_in_session(admit)
     return success_response(data=await oauth_module.start_oauth_install(
         slug=body.slug, owner_user_id=uid, installed_by=uid, auth_method=body.auth_method,
-        credentials=body.credentials, api_base=oauth_client.public_api_base(request),
+        credentials=body.credentials, api_base=client_identity.public_api_base(request),
         client_id=body.client_id, client_secret=body.client_secret,
     ))
 
@@ -104,7 +105,7 @@ async def oauth_callback(
 @router.get("/oauth/client-metadata.json", name="mcp_market_oauth_client_metadata", include_in_schema=False)
 def oauth_client_metadata():
     """Public OAuth client metadata document (CIMD); exists only when MCP_OAUTH_PUBLIC_BASE_URL is HTTPS."""
-    document = oauth_client.client_metadata_document()
+    document = client_identity.client_metadata_document()
     if document is None:
         raise ResourceNotFoundError("oauth_client_metadata", "cimd")
     return JSONResponse(document, headers={"Cache-Control": "public, max-age=300"})

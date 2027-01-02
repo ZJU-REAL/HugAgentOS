@@ -1,8 +1,8 @@
-from core.capabilities.skills import loader_factory as loader_factory_module
+from core.capabilities.skills.loading import loader_factory as loader_factory_module
 from api.routes.v1.project_environments import router
-from core.auth.backend import UserContext, get_current_user
-from core.db.engine import get_db
-from core.db.models import Project, UserShadow
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.db.engine import get_db
+from core.foundation.db.models import Project, UserShadow
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from tests.db_support import share_session

@@ -4,7 +4,7 @@ import json
 import time
 
 import pytest
-import core.sandbox.sessions.registry as session_registry
+import core.workspace.sandbox.sessions.registry as session_registry
 
 
 @pytest.mark.parametrize("operation", ["publish", "forget"])
@@ -54,7 +54,7 @@ async def test_same_task_nested_claim_still_fences_a_lost_parent(sandbox_session
                 await session_registry.remember("request", "obsolete")
             assert await session_registry.lookup("request") is None
             assert not session_registry.claim_valid()
-            from core.sandbox.providers.opensandbox.accounting import finish_accounting
+            from core.workspace.sandbox.providers.opensandbox.execd import finish_accounting
             async def accounting_child():
                 # Shielded cleanup still needs to observe its owner's loss.
                 assert not session_registry.claim_valid()

@@ -2,11 +2,15 @@
 
 import logging
 
-from core.auth.backend import UserContext, get_current_user
-from core.db.engine import get_db
-from core.db.threads import run_db
-from core.infra.exceptions import AccessDeniedError, BadRequestError, ResourceNotFoundError
-from core.infra.responses import success_response
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.db.engine import get_db
+from core.foundation.db.threads import run_db
+from core.foundation.infra.exceptions import (
+    AccessDeniedError,
+    BadRequestError,
+    ResourceNotFoundError,
+)
+from core.foundation.infra.responses import success_response
 from fastapi import APIRouter, Depends, Path, Query
 from features.knowledge.constants import MAX_GRAPH_NODES
 from sqlalchemy.orm import Session

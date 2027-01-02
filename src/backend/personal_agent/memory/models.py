@@ -5,9 +5,9 @@ online changes of each source to verify them against the conversation they came 
 """
 from sqlalchemy import Column, ForeignKey, Index, Integer, String, Text
 
-from core.db.engine import Base
-from core.db.utc_datetime import UTCDateTime
-from core.infra.time import utc_now
+from core.foundation.db.engine import Base
+from core.foundation.db.utc_datetime import UTCDateTime
+from core.foundation.infra.time import utc_now
 
 
 class PersonalMemoryVersion(Base):

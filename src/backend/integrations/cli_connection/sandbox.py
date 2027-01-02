@@ -5,7 +5,7 @@ from __future__ import annotations
 from contextlib import AbstractAsyncContextManager
 from typing import Any, Callable, Optional, Tuple, Type
 
-from core.harness.registry import SandboxCredentials, register_sandbox_credentials
+from core.foundation.harness.registry import SandboxCredentials, register_sandbox_credentials
 
 
 def make_sandbox_credentials_hooks(

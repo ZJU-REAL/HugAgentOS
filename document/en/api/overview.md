@@ -8,7 +8,7 @@ Related docs: [Authentication](../modules/auth.md) · [Error Codes](error-codes.
 
 ## Unified Response Envelope
 
-All `/v1/*` endpoints (except SSE streaming endpoints) return a unified envelope, produced by `src/backend/core/infra/responses.py`:
+All `/v1/*` endpoints (except SSE streaming endpoints) return a unified envelope, produced by `src/backend/core/foundation/infra/responses.py`:
 
 ```json
 {
@@ -54,12 +54,12 @@ Paginated endpoints nest `items` + `pagination` inside `data`, produced by `pagi
 
 ## Authentication
 
-The backend runs several parallel authentication mechanisms, each covering a different slice of the API surface (implemented in `src/backend/api/deps.py` and `src/backend/core/auth/backend.py`):
+The backend runs several parallel authentication mechanisms, each covering a different slice of the API surface (implemented in `src/backend/api/deps.py` and `src/backend/core/foundation/auth/backend.py`):
 
 | Mechanism | How to send the credential | Scope | Implementation |
 |---|---|---|---|
 | **Session cookie** | `Cookie: jx_session=<token>` (set automatically on login) | All end-user-facing `/v1/*` endpoints (chats, projects, kb, memories, …) | `get_current_user`: cookie → Redis session lookup |
-| **Personal API key** | `Authorization: Bearer sk-jx-...` | Same user identity as a session cookie; intended for scripts / third-party integrations | Recognized by the `sk-jx-` prefix; plaintext returned only once at creation, DB stores SHA256 only (`core/auth/api_keys.py`); self-managed at `/v1/me/api-keys` |
+| **Personal API key** | `Authorization: Bearer sk-jx-...` | Same user identity as a session cookie; intended for scripts / third-party integrations | Recognized by the `sk-jx-` prefix; plaintext returned only once at creation, DB stores SHA256 only (`core/foundation/auth/scoped_access/api_keys.py`); self-managed at `/v1/me/api-keys` |
 | **Bearer token (remote mode)** | `Authorization: Bearer <token>` | `AUTH_MODE=remote` (verified against the user center) | Fallback branch of `get_current_user`; not accepted under `AUTH_MODE=session` |
 | **CONFIG_TOKEN** | `Authorization: Bearer <CONFIG_TOKEN>`, or a session cookie of a user with the `can_system_config` capability (implied by `super_admin`) | `/config` console backend: content management (`/v1/admin/skills`, `/v1/admin/kb`, …, content-block write endpoints, prompt snapshot export/import `/v1/content/prompts/export|import`) and system configuration (`/v1/config/*`, `/v1/models`, `/v1/service-configs`, `/v1/admin/*` observability endpoints) | `require_config` (env var `CONFIG_TOKEN`) |
 | **BACKEND_INTERNAL_TOKEN** | `Authorization: Bearer <token>` | Internal site, browser and security-tool service calls; requests are rejected when unset | `features/sites/api/internal_site_auth.py`, `internal_security.py` |
@@ -117,7 +117,7 @@ curl -X POST 'https://<HOST>/api/v1/agents/responses' \
 
 ## SSE Streaming Protocol
 
-The streaming chat endpoint `POST /v1/agents/responses` (`src/backend/api/routes/v1/agent_responses.py`, `stream: true`) starts a background run after validation, then follows that run over SSE; after a disconnect, the client can resume from any offset via `GET /v1/chats/stream/{run_id}`. Events are produced by `src/backend/core/agent_runtime/runner.py` and serialized to the wire by `src/backend/core/chat/runtime/`.
+The streaming chat endpoint `POST /v1/agents/responses` (`src/backend/api/routes/v1/agent_responses.py`, `stream: true`) starts a background run after validation, then follows that run over SSE; after a disconnect, the client can resume from any offset via `GET /v1/chats/stream/{run_id}`. Events are produced by `src/backend/core/agent/turn/main_turn.py` and serialized to the wire by `src/backend/core/chat/worker/`.
 
 **Wire format**: `Content-Type: text/event-stream`; each event is one `data: {JSON}` line with the event type in the JSON `type` field (the SSE `event:` line is not used). The stream terminates with `data: [DONE]`. After 15 seconds of silence, an SSE comment line `: heartbeat` keeps reverse-proxy connections alive.
 
@@ -194,7 +194,7 @@ All endpoints use the current user identity and verify chat ownership. Pending r
 
 The answer count, question IDs, and order must exactly match the request. Private option IDs must come from the pending response, a single-select answer cannot contain multiple options, and every question must be answered or explicitly use `skipped=true`. The backend projects those private IDs back to the original option labels before returning the DSH-compatible model result `{"answers":[{"id":"scope","selected":["Minimal"]}]}`. The first valid answer/cancel atomically claims the request; concurrent submissions return `stale=true` and cannot wake the tool twice. A successful POST represents that atomic server claim, so the submitting tab may remove the exact `request_id` immediately; `user_question_resolved` and periodic authoritative pending snapshots synchronize other tabs and disconnected clients.
 
-`[ref:tool_name-N]` markers in the answer text are parsed into `citations` items by `core/llm/citations/`; the frontend renders them as citation badges (see [Chat module](../modules/chat.md)).
+`[ref:tool_name-N]` markers in the answer text are parsed into `citations` items by `core/agent/citations/`; the frontend renders them as citation badges (see [Chat module](../modules/chat.md)).
 
 ### Resume, Steer, and cancel
 
@@ -309,7 +309,7 @@ The last column is the license feature flag declared in `EE_ROUTERS`; `—` mean
 | User feedback | `edition_ee/routes/feedbacks.py`, `admin_feedbacks.py` | `/v1/feedbacks`, `/v1/admin/feedbacks` | User form/screenshot submission; admin filtering, rejection, approval, and GitHub Issue publishing | User / CONFIG | `content_admin` |
 | Content admin | `admin_sandbox.py` | `/v1/admin/sandbox` | `GET /deps`, `POST /rebuild` (sandbox dependency rebuild) | CONFIG | `content_admin` |
 | Content admin | `admin_marketplace.py` | `/v1/admin/marketplace` | `GET /submissions`, `POST /submissions/{id}/approve` (listing review) | CONFIG | `content_admin` |
-| Billing | `admin_usage_logs.py` | `/v1/admin/usage-logs` | `GET /`, `GET /summary`, `GET /models` | CONFIG | `billing` |
+| Billing | `admin_usage_logs.py` | `/v1/admin/usage-logs` | `GET /`, `GET /counts`, `GET /models` | CONFIG | `billing` |
 | Billing | `admin_billing.py` | `/v1/admin/billing` | `GET /summary`, `GET/POST /pricing` | CONFIG | `billing` |
 | Observability & audit | `admin_chat_history.py` | `/v1/admin/chat-history` | `GET /sessions`, `GET /export` (org-wide chat review) | CONFIG | `audit` |
 | Observability & audit | `admin_logs.py` | `/v1/admin/logs` | `GET /tools`, `GET /subagents`, `GET /trace/{trace_id}` | CONFIG | `audit` |

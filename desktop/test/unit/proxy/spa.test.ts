@@ -10,6 +10,7 @@ let h: Harness;
 before(async () => {
   h = await startHarness();
   writeFileSync(path.join(h.webDir, 'app.js'), 'window.appLoaded=true;');
+  writeFileSync(path.join(h.webDir, 'static.html'), '<!doctype html><title>Static</title>');
   writeFileSync(path.join(h.webDir, 'app.css'), 'body{color:red}');
   writeFileSync(path.join(h.webDir, 'viewer.wasm'), Buffer.from([0, 97, 115, 109]));
   mkdirSync(path.join(h.webDir, 'assets'));
@@ -25,6 +26,7 @@ test('injected SPA documents have HTML type and assets keep their type', async (
     const response = await request(`${h.base}${route}`);
     assert.equal(response.status, 200, route);
     assert.equal(response.headers['content-type'], 'text/html; charset=utf-8', route);
+    assert.equal(response.headers['content-security-policy'], "frame-ancestors 'self'", route);
     const body = response.body.toString();
     assert.ok(body.startsWith(`<!doctype html><html><head></head><body>${boot}`), route);
     assert.ok(body.includes('hugagent-mac-titlebar') && body.endsWith('<div id="root"></div></body></html>'), route);
@@ -87,4 +89,18 @@ test('zoom goes to the shell as the menu action ids', async () => {
   assert.equal((await request(`${h.base}/__desktop/zoom/zoom_out`, { method: 'POST', headers })).status, 204);
   assert.equal((await request(`${h.base}/__desktop/zoom/zoom_in`, { headers })).status, 405);
   assert.deepEqual(h.shell.actions, ['zoom_out']);
+});
+
+test('host HTML responses enforce frame-ancestors self while non-HTML assets omit it', async () => {
+  // Keep aligned with src/frontend/src/workbench/externalEmbed.ts.
+  const frameAncestorsCheck = /(?:^|;)\s*frame-ancestors\s+'(?:self|none)'\s*(?:;|$)/;
+  for (const [route, method] of [['/', 'HEAD'], ['/index.html', 'GET'], ['/static.html', 'GET'], ['/__desktop/login', 'GET']] as const) {
+    const response = await request(`${h.base}${route}`, { method });
+    assert.equal(response.status, 200, `${method} ${route}`);
+    const csp = String(response.headers['content-security-policy'] ?? '');
+    assert.equal(csp, "frame-ancestors 'self'", `${method} ${route}`);
+    assert.match(csp, frameAncestorsCheck, `${method} ${route}`);
+  }
+  const script = await request(`${h.base}/app.js`);
+  assert.equal(script.headers['content-security-policy'], undefined);
 });

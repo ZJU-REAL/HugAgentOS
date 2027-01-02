@@ -4,19 +4,19 @@ import os
 from dataclasses import replace
 from typing import Any, Dict, Optional
 
-from core.auth.backend import UserContext, get_current_user
-from core.auth.users import UserService
-from core.config.settings import settings as _jx_settings
-from core.db.engine import get_db
-from core.db.threads import run_db, run_in_session
-from core.infra.responses import error_response, success_response
+from core.foundation.auth.accounts.users import UserService
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.config.settings import settings as _jx_settings
+from core.foundation.db.engine import get_db
+from core.foundation.db.threads import run_db, run_in_session
+from core.foundation.infra.responses import error_response, success_response
 from core.memory.access import authorized_memory_context
 from core.memory.context import MemoryContext
-from core.memory.graph import delete_graph_relation, list_graph_relations
-from core.memory.profile import delete_field as profile_delete_field
-from core.memory.profile import get as profile_get
-from core.memory.service import delete_all_memories, delete_memory, get_all_memories
+from core.memory.graph.store import delete_graph_relation, list_graph_relations
+from core.memory.profile.service import delete_field as profile_delete_field
+from core.memory.profile.service import get as profile_get
 from core.memory.settings import MemorySettingsService
+from core.memory.vector.entries import delete_all_memories, delete_memory, get_all_memories
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -80,30 +80,40 @@ async def _finish_delete(ok: bool, handle: str, message_id: Optional[str], user:
         return error_response(code=50001, message="删除失败", status_code=500)
     if message_id := await _readable_message(message_id, user):
         from core.evolution.settlement.settlement_store import drop_entry
+
         await run_db(drop_entry, message_id, handle)
     return success_response(data={"deleted": handle})
 
 
 @router.get("/settings", summary="获取记忆设置")
-def get_memory_settings(user: UserContext = Depends(get_current_user), db: Session = Depends(get_db)):
+def get_memory_settings(
+    user: UserContext = Depends(get_current_user), db: Session = Depends(get_db)
+):
     s = UserService(db).get_user_settings(str(user.user_id))
-    return success_response(data={
-        "memory_enabled": s.get("memory_enabled", False),
-        "memory_write_enabled": s.get("memory_write_enabled", False),
-        **MemorySettingsService(db).availability(),
-        "reranker_enabled": s.get("reranker_enabled", False),
-        "reranker_available": _is_reranker_available(),
-    })
+    return success_response(
+        data={
+            "memory_enabled": s.get("memory_enabled", False),
+            "memory_write_enabled": s.get("memory_write_enabled", False),
+            **MemorySettingsService(db).availability(),
+            "reranker_enabled": s.get("reranker_enabled", False),
+            "reranker_available": _is_reranker_available(),
+        }
+    )
 
 
 @router.patch("/settings", summary="更新记忆设置")
 def update_memory_settings(
-    body: MemorySettingsRequest, user: UserContext = Depends(get_current_user), db: Session = Depends(get_db),
+    body: MemorySettingsRequest,
+    user: UserContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
     patch = {k: v for k, v in body.model_dump().items() if v is not None}
     if patch.get("memory_enabled") is True or patch.get("memory_write_enabled") is True:
-        from core.auth.capabilities import require_capability
-        require_capability(db, str(user.user_id), "can_use_memory", "未开通记忆管理，无法开启长期记忆")
+        from core.foundation.auth.capabilities import require_capability
+
+        require_capability(
+            db, str(user.user_id), "can_use_memory", "未开通记忆管理，无法开启长期记忆"
+        )
     if patch:
         MemorySettingsService(db).validate_patch(patch)
         UserService(db).update_user_metadata(user_id=str(user.user_id), patch=patch)
@@ -112,8 +122,8 @@ def update_memory_settings(
 
 def _graph_scope(db: Session, user_id: str, project_id: Optional[str]):
     if project_id:
-        from core.auth.capabilities import user_has_capability
-        from core.projects.edition import project_memory_policy
+        from core.foundation.auth.capabilities import user_has_capability
+        from core.workspace.projects.edition import project_memory_policy
 
         if not user_has_capability(db, user_id, "can_use_memory"):
             return False, user_id
@@ -123,8 +133,8 @@ def _graph_scope(db: Session, user_id: str, project_id: Optional[str]):
 
 def _list_scope(db: Session, user_id: str, project_id: Optional[str]):
     if project_id:
-        from core.auth.edition import resolve_project_access
-        from core.db.models import Project
+        from core.foundation.auth.edition import resolve_project_access
+        from core.foundation.db.models import Project
 
         project = db.query(Project).filter_by(project_id=project_id, deleted_at=None).first()
         if project is None or resolve_project_access(db, user_id, project).level == "none":
@@ -156,7 +166,9 @@ def _flatten_fact_metadata(item: dict) -> dict:
 
 @router.get("", summary="查询长期记忆列表")
 async def list_memories(
-    project_id: Optional[str] = Query(None, description="若指定，只返回属于该项目 workspace 的记忆"),
+    project_id: Optional[str] = Query(
+        None, description="若指定，只返回属于该项目 workspace 的记忆"
+    ),
     user: UserContext = Depends(get_current_user),
 ):
     if not _jx_settings.memory.enabled:
@@ -172,7 +184,11 @@ async def list_memories(
         filtered = await get_all_memories(scope_user_id, workspace_id=f"project:{project_id}")
     else:
         raw_items = await get_all_memories(scope_user_id)
-        filtered = [it for it in raw_items if ((it.get("metadata") or {}).get("workspace_id") or "default") == "default"]
+        filtered = [
+            it
+            for it in raw_items
+            if ((it.get("metadata") or {}).get("workspace_id") or "default") == "default"
+        ]
     items = [_flatten_fact_metadata(it) for it in filtered]
     return success_response(data={"enabled": True, "items": items, "count": len(items)})
 
@@ -185,14 +201,21 @@ async def remove_all_memories(user: UserContext = Depends(get_current_user)):
 
 
 @router.patch("/profile/field", summary="修改单条档案记忆")
-async def edit_profile_field(body: ProfileFieldRequest, user: UserContext = Depends(get_current_user)):
+async def edit_profile_field(
+    body: ProfileFieldRequest, user: UserContext = Depends(get_current_user)
+):
     from core.memory.outbox import enqueue_profile_edit_job
 
     ctx = MemoryContext(
-        user_id=str(user.user_id), workspace_id=body.workspace_id,
-        write_enabled=True, actor=str(user.user_id), message_id=await _readable_message(body.message_id, user),
+        user_id=str(user.user_id),
+        workspace_id=body.workspace_id,
+        write_enabled=True,
+        actor=str(user.user_id),
+        message_id=await _readable_message(body.message_id, user),
     )
-    job_id = await run_db(enqueue_profile_edit_job, ctx, body.key, body.text, operation_id=body.operation_id)
+    job_id = await run_db(
+        enqueue_profile_edit_job, ctx, body.key, body.text, operation_id=body.operation_id
+    )
     return await _finish_outbox_edit(job_id, {"key": body.key, "text": body.text})
 
 
@@ -203,7 +226,12 @@ async def remove_profile_field(
     message_id: Optional[str] = Query(None),
     user: UserContext = Depends(get_current_user),
 ):
-    ctx = MemoryContext(user_id=str(user.user_id), workspace_id=workspace_id, write_enabled=True, actor=str(user.user_id))
+    ctx = MemoryContext(
+        user_id=str(user.user_id),
+        workspace_id=workspace_id,
+        write_enabled=True,
+        actor=str(user.user_id),
+    )
     return await _finish_delete(await profile_delete_field(ctx, key), key, message_id, user)
 
 
@@ -218,14 +246,18 @@ async def remove_graph_relation(
 
 
 @router.patch("/{memory_id}", summary="修改单条记忆")
-async def edit_memory(memory_id: str, body: MemoryEditRequest, user: UserContext = Depends(get_current_user)):
+async def edit_memory(
+    memory_id: str, body: MemoryEditRequest, user: UserContext = Depends(get_current_user)
+):
     from core.memory.outbox import enqueue_memory_edit_job
 
     ctx = await authorized_memory_context(memory_id, str(user.user_id))
     if ctx is None:
         return error_response(code=40401, message="记忆不存在", status_code=404)
     ctx = replace(ctx, message_id=await _readable_message(body.message_id, user))
-    job_id = await run_db(enqueue_memory_edit_job, ctx, memory_id, body.text, operation_id=body.operation_id)
+    job_id = await run_db(
+        enqueue_memory_edit_job, ctx, memory_id, body.text, operation_id=body.operation_id
+    )
     return await _finish_outbox_edit(job_id, {"id": memory_id, "text": body.text})
 
 
@@ -247,10 +279,15 @@ async def get_profile_memory(
 ):
     enabled = bool(_jx_settings.memory.enabled)
     content = (await profile_get(str(user.user_id), workspace_id) or "") if enabled else ""
-    return success_response(data={
-        "enabled": enabled, "workspace_id": workspace_id, "content_md": content,
-        "length": len(content), "max_chars": _jx_settings.memory.profile_max_chars,
-    })
+    return success_response(
+        data={
+            "enabled": enabled,
+            "workspace_id": workspace_id,
+            "content_md": content,
+            "length": len(content),
+            "max_chars": _jx_settings.memory.profile_max_chars,
+        }
+    )
 
 
 @router.get("/audit", summary="查询记忆审计记录")
@@ -258,12 +295,14 @@ def list_memory_audit(
     user: UserContext = Depends(get_current_user),
     db: Session = Depends(get_db),
     limit: int = Query(50, ge=1, le=500, description="返回行数上限"),
-    action: str | None = Query(None, description="按 action 过滤：read/write/update/delete/write_rejected/forget"),
+    action: str | None = Query(
+        None, description="按 action 过滤：read/write/update/delete/write_rejected/forget"
+    ),
     layer: str | None = Query(None, description="按 layer 过滤：L1/L2/L3/session"),
 ):
     if not _jx_settings.memory.audit_enabled:
         return success_response(data={"enabled": False, "items": [], "count": 0})
-    from core.db.models import MemoryAudit
+    from core.foundation.db.models import MemoryAudit
 
     q = db.query(MemoryAudit).filter(MemoryAudit.user_id == str(user.user_id))
     if action:
@@ -272,10 +311,17 @@ def list_memory_audit(
         q = q.filter(MemoryAudit.layer == layer)
     items = [
         {
-            "id": r.id, "ts": r.ts.isoformat() if r.ts else None, "actor": r.actor, "action": r.action,
-            "layer": r.layer, "memory_id": r.memory_id, "workspace_id": r.workspace_id,
-            "chat_id": r.chat_id, "confidentiality": r.confidentiality,
-            "content_hash": r.content_hash, "reason": r.reason,
+            "id": r.id,
+            "ts": r.ts.isoformat() if r.ts else None,
+            "actor": r.actor,
+            "action": r.action,
+            "layer": r.layer,
+            "memory_id": r.memory_id,
+            "workspace_id": r.workspace_id,
+            "chat_id": r.chat_id,
+            "confidentiality": r.confidentiality,
+            "content_hash": r.content_hash,
+            "reason": r.reason,
         }
         for r in q.order_by(MemoryAudit.ts.desc()).limit(limit).all()
     ]
@@ -294,6 +340,8 @@ async def get_memory_graph(
     if not ws_enabled:
         return success_response(data={"enabled": False, "relations": [], "count": 0})
     relations = await list_graph_relations(
-        scope_user_id, workspace_id=f"project:{project_id}" if project_id else "default", limit=limit,
+        scope_user_id,
+        workspace_id=f"project:{project_id}" if project_id else "default",
+        limit=limit,
     )
     return success_response(data={"enabled": True, "relations": relations, "count": len(relations)})

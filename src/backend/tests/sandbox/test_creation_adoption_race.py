@@ -8,10 +8,10 @@ from unittest.mock import AsyncMock
 import pytest
 from opensandbox import Sandbox
 
-import core.sandbox.sessions.registry as session_registry
-from core.sandbox.errors import SandboxConnectError
-from core.sandbox.providers.opensandbox.provider import OpenSandboxProvider
-from core.sandbox.providers.opensandbox.volumes import _pool_metadata
+import core.workspace.sandbox.sessions.registry as session_registry
+from core.workspace.sandbox.errors import SandboxConnectError
+from core.workspace.sandbox.providers.opensandbox.provider import OpenSandboxProvider
+from core.workspace.sandbox.providers.opensandbox.instances.creation import pool_metadata
 from tests.sandbox.provider_test_support import controller_config
 
 
@@ -54,7 +54,7 @@ def test_creator_refuses_delivery_when_tracking_ownership_is_elsewhere(monkeypat
 
 
 OWN = {"hugagent-owner": "backend"}
-JUPYTER = _pool_metadata("jupyter", user_id="u1")
+JUPYTER = pool_metadata("jupyter", user_id="u1")
 
 
 @pytest.mark.parametrize(
@@ -64,7 +64,7 @@ JUPYTER = _pool_metadata("jupyter", user_id="u1")
         pytest.param("Running", JUPYTER, "session", None, "skipped_bound", id="bound"),
         pytest.param("Running", JUPYTER, None, TimeoutError("busy"), None, id="connect-timeout"),
         pytest.param(
-            "Running", _pool_metadata("light"), None, None, "killed_invalid", id="retired-light-pool"
+            "Running", pool_metadata("light"), None, None, "killed_invalid", id="retired-light-pool"
         ),
         # Without a pool kind the running case enters the invalid-metadata cleanup branch.
         pytest.param("Running", OWN, "worker", None, None, id="tracked-elsewhere"),

@@ -8,7 +8,7 @@ depends_on = None
 
 
 def upgrade() -> None:
-    from core.db.data_repair import remove_desktop_site_prompt_parts
+    from core.foundation.db.upgrades.data_repair import remove_desktop_site_prompt_parts
 
     remove_desktop_site_prompt_parts(op.get_bind())
 

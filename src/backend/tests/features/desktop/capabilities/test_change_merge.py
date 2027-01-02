@@ -1,6 +1,6 @@
 import pytest
 from features.desktop.capabilities.change_merge import plan, resolve, sensitive_paths, validate_files
-from core.harness.capability_errors import CapabilityError
+from core.foundation.harness.capability_errors import CapabilityError
 
 
 def test_disjoint_changes_merge_and_keep_outputs():

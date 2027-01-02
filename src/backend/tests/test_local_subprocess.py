@@ -3,7 +3,7 @@
 import os
 from types import SimpleNamespace
 
-import core.infra.local_runtime.startup as startup
+from core.foundation.infra.local_runtime import processes, readiness, startup, supervisor as supervision
 import pytest
 import io
 import tarfile
@@ -25,6 +25,11 @@ def _local_settings(runner_url: str = "http://127.0.0.1:32202", *, is_local: boo
     )
 
 
+def _use_settings(monkeypatch, settings):
+    for module in (startup, processes, readiness):
+        monkeypatch.setattr(module, "settings", settings)
+
+
 def _port_seq(*values, default=True):
     it = iter(values)
 
@@ -39,10 +44,10 @@ def test_child_env_binds_local_mcp_to_loopback(monkeypatch):
     monkeypatch.delenv("MCP_BIND_HOST", raising=False)
     inherited = os.pathsep.join(["/existing/one", "/existing/two"])
     monkeypatch.setenv("PYTHONPATH", inherited)
-    env = startup._child_env()
+    env = supervision.child_env()
     assert env["MCP_HOST"] == "127.0.0.1" and env["MCP_BIND_HOST"] == "127.0.0.1"
     pythonpath = env["PYTHONPATH"].split(os.pathsep)
-    assert pythonpath[0] == startup._BACKEND_DIR and pythonpath[1:] == inherited.split(os.pathsep)
+    assert pythonpath[0] == supervision._BACKEND_DIR and pythonpath[1:] == inherited.split(os.pathsep)
 
 
 @pytest.mark.asyncio
@@ -60,12 +65,12 @@ async def test_local_start_waits_for_ports_and_verifies_plugin_tools(monkeypatch
         calls.append(("verify", dict(ports)))
 
     ready = _port_seq(False, True, True, True)
-    monkeypatch.setattr(startup, "settings", _local_settings())
-    monkeypatch.setattr(startup, "_spawn", fake_spawn)
-    monkeypatch.setattr(startup, "_wait_for_mcp_ports", fake_wait)
+    _use_settings(monkeypatch, _local_settings())
+    monkeypatch.setattr(startup.supervisor, "spawn", fake_spawn)
+    monkeypatch.setattr(readiness, "wait_for_mcp_ports", fake_wait)
     monkeypatch.setattr(startup, "_verify_required_plugin_tools", fake_verify)
-    monkeypatch.setattr(startup, "_tcp_port_ready", ready)
-    monkeypatch.setattr(startup, "_http_port_ready", ready)
+    monkeypatch.setattr(readiness, "tcp_port_ready", ready)
+    monkeypatch.setattr(readiness, "http_port_ready", ready)
 
     await startup.start_local_sidecars()
     assert [c[1] for c in calls if c[0] == "spawn"] == ["mcp_launcher", "script_runner"]
@@ -82,24 +87,24 @@ async def test_required_plugin_tool_contract_rejects_missing_registration():
 
 
 def test_script_runner_port_requires_loopback_url(monkeypatch):
-    monkeypatch.setattr(startup, "settings", _local_settings())
-    assert startup._script_runner_port() == 32202
+    _use_settings(monkeypatch, _local_settings())
+    assert readiness.script_runner_port() == 32202
     for invalid_url in ("http://runner.example:32202", "https://127.0.0.1:32202", "http://[::1]:32202"):
-        startup.settings.sandbox.runner_url = invalid_url
+        readiness.settings.sandbox.runner_url = invalid_url
         with pytest.raises(RuntimeError, match="loopback"):
-            startup._script_runner_port()
+            readiness.script_runner_port()
 
 
 def test_packaged_install_root_detected(monkeypatch):
     monkeypatch.setattr(
-        startup.sys, "executable",
+        processes.sys, "executable",
         "/Users/u/Library/Application Support/cn.x.desktop/local-server/releases/abc/venv/bin/python",
     )
-    assert startup._packaged_install_root() == "/Users/u/Library/Application Support/cn.x.desktop/local-server"
+    assert processes.packaged_install_root() == "/Users/u/Library/Application Support/cn.x.desktop/local-server"
 
 
 def test_find_stale_sidecar_pids_matches_only_own_install():
-    runner_module = "core.sandbox.runner.server:app"
+    runner_module = "core.workspace.sandbox.runner.server:app"
     root = "/Users/u/AS/cn.x.desktop/local-server"
     ps = "\n".join([
         f"  100 {root}/releases/a/venv/bin/python -m uvicorn {runner_module} --host 127.0.0.1 --port 8900",
@@ -110,8 +115,8 @@ def test_find_stale_sidecar_pids_matches_only_own_install():
         f"  105 /bin/bash -c 'echo {runner_module}'",
         "  garbage line",
     ])
-    assert startup._find_stale_sidecar_pids(ps, root_marker=root, my_pid=999) == [100, 101, 102]
-    assert startup._find_stale_sidecar_pids(ps, root_marker=root, my_pid=101) == [100, 102]
+    assert processes.find_stale_sidecar_pids(ps, root_marker=root, my_pid=999) == [100, 101, 102]
+    assert processes.find_stale_sidecar_pids(ps, root_marker=root, my_pid=101) == [100, 102]
 
 
 @pytest.mark.asyncio
@@ -119,17 +124,17 @@ async def test_start_fails_fast_when_runner_port_is_occupied(monkeypatch):
     async def noop(*_a, **_k): return None
     async def fake_spawn(label, argv): return _DummyProcess()
 
-    monkeypatch.setattr(startup, "settings", _local_settings())
-    monkeypatch.setattr(startup, "_spawn", fake_spawn)
-    monkeypatch.setattr(startup, "_reap_stale_sidecars", noop)
-    monkeypatch.setattr(startup, "_tcp_port_ready", _port_seq(True))
-    monkeypatch.setattr(startup, "stop_local_sidecars", noop)
+    _use_settings(monkeypatch, _local_settings())
+    monkeypatch.setattr(startup.supervisor, "spawn", fake_spawn)
+    monkeypatch.setattr(processes, "reap_stale_sidecars", noop)
+    monkeypatch.setattr(readiness, "tcp_port_ready", _port_seq(True))
+    monkeypatch.setattr(startup.supervisor, "stop", noop)
     with pytest.raises(RuntimeError, match="32202"):
         await startup.start_local_sidecars()
 
 
 def test_stale_sidecar_match_folds_case_for_windows_paths():
-    runner_module = "core.sandbox.runner.server:app"
+    runner_module = "core.workspace.sandbox.runner.server:app"
     root = r"C:\Users\Aaron\AppData\Local\com.hugagent.desktop\local-server"
     table = "\n".join([
         rf"1200 c:\users\aaron\appdata\local\com.hugagent.desktop\local-server\r\p\x\python\python.exe -m uvicorn {runner_module} --port 32202",
@@ -137,8 +142,8 @@ def test_stale_sidecar_match_folds_case_for_windows_paths():
         rf"1202 C:\Users\Aaron\AppData\Local\cn.hugagent.agent.desktop\local-server\r\p\x\python\python.exe -m uvicorn {runner_module} --port 8900",
         r"1203 C:\Users\Aaron\AppData\Local\com.hugagent.desktop\local-server\r\p\x\python\python.exe cli.py serve --port 32201",
     ])
-    assert startup._find_stale_sidecar_pids(table, root_marker=root, my_pid=1203) == [1201]
-    assert startup._find_stale_sidecar_pids(table, root_marker=root, my_pid=1203, fold_case=True) == [1200, 1201]
+    assert processes.find_stale_sidecar_pids(table, root_marker=root, my_pid=1203) == [1201]
+    assert processes.find_stale_sidecar_pids(table, root_marker=root, my_pid=1203, fold_case=True) == [1200, 1201]
 
 
 def test_listener_pid_from_netstat_picks_the_listening_socket():
@@ -148,25 +153,26 @@ def test_listener_pid_from_netstat_picks_the_listening_socket():
         "  TCP    127.0.0.1:32202        0.0.0.0:0              LISTENING       30400",
         "  TCP    0.0.0.0:322020         0.0.0.0:0              LISTENING       7",
     ])
-    assert startup._listener_pid_from_netstat(output, 32202) == 30400
-    assert startup._listener_pid_from_netstat(output, 32201) is None
+    assert processes.listener_pid_from_netstat(output, 32202) == 30400
+    assert processes.listener_pid_from_netstat(output, 32201) is None
 
 
 @pytest.mark.asyncio
 async def test_windows_reap_terminates_stale_trees_before_starting(monkeypatch):
     killed = []
-    tables = iter([r"77 C:\app\local-server\r\p\x\python\python.exe -m uvicorn core.sandbox.runner.server:app --port 32202", ""])
+    tables = iter([r"77 C:\app\local-server\r\p\x\python\python.exe -m uvicorn core.workspace.sandbox.runner.server:app --port 32202", ""])
 
     async def fake_table(): return next(tables)
     async def fake_kill(pids): killed.extend(pids)
 
-    monkeypatch.setattr(startup.os, "name", "nt")
-    monkeypatch.setattr(startup, "_packaged_install_root", lambda: r"C:\app\local-server")
-    monkeypatch.setattr(startup, "_process_table", fake_table)
-    monkeypatch.setattr(startup, "_terminate_process_trees", fake_kill)
-    monkeypatch.setattr(startup, "_tcp_port_ready", _port_seq(True, False))
-    monkeypatch.setattr(startup, "settings", _local_settings())
-    await startup._reap_stale_sidecars()
+    monkeypatch.setattr(processes, "packaged_install_root", lambda: r"C:\app\local-server")
+    monkeypatch.setattr(processes, "process_table", fake_table)
+    monkeypatch.setattr(processes, "terminate_process_trees", fake_kill)
+    monkeypatch.setattr(readiness, "tcp_port_ready", _port_seq(True, False))
+    _use_settings(monkeypatch, _local_settings())
+    with monkeypatch.context() as windows:  # pytest itself cannot report a failure as "nt"
+        windows.setattr(processes.os, "name", "nt")
+        await processes.reap_stale_sidecars()
     assert killed == [77]
 
 
@@ -176,10 +182,12 @@ async def test_windows_stop_terminates_whole_sidecar_tree(monkeypatch):
 
     async def fake_kill(pids): killed.extend(pids)
 
-    monkeypatch.setattr(startup.os, "name", "nt")
-    monkeypatch.setattr(startup, "_terminate_process_trees", fake_kill)
-    monkeypatch.setattr(startup, "_PROCS", [("script_runner", _DummyProcess(4242))])
-    await startup.stop_local_sidecars()
+    monkeypatch.setattr(processes, "terminate_process_trees", fake_kill)
+    supervisor = supervision.SidecarSupervisor()
+    supervisor.procs.append(("script_runner", _DummyProcess(4242)))
+    with monkeypatch.context() as windows:  # pytest itself cannot report a failure as "nt"
+        windows.setattr(processes.os, "name", "nt")
+        await supervisor.stop()
     assert killed == [4242]
 
 
@@ -195,23 +203,23 @@ async def test_cloud_tools_mode_starts_only_the_script_runner(monkeypatch):
     async def fail_wait(*_a, **_k): raise AssertionError("MCP ports must not be awaited in cloud-tools mode")
 
     ready = _port_seq(False, True)
-    monkeypatch.setattr(startup, "_cloud_serves_tools", lambda: True)
-    monkeypatch.setattr(startup, "_reap_stale_sidecars", fake_reap)
-    monkeypatch.setattr(startup, "_spawn", fake_spawn)
-    monkeypatch.setattr(startup, "_wait_for_mcp_ports", fail_wait)
+    monkeypatch.setattr(startup, "cloud_serves_tools", lambda: True)
+    monkeypatch.setattr(processes, "reap_stale_sidecars", fake_reap)
+    monkeypatch.setattr(startup.supervisor, "spawn", fake_spawn)
+    monkeypatch.setattr(readiness, "wait_for_mcp_ports", fail_wait)
     monkeypatch.setattr(startup, "_verify_required_plugin_tools", fail_wait)
-    monkeypatch.setattr(startup, "_tcp_port_ready", ready)
-    monkeypatch.setattr(startup, "_http_port_ready", ready)
-    monkeypatch.setattr(startup, "_start_watchdog", lambda: calls.append(("watchdog",)))
-    monkeypatch.setattr(startup, "_PROCS", [])
-    monkeypatch.setattr(startup, "settings", _local_settings())
+    monkeypatch.setattr(readiness, "tcp_port_ready", ready)
+    monkeypatch.setattr(readiness, "http_port_ready", ready)
+    monkeypatch.setattr(startup.supervisor, "start_watchdog", lambda: calls.append(("watchdog",)))
+    monkeypatch.setattr(startup.supervisor, "procs", [])
+    _use_settings(monkeypatch, _local_settings())
     await startup.start_local_sidecars()
     assert [c[1] for c in calls if c[0] == "spawn"] == ["script_runner"] and ("watchdog",) in calls
 
 
 @pytest.mark.asyncio
 async def test_local_site_pack_uses_portable_python_archive(monkeypatch):
-    import core.sandbox as sandbox
+    import core.workspace.sandbox as sandbox
     from features.sites import packaging as site_packaging
 
     archive = io.BytesIO()

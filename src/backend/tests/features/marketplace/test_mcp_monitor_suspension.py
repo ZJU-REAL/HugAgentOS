@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import pytest
-from core.db.models import AdminMcpServer
-from core.infra.exceptions import BadRequestError
-from core.infra.time import utc_now
+from core.foundation.db.models import AdminMcpServer
+from core.foundation.infra.exceptions import BadRequestError
+from core.foundation.infra.time import utc_now
 from features.marketplace import (
     mcp_administration, mcp_catalog, mcp_curated, mcp_monitor, mcp_revalidation, mcp_submissions,
 )

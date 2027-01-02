@@ -2,7 +2,7 @@
 
 
 import pytest
-from core.db.models import AdminMcpServer, ContentBlock, InstalledPlugin
+from core.foundation.db.models import AdminMcpServer, ContentBlock, InstalledPlugin
 from core.capabilities.plugins import management as plugin_service
 from core.capabilities.constants import DEFAULT_BOOTSTRAP_MARKER_ID
 
@@ -11,7 +11,7 @@ from core.capabilities.constants import DEFAULT_BOOTSTRAP_MARKER_ID
 def isolated_catalog_caches():
     # Each test uses a fresh DB; process-wide catalog snapshots must not leak
     # from earlier API/plugin tests into this bootstrap contract.
-    from core.capabilities.catalog.runtime import invalidate_runtime_catalog_cache
+    from core.capabilities.catalog.public_catalog import invalidate_runtime_catalog_cache
     from core.capabilities.catalog.resolver import invalidate_capability_cache
 
     invalidate_runtime_catalog_cache()

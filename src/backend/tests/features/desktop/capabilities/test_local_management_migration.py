@@ -3,8 +3,8 @@
 import json
 import pytest
 from features.desktop.capabilities import registry
-from core.db.engine import Base
-from core.db.models import AdminSkill, AdminMcpServer, InstalledPlugin, ContentBlock
+from core.foundation.db.engine import Base
+from core.foundation.db.models import AdminSkill, AdminMcpServer, InstalledPlugin, ContentBlock
 from features.desktop.local.plugins import legacy_migration as migration
 from features.desktop.local import management_migration as skill_migration
 from tests.db_support import share_factory
@@ -14,7 +14,7 @@ from tests.db_support import share_factory
 def legacy(index_db, caps_root, monkeypatch):
     Base.metadata.create_all(index_db.kw["bind"])
     share_factory(monkeypatch, index_db)
-    monkeypatch.setattr('core.capabilities.mcp.service.SessionLocal', index_db)
+    monkeypatch.setattr('core.capabilities.mcp.configured_servers.SessionLocal', index_db)
     monkeypatch.setattr('features.desktop.capabilities.device_catalog.active', lambda: False)
     monkeypatch.setattr('features.desktop.capabilities.skill_account.account_authorized_for', lambda _: False)
     return index_db
@@ -23,7 +23,7 @@ def legacy(index_db, caps_root, monkeypatch):
 @pytest.mark.parametrize("projected", [False, True])
 def test_old_local_manager_upgrades_and_remains_usable(legacy, projected):
     from core.capabilities.plugins.packaging.sources import make_server_id as _make_server_id
-    from core.config.settings import settings
+    from core.foundation.config.settings import settings
     from extensions.mcp_servers._ports import PORTS
 
     with legacy() as db:
@@ -59,7 +59,7 @@ def test_old_local_manager_upgrades_and_remains_usable(legacy, projected):
         assert not db.query(InstalledPlugin).count()
         assert not db.query(AdminSkill).count()
         backup = db.query(ContentBlock).filter(ContentBlock.id.like("local-plugin-v1:%")).one()
-        from core.infra.crypto import decrypt_secret
+        from core.foundation.infra.crypto import decrypt_secret
 
         restored = json.loads(decrypt_secret(backup.payload["encrypted"]))
         assert restored["skills"][0]["skill_content"].endswith("Body")

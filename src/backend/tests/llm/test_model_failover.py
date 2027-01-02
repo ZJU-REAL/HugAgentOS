@@ -144,7 +144,7 @@ async def test_fallback_does_not_leak_into_other_runs():
 async def test_with_failover_switches_end_to_end(monkeypatch):
     primary_cfg, backup = _cfg("deepseek"), _Candidate("backup", ("stream", ["接住了"]))
     monkeypatch.setattr("core.models.config.ModelConfigService.get_instance", lambda: SimpleNamespace(resolve_failover_chain=lambda p: [primary_cfg, _cfg("backup")]))
-    monkeypatch.setattr("core.models.chat_models.build_model_for_mode", lambda cfg, **kw: backup)
+    monkeypatch.setattr("core.models.failover.build_model_for_mode", lambda cfg, **kw: backup)
     model = failover.with_failover(_Candidate("deepseek", ("raise", _status(402))), primary_cfg, mode="medium")
     assert isinstance(model, FailoverChatModel) and await _drain(model) == ["接住了"]
 

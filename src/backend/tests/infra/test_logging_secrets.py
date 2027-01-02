@@ -6,14 +6,12 @@ import sys
 import pytest
 
 
-@pytest.mark.parametrize("mode", ["development", "production", "fallback"])
+@pytest.mark.parametrize("mode", ["development", "production"])
 def test_transport_logs_and_exceptions_do_not_emit_credentials(mode, tmp_path):
     script = r'''
 import logging
-from core.infra import logging as config
+from core.foundation.infra import logging as config
 config.is_production = lambda: MODE == "production"
-if MODE == "fallback":
-    config.STRUCTLOG_AVAILABLE = False
 config.setup_logging()
 url = "https://user:SYNTHETIC_PASSWORD@example.invalid/mcp?custom=SYNTHETIC_QUERY#SYNTHETIC_FRAGMENT"
 for name in ("httpx2", "httpcore2", "mcp.client.streamable_http"):
@@ -50,8 +48,8 @@ def test_real_mcp_transport_logs_hide_url_query_credentials():
     script = r'''
 import asyncio, json, logging, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from core.infra.logging import setup_logging
-from core.llm.mcp.lifetime import discover
+from core.foundation.infra.logging import setup_logging
+from core.agent.mcp.lifetime import discover
 setup_logging()
 for name in ("httpx2", "httpcore2", "mcp.client"):
     logging.getLogger(name).setLevel(logging.DEBUG)

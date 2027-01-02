@@ -1,83 +1,99 @@
-"""Durable memory outbox: per-kind memory effects and checkpointing."""
+"""Durable memory outbox: what each kind of job does.
+
+A finished turn is a ``pipeline`` job: it extracts, then admits one ``candidate`` job per kind of
+memory found, in the transaction that keeps the extraction. A ``candidate`` stores its memories;
+``settlement``, admitted when all of a turn's jobs ended, writes what the turn card shows.
+"""
+
 from __future__ import annotations
 
 import uuid
 from dataclasses import replace
-from typing import Any, Optional, cast
+from typing import Any
 
-from core.db.models import MemoryOutbox
-from core.db.threads import run_db
+from core.foundation.db.models import MemoryOutbox
+from core.foundation.db.threads import run_db
+from core.foundation.infra.hashing import stable_json_hash
+from core.foundation.infra.time import utc_now
+from core.memory.access import authorized_memory_context
 from core.memory.context import MemoryContext
-from core.memory.extractors.router import ExtractorType
 from core.memory.outbox import common
+from core.memory.outbox.settlement_port import memory_settlement
+from core.memory.profile import service as profile
+from core.memory.sanitizer import sanitize
+from core.memory.vector import entries
+from core.memory.writing.gate import MemoryGateUnavailable, llm_write_gate
+from core.memory.writing.router import (
+    ExtractorType,
+    classify_conversation,
+    run_extractors_with_timeout,
+)
+from core.memory.writing.trajectory import load_recent_trajectory
+from core.memory.writing.writers import write_layered
+
+_LAYER_BY_EXTRACTOR = {
+    ExtractorType.IDENTITY: "L1:identity",
+    ExtractorType.PREFERENCE: "L1:preference",
+    ExtractorType.PROCEDURAL: "L2:procedural",
+    ExtractorType.GRAPH: "L3:graph",
+    ExtractorType.TASK: "session:task",
+}
 
 
 async def _update_settlement_entry(ctx: MemoryContext, target_id: str, text: str) -> None:
     if ctx.message_id:
-        from core.memory.settlement_port import memory_settlement
-
         await run_db(memory_settlement().update_entry_text, ctx.message_id, target_id, text)
 
 
-async def _extract_candidates(payload: dict[str, Any]) -> dict[ExtractorType, Optional[dict]]:
-    from core.memory.extractors.gate import MemoryGateUnavailable, llm_write_gate
-    from core.memory.extractors.router import classify_conversation, run_extractors_with_timeout
-    from core.memory.trajectory import load_recent_trajectory
-
-    ctx = common._context_from_payload(payload["ctx"])
+async def _extract_candidates(payload: dict[str, Any]) -> dict[ExtractorType, dict]:
+    cfg = common.settings.memory
+    ctx = common.context_from_payload(payload["ctx"])
     user_message = str(payload.get("user_message") or "")
     assistant_message = str(payload.get("assistant_message") or "")
     classes = classify_conversation(user_message, assistant_message)
     trajectory = await load_recent_trajectory(ctx, user_message, assistant_message)
     if trajectory.verified_correction:
         classes.add(ExtractorType.PROCEDURAL)
-    if not classes:
-        return {}
-    if common.settings.memory.llm_gate_enabled:
+    if classes and cfg.llm_gate_enabled:
         try:
             classes = await llm_write_gate(
                 user_message,
                 assistant_message,
                 classes,
-                timeout_s=common.settings.memory.gate_timeout_s,
-                recent_trajectory=trajectory.transcript,
-                verified_correction=trajectory.verified_correction,
+                timeout_s=cfg.gate_timeout_s,
+                trajectory=trajectory,
             )
         except MemoryGateUnavailable as exc:
             raise common.RetryableMemoryError(str(exc)) from exc
     if not classes:
         return {}
-    return cast(
-        dict[ExtractorType, dict[str, Any] | None],
-        await run_extractors_with_timeout(
-            classes=classes,
-            user_message=user_message,
-            assistant_message=assistant_message,
-            ctx=ctx,
-            timeout_s=common.settings.memory.extract_timeout_s,
-            recent_trajectory=trajectory.transcript,
-            verified_correction=trajectory.verified_correction,
-            strict=True,
-        ),
+    return await run_extractors_with_timeout(
+        classes,
+        user_message,
+        assistant_message,
+        timeout_s=cfg.extract_timeout_s,
+        trajectory=trajectory,
     )
 
 
-async def _write_candidate(extractor: ExtractorType, data: dict[str, Any], ctx: MemoryContext) -> list[dict]:
-    from core.memory.extractors.writers import write_layered
-
-    return cast(list[dict[str, Any]], await write_layered({extractor: data}, ctx, strict=True))
+async def _write_candidate(
+    extractor: ExtractorType, data: dict[str, Any], ctx: MemoryContext
+) -> list[dict]:
+    return await write_layered({extractor: data}, ctx)
 
 
 def _checkpoint_pipeline_candidates(
     row: MemoryOutbox, ctx: MemoryContext, candidates: list[dict[str, Any]]
 ) -> list[str]:
     """Atomically persist extraction output and every child admission."""
-    now = common._utcnow()
+    now = utc_now()
     child_ids: list[str] = []
     with common.SessionLocal() as db:
         pipeline = (
             db.query(MemoryOutbox)
-            .filter_by(id=row.id, status="processing", lease_owner=row.lease_owner, job_kind="pipeline")
+            .filter_by(
+                id=row.id, status="processing", lease_owner=row.lease_owner, job_kind="pipeline"
+            )
             .first()
         )
         if pipeline is None:
@@ -86,7 +102,7 @@ def _checkpoint_pipeline_candidates(
         if isinstance(durable_candidates, list):
             candidates = durable_candidates
 
-        ctx_payload = common._context_payload(ctx)
+        ctx_payload = common.context_payload(ctx)
         for candidate in candidates:
             try:
                 extractor = ExtractorType(str(candidate["extractor"]))
@@ -95,29 +111,33 @@ def _checkpoint_pipeline_candidates(
             data = candidate.get("data")
             if not isinstance(data, dict) or not data:
                 continue
-            layer = common._LAYER_BY_EXTRACTOR[extractor]
-            candidate_hash = common._stable_hash({"extractor": extractor.value, "data": data})
+            layer = _LAYER_BY_EXTRACTOR[extractor]
+            candidate_hash = stable_json_hash({"extractor": extractor.value, "data": data})
             existing = (
                 db.query(MemoryOutbox.id)
-                .filter_by(message_id=pipeline.message_id, layer=layer, candidate_hash=candidate_hash)
+                .filter_by(
+                    message_id=pipeline.message_id, layer=layer, candidate_hash=candidate_hash
+                )
                 .first()
             )
             if existing is not None:
                 child_ids.append(str(existing[0]))
                 continue
             child_id = f"mout_{uuid.uuid4().hex[:24]}"
-            db.add(MemoryOutbox(
-                id=child_id,
-                parent_id=pipeline.id,
-                message_id=pipeline.message_id,
-                scope_key=pipeline.scope_key,
-                job_kind="candidate",
-                layer=layer,
-                candidate_hash=candidate_hash,
-                payload_json={"ctx": ctx_payload, "extractor": extractor.value, "data": data},
-                status="pending",
-                next_attempt_at=now,
-            ))
+            db.add(
+                MemoryOutbox(
+                    id=child_id,
+                    parent_id=pipeline.id,
+                    message_id=pipeline.message_id,
+                    scope_key=pipeline.scope_key,
+                    job_kind="candidate",
+                    layer=layer,
+                    candidate_hash=candidate_hash,
+                    payload_json={"ctx": ctx_payload, "extractor": extractor.value, "data": data},
+                    status="pending",
+                    next_attempt_at=now,
+                )
+            )
             child_ids.append(child_id)
 
         pipeline.result_json = {"extracted_candidates": candidates, "candidate_job_ids": child_ids}
@@ -126,9 +146,16 @@ def _checkpoint_pipeline_candidates(
     return child_ids
 
 
-async def _process_pipeline(row: MemoryOutbox) -> dict[str, Any]:
+def _job_context(row: MemoryOutbox) -> tuple[MemoryContext, dict[str, Any]]:
+    """Whose job it is and its payload; writes made for the job carry its id as their receipt."""
     payload = dict(row.payload_json or {})
-    ctx = common._context_from_payload(payload.get("ctx") or {})
+    ctx = common.context_from_payload(payload.get("ctx") or {})
+    return replace(ctx, effect_id=row.id), payload
+
+
+async def process_pipeline(row: MemoryOutbox) -> dict[str, Any]:
+    payload = dict(row.payload_json or {})
+    ctx = common.context_from_payload(payload.get("ctx") or {})
     candidates = dict(row.result_json or {}).get("extracted_candidates")
     if not isinstance(candidates, list):
         results = await _extract_candidates(payload)
@@ -141,25 +168,20 @@ async def _process_pipeline(row: MemoryOutbox) -> dict[str, Any]:
     return {"candidate_job_ids": child_ids}
 
 
-async def _process_candidate(row: MemoryOutbox) -> list[dict]:
-    payload = dict(row.payload_json or {})
-    ctx = replace(common._context_from_payload(payload.get("ctx") or {}), effect_id=row.id)
-    return await _write_candidate(ExtractorType(str(payload["extractor"])), payload.get("data") or {}, ctx)
+async def process_candidate(row: MemoryOutbox) -> list[dict]:
+    ctx, payload = _job_context(row)
+    return await _write_candidate(
+        ExtractorType(str(payload["extractor"])), payload.get("data") or {}, ctx
+    )
 
 
-async def _process_profile_compact(row: MemoryOutbox) -> dict[str, bool]:
-    from core.memory.profile import compact
-
-    ctx = replace(common._context_from_payload(dict(row.payload_json or {}).get("ctx") or {}), effect_id=row.id)
-    return {"compacted": await compact(ctx, strict=True)}
+async def process_profile_compact(row: MemoryOutbox) -> dict[str, bool]:
+    ctx, _payload = _job_context(row)
+    return {"compacted": await profile.compact(ctx)}
 
 
-async def _process_profile_edit(row: MemoryOutbox) -> dict[str, Any]:
-    from core.memory.profile import upsert_fields
-    from core.memory.sanitizer import sanitize
-
-    payload = dict(row.payload_json or {})
-    ctx = replace(common._context_from_payload(payload.get("ctx") or {}), effect_id=row.id)
+async def process_profile_edit(row: MemoryOutbox) -> dict[str, Any]:
+    ctx, payload = _job_context(row)
     key, text = str(payload.get("key") or ""), str(payload.get("text") or "")
     if not key or not text:
         raise ValueError("profile edit requires key and text")
@@ -167,23 +189,19 @@ async def _process_profile_edit(row: MemoryOutbox) -> dict[str, Any]:
     if sanitized.reject:
         raise ValueError("profile edit rejected by memory sanitizer")
     text = sanitized.text
-    applied = await upsert_fields(ctx, [(key, text, "user_edit")], strict=True)
+    applied = await profile.upsert_fields(ctx, [(key, text, "user_edit")])
     await _update_settlement_entry(ctx, key, text)
     return {"key": key, "text": text, "applied": applied}
 
 
-async def _process_memory_edit(row: MemoryOutbox) -> dict[str, Any]:
-    from core.memory.access import authorized_memory_context
-    from core.memory.service import update_memory
-
-    payload = dict(row.payload_json or {})
+async def process_memory_edit(row: MemoryOutbox) -> dict[str, Any]:
+    ctx, payload = _job_context(row)
     memory_id, text = str(payload.get("memory_id") or ""), str(payload.get("text") or "")
     if not memory_id or not text:
         raise ValueError("memory edit requires memory_id and text")
-    ctx = common._context_from_payload(payload.get("ctx") or {})
     if await authorized_memory_context(memory_id, ctx.effective_actor) is None:
         raise ValueError("memory not found for actor")
-    await update_memory(memory_id, text, strict=True)
+    await entries.update_memory(memory_id, text)
     await _update_settlement_entry(ctx, memory_id, text)
     return {"id": memory_id, "text": text}
 
@@ -201,20 +219,20 @@ def _settlement_facts(message_id: str) -> tuple[list[dict], bool]:
         return items, failed
 
 
-def _report_settlement(
-    message_id: str, items: Optional[list[dict]] = None, failed: bool = False
-) -> dict[str, Any]:
-    from core.memory.settlement_port import memory_settlement
-
+def _report_settlement(message_id: str, *, items: list[dict], failed: bool) -> dict[str, Any]:
     return memory_settlement().build_summary(
-        message_id, session_factory=common.SessionLocal, items=list(items or []), failed=failed
+        message_id, session_factory=common.SessionLocal, items=items, failed=failed
     )
 
 
 def _settle(message_id: str) -> dict[str, Any]:
     items, failed = _settlement_facts(message_id)
-    return {"items": items, "failed": failed, "summary": _report_settlement(message_id, items=items, failed=failed)}
+    return {
+        "items": items,
+        "failed": failed,
+        "summary": _report_settlement(message_id, items=items, failed=failed),
+    }
 
 
-async def _process_settlement(row: MemoryOutbox) -> dict[str, Any]:
+async def process_settlement(row: MemoryOutbox) -> dict[str, Any]:
     return await run_db(_settle, row.message_id)

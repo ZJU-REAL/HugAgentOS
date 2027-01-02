@@ -7,8 +7,8 @@ import pytest
 from sqlalchemy.orm import Session
 
 from api.routes.files import router
-from core.db.models import Artifact
-from core.files.storage.local import LocalStorageBackend
+from core.foundation.db.models import Artifact
+from core.workspace.files.storage.local import LocalStorageBackend
 from tests.db_support import memory_engine
 from tests.http_support import make_api_client, make_user
 
@@ -19,7 +19,7 @@ def archive_client(tmp_path, monkeypatch):
     db = Session(engine)
     monkeypatch.setenv("STORAGE_PATH", str(tmp_path / "storage"))
     storage = LocalStorageBackend()
-    monkeypatch.setattr('core.files.storage.get_storage', lambda: storage)
+    monkeypatch.setattr('core.workspace.files.storage.get_storage', lambda: storage)
     monkeypatch.setattr("api.routes.file_archive.get_storage", lambda: storage)
     client = make_api_client(router, db_session=db, user=make_user('owner', 'Owner'), monkeypatch=monkeypatch)
 

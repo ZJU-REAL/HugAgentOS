@@ -1,6 +1,6 @@
 """Where compaction may cut a history into the summarized part and the verbatim tail."""
 
-from core.llm.context import compaction as C
+from core.agent.context import compaction as C
 
 
 def _call(call_id):

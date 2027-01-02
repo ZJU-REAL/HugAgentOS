@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any, Awaitable, Callable, Dict, Optional, Sequence, Type
 
-from core.db.threads import AsyncRepository
+from core.foundation.db.threads import AsyncRepository
 from integrations.cli_connection.parsing import make_qr_data_uri
 
 

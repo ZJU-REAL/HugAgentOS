@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any, Callable, Optional
 import httpx
 
 from integrations.channels.protocol import InboundMsg
-from core.config.settings import settings
+from core.foundation.config.settings import settings
 
 if TYPE_CHECKING:
     from integrations.channels.adapters.slack import SlackAdapter

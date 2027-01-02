@@ -16,7 +16,7 @@ def _bundled_site_template() -> Optional[Path]:
     return candidate if (candidate / "init-react-site.sh").is_file() else None
 
 def site_template_home() -> Path:
-    from core.config.runtime_env import local_data_dir
+    from core.foundation.config.data_dir import local_data_dir
     return Path(os.environ.get("SITE_TEMPLATE_HOME", str(local_data_dir() / "site-template")))
 
 def provision_site_template() -> bool:
@@ -47,7 +47,7 @@ _PROVISIONERS: Dict[str, Callable[[], bool]] = {"sites": provision_site_template
 
 def provision_for(slug: str) -> bool:
     """铺这个插件声明的本机资产，返回是否就绪（没声明 / 无需铺也算就绪）。"""
-    from core.config.local_mode import local_mode_enabled
+    from core.foundation.config.local_mode import local_mode_enabled
     provision = _PROVISIONERS.get(str(slug or ""))
     if provision is None or not local_mode_enabled():
         return True
@@ -58,8 +58,8 @@ def provision_for(slug: str) -> bool:
 
 def provision_present_plugins(db) -> List[str]:
     """给这台机器上已有的插件补齐本机资产，返回就绪的 slug。"""
-    from core.harness.registry import device_catalog
-    from core.db.models import InstalledPlugin
+    from core.foundation.harness.registry import device_catalog
+    from core.foundation.db.models import InstalledPlugin
     # 只问登记表里那几个 slug 在不在，不把整张表和整份云端投影都物化出来。
     present = {
         row[0]

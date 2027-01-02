@@ -4,9 +4,11 @@ import asyncio
 import uuid
 
 import pytest
-from core.auth.users import UserService
-from core.chat.tool_log import build_interaction_event
-from core.llm.tools import confirmation as confirms
+from core.agent.interaction import confirmation as confirms
+from core.chat.messages.tool_log import build_interaction_event
+from core.foundation.auth.accounts.users import UserService
+from core.workspace.sandbox.permissions.approval import resolve_approval_mode
+from sqlalchemy import event
 from tests.http_support import make_api_client
 from tests.llm.conftest import pending_on, running
 from tests.storage.project_fixtures import team  # noqa: F401
@@ -114,3 +116,21 @@ async def test_only_the_chat_owner_decides_through_the_endpoint(team, decision):
         assert await asyncio.to_thread(post, "alice", cid) == (200, False)
         result = await asyncio.wait_for(waiting, 2)
     assert result is None if decision == "allow" else result["status"] == "denied_by_user"
+
+
+def test_the_saved_preset_is_one_query_and_unknown_users_are_asked(team):
+    db, _ = team
+    _full_access(db)
+    statements = []
+
+    def record(*args):
+        statements.append(args[2])
+
+    event.listen(db.get_bind(), "before_cursor_execute", record)
+    try:
+        assert resolve_approval_mode(None, user_id="alice") == "full"
+        assert len(statements) == 1
+        assert resolve_approval_mode(None, user_id="bob") == "ask"
+        assert resolve_approval_mode(None, user_id="nobody") == "ask"
+    finally:
+        event.remove(db.get_bind(), "before_cursor_execute", record)

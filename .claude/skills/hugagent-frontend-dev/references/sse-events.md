@@ -1,7 +1,7 @@
 # SSE 事件类型参考
 
 统一回复端点 `POST /v1/agents/responses`（`stream: true` 返回 SSE，默认返回完整 JSON）。后端把每一轮跑成后台 run
-（`core/runs` 持有租约、事件日志与续播；`core/chat/runtime/worker.py` 消费事件并持久化输出），SSE 只是"跟随"。
+（`core/runs` 持有租约、事件日志与续播；`core/chat/worker/` 消费事件并持久化输出），SSE 只是"跟随"。
 
 | 端 | 位置 |
 |---|---|
@@ -9,7 +9,7 @@
 | 前端发送 / 续播编排 | `hooks/useStreaming.ts` + `hooks/streamSend.ts` / `streamFollowing.ts` / `streamRecovery.ts` / `streamQueue.ts` |
 | 通用分帧器 | `utils/sse.ts`（`parseSSE`） |
 | 订阅客户端 | `runSubscriptionClient.ts`（`GET /v1/chats/stream/{run_id}/subscription`） |
-| 后端事件产出 | `core/agent_runtime/stream_main.py` / `stream_direct.py`、`core/llm/runtime/stream_events.py`；SSE 输出 `api/transports/run_sse.py` |
+| 后端事件产出 | `core/agent/turn/streaming/`（一轮的事件）、`core/agent/loop/streaming/`（模型与工具事件）；SSE 输出 `api/transports/run_sse.py` |
 
 **新增事件处理只写在 `hooks/chatStream/` 对应的 reducer 里**，不要在别处再解析 SSE。
 

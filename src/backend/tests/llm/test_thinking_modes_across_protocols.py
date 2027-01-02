@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import pytest
 
-from core.models.chat_models import build_model_for_mode
+from core.models.chat.factory import build_model_for_mode
 from core.models.config import ResolvedModelConfig
-from core.models.responses import native_reasoning_effort
+from core.models.chat.responses import native_reasoning_effort
 
 
 def _build(protocol: str, mode: str | None):

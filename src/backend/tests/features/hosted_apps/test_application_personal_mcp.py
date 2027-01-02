@@ -20,12 +20,12 @@ def personal(hosted, monkeypatch):
     client.app.include_router(application_transports.mcp_router)
     monkeypatch.setattr('features.sites.api.internal_site_auth._check_internal_token', lambda _: None)
     monkeypatch.setattr(
-        "core.auth.capabilities.resolve_user_capabilities", lambda *a: {"can_add_mcp": True}
+        "core.foundation.auth.capabilities.resolve_user_capabilities", lambda *a: {"can_add_mcp": True}
     )
 
     # The real protocol adapter is exercised in-process instead of opening a test port.
     async def probe(row, db=None, **kwargs):
-        from core.capabilities.mcp.management import decrypt_mcp_headers
+        from core.capabilities.mcp.connection import decrypt_mcp_headers
 
         headers = decrypt_mcp_headers(row.headers)
         headers.update({"Accept": "application/json, text/event-stream"})
@@ -45,8 +45,8 @@ def personal(hosted, monkeypatch):
             row.tools_json = tools.json()["result"]["tools"]
         return True, ""
 
-    monkeypatch.setattr('core.capabilities.mcp.management.probe_mcp_connectivity', probe)
-    monkeypatch.setattr('core.capabilities.mcp.management.refresh_mcp_caches', lambda: None)
+    monkeypatch.setattr('core.capabilities.mcp.probe.probe_mcp_connectivity', probe)
+    monkeypatch.setattr('core.capabilities.mcp.cache_refresh.refresh_mcp_caches', lambda: None)
     return client, client.app.state.sessions
 
 
@@ -63,8 +63,8 @@ def publish(client, app_id, **changes):
 
 
 def test_conversation_publishes_private_mcp_and_updates_same_entry(personal):
-    from core.db.models import AdminMcpServer
-    from core.capabilities.mcp.management import decrypt_mcp_headers
+    from core.foundation.db.models import AdminMcpServer
+    from core.capabilities.mcp.connection import decrypt_mcp_headers
 
     client, factory = personal
     app_id = create(client)
@@ -100,16 +100,16 @@ def test_conversation_publishes_private_mcp_and_updates_same_entry(personal):
 
 
 def test_permission_and_owner_rejected_before_publication(personal, monkeypatch):
-    from core.db.models import AdminMcpServer
+    from core.foundation.db.models import AdminMcpServer
 
     client, factory = personal
     app_id = create(client)
     table(client, app_id)
-    monkeypatch.setattr("core.auth.capabilities.resolve_user_capabilities", lambda *a: {})
+    monkeypatch.setattr("core.foundation.auth.capabilities.resolve_user_capabilities", lambda *a: {})
     assert publish(client, app_id).status_code == 403
     assert data(client.get(f"/v1/applications/{app_id}"))["mcp_enabled"] is False
     monkeypatch.setattr(
-        "core.auth.capabilities.resolve_user_capabilities", lambda *a: {"can_add_mcp": True}
+        "core.foundation.auth.capabilities.resolve_user_capabilities", lambda *a: {"can_add_mcp": True}
     )
     assert publish(client, app_id, user_id="other").status_code == 404
     assert data(client.get(f"/v1/applications/{app_id}"))["mcp_version"] == 0
@@ -118,32 +118,32 @@ def test_permission_and_owner_rejected_before_publication(personal, monkeypatch)
 
 
 def test_failed_probe_leaves_disabled_connection_and_retry_repairs(personal, monkeypatch):
-    from core.db.models import AdminMcpServer
-    from core.capabilities.mcp import management as management
+    from core.foundation.db.models import AdminMcpServer
+    from core.capabilities.mcp import probe as mcp_probe
 
     client, factory = personal
     app_id = create(client)
     table(client, app_id)
-    probe = management.probe_mcp_connectivity
+    probe = mcp_probe.probe_mcp_connectivity
 
     async def fail(*args, **kwargs):
         return False, "private-diagnostic-secret"
 
-    monkeypatch.setattr(management, "probe_mcp_connectivity", fail)
+    monkeypatch.setattr(mcp_probe, "probe_mcp_connectivity", fail)
     failed = data(publish(client, app_id))
     assert failed["installed"] is False and failed["connection_verified"] is False
     assert "private-diagnostic-secret" not in str(failed) and "token" not in failed
     with factory() as db:
         row = db.get(AdminMcpServer, failed["server_id"])
         assert not row.is_enabled
-    monkeypatch.setattr(management, "probe_mcp_connectivity", probe)
+    monkeypatch.setattr(mcp_probe, "probe_mcp_connectivity", probe)
     repaired = data(publish(client, app_id))
     assert repaired["installed"] is True and repaired["server_id"] == failed["server_id"]
 
 
 def test_manual_updates_and_rollback_refresh_personal_credentials(personal):
-    from core.db.models import AdminMcpServer
-    from core.capabilities.mcp.management import decrypt_mcp_headers
+    from core.foundation.db.models import AdminMcpServer
+    from core.capabilities.mcp.connection import decrypt_mcp_headers
 
     client, factory = personal
     app_id = create(client)
@@ -193,29 +193,29 @@ def test_legacy_conversation_publish_uses_personal_flow_without_token(personal):
 
 
 def test_registry_failure_is_partial_and_does_not_expose_secrets(personal, monkeypatch):
-    from core.capabilities.mcp import management as management
+    from core.capabilities.mcp import connection
 
     client, _ = personal
     app_id = create(client)
     table(client, app_id)
-    encrypt = management.encrypt_mcp_headers
+    encrypt = connection.encrypt_mcp_headers
 
     def failure(headers):
         raise RuntimeError("secret-value-must-not-escape")
 
-    monkeypatch.setattr(management, "encrypt_mcp_headers", failure)
+    monkeypatch.setattr(connection, "encrypt_mcp_headers", failure)
     receipt = data(publish(client, app_id))
     assert receipt["published"] is True and receipt["installed"] is False
     assert "token" not in receipt and "secret-value-must-not-escape" not in str(receipt)
-    monkeypatch.setattr(management, "encrypt_mcp_headers", encrypt)
+    monkeypatch.setattr(connection, "encrypt_mcp_headers", encrypt)
     assert data(publish(client, app_id))["installed"] is True
 
 
 def test_concurrent_publications_keep_one_connection_with_latest_credentials(personal):
     from concurrent.futures import ThreadPoolExecutor
 
-    from core.db.models import AdminMcpServer
-    from core.capabilities.mcp.management import decrypt_mcp_headers
+    from core.foundation.db.models import AdminMcpServer
+    from core.capabilities.mcp.connection import decrypt_mcp_headers
 
     client, factory = personal
     app_id = create(client)

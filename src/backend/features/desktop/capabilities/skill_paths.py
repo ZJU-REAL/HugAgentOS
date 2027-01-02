@@ -16,9 +16,9 @@ def allowed_link_roots() -> List[Path]:
     return roots
 
 def device_view_dir() -> Path:
-    from core.capabilities.skills.config import get_sandbox_skills_dir
+    from core.capabilities.skills.local_folders import get_sandbox_skills_dir
     return get_sandbox_skills_dir()
 
 def user_view_dir(user_id: Optional[str]) -> Optional[Path]:
-    from core.capabilities.skills.config import get_user_skills_dir
+    from core.capabilities.skills.local_folders import get_user_skills_dir
     return get_user_skills_dir(user_id)

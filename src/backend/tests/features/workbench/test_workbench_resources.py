@@ -9,10 +9,12 @@ from unittest.mock import AsyncMock
 import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from core.db.models.plugin_resource import PluginResource
+from core.foundation.db.models.plugin_resource import PluginResource
 from features.hosted_apps.resources import admission as application
-from core.capabilities.plugins.resources import owners, service, store
-from core.capabilities.plugins.resources.crypto import encrypt_secret
+from core.capabilities.plugin_resources import installation, owners
+from core.capabilities.plugin_resources.workers import service
+from core.capabilities.plugin_resources import store
+from core.capabilities.plugin_resources.crypto import encrypt_secret
 from fastapi import HTTPException
 from sqlalchemy import create_engine, inspect
 from sqlalchemy.exc import IntegrityError
@@ -29,7 +31,7 @@ def encryption_key(monkeypatch):
 @pytest.fixture
 def resource_db(monkeypatch):
     engine = memory_engine()
-    # Closing a worker opens sessions of its own (core.db.threads.run_in_session).
+    # Closing a worker opens sessions of its own (core.foundation.db.threads.run_in_session).
     share_bind(monkeypatch, engine)
     with Session(engine) as db:
         yield db
@@ -71,11 +73,11 @@ def authorize(monkeypatch):
         },
     )
     monkeypatch.setattr(
-        service.installation,
+        installation,
         "resolve",
         lambda *args: SimpleNamespace(revision="revision", install_id="install", slug="fixture"),
     )
-    monkeypatch.setattr(installation_binding, "resolve", lambda *args: service.installation.resolve(*args))
+    monkeypatch.setattr(installation_binding, "resolve", lambda *args: installation.resolve(*args))
     monkeypatch.setattr(owners, "execution_scope", lambda: "cloud")
 
 
@@ -135,7 +137,6 @@ async def test_close_is_idempotent_revokes_tickets_and_prevents_lease(resource_d
 async def test_janitor_cleans_expired_application_and_continues_after_failure(
     resource_db, monkeypatch
 ):
-    from core.capabilities.plugins.resources import lifecycle
 
     first, second = record(resource_id="a", expires_at=0), record(resource_id="b", expires_at=0)
     resource_db.add_all([first, second])
@@ -148,7 +149,7 @@ async def test_janitor_cleans_expired_application_and_continues_after_failure(
         await close(row)
 
     monkeypatch.setattr(service, "close", sometimes)
-    await lifecycle.reconcile()
+    await service.reconcile()
     resource_db.expire_all()
     assert second.status == "closed"
     assert first.status == "active"
@@ -174,7 +175,7 @@ OLD_CHAT = "SELECT chat_id FROM plugin_resources WHERE resource_id='old'"
 
 
 def test_desktop_owner_upgrade_preserves_chat_and_is_reentrant():
-    from core.db.resource_owner_upgrade import reconcile_resource_owners
+    from core.foundation.db.upgrades.resource_owner_upgrade import reconcile_resource_owners
 
     engine = legacy_resources()
     reconcile_resource_owners(engine)
@@ -208,8 +209,8 @@ async def test_open_retries_share_worker_and_closed_request_never_replays(resour
     import threading
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-    from core.sandbox import factory
-    import core.sandbox.processes.interactive as interactive
+    from core.workspace.sandbox import factory
+    import core.workspace.sandbox.processes.interactive as interactive
 
     authorize(monkeypatch)
 
@@ -239,7 +240,7 @@ async def test_open_retries_share_worker_and_closed_request_never_replays(resour
         slug="fixture",
         ui={"contributes": {"modules": [module]}},
     )
-    monkeypatch.setattr(service.installation, "resolve", lambda *args: selected)
+    monkeypatch.setattr(installation, "resolve", lambda *args: selected)
     worker = {
         "url": f"http://127.0.0.1:{server.server_port}",
         "headers": {"X-Test": "isolated"},

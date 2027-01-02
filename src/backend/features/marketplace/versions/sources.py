@@ -7,8 +7,8 @@ from pathlib import Path
 
 from core.capabilities.constants import SECRETS_FILENAME, SKILL_MD_NAME
 from core.capabilities.skills.binary_files import encode_upload
-from core.capabilities.skills.registry import load_skill_metadata_from_str, split_frontmatter
-from core.db.models import AdminSkill
+from core.capabilities.skills.skill_spec import load_skill_metadata_from_str, split_frontmatter
+from core.foundation.db.models import AdminSkill
 from fastapi import HTTPException
 import features.marketplace.mcp_listing as market_owner_mcp_listing
 import features.marketplace.mcp_versions as market_owner_mcp_versions

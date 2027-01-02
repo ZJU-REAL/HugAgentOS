@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 def search_marketplace(*, user_id: str, query: str = "", category: str = "") -> Dict[str, Any]:
     if not user_id:
         return no_user()
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
 
 
     q = (query or "").strip().lower()
@@ -66,7 +66,7 @@ def install_from_marketplace(
     slug = (slug or "").strip()
     if not slug:
         return {"ok": False, "message": "❌ 请提供要安装的技能 slug。"}
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
 
 
     with SessionLocal() as db:
@@ -105,7 +105,7 @@ def submit_to_marketplace(
     skill_id = (skill_id or "").strip()
     if not skill_id:
         return {"ok": False, "message": "❌ 请提供要上架的私有技能 skill_id（先用 list_skills 查看）。"}
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
 
 
     with SessionLocal() as db:

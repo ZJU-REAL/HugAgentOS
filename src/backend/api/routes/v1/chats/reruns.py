@@ -4,25 +4,27 @@ from typing import Any, Callable, Dict
 
 import api.routes.v1.chats.rerun_metadata as chat_rerun_metadata
 import api.transports.run_sse as run_sse
-import core.auth.backend as auth_backend
-import core.auth.users as chat_services_UserService_module
+import core.chat.admission.agent_targets as chat_agent_targets
+import core.chat.admission.invocation as chat_invocation
+import core.chat.admission.request_context as chat_request_context
+import core.chat.admission.session_context as chat_session_context
 import core.chat.context as chat_context
-import core.chat.mode_policy as chat_mode_policy
-import core.chat.operations.admission_errors as chat_admission
-import core.chat.operations.agent_targets as chat_agent_targets
-import core.chat.operations.invocation as chat_invocation
-import core.chat.operations.request_context as chat_request_context
+import core.chat.errors as chat_errors
+import core.chat.modes.policy as chat_mode_policy
 import core.chat.operations.schemas as chat_models
-import core.chat.operations.session_context as chat_session_context
-import core.chat.runtime.admission as admission
 import core.chat.service as chat_services_ChatService_module
-import core.infra.responses as responses
-from core.auth.backend import UserContext
-from core.chat.references import render_reference_block
+import core.foundation.auth.accounts.users as chat_services_UserService_module
+import core.foundation.auth.backend as auth_backend
+import core.foundation.infra.responses as responses
+from core.chat.constants import PROJECT_MOVE_KEY
+from core.chat.messages import project_move, rendering
 from core.chat.schemas import ChatRequest
-from core.db.reserved_chats import reserved_chat_error, reserved_chat_owner
-from core.db.threads import run_in_session
-from core.infra.exceptions import ResourceNotFoundError
+from core.chat.worker import launch
+from core.chat.worker.turn_state import TurnInput
+from core.foundation.auth.backend import UserContext
+from core.foundation.db.reserved_chats import reserved_chat_error, reserved_chat_owner
+from core.foundation.db.threads import run_in_session
+from core.foundation.infra.exceptions import ResourceNotFoundError
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
@@ -49,8 +51,8 @@ def _prepare_rerun(
     accept_run: Callable[..., Any],
 ) -> Dict[str, Any]:
     """Shared admission pipeline for regenerate and edit-and-resend."""
-    from core.chat.project_init import resolve_project_init
-    from core.chat.sequencer import ChatBusyError, ChatSequencer
+    from core.chat.admission.project_init import resolve_project_init
+    from core.chat.admission.sequencer import ChatBusyError, ChatSequencer
 
     chat_session_context.ensure_main_model_configured()
     chat_service = chat_services_ChatService_module.ChatService(db)
@@ -71,6 +73,8 @@ def _prepare_rerun(
     saved_invocation = chat_rerun_metadata._restore_invocation(source_extra)
     saved_quoted = source_extra.get("quoted_follow_up")
     saved_refs = source_extra.get("referenced_chats")
+    untold_move = project_move.pending(sess, raw_content)
+    saved_move = untold_move or source_extra.get(PROJECT_MOVE_KEY)
 
     req = ChatRequest(
         chat_id=chat_id,
@@ -83,7 +87,9 @@ def _prepare_rerun(
         **chat_rerun_metadata._restore_rerun_options(source_extra, body),
         **saved_invocation,
     )
-    target_kwargs = {"assistant_message_id": assistant_msg_id} if assistant_msg_id is not None else {}
+    target_kwargs = (
+        {"assistant_message_id": assistant_msg_id} if assistant_msg_id is not None else {}
+    )
     req, _, execution_message, explicit_subagent_command = (
         chat_agent_targets.resolve_rerun_agent_targets(
             db, req, db_user_id, sess, source_msg, **target_kwargs
@@ -108,11 +114,12 @@ def _prepare_rerun(
         db, db_user_id
     )
     user_settings = chat_services_UserService_module.UserService(db).get_user_settings(db_user_id)
-    effective_msg = chat_context.build_effective_user_message(
+    effective_msg = rendering.build_effective_user_message(
         init_message or execution_message,
         req.quoted_follow_up,
-        render_reference_block(saved_refs),
+        rendering.render_reference_block(saved_refs),
     )
+    effective_msg = project_move.with_notice(effective_msg, saved_move)
 
     context = chat_request_context.build_ctx(
         req,
@@ -120,14 +127,9 @@ def _prepare_rerun(
         enabled_skills,
         enabled_agents,
         enabled_mcps,
-        memory_enabled=bool(user_settings.get("memory_enabled", False)),
-        memory_write_enabled=bool(user_settings.get("memory_write_enabled", False)),
-        reranker_enabled=bool(user_settings.get("reranker_enabled", False)),
+        chat_request_context.TurnPreferences.of(user_settings),
         model_provider_id=selected_model_provider_id,
         actual_model_name=actual_model_name,
-        ontology_enabled=bool(user_settings.get("ontology_enabled", False)),
-        ontology_pack_ids=user_settings.get("ontology_pack_ids") or None,
-        approval_mode=user_settings.get("tool_approval_mode"),
     )
 
     request_payload = req.model_dump(exclude_none=True)
@@ -155,28 +157,23 @@ def _prepare_rerun(
             saved_attachments=saved_attachments,
             saved_quoted=saved_quoted,
             saved_refs=saved_refs,
+            saved_move=saved_move,
         )
     except ChatBusyError as exc:
-        raise chat_admission.chat_busy_http_exception(exc) from exc
+        raise chat_errors.chat_busy_http_exception(exc) from exc
 
     try:
+        if untold_move:
+            project_move.told(db, chat_id)
+            db.commit()
         session_messages = chat_session_context.load_session_messages(
             chat_service, chat_id, db_user_id
         )
-        kwargs = dict(
-            accepted_run=accepted.run,
-            chat_id=chat_id,
-            user_id=db_user_id,
-            session_messages=session_messages,
-            effective_user_message=effective_msg,
-            raw_user_message=raw_content,
-            context=context,
-            model_name=actual_model_name,
+        db.refresh(accepted.run)
+        db.expunge(accepted.run)
+        return accepted.run, TurnInput(
+            session_messages, effective_msg, raw_content, context, actual_model_name
         )
-        if hasattr(accepted.run, "_sa_instance_state"):
-            db.refresh(accepted.run)
-            db.expunge(accepted.run)
-        return kwargs
     except Exception as exc:
         ChatSequencer(db).abandon_pending_run(accepted.run.run_id, reason=str(exc))
         raise
@@ -202,8 +199,17 @@ async def regenerate_message(
         return target_msg, user_msg, user_msg.content, target_msg.message_id
 
     def accept_run(
-        *, sequencer, db_user_id, target_msg, source_msg, req,
-        request_payload, actual_model_name, selected_model_provider_id, **_
+        *,
+        sequencer,
+        db_user_id,
+        target_msg,
+        source_msg,
+        req,
+        request_payload,
+        actual_model_name,
+        selected_model_provider_id,
+        saved_move,
+        **_,
     ):
         return sequencer.accept_existing_user_run(
             chat_id=chat_id,
@@ -215,15 +221,25 @@ async def regenerate_message(
             model=actual_model_name,
             user_extra_patch={
                 **req.model_dump(include={"mode_slug", "chat_mode"}, exclude_none=True),
-                **({"model_provider_id": selected_model_provider_id} if selected_model_provider_id else {}),
+                **(
+                    {"model_provider_id": selected_model_provider_id}
+                    if selected_model_provider_id
+                    else {}
+                ),
+                **({PROJECT_MOVE_KEY: saved_move} if saved_move else {}),
             },
         )
 
     return await _start_prepared_run(
         lambda db: _prepare_rerun(
-            db, chat_id=chat_id, user=user, body=body, operation="regenerate",
+            db,
+            chat_id=chat_id,
+            user=user,
+            body=body,
+            operation="regenerate",
             non_admin_detail="共享会话仅创建者可重新生成回复",
-            resolve_messages=resolve_messages, accept_run=accept_run,
+            resolve_messages=resolve_messages,
+            accept_run=accept_run,
         ),
         chat_id,
     )
@@ -246,8 +262,20 @@ async def edit_and_resend(
         return target_msg, target_msg, req_body.new_content, None
 
     def accept_run(
-        *, sequencer, db_user_id, target_msg, req, request_payload, actual_model_name,
-        selected_model_provider_id, saved_invocation, saved_attachments, saved_quoted, saved_refs, **_
+        *,
+        sequencer,
+        db_user_id,
+        target_msg,
+        req,
+        request_payload,
+        actual_model_name,
+        selected_model_provider_id,
+        saved_invocation,
+        saved_attachments,
+        saved_quoted,
+        saved_refs,
+        saved_move,
+        **_,
     ):
         edit_extra: Dict[str, Any] = {
             "timestamp": chat_context.now_iso(),
@@ -264,6 +292,7 @@ async def edit_and_resend(
             ("attachments", saved_attachments),
             ("quoted_follow_up", saved_quoted),
             ("referenced_chats", saved_refs),
+            (PROJECT_MOVE_KEY, saved_move),
             ("model_provider_id", selected_model_provider_id),
         ):
             if val:
@@ -281,24 +310,21 @@ async def edit_and_resend(
 
     return await _start_prepared_run(
         lambda db: _prepare_rerun(
-            db, chat_id=chat_id, user=user, body=body, operation="edit",
+            db,
+            chat_id=chat_id,
+            user=user,
+            body=body,
+            operation="edit",
             non_admin_detail="共享会话仅创建者可编辑历史消息",
-            resolve_messages=resolve_messages, accept_run=accept_run,
+            resolve_messages=resolve_messages,
+            accept_run=accept_run,
         ),
         chat_id,
     )
 
 
 async def _start_prepared_run(prepare, chat_id: str):
-    """Admit on a session of its own, then launch; abandon admission if startup fails."""
-    from core.chat.sequencer import ChatSequencer
-
-    kwargs = await run_in_session(prepare)
-    try:
-        run = await admission.start_run(**kwargs)
-    except Exception as exc:
-        reason = str(exc)
-        run_id = kwargs["accepted_run"].run_id
-        await run_in_session(lambda db: ChatSequencer(db).abandon_pending_run(run_id, reason=reason))
-        raise
+    """Admit on a session of its own, then launch."""
+    accepted_run, turn_input = await run_in_session(prepare)
+    run = await launch.start_run(accepted_run, turn_input)
     return responses.sse_response(run_sse.follow_run_as_sse(run.run_id, chat_id=chat_id))

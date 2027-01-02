@@ -1,7 +1,7 @@
 """Guards for Personal Agent."""
 import time
 
-from core.db.engine import SessionLocal
+from core.foundation.db.engine import SessionLocal
 
 from personal_agent.models import PersonalAgent, PersonalWorkItem
 

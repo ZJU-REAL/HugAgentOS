@@ -103,7 +103,7 @@ hugagent_test.db
 src/backend/scripts/exported/
 
 # Storage
-# 根目录运行时存储（HOST_STORAGE_PATH 常指向 ./storage）；只忽略根目录，避免误伤 core/files/storage 等源码包
+# 根目录运行时存储（HOST_STORAGE_PATH 常指向 ./storage）；只忽略根目录，避免误伤 core/workspace/files/storage 等源码包
 /storage/
 uploads/
 uploads/trash

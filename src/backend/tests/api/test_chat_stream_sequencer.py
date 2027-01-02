@@ -6,17 +6,17 @@ import asyncio
 
 import api.routes.v1.chats.reruns as chat_reruns
 import api.transports.run_sse as run_sse
-import core.chat.operations.invocation as chat_invocation
-import core.chat.operations.request_context as chat_request_context
+import core.chat.admission.invocation as chat_invocation
+import core.chat.admission.request_context as chat_request_context
 import core.chat.operations.schemas as chat_models
-import core.chat.operations.session_context as chat_session_context
-import core.chat.runtime.admission as admission
-import core.db.engine as db_engine
-import core.infra.responses as responses
+import core.chat.admission.session_context as chat_session_context
+import core.chat.worker.launch as admission
+import core.foundation.db.engine as db_engine
+import core.foundation.infra.responses as responses
 import pytest
-from core.chat.sequencer import ChatSequencer
+from core.chat.admission.sequencer import ChatSequencer
 from core.chat.service import ChatService
-from core.db.models import ChatMessage
+from core.foundation.db.models import ChatMessage
 from fastapi import HTTPException
 from tests.api.conftest import (
     patch_common_chat_route as _patch_common_chat_route,
@@ -116,9 +116,9 @@ def test_edit_replays_original_turn_invocation(monkeypatch, tmp_path):
         captured["request"] = request
         return {}
 
-    async def fake_start_run(**kwargs):
-        captured.update(kwargs)
-        return kwargs["accepted_run"]
+    async def fake_start_run(run, turn_input):
+        captured.update(vars(turn_input))
+        return run
 
     monkeypatch.setattr(
         chat_invocation, "resolve_explicit_capability_invocation", lambda _db, request, _uid: request

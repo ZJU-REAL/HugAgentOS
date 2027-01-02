@@ -6,7 +6,7 @@ import hashlib
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
-from core.infra.immutable import FrozenDict, freeze_json, thaw_json
+from core.foundation.infra.immutable import FrozenDict, freeze_json, thaw_json
 
 AssetKind = str
 
@@ -46,13 +46,6 @@ class AssetBundle:
     def __post_init__(self) -> None:
         object.__setattr__(self, "refs", tuple(self.refs))
         object.__setattr__(self, "execution_manifest", freeze_json(self.execution_manifest or {}))
-
-    def of_kind(self, kind: AssetKind) -> List[AssetRef]:
-        return [ref for ref in self.refs if ref.kind == kind]
-
-    def first_of_kind(self, kind: AssetKind) -> Optional[AssetRef]:
-        refs = self.of_kind(kind)
-        return refs[0] if refs else None
 
     def to_dict(self) -> Dict[str, Any]:
         payload: Dict[str, Any] = {

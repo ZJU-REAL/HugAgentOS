@@ -1,7 +1,8 @@
 """Self-service password change: who may change it and what /v1/me reports."""
 from types import SimpleNamespace
 
-from core.auth import local_user_policy, local_users
+from core.foundation.auth.accounts import local_user_policy
+from core.foundation.auth.accounts import local_users
 
 
 def _configure(monkeypatch):
@@ -13,7 +14,7 @@ def _configure(monkeypatch):
 def test_admin_created_local_account_changes_its_own_password(db_session, monkeypatch):
     _configure(monkeypatch)
     service = local_users.LocalUserService(db_session)
-    created = service.create_by_admin("pwd_user", "first-pass-123")
+    created = service.create_by_admin(local_users.NewAccount("pwd_user", "first-pass-123"))
     assert created.ok, created.message
 
     assert service.change_password(created.user_id, "wrong-pass-123", "second-pass-123").message == "原密码错误"
@@ -27,8 +28,8 @@ def test_admin_created_local_account_changes_its_own_password(db_session, monkey
 
 
 def test_oa_provisioned_account_cannot_change_its_random_password(db_session, monkeypatch):
-    from core.db.models import LocalUser
-    from core.auth.password import hash_password
+    from core.foundation.db.models import LocalUser
+    from core.foundation.auth.accounts.password import hash_password
 
     _configure(monkeypatch)
     service = local_users.LocalUserService(db_session)

@@ -2,7 +2,7 @@
 
 import time
 import pytest
-from core.db.models import UserShadow
+from core.foundation.db.models import UserShadow
 from personal_agent.computer import devices
 from personal_agent.computer.devices import heartbeat, pair
 from personal_agent.context import AgentContext
@@ -109,7 +109,7 @@ def test_queued_task_operations_are_revoked_when_task_execution_changes(db):
 async def test_task_grants_are_bound_to_run_owner_and_running_lease(db, monkeypatch):
     from starlette.requests import Request
     from fastapi import HTTPException
-    from core.infra.ephemeral import LocalEphemeralState
+    from core.foundation.infra.ephemeral import LocalEphemeralState
     from personal_agent.sessions import session_auth
     from personal_agent.tools import task_files, tools
 
@@ -174,9 +174,9 @@ def test_project_operations_map_to_fixed_endpoints():
 
 
 def test_send_runs_in_the_chats_own_project(db):
-    from core.chat.operations.admission import _check_project
+    from core.chat.admission.start import _check_project
     from core.chat.schemas import ChatRequest
-    from core.db.models import ChatSession, Project
+    from core.foundation.db.models import ChatSession, Project
 
     db.add_all(
         [

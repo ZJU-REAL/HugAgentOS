@@ -5,10 +5,10 @@ from features.desktop.capabilities import skill_candidates
 
 import json
 import pytest
-from core.llm.factory.selection.capabilities import _expand_plugin_bindings
+from core.agent.assembly.selection.capabilities import expand_plugin_bindings
 from features.desktop.capabilities import plugins, registry, runtime, store
 from core.capabilities.reference import cloud_ref, profile_id
-from core.harness.capability_errors import IntegrityFailed
+from core.foundation.harness.capability_errors import IntegrityFailed
 from core.capabilities.manifest_protocol import entity_content_hash, skill_content_hash
 from tests.features.desktop.capabilities._cloud_identity import install_cloud_component
 from tests.features.desktop.capabilities.runtime_recovery_support import state, durable_index  # noqa: F401
@@ -56,7 +56,7 @@ def test_factory_expands_cloud_plugin_without_local_installed_plugin_row(
     durable_index, caps_root, monkeypatch
 ):
     st, plugin, comp, skill = cloud_plugin(monkeypatch, durable_index)
-    skill_ids, mcp_ids = _expand_plugin_bindings(["pack@cloud-owner"], user_id="local-owner")
+    skill_ids, mcp_ids = expand_plugin_bindings(["pack@cloud-owner"], user_id="local-owner")
     assert skill_ids == ["pack-skill"] and mcp_ids == ["pack-search"]
     assert not registry.get(skill.install_id).ready
     assert store.revisions("skill", skill.profile_id, skill.key) == []

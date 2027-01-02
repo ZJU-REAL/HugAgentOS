@@ -56,6 +56,6 @@ class NormalizedPlugin:
     connection: Optional[str] = None
     # UI contributions (``extensions["org.hugagent"].ui``): which host view
     # renders which tool, canvas tabs, homepage shortcuts, proxied data sources
-    # and self-shipped L2 modules. Validated by ``plugin_ui_contract``.
+    # and self-shipped L2 modules. Validated by ``features.workbench.ui.contract``.
     ui: Optional[Dict[str, Any]] = None
     package_dir: Optional[str] = None

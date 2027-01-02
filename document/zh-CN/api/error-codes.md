@@ -2,7 +2,7 @@
 
 > 最后更新：2026-07-22
 
-本文以代码实际实装为准：业务异常类定义在 `src/backend/core/infra/exceptions.py`（商业版 License 相关两个在 `src/backend/edition_ee/licensing/features.py`），由全局异常处理器 `src/backend/api/middleware/error_handler.py` 统一转换为[统一响应信封](overview.md#统一响应信封)。本文只列**已实装**的错误码；各分类号段内未列出的码位为预留空间。
+本文以代码实际实装为准：业务异常类定义在 `src/backend/core/foundation/infra/exceptions.py`（商业版 License 相关两个在 `src/backend/edition_ee/licensing/features.py`），由全局异常处理器 `src/backend/api/middleware/error_handler.py` 统一转换为[统一响应信封](overview.md#统一响应信封)。本文只列**已实装**的错误码；各分类号段内未列出的码位为预留空间。
 
 ## 错误响应结构
 
@@ -26,7 +26,7 @@
 
 > **例外**：FastAPI 依赖层直接抛的 `HTTPException`（如 `require_config` 的 401、`get_current_user` 的部分 401）不经过 `error_handler`，返回 FastAPI 原生 `{"detail": ...}` 结构——其中 `get_current_user` 把信封三件套（`code`/`message`/`data`）嵌进了 `detail` 里。前端对两种形态都做了兼容。
 
-未登录访问受保护接口时的实际响应（`core/auth/backend.py`，非信封形态）：
+未登录访问受保护接口时的实际响应（`core/foundation/auth/backend.py`，非信封形态）：
 
 ```json
 {
@@ -73,9 +73,9 @@
 
 | code | HTTP | 异常类 | 含义 | 典型触发场景 | 附加字段 |
 |---|---|---|---|---|---|
-| 30001 | 401 | —（`core/auth/backend.py` 直接构造信封） | 需要认证 | 未带会话 Cookie / Bearer；`get_current_user` 的 401 `detail` 里会附 `login_url` 引导跳转登录 | `login_url?` |
-| 30002 | 401 | —（`core/auth/backend.py` 直接构造信封） | Token / API-Key 无效或过期 | Bearer 校验失败；携带 `sk-jx-` 前缀但无效的 API-Key | — |
-| 30003 | 401 | —（`core/auth/backend.py` 直接构造信封） | Token 已过期 | 会话/票据过期 | `expired_at`、`hint` |
+| 30001 | 401 | —（`core/foundation/auth/backend.py` 直接构造信封） | 需要认证 | 未带会话 Cookie / Bearer；`get_current_user` 的 401 `detail` 里会附 `login_url` 引导跳转登录 | `login_url?` |
+| 30002 | 401 | —（`core/foundation/auth/backend.py` 直接构造信封） | Token / API-Key 无效或过期 | Bearer 校验失败；携带 `sk-jx-` 前缀但无效的 API-Key | — |
+| 30003 | 401 | —（`core/foundation/auth/backend.py` 直接构造信封） | Token 已过期 | 会话/票据过期 | `expired_at`、`hint` |
 | 31001 | 403 | `AccessDeniedError` | 无权访问 | 访问他人资源、角色不满足 | `reason?` |
 
 ### 4xxxx — 资源状态
@@ -131,6 +131,6 @@ SSE 流中的错误不走 HTTP 状态码，而是以 `{"type": "error", "error":
 ## 排查建议
 
 1. **先看 `code` 再看 HTTP 状态**：业务码比 HTTP 状态码更细（如同为 401，`30001` 是没带凭证、`30002` 是凭证无效、`30003` 是已过期，处理方式不同）。
-2. **拿 `trace_id` 查日志**：每个响应都带 `trace_id`，后端结构化日志（`core/infra/logging.py`）全程透传，EE 部署可在 `/v1/admin/logs/trace/{trace_id}` 直接检索整条链路。
+2. **拿 `trace_id` 查日志**：每个响应都带 `trace_id`，后端结构化日志（`core/foundation/infra/logging.py`）全程透传，EE 部署可在 `/v1/admin/logs/trace/{trace_id}` 直接检索整条链路。
 3. **402 不是认证问题**：收到 `40201`/`40202` 说明部署的 license 不含该能力位，换 license 走 `POST /v1/config/license`，与用户凭证无关。
 4. **413 无业务码是正常的**：超过 Nginx 上传上限时请求根本没到后端，返回的是 Nginx 的 HTML 错误页。

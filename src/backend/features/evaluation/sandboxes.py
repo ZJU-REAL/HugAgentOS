@@ -5,10 +5,10 @@ from contextlib import asynccontextmanager
 from datetime import timedelta
 from pathlib import PurePosixPath
 
-from core.config.settings import settings
-from core.sandbox.constants import EXECD_TOKEN_ENV
-from core.sandbox.errors import SandboxError
-from core.db.threads import run_in_session
+from core.foundation.config.settings import settings
+from core.workspace.sandbox.constants import EXECD_TOKEN_ENV
+from core.workspace.sandbox.errors import SandboxError
+from core.foundation.db.threads import run_in_session
 
 MAX_TRANSFER = 64 * 1024 * 1024
 MAX_OUTPUT = 1024 * 1024
@@ -39,7 +39,7 @@ async def _owned(lease_id, owner, *, allow_expired=False):
 
 @asynccontextmanager
 async def _connection(lease_id, owner, *, allow_expired=False, allow_closed=False):
-    from core.sandbox.providers.opensandbox.access import connect
+    from core.workspace.sandbox.providers.opensandbox.execd import connect
     binding = await _owned(lease_id, owner, allow_expired=allow_expired)
     if binding.phase == "closed" and not allow_closed:
         raise SandboxError("evaluation_closed")
@@ -70,8 +70,8 @@ def _safe_attempt_id(attempt_id: str) -> str:
 async def create(owner, *, image, attempt_id="", ttl_seconds=7200, cpu_count=2, memory_mb=4096):
     import features.evaluation.sandbox_provider.binding as bindings
     from features.evaluation.sandbox_provider.process_guard import capture_baseline
-    from core.sandbox.providers.opensandbox.access import authorize
-    from core.sandbox.providers.opensandbox.admission import opensandbox_admission
+    from core.workspace.sandbox.providers.opensandbox.execd import authorize
+    from core.workspace.sandbox.providers.opensandbox.capacity.admission import opensandbox_admission
     from opensandbox import Sandbox
     from opensandbox.models.execd import RunCommandOpts
     if settings.sandbox.provider != "opensandbox":
@@ -169,8 +169,8 @@ async def download(lease_id, owner, path):
 
 async def freeze(lease_id, owner):
     import features.evaluation.sandbox_provider.binding as bindings
-    from core.db.models import ChatRun
-    from core.harness.registry.run_cancellation import cancel_run
+    from core.foundation.db.models import ChatRun
+    from core.foundation.harness.registry.core_services import cancel_run
     from features.evaluation.sandbox_provider.provider import get_evaluation_provider
     sid = session_id(lease_id)
     await bindings.assert_owner(sid, owner)
@@ -188,7 +188,7 @@ async def freeze(lease_id, owner):
 
 async def destroy(lease_id, owner):
     import features.evaluation.sandbox_provider.binding as bindings
-    from core.sandbox.providers.opensandbox.admission import opensandbox_admission
+    from core.workspace.sandbox.providers.opensandbox.capacity.admission import opensandbox_admission
     from features.evaluation.sandbox_provider.provider import get_evaluation_provider
     from opensandbox.exceptions import SandboxApiException
     binding = await _owned(lease_id, owner, allow_expired=True)

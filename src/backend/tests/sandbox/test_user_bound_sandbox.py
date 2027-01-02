@@ -5,20 +5,20 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from core.sandbox.providers.opensandbox.provider import OpenSandboxProvider
+from core.workspace.sandbox.providers.opensandbox.provider import OpenSandboxProvider
 from tests.sandbox.provider_test_support import patch_open_settings
 
 
 @pytest.mark.parametrize(
-    "user_id,source,pool_key",
+    "user_id,source,arguments",
     [
         # HugAgentOS regression: dws=true + myspace=false must still mount user credentials.
-        ("user-1", "user", "user-1"),
-        (None, "general", "jupyter"),
+        ("user-1", "user", ("user-1",)),
+        (None, "general", ()),
     ],
 )
-async def test_account_sessions_use_the_user_pool_and_others_the_general_pool(
-    monkeypatch, user_id, source, pool_key
+async def test_account_sessions_use_the_user_pool_and_others_a_sandbox_of_their_own(
+    monkeypatch, user_id, source, arguments
 ):
     settings = SimpleNamespace(
         dws_creds_bind_mount_enabled=True,
@@ -29,15 +29,15 @@ async def test_account_sessions_use_the_user_pool_and_others_the_general_pool(
     )
     patch_open_settings(monkeypatch, SimpleNamespace(sandbox=settings))
     provider = OpenSandboxProvider.__new__(OpenSandboxProvider)
-    pools = {
-        name: SimpleNamespace(acquire=AsyncMock(return_value=SimpleNamespace(id=name)))
-        for name in ("user", "general")
+    sources = {
+        name: AsyncMock(return_value=SimpleNamespace(id=name)) for name in ("user", "general")
     }
-    provider._jupyter_user_pool, provider._pool = pools["user"], pools["general"]
+    provider._jupyter_user_pool = SimpleNamespace(acquire=sources["user"])
+    provider._create_jupyter_sandbox = sources["general"]
 
     session = await provider._create_session(user_id=user_id)
 
     assert (session.sandbox.id, session.pool_source) == (source, source)
-    pools.pop(source).acquire.assert_awaited_once_with(pool_key)
-    [other] = pools.values()
-    other.acquire.assert_not_awaited()
+    sources.pop(source).assert_awaited_once_with(*arguments)
+    [other] = sources.values()
+    other.assert_not_awaited()

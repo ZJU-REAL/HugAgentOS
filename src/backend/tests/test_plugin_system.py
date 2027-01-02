@@ -9,7 +9,7 @@ import pytest
 from core.capabilities.plugins import management as ps
 from core.capabilities.plugins.management import components as plugin_components
 from core.capabilities.plugins.packaging import importer as pi
-from core.db.models import AdminMcpServer, AdminSkill, InstalledPlugin, UserShadow
+from core.foundation.db.models import AdminMcpServer, AdminSkill, InstalledPlugin, UserShadow
 from features.marketplace import plugin_market
 from tests.plugin_test_support import _make_cc_plugin, _zip_cc_plugin
 

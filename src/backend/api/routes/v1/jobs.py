@@ -10,10 +10,10 @@ SQL 聚合，不必追问模型（每次追问都是一轮真实推理）。
 
 from typing import List, Optional
 
-from core.auth.backend import UserContext, get_current_user
-from core.db.engine import get_db
-from core.db.models import Job
-from core.infra.responses import success_response
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.db.engine import get_db
+from core.foundation.db.models import Job
+from core.foundation.infra.responses import success_response
 from core.jobs.store import JobService
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
@@ -79,10 +79,10 @@ def get_job(
 @router.post("/{job_id}/cancel", summary="用户手动取消作业")
 async def cancel_job(job_id: str, user: UserContext = Depends(get_current_user)):
     """状态条上的取消按钮 —— 跑歪了的作业不该只能等它烧完预算。"""
-    import core.jobs.runtime as job_runtime
+    import core.jobs.lifecycle as job_lifecycle
 
     try:
-        ok = await job_runtime.cancel_job(job_id, user_id=user.user_id)
+        ok = await job_lifecycle.cancel_job(job_id, user_id=user.user_id)
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if not ok:

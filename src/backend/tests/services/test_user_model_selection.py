@@ -1,9 +1,9 @@
 import pytest
 from sqlalchemy.orm import sessionmaker
 
-from core.db.models import ModelProvider, ModelRoleAssignment, UserShadow
+from core.foundation.db.models import ModelProvider, ModelRoleAssignment, UserShadow
 from core.models.config import ModelConfigService
-from core.auth.model_selection import UserModelSelectionError, resolve_user_model_provider_id, user_can_switch_model
+from core.foundation.auth.model_selection import UserModelSelectionError, resolve_user_model_provider_id, user_can_switch_model
 from core.models.selection import list_user_selectable_models, resolve_effective_chat_model_name
 
 

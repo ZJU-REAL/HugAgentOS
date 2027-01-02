@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy import select
 
-from core.db.models import ChatMessage, ChatRun, ChatSession
+from core.foundation.db.models import ChatMessage, ChatRun, ChatSession
 from personal_agent.scheduling import heartbeat, proactive_clock, proactive_list, proactive_probe, proactive_state, proactive_text, proactive_told
 from personal_agent.conversation.message_routing import admit
 from personal_agent.models import PersonalAgent, PersonalMessageInbox, PersonalWorkItem

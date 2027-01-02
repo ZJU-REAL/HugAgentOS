@@ -2,7 +2,7 @@
 
 import hashlib
 
-from core.llm.api_runtime.agent import apply_api_scope
+from core.agent.api_access.scope import apply_api_scope
 from features.evaluation.runtime.runtime import apply_evaluation_scope
 
 

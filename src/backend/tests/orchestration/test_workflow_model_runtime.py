@@ -1,7 +1,7 @@
 
 from types import SimpleNamespace
 
-import core.agent_runtime.budget as budget
+import core.agent.turn.preparation.budget as budget
 import core.models.context_window as context_manager
 
 
@@ -11,7 +11,7 @@ def test_resolve_agent_model_runtime_prefers_baked_model_over_none_fallback():
         state=SimpleNamespace(model_name=""),
     )
 
-    assert budget._resolve_agent_model_runtime(agent, None) == (
+    assert budget.resolve_agent_model_runtime(agent, None) == (
         "deepseekv4-flash",
         393_216,
     )
@@ -29,7 +29,7 @@ def test_resolve_agent_model_runtime_supports_wrapper_name_and_window_lookup(mon
         state=SimpleNamespace(model_name=""),
     )
 
-    assert budget._resolve_agent_model_runtime(agent, "None") == (
+    assert budget.resolve_agent_model_runtime(agent, "None") == (
         "qwen-max",
         131_072,
     )

@@ -6,13 +6,13 @@ import asyncio
 from typing import Any, Dict, List, Optional
 
 import core.chat.service as services_ChatService_module
-import core.db.engine as engine
+import core.foundation.db.engine as engine
 import core.runs.events.writer as writer
-import core.runs.journal as run_journal
+import core.runs.journal.run_journal as run_journal
 import core.runs.ownership as ownership  # noqa: F401 - monkeypatched by tests
-import core.runs.runtime as runtime
-from core.db.threads import run_db, run_in_session
-from core.infra.logging import get_logger
+from core.foundation.db.threads import run_db, run_in_session
+from core.foundation.infra.logging import get_logger
+from core.runs import control
 from orchestration._run_lifecycle import WorkflowRunLifecycle
 from orchestration.loops.constants import LOOP_STATUS_ZH
 from orchestration.loops.presentation import _loop_transcript_md, record_loop_event
@@ -30,8 +30,8 @@ _RUN_STATUS = {
 
 def _project_binding(db, project_id, chat_id):
     """The project context, and whether the loop's chat still needs binding to it."""
-    from core.db.models import ChatSession
-    from core.projects.edition import build_project_ctx
+    from core.foundation.db.models import ChatSession
+    from core.workspace.projects.edition import build_project_ctx
 
     project_ctx = build_project_ctx(db, project_id)
     if not project_ctx:
@@ -175,7 +175,7 @@ class _LoopRunStore:
 
     async def bind_project(self, project_id: str) -> Optional[Dict[str, Any]]:
         """The project's context, after binding the loop's chat to it if it was not."""
-        from core.db.models import ChatSession
+        from core.foundation.db.models import ChatSession
 
         def _bind(db) -> None:  # noqa: ANN001
             session = db.get(ChatSession, self.chat_id)
@@ -252,7 +252,7 @@ async def _run_autonomous_loop_workflow(
     automation_run: bool = False,
     journal_owner: Optional[str] = None,
 ) -> None:
-    from core.auth.tenancy import tenant_of
+    from core.foundation.auth.tenancy import tenant_of
     from orchestration.loops.driver import LoopBudget, run_autonomous_loop
     from orchestration.loops.requirements import GoalSpec
 
@@ -303,7 +303,7 @@ async def _run_autonomous_loop_workflow(
                 enable_thinking=enable_thinking,
                 chat_mode=chat_mode,
                 emit=store.emit,
-                is_cancelled=lambda: runtime.is_run_cancelled(run_id),
+                is_cancelled=lambda: control.is_run_cancelled(run_id),
                 load_ledger=store.load_ledger,
                 save_ledger=store.save_ledger,
                 poll_steering=store.poll_steering,

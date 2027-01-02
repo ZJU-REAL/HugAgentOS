@@ -58,7 +58,7 @@ HugAgentOS 支持自建与外部知识库。公有检索按平台配置选择一
 
 ### 数据模型
 
-ORM 定义在 `src/backend/core/db/models/knowledge.py`：
+ORM 定义在 `src/backend/core/foundation/db/models/knowledge.py`：
 
 | 表 | 说明 |
 |---|---|
@@ -83,7 +83,7 @@ Wiki 相关的三张表（`kb_wiki_pages` / `kb_wiki_folders` / `kb_wiki_jobs`�
 | `recursive` | 递归定长切分 |
 | `embedding_semantic` | 基于 embedding 相似度的语义边界检测 |
 
-父子分块参数可在上传时通过 `indexing_config` 调整：`parent_chunk_size`（默认 1024 token）、`child_chunk_size`（128）、`overlap_tokens`（20）、`parent_child_indexing`（默认 true）。还可启用 LLM 增强：`auto_keywords_count`（每父块抽关键词入 tags，参与稀疏检索）与 `auto_questions_count`（每父块生成关联问题，作为独立 question 行入 Milvus，提高问句召回）。后台向量化任务在 `core/files/content/kb_processing.py::vectorise_document_background()`。
+父子分块参数可在上传时通过 `indexing_config` 调整：`parent_chunk_size`（默认 1024 token）、`child_chunk_size`（128）、`overlap_tokens`（20）、`parent_child_indexing`（默认 true）。还可启用 LLM 增强：`auto_keywords_count`（每父块抽关键词入 tags，参与稀疏检索）与 `auto_questions_count`（每父块生成关联问题，作为独立 question 行入 Milvus，提高问句召回）。后台向量化任务在 `features/knowledge/processing.py::vectorise_document_background()`。
 
 ### 多模态：图片检索
 
@@ -180,9 +180,9 @@ DIFY_API_KEY=dataset-...               # 兼容别名 DIFY_AUTH_TOKEN
 
 ## 文件解析支持
 
-知识库上传校验在 `core/files/content/file_validation.py::validate_kb_file`（扩展名 + magic bytes 双重校验），允许：`.pdf` `.txt` `.md` `.doc` `.docx` `.xls` `.xlsx` `.csv` `.json` 及图片（`.png` `.jpg` `.jpeg` `.webp` `.gif`）。
+知识库上传校验在 `core/workspace/files/content/file_validation.py::validate_kb_file`（扩展名 + magic bytes 双重校验），允许：`.pdf` `.txt` `.md` `.doc` `.docx` `.xls` `.xlsx` `.csv` `.json` 及图片（`.png` `.jpg` `.jpeg` `.webp` `.gif`）。
 
-通用文件解析器 `core/files/content/file_parser.py::parse_file()` 覆盖更广（对话附件、我的空间文件共用）：PDF、DOCX、DOC/WPS（经 LibreOffice 转换）、TXT、XLSX/XLS、CSV、PPTX，外加 HTML / Markdown / JSON / YAML / 代码等纯文本格式直接 UTF-8 解码。
+通用文件解析器 `core/workspace/files/content/parsers/file_parser.py::parse_file()` 覆盖更广（对话附件、我的空间文件共用）：PDF、DOCX、DOC/WPS（经 LibreOffice 转换）、TXT、XLSX/XLS、CSV、PPTX，外加 HTML / Markdown / JSON / YAML / 代码等纯文本格式直接 UTF-8 解码。
 
 ## 前端
 
@@ -202,14 +202,14 @@ DIFY_API_KEY=dataset-...               # 兼容别名 DIFY_AUTH_TOKEN
 | `src/backend/edition_ee/kb/dify.py` | Dify datasets 客户端与启用判定（仅 EE） |
 | `src/backend/features/knowledge/extension.py` | 版本中立的外部知识库接缝；CE overlay 将其禁用 |
 | `src/backend/features/knowledge/processing.py` | 后台向量化任务、LLM 关键词 / 问题增强 |
-| `src/backend/core/files/content/file_validation.py` | 上传文件校验（扩展名 + magic bytes） |
-| `src/backend/core/files/content/file_parser.py` | 通用文件解析器 |
+| `src/backend/core/workspace/files/content/file_validation.py` | 上传文件校验（扩展名 + magic bytes） |
+| `src/backend/core/workspace/files/content/parsers/file_parser.py` | 通用文件解析器 |
 | `src/backend/features/knowledge/service.py` | 知识库业务逻辑（含系统托管同步库） |
 | `src/backend/features/knowledge/api/kb.py` + `kb_models.py` | 用户侧 `/v1/catalog/kb` 路由 |
 | `src/backend/edition_ee/routes/admin_kb.py` | 管理台公共知识库路由（商业版 EE） |
 | `src/backend/api/routes/v1/catalog.py` | 能力目录聚合（CE 仅私有库；EE 追加 Dify / 公共库） |
 | `src/backend/extensions/mcp_servers/retrieve_dataset_content_mcp/` | 检索 MCP server（两个工具） |
-| `src/backend/core/db/models/knowledge.py` | `KBSpace` / `KBDocument` / `KBChunk` / `KBAsset` ORM |
+| `src/backend/core/foundation/db/models/knowledge.py` | `KBSpace` / `KBDocument` / `KBChunk` / `KBAsset` ORM |
 | `src/frontend/src/components/kb/` | 创建 / 重索引弹窗组件 |
 
 相关文档：[MCP 工具](./mcp-tools.md) · [能力目录](./catalog.md) · [对象存储](./storage.md) · [环境变量参考](../deployment/environment-variables.md)

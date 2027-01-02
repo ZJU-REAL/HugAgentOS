@@ -26,7 +26,7 @@ async def test_locator_and_dns_errors_are_specific(browser, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_non_json_runtime_error_is_safe():
-    from core.capabilities.plugins.resources.transport import RuntimeTransport
+    from core.capabilities.plugin_resources.transport import RuntimeTransport
     async with RuntimeTransport({"url": "http://probe", "headers": {}}) as transport:
         await transport.client.aclose()
         transport.client = httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(500, text="private details")))
@@ -107,9 +107,11 @@ async def test_desktop_worker_uses_only_the_shell_browser_with_egress_per_contex
 async def test_chat_recovers_only_live_owned_resources(runtime, monkeypatch):
     from api.routes.v1.plugin_resources import chat_resources
     from types import SimpleNamespace
-    from core.capabilities.plugins.resources import service
+    from core.capabilities.plugin_resources.workers import admission
+    from core.capabilities.plugin_resources.workers import service
+    from core.capabilities.plugin_resources.workers.reservation import WorkerRequest
     db, _, _, _ = runtime
-    await service.create("browser", "browser", "warm-user", "warm-chat")
+    await admission.create(WorkerRequest("browser", "browser", "warm-user", "warm-chat"))
     result = await chat_resources("warm-chat", SimpleNamespace(user_id="warm-user"))
     assert len(result["data"]["items"]) == 1
     async def closed(*args):

@@ -11,8 +11,9 @@ import threading
 from collections import OrderedDict
 from typing import Optional
 
-from core.capabilities.skills.store import layout, publish, sources
 from core.capabilities.skills.store import files as skill_files
+from core.capabilities.skills.store import layout, publish, sources
+from core.workspace.files import storage as object_storage
 
 _SMALL = 1 << 20  # cache files up to 1 MiB (SKILL.md, _scripts.json, short scripts)
 _CACHE_BYTES = 32 << 20  # per process, across all cached files
@@ -24,7 +25,7 @@ _guard = threading.Lock()
 _locations: dict[tuple[str, str, str], dict] = {}
 
 
-def _location(skill_id: str, source: sources.Source) -> Optional[dict]:
+def published_files(skill_id: str, source: sources.Source) -> Optional[dict]:
     """The published file digests of ``source``, or None while its publication is pending.
 
     A marker entry with the source's fingerprint describes immutable content, so
@@ -65,7 +66,7 @@ def manifest(skill_id: str, user_id: Optional[str] = None) -> Optional[dict[str,
     source = _source(skill_id, user_id)
     if source is None:
         return None
-    published = _location(skill_id, source)
+    published = published_files(skill_id, source)
     if published is not None:
         return dict(published)
     files, _fingerprint, _owner = source.load()
@@ -84,7 +85,7 @@ def read_file(skill_id: str, rel_path: str, user_id: Optional[str] = None) -> by
         if not path.is_file():
             raise FileNotFoundError(f"{skill_id}/{rel_path}")
         return path.read_bytes()
-    published = _location(skill_id, source)
+    published = published_files(skill_id, source)
     if published is None:
         return _read_from_source(source, rel_path)
     sha = published.get(rel_path)
@@ -95,7 +96,7 @@ def read_file(skill_id: str, rel_path: str, user_id: Optional[str] = None) -> by
         if key in _cache:
             _cache.move_to_end(key)
             return _cache[key]
-    data = publish._storage().download_bytes(key[0])
+    data = object_storage.get_storage().download_bytes(key[0])
     if skill_files.digest(data) != sha:
         # Republished while we read: serve the current row, cache nothing.
         return _read_from_source(source, rel_path)

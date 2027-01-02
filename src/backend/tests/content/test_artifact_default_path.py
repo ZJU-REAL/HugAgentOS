@@ -16,7 +16,7 @@ def test_artifact_store_root_survives_module_relocation(tmp_path, storage_path):
         env["STORAGE_PATH"] = str(tmp_path / storage_path)
         expected = tmp_path / storage_path / "artifacts"
     result = subprocess.run(
-        [sys.executable, "-c", "from core.files.artifacts.store import _STORE_DIR; print(_STORE_DIR)"],
+        [sys.executable, "-c", "from core.workspace.files.artifacts.store import _STORE_DIR; print(_STORE_DIR)"],
         cwd=tmp_path, env=env, capture_output=True, text=True, check=True,
     )
     assert Path(result.stdout.strip()) == expected.resolve()

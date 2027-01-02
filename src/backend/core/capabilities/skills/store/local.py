@@ -17,9 +17,21 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Optional
 
-from core.capabilities.skills.store import layout, publish, sources
+from core.capabilities.skills.local_folders import (
+    get_sandbox_skills_dir,
+    get_user_skills_dir,
+    get_user_skills_root,
+    sync_user_skill_view,
+)
 from core.capabilities.skills.store import files as skill_files
-from core.files.storage.parallel import each
+from core.capabilities.skills.store import layout, sources
+from core.capabilities.skills.store.read import published_files
+from core.foundation.db.revisions import capability_revision
+from core.foundation.harness.registry import run_capabilities
+from core.foundation.harness.registry.host_runtime import local_publication
+from core.foundation.infra.host_os.file_lock import locked as file_lock
+from core.workspace.files import storage as object_storage
+from core.workspace.files.storage.parallel import each
 
 logger = logging.getLogger(__name__)
 
@@ -32,9 +44,6 @@ _held = threading.local()
 @contextmanager
 def publication_lock():
     """Serialize writers of the local skill folders across threads and processes."""
-    from core.capabilities.skills.config import get_sandbox_skills_dir
-    from core.infra.file_lock import locked as file_lock
-
     with _thread_lock:
         if getattr(_held, "held", False):
             yield
@@ -56,11 +65,9 @@ def _stamp(folder: Path) -> str:
 
 
 def _fetch(skill_id: str, source: sources.Source) -> tuple[dict[str, bytes], str]:
-    from core.capabilities.skills.store.read import _location
-
-    published = None if source.builtin else _location(skill_id, source)
+    published = None if source.builtin else published_files(skill_id, source)
     if published is not None:
-        storage = publish._storage()
+        storage = object_storage.get_storage()
         prefix = layout.skill_prefix(skill_id, source.owner)
         contents = each(lambda name: storage.download_bytes(prefix + name), published)
         return dict(zip(published, contents)), source.fingerprint
@@ -131,12 +138,7 @@ def materialize_local(user_id: Optional[str] = None) -> Optional[Path]:
     Every skill write moves the capability revision, so a user synced completely
     at the current revision is returned without touching the disk.
     """
-    from core.capabilities.skills.config import (
-        get_sandbox_skills_dir, get_user_skills_dir, sync_user_skill_view,
-    )
-    from core.db.capability_revision import current_revision
-
-    revision = current_revision()
+    revision = capability_revision.current_revision()
     last = _synced.get(user_id)
     if revision is not None and last is not None and last[0] == revision and (
             last[1] is None or last[1].exists()):
@@ -157,8 +159,6 @@ def materialize_local(user_id: Optional[str] = None) -> Optional[Path]:
 
 def materialize_skill(skill_id: str) -> Optional[str]:
     """One skill's local folder (its owner's for a private skill), or None."""
-    from core.capabilities.skills.config import get_sandbox_skills_dir, get_user_skills_dir
-
     skill_files.safe_skill_id(skill_id)
     wanted = sources.desired_cached([skill_id]).get(skill_id, [])
     if not wanted:
@@ -173,3 +173,30 @@ def materialize_skill(skill_id: str) -> Optional[str]:
             files, fingerprint = _fetch(skill_id, source)
             _write(target, files, fingerprint)
     return str(target)
+
+
+def purge_skill(skill_id: str) -> bool:
+    """Drop the local copies of a deleted skill; shipped skills and unsafe ids are left alone."""
+    skill_id = (skill_id or "").strip()
+    try:
+        skill_files.safe_skill_id(skill_id)
+    except ValueError:
+        return False
+    if (sources.builtin_root() / skill_id).is_dir():
+        return False
+    if run_capabilities.has_run_capabilities():
+        removed = local_publication().remove_local_skill(skill_id)
+        local_publication().rebuild_views(None)
+        return removed
+
+    with publication_lock():
+        removed = False
+        roots = [get_sandbox_skills_dir()] + [
+            d for d in get_user_skills_root().iterdir() if d.is_dir() and not d.is_symlink()
+        ]
+        for root in roots:
+            target = root / skill_id
+            if target.exists() or target.is_symlink():
+                skill_files.remove_entry(target)
+                removed = True
+        return removed

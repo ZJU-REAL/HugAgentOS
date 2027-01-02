@@ -4,12 +4,12 @@ import asyncio
 import base64
 import httpx
 import pytest
-from core.sandbox.runner import server
+from core.workspace.sandbox.runner import server
 
 
 @pytest.fixture
 async def runner(tmp_path, monkeypatch):
-    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path))
+    monkeypatch.setattr("core.workspace.sandbox.path_rules.paths.WORKSPACE", str(tmp_path))
     monkeypatch.setattr(server, "_AUTH_TOKEN", "")
     monkeypatch.setenv("DEPLOY_PROFILE", "local")
     async with httpx.AsyncClient(
@@ -133,7 +133,7 @@ async def test_output_overflow_is_explicit_and_full_log_is_readable(runner):
 
 
 async def test_process_limit_rejects_new_work_without_killing_existing_jobs(runner, monkeypatch):
-    import core.sandbox.processes.sessions as process_sessions
+    import core.workspace.sandbox.processes.sessions as process_sessions
 
     monkeypatch.setattr(process_sessions, "MAX_PROCESSES", 1)
     first = await start_command(runner, "sleep 10")
@@ -152,8 +152,8 @@ async def test_process_limit_rejects_new_work_without_killing_existing_jobs(runn
 
 
 async def test_close_during_startup_does_not_leave_an_untracked_process():
-    from core.sandbox.processes.sessions import ProcessSessions
-    from core.sandbox.processes.sessions import ProcessSessionError
+    from core.workspace.sandbox.processes.sessions import ProcessSessions
+    from core.workspace.sandbox.processes.sessions import ProcessSessionError
 
     entered, release = asyncio.Event(), asyncio.Event()
 
@@ -219,7 +219,7 @@ async def test_capability_identity_survives_start_and_followup(runner):
 
 @pytest.mark.parametrize("natural_exit", [False, True])
 async def test_concurrent_close_does_not_interrupt_inflight_cleanup(natural_exit):
-    from core.sandbox.processes.sessions import ProcessSessions
+    from core.workspace.sandbox.processes.sessions import ProcessSessions
 
     entered, release = asyncio.Event(), asyncio.Event()
 

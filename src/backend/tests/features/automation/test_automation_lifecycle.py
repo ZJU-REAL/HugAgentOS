@@ -2,8 +2,8 @@
 import pytest
 from datetime import timedelta
 from sqlalchemy import event
-from core.db.models import ChatSession
-from core.infra.time import utc_now
+from core.foundation.db.models import ChatSession
+from core.foundation.infra.time import utc_now
 from features.automation.admission import admit
 from features.automation.models import ScheduledTaskRun
 from features.automation.service import AutomationService

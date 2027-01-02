@@ -72,11 +72,11 @@ takeover and is meant for trials only.
  FastAPI (api/)  auth · edition routing · messages persisted before the response
                          │
                          ▼
- Run layer (core/runs · core/chat/runtime)
+ Run layer (core/runs · core/chat)
    persisted runs · database leases · startup reconciliation · resumable streams · steering · tool effect receipts
                          │
                          ▼
- Agent execution (core/agent_runtime · core/llm)
+ Agent execution (core/agent/turn · core/agent)
    ReActAgent · per-step context assembly and compaction · memory / evolution integration
    Outer orchestration (orchestration/): Plan Mode · autonomous loop · automation
                          │
@@ -107,15 +107,15 @@ a task queue, scheduling, channels, device links and workspace files. See the
 |---|---|
 | FastAPI app and routes | `src/backend/api/app.py`, `src/backend/api/routes/v1/` |
 | Run lifecycle, leases and recovery | `src/backend/core/runs/` |
-| Chat worker, stream resume and steering | `src/backend/core/chat/runtime/` |
-| Agent execution entry | `src/backend/core/agent_runtime/` (`runner.astream_chat_workflow`) |
-| Agent construction | `src/backend/core/llm/factory/build.py` |
-| Harness contracts and execution ledger | `src/backend/core/harness/` |
+| Chat worker, stream resume and steering | `src/backend/core/chat/worker/` |
+| Agent execution entry | `src/backend/core/agent/turn/` (`main_turn.astream_chat_workflow`) |
+| Agent construction | `src/backend/core/agent/assembly/build.py` |
+| Harness contracts; call logs and execution ledger | `src/backend/core/foundation/harness/`, `src/backend/core/foundation/observability/` |
 | Workflow background jobs | `src/backend/core/jobs/` |
 | Plan Mode, autonomous loop, automation | `src/backend/orchestration/plans/`, `orchestration/loops/`, `orchestration/automations/` |
 | Personal Agent | `src/backend/personal_agent/` |
 | Memory and evolution | `src/backend/core/memory/`, `src/backend/core/evolution/` |
-| Sandbox | `src/backend/core/sandbox/` |
+| Sandbox | `src/backend/core/workspace/sandbox/` |
 | Built-in MCP, skills, plugins and agents | `src/backend/extensions/` |
 | Frontend entry | `src/frontend/src/main.tsx`, `App.tsx` |
 | Desktop client | `desktop/` |

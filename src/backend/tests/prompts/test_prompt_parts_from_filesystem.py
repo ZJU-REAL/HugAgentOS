@@ -1,10 +1,9 @@
 """提示词正文的真源是 prompt_text 下的 md 文件，不是 Python 里的字符串常量。"""
 
 from __future__ import annotations
-from core.llm import prompt_files as prompt_files_module
-from core.llm import prompt_kinds as prompt_kinds_module
-from core.llm import prompt_rendering as prompt_rendering_module
-from core.llm import prompt_versions_state as prompt_versions_state_module
+from core.agent.prompt_pool import files as prompt_files_module
+from core.agent.prompt_pool import kinds as prompt_kinds_module
+from core.agent.prompt_pool import rendering as prompt_rendering_module
 
 
 
@@ -19,9 +18,9 @@ def test_concat_part_sort_order_comes_from_the_filename_prefix():
 
 
 def test_plan_tool_segment_prefers_the_active_db_version(monkeypatch):
-    from core.llm.tools.plan_update import build_plan_update_prompt_section
+    from core.agent.tools.plan_update import build_plan_update_prompt_section
 
-    monkeypatch.setattr(prompt_rendering_module, 'render_active_prompt', lambda kind, db=None: "管理员改过的正文")
+    monkeypatch.setattr(prompt_rendering_module, 'render_active_prompt', lambda kind, db=None, **k: "管理员改过的正文")
     assert build_plan_update_prompt_section() == "管理员改过的正文"
 
 
@@ -39,7 +38,7 @@ def test_fs_parts_are_cached_until_the_files_change(tmp_path, monkeypatch):
     dirp.mkdir()
     (dirp / "plan_tool.system.md").write_text("first", encoding="utf-8")
     monkeypatch.setattr(prompt_files_module, 'fs_dir', lambda kind: dirp)
-    monkeypatch.setattr(prompt_versions_state_module.process_state(), 'fs_parts_cache', {})
+    monkeypatch.setattr(prompt_files_module.process_state(), 'parts', {})
 
     reads: list[str] = []
     real_build = prompt_files_module.build_fs_parts

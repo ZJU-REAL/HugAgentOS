@@ -6,11 +6,11 @@ import logging
 from datetime import datetime, timezone
 
 from features.desktop.capabilities.change_merge import revision, sensitive_paths, validate_files
-from core.harness.capability_errors import CapabilityError
-from core.capabilities.identity_rules import safe_segment
-from core.db.engine import SessionLocal
-from core.db.models import AdminMcpServer, AdminSkill, ContentBlock, InstalledPlugin
-from core.infra.crypto import decrypt_secret, encrypt_secret
+from core.foundation.harness.capability_errors import CapabilityError
+from core.capabilities.reference import safe_segment
+from core.foundation.db.engine import SessionLocal
+from core.foundation.db.models import AdminMcpServer, AdminSkill, ContentBlock, InstalledPlugin
+from core.foundation.infra.crypto import decrypt_secret, encrypt_secret
 from fastapi import HTTPException
 from sqlalchemy import or_, text
 from sqlalchemy.exc import IntegrityError
@@ -126,8 +126,8 @@ def _connector_error(kind, files):
         if not isinstance(spec, dict) or not _remote_connector(spec):
             return None
         import asyncio
-        from core.config.settings import settings
-        from core.capabilities.mcp.management import validate_remote_mcp_url
+        from core.foundation.config.settings import settings
+        from core.capabilities.mcp.network import validate_remote_mcp_url
         asyncio.run(
             validate_remote_mcp_url(
                 spec.get("url", ""),
@@ -151,7 +151,7 @@ def _activate(db, user, kind, key, files, row, connector_error=None):
     }
     _require_flag(str(user), db, *flags[kind])
     if kind == "skill":
-        from core.capabilities.skills.registry import load_skill_metadata_from_str
+        from core.capabilities.skills.skill_spec import load_skill_metadata_from_str
         content = files.get(SKILL_MD_NAME, "")
         metadata = load_skill_metadata_from_str(content, key)
         from api.routes.v1.me_capabilities import extract_mcp_server_ids, resolve_mcp_bindings
@@ -217,7 +217,7 @@ def _activate(db, user, kind, key, files, row, connector_error=None):
         return row, False
     if connector_error is not None:
         raise connector_error
-    from core.capabilities.mcp.management import encrypt_mcp_headers
+    from core.capabilities.mcp.connection import encrypt_mcp_headers
     if row is None:
         row = AdminMcpServer(
             server_id=key,
@@ -323,7 +323,7 @@ def commit(user, kind, key, body):
             db.rollback()
             raise HTTPException(422, detail="invalid capability files") from exc
     from core.capabilities.skills.store import write as skill_store
-    from core.capabilities.mcp.management import refresh_mcp_caches
+    from core.capabilities.mcp.cache_refresh import refresh_mcp_caches
     if applied:
         try:
             (refresh_mcp_caches if kind == "mcp" else skill_store.changed)()

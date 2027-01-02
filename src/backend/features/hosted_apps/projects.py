@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import json
 
-from core.auth.edition import resolve_project_permission
-from core.db.models import ChatSession, Project, UserFolder
-from core.infra.time import utc_now
-from core.projects.source import ProjectSourceService
+from core.foundation.auth.edition import resolve_project_permission
+from core.foundation.db.models import ChatSession, Project, UserFolder
+from core.foundation.infra.time import utc_now
+from core.workspace.projects.source import ProjectSourceService
 from fastapi import HTTPException
 from features.hosted_apps.store import application_sources, owned_application
 from sqlalchemy import insert, select
@@ -85,8 +85,8 @@ class ApplicationProjectService:
         return chat.chat_id if chat else None
 
     def _provision(self, app, owner, project_id):
-        from core.db.repository import AuditLogRepository
-        from core.projects.user_folders import UserFolderService
+        from core.foundation.db.repository import AuditLogRepository
+        from core.workspace.files.spaces.folders import UserFolderService
 
         folder_name = "MCP-" + app["id"]
         folder = self.db.query(UserFolder).filter_by(

@@ -41,7 +41,7 @@ const DATE = /(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?/;
 
 const looksLikeJson = (text: string) => /^\s*[[{]/.test(text);
 
-/** Backend title of a result it has no name for: `<tool> 结果` (llm/citations/extraction.py). */
+/** Backend title of a result it has no name for: `<tool> 结果` (core/agent/citations/extraction.py). */
 export function hasPlaceholderTitle(citation: CitationItem): boolean {
   const title = (citation.title || '').trim();
   return !title || title === `${citation.tool_name} 结果`;

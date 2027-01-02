@@ -4,7 +4,7 @@ The probe sees only status and time: what failed, what has stood still, where a 
 It cannot see whether an answer is right. So its result is a list of leads for the model, not a
 verdict; the one decision it makes is that an idle check with nothing new does not run.
 Every query reads the owner's own rows only, by the same rules as the chat
-sidebar (core/chat/sidebar_status.py): the owner's user id, ordinary chats, no background runs.
+sidebar (core/chat/sessions/sidebar_status.py): the owner's user id, ordinary chats, no background runs.
 
 A lead sends the model to read a chat. So no lead names a chat that someone else can write in: a
 stranger who writes to the owner's channel bot, or a teammate in a shared chat, would otherwise put
@@ -21,9 +21,9 @@ from datetime import datetime, timezone
 
 from sqlalchemy import Text, and_, exists, func, or_, select
 
-from core.db.models import ChatMessage, ChatRun, ChatSession, Project
-from core.db.reserved_chats import ordinary_chat_filter
-from core.infra.time import as_utc
+from core.foundation.db.models import ChatMessage, ChatRun, ChatSession, Project
+from core.foundation.db.reserved_chats import ordinary_chat_filter
+from core.foundation.infra.time import as_utc
 from core.runs.constants import BACKGROUND_RUN_KINDS, LIVE_STATUSES
 from personal_agent.models import PersonalSessionOperation, PersonalWorkItem
 from personal_agent.constants import HEARTBEAT_KEY_PREFIX, RETELL_SEC
@@ -33,7 +33,7 @@ MAX_ITEMS = 5
 # Thresholds of the nomination rules. They are rough on purpose: a lead only names a candidate.
 RUN_LONG_SEC = 1800
 # ChatRun.updated_at is written by the run's lease renewal about every 30 seconds while its worker
-# lives (core/runs/journal.py renew). A running run that old has lost its worker and was not recovered.
+# lives (core/runs/journal/run_journal.py renew). A running run that old has lost its worker and was not recovered.
 RUN_SILENT_SEC = 600
 RUN_KEEP_SEC = 7 * 86400
 CHAT_SETTLED_SEC = 1800
@@ -239,7 +239,7 @@ def _declined(item, declined):
 
 def mail_account(db, agent):
     """The owner's IMAP account when email is on and connected, else None. Same conditions as tools/email.connection."""
-    from core.infra.crypto import decrypt_secret
+    from core.foundation.infra.crypto import decrypt_secret
     from integrations.email.models import EmailConnection
     if not (agent.config or {}).get("email_enabled"): return None
     row = db.get(EmailConnection, agent.user_id)

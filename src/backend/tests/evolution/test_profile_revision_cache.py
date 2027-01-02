@@ -2,7 +2,7 @@
 
 import pytest
 
-from core.db.models.evolution import EvolutionAgentProfile
+from core.foundation.db.models.evolution import EvolutionAgentProfile
 from core.evolution.profiles import agent_profile, profile_selection
 
 
@@ -15,7 +15,7 @@ def calls(monkeypatch):
         profile_selection, "_load_active_profiles", lambda: loads.append(1) or real()
     )
     monkeypatch.setattr(
-        "core.auth.tenancy.tenant_of", lambda user_id: tenants.append(user_id) or "acme"
+        profile_selection, "tenant_of", lambda user_id: tenants.append(user_id) or "acme"
     )
     return loads, tenants
 

@@ -15,9 +15,11 @@ from agentscope.model import (
 )
 from openai.types.chat import ChatCompletionChunk
 
-from core.models import chat_models
+from core.models.chat import factory as chat_models
+from core.models.chat.options import ChatModelOptions
+from core.models.http_clients import pooled_client
 from core.models.providers.registry import get_spec
-from core.models.providers.vendor_models import build_litellm_model, build_native_model
+from core.models.providers.vendor_models import LiteLLMChatModel, build_native_model
 
 
 @pytest.mark.asyncio
@@ -50,14 +52,16 @@ async def test_native_vendor_honors_configured_timeout(monkeypatch, vendor, base
     monkeypatch.setattr(base, "_call_api", call)
     model = build_native_model(
         get_spec(vendor),
-        model="test",
-        temperature=0.2,
-        max_tokens=30,
-        base_url="http://example.invalid",
-        api_key="test",
-        context_size=8192,
-        stream=True,
-        timeout=0.02,
+        ChatModelOptions(
+            model="test",
+            temperature=0.2,
+            max_tokens=30,
+            base_url="http://example.invalid",
+            api_key="test",
+            context_size=8192,
+            stream=True,
+            timeout=0.02,
+        ),
     )
     with pytest.raises(TimeoutError):
         response = await model._call_api("test", [])
@@ -98,15 +102,18 @@ async def test_litellm_streams_through_the_native_parser_with_its_own_timeout(mo
         return stream
 
     monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace(acompletion=completion))
-    model = build_litellm_model(
+    model = LiteLLMChatModel(
         get_spec("bedrock"),
-        model="vendor-probe",
-        temperature=0.2,
-        max_tokens=30,
-        timeout=7,
-        provider_extra={},
-        context_size=8192,
-        stream=True,
+        ChatModelOptions(
+            model="vendor-probe",
+            temperature=0.2,
+            max_tokens=30,
+            timeout=7,
+            base_url="",
+            api_key="",
+            context_size=8192,
+            stream=True,
+        ),
         http_client=httpx.AsyncClient(),
     )
     response = await model._call_api("vendor-probe", [UserMsg(name="user", content="hello")])
@@ -126,8 +133,10 @@ async def test_litellm_models_share_the_pooled_transport(monkeypatch):
     )
     common = {"temperature": 0.2, "max_tokens": 30, "timeout": 7, "base_url": "", "api_key": ""}
     models = [
-        chat_models.make_chat_model(model=name, provider="bedrock", stream=True, **common)
+        chat_models.make_chat_model(
+            ChatModelOptions(model=name, provider="bedrock", stream=True, **common)
+        )
         for name in ("a", "b")
     ]
-    shared = chat_models._make_http_client(600)  # make_chat_model always builds with 600 s
+    shared = pooled_client()
     assert [model.client._client for model in models] == [shared, shared]

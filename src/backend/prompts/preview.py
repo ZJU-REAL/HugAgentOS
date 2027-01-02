@@ -10,10 +10,10 @@ import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from core.config.store.execution_options import code_capability_enabled
-from core.db.threads import run_in_session
-from core.llm import prompt_rendering as prompt_rendering_module
-from core.llm import prompt_versions as prompt_versions_module
+from core.agent.prompt_pool import rendering as prompt_rendering_module
+from core.agent.prompt_pool import versions as prompt_versions_module
+from core.foundation.config.store.execution_options import code_capability_enabled
+from core.foundation.db.threads import run_in_session
 from prompts.prompt_config import load_prompt_config
 from prompts.provider import FilesystemPromptProvider
 from sqlalchemy.orm import Session
@@ -97,12 +97,14 @@ def _active_prompt_versions(db: Session):
 async def runtime_preview(*, approval_mode: Optional[str] = None) -> Optional[Dict[str, Any]]:
     clients: List[Any] = []
     try:
-        from core.llm.factory import create_agent_executor
+        from core.agent.assembly import AgentRequest, create_agent_executor
 
         agent, clients = await create_agent_executor(
-            current_user_id="admin_preview",
-            chat_id="admin_prompt_preview",
-            approval_mode=approval_mode,
+            AgentRequest(
+                current_user_id="admin_preview",
+                chat_id="admin_prompt_preview",
+                approval_mode=approval_mode,
+            )
         )
         toolkit = getattr(agent, "toolkit", None)
         tool_schemas = toolkit.get_json_schemas() if toolkit else []
@@ -159,7 +161,7 @@ async def runtime_preview(*, approval_mode: Optional[str] = None) -> Optional[Di
     finally:
         if clients:
             try:
-                from core.llm.mcp.manager import close_clients
+                from core.agent.mcp.cleanup import close_clients
 
                 await close_clients(clients)
             except Exception as exc:
@@ -213,9 +215,9 @@ def static_preview(db: Session) -> Dict[str, Any]:
 
 async def preview_desktop_version(version: Dict[str, Any]) -> Dict[str, Any]:
     """Render a desktop prompt version without activating it or launching an agent."""
-    from core.config.local_mode import local_mode_enabled
-    from core.sandbox.workspace.desktop import workspace_directory
-    from core.sandbox.workspace.paths import WORKSPACE
+    from core.foundation.config.local_mode import local_mode_enabled
+    from core.workspace.sandbox.path_rules.desktop import workspace_directory
+    from core.workspace.sandbox.path_rules.paths import WORKSPACE
     from prompts.constants import SKIP_PARTS
     from prompts.desktop_templates import desktop_version, render_desktop_part
     from prompts.prompt_runtime import build_system_prompt

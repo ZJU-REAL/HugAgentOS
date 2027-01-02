@@ -17,10 +17,10 @@ from dataclasses import dataclass, field
 
 from sqlalchemy import JSON, Column, Integer, String, UniqueConstraint, select
 
-from core.db import engine
-from core.db.engine import Base
-from core.db.utc_datetime import UTCDateTime
-from core.infra.time import utc_now
+from core.foundation.db import engine
+from core.foundation.db.engine import Base
+from core.foundation.db.utc_datetime import UTCDateTime
+from core.foundation.infra.time import utc_now
 
 log = logging.getLogger(__name__)
 RECENT_STEPS = 20
@@ -152,7 +152,7 @@ def usage(response):
 
 def hooks(work_item_id, assignment_id):
     """Profile hooks that record one core run of a task's Worker."""
-    from core.harness.hooks import Decision, FailureMode, HookSpec, HookStage
+    from core.foundation.harness.hooks import Decision, FailureMode, HookSpec, HookStage
 
     recorder = Recorder(work_item_id, assignment_id)
 

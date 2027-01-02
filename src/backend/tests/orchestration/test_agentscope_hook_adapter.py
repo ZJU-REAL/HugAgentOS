@@ -5,8 +5,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from core.harness.hooks import Decision, HookBus, HookContractError, HookSpec, HookStage
-from core.llm.runtime.agentscope_hook_adapter import AgentScopeHookAdapter
+from core.agent.loop.hooks.agentscope_hook_adapter import AgentScopeHookAdapter
+from core.foundation.harness.hooks import Decision, HookBus, HookContractError, HookSpec, HookStage
 
 
 @pytest.mark.asyncio

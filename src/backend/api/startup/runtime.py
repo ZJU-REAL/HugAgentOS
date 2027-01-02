@@ -3,24 +3,24 @@
 import asyncio
 import contextlib
 
-import core.chat.runtime.recovery as recovery
+from core.chat.worker.recovery import orphan_runs
 import orchestration.loops.recovery as loops_recovery
 import orchestration.workers.run_recovery as _run_recovery
-from core.config.settings import settings
-from core.infra.logging import get_logger
+from core.foundation.config.settings import settings
+from core.foundation.infra.logging import get_logger
 
 logger = get_logger(__name__)
 
 async def _startup_thread_budget():
     """Size this worker's thread pools to the connection pool before serving."""
-    from core.db.threads import apply_thread_budget
+    from core.foundation.db.threads import apply_thread_budget
 
     apply_thread_budget()
 
 
 async def _startup_validate_space_transport():
     """Refuse to serve with a space transport the deployment cannot provide."""
-    from core.files.spaces.transport import validate_space_transport
+    from core.workspace.sandbox.spaces.transport import validate_space_transport
 
     logger.info("[startup] space transport: %s", validate_space_transport())
 
@@ -38,7 +38,7 @@ async def _startup_purge_desktop_bridge():
 async def _startup_recover_chat_runs():
     """Resume claimable chat_runs; valid leases are retried by the recovery loop."""
     try:
-        count = await recovery.recover_orphan_runs()
+        count = await orphan_runs.recover_orphan_runs()
         if count:
             logger.info("[startup] chat_runs orphan recovered: %d", count)
     except Exception as exc:
@@ -60,9 +60,9 @@ async def _startup_recover_jobs():
     可直接断点续跑，已完成的项不会重做。
     """
     try:
-        import core.jobs.runtime as job_runtime
+        import core.jobs.lifecycle as job_lifecycle
 
-        count = await job_runtime.resume_running_jobs()
+        count = await job_lifecycle.resume_running_jobs()
         if count:
             logger.info("[startup] orphan jobs recovered: %d", count)
     except Exception as exc:
@@ -72,9 +72,9 @@ async def _startup_orphan_job_reaper():
     """周期性对账失联的批量作业（驱动没了就没人管，护栏跟着一起没）。"""
     from api.app import app
     try:
-        import core.jobs.runtime as job_runtime
+        import core.jobs.lifecycle as job_lifecycle
 
-        app.state.orphan_job_reaper_task = asyncio.create_task(job_runtime.run_job_reaper_loop())
+        app.state.orphan_job_reaper_task = asyncio.create_task(job_lifecycle.run_job_reaper_loop())
         logger.info("[startup] job orphan reaper started")
     except Exception as exc:
         logger.warning("[startup] job orphan reaper start failed: %s", exc)
@@ -114,7 +114,7 @@ async def _shutdown_channel_manager():
 async def _startup_warm_sandbox_pool():
     """Start background pool filling on providers that support prewarming (opensandbox)."""
     try:
-        from core.sandbox import get_sandbox_provider
+        from core.workspace.sandbox import get_sandbox_provider
 
         provider = get_sandbox_provider()
         warmup = getattr(provider, "warmup", None)
@@ -133,7 +133,7 @@ async def _startup_local_sidecars():
     default plugins are absent. A no-op for compose inside ``start_local_sidecars``.
     """
     try:
-        from core.infra.local_runtime.startup import start_local_sidecars
+        from core.foundation.infra.local_runtime.startup import start_local_sidecars
 
         await start_local_sidecars()
     except Exception as exc:
@@ -144,9 +144,9 @@ async def _startup_local_sidecars():
 async def _shutdown_local_sidecars():
     """Reap local-profile sidecar subprocesses on shutdown."""
     try:
-        from core.infra.local_runtime.startup import stop_local_sidecars
+        from core.foundation.infra.local_runtime.supervisor import supervisor
 
-        await stop_local_sidecars()
+        await supervisor.stop()
     except Exception as exc:
         logger.warning("[shutdown] local sidecars stop failed: %s", exc)
 
@@ -178,7 +178,7 @@ async def _startup_desktop_observability():
 
     if not bridge_enabled():
         return
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
     from features.desktop.bridge.identity import get_identity_state
     from features.desktop.observability.sync import DesktopSyncWorker, install_capture
 
@@ -202,7 +202,7 @@ _channel_desktop_worker = None
 async def _startup_channel_desktop():
     global _channel_desktop_worker
     from features.desktop.auth.bridge import bridge_enabled
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
 
     if bridge_enabled():
         from integrations.channels.desktop_worker import ChannelDesktopWorker
@@ -221,27 +221,27 @@ async def _shutdown_channel_desktop():
         _channel_desktop_worker = None
 
 async def _startup_extensions():
-    from core.harness.registry import lifecycle_hooks
+    from core.foundation.harness.registry import lifecycle_hooks
 
     for start, _ in lifecycle_hooks():
         await start()
 
 async def _shutdown_extensions():
-    from core.harness.registry import lifecycle_hooks
+    from core.foundation.harness.registry import lifecycle_hooks
 
     for _, stop in reversed(lifecycle_hooks()):
         await stop()
 
 
 async def _shutdown_sandbox_maintenance():
-    from core.sandbox import get_sandbox_provider
+    from core.workspace.sandbox import get_sandbox_provider
     stop = getattr(get_sandbox_provider(), "stop_maintenance", None)
     if stop is not None:
         await stop()
 
 
 async def _shutdown_sandbox_provider():
-    from core.sandbox import get_sandbox_provider
+    from core.workspace.sandbox import get_sandbox_provider
     shutdown = getattr(get_sandbox_provider(), "shutdown", None)
     if shutdown is not None:
         await shutdown()

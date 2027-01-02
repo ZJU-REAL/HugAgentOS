@@ -2,12 +2,12 @@
 
 from copy import deepcopy
 
-from core.llm.constants import SESSION_CONTEXT_META_KEY
-from core.llm.context.adapter import AgentScopeContextAdapter
-from core.llm.context.ir import ContextAssembler
-from core.llm.context.rendering import next_request_sequence, render_session_input
-from core.llm.runtime.message_compat import dict_to_msg
-from core.sandbox.commands.context import completion_context
+from core.agent.constants import SESSION_CONTEXT_META_KEY
+from core.agent.context.assembler import ContextAssembler
+from core.agent.context.messages.adapter import AgentScopeContextAdapter
+from core.agent.context.messages.history import dict_to_msg
+from core.agent.context.messages.live_input import next_request_sequence, render_session_input
+from core.workspace.sandbox.commands.context import completion_context
 
 HISTORY = [{"role": "user", "content": "Generate the requested document"}]
 

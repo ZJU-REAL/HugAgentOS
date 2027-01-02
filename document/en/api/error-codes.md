@@ -2,7 +2,7 @@
 
 > Last updated: 2026-07-22
 
-This document reflects what is actually implemented in code: business exception classes are defined in `src/backend/core/infra/exceptions.py` (the two EE license-related ones live in `src/backend/edition_ee/licensing/features.py`) and are converted into the [unified response envelope](overview.md#unified-response-envelope) by the global exception handler `src/backend/api/middleware/error_handler.py`. Only **implemented** error codes are listed here; unlisted positions within each range are reserved for future use.
+This document reflects what is actually implemented in code: business exception classes are defined in `src/backend/core/foundation/infra/exceptions.py` (the two EE license-related ones live in `src/backend/edition_ee/licensing/features.py`) and are converted into the [unified response envelope](overview.md#unified-response-envelope) by the global exception handler `src/backend/api/middleware/error_handler.py`. Only **implemented** error codes are listed here; unlisted positions within each range are reserved for future use.
 
 ## Error Response Shape
 
@@ -26,7 +26,7 @@ Whenever an `AppException` subclass is raised, `error_handler` produces the stan
 
 > **Exception**: `HTTPException`s raised directly from FastAPI dependencies (e.g. the 401 from `require_config`, some 401s from `get_current_user`) bypass `error_handler` and return FastAPI's native `{"detail": ...}` shape — `get_current_user` nests the envelope trio (`code`/`message`/`data`) inside `detail`. The frontend handles both shapes.
 
-The actual response when hitting a protected endpoint without logging in (`core/auth/backend.py`, non-envelope shape):
+The actual response when hitting a protected endpoint without logging in (`core/foundation/auth/backend.py`, non-envelope shape):
 
 ```json
 {
@@ -73,9 +73,9 @@ A mismatched `require_config` token is even simpler: just `{"detail": "Unauthori
 
 | code | HTTP | Exception class | Meaning | Typical trigger | Extra fields |
 |---|---|---|---|---|---|
-| 30001 | 401 | — (envelope built in `core/auth/backend.py`) | Authentication required | No session cookie / Bearer present; the 401 `detail` from `get_current_user` includes a `login_url` for redirect | `login_url?` |
-| 30002 | 401 | — (envelope built in `core/auth/backend.py`) | Invalid or expired token / API key | Bearer verification failed; a Bearer with the `sk-jx-` prefix that fails validation | — |
-| 30003 | 401 | — (envelope built in `core/auth/backend.py`) | Token expired | Session/ticket expiry | `expired_at`, `hint` |
+| 30001 | 401 | — (envelope built in `core/foundation/auth/backend.py`) | Authentication required | No session cookie / Bearer present; the 401 `detail` from `get_current_user` includes a `login_url` for redirect | `login_url?` |
+| 30002 | 401 | — (envelope built in `core/foundation/auth/backend.py`) | Invalid or expired token / API key | Bearer verification failed; a Bearer with the `sk-jx-` prefix that fails validation | — |
+| 30003 | 401 | — (envelope built in `core/foundation/auth/backend.py`) | Token expired | Session/ticket expiry | `expired_at`, `hint` |
 | 31001 | 403 | `AccessDeniedError` | Access denied | Accessing someone else's resource, insufficient role | `reason?` |
 
 ### 4xxxx — Resource state
@@ -131,6 +131,6 @@ Errors inside SSE streams do not use HTTP status codes; they are delivered as a 
 ## Troubleshooting Tips
 
 1. **Check `code` before the HTTP status**: business codes are finer-grained (e.g. all of `30001` no credential, `30002` invalid credential, and `30003` expired credential map to HTTP 401 but call for different handling).
-2. **Search logs by `trace_id`**: every response carries a `trace_id` that the backend's structured logging (`core/infra/logging.py`) propagates end to end; EE deployments can look up the whole chain at `/v1/admin/logs/trace/{trace_id}`.
+2. **Search logs by `trace_id`**: every response carries a `trace_id` that the backend's structured logging (`core/foundation/infra/logging.py`) propagates end to end; EE deployments can look up the whole chain at `/v1/admin/logs/trace/{trace_id}`.
 3. **402 is not an auth problem**: `40201`/`40202` mean the deployed license lacks that feature flag — install a new license via `POST /v1/config/license`; user credentials are irrelevant.
 4. **A 413 without a business code is expected**: when the Nginx upload limit is exceeded, the request never reaches the backend, so you get Nginx's HTML error page.

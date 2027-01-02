@@ -10,6 +10,8 @@ from contextvars import ContextVar
 from dataclasses import dataclass, is_dataclass, replace
 from types import SimpleNamespace
 
+from core.foundation.harness.registry.evaluation import is_evaluation_session
+
 
 @dataclass(frozen=True)
 class EvaluationExecutionScope:
@@ -20,10 +22,6 @@ class EvaluationExecutionScope:
 CURRENT_EVALUATION_SCOPE: ContextVar[EvaluationExecutionScope | None] = ContextVar(
     "evaluation_tool_scope", default=None,
 )
-
-
-def is_evaluation_session(value: str | None) -> bool:
-    return isinstance(value, str) and value.startswith("eval_")
 
 
 def parse_evaluation_scope(*, owner_user_id, chat_id, session_id=None):

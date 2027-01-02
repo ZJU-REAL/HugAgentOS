@@ -7,9 +7,9 @@ import time
 
 import httpx
 from integrations.channels.manager import ChannelManager
-from core.db.engine import Base
-from core.db.models import UserShadow
-from core.infra.ephemeral import LocalEphemeralState
+from core.foundation.db.engine import Base
+from core.foundation.db.models import UserShadow
+from core.foundation.infra.ephemeral import LocalEphemeralState
 from httpx import _client
 from sqlalchemy import create_engine
 from tests.integrations.channels.bot_support import mock_http
@@ -37,7 +37,7 @@ async def test_binding_on_non_owner_is_received_and_claimed_on_desktop(api, monk
         )
         db.commit()
     state = LocalEphemeralState()
-    monkeypatch.setattr("core.infra.ephemeral.get_ephemeral_state", lambda: state)
+    monkeypatch.setattr("core.foundation.infra.ephemeral.get_ephemeral_state", lambda: state)
     share_factory(monkeypatch, factory)
     monkeypatch.setattr('integrations.channels.inbound.SessionLocal', factory)
     monkeypatch.setattr('integrations.channels.manager._RECONCILE_SECONDS', 0.02, raising=False)

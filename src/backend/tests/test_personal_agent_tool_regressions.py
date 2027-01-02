@@ -78,7 +78,7 @@ async def test_edit_file_replaces_one_exact_entry_after_read(sessions, monkeypat
 
 
 def test_default_name_is_hugo_and_renames_reach_title_and_identity(sessions, tmp_path, monkeypatch):
-    from core.db.models import ChatSession
+    from core.foundation.db.models import ChatSession
     monkeypatch.setenv("PERSONAL_AGENT_LOCAL_VOLUME_ROOT", str(tmp_path))
     with owned(sessions) as (db, svc):
         view = svc.identity.ensure()
@@ -101,7 +101,7 @@ def test_default_name_is_hugo_and_renames_reach_title_and_identity(sessions, tmp
 
 @pytest.mark.parametrize("written, expected", [("Personal Agent", "Hugo"), ("旺财", "旺财")])
 def test_unnamed_agent_upgrade_keeps_a_self_chosen_name(sessions, tmp_path, monkeypatch, written, expected):
-    from core.db.models import ChatSession
+    from core.foundation.db.models import ChatSession
     from personal_agent.models import PersonalAgent
     monkeypatch.setenv("PERSONAL_AGENT_LOCAL_VOLUME_ROOT", str(tmp_path))
     with owned(sessions) as (db, svc):
@@ -139,7 +139,7 @@ def test_model_choice_uses_the_chat_allowlist(sessions, monkeypatch):
     def resolve(db, pid, user_id=None):
         calls.append(pid)
         return pid if pid == "allowed" else None
-    monkeypatch.setattr('core.auth.model_selection.resolve_user_model_provider_id', resolve)
+    monkeypatch.setattr('core.foundation.auth.model_selection.resolve_user_model_provider_id', resolve)
     with owned(sessions) as (db, svc):
         assert svc.identity.configure({"model_provider_id": "allowed"})["config"]["model_provider_id"] == "allowed"
         with pytest.raises(ValueError): svc.identity.configure({"model_provider_id": "blocked"})
@@ -148,13 +148,13 @@ def test_model_choice_uses_the_chat_allowlist(sessions, monkeypatch):
 
 
 async def test_exports_with_same_requested_name_create_distinct_current_files(sessions, monkeypatch):
-    from core.db.models import Artifact
+    from core.foundation.db.models import Artifact
     from personal_agent.delivery import delivery
     class Storage:
         def __init__(self): self.files = {}
         def upload_bytes(self, content, key): self.files[key] = content; return key
     storage = Storage()
-    monkeypatch.setattr("core.files.storage.get_storage", lambda: storage)
+    monkeypatch.setattr("core.workspace.files.storage.get_storage", lambda: storage)
     class Provider:
         content = b"current-first"
         async def get_file(self, *args, **kwargs): return self.content
@@ -173,7 +173,7 @@ async def test_exports_with_same_requested_name_create_distinct_current_files(se
 
 
 async def test_desktop_lease_release_allows_next_action_without_releasing_another_owner():
-    from core.infra.ephemeral import LocalEphemeralState
+    from core.foundation.infra.ephemeral import LocalEphemeralState
     state=LocalEphemeralState()
     assert await state.hold("desktop", "first", ttl=45)
     assert not await state.release("desktop", "wrong-owner")

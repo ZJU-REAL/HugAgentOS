@@ -4,7 +4,7 @@ from __future__ import annotations
 import sys
 from types import ModuleType, SimpleNamespace
 
-from core.infra.time import utc_now
+from core.foundation.infra.time import utc_now
 from features.knowledge.constants import CURRENT_COLLECTION_NAME, LEGACY_COLLECTION_NAME
 
 LEGACY = LEGACY_COLLECTION_NAME

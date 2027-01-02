@@ -4,8 +4,9 @@ import contextvars
 
 from sqlalchemy.orm import sessionmaker
 
-from core.db.models import SkillCallLog, ToolCallLog, UserShadow
-from core.harness import log_context, log_records
+from core.foundation.db.models import SkillCallLog, ToolCallLog, UserShadow
+from core.foundation.observability import log_context
+from core.foundation.observability import log_records
 
 
 def _count_lookups(monkeypatch):
@@ -57,7 +58,7 @@ def test_rows_outside_a_turn_still_get_the_name(db_session, monkeypatch):
 
 def test_sub_agent_rows_reuse_the_turn_name_through_their_run_id(db_session, monkeypatch):
     """A sub-agent runs in an empty context; its rows carry the run id instead."""
-    from core.infra.logging import run_id_var
+    from core.foundation.infra.logging import run_id_var
 
     monkeypatch.setattr(log_records, "SessionLocal", sessionmaker(bind=db_session.get_bind()))
     db_session.add(UserShadow(user_id="u3", username="wangwu"))

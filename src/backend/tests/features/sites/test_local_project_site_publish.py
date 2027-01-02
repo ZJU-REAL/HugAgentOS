@@ -7,11 +7,11 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from core.db.engine import Base
-from core.db.models import ChatSession, Project, UserShadow
-from core.sandbox.processes.completion import CompletionMixin
-from core.sandbox.runner import server
-from core.sandbox.workspace.paths import session_root
+from core.foundation.db.engine import Base
+from core.foundation.db.models import ChatSession, Project, UserShadow
+from core.workspace.sandbox.processes.completion import CompletionMixin
+from core.workspace.sandbox.runner import server
+from core.workspace.sandbox.path_rules.paths import session_root
 from features.sites.desktop_publish import package_local_site
 from features.sites.packaging import safe_extract_tar
 from tests.db_support import share_factory
@@ -65,7 +65,7 @@ def local_project(tmp_path, monkeypatch):
     Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine)
     share_factory(monkeypatch, factory)
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: True)
+    monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: True)
     monkeypatch.setenv("SCRIPT_RUNNER_WORKSPACE", str(tmp_path / "workspace"))
     root = tmp_path / "Desktop" / "测试站点"
     root.mkdir(parents=True)
@@ -106,7 +106,7 @@ def test_invalid_project_cannot_publish(local_project, monkeypatch, change, stat
         elif change == "deleted-project":
             project.deleted_at = datetime.utcnow()
         elif change == "cloud":
-            monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: False)
+            monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: False)
         db.commit()
     with pytest.raises(HTTPException) as exc:
         package(root, {**OWNER, "x-current-user-id": user})
@@ -131,8 +131,8 @@ def test_publish_rejects_paths_outside_bound_project(local_project, monkeypatch,
 def test_bound_project_archive_uses_real_runner(local_project, tmp_path, monkeypatch):
     root, _ = local_project
     monkeypatch.setenv("DEPLOY_PROFILE", "local")
-    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path / "workspace"))
-    monkeypatch.setattr("core.sandbox.get_sandbox_provider", RunnerProvider)
+    monkeypatch.setattr("core.workspace.sandbox.path_rules.paths.WORKSPACE", str(tmp_path / "workspace"))
+    monkeypatch.setattr("core.workspace.sandbox.get_sandbox_provider", RunnerProvider)
     data, _ = package(root)
     assert safe_extract_tar(data) == [("index.html", b"<h1>desktop build</h1>")]
     assert not list((tmp_path / "workspace").rglob(".__site_pack_*"))
@@ -150,16 +150,16 @@ def test_bound_project_archive_uses_real_runner(local_project, tmp_path, monkeyp
     ("E:/Desktop/站点/dist", False),
 ])
 def test_windows_directory_containment(monkeypatch, path, allowed):
-    from core.llm.tools._tool_helpers import validate_workspace_path
-    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", "C:/Users/Aaron/workspace")
-    assert (validate_workspace_path(path, additional_roots=("D:/Desktop/站点",)) is None) == allowed
+    from core.workspace.sandbox.path_rules.containment import containment_error
+    monkeypatch.setattr("core.workspace.sandbox.path_rules.paths.WORKSPACE", "C:/Users/Aaron/workspace")
+    assert (containment_error(path, additional_roots=("D:/Desktop/站点",)) is None) == allowed
 
 
 def test_boundary_is_the_session_directory_not_the_workspace_root(local_project, tmp_path, monkeypatch):
     """边界是这个会话的工作目录，工作区根下的别处不放行。"""
     unbind_chat(local_project[1])
     workspace = tmp_path / "workspace"
-    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(workspace))
+    monkeypatch.setattr("core.workspace.sandbox.path_rules.paths.WORKSPACE", str(workspace))
     session_dir = Path(session_root(str(workspace), "chat"))
 
     inside = session_dir / "sites" / "demo"

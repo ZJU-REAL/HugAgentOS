@@ -1,9 +1,9 @@
 import pytest
 from sqlalchemy.orm import sessionmaker
 
-from core.db.models import ProfileMemory
-from core.memory import profile as P
-from core.memory import profile_store as S
+from core.foundation.db.models import ProfileMemory
+from core.memory.profile import service as P
+from core.memory.profile import store as S
 from core.memory.context import MemoryContext
 
 

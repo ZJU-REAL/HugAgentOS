@@ -12,8 +12,8 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import select
 
-from core.db.models import ChatMessage
-from core.infra.time import utc_now
+from core.foundation.db.models import ChatMessage
+from core.foundation.infra.time import utc_now
 from personal_agent.context import AgentContext
 from personal_agent.models import PersonalAgent, PersonalAssignment, PersonalMessageInbox, PersonalWorkItem
 from personal_agent.channels import im_actions
@@ -27,6 +27,7 @@ from tests.personal_agent_db_support import patch_pa_db
 from tests.test_personal_agent import personal_agent_on, sessions  # noqa: F401
 from tests.test_personal_agent_worker import end_run, get, launched, make_world, report, running, settle, submit
 from personal_agent.constants import PROACTIVE_RESTORED_NOTE, PROACTIVE_REVOKED_NOTE, WRITER_ONLINE, WRITER_SYSTEM
+from tests.run_support import end_live_run
 
 BEAT = "heartbeat:task:"
 GOAL = "Go through the list: mail, tasks, news"
@@ -73,7 +74,7 @@ def stub_cancel_run(monkeypatch, stopped=None):
     async def cancel_run(run_id, user_id=None):
         if stopped is not None:
             stopped.append(run_id)
-    monkeypatch.setattr("core.runs.runtime.cancel_run", cancel_run)
+    monkeypatch.setattr("core.runs.control.cancel_run", cancel_run)
 
 
 def age(world, task_id, seconds):
@@ -442,11 +443,10 @@ async def test_a_failed_proactive_task_makes_no_notice_and_no_result_turn(world)
 
 
 async def test_a_failure_with_an_unknown_effect_still_waits_for_the_user(world):
-    from core.chat.sequencer import ChatSequencer
-    from core.db.models import ChatRun
+    from core.foundation.db.models import ChatRun
     task_id, asg_id, run_id = await started(world)
     with world.sessions() as db:
-        ChatSequencer(db).release_writer(run_id, terminal_status="completed")
+        end_live_run(db, run_id)
         db.get(ChatRun, run_id).status = "needs_attention"
         db.commit()
     await world.executor.step(asg_id)

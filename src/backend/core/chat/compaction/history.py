@@ -4,16 +4,18 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Mapping, Optional
 
-from core.chat import inflight
-from core.chat.context import build_effective_user_message
-from core.llm.runtime.model_steps import (
+from core.chat.constants import PROJECT_MOVE_KEY
+from core.chat.messages import inflight, project_move
+from core.chat.messages.rendering import build_effective_user_message
+from core.agent.context.model_steps import (
     assistant_row_replay,
     record_assistant_step,
     split_before_input,
 )
-from core.chat.references import render_reference_block
-from core.llm.constants import KIND_COMPACTION, SESSION_CONTEXT_META_KEY
-from core.llm.context.compaction import is_compact_command
+from core.chat.messages.rendering import render_reference_block
+from core.agent.constants import SESSION_CONTEXT_META_KEY
+from core.foundation.harness.constants import KIND_COMPACTION
+from core.agent.context.compaction import is_compact_command
 
 
 def _cancelled_steps(steps: Any, content: str) -> Any:
@@ -137,10 +139,13 @@ def normalize_rows(
             quoted = extra.get("quoted_follow_up")
             row = {
                 "role": "user",
-                "content": build_effective_user_message(
-                    content,
-                    quoted,
-                    render_reference_block(extra.get("referenced_chats")),
+                "content": project_move.with_notice(
+                    build_effective_user_message(
+                        content,
+                        quoted,
+                        render_reference_block(extra.get("referenced_chats")),
+                    ),
+                    extra.get(PROJECT_MOVE_KEY),
                 ),
             }
             if isinstance(extra.get(SESSION_CONTEXT_META_KEY), dict):

@@ -8,8 +8,8 @@ depends_on = None
 
 
 def upgrade():
-    from core.db.edition import ce_reconcile_schema_midway
-    from core.db.chat_sequence_upgrade import upgrade_chat_sequences, upgrade_run_constraints
+    from core.foundation.db.edition import ce_reconcile_schema_midway
+    from core.foundation.db.upgrades.chat_sequence_upgrade import upgrade_chat_sequences, upgrade_run_constraints
 
     ce_reconcile_schema_midway(op.get_bind())
     upgrade_chat_sequences(op)

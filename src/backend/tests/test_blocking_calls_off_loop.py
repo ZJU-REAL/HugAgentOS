@@ -26,7 +26,6 @@ def threads():
 
 
 async def test_image_attachments_are_downloaded_in_order(monkeypatch, threads):
-    import core.models.vision as vision
     from core.models.vision import service
 
     described = []
@@ -37,7 +36,7 @@ async def test_image_attachments_are_downloaded_in_order(monkeypatch, threads):
             return [None for _ in payloads]
 
     monkeypatch.setattr(service, "is_available", lambda: True)
-    monkeypatch.setattr(vision, "get_vision_bridge", Bridge)
+    monkeypatch.setattr(service, "get_vision_bridge", Bridge)
     download = threads("download", fn=lambda file_id, *_a, **_k: None if file_id == "gone" else file_id.encode())
     files = [{"file_id": i, "name": i, "mime_type": "image/PNG"} for i in ("a", "gone", "b")]
     result = await attachments.transcribe_attachments(files, user_id="u", download_bytes=download)

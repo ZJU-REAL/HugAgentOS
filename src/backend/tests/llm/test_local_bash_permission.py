@@ -4,20 +4,21 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from core.llm.tools.sandbox_tool import register_bash
-from core.sandbox.constants import APPROVAL_ASK, APPROVAL_FULL, FAIL_CLOSED_MODE
-from core.sandbox.oslayer import (
+from core.agent.tools.sandbox.bash_tool import register_bash
+from core.agent.tools.workspace_access import WorkspaceAccess
+from core.workspace.sandbox.constants import APPROVAL_ASK, APPROVAL_FULL, FAIL_CLOSED_MODE
+from core.workspace.sandbox.oslayer import (
     AccessMode,
     NetworkPolicy,
     SandboxUnavailableError,
     SandboxUnenforceableError,
 )
-from core.sandbox.permissions.dispatch_models import (
+from core.workspace.sandbox.permissions.models import Grant, Policy
+from core.workspace.sandbox.permissions.os_gate import LocalAccessDecision
+from core.workspace.sandbox.permissions.tickets import (
     LocalCommandAuthorization,
     LocalConfinementUnavailableError,
 )
-from core.sandbox.permissions.models import Grant, Policy
-from core.sandbox.permissions.os_gate import LocalAccessDecision
 from tests.llm.command_test_support import command_tool_state  # noqa: F401
 from tests.llm.conftest import (
     FakeToolkit,
@@ -29,7 +30,7 @@ from tests.llm.conftest import (
 )
 
 pytestmark = pytest.mark.usefixtures("command_tool_state")
-_CONFINE = "core.sandbox.permissions.os_gate.confine"
+_CONFINE = "core.workspace.sandbox.permissions.os_gate.confine"
 
 
 @pytest.fixture
@@ -43,7 +44,7 @@ def host(monkeypatch):
         return {**output, "exit_code": 0, "status": "exited", "session_id": None}
 
     provider = SimpleNamespace(runs_on_host=True, start_process=start)
-    monkeypatch.setattr("core.sandbox.get_sandbox_provider", lambda: provider)
+    monkeypatch.setattr("core.workspace.sandbox.get_sandbox_provider", lambda: provider)
     return executed
 
 
@@ -56,7 +57,7 @@ async def _authorize(command: str, *, interactive=True, approval_mode=APPROVAL_A
 
 async def _bash(command: str, ticket=None) -> dict:
     toolkit = FakeToolkit()
-    register_bash(toolkit, loader=None, chat_id="chat-1", user_id="user-1")
+    register_bash(toolkit, WorkspaceAccess(chat_id="chat-1", user_id="user-1"), loader=None)
     with bound_ticket(ticket):
         return tool_payload(await toolkit.fn(command))
 
@@ -71,7 +72,7 @@ async def _run(command: str, *, policy=None, grants=(), **runtime):
         captured.writable = [root.root for root in roots]
         raise SandboxUnavailableError("stop after capture")
 
-    with local_gate_context(grants, policy, sandbox_env=True), patch(_CONFINE, new=capture):
+    with local_gate_context(grants, policy), patch(_CONFINE, new=capture):
         outcome = await _authorize(command, **runtime)
         assert outcome.proceed is True and outcome.ticket.local_command.confined is True
         payload = await _bash(command, outcome.ticket)
@@ -81,19 +82,19 @@ async def _run(command: str, *, policy=None, grants=(), **runtime):
 
 
 async def test_noninteractive_confirm_is_rejected_before_execution():
-    with local_gate_context(sandbox_env=True):
+    with local_gate_context():
         outcome = await _authorize("curl https://example.com", interactive=False)
     assert outcome.proceed is False and outcome.payload["status"] == "blocked_non_interactive"
 
 
 async def test_local_bash_execution_boundary_rejects_missing_ticket(host):
-    with local_gate_context(sandbox_env=True):
+    with local_gate_context():
         payload = await _bash("ls")
     assert payload["blocked"] is True and "授权票据" in payload["error"] and host == []
 
 
 async def test_the_execution_boundary_forwards_the_launch_and_the_command_verbatim(host):
-    with local_gate_context(sandbox_env=True):
+    with local_gate_context():
         payload = await _bash("ls -la", (await _authorize("ls -la")).ticket)
     assert payload.get("blocked") is None and payload["exit_code"] == 0
     [request] = host
@@ -121,7 +122,7 @@ async def test_approved_copy_only_adds_destination_to_one_shot_write_set(host, t
     destination_dir.mkdir()
     source = source_dir / "input.txt"
     source.write_text("x", encoding="utf-8")
-    with patch("core.llm.tools.confirmation.gate", new=AsyncMock(return_value=None)):
+    with patch("core.agent.interaction.confirmation.gate", new=AsyncMock(return_value=None)):
         captured = await _run(
             f"cp {source} {destination_dir / 'output.txt'}",
             grants=[Grant(str(source_dir), "read")],
@@ -152,7 +153,7 @@ def _authorization(mode: str, workspace, *, writable=None, **access):
 
 @pytest.mark.parametrize("mode,confined", [(APPROVAL_FULL, False), ("something-new", True)])
 async def test_only_the_unrestricted_preset_waives_confinement(mode, confined):
-    with local_gate_context(sandbox_env=True):
+    with local_gate_context():
         outcome = await _authorize("ls", approval_mode=mode)
     assert outcome.ticket.local_command.confined is confined
 

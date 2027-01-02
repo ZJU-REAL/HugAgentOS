@@ -4,6 +4,13 @@ Creates the FastAPI instance and wires up middleware, error handlers and routers
 the lifespan (startup and shutdown steps) comes from ``api.lifecycle``.
 """
 
+# Importing the application creates some 700,000 objects that live as long as the process.
+# Collecting while they are made only walks them again and again (a fifth of the start time), so
+# the collector rests until the end of this file and then leaves them out of every later pass.
+import gc
+
+gc.disable()
+
 from orchestration.configuration import register_configuration
 register_configuration()
 
@@ -33,10 +40,10 @@ from api.routes.v1 import (
     iter_edition_routers,
     login_router,
 )
-from core.config.settings import settings
-from core.harness.registry import load_extensions
-from core.harness.registry import routers as extension_routers
-from core.infra.logging import get_logger
+from core.foundation.config.settings import settings
+from core.foundation.harness.registry import load_extensions
+from core.foundation.harness.registry import routers as extension_routers
+from core.foundation.infra.logging import get_logger
 from features.installed import INSTALLED_FEATURES
 from fastapi import FastAPI
 
@@ -145,6 +152,9 @@ if settings.deploy.is_local:
 
 
 render_json_in_handlers(app)
+
+gc.freeze()
+gc.enable()
 
 
 def main():

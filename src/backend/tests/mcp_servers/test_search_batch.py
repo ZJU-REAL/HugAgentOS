@@ -8,8 +8,8 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
-from core.llm.citations.allocator import AnchorAllocator
-from core.llm.citations.anchor import annotate_tool_result
+from core.agent.citations.allocator import AnchorAllocator
+from core.agent.citations.anchor import annotate_tool_result
 from extensions.mcp_servers.internet_search_mcp import impl, server
 from extensions.mcp_servers.internet_search_mcp.impl import SearchService
 from extensions.mcp_servers.internet_search_mcp.merge import merge_sources

@@ -2,14 +2,13 @@
 
 import asyncio
 
-import core.jobs.callback as jobs_callback
-import core.jobs.files as files
-import core.jobs.process as process
-import core.jobs.state as state
-import core.jobs.supervisor as supervisor
+import core.jobs.execution.callback as jobs_callback
+import core.jobs.execution.files as files
+import core.jobs.execution.supervisor as supervisor
 import pytest
+from core.jobs import attempts
 from core.jobs import constants as job_constants
-from core.sandbox.oslayer.backend import SandboxLaunch
+from core.workspace.sandbox.oslayer.backend import SandboxLaunch
 from tests.orchestration.test_job_managed_runtime import Sandbox, start
 
 BASE = "http://backend:8011"
@@ -30,7 +29,7 @@ class Probe:
         async def instance(session_id):
             return self.instance
 
-        monkeypatch.setattr(jobs_callback, "_sbx_bash", fake_bash)
+        monkeypatch.setattr(jobs_callback, "run_bash", fake_bash)
         monkeypatch.setattr(jobs_callback, "_sandbox_instance", instance)
 
 
@@ -91,8 +90,8 @@ def jobs(monkeypatch, probe, job_sessions):
     async def logs(*args, **kwargs):
         return 0, "", ""
 
-    monkeypatch.setattr(process, "get_sandbox_provider", lambda: box)
-    monkeypatch.setattr(files, "_sbx_bash", logs)
+    monkeypatch.setattr("core.workspace.sandbox.get_sandbox_provider", lambda: box)
+    monkeypatch.setattr(files, "run_bash", logs)
     return box
 
 
@@ -100,7 +99,7 @@ def jobs(monkeypatch, probe, job_sessions):
 async def test_jobs_in_one_sandbox_share_one_probe(jobs, probe):
     first = await start()
     second = await start()
-    assert state.snapshot(first)["status"] == state.snapshot(second)["status"] == "running"
+    assert attempts.snapshot(first)["status"] == attempts.snapshot(second)["status"] == "running"
     assert len(probe.calls) == 1
     for jid in (first, second):
         jobs.complete(jid)

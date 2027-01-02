@@ -3,12 +3,12 @@
 from typing import List, Optional
 
 import core.chat.operations.schemas as chat_models
-import core.chat.operations.session_context as chat_session_context
-import core.auth.backend as auth_backend
-import core.db.engine as db_engine
-import core.auth.users as chat_services_UserService_module
-from core.auth.backend import UserContext
-from core.infra.responses import success_response
+import core.chat.admission.session_context as chat_session_context
+import core.foundation.auth.backend as auth_backend
+import core.foundation.db.engine as db_engine
+import core.foundation.auth.accounts.users as chat_services_UserService_module
+from core.foundation.auth.backend import UserContext
+from core.foundation.infra.responses import success_response
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 

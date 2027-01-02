@@ -5,13 +5,13 @@ from __future__ import annotations
 
 import pytest
 
-import core.chat.runtime.chunks as chunks
-import core.chat.runtime.inflight_draft as inflight_draft
-import core.chat.runtime.snapshots as snapshots
+import core.chat.worker.reply.chunks as chunks
+import core.chat.worker.reply.inflight_draft as inflight_draft
+import core.chat.worker.reply.saving as snapshots
 from core.chat.constants import IN_FLIGHT_KEY
-from core.db.models import ChatMessage, ChatRun, ChatSession
-from core.db.history_projection import tool_call_for_history
-from core.llm.runtime.model_steps import GrowingRecord, canonical_steps
+from core.foundation.db.models import ChatMessage, ChatRun, ChatSession
+from core.foundation.db.history_projection import tool_call_for_history
+from core.agent.context.model_steps import GrowingRecord, canonical_steps
 from tests.db_support import file_engine, session_factory, share_factory
 from tests.orchestration.test_inflight_persistence_cost import _turn
 
@@ -77,7 +77,7 @@ async def drive_scenario(sessions, monkeypatch) -> list:
         for chunk in chunk_list:
             async with turn.state_lock:
                 await chunks.consume_chunk(turn, chunk)
-        await snapshots._flush_pending(turn)
+        await snapshots.flush_pending(turn)
         with sessions() as db:
             row = db.get(ChatMessage, turn.current_message_id)
             stored = (
@@ -205,7 +205,7 @@ def test_incremental_canonical_record_equals_a_whole_rebuild(seed):
 def test_incremental_markdown_check_equals_a_whole_check(seed):
     import random
 
-    from core.chat.message_parser import looks_markdown
+    from core.chat.messages.rendering import looks_markdown
 
     rng = random.Random(seed)
     markdown, text = inflight_draft._Markdown(), ""

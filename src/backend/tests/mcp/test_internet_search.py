@@ -1,13 +1,13 @@
 """Tests for the provider-neutral internet search MCP implementation."""
 
 from __future__ import annotations
-from core.config.store import system_config
+from core.foundation.config.store import system_config
 
 import asyncio
 
 import pytest
 
-from core.infra.probes import service_probes
+from core.foundation.infra.probes import service_probes
 from extensions.mcp_servers.constants import DEEPSEEK_SEARCH_URL, LANGSEARCH_SEARCH_URL
 
 

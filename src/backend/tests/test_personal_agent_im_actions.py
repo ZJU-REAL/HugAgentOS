@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import select
 
-from core.db.models import ChatMessage
+from core.foundation.db.models import ChatMessage
 from integrations.channels.models import ChannelConnection
 from integrations.channels.protocol import InboundMsg, SendResult
 from personal_agent.channels import channel_bridge, im_actions

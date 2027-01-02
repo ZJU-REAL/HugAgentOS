@@ -11,8 +11,8 @@ import json
 import sys
 from pathlib import Path
 
-from core.infra.logging import get_logger
-from core.infra.proc import no_window_kwargs
+from core.foundation.infra.logging import get_logger
+from core.foundation.infra.host_os.proc import no_window_kwargs
 
 from personal_agent.device_link import ui_host
 from personal_agent.constants import (

@@ -61,7 +61,7 @@ def prefix(ident, uid):
     return "pa:delivery-resource:" + uid + ":" + ident + ":"
 
 async def stage(ident, uid, state, data):
-    from core.infra.ephemeral import get_ephemeral_state
+    from core.foundation.infra.ephemeral import get_ephemeral_state
     _, media_type = await asyncio.to_thread(decode_image, data)
     await asyncio.to_thread(validate_scope, ident, uid, state)
     cache = get_ephemeral_state()
@@ -86,7 +86,7 @@ async def resolve(ident, uid, state, ref):
     """The staged screenshot as (bytes, media type), after its scope is checked again."""
     if not REF.fullmatch(ref):
         raise ValueError("Invalid screenshot resource_ref; use pa_computer_read")
-    from core.infra.ephemeral import get_ephemeral_state
+    from core.foundation.infra.ephemeral import get_ephemeral_state
     value = await get_ephemeral_state().get(prefix(ident, uid) + ref)
     if not value:
         raise ValueError("Screenshot resource expired or unavailable. Read the screen again, then pa_deliver with a new key. Do not use Bash.")

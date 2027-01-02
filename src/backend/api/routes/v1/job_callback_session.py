@@ -2,7 +2,7 @@
 
 from contextlib import contextmanager
 
-from core.db.engine import SessionLocal
+from core.foundation.db.engine import SessionLocal
 from core.jobs.store import JobService
 from fastapi import HTTPException
 

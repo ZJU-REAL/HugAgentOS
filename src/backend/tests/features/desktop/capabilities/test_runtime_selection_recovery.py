@@ -6,8 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.capabilities.agents.base import UserAgentBaseService
-from core.harness.capability_errors import CloudUnavailable, PermissionDenied
+from core.capabilities.agents.service import UserAgentBaseService
+from core.foundation.harness.capability_errors import CloudUnavailable, PermissionDenied
 from features.desktop.bridge import identity as bridge_identity, skills as cloud_skills
 from features.desktop.capabilities import (
     agents,

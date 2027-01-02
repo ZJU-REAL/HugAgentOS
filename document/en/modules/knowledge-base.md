@@ -59,7 +59,7 @@ Legacy knowledge bases have no such key in their metadata, so they read back as 
 
 ### Data model
 
-ORM definitions live in `src/backend/core/db/models/knowledge.py`:
+ORM definitions live in `src/backend/core/foundation/db/models/knowledge.py`:
 
 | Table | Description |
 |---|---|
@@ -84,7 +84,7 @@ Parsing and chunking happen in `features/knowledge/kb_parser.py::parse_and_chunk
 | `recursive` | Recursive fixed-size splitting |
 | `embedding_semantic` | Semantic boundary detection via embedding similarity |
 
-Parent-child parameters are tunable per upload via `indexing_config`: `parent_chunk_size` (default 1024 tokens), `child_chunk_size` (128), `overlap_tokens` (20), `parent_child_indexing` (default true). LLM enrichment is opt-in: `auto_keywords_count` (keywords per parent chunk, stored as tags and fed into sparse retrieval) and `auto_questions_count` (generated questions per parent chunk, indexed as separate question rows in Milvus to boost question-style recall). The background vectorization task is `core/files/content/kb_processing.py::vectorise_document_background()`.
+Parent-child parameters are tunable per upload via `indexing_config`: `parent_chunk_size` (default 1024 tokens), `child_chunk_size` (128), `overlap_tokens` (20), `parent_child_indexing` (default true). LLM enrichment is opt-in: `auto_keywords_count` (keywords per parent chunk, stored as tags and fed into sparse retrieval) and `auto_questions_count` (generated questions per parent chunk, indexed as separate question rows in Milvus to boost question-style recall). The background vectorization task is `features/knowledge/processing.py::vectorise_document_background()`.
 
 ### Multimodal: image retrieval
 
@@ -195,9 +195,9 @@ DIFY_API_KEY=dataset-...               # alias: DIFY_AUTH_TOKEN
 
 ## Supported file formats
 
-KB upload validation is in `core/files/content/file_validation.py::validate_kb_file` (extension + magic-bytes double check), allowing: `.pdf` `.txt` `.md` `.doc` `.docx` `.xls` `.xlsx` `.csv` `.json`, plus images (`.png` `.jpg` `.jpeg` `.webp` `.gif`).
+KB upload validation is in `core/workspace/files/content/file_validation.py::validate_kb_file` (extension + magic-bytes double check), allowing: `.pdf` `.txt` `.md` `.doc` `.docx` `.xls` `.xlsx` `.csv` `.json`, plus images (`.png` `.jpg` `.jpeg` `.webp` `.gif`).
 
-The general-purpose parser `core/files/content/file_parser.py::parse_file()` (shared by chat attachments and MySpace files) covers a wider range: PDF, DOCX, DOC/WPS (via LibreOffice conversion), TXT, XLSX/XLS, CSV, PPTX, plus plain-text formats (HTML / Markdown / JSON / YAML / source code, etc.) decoded directly as UTF-8.
+The general-purpose parser `core/workspace/files/content/parsers/file_parser.py::parse_file()` (shared by chat attachments and MySpace files) covers a wider range: PDF, DOCX, DOC/WPS (via LibreOffice conversion), TXT, XLSX/XLS, CSV, PPTX, plus plain-text formats (HTML / Markdown / JSON / YAML / source code, etc.) decoded directly as UTF-8.
 
 ## Frontend
 
@@ -219,14 +219,14 @@ The general-purpose parser `core/files/content/file_parser.py::parse_file()` (sh
 | `src/backend/edition_ee/kb/dify.py` | Dify datasets client and enablement logic (EE only) |
 | `src/backend/features/knowledge/extension.py` | Edition-neutral external-provider seam; disabled by the CE overlay |
 | `src/backend/features/knowledge/processing.py` | Background vectorization, LLM keyword / question enrichment |
-| `src/backend/core/files/content/file_validation.py` | Upload validation (extension + magic bytes) |
-| `src/backend/core/files/content/file_parser.py` | General-purpose file parser |
+| `src/backend/core/workspace/files/content/file_validation.py` | Upload validation (extension + magic bytes) |
+| `src/backend/core/workspace/files/content/parsers/file_parser.py` | General-purpose file parser |
 | `src/backend/features/knowledge/service.py` | KB business logic (incl. the system-managed sync space) |
 | `src/backend/features/knowledge/api/kb.py` + `kb_models.py` | User-facing `/v1/catalog/kb` routes |
 | `src/backend/edition_ee/routes/admin_kb.py` | Admin public KB routes (Enterprise Edition, EE) |
 | `src/backend/api/routes/v1/catalog.py` | Catalog aggregation (private only in CE; Dify / public spaces added in EE) |
 | `src/backend/extensions/mcp_servers/retrieve_dataset_content_mcp/` | Retrieval MCP server (both tools) |
-| `src/backend/core/db/models/knowledge.py` | `KBSpace` / `KBDocument` / `KBChunk` / `KBAsset` ORM |
+| `src/backend/core/foundation/db/models/knowledge.py` | `KBSpace` / `KBDocument` / `KBChunk` / `KBAsset` ORM |
 | `src/frontend/src/components/kb/` | Creation / re-index modal components |
 
 Related docs: [MCP Tools](./mcp-tools.md) · [Catalog](./catalog.md) · [Object Storage](./storage.md) · [Environment Variables](../deployment/environment-variables.md)

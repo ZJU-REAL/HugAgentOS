@@ -1,32 +1,33 @@
 # 数据模型概览
 
-> 最后更新：2026-07-28
+> 最后更新：2026-12-31
 
-数据访问层位于 `src/backend/core/db/`：ORM 模型按领域拆为 `models/` 包（14 个领域文件，全部经 `models/__init__.py` 原样 re-export，旧的 `from core.db.models import X` 写法不变），仓储层在 `repository/` 包，引擎与会话在 `engine.py`。开发环境用 SQLite、生产用 PostgreSQL——`models/__init__.py` 定义 `JSONType`（PostgreSQL 自动升级为 JSONB）与 `INETType`（PostgreSQL 用 INET）两个方言感知类型，全部模型共用。
+数据访问层位于 `src/backend/core/foundation/db/`：ORM 模型按领域拆为 `models/` 包，都可以用 `from core.foundation.db.models import X` 导入；功能模块的表在各自的 `features/<模块>/models.py`，仓储层在 `repository/` 包，引擎与会话在 `engine.py`。开发环境用 SQLite、生产用 PostgreSQL——`models/column_types.py` 定义 `JSONType`（PostgreSQL 自动升级为 JSONB）与 `INETType`（PostgreSQL 用 INET）两个方言感知类型，全部模型共用。
 
 ```
-core/db/
-├── engine.py            # 引擎、SessionLocal、init_db 启动兜底建表
-├── models/              # ORM 模型包（按领域 14 个文件）
-│   ├── identity.py      # 用户、团队、文件夹、API-Key
-│   ├── chat.py          # 会话、消息、Run、反馈、沙箱快照
+core/foundation/db/
+├── engine.py            # 引擎、会话、线程预算
+├── bootstrap.py         # 启动时建表与调和（SQLite 与社区版）
+├── threads.py           # 在线程里执行数据库工作
+├── models/              # ORM 模型，每个领域一个文件
+│   ├── identity.py      # 用户、本地账号、文件夹、API-Key
+│   ├── chat.py          # 会话、消息、压缩检查点
+│   ├── chat_runs.py     # Run、任务编号、插话
 │   ├── project.py       # 项目工作空间
-│   ├── knowledge.py     # 知识库、目录 override
 │   ├── artifact.py      # 产物、内容块
-│   ├── config.py        # 模型供应商、系统配置、定价
-│   ├── admin.py         # 管理台资产：技能、提示词、MCP、市场
+│   ├── config.py        # 模型供应商、系统配置
+│   ├── admin.py         # 技能、MCP、插件
 │   ├── agent.py         # 子智能体、计划模式
-│   ├── automation.py    # 定时任务、蒸馏、批量计划
-│   ├── logs.py          # 工具/子智能体/技能调用日志、审计
-│   ├── memory.py        # 画像记忆、记忆审计、脱敏规则
-│   ├── datasource.py    # 数据源、元数据治理与黄金 SQL
-│   └── site.py          # 站点、连接器与渠道配置
-├── repository/          # 仓储层：agent/artifact/audit/catalog/chat/kb/team/user
-├── model_repository.py  # 模型供应商/角色指派仓储
-└── edition_tables.py    # CE/EE 建表边界单一真源
+│   ├── logs.py          # 工具、子智能体、技能调用日志与执行台账
+│   ├── memory.py        # 画像记忆、写入队列、脱敏规则
+│   └── evolution.py     # 进化证据、候选与发布
+├── repository/          # 多个包共用的查询
+├── personal/            # 我的空间的文件名规则
+├── revisions/           # 跨进程修订号：写入时推进，各进程据此刷新缓存
+└── upgrades/            # 只执行一次的升级代码，冻结不改
 ```
 
-商业版专属模型位于 `src/backend/edition_ee/db/models/`，由完整版 `core.db.models` 统一 re-export；社区版派生树物理删除该目录，并用 overlay 替换导出面。问题反馈模型位于其中的 `feedback.py`。
+商业版专属模型位于 `src/backend/edition_ee/db/models/`，由完整版 `core.foundation.db.models` 统一 re-export；社区版派生树物理删除该目录，并用 overlay 替换导出面。问题反馈模型位于其中的 `feedback.py`。
 
 ## 表分组一览
 
@@ -141,8 +142,8 @@ core/db/
 
 ## Alembic 迁移机制
 
-- **商业版主链**：`src/backend/alembic/versions/` 下 93 个迁移，从初始建表一路演进（含 MCP 迁往 streamable-http、办公 MCP 下线改技能等结构性变更）。常用命令：`alembic upgrade head`、`make migrate-new msg="..."`（autogenerate 基于 `core/db/models` 元数据）；
-- **启动兜底**：`api/app.py` lifespan 的 `_startup_ensure_tables` 调 `core/db/engine.py::init_db`，对 SQLite 开发库幂等补建缺表；
+- **商业版主链**：`src/backend/alembic/versions/` 下 93 个迁移，从初始建表一路演进（含 MCP 迁往 streamable-http、办公 MCP 下线改技能等结构性变更）。常用命令：`alembic upgrade head`、`make migrate-new msg="..."`（autogenerate 基于 `core/foundation/db/models` 元数据）；
+- **启动兜底**：`api/app.py` lifespan 的 `_startup_ensure_tables` 调 `core/foundation/db/engine.py::init_db`，对 SQLite 开发库幂等补建缺表；
 - **社区版独立链**：CE 派生树整体排除主链迁移，overlay 提供单一基线 `ce/overlay/src/backend/alembic/versions/ce_0001_initial.py`——直接以 CE-only SQLAlchemy 元数据 `create_all`，方言感知（SQLite / PostgreSQL 通吃）；后续 CE schema 演进在该链上追加常规迁移。
 
 ## CE/EE 建表边界（edition_ee/db/edition_tables.py）
@@ -171,12 +172,12 @@ user_feedback                                             # 问题反馈审核 /
 
 | 主题 | 路径 |
 |---|---|
-| 共享 ORM / EE ORM | `src/backend/core/db/models/`、`src/backend/edition_ee/db/models/` |
+| 共享 ORM / EE ORM | `src/backend/core/foundation/db/models/`、`src/backend/edition_ee/db/models/` |
 | 问题反馈模型 / 仓储 | `src/backend/edition_ee/db/models/feedback.py`、`edition_ee/db/repository/feedback.py` |
-| 引擎与启动建表 | `src/backend/core/db/engine.py` |
-| 仓储层 | `src/backend/core/db/repository/` |
+| 引擎与启动建表 | `src/backend/core/foundation/db/engine.py` |
+| 仓储层 | `src/backend/core/foundation/db/repository/` |
 | CE/EE 建表边界 | `src/backend/edition_ee/db/edition_tables.py` |
 | EE 迁移主链 | `src/backend/alembic/versions/` |
 | CE 迁移基线 | `ce/overlay/src/backend/alembic/versions/ce_0001_initial.py` |
-| 提示词版本池服务 | `src/backend/core/llm/prompt_versions.py` |
+| 提示词版本池服务 | `src/backend/core/agent/prompt_pool/versions.py` |
 | 版本边界权威方案 | [版本与授权](../editions/overview.md) |

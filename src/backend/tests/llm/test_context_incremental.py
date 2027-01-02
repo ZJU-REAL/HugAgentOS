@@ -7,7 +7,6 @@ and whatever is reused is indistinguishable from a fresh translation —
 including when SDK objects are replaced or mutated in place.
 """
 
-import logging
 from decimal import Decimal
 from enum import Enum
 from pathlib import Path
@@ -15,25 +14,27 @@ from types import SimpleNamespace
 
 import pytest
 from agentscope.message import Msg, TextBlock, ToolCallBlock, ToolResultBlock
-from core.agent_runtime.budget import _compaction_budget_inputs
-from core.evolution.cycle import runtime_binding as rb
-from core.harness.execution_manifest import (
+from core.agent.assembly.capability_selection import CapabilitySelection
+from core.agent.assembly.construction.run_evidence import RunEvidence
+from core.agent.assembly.request import AgentRequest
+from core.agent.context import items as items_module
+from core.agent.context.assembler import ContextAssembler
+from core.agent.context.budget import estimation
+from core.agent.context.content import content_key
+from core.agent.context.messages.adapter import AgentScopeContextAdapter
+from core.agent.loop import compacting_agent, manifest_agent
+from core.agent.loop.compacting_agent import bind_prompt_surface
+from core.agent.loop.manifest_agent import ManifestBoundAgent
+from core.agent.loop.toolkit import OntologyFilteredToolkit
+from core.agent.turn.preparation.budget import compaction_budget_inputs
+from core.evolution import runtime_binding as rb
+from core.foundation.harness.execution_manifest import (
     CanonicalDocument,
     PromptManifestBuilder,
     canonical_json,
     stable_tool_schema_order,
 )
-from core.infra.immutable import thaw_json
-from core.llm.context import budget, compacting_agent
-from core.llm.context import items as items_module
-from core.llm.context.adapter import AgentScopeContextAdapter
-from core.llm.context.content import content_key
-from core.llm.context.ir import ContextAssembler
-from core.llm.factory.runtime.evidence import cache_compaction_execution_surface
-from core.llm.factory.runtime.manifest_binding import manifest_binding
-from core.llm.runtime import manifest_agent
-from core.llm.runtime.manifest_agent import ManifestBoundAgent
-from core.llm.tools.ontology_toolkit import OntologyFilteredToolkit
+from core.foundation.infra.immutable import thaw_json
 from tests.llm.conftest import CaptureModel
 from tests.llm.context_test_support import bare_compacting_agent
 
@@ -167,24 +168,17 @@ def test_request_manifest_reuses_the_assembly_digest_and_shares_evidence():
         evidence["context_manifest"]["included"][0]["kind"] = "tampered"
 
 
-def test_rebind_drops_the_superseded_request_bundle():
-    rb.reset_for_tests()
+def test_rebinding_swaps_only_the_request_evidence():
     base = PromptManifestBuilder(context={}).build(final_prompt="p")
-    base_bundle = rb.bind_runtime_assets(run_id="run-x", execution_manifest=base)
-    first = rb.rebind_execution_manifest(
-        run_id="run-x",
-        base_bundle=base_bundle,
-        execution_manifest=base.with_context_manifest(CanonicalDocument.of_json_data({"n": 1})),
-    )
-    second = rb.rebind_execution_manifest(
-        run_id="run-x",
-        base_bundle=first,
-        execution_manifest=base.with_context_manifest(CanonicalDocument.of_json_data({"n": 2})),
-    )
-    assert rb.resolve_bundle_for_run("run-x") is second
-    assert rb.get_bundle(first.bundle_id) is None
-    assert second.to_dict()["execution_manifest"]["context_manifest"] == {"n": 2}
-    rb.reset_for_tests()
+    bundle = rb.bind_runtime_assets(run_id="run-x", execution_manifest=base)
+    for n in (1, 2):
+        manifest = base.with_context_manifest(CanonicalDocument.of_json_data({"n": n}))
+        bundle, previous = (
+            rb.rebind_execution_manifest(base_bundle=bundle, execution_manifest=manifest),
+            bundle,
+        )
+        assert bundle.refs == previous.refs
+        assert bundle.to_dict()["execution_manifest"]["context_manifest"] == {"n": n}
 
 
 def test_canonical_json_fast_paths_keep_the_generic_encoding():
@@ -330,34 +324,33 @@ def test_history_cursor_hashes_only_new_blocks(monkeypatch):
 @pytest.mark.asyncio
 async def test_compaction_surface_writers_hand_estimators_the_shared_generation(monkeypatch):
     measured = []
-    real = budget._tool_schema_tokens
-    monkeypatch.setattr(budget, "_tool_schema_tokens", lambda v: measured.append(v) or real(v))
+    real = estimation._tool_schema_tokens
+    monkeypatch.setattr(estimation, "_tool_schema_tokens", lambda v: measured.append(v) or real(v))
     toolkit = OntologyFilteredToolkit()
     agent = SimpleNamespace(model=SimpleNamespace(model="m", resolved_model_provider_id="p"))
     toolkit.set_execution_surface_listener(
-        lambda surface: cache_compaction_execution_surface(agent, "base", surface)
+        lambda surface: bind_prompt_surface(agent, "base", surface)
     )
     surface = await toolkit.freeze_execution_surface()
     assert agent._jx_compaction_tool_schemas is surface.model_tool_schemas
 
     # The assembly-time writer stores the same value.
-    _, _, initial_schemas, _, _ = await manifest_binding(
-        SimpleNamespace(run_id="r"),
-        _builtin_tool_names=set(),
-        _log=logging.getLogger(__name__),
-        _manifest_builder=PromptManifestBuilder(context={"workspace_id": "ws"}),
-        profile=None,
-        skill_ids_for_bindings=[],
-        system_prompt="base",
-        tool_schemas=[],
-        toolkit=toolkit,
+    evidence = RunEvidence(
+        AgentRequest(run_id="r"),
+        CapabilitySelection(),
+        PromptManifestBuilder(context={"workspace_id": "ws"}),
+        "base",
+        set(),
     )
-    assert initial_schemas is surface.model_tool_schemas
+    assembled = ManifestBoundAgent.__new__(ManifestBoundAgent)
+    assembled.toolkit = toolkit
+    await evidence.attach(assembled, [])
+    assert assembled._jx_compaction_tool_schemas is surface.model_tool_schemas
 
     # Mid-turn trigger and pre-turn estimators: one serialization per generation.
     for _ in range(3):
-        inputs = _compaction_budget_inputs(agent, 32_000)
-        budget.estimate_context_budget(
+        inputs = compaction_budget_inputs(agent, 32_000)
+        estimation.estimate_context_budget(
             system_prompt=inputs["system_prompt"], tool_schema=inputs["tool_schema"]
         )
     assert len(measured) == 1

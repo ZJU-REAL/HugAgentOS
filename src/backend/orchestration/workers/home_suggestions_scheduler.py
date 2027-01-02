@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import logging
 
-from core.chat import home_suggestions
-from core.config.settings import settings
-from core.db.threads import run_in_session
+from core.chat.suggestions import home as home_suggestions
+from core.foundation.config.settings import settings
+from core.foundation.db.threads import run_in_session
 from orchestration.workers._worker_base import DailyCronScheduler, acquire_day_lock
 
 logger = logging.getLogger(__name__)

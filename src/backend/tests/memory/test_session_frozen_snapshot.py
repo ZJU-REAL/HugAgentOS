@@ -6,15 +6,15 @@ re-prefill of the whole context on every turn.
 """
 
 from __future__ import annotations
-from core.agent_runtime.integrations import memory_session as memory_session_module
+from core.agent.turn.memory import session as memory_session_module
 
 import asyncio
 
-import core.agent_runtime.integrations.memory as memory
-import core.agent_runtime.integrations.memory as M
+import core.agent.turn.memory.retrieval as memory
+import core.agent.turn.memory.retrieval as M
 import pytest
-from core.memory.retrieval_types import MemoryRetrievalResult, RetrievedMemory, content_hash
-from core.memory.session_snapshot import SessionMemorySnapshot
+from core.memory.recall.types import MemoryRetrievalResult, RetrievedMemory, content_hash
+from core.memory.recall.session_snapshot import SessionMemorySnapshot
 
 
 def _fact(text: str) -> MemoryRetrievalResult:
@@ -40,7 +40,7 @@ def store(monkeypatch):
     """In-memory stand-in for the ChatSession.extra_data snapshot column."""
     saved: dict = {}
 
-    def _load(chat_id, *, scope_user_id, workspace_id):
+    def _load(chat_id, *, scope_user_id, workspace_id, load_extra_data=None):
         snapshot = saved.get(chat_id)
         if snapshot is None:
             return None
@@ -68,7 +68,7 @@ def retrievals(monkeypatch):
     """Count every vector search the orchestration layer issues."""
     calls: list = []
 
-    async def _retrieve(*, user_id, query, workspace_id, timeout_s):
+    async def _retrieve(*, user_id, query, workspace_id):
         calls.append(query)
         return _fact(f"记忆-{len(calls)}")
 
@@ -128,7 +128,7 @@ async def test_a_snapshot_from_another_scope_is_not_served(store, retrievals):
 
 @pytest.mark.asyncio
 async def test_empty_memory_is_frozen_too(store, monkeypatch):
-    async def _retrieve(*, user_id, query, workspace_id, timeout_s):
+    async def _retrieve(*, user_id, query, workspace_id):
         return MemoryRetrievalResult()
 
     async def _profile(*_args, **_kwargs):
@@ -144,7 +144,7 @@ async def test_empty_memory_is_frozen_too(store, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_a_degraded_read_is_not_frozen(store, monkeypatch):
-    async def _degraded(*, user_id, query, workspace_id, timeout_s):
+    async def _degraded(*, user_id, query, workspace_id):
         return MemoryRetrievalResult.degraded_result("store-unreachable")
 
     async def _profile(*_args, **_kwargs):
@@ -163,7 +163,7 @@ async def test_a_degraded_read_is_not_frozen(store, monkeypatch):
 async def test_a_timed_out_read_is_not_frozen(store, monkeypatch):
     release = asyncio.Event()
 
-    async def _slow(*, user_id, query, workspace_id, timeout_s):
+    async def _slow(*, user_id, query, workspace_id):
         await release.wait()
         return _fact("迟到的记忆")
 

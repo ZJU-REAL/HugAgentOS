@@ -7,15 +7,6 @@ import cli
 import pytest
 
 
-@pytest.fixture(autouse=True)
-def _restore_environ():
-    """apply_local_env writes the process environment (runner token, skill directory...)."""
-    saved = dict(os.environ)
-    yield
-    os.environ.clear()
-    os.environ.update(saved)
-
-
 def test_local_profile_enables_memory_runtime_by_default(tmp_path, monkeypatch):
     monkeypatch.setenv("HUGAGENT_HOME", str(tmp_path / "hugagent-home"))
     monkeypatch.delenv("MEM0_ENABLED", raising=False)

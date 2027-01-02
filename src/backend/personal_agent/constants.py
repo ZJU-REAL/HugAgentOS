@@ -13,6 +13,8 @@ from pathlib import Path
 
 # Module name and the Worker's agent profile (access, extension, ChatRun.profile in the database).
 MODULE_NAME = "personal_agent"
+# Account capability that admits a user to the module (access, extension; core.foundation.auth.constants).
+CAPABILITY = "can_use_personal_agent"
 # Agent profile of the agent's own turn, the Router (conversation.router.turn, extension).
 FRONT_PROFILE = "personal_agent_front"
 # Prompt kind of the persona templates in the prompt pool (workspace.prompting, extension).

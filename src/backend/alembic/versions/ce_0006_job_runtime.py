@@ -12,7 +12,7 @@ Create Date: 2026-08-17
 账本，以 (job_id, item_key) 作复合主键从结构上避免。
 
 ⚠️ 建表**必须条件化**（同 ce_0005 的处理）：`ce_0001` 用 `ce_create_all` 直接照
-SQLAlchemy 模型建库，而这三张表已经进了 `core.db.models` 的导出，所以**全新安装**
+SQLAlchemy 模型建库，而这三张表已经进了 `core.foundation.db.models` 的导出，所以**全新安装**
 走到这一步时它们早就存在了——无条件 `create_table` 会让每一次全新部署的
 `alembic upgrade head` 死在 "table jobs already exists"。只有在 job 模型之前建出来的
 老 CE 库才真的需要这条迁移建表。

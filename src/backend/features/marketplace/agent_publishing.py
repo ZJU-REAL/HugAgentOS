@@ -5,9 +5,9 @@ import uuid
 from typing import Any, Dict, List, Optional
 
 from core.capabilities.constants import KIND_AGENT
-from core.db.models import UserAgent
-from core.infra.exceptions import BadRequestError, ResourceNotFoundError
-from core.infra.time import utc_now
+from core.foundation.db.models import UserAgent
+from core.foundation.infra.exceptions import BadRequestError, ResourceNotFoundError
+from core.foundation.infra.time import utc_now
 from features.marketplace import agent_catalog, agent_submission_data, edition as ml
 from features.marketplace.agent_categories import validate_category
 from features.marketplace.constants import ADMIN_UPLOAD_OWNER

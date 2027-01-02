@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-from core.infra.proc import no_window_kwargs
+from core.foundation.infra.host_os.proc import no_window_kwargs
 
 @lru_cache(maxsize=128)
 def windows_icon(path: str) -> str | None:

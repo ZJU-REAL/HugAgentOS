@@ -1,5 +1,5 @@
 """Data access layer — knowledge base repositories."""
-from core.infra.time import utc_now
+from core.foundation.infra.time import utc_now
 
 from typing import Any, Dict, List, Optional
 
@@ -8,7 +8,7 @@ from features.knowledge.models import KBChunk, KBDocument, KBSpace
 from features.knowledge.document_status import classify_document_status, empty_document_status_counts
 from sqlalchemy import desc, func
 from sqlalchemy.orm import Session
-from core.db.paging import apply_page
+from core.foundation.db.paging import apply_page
 
 class KBRepository:
     def __init__(self, db: Session):

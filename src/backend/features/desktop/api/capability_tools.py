@@ -5,7 +5,7 @@ import asyncio
 import logging
 import time
 
-from core.infra.responses import success_response
+from core.foundation.infra.responses import success_response
 from fastapi import APIRouter, Depends, HTTPException, Request
 from features.desktop.api import capability_dependencies
 from features.desktop.constants import RUNTIME_CONTEXT_HEADERS
@@ -41,9 +41,9 @@ async def gateway_site_publish(
     user_id: str = Depends(capability_dependencies.require_capability_user),
 ):
     import tarfile
-    from core.harness.constants import MAX_UPLOAD_OPTIONS_CHARS, UPLOAD_OPTIONS_HEADER, UPLOAD_SCHEMA_HEADER
-    from core.harness.registry.transfer_channels import endpoint_plugin, upload_receiver
-    from core.infra.exceptions import AppException
+    from core.foundation.harness.constants import MAX_UPLOAD_OPTIONS_CHARS, UPLOAD_OPTIONS_HEADER, UPLOAD_SCHEMA_HEADER
+    from core.foundation.harness.registry.gateway_tools import endpoint_plugin, upload_receiver
+    from core.foundation.infra.exceptions import AppException
     from pydantic import ValidationError
     receiver = upload_receiver("site-publish")
     resolved = await _resolve_tool(user_id, server_id, "publish_site", request.headers.get(UPLOAD_SCHEMA_HEADER, ""))
@@ -77,7 +77,7 @@ async def gateway_mcp_call(
     user_id: str = Depends(capability_dependencies.require_capability_user),
 ):
     """Execute a currently-authorized MCP tool from the cloud network."""
-    from core.harness.registry.tool_operations import RemoteOperationConflict
+    from core.foundation.harness.registry.gateway_tools import RemoteOperationConflict
     from features.desktop.capability.service import CapabilityContentRejected, invoke_gateway_tool
     resolved = await _resolve_tool(user_id, server_id, body.tool_name, body.schema_hash)
     if resolved is None:
@@ -116,7 +116,7 @@ async def gateway_authorize_local(
     body: GatewayReceiptBody,
     user_id: str = Depends(capability_dependencies.require_capability_user),
 ):
-    from core.harness.registry.tool_operations import local_tool_allowed
+    from core.foundation.harness.registry.gateway_tools import local_tool_allowed
     resolved = await _resolve_tool(user_id, server_id, body.tool_name, body.schema_hash)
     if resolved is None or not local_tool_allowed(resolved["target"].get("source_plugin", ""), body.tool_name):
         raise HTTPException(status_code=403, detail="local automation is not authorized")
@@ -128,7 +128,7 @@ async def gateway_effect_receipt(
     body: GatewayReceiptBody,
     user_id: str = Depends(capability_dependencies.require_capability_user),
 ):
-    from core.harness.registry.tool_operations import receipt_operations
+    from core.foundation.harness.registry.gateway_tools import receipt_operations
     resolved = await _resolve_tool(user_id, server_id, body.tool_name, body.schema_hash)
     operations = receipt_operations(body.tool_name)
     if resolved is None or operations is None:

@@ -29,11 +29,11 @@ from sqlalchemy.orm import Session
 from sqlalchemy.sql import operators
 from sqlalchemy.sql.elements import BinaryExpression, BindParameter
 
-from core.infra.logging import get_logger
-from core.infra.redis import get_redis, redis_configured
+from core.foundation.infra.logging import get_logger
+from core.foundation.infra.redis import get_redis, redis_configured
 from core.runs.constants import EVENT_CURSOR_START
 from core.runs.events import store
-from core.runs.events.projection import ProjectionCodec
+from core.runs.events.store import ProjectionCodec
 from personal_agent.constants import DEVICE_ONLINE_WINDOW_S
 
 logger = get_logger(__name__)
@@ -188,7 +188,7 @@ def _feed_models() -> tuple:
 
 def _refs(session: Session) -> set:
     """("user"|"agent"|"chat"|"message", id, topic) for every Personal Agent row this flush wrote."""
-    from core.db.models import ChatMessage, ChatSession
+    from core.foundation.db.models import ChatMessage, ChatSession
     from integrations.channels.models import ChannelConnection
     from personal_agent import models
 
@@ -243,7 +243,7 @@ def _owner(session: Session, kind: str, ident: Optional[str]) -> Optional[str]:
     found = _OWNERS.get((kind, ident))
     if found:
         return found
-    from core.db.models import ChatMessage, ChatSession
+    from core.foundation.db.models import ChatMessage, ChatSession
     from personal_agent.models import PersonalAgent
     with session.no_autoflush:
         if kind == "message":
@@ -275,7 +275,7 @@ def _collect(session, _context):
 
 def _bulk_owners():
     """For bulk UPDATE/DELETE statements on watched tables: the columns naming each row's owner, and its ref."""
-    from core.db.models import ChatMessage
+    from core.foundation.db.models import ChatMessage
     from integrations.channels.models import ChannelConnection
     from personal_agent import models
 
@@ -299,7 +299,7 @@ _MESSAGE_CHATS: Dict[str, str] = {}
 
 def _single_message(where) -> Optional[str]:
     """The id when the condition is exactly ``ChatMessage.message_id == <id>``."""
-    from core.db.models import ChatMessage
+    from core.foundation.db.models import ChatMessage
 
     if not isinstance(where, BinaryExpression) or where.operator is not operators.eq:
         return None
@@ -311,7 +311,7 @@ def _single_message(where) -> Optional[str]:
 
 def message_chats(session: Session, where) -> set:
     """The conversations of the messages a bulk statement with this condition touches."""
-    from core.db.models import ChatMessage
+    from core.foundation.db.models import ChatMessage
 
     message = _single_message(where)
     if message in _MESSAGE_CHATS:
@@ -338,7 +338,7 @@ def _bulk(state):
         return
     columns, ref = found
     try:
-        from core.db.models import ChatMessage
+        from core.foundation.db.models import ChatMessage
 
         model = state.bind_mapper.class_
         if model is ChatMessage:

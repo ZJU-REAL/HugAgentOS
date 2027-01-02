@@ -8,32 +8,35 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any
 
-import core.agent_runtime.targets as targets_module
-import core.jobs.callback as jobs_callback
+import core.agent.turn.preparation.subagents as subagents_module
+import core.agent.turn.preparation.targets as targets_module
+import core.jobs.execution.callback as jobs_callback
+import core.jobs.execution.owner as jobs_owner
+import core.jobs.execution.supervisor as jobs_supervisor
 import core.jobs.notifications as jobs_notifications
-import core.jobs.owner as jobs_owner
-import core.jobs.state as jobs_state
-import core.jobs.supervisor as jobs_supervisor
 import fakeredis.aioredis
 import pytest
-from core.agent_runtime import budget
-from core.agent_runtime.integrations import evolution
-from core.agent_runtime.integrations import memory_identity as memory_identity_module
-from core.agent_runtime.integrations import memory_session as memory_session_module
-from core.agent_runtime.integrations.memory_session import SessionMemory
+from core.agent import assembly as factory_module
+from core.agent.citations import allocator as allocator_module
+from core.agent.loop.streaming import streaming_agent as streaming_module
+from core.agent.turn.memory import identity as memory_identity_module
+from core.agent.turn.memory import session as memory_session_module
+from core.agent.turn.memory.session import SessionMemory
+from core.agent.turn.preparation import budget
+from core.agent.turn.wrap_up import evolution
 from core.capabilities.catalog import resolver as catalog_resolver
-from core.config.settings import AppSettings
-from core.db.models import ChatRun, ChatSession
-from core.harness import log_writer
-from core.infra import background
-from core.llm import factory as factory_module
-from core.llm.citations import allocator as allocator_module
-from core.llm.runtime import streaming as streaming_module
+from core.chat.worker.turn_state import TurnInput
+from core.foundation.config.settings import AppSettings
+from core.foundation.db.models import ChatRun, ChatSession
+from core.foundation.infra.concurrency import background
+from core.foundation.observability import log_writer
+from core.jobs import attempts
 from core.runs import tasks as run_tasks
-from core.runs.journal import RunJournal
+from core.runs.journal.run_journal import RunJournal
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from tests.db_support import file_engine, memory_engine, session_factory, share_factory
+from tests.run_support import launch_unsequenced_run
 
 
 class UtcClock:
@@ -116,9 +119,13 @@ class _FakeStreamPipeline:
                 entries = list(self._redis.streams.get(op[1], []))
                 results.append(entries[: op[4]] if op[4] is not None else entries)
             elif kind == "xrevrange":
-                results.append(await self._redis.xrevrange(op[1], max=op[2], min=op[3], count=op[4]))
+                results.append(
+                    await self._redis.xrevrange(op[1], max=op[2], min=op[3], count=op[4])
+                )
             elif kind == "xadd":
-                results.append(await self._redis.xadd(op[1], op[2], maxlen=op[3], approximate=op[4]))
+                results.append(
+                    await self._redis.xadd(op[1], op[2], maxlen=op[3], approximate=op[4])
+                )
             elif kind == "expire":
                 results.append(await self._redis.expire(op[1], op[2]))
         self._queued.clear()
@@ -200,9 +207,7 @@ def make_fake_streaming_agent(stream_fn):
 
 
 async def no_session_memory(*_args, **_kwargs) -> SessionMemory:
-    return SessionMemory(
-        chat_id="", scope_user_id="", workspace_id="default", memory_enabled=False
-    )
+    return SessionMemory(chat_id="", scope_user_id="", workspace_id="default", memory_enabled=False)
 
 
 def patch_streaming_workflow(
@@ -211,17 +216,17 @@ def patch_streaming_workflow(
     stream_fn=None,
     create_agent=None,
     patch_db_session: bool = True,
-    patch_prepare_main: bool = False,
 ) -> None:
     """Stub the common dependencies of ``runner.astream_chat_workflow``."""
-    from core.auth import users as user_service
     from core.capabilities.agents import builtin as builtin_subagents
     from core.capabilities.agents import edition as user_agent_service
     from core.chat.compaction import service as compaction_service
-    from core.db import engine as db_engine
+    from core.foundation.auth.accounts import users as user_service
+    from core.foundation.db import engine as db_engine
 
     if create_agent is None:
-        async def create_agent(**_kwargs):
+
+        async def create_agent(request, inputs=None):
             return (
                 SimpleNamespace(
                     model=SimpleNamespace(model="test-model", context_size=32_768),
@@ -254,19 +259,12 @@ def patch_streaming_workflow(
     monkeypatch.setattr(memory_session_module, "open_session_memory", no_session_memory)
     monkeypatch.setattr(memory_identity_module, "build_user_identity_block", _no_identity)
     monkeypatch.setattr(allocator_module, "anchor_start_for_chat", lambda _chat_id: 0)
-    monkeypatch.setattr(catalog_resolver, "enabled_skill_ids_from_context", lambda _ctx: [])
-    monkeypatch.setattr(catalog_resolver, "enabled_mcp_ids_from_context", lambda _ctx: [])
-    monkeypatch.setattr(catalog_resolver, "enabled_kb_ids_from_context", lambda _ctx: [])
-    monkeypatch.setattr(targets_module, "_resolve_mode_spec", lambda _ctx: None)
+    monkeypatch.setattr(catalog_resolver, "enabled_ids_from_context", lambda _ctx, _key: [])
+    monkeypatch.setattr(targets_module, "resolve_mode_spec", lambda _ctx: None)
     if stream_fn is not None:
-        agent_cls = make_fake_streaming_agent(stream_fn)
-        if patch_prepare_main:
-            monkeypatch.setattr(
-                "core.agent_runtime.prepare_main.streaming",
-                SimpleNamespace(StreamingAgent=agent_cls),
-            )
-        else:
-            monkeypatch.setattr(streaming_module, "StreamingAgent", agent_cls)
+        # Only the turn's own agent: tests may drive a real StreamingAgent from ``stream_fn``.
+        fake = SimpleNamespace(StreamingAgent=make_fake_streaming_agent(stream_fn))
+        monkeypatch.setattr("core.agent.turn.preparation.turn_agent.streaming_agent", fake)
 
 
 def stub_turn_runtime(monkeypatch, *, create_agent, adapter) -> None:
@@ -284,14 +282,13 @@ def stub_turn_runtime(monkeypatch, *, create_agent, adapter) -> None:
     monkeypatch.setattr(memory_session_module, "resolve_session_memory", empty)
     monkeypatch.setattr(memory_identity_module, "build_user_identity_block", empty)
     monkeypatch.setattr(allocator_module, "anchor_start_for_chat", lambda *_: 0)
-    monkeypatch.setattr(targets_module, "_resolve_mode_spec", lambda *_: None)
-    monkeypatch.setattr(targets_module, "_runtime_visible_subagents", lambda *_: [])
+    monkeypatch.setattr(targets_module, "resolve_mode_spec", lambda *_: None)
+    monkeypatch.setattr(subagents_module, "accessible", lambda *_: [])
     direct = SimpleNamespace(name="Direct", extra_config={})
-    monkeypatch.setattr(targets_module, "_load_direct_user_agent", lambda *_: direct)
-    for kind in ("skill", "mcp", "kb"):
-        monkeypatch.setattr(catalog_resolver, f"enabled_{kind}_ids_from_context", lambda *_: [])
-    monkeypatch.setattr(budget, "_resolve_agent_model_runtime", lambda *_: ("test", 32000))
-    monkeypatch.setattr(budget, "_compaction_budget_inputs", lambda *_: {})
+    monkeypatch.setattr(targets_module, "load_direct_user_agent", lambda *_: direct)
+    monkeypatch.setattr(catalog_resolver, "enabled_ids_from_context", lambda _ctx, _key: [])
+    monkeypatch.setattr(budget, "resolve_agent_model_runtime", lambda *_: ("test", 32000))
+    monkeypatch.setattr(budget, "compaction_budget_inputs", lambda *_: {})
     monkeypatch.setattr(log_writer, "start_subagent_log", empty)
     monkeypatch.setattr(log_writer, "finish_subagent_log", empty)
     monkeypatch.setattr(evolution, "assemble_episode_after_turn", no_episode)
@@ -324,21 +321,23 @@ async def start_test_run(
         chat_id=chat_id,
         user_id=user_id,
         session_messages=(
-            [{"role": "user", "content": message}]
-            if session_messages is None
-            else session_messages
+            [{"role": "user", "content": message}] if session_messages is None else session_messages
         ),
-        effective_user_message=message if effective_user_message is None else effective_user_message,
+        effective_user_message=(
+            message if effective_user_message is None else effective_user_message
+        ),
         raw_user_message=message if raw_user_message is None else raw_user_message,
         context={"user_id": user_id} if context is None else context,
         model_name=model_name,
         **extra,
     )
-    if request_payload is not False:
-        kwargs["request_payload"] = (
-            {"message": message} if request_payload is None else request_payload
-        )
-    return await admission_module.start_run(**kwargs)
+    if (accepted := kwargs.pop("accepted_run", None)) is not None:
+        del kwargs["chat_id"], kwargs["user_id"]
+        return await admission_module.start_run(accepted, TurnInput(**kwargs))
+    return await launch_unsequenced_run(
+        **kwargs,
+        request_payload={"message": message} if request_payload is None else request_payload,
+    )
 
 
 @pytest.fixture()
@@ -373,7 +372,10 @@ def accept_chat_run(
     worker_args: dict | None = None,
 ):
     if recovery_snapshot is ...:
-        recovery_snapshot = {"kind": kind, "worker_args": {} if worker_args is None else worker_args}
+        recovery_snapshot = {
+            "kind": kind,
+            "worker_args": {} if worker_args is None else worker_args,
+        }
     return RunJournal(sessions).accept(
         run_id=run_id,
         message_id=message_id or f"msg-{run_id}",
@@ -384,7 +386,9 @@ def accept_chat_run(
     )
 
 
-def expire_run_lease(sessions, run_id: str, *, delta_seconds: float = -1.0, now: datetime | None = None) -> None:
+def expire_run_lease(
+    sessions, run_id: str, *, delta_seconds: float = -1.0, now: datetime | None = None
+) -> None:
     base = now or datetime.now(timezone.utc)
     with sessions() as db:
         db.query(ChatRun).filter(ChatRun.run_id == run_id).update(
@@ -394,12 +398,14 @@ def expire_run_lease(sessions, run_id: str, *, delta_seconds: float = -1.0, now:
 
 
 def stub_post_run_side_effects(monkeypatch) -> None:
-    import core.chat.runtime.compaction as compaction
-    import core.chat.runtime.followups as followups
+    import core.chat.compaction.post_turn as compaction
+    import core.chat.suggestions.after_turn as followups
 
-    monkeypatch.setattr(followups, "_spawn_followup_task", lambda **_kwargs: None)
-    monkeypatch.setattr(compaction, "_spawn_compaction_task", lambda **_kwargs: None)
-    monkeypatch.setattr("core.files.artifacts.service.persist_artifacts", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(followups, "spawn_suggestions", lambda **_kwargs: None)
+    monkeypatch.setattr(compaction, "spawn_prewarm", lambda **_kwargs: None)
+    monkeypatch.setattr(
+        "core.workspace.files.artifacts.service.persist_artifacts", lambda *_args, **_kwargs: None
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -434,12 +440,11 @@ def job_sessions(monkeypatch, tmp_path, _job_database_template):
         f"sqlite:///{path}", connect_args={"check_same_thread": False, "timeout": 30}
     )
     sessions = sessionmaker(bind=engine)
-    monkeypatch.setattr(jobs_state, "SessionLocal", sessions)
+    monkeypatch.setattr(attempts, "SessionLocal", sessions)
     share_factory(monkeypatch, sessions)
     monkeypatch.setattr(jobs_owner.process_state(), "loop", None)
     monkeypatch.setattr(jobs_supervisor.process_state(), "entries", {})
-    monkeypatch.setattr(jobs_supervisor, "_maybe_wake", no_wake)
-    monkeypatch.setattr(jobs_notifications, "_maybe_wake", no_wake)
+    monkeypatch.setattr(jobs_notifications, "wake_on_finish", no_wake)
     yield sessions
     engine.dispose()
 

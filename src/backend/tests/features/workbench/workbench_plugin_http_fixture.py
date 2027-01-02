@@ -6,9 +6,9 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from features.workbench.api.workbench import router as workbench
 from api.routes.v1.plugins import router as plugins
-from core.db.engine import Base, engine, SessionLocal
-from core.db.models import UserShadow
-from core.infra.exceptions import AppException
+from core.foundation.db.engine import Base, engine, SessionLocal
+from core.foundation.db.models import UserShadow
+from core.foundation.infra.exceptions import AppException
 
 # Composing the application registers what plugin import relies on (validators, publication).
 import api.app  # noqa: E402,F401
@@ -32,8 +32,8 @@ app.include_router(plugins, prefix="/api")
 @app.post("/fixture/session")
 @app.post("/fixture/session/{uid}")
 async def fixture_session(uid: str = "wb07"):
-    from core.auth.session import create_session
-    from core.config.settings import settings
+    from core.foundation.auth.login.session import create_session
+    from core.foundation.config.settings import settings
 
     if uid not in ("wb07", "other"):
         return JSONResponse({"error": "unknown fixture user"}, status_code=404)

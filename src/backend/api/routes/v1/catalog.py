@@ -4,11 +4,11 @@ import logging
 from typing import Any, Dict, List
 
 from api.catalog_listing import build_catalog
-from core.auth.backend import UserContext, get_current_user
+from core.foundation.auth.backend import UserContext, get_current_user
 from core.capabilities.catalog.resolver import invalidate_capability_cache
-from core.config.settings import settings
-from core.db.threads import run_in_session
-from core.infra.responses import success_response
+from core.foundation.config.settings import settings
+from core.foundation.db.threads import run_in_session
+from core.foundation.infra.responses import success_response
 from features.knowledge.edition import get_collections_async, is_enabled
 from fastapi import APIRouter, Depends
 

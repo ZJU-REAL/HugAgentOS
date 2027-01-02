@@ -10,8 +10,8 @@ from urllib.parse import parse_qsl, urlparse
 
 from sqlalchemy import or_, select
 
-from core.db.models import ChatMessage, ChatSession
-from core.infra.time import utc_now
+from core.foundation.db.models import ChatMessage, ChatSession
+from core.foundation.infra.time import utc_now
 from personal_agent.models import PersonalMessageInbox, PersonalMessageTask, PersonalWorkItem
 from personal_agent.tasks.views import task_view
 from personal_agent.constants import CHANNEL_MARKER

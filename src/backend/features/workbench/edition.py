@@ -1,6 +1,6 @@
 """Community operators must reject unknown authorization tables."""
 from sqlalchemy import inspect
-from core.db.engine import Base
+from core.foundation.db.engine import Base
 
 
 def snapshot_permissions(db):

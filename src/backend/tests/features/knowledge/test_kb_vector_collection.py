@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from core.models import embedding as vector_embedding
+from core.models.retrieval import embedding as vector_embedding
 from features.knowledge import kb_vector, kb_vector_state, vector_client, vector_indexing
 from tests.features.knowledge.kb_vector_support import CURRENT, LEGACY, FakeClient, install_fake_pymilvus
 from features.knowledge.vector_client import PARTITION_COUNT

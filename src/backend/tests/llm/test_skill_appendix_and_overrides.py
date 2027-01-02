@@ -5,13 +5,18 @@ import os
 from types import SimpleNamespace
 
 import pytest
-from core.capabilities.skills import loader_factory
+from core.agent.tools.reading.read_case_tool import register_read_case
+from core.agent.tools.reading.skill_tool import register_view_text_file
 from core.capabilities.skills.backends import CompositeBackend, FilesystemBackend
-from core.capabilities.skills.loader import MultiSourceSkillLoader
-from core.harness.registry import case_provider, skill_appendix
-from core.harness.run_overrides import RunOverrides, current, prompt_override, use_run_overrides
-from core.llm.tools.read_case_tool import register_read_case
-from core.llm.tools.skill_tool import register_sandboxed_view_text_file
+from core.capabilities.skills.loading import loader_factory
+from core.capabilities.skills.loading.loader import MultiSourceSkillLoader
+from core.foundation.harness.registry import reading
+from core.foundation.harness.run_overrides import (
+    RunOverrides,
+    current,
+    prompt_override,
+    use_run_overrides,
+)
 from tests.llm.conftest import FakeToolkit, tool_texts
 
 
@@ -20,9 +25,11 @@ def demo(tmp_path, monkeypatch):
     demo = tmp_path / "demo"
     demo.mkdir()
     (demo / "SKILL.md").write_text("---\nname: demo\ndescription: d\n---\nLIVE-BODY\n")
-    monkeypatch.setattr(skill_appendix.skill_appendix_providers(), "providers", [])
-    monkeypatch.setattr(case_provider.case_reader_registration(), "reader", None)
-    monkeypatch.setattr("core.harness.log_writer.schedule_skill_call_write", lambda record: None)
+    monkeypatch.setattr(reading.skill_reading_state(), "appendices", [])
+    monkeypatch.setattr(reading.case_reader_registration(), "reader", None)
+    monkeypatch.setattr(
+        "core.foundation.observability.log_writer.schedule_skill_call_write", lambda record: None
+    )
     return demo
 
 
@@ -32,7 +39,7 @@ def _loader(demo):
 
 def _view(demo, loader=None):
     toolkit = FakeToolkit()
-    register_sandboxed_view_text_file(
+    register_view_text_file(
         toolkit, [str(demo)], loader or _loader(demo), user_id="u1", user_question="怎么核编"
     )
 
@@ -52,7 +59,7 @@ async def test_providers_append_text_for_the_skill_question_and_user(demo):
         return "相关案例：C-1 正面"
 
     for fn in (provider, provider, lambda *a: None, lambda *a: 1 / 0):
-        skill_appendix.register_skill_appendix_provider(fn)
+        reading.register_skill_appendix_provider(fn)
     *_, appendix = await _view(demo)(demo / "SKILL.md")
     assert appendix == "相关案例：C-1 正面" and seen == [("demo", "怎么核编", "u1")]
 
@@ -60,7 +67,7 @@ async def test_providers_append_text_for_the_skill_question_and_user(demo):
 async def test_read_case_is_offered_only_with_a_reader(demo):
     toolkit = FakeToolkit()
     assert register_read_case(toolkit, user_id="u1") is False and toolkit.registered == []
-    case_provider.register_case_reader(
+    reading.register_case_reader(
         lambda case_id, user_id: f"{case_id}:{user_id}:全文" if case_id == "C-1" else None
     )
     assert register_read_case(toolkit, user_id="u1") is True

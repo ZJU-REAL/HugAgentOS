@@ -48,6 +48,6 @@ Pass the actual `capabilities` array to validate a specific host. Declaration va
 
 The host builds this package before TypeScript/Vite. `build.mjs --host-tools` uses the frontend's pinned
 build tools and creates no package dependency cache. Standalone builds use this package's own lockfile.
-Python consumes byte-identical checked-in Schema artifacts under `core/applications/schemas`.
+Python consumes byte-identical checked-in Schema artifacts under `src/backend/features/workbench/schemas`.
 After editing Schema, run `node scripts/sync-workbench-schema.mjs` from the repository root.
 Host builds and parity tests reject artifact drift.

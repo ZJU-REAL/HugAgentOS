@@ -1,18 +1,19 @@
 from types import SimpleNamespace
 
-import core.agent_runtime.direct as direct
-import core.agent_runtime.events as events
-import core.agent_runtime.runner as runner
-import core.agent_runtime.targets as targets
-import core.auth.users as user_service_module
-import core.capabilities.agents.edition as service_module
+import core.agent.turn.direct_turn as direct
+import core.agent.turn.main_turn as runner
+import core.agent.turn.preparation.subagents as subagents
+import core.agent.turn.preparation.targets as targets
+import core.agent.turn.streaming.events as events
+import core.chat.admission.agent_targets as chat_agent_targets
+import core.foundation.auth.accounts.users as user_service_module
 import pytest
-from core.agent_runtime.integrations import memory_session as memory_session_module
-from core.chat.operations.agent_targets import _resolve_chat_agent_targets
+from core.agent.subagents.prompts import build_explicit_subagent_command_hint
+from core.agent.turn.memory import session as memory_session_module
+from core.chat.admission.agent_targets import resolve_chat_agent_targets
+from core.chat.admission.subagent_routing import parse_explicit_subagent_command
 from core.chat.schemas import ChatRequest
-from core.chat.subagent_routing import parse_explicit_subagent_command
-from core.harness import log_context
-from core.llm.subagents.tool import build_explicit_subagent_command_hint
+from core.foundation.observability import log_context
 from fastapi import HTTPException
 from tests.orchestration.conftest import no_session_memory
 
@@ -47,50 +48,99 @@ class _FakeUserService:
 @pytest.fixture(autouse=True)
 def _stub_agent_services(monkeypatch):
     monkeypatch.setattr(user_service_module, "UserService", _FakeUserService)
-    monkeypatch.setattr(service_module, "UserAgentService", _FakeUserAgentService)
+    monkeypatch.setattr(chat_agent_targets, "UserAgentService", _FakeUserAgentService)
 
 
 @pytest.mark.parametrize(
-    ("request_kwargs", "disabled_builtins", "expected_mention_id", "expected_mention_name", "expected_exec_msg", "expected_cmd_id", "check_agent_id_none"),
+    (
+        "request_kwargs",
+        "disabled_builtins",
+        "expected_mention_id",
+        "expected_mention_name",
+        "expected_exec_msg",
+        "expected_cmd_id",
+        "check_agent_id_none",
+    ),
     [
         pytest.param(
-            {"message": "@旧名称 分析企业风险", "mention_agent_id": "ua_risk", "mention_name": "旧名称"},
-            set(), "ua_risk", "企业风险分析", "分析企业风险", None, True,
+            {
+                "message": "@旧名称 分析企业风险",
+                "mention_agent_id": "ua_risk",
+                "mention_name": "旧名称",
+            },
+            set(),
+            "ua_risk",
+            "企业风险分析",
+            "分析企业风险",
+            None,
+            True,
             id="explicit_mention_id_resolves_per_turn",
         ),
         pytest.param(
             {"message": "@企业风险分析 分析企业风险", "mention_name": "企业风险分析"},
-            set(), "ua_risk", None, "分析企业风险", None, False,
+            set(),
+            "ua_risk",
+            None,
+            "分析企业风险",
+            None,
+            False,
             id="legacy_mention_name_resolves_unique_agent",
         ),
         pytest.param(
             {"message": "调用企业风险分析子智能体 分析杭州量知的风险"},
-            set(), None, None, "分析杭州量知的风险", "ua_risk", False,
+            set(),
+            None,
+            None,
+            "分析杭州量知的风险",
+            "ua_risk",
+            False,
             id="natural_language_command_resolved_by_chat_route",
         ),
         pytest.param(
             {"message": "调用探索员子智能体 查清登录失败的代码路径"},
-            set(), None, None, "查清登录失败的代码路径", "builtin.explorer", False,
+            set(),
+            None,
+            None,
+            "查清登录失败的代码路径",
+            "builtin.explorer",
+            False,
             id="builtin_subagent_natural_language_without_db_row",
         ),
         pytest.param(
-            {"message": "@探索员 查清登录失败的代码路径", "mention_agent_id": "builtin.explorer", "mention_name": "探索员"},
-            {"builtin.explorer"}, "builtin.explorer", "探索员", "查清登录失败的代码路径", None, False,
+            {
+                "message": "@探索员 查清登录失败的代码路径",
+                "mention_agent_id": "builtin.explorer",
+                "mention_name": "探索员",
+            },
+            {"builtin.explorer"},
+            "builtin.explorer",
+            "探索员",
+            "查清登录失败的代码路径",
+            None,
+            False,
             id="disabled_builtin_subagent_explicitly_targeted",
         ),
     ],
 )
 def test_chat_agent_target_resolution(
-    monkeypatch, request_kwargs, disabled_builtins, expected_mention_id, expected_mention_name, expected_exec_msg, expected_cmd_id, check_agent_id_none
+    monkeypatch,
+    request_kwargs,
+    disabled_builtins,
+    expected_mention_id,
+    expected_mention_name,
+    expected_exec_msg,
+    expected_cmd_id,
+    check_agent_id_none,
 ):
     if disabled_builtins:
+
         class _DisabledUserService(_FakeUserService):
             disabled_ids = disabled_builtins
 
         monkeypatch.setattr(user_service_module, "UserService", _DisabledUserService)
 
     request = ChatRequest(chat_id="chat_1", **request_kwargs)
-    resolved, persistent_name, execution_message, explicit_command = _resolve_chat_agent_targets(
+    resolved, persistent_name, execution_message, explicit_command = resolve_chat_agent_targets(
         SimpleNamespace(), request, "user_1"
     )
 
@@ -111,7 +161,7 @@ def test_chat_agent_target_resolution(
 def test_unknown_mention_target_is_rejected():
     request = ChatRequest(chat_id="chat_1", message="分析企业风险", mention_agent_id="ua_missing")
     with pytest.raises(HTTPException) as exc_info:
-        _resolve_chat_agent_targets(SimpleNamespace(), request, "user_1")
+        resolve_chat_agent_targets(SimpleNamespace(), request, "user_1")
     assert exc_info.value.status_code == 403
 
 
@@ -151,8 +201,8 @@ def test_agent_discussion_does_not_trigger_direct_routing(message):
 
 def test_disabled_agent_is_absent_by_default_and_added_only_when_explicit():
     custom = [{"agent_id": "ua_off", "name": "停用智能体", "is_enabled": False}]
-    default_visible = targets._runtime_visible_subagents(custom, {}, {"builtin.explorer"}, [])
-    explicit_visible = targets._runtime_visible_subagents(
+    default_visible = subagents.accessible(custom, {}, {"builtin.explorer"}, [])
+    explicit_visible = subagents.accessible(
         custom, {}, {"builtin.explorer"}, ["builtin.explorer", "ua_off"]
     )
 
@@ -190,11 +240,12 @@ async def test_subagent_triggers_keep_normal_main_model_stream(
 ):
     monkeypatch.setattr(memory_session_module, "open_session_memory", no_session_memory)
     if forbid_direct:
+
         async def _unexpected_direct(**_kwargs):
             raise AssertionError("@mention must not bypass the main model")
             yield  # pragma: no cover
 
-        monkeypatch.setattr(direct, "_astream_subagent_direct", _unexpected_direct)
+        monkeypatch.setattr(direct, "astream_subagent_direct", _unexpected_direct)
 
     stream = runner.astream_chat_workflow(
         session_messages=[{"role": "user", "content": user_message}],
@@ -228,11 +279,17 @@ async def test_subagent_log_scope_is_closed_before_outer_stream_yields():
         assert log_context.current_subagent_log_id() == "sublog_1"
         yield ("text_delta", "second")
 
-    iterator = source().__aiter__()
-    assert await events._anext_in_subagent_log_scope(iterator, "sublog_1") == ("text_delta", "first")
+    iterator = events.in_subagent_log_scope(source(), "sublog_1")
+    assert await anext(iterator) == (
+        "text_delta",
+        "first",
+    )
     assert log_context.current_subagent_log_id() is None
-    assert await events._anext_in_subagent_log_scope(iterator, "sublog_1") == ("text_delta", "second")
+    assert await anext(iterator) == (
+        "text_delta",
+        "second",
+    )
     assert log_context.current_subagent_log_id() is None
     with pytest.raises(StopAsyncIteration):
-        await events._anext_in_subagent_log_scope(iterator, "sublog_1")
+        await anext(iterator)
     assert log_context.current_subagent_log_id() is None

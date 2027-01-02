@@ -1,20 +1,37 @@
-"""Cloud adapters for the plugin-owned management contract."""
+"""What the skill and plugin manager tools do on the cloud: act on a user's own installations.
 
-from core.capabilities.plugins.packaging import sources as plugin_sources
-from contextlib import contextmanager
+``manager_tools.py`` declares the tools; every change names the revision it was based on."""
+
 import hashlib
 import json
 import tempfile
 import uuid
-from sqlalchemy import text
+from contextlib import contextmanager
 from pathlib import Path
+
 from core.capabilities import archive
-from core.capabilities.skills.binary_files import encode_upload
-from core.capabilities.plugins.management.package import snapshot
-from core.db.engine import SessionLocal
-from core.db.models import AdminSkill, AdminMcpServer, InstalledPlugin, Artifact, ContentBlock
-from core.harness.registry.capability_revisions import capability_revisions
 from core.capabilities.constants import ARCHIVE_MAX_TOTAL_BYTES, SKILL_MD_NAME
+from core.capabilities.plugins import management as ps
+from core.capabilities.plugins.management.package_snapshot import snapshot
+from core.capabilities.plugins.packaging import sources as plugin_sources
+from core.capabilities.plugins.packaging.importer import normalize_plugin_dir
+from core.capabilities.skills.binary_files import encode_upload
+from core.capabilities.skills.installation import compute_install_id, rewrite_frontmatter_name
+from core.capabilities.skills.skill_spec import load_skill_metadata_from_str, split_frontmatter
+from core.capabilities.skills.store import write as skill_store
+from core.foundation.auth.capabilities import resolve_user_capabilities
+from core.foundation.auth.constants import MARKET_INSTALL_FLAG, OWN_FLAG
+from core.foundation.db.engine import SessionLocal
+from core.foundation.db.models import (
+    AdminMcpServer,
+    AdminSkill,
+    Artifact,
+    ContentBlock,
+    InstalledPlugin,
+)
+from core.foundation.db.write_locks import reserve_sqlite_writer
+from core.foundation.harness.registry.capability_runtime import capability_revisions
+from core.workspace.files import storage as object_storage
 
 
 @contextmanager
@@ -28,9 +45,8 @@ def artifact_package(user_id, source):
         if artifact.size_bytes > ARCHIVE_MAX_TOTAL_BYTES:
             raise ValueError("artifact package too large")
         key = artifact.storage_key
-    from core.files.storage import get_storage
 
-    data = get_storage().download_bytes(key)
+    data = object_storage.get_storage().download_bytes(key)
     if len(data) > ARCHIVE_MAX_TOTAL_BYTES:
         raise ValueError("artifact package too large")
     with tempfile.TemporaryDirectory(prefix="cloud-manager-") as tmp:
@@ -38,11 +54,6 @@ def artifact_package(user_id, source):
         package.write_bytes(data)
         with snapshot(str(package)) as root:
             yield root
-
-
-def _write_lock(db):
-    if db.get_bind().dialect.name == "sqlite":
-        db.execute(text("BEGIN IMMEDIATE"))
 
 
 def _revision(db, kind, row, snap, *, lock=False):
@@ -75,7 +86,7 @@ def _owned(db, user, kind, iid):
 
 def _locked_at_revision(db, user, kind, iid, expected_revision):
     """The owned row and its snapshot, write-locked and still at ``expected_revision``."""
-    _write_lock(db)
+    reserve_sqlite_writer(db)
     row = _owned(db, user, kind, iid)
     before = capability_revisions().snapshot_in_session(db, user, kind, iid)[0]
     if not expected_revision or _revision(db, kind, row, before, lock=True) != expected_revision:
@@ -116,9 +127,6 @@ def list_installed(user_id, kind):
 
 
 def _skill_files(root, user_id, key=None):
-    from core.capabilities.skills.registry import split_frontmatter, load_skill_metadata_from_str
-    from core.capabilities.skills.installation import compute_install_id, rewrite_frontmatter_name
-
     files = {n: encode_upload(n, p.read_bytes()) for n, p in archive.iter_files(root)}
     md = files.get(SKILL_MD_NAME, "")
     fm, _ = split_frontmatter(md)
@@ -146,9 +154,6 @@ def install(user_id, kind, source):
             if not result["applied"]:
                 raise ValueError("package could not be activated")
         else:
-            from core.capabilities.plugins import management as ps
-            from core.capabilities.plugins.packaging.importer import normalize_plugin_dir
-
             np = normalize_plugin_dir(root)
             key = plugin_sources.make_plugin_install_id(np.slug, user_id)
             with SessionLocal() as db:
@@ -161,8 +166,6 @@ def install(user_id, kind, source):
 
 def _permission(db, user_id, flags):
     """Require ``flags`` (one bit, or a tuple where any one is enough)."""
-    from core.auth.capabilities import resolve_user_capabilities
-
     flags = (flags,) if isinstance(flags, str) else flags
     caps = resolve_user_capabilities(db, user_id) if user_id else {}
     if not any(caps.get(flag) for flag in flags):
@@ -174,9 +177,6 @@ def update(user_id, kind, install_id, source, expected_revision):
         with SessionLocal() as db:
             row, before = _locked_at_revision(db, user_id, kind, install_id, expected_revision)
             if kind == "plugin":
-                from core.capabilities.plugins import management as ps
-                from core.capabilities.plugins.packaging.importer import normalize_plugin_dir
-
                 _permission(db, user_id, "can_import_plugin")
                 if normalize_plugin_dir(root).slug != row.slug:
                     raise ValueError("plugin slug cannot change during update")
@@ -193,7 +193,12 @@ def update(user_id, kind, install_id, source, expected_revision):
                     "expected_revision": expected_revision,
                     "expected_model_version": before["model_version"],
                     "request_id": hashlib.sha256(
-                        (user_id + key + expected_revision + capability_revisions().revision(files)).encode()
+                        (
+                            user_id
+                            + key
+                            + expected_revision
+                            + capability_revisions().revision(files)
+                        ).encode()
                     ).hexdigest(),
                 },
             )
@@ -204,19 +209,17 @@ def uninstall(user_id, kind, install_id, expected_revision):
     with SessionLocal() as db:
         row, _ = _locked_at_revision(db, user_id, kind, install_id, expected_revision)
         # Removing something you own: either its self-add or its market bit is enough, like REST delete.
-        from core.auth.constants import MARKET_INSTALL_FLAG, OWN_FLAG
-
         _permission(db, user_id, (OWN_FLAG[kind], MARKET_INSTALL_FLAG[kind]))
-        record = db.get(ContentBlock, capability_revisions().record_id("cap-cloud-copy:", user_id, kind, install_id))
+        record = db.get(
+            ContentBlock,
+            capability_revisions().record_id("cap-cloud-copy:", user_id, kind, install_id),
+        )
         if record:
             db.delete(record)
-        from core.capabilities.skills.store import write as skill_store
 
         deleted = []
         if kind == "plugin":
-            from core.capabilities.plugins.management import uninstall_plugin
-
-            uninstall_plugin(db, install_id, owner_user_id=user_id)
+            ps.uninstall_plugin(db, install_id, owner_user_id=user_id)
         else:
             deleted = skill_store.delete(db, [row])
             db.commit()

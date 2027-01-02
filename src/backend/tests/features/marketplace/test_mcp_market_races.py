@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 from core.capabilities.constants import KIND_MCP
-from core.db.models import AdminMcpServer
-from core.infra.exceptions import ResourceNotFoundError
+from core.foundation.db.models import AdminMcpServer
+from core.foundation.infra.exceptions import ResourceNotFoundError
 from features.marketplace import edition as listing
 from features.marketplace import mcp_administration, mcp_installation, mcp_listing, mcp_revalidation
 from features.marketplace.models import McpMarketInstallation

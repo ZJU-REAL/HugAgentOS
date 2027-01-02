@@ -14,16 +14,22 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
-from core.sandbox.permissions.dispatch_models import (
+from core.workspace.sandbox.permissions.tickets import (
     LocalConfinementUnavailableError,
     PermissionEnforcementError,
     authorized_local_command,
 )
-from core.sandbox.permissions.tool_specs import job_command
-from core.sandbox.constants import DEFAULT_JOB_INTERPRETER, JOB_LAUNCH_ACTIONS
-from core.sandbox.workspace.resolution import quote_shell_path as _quote_path
-from core.db.threads import run_db, run_in_session
+from core.workspace.sandbox.permissions.tool_specs import job_command
+from core.workspace.sandbox.constants import DEFAULT_JOB_INTERPRETER, JOB_LAUNCH_ACTIONS
+from core.workspace.sandbox.path_rules.resolution import quote_shell_path
+from core.foundation.db.threads import run_db, run_in_session
+import core.foundation.db.engine as db_engine
+import core.jobs.execution.files as job_files
+import core.jobs.lifecycle as job_lifecycle
+import core.workspace.sandbox as sandbox
+from core.foundation.infra.failures import record_best_effort_failure
 from core.jobs import tool_queries
+from core.jobs.store import JobService, JobSubmission
 
 logger = logging.getLogger(__name__)
 
@@ -36,10 +42,7 @@ FOREGROUND_WAIT_CAP_S = 90.0
 def mark_wake_on_finish(job_id: str) -> None:
     """转后台后要有人叫醒会话播报终态，否则作业跑完没人吭声。"""
     try:
-        from core.db.engine import SessionLocal
-        from core.jobs.store import JobService
-
-        with SessionLocal() as db:
+        with db_engine.SessionLocal() as db:
             JobService(db).set_wake_on_finish(job_id, True)
     except Exception:  # noqa: BLE001 —— 叫醒是尽力而为，不该反过来弄挂工具调用
         logger.warning("[run_job] mark wake_on_finish failed job=%s", job_id, exc_info=True)
@@ -70,10 +73,8 @@ def _job_confinement(interpreter: str):
 
     作业脚本是模型写的，在本机就是一个普通进程，所以和 Bash 一样凭本次调用的票据换沙箱。
     """
-    from core.sandbox import get_sandbox_provider
-
     authorization = authorized_local_command(job_command(interpreter))
-    if authorization is None or not get_sandbox_provider().runs_on_host:
+    if authorization is None or not sandbox.get_sandbox_provider().runs_on_host:
         return None
     access = authorization.access
     if authorization.confined and not (access.writable_roots and access.network_allowed):
@@ -89,18 +90,24 @@ def _failure(error: str, **more: Any) -> Dict[str, Any]:
 
 
 @dataclass(frozen=True)
-class _StartRequest:
-    """What one ``action='start'`` call asked for."""
+class JobToolCall:
+    """The arguments of one run_job call; the tool registered for the model mirrors them."""
 
-    script_path: str
-    name: str
-    wait: bool
-    interpreter: str
-    max_calls: int
-    max_seconds: int
-    concurrency: int
-    progress_wake_sec: int
-    on_conflict: str
+    action: str = "start"
+    script_path: str = ""
+    name: str = ""
+    job_id: str = ""
+    wait: bool = False
+    # 默认必须是**带三方库**的那个解释器：沙箱里裸 python3 连 openpyxl/pandas 都没有，
+    # 作业脚本第一行 import 就会失败。$PY_BIN 取不到时才退回 python3。
+    interpreter: str = DEFAULT_JOB_INTERPRETER
+    max_calls: int = 0
+    max_seconds: int = 0
+    concurrency: int = 8
+    dest_path: str = ""
+    status: str = ""
+    progress_wake_sec: int = 300
+    on_conflict: str = "block"
 
     @property
     def budget(self) -> Dict[str, Any]:
@@ -109,39 +116,71 @@ class _StartRequest:
 
 
 @dataclass(frozen=True)
-class _JobActions:
-    """The run_job actions of one conversation: who runs them, where, and with which grants."""
+class JobOperations:
+    """The run_job actions of one conversation: who runs them, where, and with which grants.
+
+    ``parent_runtime`` 保存主智能体的能力配置；每个 agent() 使用独立上下文派生实例。
+    ``allowed_tools`` 保留脚本显式选择 MCP 的权限检查。
+    """
 
     user_id: str
     chat_id: Optional[str]
     sandbox_session_id: Optional[str]
-    allowed_tools: Optional[List[str]]
-    model_name: Optional[str]
-    model_provider_id: Optional[str]
-    project_ctx: Optional[Dict[str, Any]]
-    parent_runtime: Optional[Dict[str, Any]]
+    allowed_tools: Optional[List[str]] = None
+    model_name: Optional[str] = None
+    model_provider_id: Optional[str] = None
+    project_ctx: Optional[Dict[str, Any]] = None
+    parent_runtime: Optional[Dict[str, Any]] = None
 
-    async def start(self, request: _StartRequest, sandbox_launch) -> Dict[str, Any]:
-        import core.jobs.runtime as job_runtime
+    async def run_job(self, **arguments: Any) -> Dict[str, Any]:
+        call = JobToolCall(**arguments)
+        act = (call.action or "start").strip().lower()
+        sandbox_launch = None
+        if act in JOB_LAUNCH_ACTIONS:
+            try:
+                sandbox_launch = await asyncio.to_thread(_job_confinement, call.interpreter)
+            except (PermissionEnforcementError, LocalConfinementUnavailableError) as exc:
+                return _failure(str(exc), blocked=True)
+        if act == "start":
+            return await self.start(call, sandbox_launch)
+        if not call.job_id:
+            return _failure(f"action={act} 需要 job_id")
+        # job_id 容错 + 找不到时把本会话的作业列出来：模型凭记忆抄 id 时漏过 "job_" 前缀，
+        # 只回「job 不存在」它就把 568 次子调用整个重跑一遍。错误信息必须自带下一步。
+        job_id, missing = await run_in_session(
+            tool_queries.resolve_job, call.job_id, self.user_id, self.chat_id
+        )
+        if missing is not None:
+            return missing
+        if act == "status":
+            return await run_in_session(tool_queries.job_status, job_id, self.user_id)
+        if act == "export":
+            return await self.export(job_id, status=call.status, dest_path=call.dest_path)
+        if act == "cancel":
+            return await self.cancel(job_id)
+        if act == "resume":
+            return await self.resume(job_id, wait=call.wait, sandbox_launch=sandbox_launch)
+        return _failure(f"未知 action: {act}")
 
-        if not request.script_path:
+    async def start(self, call: JobToolCall, sandbox_launch) -> Dict[str, Any]:
+        if not call.script_path:
             return _failure("script_path 必填：先用 write 把作业脚本写进沙箱")
         if not self.sandbox_session_id:
             return _failure("当前会话没有可用沙箱，无法提交作业")
-        if blocked := await self._resolve_conflict(request.on_conflict):
+        if blocked := await self._resolve_conflict(call.on_conflict):
             return blocked
-        script, unreadable = await self._read_script(request.script_path, sandbox_launch)
+        script, unreadable = await self._read_script(call.script_path, sandbox_launch)
         if unreadable is not None:
             return unreadable
         try:
-            job_id = await job_runtime.start_job(
+            submission = JobSubmission(
                 user_id=self.user_id,
                 chat_id=self.chat_id,
-                name=request.name or "批量作业",
-                script_path=request.script_path,
+                name=call.name or "批量作业",
+                script_path=call.script_path,
                 script_text=script,
-                session_id=self.sandbox_session_id,
-                budget=request.budget,
+                sandbox_session_id=self.sandbox_session_id,
+                budget=call.budget,
                 start_params={
                     "allowed_tools": list(self.allowed_tools or []),
                     "model_name": self.model_name,
@@ -149,17 +188,17 @@ class _JobActions:
                     "project_ctx": self.project_ctx,
                     "parent_runtime": self.parent_runtime,
                     # wait=False 时作业跑完没人叫醒本会话 → 打标，让驱动在终态入队一轮续跑
-                    "wake_on_finish": not request.wait,
+                    "wake_on_finish": not call.wait,
                     # 中途进度播报间隔（秒）；0 = 只在终态叫一次
-                    "progress_wake_sec": max(0, int(request.progress_wake_sec)),
+                    "progress_wake_sec": max(0, int(call.progress_wake_sec)),
+                    "interpreter": call.interpreter or DEFAULT_JOB_INTERPRETER,
                 },
-                interpreter=request.interpreter or DEFAULT_JOB_INTERPRETER,
-                sandbox_launch=sandbox_launch,
             )
+            job_id = await job_lifecycle.start_job(submission, sandbox_launch=sandbox_launch)
         except Exception as exc:  # noqa: BLE001
             logger.warning("[run_job] start failed: %s", exc)
             return _failure(f"作业启动失败: {exc}")
-        if request.wait:
+        if call.wait:
             return await self._wait_for_result(job_id, sandbox_launch)
         return {
             "ok": True,
@@ -181,8 +220,6 @@ class _JobActions:
         但旧作业不会自己消失，两份会双倍烧预算、双份叫醒会话，用户也分不清哪份算数。
         确实要叠加或换新版本时用 on_conflict 明说，让它是显式选择而不是意外。
         """
-        import core.jobs.runtime as job_runtime
-
         policy = (on_conflict or "block").strip().lower()
         if not self.chat_id or policy == "parallel":
             return None
@@ -190,7 +227,7 @@ class _JobActions:
         if not live_id:
             return None
         if policy == "replace":
-            await job_runtime.cancel_job(live_id, user_id=self.user_id)
+            await job_lifecycle.cancel_job(live_id, user_id=self.user_id)
             logger.info("[run_job] replaced live job %s in chat %s", live_id, self.chat_id)
             return None
         return _failure(
@@ -213,11 +250,9 @@ class _JobActions:
         既做存在性校验，也作为 job 的审计快照与 resume 依据。
         ⚠️ 必须走 base64，不能直接 `cat`：沙箱 execute 回传的 stdout 会丢换行。
         """
-        import core.jobs.files as job_files
-
-        quoted = _quote_path(script_path)
+        quoted = quote_shell_path(script_path)
         try:
-            code, out, err = await job_files._sbx_bash(
+            code, out, err = await job_files.run_bash(
                 f"base64 -w0 {quoted} 2>/dev/null || base64 -i {quoted}",
                 session_id=self.sandbox_session_id,
                 user_id=self.user_id,
@@ -238,11 +273,7 @@ class _JobActions:
 
     async def _wait_for_result(self, job_id: str, sandbox_launch) -> Dict[str, Any]:
         """Hold the turn until the job ends or the foreground cap passes, then report it."""
-        import core.jobs.runtime as job_runtime
-
-        done = await job_runtime.run_and_wait(
-            job_id, chat_id=self.chat_id, detach_after=FOREGROUND_WAIT_CAP_S
-        )
+        done = await job_lifecycle.run_and_wait(job_id, detach_after=FOREGROUND_WAIT_CAP_S)
         if done.get("status") == "detached":
             return await run_db(detached_payload, job_id)
         stats, usage = await run_in_session(tool_queries.finished_job, job_id)
@@ -266,8 +297,6 @@ class _JobActions:
         return payload
 
     async def _attach_runner_log(self, payload, job_id: str, sandbox_launch) -> None:
-        import core.jobs.files as job_files
-
         try:
             log = await job_files.read_runner_log(
                 job_id,
@@ -277,8 +306,6 @@ class _JobActions:
             )
             payload["runner_log"] = log[-1500:]
         except Exception as fallback_error:  # noqa: BLE001
-            from core.infra.failures import record_best_effort_failure
-
             record_best_effort_failure("jobs.tool_operations:runner_log", fallback_error)
 
     async def export(self, job_id: str, *, status: str, dest_path: str) -> Dict[str, Any]:
@@ -287,8 +314,6 @@ class _JobActions:
         台账在 DB，逐项结果**不进对话上下文**——所以导出的方式是写成沙箱里的
         JSONL 文件，之后用 Bash/python 处理（写 Excel、跑校验、喂评审）。
         """
-        import core.jobs.files as job_files
-
         if not self.sandbox_session_id:
             return _failure("当前会话没有可用沙箱")
         ledger = await run_in_session(tool_queries.ledger_rows, job_id, self.user_id, status)
@@ -319,24 +344,18 @@ class _JobActions:
         }
 
     async def cancel(self, job_id: str) -> Dict[str, Any]:
-        import core.jobs.runtime as job_runtime
-
-        ok = await job_runtime.cancel_job(job_id, user_id=self.user_id)
+        ok = await job_lifecycle.cancel_job(job_id, user_id=self.user_id)
         return {"ok": ok, "job_id": job_id, "status": "cancelled" if ok else "unknown"}
 
     async def resume(self, job_id: str, *, wait: bool, sandbox_launch) -> Dict[str, Any]:
-        import core.jobs.runtime as job_runtime
-
-        resumed = await job_runtime.resume_job(
-            job_id, user_id=self.user_id, chat_id=self.chat_id, sandbox_launch=sandbox_launch
+        resumed = await job_lifecycle.resume_job(
+            job_id, user_id=self.user_id, sandbox_launch=sandbox_launch
         )
         if not resumed.get("ok"):
             return {"ok": False, "error": resumed.get("error")}
         if not wait:
             return {"ok": True, "job_id": job_id, "status": "running", "waited": False}
-        done = await job_runtime.run_and_wait(
-            job_id, chat_id=self.chat_id, detach_after=FOREGROUND_WAIT_CAP_S
-        )
+        done = await job_lifecycle.run_and_wait(job_id, detach_after=FOREGROUND_WAIT_CAP_S)
         if done.get("status") == "detached":
             return await run_db(detached_payload, job_id)
         return {
@@ -347,86 +366,6 @@ class _JobActions:
         }
 
 
-def job_operations(
-    *,
-    user_id: str,
-    chat_id: Optional[str],
-    sandbox_session_id: Optional[str],
-    allowed_tools: Optional[List[str]] = None,
-    model_name: Optional[str] = None,
-    model_provider_id: Optional[str] = None,
-    project_ctx: Optional[Dict[str, Any]] = None,
-    parent_runtime: Optional[Dict[str, Any]] = None,
-):
-    """Build scoped job operations.
-
-    ``parent_runtime`` 保存主智能体的能力配置；每个 agent() 使用独立上下文派生实例。
-    ``allowed_tools`` 保留脚本显式选择 MCP 的权限检查。
-    """
-    actions = _JobActions(
-        user_id=user_id,
-        chat_id=chat_id,
-        sandbox_session_id=sandbox_session_id,
-        allowed_tools=allowed_tools,
-        model_name=model_name,
-        model_provider_id=model_provider_id,
-        project_ctx=project_ctx,
-        parent_runtime=parent_runtime,
-    )
-
-    async def run_job(
-        action: str = "start",
-        script_path: str = "",
-        name: str = "",
-        job_id: str = "",
-        wait: bool = False,
-        # 默认必须是**带三方库**的那个解释器：沙箱里裸 python3 连 openpyxl/pandas 都没有，
-        # 作业脚本第一行 import 就会失败。$PY_BIN 取不到时才退回 python3。
-        interpreter: str = DEFAULT_JOB_INTERPRETER,
-        max_calls: int = 0,
-        max_seconds: int = 0,
-        concurrency: int = 8,
-        dest_path: str = "",
-        status: str = "",
-        progress_wake_sec: int = 300,
-        on_conflict: str = "block",
-    ) -> Dict[str, Any]:
-        act = (action or "start").strip().lower()
-        sandbox_launch = None
-        if act in JOB_LAUNCH_ACTIONS:
-            try:
-                sandbox_launch = await asyncio.to_thread(_job_confinement, interpreter)
-            except (PermissionEnforcementError, LocalConfinementUnavailableError) as exc:
-                return _failure(str(exc), blocked=True)
-        if act == "start":
-            request = _StartRequest(
-                script_path=script_path,
-                name=name,
-                wait=wait,
-                interpreter=interpreter,
-                max_calls=max_calls,
-                max_seconds=max_seconds,
-                concurrency=concurrency,
-                progress_wake_sec=progress_wake_sec,
-                on_conflict=on_conflict,
-            )
-            return await actions.start(request, sandbox_launch)
-
-        if not job_id:
-            return _failure(f"action={act} 需要 job_id")
-        # job_id 容错 + 找不到时把本会话的作业列出来：模型凭记忆抄 id 时漏过 "job_" 前缀，
-        # 只回「job 不存在」它就把 568 次子调用整个重跑一遍。错误信息必须自带下一步。
-        job_id, missing = await run_in_session(tool_queries.resolve_job, job_id, user_id, chat_id)
-        if missing is not None:
-            return missing
-        if act == "status":
-            return await run_in_session(tool_queries.job_status, job_id, user_id)
-        if act == "export":
-            return await actions.export(job_id, status=status, dest_path=dest_path)
-        if act == "cancel":
-            return await actions.cancel(job_id)
-        if act == "resume":
-            return await actions.resume(job_id, wait=wait, sandbox_launch=sandbox_launch)
-        return _failure(f"未知 action: {act}")
-
-    return run_job
+def job_operations(**conversation: Any):
+    """The ``run_job`` of one conversation; see :class:`JobOperations` for its arguments."""
+    return JobOperations(**conversation).run_job

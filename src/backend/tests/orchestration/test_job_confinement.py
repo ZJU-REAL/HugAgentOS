@@ -6,24 +6,30 @@ import json
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import core.jobs.owner as owner
-import core.jobs.process as process
-import core.jobs.state as state
+import core.jobs.execution.owner as owner
 import pytest
 from agentscope.message import ToolCallBlock
-from core.db.models import Job
+from core.agent.tools.permissions.service import ToolPermissionService
+from core.foundation.db.models import Job
+from core.jobs import attempts
 from core.jobs.store import JobService
 from core.jobs.tool_operations import job_operations
-from core.llm.tool_permissions.service import ToolPermissionService
-from core.sandbox.oslayer import SandboxLaunch
-from core.sandbox.permissions.dispatch_models import CURRENT_PERMISSION_TICKET, PermissionRuntime
-from core.sandbox.permissions.models import Policy
-from core.sandbox.permissions.tool_specs import ToolPermissionRegistry, builtin_tool_permission
+from core.workspace.sandbox.oslayer import SandboxLaunch
+from core.workspace.sandbox.permissions.models import Policy
+from core.workspace.sandbox.permissions.tickets import (
+    CURRENT_PERMISSION_TICKET,
+    PermissionRuntime,
+)
+from core.workspace.sandbox.permissions.tool_specs import (
+    ToolPermissionRegistry,
+    builtin_tool_permission,
+)
+from core.workspace.sandbox.providers.base import ProviderDefaults
 
 LAUNCH = SandboxLaunch(backend="test", argv_prefix=("confine",))
 
 
-class HostProvider:
+class HostProvider(ProviderDefaults):
     """Records what every process of a job was started with."""
 
     name = "test"
@@ -48,7 +54,7 @@ class HostProvider:
 
     async def start_process(self, req, **kwargs):
         self.requests.append(req)
-        with state.SessionLocal() as db:
+        with attempts.SessionLocal() as db:
             JobService(db).mark_running(db.query(Job).one().job_id)
         return {"status": "running", "session_id": "p"}
 
@@ -62,8 +68,7 @@ class HostProvider:
 def world(monkeypatch, job_sessions):
     monkeypatch.delenv("JOB_CALLBACK_URL", raising=False)
     provider = HostProvider()
-    monkeypatch.setattr("core.sandbox.get_sandbox_provider", lambda: provider)
-    monkeypatch.setattr(process, "get_sandbox_provider", lambda: provider)
+    monkeypatch.setattr("core.workspace.sandbox.get_sandbox_provider", lambda: provider)
     return SimpleNamespace(provider=provider, policy=Policy())
 
 
@@ -75,16 +80,26 @@ async def _run_job(world, *, mode="ask", local=True, ticket=True, confine=LAUNCH
     service = ToolPermissionService(
         registry,
         PermissionRuntime(
-            chat_id=None, user_id="user", interactive=False, approval_available=False,
-            approval_mode=mode, sandbox_session_id="session",
+            chat_id=None,
+            user_id="user",
+            interactive=False,
+            approval_available=False,
+            approval_mode=mode,
+            sandbox_session_id="session",
         ),
     )
     run_job = job_operations(user_id="user", chat_id=None, sandbox_session_id="session")
     with (
-        patch("core.config.local_mode.local_mode_enabled", return_value=local),
-        patch("core.harness.registry.local_files.security_for_gate", return_value=([], world.policy)),
-        patch("core.harness.registry.local_files.policy_for_gate", return_value=world.policy),
-        patch("core.sandbox.permissions.os_gate.confine", return_value=confine),
+        patch("core.foundation.config.local_mode.local_mode_enabled", return_value=local),
+        patch(
+            "core.foundation.harness.registry.host_runtime.security_for_gate",
+            return_value=([], world.policy),
+        ),
+        patch(
+            "core.foundation.harness.registry.host_runtime.policy_for_gate",
+            return_value=world.policy,
+        ),
+        patch("core.workspace.sandbox.permissions.os_gate.confine", return_value=confine),
     ):
         outcome = await service.authorize(
             ToolCallBlock(id="call", name="run_job", input=json.dumps(args))
@@ -113,7 +128,7 @@ async def test_every_process_of_a_job_carries_the_sandbox(world, mode):
 async def test_resuming_a_job_confines_it_too(world):
     await _run_job(world, script_path="job.py", wait=True)
     world.provider.requests.clear()
-    with state.SessionLocal() as db:
+    with attempts.SessionLocal() as db:
         job_id = db.query(Job).one().job_id
 
     await _run_job(world, action="resume", job_id=job_id, wait=True)
@@ -157,9 +172,7 @@ async def test_a_job_that_could_not_report_back_is_refused_up_front(world, polic
 @pytest.mark.asyncio
 async def test_the_interpreter_is_ruled_on_like_any_command(world):
     """It is model-supplied shell text, pasted in front of the runner."""
-    result = await _run_job(
-        world, script_path="job.py", interpreter="rm -rf ~/Documents; python3"
-    )
+    result = await _run_job(world, script_path="job.py", interpreter="rm -rf ~/Documents; python3")
     assert not result.get("ok") and result.get("error"), result
     assert world.provider.requests == []
 

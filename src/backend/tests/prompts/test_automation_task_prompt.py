@@ -8,13 +8,21 @@ import pytest
 
 from api.deps import require_system_settings
 from api.routes.v1 import prompt_management
-from core.agent_runtime import prepare_main
-from core.llm.factory.turn_inputs import TurnInputs
-from core.db.engine import get_db
-from core.llm import prompt_rendering, prompt_versions, tools
-from core.llm.factory.prompts import system as phase
-from core.llm.factory.prompts.scheduled_task import _prompt_text, is_scheduled_task_turn
-from core.llm.factory.request import AgentRequest
+from core.agent import assembly
+from core.agent.turn.preparation import main_agent, targets
+from core.agent.turn.state import MainTurn
+from core.agent.citations.allocator import AnchorAllocator
+from core.foundation.db.engine import get_db
+from core.agent.tools.reading import task_history_tool
+from core.agent.prompt_pool import rendering as prompt_rendering
+from core.agent.prompt_pool import versions as prompt_versions
+from core.agent.assembly.prompts import system as phase
+from core.agent.assembly.prompts.scheduled_task import _prompt_text, is_scheduled_task_turn
+from core.agent.assembly.capability_selection import CapabilitySelection
+from core.agent.assembly.prompts.draft import PromptDraft
+from core.agent.assembly.request import AgentRequest
+from core.agent.assembly.scope import AssemblyScope
+from core.agent.assembly.tools.assembled import AssembledTools
 from tests.prompts.test_prompt_version_freshness import prompt_db  # noqa: F401
 from tests.http_support import make_api_client
 
@@ -29,7 +37,7 @@ def assemble(monkeypatch):
     monkeypatch.setattr(phase, "code_capability_enabled", lambda: False)
     monkeypatch.setattr(prompt_rendering, "effective_parts", lambda kind: [{"content": f"<{kind}>"}])
     monkeypatch.setattr(
-        "core.config.store.execution_options.auto_plan_entry_enabled", lambda: False
+        "core.foundation.config.store.execution_options.auto_plan_entry_enabled", lambda: False
     )
 
     async def run(request, *, registers=True, hidden=()):
@@ -39,21 +47,16 @@ def assemble(monkeypatch):
             registered.append((user_id, chat_id))
             return registers
 
-        monkeypatch.setattr(tools, "register_task_history_tool", register, raising=False)
-        *_, prompt = await phase.system_prompt(
-            request,
-            _agent_ref=None, _elapsed=lambda: "0ms",
-            _log=SimpleNamespace(info=lambda *a, **k: None),
-            _manifest_builder=SimpleNamespace(
-                add_prompt_section=lambda section_id, *a, **k: sections.append(section_id),
-                prompt_section_sources=lambda: [],
-            ),
-            _ontology_hidden_tools=set(hidden), _ontology_runtime={}, _plan_tool_enabled=False,
-            _plugin_runtime=None, _progressive=None, _sbx_sess=None, _subagent_progressive=None,
-            _tool_approval_available=False, _turbo_code_exec=False, cfg=SimpleNamespace(),
-            enabled_mcp_keys=[], kb_catalog_section="", loader=None,
-            skill_ids_to_register=[], tool_schemas=[], toolkit=object(),
+        monkeypatch.setattr(task_history_tool, "register_list_task_history", register)
+        draft = PromptDraft(SimpleNamespace(
+            add_prompt_section=lambda section_id, *a, **k: sections.append(section_id),
+            prompt_section_sources=lambda: [],
+        ))
+        await phase.write_system_prompt(
+            request, AssemblyScope(), CapabilitySelection(),
+            AssembledTools(hidden_tool_names=set(hidden)), draft, kb_catalog="",
         )
+        prompt = draft.text
         return prompt, registered, "runtime/automation_task" in sections
 
     return run
@@ -109,20 +112,20 @@ def test_a_queued_follow_up_is_not_a_scheduled_turn():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("context,expected", [({"automation_run": True}, True), ({}, False)])
 async def test_main_agent_entry_marks_the_scheduled_turn(monkeypatch, context, expected):
-    captured = {}
+    built = []
 
-    async def create(**kwargs):
-        captured.update(kwargs)
-        return None, []
+    async def create(request, inputs):
+        built.append(request)
+        return SimpleNamespace(model=SimpleNamespace(model="m", context_size=1000)), []
 
-    monkeypatch.setattr(prepare_main.factory, "create_agent_executor", create, raising=False)
-    monkeypatch.setattr(prepare_main.targets, "_resolve_mode_spec", lambda _context: None)
-    turn = SimpleNamespace(
-        context={"user_id": "u1", "chat_id": "c1", **context},
-        memory_enabled=False, memory_workspace_id="default", mentioned_ids=[],
+    monkeypatch.setattr(assembly, "create_agent_executor", create, raising=False)
+    monkeypatch.setattr(targets, "resolve_mode_spec", lambda _context: None)
+    turn = MainTurn(
+        context={"user_id": "u1", "chat_id": "c1", **context}, session_messages=[], user_message="",
+        anchor_allocator=AnchorAllocator(),
     )
-    await prepare_main._assemble(turn, [], False, TurnInputs())
-    assert captured["scheduled_task_turn"] is expected
+    await main_agent.assemble_main_agent(turn)
+    assert built[0].scheduled_task_turn is expected
 
 
 @pytest.fixture

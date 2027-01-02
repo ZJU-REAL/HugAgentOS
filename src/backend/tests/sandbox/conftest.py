@@ -1,8 +1,8 @@
 """沙箱测试的共用前置。"""
 
 import pytest
-from core.infra.ephemeral import LocalEphemeralState
-import core.sandbox.sessions.registry as session_registry
+from core.foundation.infra.ephemeral import LocalEphemeralState
+import core.workspace.sandbox.sessions.registry as session_registry
 from tests.db_support import share_factory
 
 
@@ -14,8 +14,8 @@ def sandbox_session_store(monkeypatch):
     monkeypatch.setattr(session_registry, "get_ephemeral_state", lambda: store)
     # Creation admission shares the same store. Its inventory defaults to an empty
     # controller so tests that fake ``Sandbox.create`` never reach a real one.
-    import core.sandbox.providers.opensandbox.admission as admission
-    import core.sandbox.providers.opensandbox.ledger as ledger
+    import core.workspace.sandbox.providers.opensandbox.capacity.admission as admission
+    import core.workspace.sandbox.providers.opensandbox.capacity.ledger as ledger
 
     monkeypatch.setattr(admission, "get_ephemeral_state", lambda: store)
     monkeypatch.setattr(ledger, "get_ephemeral_state", lambda: store)

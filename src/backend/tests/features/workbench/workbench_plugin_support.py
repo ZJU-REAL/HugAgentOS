@@ -10,11 +10,11 @@ from dataclasses import replace
 
 from sqlalchemy.orm import sessionmaker
 
-from core.auth.backend import get_current_user
-from core.config.settings import settings
-from core.db import engine as db_engine
-from core.db.engine import get_db
-from core.db.models.plugin_resource import PluginResource
+from core.foundation.auth.backend import get_current_user
+from core.foundation.config.settings import settings
+from core.foundation.db import engine as db_engine
+from core.foundation.db.engine import get_db
+from core.foundation.db.models.plugin_resource import PluginResource
 from tests.db_support import file_engine, share_factory
 from tests.http_support import make_user, session_boundary
 

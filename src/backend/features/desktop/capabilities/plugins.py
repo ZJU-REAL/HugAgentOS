@@ -7,7 +7,7 @@ import json
 from typing import Any, Dict, Iterable, Optional
 
 from features.desktop.capabilities import registry, store
-from core.capabilities.identity_rules import safe_segment
+from core.capabilities.reference import safe_segment
 from core.capabilities.constants import KIND_AGENT, KIND_MCP, KIND_PLUGIN, KIND_SKILL, LOCAL_PROFILE
 from features.desktop.capabilities.paths import revision_for_hash
 from core.capabilities.reference import local_ref
@@ -22,7 +22,7 @@ def load_manifest(comp: store.StoredComponent) -> Dict[str, Any]:
 def cloud_binding_ids(plugin_ids: Iterable[str], *, user_id: Optional[str]) -> tuple[list[str], list[str]]:
     """Expand selected, authorized cloud definitions without preparing their files."""
     from features.desktop.capabilities.dependency import Context, Inspector, _identifier, component_hash
-    from core.harness.capability_errors import IntegrityFailed, NameConflict
+    from core.foundation.harness.capability_errors import IntegrityFailed, NameConflict
     if not skill_account.account_authorized_for(user_id):
         return [], []
     profile = skill_account.current_account_profile()

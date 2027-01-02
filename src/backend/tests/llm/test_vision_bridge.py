@@ -9,10 +9,10 @@ import uuid
 from dataclasses import replace
 from types import SimpleNamespace
 
-import core.infra.redis as redis_module
+import core.foundation.infra.redis as redis_module
 import httpx
 import pytest
-from core.config.settings import settings
+from core.foundation.config.settings import settings
 from core.models.vision import service as svc
 from core.models.vision.render import render_evidence, render_many
 from core.models.vision.schema import parse_evidence
@@ -76,8 +76,8 @@ def test_sniff_mime_accepts_real_png_and_rejects_others():
     assert sniff_mime(PNG_1X1) == "image/png"
     assert sniff_mime(b"\xff\xd8\xff\xe0junk") == "image/jpeg"
     assert sniff_mime(b"RIFF\x00\x00\x00\x00WEBPVP8 ") == "image/webp"
-    assert sniff_mime(b"MZ\x90\x00 not an image", "image/png") is None
-    assert sniff_mime(b"<svg></svg>", "image/svg+xml") is None
+    assert sniff_mime(b"MZ\x90\x00 not an image") is None
+    assert sniff_mime(b"<svg></svg>") is None
 
 
 def test_describe_retries_once_on_broken_structure(patch_vision_bridge):
@@ -196,6 +196,6 @@ def test_an_unavailable_cache_does_not_cost_the_answer(endpoint, monkeypatch):
     def down():
         raise ConnectionError("redis down")
 
-    monkeypatch.setattr("core.infra.ephemeral.get_ephemeral_state", down)
+    monkeypatch.setattr("core.foundation.infra.ephemeral.get_ephemeral_state", down)
     result = asyncio.run(VisionBridge().describe(_image(), "image/png"))
     assert result is not None and result.cached is False

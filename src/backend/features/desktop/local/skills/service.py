@@ -6,7 +6,7 @@ from core.capabilities.constants import LOCAL_PROFILE, SKILL_MD_NAME
 from features.desktop.capabilities.paths import require_root, revision_for_hash
 from core.capabilities.reference import local_ref
 from features.desktop.models import DeviceCapabilityInstallation
-from core.capabilities.plugins.management.package import snapshot, serialized
+from core.capabilities.plugins.management.package_snapshot import snapshot, serialized
 
 def _owned(user_id, install_id, db=None):
     if not user_id:
@@ -38,7 +38,7 @@ def list_skills(user_id):
             if x.payload.get("owner_user_id") == user_id and not x.source_plugin]
 
 def _prepare(user_id, root, key=None):
-    from core.capabilities.skills.registry import load_skill_metadata_from_str, split_frontmatter
+    from core.capabilities.skills.skill_spec import load_skill_metadata_from_str, split_frontmatter
     from core.capabilities.skills.installation import compute_install_id as compute_install_id, rewrite_frontmatter_name as _rewrite_frontmatter_name
     from core.capabilities.manifest_protocol import skill_content_hash
     from core.capabilities.skills.binary_files import encode_upload
@@ -59,14 +59,14 @@ def _prepare(user_id, root, key=None):
     return key, meta, digest, comp, original
 
 def _invalidate():
-    from core.capabilities.catalog.runtime import invalidate_runtime_catalog_cache
+    from core.capabilities.catalog.public_catalog import invalidate_runtime_catalog_cache
     from core.capabilities.catalog.resolver import invalidate_capability_cache
     from prompts.prompt_runtime import invalidate_prompt_cache
     invalidate_capability_cache()
     invalidate_prompt_cache()
     skills.bump_view_generation()
     invalidate_runtime_catalog_cache()
-    from core.capabilities.skills.loader_factory import get_skill_loader
+    from core.capabilities.skills.loading.loader_factory import get_skill_loader
     get_skill_loader(reset=True)
 
 @serialized

@@ -13,8 +13,9 @@ from sqlalchemy.pool import StaticPool
 
 from api.routes.v1 import admin_skills
 from core.capabilities.skills.backends import CompositeBackend, DatabaseBackend, FilesystemBackend
-from core.capabilities.skills.loader import MultiSourceSkillLoader
-from core.db.models import AdminSkill, ContentBlock
+from core.capabilities.skills.loading.loader import MultiSourceSkillLoader
+from core.foundation.db.models import AdminSkill, ContentBlock
+from tests.db_support import share_factory
 
 
 @pytest.fixture
@@ -25,9 +26,7 @@ def skill_api(monkeypatch, tmp_path):
     AdminSkill.__table__.create(engine)
     ContentBlock.__table__.create(engine)  # skill writes move the capability revision
     sessions = sessionmaker(bind=engine)
-    monkeypatch.setattr(
-        DatabaseBackend, "_get_session_and_model", lambda self: (sessions, AdminSkill)
-    )
+    share_factory(monkeypatch, sessions)
 
     for sid in ("builtin-on", "builtin-off"):
         folder = tmp_path / sid
@@ -43,7 +42,7 @@ def skill_api(monkeypatch, tmp_path):
     monkeypatch.setattr(admin_skills, "_refresh_caches", lambda: None)
     monkeypatch.setattr(admin_skills, "get_skill_icons", lambda db: {})
     monkeypatch.setattr(admin_skills, "get_enabled_ids", lambda kind: ["builtin-on"])
-    monkeypatch.setattr(admin_skills, "get_catalog", lambda **kwargs: {"skills": []})
+    monkeypatch.setattr(admin_skills, "load_catalog", lambda **kwargs: {"skills": []})
 
     app = FastAPI()
     app.include_router(admin_skills.router)

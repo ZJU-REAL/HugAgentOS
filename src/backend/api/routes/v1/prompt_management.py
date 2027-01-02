@@ -6,15 +6,13 @@ import logging
 from typing import Any, Callable, Dict, List, Optional
 
 from api.deps import require_system_settings as require_config
-from core.auth.backend import UserContext, require_auth
-from core.db.engine import get_db
-from core.db.threads import run_in_session
-from core.infra.responses import success_response
-from core.llm import (
-    prompt_kinds as prompt_kinds_module,
-    prompt_storage as prompt_storage_module,
-    prompt_versions as prompt_versions_module,
-)
+from core.agent.prompt_pool import kinds as prompt_kinds_module
+from core.agent.prompt_pool import storage as prompt_storage_module
+from core.agent.prompt_pool import versions as prompt_versions_module
+from core.foundation.auth.backend import UserContext, require_auth
+from core.foundation.db.engine import get_db
+from core.foundation.db.threads import run_in_session
+from core.foundation.infra.responses import success_response
 from fastapi import APIRouter, Depends, HTTPException
 from prompts.preview import (
     load_filesystem_parts,
@@ -448,7 +446,7 @@ async def desktop_preview(request: DesktopPreviewRequest, _=Depends(require_conf
 
 @router.get("/snapshot", dependencies=[Depends(require_config)])
 def export_snapshot(db: Session = Depends(get_db)):
-    from core.files.content.content_blocks import build_prompt_snapshot
+    from core.workspace.site_content.snapshots import build_prompt_snapshot
     return success_response(build_prompt_snapshot(db))
 
 
@@ -456,7 +454,7 @@ def export_snapshot(db: Session = Depends(get_db)):
 def import_snapshot(
     body: Dict[str, Any], db: Session = Depends(get_db), editor: str = Depends(prompt_editor),
 ):
-    from core.files.content.content_blocks import ContentSnapshotError, import_prompt_snapshot
+    from core.workspace.site_content.snapshots import ContentSnapshotError, import_prompt_snapshot
 
     try:
         result = import_prompt_snapshot(db, body, overwrite=True, default_updated_by=editor)

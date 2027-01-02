@@ -3,7 +3,7 @@
 import errno
 from pathlib import Path
 import pytest
-from core.infra import directory_links as junction
+from core.foundation.infra.host_os import directory_links as junction
 from features.desktop.capabilities import view
 
 

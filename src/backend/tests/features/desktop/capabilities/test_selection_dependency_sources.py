@@ -23,7 +23,6 @@ def _publish(key, metadata="", owner=USER):
 @pytest.mark.parametrize("cached", [False, True])
 def test_offline_non_none_catalog_defaults_filter_with_actual_user(client, monkeypatch, cached):
     from core.capabilities.catalog import resolver as catalog_resolver
-    from core.capabilities.catalog import overrides as services
 
     _publish("good-default")
     _publish(
@@ -36,17 +35,21 @@ def test_offline_non_none_catalog_defaults_filter_with_actual_user(client, monke
     catalog_resolver.invalidate_capability_cache()
     monkeypatch.setattr(
         catalog_resolver,
-        "get_runtime_catalog",
+        "shared_runtime_catalog",
         lambda *args, **kw: {
             "skills": [
                 {"id": name, "enabled": True} for name in ["good-default", "bad-default"]
-            ]
+            ],
+            "agents": [],
+            "mcp": [],
         },
     )
     monkeypatch.setattr(
-        services,
+        catalog_resolver,
         "CatalogService",
-        lambda db: SimpleNamespace(get_user_overrides=lambda user: {}),
+        lambda db: SimpleNamespace(
+            get_user_overrides=lambda user: {"skills": [], "agents": [], "mcps": []}
+        ),
     )
     monkeypatch.setattr(catalog_resolver, "_owned_enabled_ids", lambda *args: ([], []))
     if cached:
@@ -55,7 +58,7 @@ def test_offline_non_none_catalog_defaults_filter_with_actual_user(client, monke
         def must_not_rebuild(*args, **kw):
             raise AssertionError("expected a cache hit")
 
-        monkeypatch.setattr(catalog_resolver, "get_runtime_catalog", must_not_rebuild)
+        monkeypatch.setattr(catalog_resolver, "shared_runtime_catalog", must_not_rebuild)
     try:
         enabled, agents, mcps = catalog_resolver.resolve_all_runtime_enabled(object(), USER)
         assert enabled == ["good-default"]

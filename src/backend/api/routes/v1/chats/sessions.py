@@ -3,12 +3,12 @@
 from typing import Optional
 
 import core.chat.operations.schemas as chat_models
-import core.chat.operations.session_context as chat_session_context
-import core.auth.backend as auth_backend
+import core.chat.admission.session_context as chat_session_context
+import core.foundation.auth.backend as auth_backend
 import core.chat.context as chat_context
-import core.db.engine as db_engine
-from core.auth.backend import UserContext
-from core.infra.responses import success_response
+import core.foundation.db.engine as db_engine
+from core.foundation.auth.backend import UserContext
+from core.foundation.infra.responses import success_response
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
@@ -106,7 +106,7 @@ def list_referencable_chats(
     在项目里只给同项目的会话——项目是用户自己划的话题边界。只返回标题级信息，正文由
     智能体在回答时按需调 ``read_chat`` 读取。
     """
-    from core.chat.references import list_referencable_sessions, session_brief
+    from core.chat.sessions.references import list_referencable_sessions, session_brief
 
     db_user_id = chat_context.resolve_db_user_id(
         db, chat_session_context.authenticated_user_id(user)

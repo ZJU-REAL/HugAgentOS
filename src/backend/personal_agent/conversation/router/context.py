@@ -4,9 +4,9 @@ import logging
 
 from sqlalchemy import func, select
 
-from core.db.engine import SessionLocal
-from core.db.models import ChatMessage
-from core.infra.time import as_utc
+from core.foundation.db.engine import SessionLocal
+from core.foundation.db.models import ChatMessage
+from core.foundation.infra.time import as_utc
 from personal_agent.conversation.router import kinds
 from personal_agent.models import PersonalAgent, PersonalFrontTurn, PersonalMessageInbox, PersonalWorkItem
 from personal_agent.constants import (
@@ -149,7 +149,7 @@ def history(db, batch, exclude=None):
 
     A batch of several inputs numbers each one ([#n time source]); a single input has no number,
     so the cached prefix stays as it was. exclude: rows of this turn's own reply."""
-    from core.llm.runtime.model_steps import assistant_row_replay
+    from core.agent.context.model_steps import assistant_row_replay
     from personal_agent.conversation.router.triggers import Trigger
     from personal_agent.conversation.router.turn import reply_id
     idents = _idents(batch)

@@ -2,9 +2,9 @@
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from core.auth.backend import UserContext, get_current_user
-from core.db.engine import get_db
-from core.db.models import ChatSession, Project
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.db.engine import get_db
+from core.foundation.db.models import ChatSession, Project
 from integrations.agent_client import api
 from tests.db_support import share_session
 
@@ -58,13 +58,13 @@ def test_scoped_credentials_cannot_register_client_tools(client):
 @pytest.mark.asyncio
 async def test_failed_cancellation_keeps_revocation_fail_closed(monkeypatch):
     from integrations.agent_client import registry
-    from core.runs import runtime
+    from core.runs import control
     chat = 'revocation-failure-test'
     lease_id = registry.create('u', chat, '/tmp', 'full', {})
     registry.bind_run('u', chat, lease_id, 'run-test', 'full')
     async def fail(*args, **kwargs):
         raise RuntimeError('cancellation unavailable')
-    monkeypatch.setattr(runtime, 'cancel_run', fail)
+    monkeypatch.setattr(control, 'cancel_run', fail)
     try:
         with pytest.raises(RuntimeError):
             await registry.revoke('u', chat, lease_id)

@@ -19,9 +19,9 @@ def test_expired_credential_renews_via_apis_and_preserves_account_outboxes(
     store, local_store, monkeypatch
 ):
     from features.desktop.api import desktop_observability as upload
-    from core.auth import session
-    from core.config.settings import settings
-    from core.db.models import ChatSession, ContentBlock, UserShadow
+    from core.foundation.auth.login import session
+    from core.foundation.config.settings import settings
+    from core.foundation.db.models import ChatSession, ContentBlock, UserShadow
     from features.desktop.capability import service as capability
     from features.desktop.bridge import bundles as desktop_cloud_bundles, skills as desktop_cloud_skills
     from features.desktop.observability.projection import list_records

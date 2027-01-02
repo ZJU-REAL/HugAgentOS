@@ -1,17 +1,22 @@
-
 from types import SimpleNamespace
 
 import pytest
-from core.db.models import MemoryOutbox
 from core.evolution.settlement import settlement as evolution_settlement
 from core.evolution.settlement import settlement_runner
+from core.foundation.db.models import MemoryOutbox
 from core.memory import outbox as O
-from core.memory import pipeline as P
 from core.memory.context import MemoryContext
-from core.memory.extractors.router import ExtractorType
 from core.memory.outbox import jobs as outbox_jobs
+from core.memory.outbox import leases as outbox_leases
 from core.memory.outbox import settlement as outbox_settlement
-from tests.memory.outbox_test_support import _add_assistant_message, _configure_db
+from core.memory.writing import pipeline as P
+from core.memory.writing.router import ExtractorType
+from sqlalchemy import event
+from tests.memory.outbox_test_support import (
+    _add_assistant_message,
+    _configure_db,
+    enqueue_candidate_job,
+)
 
 
 def _ctx(message_id: str, *, chat_id: str | None = None) -> MemoryContext:
@@ -37,6 +42,20 @@ def test_wakeup_failure_does_not_reverse_durable_admission(outbox_env, monkeypat
     assert wakeups == [True]
 
 
+def test_an_idle_poll_writes_nothing(outbox_env):
+    """Every worker polls each second, and a write locks the whole desktop database."""
+    factory = outbox_env(reset_semaphore=False)
+    statements = []
+    engine = factory.kw["bind"]
+    listen = lambda _conn, _cursor, sql, *_rest: statements.append(sql.split()[0])  # noqa: E731
+    event.listen(engine, "before_cursor_execute", listen)
+    try:
+        assert outbox_leases.claim_next("idle") is None
+    finally:
+        event.remove(engine, "before_cursor_execute", listen)
+    assert set(statements) == {"SELECT"}
+
+
 @pytest.mark.asyncio
 async def test_restart_worker_finishes_durable_write_and_settlement(outbox_env, monkeypatch):
     factory = outbox_env(reset_semaphore=False)
@@ -47,7 +66,13 @@ async def test_restart_worker_finishes_durable_write_and_settlement(outbox_env, 
         return {ExtractorType.IDENTITY: {"facts": [{"field": "name", "value": "小明"}]}}
 
     writes, settlements = [], []
-    expected_entry = {"layer": "L1", "kind": "identity", "handle": "identity.name", "text": "小明", "action": "write"}
+    expected_entry = {
+        "layer": "L1",
+        "kind": "identity",
+        "handle": "identity.name",
+        "text": "小明",
+        "action": "write",
+    }
 
     async def fake_write(extractor, data, _ctx):
         writes.append((extractor, data))
@@ -73,8 +98,8 @@ async def test_same_candidate_consumed_twice_writes_once(outbox_env, monkeypatch
     factory = outbox_env(reset_semaphore=False)
     ctx = _ctx("m-idem")
     data = {"facts": [{"field": "name", "value": "小明"}]}
-    first = O.enqueue_candidate_job("parent", ctx, ExtractorType.IDENTITY, data)
-    assert first == O.enqueue_candidate_job("parent", ctx, ExtractorType.IDENTITY, data)
+    first = enqueue_candidate_job("parent", ctx, ExtractorType.IDENTITY, data)
+    assert first == enqueue_candidate_job("parent", ctx, ExtractorType.IDENTITY, data)
 
     writes = 0
 
@@ -95,7 +120,9 @@ async def test_same_candidate_consumed_twice_writes_once(outbox_env, monkeypatch
 @pytest.mark.asyncio
 async def test_gate_failure_retries_then_quarantines_and_settles_failed(outbox_env, monkeypatch):
     factory = outbox_env(reset_semaphore=False, outbox_max_attempts=2)
-    job_id = O.enqueue_pipeline_job(_ctx("m-bad-gate"), "normal user turn", "normal assistant response")
+    job_id = O.enqueue_pipeline_job(
+        _ctx("m-bad-gate"), "normal user turn", "normal assistant response"
+    )
     _add_assistant_message(factory, "m-bad-gate")
 
     async def broken_gate(_payload):
@@ -107,7 +134,8 @@ async def test_gate_failure_retries_then_quarantines_and_settles_failed(outbox_e
         outbox_jobs,
         "_report_settlement",
         lambda message_id, items=None, failed=False: (
-            settlements.append((message_id, failed)) or {"state": "failed", "entries": list(items or [])}
+            settlements.append((message_id, failed))
+            or {"state": "failed", "entries": list(items or [])}
         ),
     )
 
@@ -127,19 +155,25 @@ def test_final_ack_and_settlement_receipt_commit_together(outbox_env):
     factory = outbox_env(reset_semaphore=False)
     ctx = _ctx("m-atomic")
     pipeline_id = O.enqueue_pipeline_job(ctx, "remember this", "acknowledged")
-    candidate_id = O.enqueue_candidate_job(
+    candidate_id = enqueue_candidate_job(
         pipeline_id, ctx, ExtractorType.IDENTITY, {"facts": [{"field": "name", "value": "小明"}]}
     )
     with factory() as db:
         db.get(MemoryOutbox, pipeline_id).status = "succeeded"
         candidate = db.get(MemoryOutbox, candidate_id)
-        candidate.status, candidate.lease_owner, candidate.attempts = "processing", "atomic-worker", 1
+        candidate.status, candidate.lease_owner, candidate.attempts = (
+            "processing",
+            "atomic-worker",
+            1,
+        )
         db.commit()
 
-    assert outbox_settlement._finish_success(candidate_id, "atomic-worker", []) == "m-atomic"
+    assert outbox_settlement.finish_success(candidate_id, "atomic-worker", []) == "m-atomic"
 
     with factory() as db:
-        settlements = db.query(MemoryOutbox).filter_by(message_id="m-atomic", job_kind="settlement").all()
+        settlements = (
+            db.query(MemoryOutbox).filter_by(message_id="m-atomic", job_kind="settlement").all()
+        )
         assert db.get(MemoryOutbox, candidate_id).status == "succeeded"
         assert len(settlements) == 1
         assert settlements[0].status == "pending"
@@ -155,18 +189,27 @@ def test_startup_reconciles_terminal_message_without_settlement(outbox_env):
     assert O.reconcile_settlement_jobs() == 1
     assert O.reconcile_settlement_jobs() == 0
     with factory() as db:
-        assert db.query(MemoryOutbox).filter_by(message_id="m-reconcile", job_kind="settlement").count() == 1
+        assert (
+            db.query(MemoryOutbox)
+            .filter_by(message_id="m-reconcile", job_kind="settlement")
+            .count()
+            == 1
+        )
 
 
 def test_durable_settlement_overwrites_a_watchdog_result(db_session, monkeypatch):
     _configure_db(db_session, monkeypatch)
     settlement_runner.reset_for_tests()
     settlement_runner._settled["m-watchdog"] = None
-    summary = SimpleNamespace(to_dict=lambda: {"state": "settled", "entries": [{"handle": "identity.name"}]})
+    summary = SimpleNamespace(
+        to_dict=lambda: {"state": "settled", "entries": [{"handle": "identity.name"}]}
+    )
     monkeypatch.setattr(evolution_settlement, "settle_turn", lambda **_kwargs: summary)
 
     result = outbox_jobs._report_settlement(
-        "m-watchdog", items=[{"layer": "L1", "handle": "identity.name", "text": "小明"}]
+        "m-watchdog",
+        items=[{"layer": "L1", "handle": "identity.name", "text": "小明"}],
+        failed=False,
     )
 
     assert result["state"] == "settled"

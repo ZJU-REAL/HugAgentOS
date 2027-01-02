@@ -1,6 +1,6 @@
 """同步路由跑在线程池里，没有事件循环，不得调用 ``asyncio.create_task`` 之类（曾让两个功能在生产上长期失败）。
 
-跨请求的工作落库交给队列工人；事件循环上的临时任务用 ``core.infra.background.spawn``。
+跨请求的工作落库交给队列工人；事件循环上的临时任务用 ``core.foundation.infra.concurrency.background.spawn``。
 """
 
 import ast

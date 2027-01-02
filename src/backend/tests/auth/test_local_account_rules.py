@@ -3,9 +3,9 @@
 import io
 
 import pytest
-from core.auth.local_users import LocalUserService
-from core.db.models import LocalUser, UserShadow
-from core.db.repository import LocalUserRepository
+from core.foundation.auth.accounts.local_users import LocalUserService, NewAccount
+from core.foundation.db.models import LocalUser, UserShadow
+from core.foundation.db.repository import LocalUserRepository
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -27,18 +27,18 @@ def _behind_our_back(db, user_id, **keys):
 
 def test_two_requests_for_one_name_make_one_account(db_session, monkeypatch):
     service = LocalUserService(db_session)
-    real = LocalUserService._validate_account_fields
+    real = LocalUserService._refusal
 
-    def checked_before_the_other_commits(self, **fields):
-        verdict = real(self, **fields)
+    def checked_before_the_other_commits(self, account, **rules):
+        verdict = real(self, account, **rules)
         with Session(db_session.get_bind()) as other:
             if other.query(UserShadow).filter_by(username="zhangsan").first() is None:
                 other.add(UserShadow(user_id="first", user_center_id="first", username="zhangsan"))
                 other.commit()
         return verdict
 
-    monkeypatch.setattr(LocalUserService, "_validate_account_fields", checked_before_the_other_commits)
-    result = service.create_by_admin("zhangsan", PASSWORD)
+    monkeypatch.setattr(LocalUserService, "_refusal", checked_before_the_other_commits)
+    result = service.create_by_admin(NewAccount("zhangsan", PASSWORD))
     assert (result.ok, result.message) == (False, "账号已被占用")
     assert db_session.query(UserShadow).filter_by(username="zhangsan").count() == 1
 
@@ -61,7 +61,7 @@ def test_sso_names_may_repeat_and_the_local_account_still_signs_in(db_session):
 
 @pytest.mark.parametrize("field,length,label", [("phone", 33, "联系方式"), ("real_name", 65, "真实姓名")])
 def test_fields_longer_than_their_column_are_named(db_session, field, length, label):
-    result = LocalUserService(db_session).create_by_admin("wangwu", PASSWORD, **{field: "1" * length})
+    result = LocalUserService(db_session).create_by_admin(NewAccount("wangwu", PASSWORD, **{field: "1" * length}))
     assert not result.ok and label in result.message
 
 
@@ -70,14 +70,14 @@ def test_a_database_error_does_not_reach_the_message(db_session, monkeypatch):
         raise RuntimeError(f"INSERT INTO local_users {data['password_hash']}")
 
     monkeypatch.setattr(LocalUserRepository, "create", broken)
-    result = LocalUserService(db_session).create_by_admin("wangwu", PASSWORD)
+    result = LocalUserService(db_session).create_by_admin(NewAccount("wangwu", PASSWORD))
     assert (result.ok, result.message) == (False, "创建失败，请稍后重试")
     assert db_session.query(UserShadow).count() == 0
 
 
 @pytest.fixture
 def account(db_session):
-    return LocalUserService(db_session).create_by_admin("zhaoliu", PASSWORD).user_id
+    return LocalUserService(db_session).create_by_admin(NewAccount("zhaoliu", PASSWORD)).user_id
 
 
 def _metadata(db, user_id):

@@ -6,7 +6,7 @@ def dws_extra_envs() -> dict[str, str]:
     """Deployment-level dws Custom App variables, for backend subprocesses and sandboxes."""
     out: dict[str, str] = {}
     try:
-        from core.config.store.system_config import SystemConfigService
+        from core.foundation.config.store.system_config import SystemConfigService
 
         svc = SystemConfigService.get_instance()
         client_id = (svc.get("dingtalk.client_id") or "").strip()

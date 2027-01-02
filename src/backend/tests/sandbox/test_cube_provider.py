@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from core.sandbox import SandboxError
+from core.workspace.sandbox import SandboxError
 from tests.sandbox.provider_test_support import (
     _bash_req,
     _fake_listed,

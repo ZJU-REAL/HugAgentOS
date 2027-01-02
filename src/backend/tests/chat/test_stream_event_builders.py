@@ -1,5 +1,5 @@
 """Lock the SSE event-builder output shared by the chat route and the
-background run executor (core.chat.tool_log).
+background run executor (core.chat.messages.tool_log).
 
 These builders are shared by the two near-identical SSE loops in
 ``api/routes/v1/chats/__init__.py`` and ``orchestration/chat_run_executor.py``. The
@@ -7,7 +7,7 @@ tests pin the exact event dicts + log side-effects so the two call sites stay
 byte-identical and a future change can't silently diverge them.
 """
 
-from core.chat.tool_log import (
+from core.chat.messages.tool_log import (
     build_thinking_event,
     build_tool_call_delta_event,
     build_tool_call_event,

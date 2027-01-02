@@ -1,4 +1,4 @@
-from core.capabilities.skills import loader_factory as loader_factory_module
+from core.capabilities.skills.loading import loader_factory as loader_factory_module
 import pytest
 
 
@@ -10,8 +10,8 @@ def inventory_database(db_session, monkeypatch):
     monkeypatch.setattr(loader_factory_module, 'global_loader', None)
 
 
-from core.db.models import Project, UserShadow
-from core.projects.environment.service import ProjectEnvironmentService
+from core.foundation.db.models import Project, UserShadow
+from core.workspace.projects.environment.service import ProjectEnvironmentService
 from tests.db_support import share_factory
 
 
@@ -42,7 +42,7 @@ def test_empty_custom_environment_is_distinct_from_all_and_persists(db_session):
 
 
 def test_dependencies_are_expanded_without_granting_missing_resources():
-    from core.projects.environment.dependencies import expand_environment
+    from core.workspace.projects.environment.dependencies import expand_environment
 
     graph = {
         "agent_ids": {"analyst": {"name": "Analyst", "dependencies": {"plugin_ids": ["charts"]}}},
@@ -63,8 +63,8 @@ def test_dependencies_are_expanded_without_granting_missing_resources():
 
 def test_binding_private_connector_cannot_grant_other_user_access(db_session):
     import pytest
-    from core.db.models import AdminMcpServer
-    from core.projects.environment_resources import environment_resources
+    from core.foundation.db.models import AdminMcpServer
+    from core.workspace.projects.environment.resources import environment_resources
     from fastapi import HTTPException
 
     db_session.add_all(
@@ -93,7 +93,7 @@ def test_binding_private_connector_cannot_grant_other_user_access(db_session):
 
 
 def test_environment_is_saved_in_the_same_project_creation_transaction(db_session):
-    from core.projects.edition import ProjectService
+    from core.workspace.projects.edition import ProjectService
 
     db_session.add(UserShadow(user_id="creator", username="Creator"))
     db_session.commit()
@@ -108,7 +108,7 @@ def test_environment_is_saved_in_the_same_project_creation_transaction(db_sessio
 
 
 def test_deep_dependency_cycles_resolve_without_recursion_or_duplicates():
-    from core.projects.environment.dependencies import expand_environment
+    from core.workspace.projects.environment.dependencies import expand_environment
 
     graph = {field: {} for field in ("agent_ids", "plugin_ids", "skill_ids", "mcp_ids")}
     for index in range(1200):

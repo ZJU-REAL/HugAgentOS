@@ -6,14 +6,14 @@ from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
-from core.agent_runtime.integrations.compaction_stream import stream_with_compaction
+from core.agent.turn.streaming.compaction_stream import stream_with_compaction
 from core.chat.compaction import progress
 from core.chat.compaction.coordinator import CompactionCoordinator
 from core.chat.compaction.manual import ManualCompaction
 from core.chat.compaction.progress import finish_progress, progress_scope, start_progress
 from core.chat.projection.reducer import fold_projection, new_projection
 from core.chat.service import ChatService
-from core.db.models import ChatMessage, ChatRun, ChatSession
+from core.foundation.db.models import ChatMessage, ChatRun, ChatSession
 from tests.db_support import share_factory
 
 persist_progress = progress.persist_progress
@@ -66,7 +66,7 @@ def coordinator(monkeypatch):
     monkeypatch.setattr(subject, "_commit", lambda *args, **kwargs: None)
     monkeypatch.setattr(subject, "_release", lambda: subject.released.append(True))
     monkeypatch.setattr(
-        "core.llm.context.compaction.split_history_for_compaction", lambda *a, **k: (HISTORY, [])
+        "core.agent.context.compaction.split_history_for_compaction", lambda *a, **k: (HISTORY, [])
     )
     return subject
 
@@ -79,7 +79,7 @@ def _patch_summary(monkeypatch, result="summary", started=None, hang=False):
             await asyncio.Event().wait()
         return result
 
-    monkeypatch.setattr("core.chat.compaction.summary._summarize", summarize)
+    monkeypatch.setattr("core.chat.compaction.summary.summarize", summarize)
 
 
 # ── Manual command ───────────────────────────────────────────────────────────
@@ -237,7 +237,7 @@ async def test_refused_snapshot_without_a_live_lease_is_nothing_not_busy(
 @pytest.mark.parametrize(
     "broken",
     [
-        "core.llm.context.budget.estimate_context_budget",
+        "core.agent.context.budget.estimation.estimate_context_budget",
         "core.chat.compaction.coordinator.normalize_rows",
     ],
 )

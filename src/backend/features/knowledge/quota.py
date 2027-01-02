@@ -4,7 +4,7 @@ from __future__ import annotations
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
-from core.auth.capabilities import enforce_quota, enforce_upload_limit
+from core.foundation.auth.capabilities import enforce_quota, enforce_upload_limit
 from features.knowledge.models import KBDocument, KBSpace
 
 def private_kb_usage_bytes(db: Session, user_id: str) -> int:

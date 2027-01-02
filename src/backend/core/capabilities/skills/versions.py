@@ -14,11 +14,12 @@ from datetime import datetime
 from typing import Any, Iterator, Literal, Optional, get_args
 
 import sqlalchemy as sa
+from core.capabilities.skills.skill_spec import load_skill_metadata_from_str
+from core.foundation.db.models import AdminSkill, AdminSkillVersion
+from core.foundation.infra.exceptions import BadRequestError, ResourceNotFoundError
+from core.foundation.infra.time import utc_now
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.orm import Session
-
-from core.infra.exceptions import BadRequestError, ResourceNotFoundError
-from core.infra.time import utc_now
 
 VersionSource = Literal["manual", "correction", "evolution", "distillation", "import", "rollback"]
 Bump = Literal["patch", "minor"]
@@ -82,8 +83,6 @@ def create_version(
     actor: str,
     bump: Bump = "patch",
 ) -> SkillVersionRow:
-    from core.db.models import AdminSkill
-
     row = db.query(AdminSkill).filter(AdminSkill.skill_id == skill_id).first()
     if row is None:
         raise ResourceNotFoundError("skill", skill_id)
@@ -100,8 +99,6 @@ def create_version(
 
 
 def list_versions(db: Session, skill_id: str, *, include_files: bool = False) -> list[SkillVersionRow]:
-    from core.db.models import AdminSkillVersion
-
     rows = (
         db.query(AdminSkillVersion)
         .filter(AdminSkillVersion.skill_id == skill_id)
@@ -119,8 +116,6 @@ def list_versions(db: Session, skill_id: str, *, include_files: bool = False) ->
 
 
 def get_version(db: Session, skill_id: str, version: str) -> SkillVersionRow:
-    from core.db.models import AdminSkillVersion
-
     r = (
         db.query(AdminSkillVersion)
         .filter(AdminSkillVersion.skill_id == skill_id, AdminSkillVersion.version == version)
@@ -143,8 +138,6 @@ def rollback(
 
 
 def current_snapshot(db: Session, skill_id: str) -> dict[str, Any]:
-    from core.db.models import AdminSkill
-
     row = db.query(AdminSkill).filter(AdminSkill.skill_id == skill_id).first()
     if row is None:
         raise ResourceNotFoundError("skill", skill_id)
@@ -157,8 +150,6 @@ def _snapshot(row) -> dict[str, Any]:
 
 def snapshot_pending_changes(session: Session) -> None:
     """before_flush listener: record a version row for each created/changed AdminSkill."""
-    from core.db.models import AdminSkill, AdminSkillVersion
-
     deleted = [o for o in session.deleted if isinstance(o, AdminSkill)]
     created = [o for o in session.new if isinstance(o, AdminSkill)]
     changed = [o for o in session.dirty if isinstance(o, AdminSkill) and o not in session.deleted and _content_changed(o)]
@@ -194,8 +185,6 @@ def _content_changed(obj) -> bool:
 
 
 def _persisted_state(conn, skill_id: str) -> Optional[dict]:
-    from core.db.models import AdminSkill
-
     table = AdminSkill.__table__
     query = sa.select(table.c.version, table.c.skill_content, table.c.extra_files).where(table.c.skill_id == skill_id)
     if conn.dialect.name == "postgresql":
@@ -205,8 +194,6 @@ def _persisted_state(conn, skill_id: str) -> Optional[dict]:
 
 
 def _history(conn, skill_id: str) -> list[dict]:
-    from core.db.models import AdminSkillVersion
-
     t = AdminSkillVersion.__table__
     rows = conn.execute(
         sa.select(t.c.seq, t.c.version, t.c.content_hash, t.c.files_hash, t.c.files_version)
@@ -216,8 +203,6 @@ def _history(conn, skill_id: str) -> list[dict]:
 
 
 def _record(session, conn, obj, hint: dict, *, persisted: Optional[dict]) -> None:
-    from core.db.models import AdminSkillVersion
-
     history = _history(conn, obj.skill_id)
     labels = {h["version"] for h in history}
 
@@ -300,8 +285,6 @@ def _with_frontmatter_version(content: str, version: str) -> str:
 
 
 def _sync_denormalized(row, previous_content: str) -> None:
-    from core.capabilities.skills.registry import load_skill_metadata_from_str
-
     try:
         old = load_skill_metadata_from_str(previous_content, row.skill_id)
         new = load_skill_metadata_from_str(row.skill_content, row.skill_id)
@@ -326,8 +309,6 @@ def _files_holder(history: list[dict], files_hash: str) -> Optional[str]:
 
 
 def _files_of(db: Session, skill_id: str, version: Optional[str]) -> dict:
-    from core.db.models import AdminSkillVersion
-
     if not version:
         return {}
     files = db.query(AdminSkillVersion.extra_files).filter(

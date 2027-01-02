@@ -29,11 +29,11 @@
 └── _scripts.json     # 可选：脚本白名单声明（缺省时按扩展名自动探测）
 ```
 
-解析与数据结构在 `core/capabilities/skills/registry.py`：`AgentSkillMetadata`（轻量元数据，列表场景用）与 `AgentSkillSpec`（含完整指令，执行场景用）。`_scripts.json` 缺失时 `loader._auto_detect_scripts` 按扩展名自动生成白名单，用户无需手写。
+解析与数据结构在 `core/capabilities/skills/skill_spec.py`：`AgentSkillMetadata`（轻量元数据，列表场景用）与 `AgentSkillSpec`（含完整指令，执行场景用）。`_scripts.json` 缺失时 `loading/script_discovery.py` 按扩展名自动生成白名单，用户无需手写。
 
 ## 技能来源与存储
 
-技能只有两个来源，同 ID 冲突时数据库优先（`core/capabilities/skills/config.py`）：
+技能只有两个来源，同 ID 冲突时数据库优先（`core/capabilities/skills/loading/loader.py`）：
 
 | 来源 | 位置 | 优先级 | 说明 |
 |---|---|---|---|
@@ -97,9 +97,9 @@
 
 ## 注入机制：技能如何进入提示词
 
-技能注册发生在 `core/llm/factory/build.py` 构建智能体时，按 [catalog](catalog.md) 的 `skills` 段与用户/子智能体配置决定启用集合（私有技能会按 `owner_user_id` 过滤防越权）。服务端由 `store/index.py` 为每个技能生成一个只含 metadata 的 loader：提示词清单里的名称、简介和目录 `/workspace/skills/<id>` 都来自数据库的小字段和 SKILL.md 正文，**注册技能不读附件、不读磁盘、不读对象存储**。桌面端仍从能力存储的目录注册；本机模式和草稿试运行由 `loader.register_skills_to_toolkit` 从本地技能目录注册。
+技能注册发生在 `core/agent/assembly/build.py` 构建智能体时，按 [catalog](catalog.md) 的 `skills` 段与用户/子智能体配置决定启用集合（私有技能会按 `owner_user_id` 过滤防越权）。服务端由 `store/index.py` 为每个技能生成一个只含 metadata 的 loader：提示词清单里的名称、简介和目录 `/workspace/skills/<id>` 都来自数据库的小字段和 SKILL.md 正文，**注册技能不读附件、不读磁盘、不读对象存储**。桌面端仍从能力存储的目录注册；本机模式和草稿试运行由 `loader.register_skills_to_toolkit` 从本地技能目录注册。
 
-模型读取 SKILL.md 走受限的 `view_text_file` 工具（`core/llm/tools/skill_tool.py::register_sandboxed_view_text_file`）。服务端解析 `/workspace/skills/<id>/<路径>`，从该用户可读的发布副本（公共技能或本人私有技能）取这一个文件，别人的私有技能返回拒绝。普通对话可读该用户可见的全部技能；API、评测和项目环境范围的对话只能读本轮注册或中途启用的技能。读取 SKILL.md 时系统会：
+模型读取 SKILL.md 走受限的 `view_text_file` 工具（`core/agent/tools/reading/skill_tool.py::register_view_text_file`）。服务端解析 `/workspace/skills/<id>/<路径>`，从该用户可读的发布副本（公共技能或本人私有技能）取这一个文件，别人的私有技能返回拒绝。普通对话可读该用户可见的全部技能；API、评测和项目环境范围的对话只能读本轮注册或中途启用的技能。读取 SKILL.md 时系统会：
 
 1. 把正文里的 `{baseDir}` 占位符替换为实际目录；
 2. 追加一段 Runtime Hint，告诉模型技能文件已就位于 `/workspace/skills/<id>/`、如何用 `bash` 执行脚本、如何用 `sandbox_put_artifact` / `sandbox_get_artifact` 交换输入输出文件。
@@ -124,7 +124,7 @@
 技能在写入时就已经发布到对象存储，沙箱里没有“加载”这一步。
 
 - **OpenSandbox（Docker、K8s CSI、K8s sidecar）：** 技能和“我的空间”走同一套挂载授权
-  （`core/files/spaces/mounts.py::skill_grants`）：公共前缀只读挂到 `/workspace/.skills/shared`，
+  （`core/workspace/sandbox/spaces/mounts.py::skill_grants`）：公共前缀只读挂到 `/workspace/.skills/shared`，
   本人私有前缀只读挂到 `/workspace/.skills/own`。`/workspace/skills` 是沙箱内的普通目录，
   里面是指向两个挂载的链接 `<id> -> /workspace/.skills/{shared|own}/<id>`。每条命令前比对可见技能集合的摘要
   （按能力版本号缓存，加一次 Redis 读取），只有新增、删除技能或归属变化时才执行一次很小的重建链接脚本；
@@ -152,7 +152,7 @@
 - **范围**：主对话链路 + 子智能体。子智能体绑定的插件同样延迟加载，但激活只在该次运行内生效、不落库（子智能体运行短暂且相互隔离，落到父会话的键上会把激活泄漏进主智能体装配）；收窄模式（对话模式）圈定的插件保持全量装配（那是管理员的显式圈定）；组件含 stdio 形态 MCP 的插件不延迟。
 - **开关**：环境变量 `PLUGIN_PROGRESSIVE_LOADING=false` 可整体回退到全量装配。
 
-实现：`core/capabilities/plugins/runtime/__init__.py`（延迟解析 / 目录渲染 / 激活工具）+ `core/llm/factory/build.py` 装配接入。
+实现：`core/capabilities/plugins/progressive_loading/__init__.py`（延迟解析 / 目录渲染 / 激活工具）+ `core/agent/assembly/build.py` 装配接入。
 
 ## 技能市场（Skill Marketplace）
 
@@ -223,7 +223,7 @@
 
 ```
 每日 cron（默认 02:30，DISTILL_CRON_EXPRESSION）
-  → orchestration/schedulers/distillation_cron_scheduler.py
+  → orchestration/workers/distillation_cron_scheduler.py
      扫描前一日活跃会话（Redis 日锁防多实例重复）→ 写 distillation_runs
   → features/distillation/llm/skill.py
      轨迹预检 → LLM 严格 JSON 蒸馏（模型角色 skill_distiller，回退 main_agent）
@@ -276,13 +276,13 @@
 
 | 路径 | 说明 |
 |---|---|
-| `src/backend/core/capabilities/skills/registry.py` | SKILL.md 解析、元数据/完整 Spec 数据结构 |
+| `src/backend/core/capabilities/skills/skill_spec.py` | SKILL.md 解析、元数据/完整 Spec 数据结构 |
 | `src/backend/core/capabilities/skills/store/` | 技能发布、读取、metadata 注册、统一写入、本地目录同步 |
-| `src/backend/core/capabilities/skills/loader.py` | 技能 metadata 与 Spec（桌面端另含能力存储发布） |
-| `src/backend/core/capabilities/skills/config.py` | 技能来源、本地技能目录与用户视图 |
+| `src/backend/core/capabilities/skills/loading/loader.py` | 技能 metadata 与 Spec（桌面端另含能力存储发布） |
+| `src/backend/core/capabilities/skills/local_folders.py` | 本地技能目录与用户视图 |
 | `src/backend/core/capabilities/skills/deps/detector.py` | 脚本 pip/apt 依赖静态探测 |
 | `src/backend/core/capabilities/skills/backends/` | filesystem / database / composite 加载后端 |
-| `src/backend/core/llm/tools/skill_tool.py` | 受限 view_text_file + {baseDir} 替换 + Runtime Hint |
+| `src/backend/core/agent/tools/reading/skill_tool.py` | 受限 view_text_file + {baseDir} 替换 + Runtime Hint |
 | `src/backend/extensions/skills/default/` | 12 个内置技能（含 10 个 OfficeCLI 系列） |
 | `src/backend/extensions/skills/marketplace/` | 54 个可安装市场技能包 |
 | `src/backend/features/marketplace/` | 市场列表/安装/凭据注入/上架审核 |

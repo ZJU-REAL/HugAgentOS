@@ -1,5 +1,5 @@
-from core.db.distinct import distinct_values
-from core.db.models import ToolCallLog
+from core.foundation.db.models import ToolCallLog
+from core.foundation.db.statistics import distinct_values
 
 
 def test_distinct_values_are_sorted_and_skip_nulls(db_session):

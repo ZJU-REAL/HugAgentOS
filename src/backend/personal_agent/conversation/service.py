@@ -3,8 +3,8 @@ import uuid
 
 from sqlalchemy import case, func, or_, select
 
-from core.db.models import ChatSession, ChatMessage, Artifact
-from core.db.repository.chat import ChatMessageRepository
+from core.foundation.db.models import ChatSession, ChatMessage, Artifact
+from core.foundation.db.repository.chat import ChatMessageRepository
 from personal_agent.models import PersonalWorkItem, PersonalMessageTask
 from personal_agent.constants import SCHEDULE_KEY_PREFIX
 
@@ -51,7 +51,7 @@ class ConversationService:
             from personal_agent.channels.channel_bridge import mark_for_delivery
             from personal_agent.scheduling.schedules import is_unattended_run
             mark_for_delivery(self.db, message, task.id if task else None, reply_to, home=is_unattended_run(task))
-        from core.infra.time import utc_now
+        from core.foundation.infra.time import utc_now
         self.db.get(ChatSession, chat_id).last_message_at = utc_now()
         count_messages(self.db, chat_id)
         if task:

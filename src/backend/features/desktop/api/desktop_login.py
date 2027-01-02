@@ -8,9 +8,9 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from features.desktop.auth import login_store as store
-from core.auth.session import validate_session
-from core.config.settings import settings
-from core.infra.responses import success_response
+from core.foundation.auth.login.session import validate_session
+from core.foundation.config.settings import settings
+from core.foundation.infra.responses import success_response
 from features.desktop.constants import POLL_INTERVAL
 
 router = APIRouter(prefix="/v1/auth/desktop/requests", tags=["Auth"])

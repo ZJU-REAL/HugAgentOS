@@ -6,8 +6,8 @@ import json
 import secrets
 import time
 
-from core.db.threads import run_db
-from core.infra.ephemeral import get_ephemeral_state
+from core.foundation.db.threads import run_db
+from core.foundation.infra.ephemeral import get_ephemeral_state
 from personal_agent.computer.computer import cloud_driver, desktop_lease
 from personal_agent.constants import COMPUTER_LEASE_TTL_S, COMPUTER_TOPIC
 
@@ -68,7 +68,7 @@ async def screen_changed(agent_id, user_id, image_base64=None):
     """The cloud screen changed: keep the screen the change left behind as the thumbnail, or drop
     the stale one, and tell the owner's open pages. Pages fetch the thumbnail on this signal
     instead of on a timer, so an idle computer is never photographed. Never fails the caller."""
-    from core.infra.logging import get_logger
+    from core.foundation.infra.logging import get_logger
     from personal_agent.conversation.live import announce
     try:
         state = get_ephemeral_state()

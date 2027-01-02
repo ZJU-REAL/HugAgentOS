@@ -67,7 +67,7 @@ class Queue:
 def run(owners, everyone=False):
     """Sync the given owners (and with everyone, every owner with a platform binding), each in its
     own session. One failing agent does not stop the others."""
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
     from personal_agent.capability_sync.runner import sync
     if everyone:
         with SessionLocal() as db:

@@ -6,7 +6,7 @@ import pytest
 from fastapi import HTTPException
 
 from core.chat.schemas import ChatRequest
-from core.infra.ephemeral import LocalEphemeralState
+from core.foundation.infra.ephemeral import LocalEphemeralState
 import features.evaluation.sandbox_provider.binding as binding
 from features.evaluation import admission as admission
 

@@ -5,18 +5,22 @@ import time
 import uuid
 from typing import Optional
 
-from core.auth.backend import UserContext, get_current_user
-from core.config.environment import deployment_environment
-from core.config.settings import settings
-from core.db.engine import get_db
-from core.db.json_merge import merge_json
-from core.db.models import UserShadow
-from core.db.repository import UserRepository
-from core.files.storage import get_storage
-from core.infra.exceptions import AccessDeniedError, ResourceNotFoundError, ValidationError
-from core.infra.logging import get_logger
-from core.infra.responses import success_response
-from core.infra.time import utc_now
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.config.environment import deployment_environment
+from core.foundation.config.settings import settings
+from core.foundation.db.engine import get_db
+from core.foundation.db.json_merge import merge_json
+from core.foundation.db.models import UserShadow
+from core.foundation.db.repository import UserRepository
+from core.foundation.infra.exceptions import (
+    AccessDeniedError,
+    ResourceNotFoundError,
+    ValidationError,
+)
+from core.foundation.infra.logging import get_logger
+from core.foundation.infra.responses import success_response
+from core.foundation.infra.time import utc_now
+from core.workspace.files.storage import get_storage
 from fastapi import APIRouter, Depends, File, HTTPException, Path, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
@@ -61,11 +65,14 @@ def _require_user_shadow(db: Session, user_id: str):
 def get_current_user_info(user: UserContext = Depends(get_current_user), db: Session = Depends(get_db)):
     """获取当前登录用户的账号、个人资料与生效权限。"""
     _, user_shadow = _require_user_shadow(db, user.user_id)
-    from core.auth.capabilities import account_capability_payload
-    from core.auth.edition import extend_current_account
-    from core.auth.local_user_policy import ce_onboarding_required, signs_in_with_own_password
-    from core.auth.user_profile import profile_fields
-    from core.db.models import LocalUser
+    from core.foundation.auth.accounts.local_user_policy import (
+        ce_onboarding_required,
+        signs_in_with_own_password,
+    )
+    from core.foundation.auth.accounts.user_profile import profile_fields
+    from core.foundation.auth.capabilities import account_capability_payload
+    from core.foundation.auth.edition import extend_current_account
+    from core.foundation.db.models import LocalUser
 
     local = db.query(LocalUser).filter(LocalUser.user_id == user.user_id).first()
     meta = dict(user_shadow.extra_data or {})
@@ -106,8 +113,8 @@ def update_current_user_info(
     payload: UpdateMyProfileRequest, user: UserContext = Depends(get_current_user), db: Session = Depends(get_db),
 ):
     """更新当前用户资料（仅本地账号可改）。"""
-    from core.auth.local_users import LocalUserService
-    from core.db.models import LocalUser
+    from core.foundation.auth.accounts.local_users import LocalUserService
+    from core.foundation.db.models import LocalUser
 
     if not db.query(LocalUser).filter(LocalUser.user_id == user.user_id).first():
         raise AccessDeniedError(
@@ -128,7 +135,7 @@ def change_my_password(
     payload: ChangeMyPasswordRequest, user: UserContext = Depends(get_current_user), db: Session = Depends(get_db),
 ):
     """Verify the current password, save the replacement, and clear the first-login flag."""
-    from core.auth.local_users import LocalUserService
+    from core.foundation.auth.accounts.local_users import LocalUserService
 
     result = LocalUserService(db).change_password(
         user_id=user.user_id, old_password=payload.old_password, new_password=payload.new_password,
@@ -146,8 +153,8 @@ def complete_my_onboarding(user: UserContext = Depends(get_current_user), db: Se
     their existing APIs as each wizard step advances. This endpoint is the
     final, idempotent checkpoint that unlocks the normal application shell.
     """
-    from core.auth.constants import CE_ONBOARDING_VERSION
-    from core.db.models import ModelProvider, ModelRoleAssignment
+    from core.foundation.auth.constants import CE_ONBOARDING_VERSION
+    from core.foundation.db.models import ModelProvider, ModelRoleAssignment
 
     if settings.edition.edition != "ce":
         raise AccessDeniedError(message="首次初始化仅适用于社区版", reason="onboarding is a CE bootstrap flow")

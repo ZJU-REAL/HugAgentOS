@@ -2,8 +2,8 @@
 
 import os
 import pytest
-from core.infra import directory_links as junction
-from core.infra.directory_links import extended_windows_path as _extended_windows_path, strip_windows_prefix as _strip_windows_prefix
+from core.foundation.infra.host_os import directory_links as junction
+from core.foundation.infra.host_os.directory_links import extended_windows_path as _extended_windows_path, strip_windows_prefix as _strip_windows_prefix
 
 
 @pytest.mark.parametrize("raw, native", [

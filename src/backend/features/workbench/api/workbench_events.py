@@ -4,9 +4,9 @@ import asyncio
 import time
 
 from features.workbench.directory_revision import change_token, snapshot
-from core.auth.backend import UserContext, get_current_user, require_auth
-from core.db.engine import SessionLocal
-from core.infra.responses import success_response
+from core.foundation.auth.backend import UserContext, get_current_user, require_auth
+from core.foundation.db.engine import SessionLocal
+from core.foundation.infra.responses import success_response
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from starlette.concurrency import run_in_threadpool
 

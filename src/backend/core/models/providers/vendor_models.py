@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import datetime
-from typing import Any, AsyncGenerator, Optional
+from typing import Any, AsyncGenerator
 
 import httpx
 from agentscope.credential import (
@@ -19,11 +19,12 @@ from agentscope.model import (
     AnthropicChatModel, ChatResponse, DashScopeChatModel, GeminiChatModel, OllamaChatModel, OpenAIChatModel,
 )
 from agentscope.tool._types import ToolChoice
-from core.models.providers._image_tokens import ImageTokenCountingMixin
+from core.models.providers.image_tokens import ImageTokenCountingMixin
 from core.models.providers.registry import ProviderSpec
-from core.models.reasoning_replay import ReasoningReplayMixin
-from core.models.tool_call_identity import ToolCallIdentityMixin
-from core.models.tool_result_media import NoDiskToolMediaMixin
+from core.models.chat.options import ChatModelOptions
+from core.models.chat.reasoning_replay import ReasoningReplayMixin
+from core.models.chat.tool_call_identity import ToolCallIdentityMixin
+from core.models.chat.tool_result_media import NoDiskToolMediaMixin
 
 logger = logging.getLogger(__name__)
 
@@ -122,44 +123,33 @@ _NATIVE_SPECS = {
 }
 
 
-def build_native_model(
-    spec: ProviderSpec,
-    *,
-    model: str,
-    temperature: float,
-    max_tokens: Optional[int],
-    base_url: str,
-    api_key: str,
-    context_size: int,
-    stream: bool,
-    timeout: float = 600,
-):
+def build_native_model(spec: ProviderSpec, options: ChatModelOptions):
     """Construct the corresponding native vendor model per spec.native_class."""
     entry = _NATIVE_SPECS.get(spec.native_class)
     if entry is None:
         raise ValueError(f"未支持的原生厂商类：{spec.native_class}")
     model_cls, cred_cls, fmt_cls, default_model, accepts_base_url, uses_host, accepts_temp = entry
     if uses_host:
-        credential = cred_cls(host=base_url or "http://localhost:11434")
+        credential = cred_cls(host=options.base_url or "http://localhost:11434")
     else:
-        cred_kw: dict[str, Any] = {"api_key": api_key or "DUMMY"}
-        if accepts_base_url and base_url:
-            cred_kw["base_url"] = base_url
+        cred_kw: dict[str, Any] = {"api_key": options.api_key or "DUMMY"}
+        if accepts_base_url and options.base_url:
+            cred_kw["base_url"] = options.base_url
         credential = cred_cls(**cred_kw)
-    param_kw: dict[str, Any] = {"max_tokens": max_tokens}
+    param_kw: dict[str, Any] = {"max_tokens": options.max_tokens}
     if accepts_temp:
-        param_kw["temperature"] = temperature
+        param_kw["temperature"] = options.temperature
     return _with_provider(
         model_cls(
             credential=credential,
-            model=model or default_model,
+            model=options.model or default_model,
             parameters=model_cls.Parameters(**param_kw),
-            stream=stream,
+            stream=options.stream,
             formatter=fmt_cls(),
-            context_size=context_size,
+            context_size=options.context_size,
         ),
         spec.id,
-        timeout,
+        options.timeout,
     )
 
 
@@ -167,38 +157,35 @@ class LiteLLMChatModel(NativeRequestTimeout, ToolCallIdentityMixin, ImageTokenCo
     """Call any vendor via litellm, reusing OpenAIChatModel's OpenAI-format parser."""
 
     def __init__(
-        self,
-        *,
-        litellm_model: str,
-        litellm_kwargs: dict,
-        model: str,
-        parameters: "OpenAIChatModel.Parameters",
-        stream: bool,
-        timeout: float,
-        context_size: int,
-        http_client: httpx.AsyncClient,
-        provider_id: str = "litellm",
+        self, spec: ProviderSpec, options: ChatModelOptions, *, http_client: httpx.AsyncClient
     ) -> None:
-        resolved_model = model or "litellm-model"
+        resolved_model = options.model or "litellm-model"
         super().__init__(
             credential=OpenAICredential(api_key="litellm", base_url="https://litellm.invalid"),
             model=resolved_model,
-            parameters=parameters,
-            stream=stream,
+            parameters=OpenAIChatModel.Parameters(
+                temperature=options.temperature, max_tokens=options.max_tokens
+            ),
+            stream=options.stream,
             max_retries=0,
-            context_size=context_size,
+            context_size=options.context_size,
             formatter=ReplayOpenAIFormatter(
-                replay_provider=provider_id, replay_model=resolved_model, replay_protocol="openai_chat",
+                replay_provider=spec.id, replay_model=resolved_model, replay_protocol="openai_chat",
             ),
             # Upstream builds an OpenAI client unconditionally; litellm never uses it, so
             # it is built over the shared transport instead of a new connection pool.
             client_kwargs={"http_client": http_client},
         )
-        self._litellm_model = litellm_model
-        self.provider_id = provider_id
+        self._litellm_model = f"{spec.litellm_prefix}{options.model}"
+        self.provider_id = spec.id
         self.wire_protocol = "openai_chat"
-        self._litellm_kwargs = litellm_kwargs or {}
-        self._timeout = timeout
+        extra = options.provider_extra
+        self._litellm_kwargs: dict[str, Any] = (
+            {dst: extra[src] for src, dst in _BEDROCK_CRED_KEYS if extra.get(src)}
+            if spec.id == "bedrock"
+            else {}
+        )
+        self._timeout = float(options.timeout)
 
     async def _call_api(  # type: ignore[override]
         self,
@@ -239,33 +226,3 @@ class LiteLLMChatModel(NativeRequestTimeout, ToolCallIdentityMixin, ImageTokenCo
         if self.stream:
             return self._parse_stream_response(start_datetime, response)
         return self._parse_completion_response(start_datetime, response, "wav")
-
-
-def build_litellm_model(
-    spec: ProviderSpec,
-    *,
-    model: str,
-    temperature: float,
-    max_tokens: Optional[int],
-    timeout: int,
-    provider_extra: dict,
-    context_size: int,
-    stream: bool,
-    http_client: httpx.AsyncClient,
-) -> LiteLLMChatModel:
-    litellm_kwargs: dict[str, Any] = (
-        {dst: provider_extra[src] for src, dst in _BEDROCK_CRED_KEYS if provider_extra.get(src)}
-        if spec.id == "bedrock"
-        else {}
-    )
-    return LiteLLMChatModel(
-        litellm_model=f"{spec.litellm_prefix}{model}",
-        litellm_kwargs=litellm_kwargs,
-        model=model,
-        parameters=OpenAIChatModel.Parameters(temperature=temperature, max_tokens=max_tokens),
-        stream=stream,
-        timeout=float(timeout),
-        context_size=context_size,
-        http_client=http_client,
-        provider_id=spec.id,
-    )

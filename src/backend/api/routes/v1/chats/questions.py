@@ -2,10 +2,10 @@
 
 import core.chat.operations.schemas as chat_models
 import api.routes.v1.chats.pending_access as chat_pending_access
-import core.auth.backend as auth_backend
-from core.auth.backend import UserContext
-from core.infra.logging import quiet_access_log
-from core.infra.responses import success_response
+import core.foundation.auth.backend as auth_backend
+from core.foundation.auth.backend import UserContext
+from core.foundation.infra.logging import quiet_access_log
+from core.foundation.infra.responses import success_response
 from fastapi import APIRouter, Depends, HTTPException
 
 router = APIRouter()
@@ -18,15 +18,12 @@ async def list_pending_user_questions(
 ):
     """Restore sidebar waiting indicators without opening every conversation."""
 
-    from core.llm.tools import user_questions
+    from core.agent.interaction import user_questions
 
     items = []
-    pending = await user_questions.list_pending_chat_ids_shared()
-    for chat_id in await chat_pending_access.owned_pending_chat_ids(pending, user.user_id):
-        items.extend(
-            {"chat_id": chat_id, **request}
-            for request in await user_questions.get_all_pending_shared(chat_id)
-        )
+    pending = await user_questions.pending_by_chat_shared()
+    for chat_id in await chat_pending_access.owned_pending_chat_ids(list(pending), user.user_id):
+        items.extend({"chat_id": chat_id, **request} for request in pending[chat_id])
     return success_response(data={"items": items})
 
 
@@ -42,7 +39,7 @@ async def get_pending_user_questions(
 
     await chat_pending_access.require_owned_pending_chat(chat_id, user.user_id)
 
-    from core.llm.tools import user_questions
+    from core.agent.interaction import user_questions
 
     return success_response(
         data={"requests": await user_questions.get_all_pending_shared(chat_id)},
@@ -63,7 +60,7 @@ async def answer_user_question(
 
     await chat_pending_access.require_owned_pending_chat(chat_id, user.user_id)
 
-    from core.llm.tools import user_questions
+    from core.agent.interaction import user_questions
 
     result = await user_questions.answer_shared(
         chat_id,
@@ -92,7 +89,7 @@ async def cancel_user_question(
 
     await chat_pending_access.require_owned_pending_chat(chat_id, user.user_id)
 
-    from core.llm.tools import user_questions
+    from core.agent.interaction import user_questions
 
     result = await user_questions.cancel_shared(chat_id, request_id)
     if result.get("ok"):

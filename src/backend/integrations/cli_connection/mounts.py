@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from typing import Any, Callable, Optional, Sequence, Tuple
 
-from core.sandbox.workspace.identity import safe_user_id
+from core.workspace.sandbox.path_rules.paths import safe_user_id
 
 logger = logging.getLogger(__name__)
 

@@ -4,14 +4,14 @@ import asyncio
 
 from fastapi import HTTPException
 
-from core.capabilities.plugins.resources import store
-from core.capabilities.plugins.resources.owners import runtime_session
-from core.db.threads import run_in_session
+from core.capabilities.plugin_resources import store
+from core.capabilities.plugin_resources.owners import runtime_session
+from core.foundation.db.threads import run_in_session
 
 
 def _begin(db, resource_id):
     """Revoke the worker's tickets; return a detached row and its target, or None."""
-    from core.harness.registry.resource_owners import resource_owner
+    from core.foundation.harness.registry.resource_owners import resource_owner
 
     row = db.get(store.PluginResource, resource_id)
     if row is None or row.status == "closed":
@@ -30,7 +30,7 @@ def _begin(db, resource_id):
 
 
 def _finish(db, resource_id, outcome):
-    from core.harness.registry.resource_owners import resource_owner
+    from core.foundation.harness.registry.resource_owners import resource_owner
 
     row = db.get(store.PluginResource, resource_id)
     if row is None:
@@ -43,9 +43,9 @@ def _finish(db, resource_id, outcome):
 
 async def close(row):
     """Database steps and network waits never overlap."""
-    from core.capabilities.plugins.resources.service import request
-    from core.sandbox.factory import get_sandbox_provider
-    from core.sandbox.processes.completion import interrupt_process
+    from core.capabilities.plugin_resources.workers.service import request
+    from core.workspace.sandbox.factory import get_sandbox_provider
+    from core.workspace.sandbox.processes.completion import interrupt_process
 
     begun = await run_in_session(_begin, row.resource_id)
     if begun is None:

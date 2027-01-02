@@ -8,7 +8,7 @@ import signal
 import sys
 from pathlib import Path
 
-from core.sandbox.runner import server
+from core.workspace.sandbox.runner import server
 
 
 def test_only_container_profiles_cap_process_count(monkeypatch):
@@ -77,7 +77,7 @@ def test_managed_officecli_flushes_every_edit_and_skips_update_locally(tmp_path)
 
     code = """
 from fastapi.testclient import TestClient
-from core.sandbox.runner.server import app
+from core.workspace.sandbox.runner.server import app
 with TestClient(app) as client:
     response = client.post('/processes/start', json={
         'script_content': "import os; print(os.getenv('OFFICECLI_SKIP_UPDATE', 'unset'), os.getenv('OFFICECLI_RESIDENT_FLUSH'))",

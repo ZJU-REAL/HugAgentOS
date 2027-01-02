@@ -53,7 +53,7 @@ stdout 错误不返回底层日志或凭据；MCP URL 查询参数及认证内�
 
 ## 开发与验证
 
-产品模块：`packages/cli/src/acp/`、`packages/cli/src/modes/acp.ts`；后端租约与接口：`integrations/agent_client/`（安装模块，启动时注册路由和租约实现）；core 只通过 `core/harness/registry/client_sessions.py` 端口访问租约。
+产品模块：`packages/cli/src/acp/`、`packages/cli/src/modes/acp.ts`；后端租约与接口：`integrations/agent_client/`（安装模块，启动时注册路由和租约实现）；core 只通过 `core/foundation/harness/registry/client_sessions.py` 端口访问租约。
 
 ```bash
 (cd packages/cli && npm test)

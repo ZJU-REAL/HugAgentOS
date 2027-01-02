@@ -20,13 +20,14 @@ from agentscope.message import (
 from agentscope.model import ChatResponse
 from agentscope.tool import Toolkit
 from agentscope.tool._response import ToolChunk
-from core.llm.context import compaction as C
-from core.llm.context.budget import estimate_history_tokens
-from core.llm.context.compacting_agent import CompactingAgent
-from core.llm.context.offloader import SandboxOffloader
-from core.llm.factory.tools.definitions import ToolAssembly, function_tool
-from core.llm.tools.read_image_tool import register_read_image
-from core.models.chat_models import OpenAICompatChatModel, ReasoningEchoChatFormatter
+from core.agent.assembly.tools.definitions import ToolAssembly, function_tool
+from core.agent.context import compaction as C
+from core.agent.context.budget.estimation import estimate_history_tokens
+from core.agent.context.offloader import SandboxOffloader
+from core.agent.loop.compacting_agent import CompactingAgent
+from core.agent.tools.files.read_image_tool import register_read_image
+from core.agent.tools.workspace_access import WorkspaceAccess
+from core.models.chat.factory import OpenAICompatChatModel, ReasoningEchoChatFormatter
 from core.models.constants import IMAGE_TOKEN_RESERVE
 from PIL import Image
 from tests.llm.context_test_support import set_compaction
@@ -154,10 +155,12 @@ async def test_large_image_reaches_the_model_without_offload_or_false_compaction
         return png
 
     set_compaction(monkeypatch, enabled=compaction_enabled)
-    monkeypatch.setattr("core.chat.compaction.summary._summarize", unexpected_summary)
-    monkeypatch.setattr("core.llm.tools.read_image_tool._read_path_bytes", read_bytes)
+    monkeypatch.setattr("core.chat.compaction.summary.summarize", unexpected_summary)
+    monkeypatch.setattr("core.agent.tools.files.read_image_tool._image_at", read_bytes)
     collector = ToolAssembly()
-    register_read_image(collector, chat_id="shared-workspace", user_id="u1", vision_mode="native")
+    register_read_image(
+        collector, WorkspaceAccess(chat_id="shared-workspace", user_id="u1"), vision_mode="native"
+    )
     messages, files = await run_tool(collector, CaptureModel(), streaming=streaming)
 
     [image] = wire_images(messages)
@@ -203,10 +206,10 @@ def jx_chat_model_classes() -> list[type]:
     from agentscope.model import ChatModelBase
 
     for module in (
-        "core.models.chat_models",
+        "core.models.chat.factory",
         "core.models.failover",
         "core.models.providers.vendor_models",
-        "core.models.responses",
+        "core.models.chat.responses",
     ):
         importlib.import_module(module)
 

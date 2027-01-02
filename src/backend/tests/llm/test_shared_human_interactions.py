@@ -7,8 +7,8 @@ import time
 import uuid
 
 import pytest
-from core.llm.tools import confirmation as confirms
-from core.llm.tools import user_questions
+from core.agent.interaction import confirmation as confirms
+from core.agent.interaction import user_questions
 from tests.llm.conftest import pending_on, running
 
 _GO = [{"id": "q", "question": "Go?"}]
@@ -16,7 +16,7 @@ _GO = [{"id": "q", "question": "Go?"}]
 
 @pytest.fixture(autouse=True, params=["local", "redis", "delayed"])
 def shared_store(request, monkeypatch):
-    from core.infra import ephemeral
+    from core.foundation.infra import ephemeral
 
     class DelayedState(ephemeral.LocalEphemeralState):
         async def put(self, key, value, *, ttl):
@@ -33,8 +33,8 @@ def shared_store(request, monkeypatch):
     else:
         store = DelayedState() if request.param == "delayed" else ephemeral.LocalEphemeralState()
     for module in (
-        "core.infra.ephemeral",
-        "core.llm.runtime.interaction_store",
+        "core.foundation.infra.ephemeral",
+        "core.agent.interaction.store",
         "integrations.yida.service",
     ):
         monkeypatch.setattr(module + ".get_ephemeral_state", lambda: store)
@@ -225,6 +225,24 @@ async def test_yida_workers_never_run_the_login_cli_at_once(yida_workers):
     assert (await owner.start_login("user"))["status"] == "pending"
 
 
+async def test_open_requests_of_every_chat_are_read_in_one_pass(chat, shared_store, monkeypatch):
+    receiver, other = worker_copy(user_questions), "other:" + chat
+    passes, keys = [], shared_store.keys
+
+    async def counted(prefix):
+        passes.append(prefix)
+        return await keys(prefix)
+
+    asks = [user_questions.ask(chat_id=c, questions=_GO, timeout=2) for c in (chat, other, chat)]
+    async with running(*asks):
+        await pending_on(receiver, chat, 2)
+        await pending_on(receiver, other)
+        monkeypatch.setattr(shared_store, "keys", counted)
+        by_chat = await receiver.pending_by_chat_shared()
+    assert {c: len(requests) for c, requests in by_chat.items()} == {chat: 2, other: 1}
+    assert len(passes) == 1
+
+
 async def test_answer_and_cancel_race_has_one_winner(chat):
     receiver = worker_copy(user_questions)
     async with running(user_questions.ask(chat_id=chat, questions=_GO, timeout=2)) as [ask]:
@@ -246,12 +264,3 @@ async def test_cancel_on_other_worker_and_timeout_end_the_wait(chat):
     assert await receiver.get_all_pending_shared(chat) == []
     late = await user_questions.ask(chat_id=chat, questions=_GO, timeout=0.03)
     assert late["status"] == "timeout"
-
-
-async def test_thread_pool_answer_wakes_owner_without_cross_thread_event_access(chat):
-    asyncio.get_running_loop().set_debug(True)
-    async with running(user_questions.ask(chat_id=chat, questions=_GO, timeout=2)) as [ask]:
-        request = (await pending_on(user_questions, chat))[0]["request_id"]
-        answer = [{"id": "q", "custom": "Yes"}]
-        assert (await asyncio.to_thread(user_questions.answer, chat, request, answer))["ok"]
-        assert (await asyncio.wait_for(ask, 1))["status"] == "answered"

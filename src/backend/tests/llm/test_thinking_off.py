@@ -11,17 +11,20 @@ import httpx
 import pytest
 from agentscope.message import Msg, TextBlock
 
-from core.memory.extractors import _base as memory_base
+from core.memory import llm as memory_base
 from core.models import repository as model_repository
-from core.models import thinking_off as T
-from core.models.chat_models import build_model_for_mode
+from core.models.constants import THINKING_OFF_CANDIDATES
+from core.models.probing import thinking_off as P
+from core.models.probing.target import ProbeTarget
+from core.models.thinking import thinking_off as T
+from core.models.chat.factory import build_model_for_mode
 from core.models.completions import single_turn
-from core.models.completions.single_turn import Endpoint, build_request, turns
+from core.models.completions.endpoint import Endpoint, build_request, turns
 from core.models.config import ResolvedModelConfig
 from tests.db_support import share_factory
 
 # conftest turns the first-use probe off for every test; this module tests it.
-_REAL_SETTLE = T._settle
+_REAL_SETTLE = P._settle
 
 CHAT = dict(base_url="http://up.test/v1", api_key="k", model_name="m", api_protocol="chat_completions")
 RESPONSES = dict(base_url="http://up.test/v1", api_key="k", model_name="m", api_protocol="responses")
@@ -29,7 +32,8 @@ RESPONSES = dict(base_url="http://up.test/v1", api_key="k", model_name="m", api_
 
 @pytest.fixture(autouse=True)
 def _fresh_state(monkeypatch):
-    monkeypatch.setattr(T, "_STATE", T._ProcessState())
+    for module in (T, P):
+        monkeypatch.setattr(module, "_STATE", module._ProcessState())
     monkeypatch.setattr(
         "core.models.context_window.resolve_model_context_window", lambda name: 65536
     )
@@ -98,7 +102,7 @@ def upstream(mock_httpx_transport):
 
 
 async def _probe(**endpoint):
-    return await T.probe_thinking_off(Endpoint(**(endpoint or CHAT)))
+    return await P.probe_thinking_off(Endpoint(**(endpoint or CHAT)))
 
 
 async def test_a_model_that_does_not_think_needs_nothing(upstream):
@@ -110,11 +114,11 @@ async def test_a_model_that_does_not_think_needs_nothing(upstream):
     assert "chat_template_kwargs" not in baseline and "enable_thinking" not in baseline
 
 
-@pytest.mark.parametrize("works", [*T._CANDIDATES, None])
+@pytest.mark.parametrize("works", [*THINKING_OFF_CANDIDATES, None])
 async def test_the_probe_stops_at_the_first_control_that_works(upstream, works):
     """``None``: nothing works, which is recorded as such after every candidate was tried."""
     upstream["works"] = works
-    order = list(T._CANDIDATES)
+    order = list(THINKING_OFF_CANDIDATES)
 
     assert await _probe() == (works or "unavailable")
     tried = order[: order.index(works) + 1] if works else order
@@ -234,10 +238,10 @@ async def test_the_prompt_switch_is_applied_to_the_latest_user_message(monkeypat
 
 
 def test_kb_description_turns_thinking_off_through_the_summarizer(monkeypatch):
-    from core.models import chat_models
+    from core.models.chat import factory as chat_models
 
     monkeypatch.setattr(
-        chat_models, "_resolve_or_dummy", lambda role: _resolved("chat_completions", "enable_thinking")
+        chat_models, "_resolve_role", lambda role: _resolved("chat_completions", "enable_thinking")
     )
 
     model = chat_models.get_summarize_model(disable_thinking=True)
@@ -250,7 +254,7 @@ def test_kb_description_turns_thinking_off_through_the_summarizer(monkeypatch):
 
 @pytest.fixture
 def first_use(monkeypatch):
-    monkeypatch.setattr(T, "_settle", _REAL_SETTLE)
+    monkeypatch.setattr(P, "_settle", _REAL_SETTLE)
     state = {"control": "enable_thinking", "probed": 0, "rows": {}, "writes": []}
 
     async def probe(endpoint, **_kw):
@@ -258,7 +262,7 @@ def first_use(monkeypatch):
         await asyncio.sleep(0)
         return state["control"]
 
-    monkeypatch.setattr(T, "probe_thinking_off", probe)
+    monkeypatch.setattr(P, "probe_thinking_off", probe)
 
     share_factory(monkeypatch, nullcontext)
     monkeypatch.setattr(model_repository, "get_provider", lambda db, pid: state["rows"].get(pid))
@@ -279,7 +283,7 @@ def first_use(monkeypatch):
 async def test_first_use_settles_once_and_persists(first_use):
     endpoint = Endpoint(**CHAT, provider_id="p1")
 
-    settled = await asyncio.gather(*(T.settle_endpoint(endpoint) for _ in range(3)))
+    settled = await asyncio.gather(*(P.settle_endpoint(endpoint) for _ in range(3)))
 
     assert {e.thinking_off for e in settled} == {"enable_thinking"}
     assert first_use["probed"] == 1
@@ -291,7 +295,7 @@ async def test_first_use_settles_once_and_persists(first_use):
 async def test_first_use_does_not_overwrite_a_changed_row(first_use):
     first_use["rows"]["p1"].model_name = "renamed"
 
-    settled = await T.settle_endpoint(Endpoint(**CHAT, provider_id="p1"))
+    settled = await P.settle_endpoint(Endpoint(**CHAT, provider_id="p1"))
 
     assert settled.thinking_off == "enable_thinking"  # this process still uses what it saw
     assert first_use["writes"] == []
@@ -301,8 +305,8 @@ async def test_an_inconclusive_first_use_writes_nothing_and_waits_before_retryin
     first_use["control"] = None
     endpoint = Endpoint(**CHAT, provider_id="p1")
 
-    assert (await T.settle_endpoint(endpoint)).thinking_off is None
-    assert (await T.settle_endpoint(endpoint)).thinking_off is None
+    assert (await P.settle_endpoint(endpoint)).thinking_off is None
+    assert (await P.settle_endpoint(endpoint)).thinking_off is None
     assert first_use["probed"] == 1
     assert first_use["writes"] == []
 
@@ -314,14 +318,14 @@ async def test_a_slow_first_use_probe_does_not_hold_the_call(first_use, monkeypa
         await release.wait()
         return "enable_thinking"
 
-    monkeypatch.setattr(T, "probe_thinking_off", slow_probe)
+    monkeypatch.setattr(P, "probe_thinking_off", slow_probe)
     endpoint = Endpoint(**CHAT, provider_id="p1")
 
-    assert (await T.settle_endpoint(endpoint, wait_s=0.01)).thinking_off is None
+    assert (await P.settle_endpoint(endpoint, wait_s=0.01)).thinking_off is None
     release.set()
     for _ in range(5):
         await asyncio.sleep(0)
-    assert (await T.settle_endpoint(endpoint)).thinking_off == "enable_thinking"
+    assert (await P.settle_endpoint(endpoint)).thinking_off == "enable_thinking"
 
 
 async def test_auxiliary_completion_settles_before_sending(first_use, upstream):
@@ -361,8 +365,8 @@ async def test_a_fast_build_settles_in_the_background(first_use):
 async def test_autofill_probes_only_unrecorded_supported_models(first_use, provider, extra, recorded):
     before = dict(extra)
 
-    wrote = await T.autofill_thinking_off(
-        provider=provider, base_url="http://up.test/v1", api_key="k", model_name="m", extra=extra
+    wrote = await P.autofill_thinking_off(
+        ProbeTarget(provider=provider, base_url="http://up.test/v1", api_key="k", model_name="m", extra=extra)
     )
 
     assert (wrote, first_use["probed"]) == (recorded, int(recorded))
@@ -380,17 +384,15 @@ def memory(monkeypatch):
         state["sent"].append(kwargs)
         return SimpleNamespace(choices=[SimpleNamespace(message=state["message"])])
 
-    process = memory_base.BaseState()
-    process.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
-    process.model_name = "m"
-    process.client_identity_key = ("http://up.test/v1", "k")
-    monkeypatch.setattr(memory_base, "_STATE", process)
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    monkeypatch.setattr(memory_base, "_STATE", memory_base.BaseState())
+    monkeypatch.setattr(memory_base, "_build_client", lambda *_args: client)
 
     def resolve():
         control = T.stored_control(state["extra"])
         return Endpoint(**CHAT, provider_id="mem", thinking_off=control), state["extra"]
 
-    monkeypatch.setattr(memory_base, "_resolve_memory_model", resolve)
+    monkeypatch.setattr(memory_base, "resolve_memory_model", resolve)
     return state
 
 

@@ -7,8 +7,8 @@ from features.automation.constants import TOOLS
 
 
 def creation_arguments(arguments, user_id, chat_id):
-    from core.db.engine import SessionLocal
-    from core.db.models import ChatSession, Project
+    from core.foundation.db.engine import SessionLocal
+    from core.foundation.db.models import ChatSession, Project
     from features.desktop.auth.bridge import bridge_enabled
     from features.automation.execution import instance_location
 
@@ -29,7 +29,7 @@ def creation_arguments(arguments, user_id, chat_id):
 
 def _local_target(db, tool_name, args, headers, effect):
     """Resolve the local owner and arguments, or None when the call runs in the cloud."""
-    from core.db.models import ChatRun, ChatSession
+    from core.foundation.db.models import ChatRun, ChatSession
     from features.automation.models import ScheduledTask
 
     run = db.get(ChatRun, effect.run_id) if effect else None
@@ -50,7 +50,7 @@ def _local_target(db, tool_name, args, headers, effect):
         args = creation_arguments(args, user_id, run.chat_id if run else chat_id)
         location = args["execution_location"]
         if location == "cloud" and args.get("project_id"):
-            from core.db.models import Project
+            from core.foundation.db.models import Project
             project = db.get(Project, args["project_id"])
             if project is not None and project.kind == "local":
                 raise ValueError("本机项目不能在云端执行，请选择本机")
@@ -75,8 +75,8 @@ async def local_automation_result(source_plugin, tool_name, arguments, headers, 
     """Return None for cloud execution; local dispatch requires the automation component."""
     if source_plugin != "automation" or tool_name not in TOOLS:
         return None
-    from core.db.threads import run_in_session
-    from core.harness.tool_effect_context import CURRENT_TOOL_EFFECT
+    from core.foundation.db.threads import run_in_session
+    from core.foundation.harness.tool_call_context import CURRENT_TOOL_EFFECT
     from features.automation.execution import instance_location
 
     if instance_location() != "local":

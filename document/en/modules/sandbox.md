@@ -9,7 +9,7 @@ OpenSandbox execution, session files, personal mounts and snapshots are shared b
 All providers follow one boundary rule: **`session_id` (`chat_id` in a conversation) is the sole isolation key**. Different conversations use different sandboxes; the main agent, built-in subagents, user-defined subagents, and batch items in one conversation share the same `/workspace`. Model context, tool permissions, and execution threads may remain independent, but no second file sandbox is created inside a conversation.
 
 
-## The provider protocol (core/sandbox/protocol.py)
+## The provider protocol (core/workspace/sandbox/protocol.py)
 
 Every provider implements the `SandboxProvider` execution Protocol and declares `runs_on_host` explicitly (True means the process runs directly on the user's host, so commands must carry `ProcessRequest.sandbox_launch`). The provider that `SANDBOX_PROVIDER` selects also implements the read-only `SandboxAdmin` view; the two together are `OrdinarySandboxProvider`, while providers handed out by a session route only need the execution part. An internal completion API wraps the managed process protocol; script-runner transports process operations over the sidecar HTTP interface:
 
@@ -47,7 +47,7 @@ Cube's design trade-offs (the price of being remote): every language goes throug
 
 ## Agent-side tools
 
-`core/llm/tools/sandbox_tool.py` registers process and artifact tools with the agent (their `register_*` functions are invoked by `factory/tools/native.py`):
+`core/agent/tools/sandbox/bash_tool.py` registers process and artifact tools with the agent (their `register_*` functions are invoked by `factory/tools/native.py`):
 
 | Tool | Purpose |
 |---|---|
@@ -65,7 +65,7 @@ The runtime retains at most 64 process records and only evicts completed records
 
 The sandbox identity is resolved by `resolve_sandbox_session(sandbox_session_id, chat_id)`: a non-empty explicit ID wins, while a missing or empty value falls back to `chat_id`. The main agent, plan execution, batch items, and every subagent therefore use one conversation sandbox, and a child run never destroys it when it finishes.
 
-**MySpace real-time registration**: a file written under `/myspace` **is** a file in the user's My Space, and both sides must show the same state at any moment. Registration is driven by **the filesystem itself** (`core/files/spaces/`): any write or delete under the mirror directory `myspace_cache/{uid}/` is registered back into the artifact ledger, **regardless of who wrote it**.
+**MySpace real-time registration**: a file written under `/myspace` **is** a file in the user's My Space, and both sides must show the same state at any moment. Registration is driven by **the filesystem itself** (`core/workspace/files/spaces/`): any write or delete under the mirror directory `myspace_cache/{uid}/` is registered back into the artifact ledger, **regardless of who wrote it**.
 
 The earlier design had each writing tool register its own change (write / edit / file delete-move-mkdir / a before-and-after directory snapshot around `Bash`). That assumes changes can only arrive through those entry points, and they cannot: a `nohup`-ed background process writes after the command returns, sub-agents and batch runs write from another coroutine, skill CLIs write directly, and so do MCP servers. Every entry point left out shows up the same way — the file sits on the user's disk, is invisible and undeletable in the UI, and every new sandbox mounts that directory again, which is where "leftover intermediate files from the previous session" came from.
 
@@ -82,12 +82,12 @@ Registration splits by the nature of the file — it is **not** a blanket push:
 
 Other points:
 
-- **Registration attaches no chat, and pins no workspace card**: MySpace is one per-user directory that every session's sandbox mounts, so a filesystem event carries a path and no chat identity — who wrote it is simply not knowable here. Registration therefore records only the owning user (`Artifact.chat_id` stays null), and the registry never pins: a card can only be pinned by the run that wrote the file (the model calling `pin_to_workspace`, or that run's own Write / delivery guard — all through the `core.llm.runtime.workspace` ContextVar), where both "which chat" and "which file" are certain. Picking "whichever run of this user happens to be live" instead used to file one chat's output under another chat and surface it in that chat's workspace.
-- **A delivered file is one file, in the space**: cloud `pin_to_workspace` puts a new file into the space directory (the My Space root for ordinary chats, the project's linked folder for project chats) and the artifact row holds that file's own storage key (`core/files/artifacts/space_files.py`), so the card in the chat, the web file manager, online editing and the sandbox mount all open it. Its original sandbox path becomes a link to it (`core/llm/tools/deliveries.py`): editing either path edits the one file, with no second registration or pin. Commands that replace a file (`sed -i`, `mv`) turn the link back into a plain file; the end of a completed run writes the content through and links it again. Moving or renaming the file in the space takes its card along; after deleting it the card no longer opens. A taken name keeps both files, the new one as `name (1).ext`; in a team project a name already delivered is refused and the agent picks another. When the space quota is full the delivery fails and says so. A public share link keeps what was shared. Identities without a space (such as the agent API) still get the file as registered. Desktop local mode delivers references to the original files and copies nothing.
+- **Registration attaches no chat, and pins no workspace card**: MySpace is one per-user directory that every session's sandbox mounts, so a filesystem event carries a path and no chat identity — who wrote it is simply not knowable here. Registration therefore records only the owning user (`Artifact.chat_id` stays null), and the registry never pins: a card can only be pinned by the run that wrote the file (the model calling `pin_to_workspace`, or that run's own Write / delivery guard — all through the `core.agent.loop.pinned_files` ContextVar), where both "which chat" and "which file" are certain. Picking "whichever run of this user happens to be live" instead used to file one chat's output under another chat and surface it in that chat's workspace.
+- **A delivered file is one file, in the space**: cloud `pin_to_workspace` puts a new file into the space directory (the My Space root for ordinary chats, the project's linked folder for project chats) and the artifact row holds that file's own storage key (`core/workspace/files/artifacts/space_files.py`), so the card in the chat, the web file manager, online editing and the sandbox mount all open it. Its original sandbox path becomes a link to it (`core/agent/tools/sandbox/deliveries.py`): editing either path edits the one file, with no second registration or pin. Commands that replace a file (`sed -i`, `mv`) turn the link back into a plain file; the end of a completed run writes the content through and links it again. Moving or renaming the file in the space takes its card along; after deleting it the card no longer opens. A taken name keeps both files, the new one as `name (1).ext`; in a team project a name already delivered is refused and the agent picks another. When the space quota is full the delivery fails and says so. A public share link keeps what was shared. Identities without a space (such as the agent API) still get the file as registered. Desktop local mode delivers references to the original files and copies nothing.
 - **The reference point is the artifact record, not the mirror cache**: with the bind mount on, the sandbox's `/workspace/myspace/{uid}` *is* the backend's `myspace_cache/{uid}`, so "sandbox file matches mirror cache" is trivially true and can no longer mean "already registered". That mismatch used to make write-back a permanent no-op.
 - **"Newer on disk than in the ledger" is the only signal**: when the backend writes into the mirror itself (materialising a UI upload, restoring a declined change) it aligns the file's mtime to the registration time, so the watcher never mistakes the backend's own write for a fresh sandbox change — no separate "I wrote this" bookkeeping is needed.
-- **Every worker watches; a claim deduplicates**: the confirmation bar lives in the process running that chat, so the watcher has to run in every worker (the cost is inotify watches scaling as workers × directories against `fs.inotify.max_user_watches`; raise it on deployments with very many folders — exceeding it drops events **silently**); one change is still handled once, via the claim in `core.infra.ephemeral`, and preferably by the worker hosting that user's chat (only it can raise the bar).
-- **When the sandbox directory is not on this host** (`script_runner` / `cube`: the session workspace lives inside a container, or the whole sandbox is remote), `core/files/spaces/sandbox.py` copies the sandbox's current state into the mirror directory after the command, and everything downstream is identical.
+- **Every worker watches; a claim deduplicates**: the confirmation bar lives in the process running that chat, so the watcher has to run in every worker (the cost is inotify watches scaling as workers × directories against `fs.inotify.max_user_watches`; raise it on deployments with very many folders — exceeding it drops events **silently**); one change is still handled once, via the claim in `core.foundation.infra.ephemeral`, and preferably by the worker hosting that user's chat (only it can raise the bar).
+- **When the sandbox directory is not on this host** (`script_runner` / `cube`: the session workspace lives inside a container, or the whole sandbox is remote), `core/workspace/sandbox/spaces/grant_check.py` copies the sandbox's current state into the mirror directory after the command, and everything downstream is identical.
 
 ### Large artifact delivery
 
@@ -126,7 +126,7 @@ User returns → restore the session snapshot first → declare mounts again →
 - A conversation reuses container files. Each Python/JS command starts a separate process and retains no variables.
 - Every container is created with `EXECD_API_GRACE_SHUTDOWN=0s`. execd's default of 1 s holds a foreground command's stream open after it completes, which made each file write (its `chown`) and each setup command wait a full second. Events are flushed as they are written, so nothing is lost. Background status reads that get `command not found` within 2 s of launch are treated as "not started yet": execd before v1.0.22 replies before it registers the command.
 - A user-bound container can only be reused by the same user, after it is reset: leftover processes of the sandbox user are killed and everything outside mount points under `/workspace`, `$HOME`, `/tmp`, `/var/tmp` and `/dev/shm` is deleted, including execd's old command output; the layout is then rebuilt by the ownership step below. Mount points (My Space, team spaces, skills, account credentials under `$HOME`) are detected from `/proc/self/mountinfo` and never entered. If the reset fails the container is destroyed instead.
-- **Ownership is decided in one place** (`core/sandbox/ownership.py`). User code runs as ubuntu (uid 1000, the backend's appuser uid); execd's file API, setup and reset commands, Docker-created mount parents and old snapshots leave root-owned directories behind. Whenever a sandbox is handed to a session (created, restored from a snapshot, attached, or reset for reuse), one root command runs through execd before the first user command: it builds the layout (`scratch`, the home skeleton, `/myspace`, the EE team-space entry) and gives every root-owned entry under `/workspace` and `$HOME` to the sandbox user, except mount points, the parents of personal and team spaces (kept root so stray writes fail), `/workspace/.skills` and the sync baseline. The number of repaired entries is logged. It is not done in the entrypoint because execd starts first and a command could overtake it. Measured: about 20–35 ms on a new sandbox, about 30 ms for reset plus prepare, 0.1–0.2 s for a restored workspace of 50k files; no cost per command. `tests/sandbox/test_sandbox_ownership.py` rejects chown or a fixed uid outside that module.
+- **Ownership is decided in one place** (`core/workspace/sandbox/ownership.py`). User code runs as ubuntu (uid 1000, the backend's appuser uid); execd's file API, setup and reset commands, Docker-created mount parents and old snapshots leave root-owned directories behind. Whenever a sandbox is handed to a session (created, restored from a snapshot, attached, or reset for reuse), one root command runs through execd before the first user command: it builds the layout (`scratch`, the home skeleton, `/myspace`, the EE team-space entry) and gives every root-owned entry under `/workspace` and `$HOME` to the sandbox user, except mount points, the parents of personal and team spaces (kept root so stray writes fail), `/workspace/.skills` and the sync baseline. The number of repaired entries is logged. It is not done in the entrypoint because execd starts first and a command could overtake it. Measured: about 20–35 ms on a new sandbox, about 30 ms for reset plus prepare, 0.1–0.2 s for a restored workspace of 50k files; no cost per command. `tests/sandbox/test_sandbox_ownership.py` rejects chown or a fixed uid outside that module.
 - The base runtime preserves personal and skill mounts. EE adds team mounts and permission checks.
 - Nothing is prewarmed. A user's container is created on the first tool call that needs one, then reused for that user's later chats once reset. Historical jupyter setting names refer to the user-session pool; no Jupyter server starts.
 - SANDBOX_IDLE_TTL_S sets the idle snapshot threshold, default 3600 seconds. Hard server expiry adds grace for the reclaim queue, renewal skew, snapshot request and readiness wait. Each scan renews queued sessions before fairly scheduling snapshot batches.
@@ -134,7 +134,7 @@ User returns → restore the session snapshot first → declare mounts again →
 
 ## Snapshot persistence (CE / EE)
 
-Implementation: core/sandbox/providers/opensandbox/snapshots.py. Goal: stop idle sessions from squatting on Docker resources while letting users resume **with their filesystem intact**.
+Implementation: core/workspace/sandbox/providers/opensandbox/instances/snapshots.py. Goal: stop idle sessions from squatting on Docker resources while letting users resume **with their filesystem intact**.
 
 - **Park**: a background worker scans every 60 s; sessions idle beyond `SANDBOX_IDLE_TTL_S` (default 3600 s) get a snapshot (a docker commit the controller runs asynchronously under its own 180 s limit). The job is recorded in `chat_sandbox_snapshot_jobs` and the backend does not wait on a timer of its own. Each later scan reads the controller state once: on Ready, and only if the chat was not used since the snapshot started, one transaction writes the `chat_sandbox_snapshots` row (chat_id is the primary key) and drops the job, and the wiped container goes back to the idle pool. A Ready snapshot of a chat used meanwhile is discarded; a Failed or vanished one backs the chat off (5 min, doubling, capped at 1 h) while its session stays bound and renewed; a job the controller has not settled after 30 min counts as failed and frees its slot. Discarded, failed and replaced snapshots go to `sandbox_snapshot_deletions` in the same transaction and are retried every scan until the controller confirms; a refused delete never blocks the chat's next snapshot. At most 2 snapshots are in flight across the deployment, matching the controller's snapshot workers. Jobs are rows, so a restart or a new maintenance leader resumes them. **This is the only path that reclaims a chat sandbox** — a second 600 s reaper used to wipe and release without snapshotting, and being the shorter threshold it always won, so files were lost with no backup to restore from; the two are now one;
 - **Restore**: `_create_session_for` checks the DB snapshot **first** (~15–20 s restore, still faster than a fresh create), falling back to the Q2 user idle pool (~7 s warm path) only for chats with nothing to restore, and creating fresh last. The order matters — idle-pool containers are wiped clean, so handing one to a chat that has a snapshot silently drops its files. When booting from a snapshot the volumes **must be re-declared** — docker commit does not preserve mount configuration, otherwise bind mounts like `/workspace/skills/` are lost;
@@ -153,7 +153,7 @@ With `OPENSANDBOX_MYSPACE_BIND_MOUNT_ENABLED=true` (the default), User-session s
 
 ## Read-only skills mount
 
-Skills are published to object storage when they are written (see the [skill system](agent-skills.md)), and sandboxes reuse the spaces mount grants (`core/files/spaces/mounts.py::skill_grants`): the shared skill prefix is mounted read-only at `/workspace/.skills/shared` and the user's own private prefix at `/workspace/.skills/own`. `/workspace/skills` is a plain directory of links `<id> -> /workspace/.skills/{shared|own}/<id>`; before each command the links are rebuilt only when the visible skill set changed (`opensandbox/skills.py::link_skill_view`), and edits are visible live through the mounts, with no file transferred. Another user's private skills (and their `secrets.json`) are never mounted, and read-only mounts keep skills tamper-proof from inside the sandbox. K8s `sync` mode and API-key sandboxes have no mounts and still copy the local skill folders (`store/local.py`) in before execution.
+Skills are published to object storage when they are written (see the [skill system](agent-skills.md)), and sandboxes reuse the spaces mount grants (`core/workspace/sandbox/spaces/mounts.py::skill_grants`): the shared skill prefix is mounted read-only at `/workspace/.skills/shared` and the user's own private prefix at `/workspace/.skills/own`. `/workspace/skills` is a plain directory of links `<id> -> /workspace/.skills/{shared|own}/<id>`; before each command the links are rebuilt only when the visible skill set changed (`opensandbox/skills.py::link_skill_view`), and edits are visible live through the mounts, with no file transferred. Another user's private skills (and their `secrets.json`) are never mounted, and read-only mounts keep skills tamper-proof from inside the sandbox. K8s `sync` mode and API-key sandboxes have no mounts and still copy the local skill folders (`store/local.py`) in before execution.
 
 ## Offloading oversized tool results
 
@@ -188,7 +188,7 @@ fix on both execution surfaces. Updating only the cloud does not fix old clients
 ## Administrator sandbox management
 
 - **Read-only monitoring (security console)**: `features/security_console/api/config_security.py` exposes `/v1/config/security/sandbox/*` — overview, instance list, per-instance detail, snapshot list, rebuild history and effective configuration; everything goes through the providers' `admin_*` interfaces, with the UI trimmed by each provider's `admin_capabilities()` declaration (script_runner can't enumerate instances, so those columns are greyed out).
-- **Dependency rebuild (Enterprise EE)**: `features/sandbox_ops/api/admin_sandbox.py` (`/v1/admin/sandbox/*`) aggregates the pip/apt dependencies declared by all skills (`core/capabilities/skills/deps/aggregator.py`) and lets an admin trigger a sandbox image rebuild with one click: the `script-runner` / `opensandbox` targets run a local `docker compose build`, while the `cube` target rebuilds the template on the remote node over SSH and hot-swaps it (`features/sandbox_ops/rebuild.py` + `cube_template_builder`), with per-run status and logs. New skill dependencies get baked into the images without hand-editing Dockerfiles.
+- **Dependency rebuild (Enterprise EE)**: `features/sandbox_ops/api/admin_sandbox.py` (`/v1/admin/sandbox/*`) aggregates the pip/apt dependencies declared by all skills (`core/capabilities/skills/deps/aggregator.py`) and lets an admin trigger a sandbox image rebuild with one click: the `script-runner` / `opensandbox` targets run a local `docker compose build`, while the `cube` target rebuilds the template on the remote node over SSH and hot-swaps it (`features/sandbox_ops/rebuild.py` + `features/sandbox_ops/cube_template.py`), with per-run status and logs. New skill dependencies get baked into the images without hand-editing Dockerfiles.
 
 ## Key environment variables
 
@@ -217,17 +217,16 @@ Full list in the [environment variable reference](../deployment/environment-vari
 
 | Path | Description |
 |---|---|
-| `src/backend/core/sandbox/protocol.py` | Provider protocol & data contracts |
-| `src/backend/core/sandbox/factory.py` | Explicit provider selection; initialization errors propagate |
-| `src/backend/core/sandbox/providers/script_runner/provider.py` | Lightweight sandbox (CE) |
-| `src/backend/core/sandbox/providers/opensandbox/provider.py` | Shared OpenSandbox provider |
-| `src/backend/core/sandbox/providers/opensandbox/` | Sessions / snapshots / park-restore workers (EE) |
-| `src/backend/core/sandbox/providers/opensandbox/execution.py` | Execution path + idle reaper (EE) |
-| `src/backend/core/sandbox/providers/opensandbox/` | Volume builders, metadata, user pool (EE) |
-| `src/backend/core/sandbox/providers/opensandbox/pool.py` | Warm pool for sessions without a user (user sessions use `user_pool.py`) |
-| `src/backend/core/sandbox/providers/cube/provider.py` | Cube remote-MicroVM provider (EE) |
-| `src/backend/core/llm/tools/sandbox_tool.py` | Bash / write_stdin / sandbox_put_artifact / sandbox_get_artifact |
-| `src/backend/core/llm/context/offloader.py` | Overflow offloading to the session workspace |
+| `src/backend/core/workspace/sandbox/protocol.py` | Provider protocol & data contracts |
+| `src/backend/core/workspace/sandbox/factory.py` | Explicit provider selection; initialization errors propagate |
+| `src/backend/core/workspace/sandbox/providers/script_runner.py` | Lightweight sandbox (CE) |
+| `src/backend/core/workspace/sandbox/providers/opensandbox/provider.py` | Shared OpenSandbox provider |
+| `src/backend/core/workspace/sandbox/providers/opensandbox/` | Sessions / snapshots / park-restore workers (EE) |
+| `src/backend/core/workspace/sandbox/providers/opensandbox/execution.py` | Execution path + idle reaper (EE) |
+| `src/backend/core/workspace/sandbox/providers/opensandbox/` | Volume builders, metadata, user pool (EE) |
+| `src/backend/core/workspace/sandbox/providers/cube/provider.py` | Cube remote-MicroVM provider (EE) |
+| `src/backend/core/agent/tools/sandbox/bash_tool.py` | Bash / write_stdin / sandbox_put_artifact / sandbox_get_artifact |
+| `src/backend/core/agent/context/offloader.py` | Overflow offloading to the session workspace |
 | `src/backend/features/sandbox_ops/api/admin_sandbox.py` | Dependency-rebuild admin API (EE) |
 | `src/backend/features/security_console/api/config_security.py` | Security-console read-only sandbox views |
 | `src/backend/features/sandbox_ops/rebuild.py` | Image/template rebuild orchestration (EE) |
@@ -242,7 +241,7 @@ Sandboxes created before this change have no token and keep the port binding the
 ### Ownership checks during object mount recovery
 
 Sandbox creation and controller recovery share the user label defined in
-`core/sandbox/sessions/metadata.py`. The controller image copies this module at build time.
+`core/workspace/sandbox/sessions/metadata.py`. The controller image copies this module at build time.
 Product ports must retain their existing label value and rebuild the controller.
 Do not change only one side or accept another product's label to bypass ownership.
 Recovery still checks the current user, permission revision, mount scope,
@@ -289,8 +288,7 @@ over-admission cannot happen and no global lock exists. The controller performs
 Docker operations only.
 
 - A request never fails because another session is creating. Interactive
-  creations wait up to OPENSANDBOX_ADMISSION_WAIT_S on the event loop; pool
-  pre-warm never waits and never takes the last OPENSANDBOX_USER_HEADROOM slots.
+  creations wait up to OPENSANDBOX_ADMISSION_WAIT_S on the event loop.
 - The ledger is trusted only right after reconciling with the controller's
   inventory: before the first admission, at least every minute from pool
   maintenance, and — completed after the request began — before admission

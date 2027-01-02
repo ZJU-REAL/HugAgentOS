@@ -3,12 +3,12 @@ from tests.orchestration.automation_test_support import execute_queued
 
 import asyncio
 
-import core.agent_runtime.runner as runner
-import core.chat.runtime.handoff as handoff
-import core.runs.runtime as runtime
+import core.agent.turn.main_turn as runner
+import core.chat.worker.ending.handoff as handoff
+from core.runs import control
 import pytest
 from features.automation.service import AutomationService
-from core.chat.steer_queue import SteerQueue
+from core.chat.steering.queue import SteerQueue
 from orchestration.automations.automation_scheduler import AutomationScheduler
 
 pytest_plugins = ["tests.orchestration.test_automation_live_conversations"]
@@ -53,7 +53,7 @@ async def test_scheduled_outcome_follows_the_main_executor_handoff(live_env, mon
         if outcome == "complete":
             release.set()
         elif outcome == "stop":
-            await runtime.cancel_run(runs[1], user_id="owner")
+            await control.cancel_run(runs[1], user_id="owner")
         elif outcome == "shutdown":
             executing.cancel()
         if outcome == "shutdown":
@@ -68,11 +68,11 @@ async def test_scheduled_outcome_follows_the_main_executor_handoff(live_env, mon
                 assert scheduled.result_summary == "Revised final result"
             elif outcome == "shutdown":
                 assert scheduled.status == "running"
-                assert runtime.get_run(runs[1]).status == "running"
+                assert control.get_run(runs[1]).status == "running"
             else:
                 assert scheduled.status == "failed"
-                assert runtime.get_run(runs[1]).status == "cancelled"
-                assert runtime.get_active_run_for_chat(scheduled.chat_id, "owner") is None
+                assert control.get_run(runs[1]).status == "cancelled"
+                assert control.get_active_run_for_chat(scheduled.chat_id, "owner") is None
     finally:
         release.set()
         if not executing.done():

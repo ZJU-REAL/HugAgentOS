@@ -1,7 +1,7 @@
 """Agent kind on the desktop store: ``R/agents/<profile>/<agent_id>/<revision>/``."""
 
 from __future__ import annotations
-from core.db.constants import DEFAULT_AGENT_MAX_ITERS
+from core.foundation.db.constants import DEFAULT_AGENT_MAX_ITERS
 
 import json
 import logging

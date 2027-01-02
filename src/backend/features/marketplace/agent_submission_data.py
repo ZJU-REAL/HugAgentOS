@@ -5,9 +5,9 @@ import uuid
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from core.db.models import UserAgent
-from core.infra.exceptions import ResourceNotFoundError
-from core.infra.time import utc_now
+from core.foundation.db.models import UserAgent
+from core.foundation.infra.exceptions import ResourceNotFoundError
+from core.foundation.infra.time import utc_now
 from features.marketplace import agent_metadata, constants, submission_workflow as wf
 from features.marketplace.constants import DEFAULT_AGENT_CATEGORY
 from features.marketplace.models import AgentMarketSubmission

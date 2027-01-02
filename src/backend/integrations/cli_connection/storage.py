@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 from typing import Callable, Dict, Iterable, Mapping, Optional
 
-from core.config.settings import settings
+from core.foundation.config.settings import settings
 
 logger = logging.getLogger(__name__)
 
@@ -48,8 +48,8 @@ def purge_user_cache(
     log_tag: str,
 ) -> None:
     """Empty a user's credential cache directory in place (preserving bind-mount sources)."""
-    from core.sandbox.workspace.credentials import purge_credential_dir
-    from core.sandbox.workspace.identity import safe_user_id
+    from core.workspace.sandbox.credentials import purge_credential_dir
+    from core.workspace.sandbox.path_rules.paths import safe_user_id
 
     if not safe_user_id(user_id):
         return

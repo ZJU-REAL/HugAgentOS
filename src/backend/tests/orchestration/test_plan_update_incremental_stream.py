@@ -1,13 +1,13 @@
-"""stream_main 只转发工具解析好的全量清单；失败或缺清单时不推送、不落库。"""
+"""stream_turn 只转发工具解析好的全量清单；失败或缺清单时不推送、不落库。"""
 
 from __future__ import annotations
 
 from types import SimpleNamespace
 
-import core.chat.plan_progress as plan_progress
+import core.chat.plans.progress as plan_progress
 import pytest
-from core.agent_runtime.main_state import MainTurn
-from core.agent_runtime.stream_main import stream_main
+from core.agent.turn.state import MainTurn
+from core.agent.turn.streaming.turn_stream import stream_turn
 
 PLAN = {"title": "做 PPT", "steps": [
     {"title": "读方案", "status": "completed"},
@@ -40,7 +40,7 @@ def saved(monkeypatch):
 
 
 async def _drain(turn):
-    return [event async for event in stream_main(turn)]
+    return [event async for event in stream_turn(turn)]
 
 
 @pytest.mark.asyncio

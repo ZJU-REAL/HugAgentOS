@@ -5,13 +5,13 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 
-import core.agent_runtime.runner as runner
-import core.chat.plan_progress as plan_progress
+import core.agent.turn.main_turn as runner
+import core.chat.plans.progress as plan_progress
 import core.runs.events.writer as writer
-import core.chat.runtime.inflight_draft as inflight_draft
+import core.chat.worker.reply.inflight_draft as inflight_draft
 import pytest
 from agentscope.message import Msg, ToolResultBlock
-from core.db.models import ChatMessage
+from core.foundation.db.models import ChatMessage
 from core.chat.compaction.history import normalize_rows
 from tests.orchestration.conftest import patch_streaming_workflow
 from tests.orchestration.test_model_steps_pipeline import _fake, _run, _step, _stream_events
@@ -76,7 +76,7 @@ async def test_plan_bar_and_canonical_results_survive_workflow_and_persistence(
             yield item
 
     patch_streaming_workflow(
-        monkeypatch, stream_fn=stream, patch_db_session=False, patch_prepare_main=True
+        monkeypatch, stream_fn=stream, patch_db_session=False
     )
     if not persist_result:
         original_write = inflight_draft.write_row

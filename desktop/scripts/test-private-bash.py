@@ -72,7 +72,7 @@ class PrivateBashTests(unittest.TestCase):
             (root / "python").mkdir()
             (root / "native-tools.json").write_text(json.dumps({
                 "git-bash": {"path": "native/git-bash/usr/bin/bash.exe"}}))
-            runner_dir = INSTALLER.parents[2] / "src/backend/core/sandbox/runner"
+            runner_dir = INSTALLER.parents[2] / "src/backend/core/workspace/sandbox/runner"
             code = (
                 "import sys; sys.path.insert(0, sys.argv[1]); "
                 "sys.executable = sys.argv[2]; "

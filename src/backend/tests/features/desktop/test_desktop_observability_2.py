@@ -7,8 +7,8 @@ import json
 import httpx
 from sqlalchemy import delete, update
 
-from core.db.models import ChatMessage, ChatSession, UserShadow
-from core.harness.capability_errors import CloudUnavailable
+from core.foundation.db.models import ChatMessage, ChatSession, UserShadow
+from core.foundation.harness.capability_errors import CloudUnavailable
 from features.desktop.models import DesktopOutbox
 from features.desktop.observability.projection import ingest, list_records
 from features.desktop.observability.sync import DesktopSyncWorker, acknowledge, install_capture, prepare_batch

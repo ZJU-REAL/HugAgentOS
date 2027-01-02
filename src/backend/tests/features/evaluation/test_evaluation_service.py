@@ -5,11 +5,11 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from core.config.settings import settings
-from core.infra.ephemeral import LocalEphemeralState
+from core.foundation.config.settings import settings
+from core.foundation.infra.ephemeral import LocalEphemeralState
 import features.evaluation.sandbox_provider.binding as bindings
-from core.sandbox.constants import EXECD_TOKEN_ENV
-from core.sandbox.errors import SandboxError
+from core.workspace.sandbox.constants import EXECD_TOKEN_ENV
+from core.workspace.sandbox.errors import SandboxError
 from tests.sandbox.provider_test_support import fake_sandbox_manager
 from features.evaluation import sandboxes as service
 

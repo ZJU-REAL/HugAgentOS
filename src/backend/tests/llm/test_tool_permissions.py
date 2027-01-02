@@ -9,21 +9,28 @@ import pytest
 from agentscope.message import ToolResultState
 from agentscope.state import AgentState
 from agentscope.tool._response import ToolChunk, ToolResponse
-from core.llm.factory.runtime.evidence import _default_allow_builtin_tools
-from core.llm.factory.tools.definitions import ToolAssembly, function_tool
-from core.llm.tools.ontology_toolkit import OntologyFilteredToolkit
-from core.sandbox.constants import DOMAIN_LOCAL_COMMAND, DOMAIN_LOCAL_PATH, DOMAIN_MYSPACE
-from core.sandbox.permissions.dispatch_models import CURRENT_PERMISSION_TICKET, PermissionRuntime
-from core.sandbox.permissions.models import Grant, Policy
-from core.sandbox.permissions.tool_specs import (
+from core.agent.assembly.construction.middleware_stack import default_allow_builtin_tools
+from core.agent.assembly.tools.definitions import ToolAssembly, function_tool
+from core.agent.loop.toolkit import OntologyFilteredToolkit
+from core.workspace.sandbox.constants import DOMAIN_LOCAL_COMMAND, DOMAIN_LOCAL_PATH, DOMAIN_MYSPACE
+from core.workspace.sandbox.permissions.models import Grant, Policy
+from core.workspace.sandbox.permissions.tickets import (
+    CURRENT_PERMISSION_TICKET,
+    PermissionRuntime,
+    ToolPermissionSpec,
+)
+from core.workspace.sandbox.permissions.tool_specs import (
     ToolPermissionRegistry,
-    allow_tool,
     builtin_tool_permission,
     local_command_tool,
     local_path_tool,
 )
 from tests.llm.conftest import local_gate_context, make_permission_service, make_tool_call
 from tests.orchestration.hook_support import permission_adapter
+
+
+def allow_tool() -> ToolPermissionSpec:
+    return ToolPermissionSpec("allow", lambda _args, _runtime: ())
 
 
 async def brand_new_tool(value: int = 0) -> ToolChunk:
@@ -169,7 +176,7 @@ async def test_trusted_unattended_run_skips_confirmation_but_stays_confined():
     assert written.proceed is True and written.audit["decision"] == "allow_trusted_unattended"
     assert written.ticket.authorizes_path("/workspace/myspace/user-1/a.txt", "write")
 
-    with patch("core.config.local_mode.local_mode_enabled", return_value=True):
+    with patch("core.foundation.config.local_mode.local_mode_enabled", return_value=True):
         bash = await _unattended("Bash", {"command": "touch /tmp/x"})
     assert bash.proceed is True and bash.audit["decision"] == "allow_trusted_unattended"
     assert [intent.domain for intent in bash.ticket.intents] == [DOMAIN_LOCAL_COMMAND]
@@ -197,7 +204,7 @@ async def test_trusted_unattended_run_still_obeys_a_policy_denial():
 def test_only_external_channels_and_automation_default_allow_builtins(
     channel_origin, automation_run, expected
 ):
-    allowed = _default_allow_builtin_tools(
+    allowed = default_allow_builtin_tools(
         channel_origin=channel_origin, automation_run=automation_run
     )
     assert allowed is expected

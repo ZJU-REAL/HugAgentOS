@@ -1,7 +1,7 @@
 """Public build-edition probe."""
 
 from api.middleware.edition import edition_probe_payload
-from core.infra.responses import success_response
+from core.foundation.infra.responses import success_response
 from fastapi import APIRouter
 
 router = APIRouter(prefix="/v1/meta", tags=["meta"])

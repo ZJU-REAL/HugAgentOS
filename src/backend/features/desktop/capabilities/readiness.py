@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 from features.desktop.capabilities import registry, store
 from features.desktop.capabilities.dependency import Context, Inspector, allowed_model_ids, skill_definition
-from core.harness.capability_errors import CapabilityError
+from core.foundation.harness.capability_errors import CapabilityError
 from core.capabilities.constants import BUILTIN_PROFILE, LOCAL_PROFILE
 
 def context_for_user(user_id, *, available_mcp=()):

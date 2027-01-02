@@ -26,10 +26,10 @@ from agentscope.message import (
     ToolCallBlock,
     ToolResultBlock,
 )
-from core.chat.tool_log import attach_tool_result, upsert_tool_call
-from core.models.chat_models import ReasoningEchoChatFormatter
-from core.llm.context.compacting_agent import msg_to_history_dict
-from core.models.responses import ResponsesReplayFormatter
+from core.chat.messages.tool_log import attach_tool_result, upsert_tool_call
+from core.models.chat.factory import ReasoningEchoChatFormatter
+from core.agent.loop.compacting_agent import msg_to_history_dict
+from core.models.chat.responses import ResponsesReplayFormatter
 from core.models.providers import vendor_models as vm
 from PIL import Image
 
@@ -136,7 +136,7 @@ async def test_undeliverable_media_is_reported_without_aborting_the_turn(caplog)
     """线路收不下的媒体：如实回执给模型 + 记 error 日志；同一轮里能送的图照常抵达。"""
     raw = png_bytes()
     bad = image_result("call-bad", png_bytes(), media_type="video/mp4")
-    with caplog.at_level(logging.ERROR, logger="core.models.tool_result_media"):
+    with caplog.at_level(logging.ERROR, logger="core.models.chat.tool_result_media"):
         rows = await ReasoningEchoChatFormatter().format([bad, image_result("call-ok", raw)])
 
     by_call = {r["tool_call_id"]: r["content"] for r in rows if r.get("role") == "tool"}

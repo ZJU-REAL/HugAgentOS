@@ -1,9 +1,9 @@
 """Add shared defaults without replaying an edition's earlier onboarding."""
 
-from core.db.models import ContentBlock, InstalledPlugin
-from core.capabilities.plugins.management.installation import install_plugin
 from core.capabilities.constants import BUILTIN_PLUGIN_MARKET_META
-from core.harness.registry.marketplace_catalog import marketplace_catalog
+from core.capabilities.plugins.management.installation import install_plugin
+from core.foundation.db.models import ContentBlock, InstalledPlugin
+from core.foundation.harness.registry.packages import marketplace_catalog
 from sqlalchemy.orm import Session
 
 VISUALIZE_BOOTSTRAP_MARKER_ID = "visualize_plugin_bootstrap_v1"

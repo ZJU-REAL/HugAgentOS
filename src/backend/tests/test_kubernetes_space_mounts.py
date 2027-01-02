@@ -100,7 +100,7 @@ def test_disconnected_mount_is_detached_before_path_access(monkeypatch):
 
 
 def test_mount_revision_changes_when_kubernetes_mode_changes(monkeypatch):
-    from core.files.spaces.mounts import mount_revision
+    from core.workspace.sandbox.spaces.mounts import mount_revision
     monkeypatch.setenv("STORAGE_TYPE", "s3")
     monkeypatch.setenv("DEPLOY_PROFILE", "kubernetes")
     monkeypatch.setenv("HUGAGENT_SPACE_MOUNT_MODE", "csi")

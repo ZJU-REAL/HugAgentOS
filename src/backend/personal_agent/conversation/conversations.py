@@ -2,7 +2,7 @@
 import hashlib
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import defer
-from core.db.models import ChatSession, ChatMessage
+from core.foundation.db.models import ChatSession, ChatMessage
 from integrations.channels.models import ChannelConnection
 from personal_agent.models import PersonalMessageTask
 from personal_agent.constants import CHANNEL_MARKER

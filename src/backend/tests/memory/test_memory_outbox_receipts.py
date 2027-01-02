@@ -4,12 +4,12 @@ from datetime import timedelta, timezone
 import pytest
 from sqlalchemy import event
 
-from core.db.models import ChatMessage, MemoryOutbox, ProfileMemory
-from core.infra.time import as_utc
+from core.foundation.db.models import ChatMessage, MemoryOutbox, ProfileMemory
+from core.foundation.infra.time import as_utc, utc_now
 from core.memory import outbox as O
-from core.memory import profile as profile_mod
+from core.memory.profile import service as profile_mod
 from core.memory.context import MemoryContext
-from core.memory.extractors.router import ExtractorType
+from core.memory.writing.router import ExtractorType
 from core.memory.outbox import common as outbox_common
 from core.memory.outbox import jobs as outbox_jobs
 from core.memory.outbox import leases as outbox_leases
@@ -18,6 +18,7 @@ from core.memory.outbox import worker as outbox_worker
 from tests.memory.outbox_test_support import (
     _configure_db,
     claim_and_detach,
+    enqueue_candidate_job,
     enqueue_processing_settlement,
 )
 
@@ -25,16 +26,16 @@ from tests.memory.outbox_test_support import (
 @pytest.mark.asyncio
 async def test_profile_effect_receipt_preserves_written_result_after_crash(outbox_env, monkeypatch):
     factory = outbox_env()
-    monkeypatch.setattr("core.memory.profile._audit_sync_safe", lambda *_args: None)
-    monkeypatch.setattr("core.memory.profile._schedule_compact", lambda *_args: None)
+    monkeypatch.setattr("core.memory.profile.service.record_sync", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr("core.memory.profile.service._schedule_compact", lambda *_args: None)
     ctx = MemoryContext(user_id="u1", message_id="m-profile-receipt", write_enabled=True)
-    job_id = O.enqueue_candidate_job(
+    job_id = enqueue_candidate_job(
         "parent", ctx, ExtractorType.IDENTITY, {"facts": [{"field": "name", "value": "小明"}]}
     )
     row = claim_and_detach(factory, job_id, "profile-crash")
-    first_result = await outbox_jobs._process_candidate(row)
+    first_result = await outbox_jobs.process_candidate(row)
     assert first_result[0]["handle"] == "identity.name"
-    outbox_leases._release_worker_leases("profile-crash")
+    outbox_leases.release_worker_leases("profile-crash")
 
     await O.drain_outbox(max_jobs=1, worker_id="profile-restart")
 
@@ -54,7 +55,7 @@ async def test_profile_compact_replays_receipt_without_second_llm_call(
     async def no_audit(*_args, **_kwargs):
         return None
 
-    monkeypatch.setattr("core.memory.profile.audit_record", no_audit)
+    monkeypatch.setattr("core.memory.profile.service.audit_record", no_audit)
     calls = 0
 
     async def compact_llm(_content, _max_chars):
@@ -62,14 +63,14 @@ async def test_profile_compact_replays_receipt_without_second_llm_call(
         calls += 1
         return "abcdefghijk"  # Accepted by 1.1x guard, but still over max.
 
-    monkeypatch.setattr("core.memory.profile._run_compact_llm", compact_llm)
+    monkeypatch.setattr("core.memory.profile.service._run_compact_llm", compact_llm)
     with factory() as db:
         db.add(ProfileMemory(user_id="u-compact", workspace_id="default", content_md="this profile is much too long"))
         db.commit()
 
     ctx = MemoryContext(user_id="u-compact", write_enabled=True, effect_id="compact-job")
-    assert await profile_mod.compact(ctx, strict=True) is True
-    assert await profile_mod.compact(ctx, strict=True) is True
+    assert await profile_mod.compact(ctx) is True
+    assert await profile_mod.compact(ctx) is True
     assert calls == 1
 
 
@@ -93,14 +94,14 @@ def test_settlement_card_and_job_ack_are_one_transaction(outbox_env):
         "summary": {"state": "settled", "entries": [{"handle": "identity.name", "text": "小明"}]},
     }
     with pytest.raises(RuntimeError, match="simulated crash"):
-        outbox_settlement._finish_success(settlement_id, "atomic-settler", result)
+        outbox_settlement.finish_success(settlement_id, "atomic-settler", result)
     event.remove(factory.class_, "before_commit", crash_before_commit)
 
     with factory() as db:
         assert db.get(MemoryOutbox, settlement_id).status == "processing"
         assert db.query(ChatMessage).filter_by(message_id="m-card-atomic").one().extra_data["evolution"]["state"] == "empty"
 
-    assert outbox_settlement._finish_success(settlement_id, "atomic-settler", result) == "m-card-atomic"
+    assert outbox_settlement.finish_success(settlement_id, "atomic-settler", result) == "m-card-atomic"
     with factory() as db:
         assert db.get(MemoryOutbox, settlement_id).status == "succeeded"
         assert db.query(ChatMessage).filter_by(message_id="m-card-atomic").one().extra_data["evolution"] == result["summary"]
@@ -114,7 +115,7 @@ async def test_settlement_without_assistant_message_rolls_back_for_retry(outbox_
     async def fake_settlement(_row):
         return {"summary": {"state": "settled", "entries": []}}
 
-    monkeypatch.setattr(outbox_jobs, "_process_settlement", fake_settlement)
+    monkeypatch.setattr(outbox_jobs, "process_settlement", fake_settlement)
     await outbox_worker._process_claimed(settlement_id, "missing-message-worker")
 
     with factory() as db:
@@ -133,7 +134,7 @@ def test_stale_settlement_owner_cannot_overwrite_card(outbox_env):
         extra_data={"evolution": {"state": "edited", "entries": []}},
     )
     stale = {"summary": {"state": "settled", "entries": [{"text": "stale"}]}}
-    assert outbox_settlement._finish_success(settlement_id, "old-owner", stale) is None
+    assert outbox_settlement.finish_success(settlement_id, "old-owner", stale) is None
 
     with factory() as db:
         row = db.get(MemoryOutbox, settlement_id)
@@ -147,9 +148,9 @@ def test_stale_settlement_owner_cannot_overwrite_card(outbox_env):
 async def test_later_l2_effect_defers_without_spending_an_attempt(outbox_env, monkeypatch):
     factory = outbox_env()
     ctx = MemoryContext(user_id="u1", message_id="m-lane", write_enabled=True)
-    older_id = O.enqueue_candidate_job("parent-old", ctx, ExtractorType.PROCEDURAL, {"procedures": [{"rule": "older", "strength": "strong"}]})
-    later_id = O.enqueue_candidate_job("parent-new", ctx, ExtractorType.PROCEDURAL, {"procedures": [{"rule": "later", "strength": "strong"}]})
-    due = outbox_common._utcnow() + timedelta(seconds=1)
+    older_id = enqueue_candidate_job("parent-old", ctx, ExtractorType.PROCEDURAL, {"procedures": [{"rule": "older", "strength": "strong"}]})
+    later_id = enqueue_candidate_job("parent-new", ctx, ExtractorType.PROCEDURAL, {"procedures": [{"rule": "later", "strength": "strong"}]})
+    due = utc_now() + timedelta(seconds=1)
     with factory() as db:
         older = db.get(MemoryOutbox, older_id)
         older.status, older.next_attempt_at = "retry", due
@@ -163,7 +164,7 @@ async def test_later_l2_effect_defers_without_spending_an_attempt(outbox_env, mo
         return []
 
     monkeypatch.setattr(outbox_jobs, "_write_candidate", fake_write)
-    assert outbox_leases._claim_specific(later_id, "later-worker") is True
+    assert outbox_leases.claim_specific(later_id, "later-worker") is True
     await outbox_worker._process_claimed(later_id, "later-worker")
 
     assert writes == 0
@@ -193,11 +194,11 @@ async def test_a_job_behind_a_crashed_one_does_not_spin(outbox_env, monkeypatch)
     factory = outbox_env()
     ctx = MemoryContext(user_id="u1", message_id="m-crash", write_enabled=True)
     crashed, later = (
-        O.enqueue_candidate_job(rule, ctx, ExtractorType.PROCEDURAL, {"procedures": [{"rule": rule}]}) for rule in ("a", "b")
+        enqueue_candidate_job(rule, ctx, ExtractorType.PROCEDURAL, {"procedures": [{"rule": rule}]}) for rule in ("a", "b")
     )
-    assert outbox_leases._claim_specific(crashed, "crashed-worker")
-    assert outbox_leases._claim_specific(later, "later-worker")
-    before = outbox_common._utcnow()
+    assert outbox_leases.claim_specific(crashed, "crashed-worker")
+    assert outbox_leases.claim_specific(later, "later-worker")
+    before = utc_now()
     await outbox_worker._process_claimed(later, "later-worker")
     with factory() as db:
         row = db.get(MemoryOutbox, later)
@@ -208,14 +209,14 @@ async def test_a_job_behind_a_crashed_one_does_not_spin(outbox_env, monkeypatch)
 async def test_waiting_for_vectors_to_be_embedded_again_spends_no_attempt(outbox_env, monkeypatch):
     factory = outbox_env()
     ctx = MemoryContext(user_id="u1", message_id="m-rebuild", write_enabled=True)
-    job_id = O.enqueue_candidate_job("p", ctx, ExtractorType.PROCEDURAL, {"procedures": [{"rule": "r"}]})
+    job_id = enqueue_candidate_job("p", ctx, ExtractorType.PROCEDURAL, {"procedures": [{"rule": "r"}]})
 
     async def unavailable(*_args):
         raise RuntimeError("memory store unavailable")
 
     monkeypatch.setattr(outbox_jobs, "_write_candidate", unavailable)
     monkeypatch.setattr(outbox_worker, "vectors_unavailable", lambda: True)
-    assert outbox_leases._claim_specific(job_id, "w")
+    assert outbox_leases.claim_specific(job_id, "w")
     await outbox_worker._process_claimed(job_id, "w")
     with factory() as db:
         row = db.get(MemoryOutbox, job_id)
@@ -228,7 +229,7 @@ def test_the_settled_turns_text_is_not_kept_twice(outbox_env):
     with factory() as db:
         assert "user_message" in str([row.payload_json for row in db.query(MemoryOutbox)])
     result = {"items": [{"text": "secret"}], "failed": False, "summary": {"state": "settled", "entries": []}}
-    assert outbox_settlement._finish_success(settlement_id, "w", result) == "m-text"
+    assert outbox_settlement.finish_success(settlement_id, "w", result) == "m-text"
     with factory() as db:
         rows = db.query(MemoryOutbox).filter_by(message_id="m-text").all()
         assert len(rows) >= 2 and all(row.payload_json == {} and row.result_json is None for row in rows)

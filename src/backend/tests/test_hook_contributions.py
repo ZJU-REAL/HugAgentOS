@@ -1,21 +1,22 @@
 """Contributed hooks reach each assembled agent with isolated request state."""
 from types import SimpleNamespace
-from unittest.mock import MagicMock
 
 import pytest
-from core.harness.registry import register_hook_factory
-from core.harness.registry import hook_factories
-from core.harness.hooks import Decision, HookRejected, HookSpec, HookStage, Invocation
-from core.llm.factory.request import AgentRequest
-from core.llm.factory.runtime.middleware_stack import middleware_stack
-from core.sandbox.permissions.authority import ApprovalAuthority
+from core.foundation.harness.registry import register_hook_factory
+from core.foundation.harness.registry import extension_points
+from core.foundation.harness.hooks import Decision, HookRejected, HookSpec, HookStage, Invocation
+from core.agent.assembly.capability_selection import CapabilitySelection
+from core.agent.assembly.request import AgentRequest
+from core.agent.assembly.construction.middleware_stack import middleware_stack
+from core.agent.assembly.scope import AssemblyScope
+from core.agent.assembly.tools.assembled import AssembledTools
 from tests.db_support import share_session
 
 
 @pytest.mark.asyncio
 async def test_factory_hooks_reach_each_agent(db_session, monkeypatch):
     share_session(monkeypatch, db_session)
-    monkeypatch.setattr(hook_factories.registration_state(), 'factories', [])
+    monkeypatch.setattr(extension_points.registration_state(), 'hook_factories', [])
     requests, called = [], []
     def factory(request):
         requests.append(request.run_id)
@@ -27,17 +28,12 @@ async def test_factory_hooks_reach_each_agent(db_session, monkeypatch):
     register_hook_factory(factory)
     buses = []
     for run_id in ("first", "second"):
-        toolkit = MagicMock(function_tools=[], permission_specs={})
-        _, adapters, _, _ = await middleware_stack(
-            AgentRequest(run_id=run_id), _api_scope=None, _authority=ApprovalAuthority.ACCOUNT, _eval_scope=None,
-            _build_toolkit=lambda: toolkit, _interactive=True, _ontology_runtime={},
-            _plan_tool_enabled=False, _proj_scope=None, _sbx_sess=None,
-            _subagent_model_pinned=False, _tool_approval_available=False,
-            default_model=SimpleNamespace(model="test"),
-            profile=SimpleNamespace(intervention_rules=[]), tool_schemas=[], toolkit=toolkit)
-        bus = adapters[0].bus
+        runtime = await middleware_stack(
+            AgentRequest(run_id=run_id), AssemblyScope(), CapabilitySelection(),
+            AssembledTools(interactive=True), SimpleNamespace(model="test"), model_pinned=False)
+        bus = runtime.hooks.bus
         # Isolate persistent event/usage recording; execute the real hook policy.
-        from core.harness.events import EventSink
+        from core.foundation.harness.events import EventSink
         bus.event_sink = EventSink()
         bus.usage_recorder = None
         with pytest.raises(HookRejected, match="policy denied"):

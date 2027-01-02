@@ -1,18 +1,18 @@
 """Assistant feedback endpoints."""
 
 import core.chat.operations.schemas as chat_models
-import core.chat.operations.session_context as chat_session_context
-import core.auth.backend as auth_backend
+import core.chat.admission.session_context as chat_session_context
+import core.foundation.auth.backend as auth_backend
 import core.chat.context as chat_context
-import core.db.engine as db_engine
+import core.foundation.db.engine as db_engine
 import core.chat.service as chat_services_ChatService_module
-from core.chat import evaluation
-from core.harness.registry import feedback_events
-from core.auth.backend import UserContext
-from core.db.models import ChatMessage
-from core.infra.exceptions import ResourceNotFoundError
-from core.infra.logging import get_logger
-from core.infra.responses import success_response
+from core.chat.evaluation import feedback as evaluation
+from core.foundation.harness.registry import feedback_events
+from core.foundation.auth.backend import UserContext
+from core.foundation.db.models import ChatMessage
+from core.foundation.infra.exceptions import ResourceNotFoundError
+from core.foundation.infra.logging import get_logger
+from core.foundation.infra.responses import success_response
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from core.chat.constants import ADOPT, EVALUATION_COMMENT_MAX

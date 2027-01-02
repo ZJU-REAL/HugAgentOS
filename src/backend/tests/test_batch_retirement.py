@@ -2,7 +2,7 @@
 
 import sqlalchemy as sa
 
-from core.db.batch_retirement import retire_batch_execution
+from core.foundation.db.upgrades.batch_retirement import retire_batch_execution
 
 # table: (primary key, payload column, rows before, rows after); None payloads are plain id tables.
 TABLES = {

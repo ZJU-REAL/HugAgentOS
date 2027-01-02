@@ -7,23 +7,22 @@ import json
 from datetime import datetime, timedelta, timezone
 
 import api.routes.v1.chats.run_views as chat_run_views
-import core.agent_runtime.runner as runner
-import core.chat.runtime.admission as admission
-import core.chat.runtime.recovery as recovery
+import core.agent.turn.main_turn as runner
+import core.chat.worker.launch as admission
+import core.chat.worker.recovery.orphan_runs as recovery
 import core.runs.events.store as run_event_stream
 import core.runs.events.subscription as subscription
 import core.runs.events.writer as writer
 import core.runs.ownership as ownership
-import core.runs.runtime as runtime
 import core.runs.tasks as tasks
 import core.runs.watchdog as watchdog
 import fakeredis.aioredis
 import orchestration.workers.run_recovery as _run_recovery
 import pytest
-from core.auth.backend import UserContext
-from core.db.models import ChatMessage, ChatRun
+from core.foundation.auth.backend import UserContext
+from core.foundation.db.models import ChatMessage, ChatRun
 from core.runs import constants as run_constants
-from core.runs.journal import RunJournal
+from core.runs.journal.run_journal import RunJournal
 from tests.orchestration.conftest import (
     accept_chat_run,
     expire_run_lease,
@@ -80,6 +79,26 @@ async def test_public_start_follow_and_history_complete_on_durable_offsets(recov
         assert completed.status == "completed"
         assert completed.last_event_offset > offsets[-1]
         assert message.content == "public answer"
+
+
+async def test_a_long_log_is_replayed_whole_from_the_requested_offset(recovery_env, monkeypatch):
+    from core.runs.events.store import get_run_event_stream
+
+    _patch_redis(monkeypatch)
+    sessions = recovery_env
+    with sessions() as db:
+        db.add(ChatRun(run_id="long", chat_id="c1", user_id="u1", message_id="m-long", status="completed"))
+        db.commit()
+    stream = get_run_event_stream()
+    for offset in range(1, 451):
+        await stream.append("long", {"type": "content", "delta": "x", "_offset": offset})
+    await stream.append("long", {"type": run_constants.TERMINAL_TYPE, "_offset": 451})
+
+    async def follow(start):
+        return [event["_offset"] async for event in subscription.follow_run("long", from_offset=start)]
+
+    assert await asyncio.wait_for(follow(0), timeout=10) == list(range(1, 451))
+    assert await asyncio.wait_for(follow(205), timeout=10) == list(range(206, 451))
 
 
 @pytest.mark.asyncio
@@ -184,7 +203,7 @@ async def test_periodic_recovery_retries_a_lease_that_was_live_at_startup(recove
         coro.close()
         registered.set()
 
-    monkeypatch.setattr(runtime, "register_run_task", register)
+    monkeypatch.setattr(tasks, "register_run_task", register)
     monkeypatch.setattr(run_constants, "RUN_RECOVERY_INTERVAL_SEC", 0.01)
     monkeypatch.setattr(run_constants, "STALE_REAPER_INTERVAL_SEC", 60.0)
     loop_task = asyncio.create_task(_run_recovery.run_stale_reaper_loop())

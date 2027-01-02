@@ -1,5 +1,5 @@
 """Real dynamic model objects must keep their captured desktop authorization epoch."""
-from core.llm.runtime import model_cache as model_cache_module
+from core.agent.loop import model_cache as model_cache_module
 from features.desktop.bridge import identity as bridge_identity
 
 import base64
@@ -10,9 +10,9 @@ import httpx
 import pytest
 import pytest_asyncio
 
-from core.harness.capability_errors import CloudUnavailable
+from core.foundation.harness.capability_errors import CloudUnavailable
 from core.capabilities.reference import profile_id
-from core.models import chat_models
+from core.models.http_clients import loop_clients
 from core.models.config import ModelConfigService, ResolvedModelConfig
 from tests.features.desktop.capabilities._cloud_identity import signed_token
 
@@ -43,7 +43,6 @@ async def models(monkeypatch, caps_root):
     )
     monkeypatch.setattr(model_cache_module.process_state(), 'model_cache', {})
     monkeypatch.setattr(model_cache_module.process_state(), 'cached_version', -1)
-    monkeypatch.setattr(chat_models.process_state(), 'HTTP_CLIENTS', {})
     monkeypatch.setattr('core.models.context_window.resolve_model_context_window', lambda model: 8192)
     service = SimpleNamespace(version=0)
 
@@ -68,7 +67,7 @@ async def models(monkeypatch, caps_root):
     monkeypatch.setattr(ModelConfigService, "get_instance", lambda: service)
     current.update(configure=configure, service=service)
     yield current
-    for client in chat_models.process_state().HTTP_CLIENTS.values():
+    for client in loop_clients().values():
         await client.aclose()
 
 

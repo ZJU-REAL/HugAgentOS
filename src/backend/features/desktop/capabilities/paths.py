@@ -5,11 +5,11 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
-from core.capabilities.identity_rules import safe_segment
+from core.capabilities.reference import safe_segment
 from core.capabilities.constants import KIND_AGENT, KIND_PLUGIN, KIND_SKILL
 from typing import Optional
 
-from core.config.constants import CAPS_ROOT_ENV
+from core.foundation.config.constants import CAPS_ROOT_ENV
 
 _KIND_DIRS = {KIND_SKILL: "skills", KIND_PLUGIN: "plugins", KIND_AGENT: "agents"}
 
@@ -41,8 +41,8 @@ def assert_managed_path(path: Path) -> Path:
     return _assert_managed_path(path, require_root())
 
 def _assert_managed_path(path: Path, root: Path) -> Path:
-    from core.harness.capability_errors import IntegrityFailed
-    from core.infra.directory_links import is_directory_link
+    from core.foundation.harness.capability_errors import IntegrityFailed
+    from core.foundation.infra.host_os.directory_links import is_directory_link
     root = root.absolute()
     path = path.absolute()
     try:

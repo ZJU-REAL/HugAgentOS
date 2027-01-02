@@ -2,20 +2,20 @@
 
 from types import SimpleNamespace
 
-import core.agent_runtime.runner as runner
-import core.chat.runtime.worker as worker
+import core.agent.turn.main_turn as runner
+import core.chat.worker.lifecycle as worker
 import core.runs.events.writer as writer
 import fakeredis.aioredis
 import pytest
 from agentscope.message import ToolCallBlock, ToolResultState
 from agentscope.tool._response import ToolChunk
-from core.chat import steer as chat_steer_service
+from core.chat.steering import service as chat_steer_service
 from core.chat.service import ChatService
-from core.chat.steer_hook import SteeringHook
-from core.infra import change_signal
-from core.chat.steer_queue import SteerQueue
-from core.db.models import ChatMessage, ChatRun, ChatSession, ChatSteerQueueItem
-from core.runs.journal import RunJournal, RunLeaseLost
+from core.chat.steering.hook import SteeringHook
+from core.foundation.infra import change_signal
+from core.chat.steering.queue import SteerQueue
+from core.foundation.db.models import ChatMessage, ChatRun, ChatSession, ChatSteerQueueItem
+from core.runs.journal.run_journal import RunJournal, RunLeaseLost
 from tests.db_support import file_engine, session_factory, share_factory
 from tests.orchestration.conftest import (
     accept_chat_run,
@@ -24,6 +24,7 @@ from tests.orchestration.conftest import (
     stub_post_run_side_effects,
 )
 from tests.orchestration.hook_support import make_adapter
+from core.chat.worker.turn_state import TurnInput, TurnTarget
 
 
 @pytest.fixture()
@@ -41,8 +42,8 @@ def durable_steer_env(tmp_path, monkeypatch):
 
 def _patch_fake_redis(monkeypatch):
     redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
-    monkeypatch.setattr("core.infra.ephemeral.get_redis", lambda **_: redis)
-    monkeypatch.setattr("core.infra.ephemeral.redis_configured", lambda: True)
+    monkeypatch.setattr("core.foundation.infra.ephemeral.get_redis", lambda **_: redis)
+    monkeypatch.setattr("core.foundation.infra.ephemeral.redis_configured", lambda: True)
     return redis
 
 
@@ -66,12 +67,9 @@ async def _run_durable_steer_workflow(
         with sessions() as db:
             ChatService(db).add_message(chat_id="chat-1", role="user", content="原问题")
 
-    await worker._run_workflow(
-        run_id="r1", chat_id="chat-1", user_id="user-1", message_id="m1",
-        session_messages=[{"role": "user", "content": "原问题"}],
-        effective_user_message="原问题", raw_user_message="原问题",
-        context={"chat_id": "chat-1", "user_id": "user-1"},
-        model_name="test-model", journal_owner="run-owner",
+    await worker._run_turn(
+        TurnTarget(run_id="r1", chat_id="chat-1", user_id="user-1", message_id="m1"),
+        TurnInput(session_messages=[{"role": "user", "content": "原问题"}], effective_user_message="原问题", raw_user_message="原问题", context={"chat_id": "chat-1", "user_id": "user-1"}, model_name="test-model"),
     )
     return accepted
 
@@ -103,9 +101,9 @@ async def test_redis_notification_failure_happens_after_durable_accept(durable_s
         async def set(self, *_args, **_kwargs):
             raise ConnectionError("redis unavailable")
 
-    monkeypatch.setattr("core.infra.ephemeral.get_redis", lambda **_: BrokenRedis())
+    monkeypatch.setattr("core.foundation.infra.ephemeral.get_redis", lambda **_: BrokenRedis())
 
-    monkeypatch.setattr("core.infra.ephemeral.redis_configured", lambda: True)
+    monkeypatch.setattr("core.foundation.infra.ephemeral.redis_configured", lambda: True)
     accepted = await chat_steer_service.put_pending_steer("r1", {"steer_id": "db-before-redis", "message": "先写数据库"})
 
     with durable_steer_env() as db:
@@ -119,11 +117,11 @@ async def test_default_hook_reads_the_queue_once_until_a_steer_is_accepted(durab
     send no SQL after the first look; an accepted steer is claimed at the next one."""
     from sqlalchemy import event
 
-    from core.harness.hooks import DecisionKind
+    from core.foundation.harness.hooks import DecisionKind
 
     redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
-    monkeypatch.setattr("core.infra.ephemeral.get_redis", lambda **_: redis)
-    monkeypatch.setattr("core.infra.ephemeral.redis_configured", lambda: True)
+    monkeypatch.setattr("core.foundation.infra.ephemeral.get_redis", lambda **_: redis)
+    monkeypatch.setattr("core.foundation.infra.ephemeral.redis_configured", lambda: True)
     monkeypatch.setattr(change_signal, "redis_configured", lambda: False)
     engine = durable_steer_env.kw["bind"]
     statements = []

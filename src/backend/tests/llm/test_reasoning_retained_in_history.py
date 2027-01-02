@@ -4,8 +4,8 @@ Whether an endpoint accepts it back is the formatter's decision, so the Thinking
 has to reach the formatter at all.
 """
 
-from core.llm.runtime.message_compat import dict_to_msg
-from core.llm.runtime.model_steps import (
+from core.agent.context.messages.history import dict_to_msg
+from core.agent.context.model_steps import (
     assistant_row_replay,
     record_assistant_step,
     record_tool_result_step,

@@ -5,9 +5,9 @@ from sqlalchemy.orm import sessionmaker
 
 
 def test_tool_media_survives_database_upgrade_and_worker_cache_reset(tmp_path, monkeypatch):
-    from core.db.models import ToolMediaBlob
-    from core.db.edition import ce_reconcile_schema
-    from core.llm.runtime import tool_media_store as media
+    from core.foundation.db.models import ToolMediaBlob
+    from core.foundation.db.edition import ce_reconcile_schema
+    from core.agent.context import tool_media_store as media
 
     engine = create_engine(f"sqlite:///{tmp_path / 'media.db'}")
     ce_reconcile_schema(engine)

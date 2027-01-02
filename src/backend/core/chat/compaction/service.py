@@ -7,16 +7,20 @@ import logging
 import time
 from typing import Any, Dict, List, Optional
 
-from core.chat import inflight
+from core.agent.context import compaction as rules
+from core.agent.context.budget.estimation import estimate_context_budget, should_compact
 from core.chat.compaction.coordinator import CompactionCoordinator
 from core.chat.compaction.history import checkpoint_covered_answer, normalize_rows
-from core.chat.compaction.summary import _load_base_system_prompt, summarize_without_checkpoint
-from core.config import settings as config_settings
-from core.db.threads import run_db
-from core.llm.context import compaction as C
-from core.llm.context.budget import estimate_context_budget, should_compact
+from core.chat.compaction.summary import load_base_system_prompt, summarize_without_checkpoint
+from core.chat.messages import inflight
+from core.foundation.config import settings as config_settings
+from core.foundation.config.store import system_config
+from core.foundation.db.models import ChatMessage, ChatRun
+from core.foundation.db.reserved_chats import runtime_chat
+from core.foundation.db.threads import run_db
 from core.models.constants import AUTO_COMPACT_MAX_RATIO
 from core.models.context_window import resolve_model_context_window
+from core.workspace.sandbox.commands.context import append_active_completions
 
 logger = logging.getLogger(__name__)
 
@@ -25,67 +29,83 @@ _RATIO_MEMO: Optional[tuple[float, float]] = None
 _RATIO_MEMO_TTL_S = 30.0
 
 
-def _live_run_ids(chat_service: Any, rows: List[Any]) -> frozenset:
+def live_run_ids(chat_service: Any, rows: List[Any]) -> frozenset:
     """Runs referenced by in-flight markers among ``rows`` that are still live."""
-    from core.db.models import ChatRun
-
-    run_ids = {m["run_id"] for msg in rows if (m := inflight.marker(getattr(msg, "extra_data", None)))}
+    run_ids = {
+        m["run_id"] for msg in rows if (m := inflight.marker(getattr(msg, "extra_data", None)))
+    }
     if not run_ids:
         return frozenset()
     return frozenset(
-        run_id for (run_id,) in chat_service.db.query(ChatRun.run_id)
+        run_id
+        for (run_id,) in chat_service.db.query(ChatRun.run_id)
         .filter(ChatRun.run_id.in_(run_ids), ChatRun.status.in_(("pending", "running")))
         .all()
     )
 
 
-def _rows_after_seq(
-    chat_service: Any, chat_id: str, covered_seq: int, *, through_seq: Optional[int] = None, repair: bool = True
+def rows_after_seq(
+    chat_service: Any,
+    chat_id: str,
+    covered_seq: int,
+    *,
+    through_seq: Optional[int] = None,
+    repair: bool = True,
 ) -> List[Any]:
     """Fetch rows strictly after a durable sequence watermark (pass ``repair=False`` on read paths).
 
     Only what :func:`normalize_rows` reads: the display columns (``tool_calls`` repeats
     every tool's full output) would double what a long chat transfers and decodes.
     """
-    from core.db.models import ChatMessage
-
     if repair:
-        chat_service._ensure_message_sequences(chat_id)
+        chat_service.ensure_message_sequences(chat_id)
     query = chat_service.db.query(
-        ChatMessage.message_id, ChatMessage.role, ChatMessage.content,
-        ChatMessage.extra_data, ChatMessage.model_steps,
+        ChatMessage.message_id,
+        ChatMessage.role,
+        ChatMessage.content,
+        ChatMessage.extra_data,
+        ChatMessage.model_steps,
     ).filter(ChatMessage.chat_id == chat_id, ChatMessage.chat_seq > int(covered_seq))
     if through_seq is not None:
         query = query.filter(ChatMessage.chat_seq <= int(through_seq))
     return query.order_by(ChatMessage.chat_seq).all()
 
 
-def _load_history(chat_service: Any, chat_id: str, *, repair: bool = True) -> List[Dict[str, Any]]:
+def load_history(
+    chat_service: Any, chat_id: str, *, through_seq: Optional[int] = None, repair: bool = True
+) -> List[Dict[str, Any]]:
     """Checkpoint-aware history loading (no access check; internal/background use)."""
-    from core.sandbox.commands.context import append_active_completions
-
-    ckpt = chat_service.get_latest_compaction_checkpoint(chat_id) if config_settings.settings.compaction.enabled else None
-    if ckpt is None:
-        rows = _rows_after_seq(chat_service, chat_id, 0, repair=repair)
-        return append_active_completions(chat_service.db, chat_id, normalize_rows(rows, _live_run_ids(chat_service, rows)))
-    replacement: List[Dict[str, Any]] = list((getattr(ckpt, "extra_data", None) or {}).get("replacement_history") or [])
-    tail_rows = _rows_after_seq(chat_service, chat_id, chat_service._checkpoint_covered_seq(ckpt), repair=repair)
-    return append_active_completions(
-        chat_service.db, chat_id,
-        replacement + normalize_rows(
-            tail_rows, _live_run_ids(chat_service, tail_rows), covered_answer=checkpoint_covered_answer(ckpt)
-        ),
+    ckpt = (
+        chat_service.get_latest_compaction_checkpoint(chat_id)
+        if config_settings.settings.compaction.enabled
+        else None
     )
+    replacement = list((getattr(ckpt, "extra_data", None) or {}).get("replacement_history") or [])
+    rows = rows_after_seq(
+        chat_service,
+        chat_id,
+        chat_service.checkpoint_covered_seq(ckpt),
+        through_seq=through_seq,
+        repair=repair,
+    )
+    recent = normalize_rows(
+        rows, live_run_ids(chat_service, rows), covered_answer=checkpoint_covered_answer(ckpt)
+    )
+    return append_active_completions(chat_service.db, chat_id, replacement + recent)
 
 
-def load_session_history(chat_service: Any, chat_id: str, user_id: str) -> Optional[List[Dict[str, Any]]]:
+def load_session_history(
+    chat_service: Any, chat_id: str, user_id: str
+) -> Optional[List[Dict[str, Any]]]:
     """Checkpoint-aware history loading with access check (None if missing/forbidden)."""
-    from core.db.reserved_chats import runtime_chat
-
-    access = chat_service.get_runtime_session_with_access if runtime_chat(chat_id) else chat_service.get_session_with_access
+    access = (
+        chat_service.get_runtime_session_with_access
+        if runtime_chat(chat_id)
+        else chat_service.get_session_with_access
+    )
     if access(chat_id, user_id) is None:
         return None
-    return _load_history(chat_service, chat_id, repair=False)
+    return load_history(chat_service, chat_id, repair=False)
 
 
 def resolve_trigger_ratio() -> float:
@@ -103,9 +123,10 @@ def resolve_trigger_ratio() -> float:
 def _read_trigger_ratio() -> float:
     fallback = config_settings.settings.compaction.trigger_ratio
     try:
-        from core.config.store.system_config import SystemConfigService
-
-        raw = (SystemConfigService.get_instance().get("chat.compress_in_turn_ratio") or "").strip()
+        raw = (
+            system_config.SystemConfigService.get_instance().get("chat.compress_in_turn_ratio")
+            or ""
+        ).strip()
     except Exception as exc:  # noqa: BLE001
         logger.warning("[compaction] read chat.compress_in_turn_ratio failed: %s", exc)
         return fallback
@@ -122,7 +143,9 @@ def _read_trigger_ratio() -> float:
     return parsed
 
 
-def resolve_token_limit(context_window: Optional[int], *, ratio: Optional[float] = None) -> Optional[int]:
+def resolve_token_limit(
+    context_window: Optional[int], *, ratio: Optional[float] = None
+) -> Optional[int]:
     """Resolve the compaction trigger threshold in real prompt tokens."""
     cfg = config_settings.settings.compaction
     limit = cfg.token_limit if cfg.token_limit and cfg.token_limit > 0 else None
@@ -143,7 +166,7 @@ async def run_compaction(
     chat_id: str,
     history: Optional[List[Dict[str, Any]]] = None,
     *,
-    phase: C.CompactionPhase = C.CompactionPhase.POST_TURN,
+    phase: rules.CompactionPhase = rules.CompactionPhase.POST_TURN,
     budget_inputs: Optional[Dict[str, Any]] = None,
     token_limit: Optional[int] = None,
     run_id: str = "",
@@ -151,17 +174,22 @@ async def run_compaction(
 ) -> Optional[List[Dict[str, Any]]]:
     """Summarize, build replacement history, and persist a checkpoint."""
     return await CompactionCoordinator(chat_id, run_id=run_id, hook_bus=hook_bus).compact(
-        phase=phase, in_memory_history=history, budget_inputs=budget_inputs, token_limit=token_limit,
+        phase=phase,
+        in_memory_history=history,
+        budget_inputs=budget_inputs,
+        token_limit=token_limit,
     )
 
 
-async def run_mid_turn_compaction(chat_id: str, history: List[Dict[str, Any]]) -> Optional[List[Dict[str, Any]]]:
+async def run_mid_turn_compaction(
+    chat_id: str, history: List[Dict[str, Any]]
+) -> Optional[List[Dict[str, Any]]]:
     """Run compaction for a ReAct step-boundary trigger."""
     if not config_settings.settings.compaction.enabled:
         return None
     if not chat_id:
         return await summarize_without_checkpoint(history)
-    return await run_compaction(chat_id, history, phase=C.CompactionPhase.MID_TURN)
+    return await run_compaction(chat_id, history, phase=rules.CompactionPhase.MID_TURN)
 
 
 async def run_post_turn_compaction(
@@ -177,8 +205,11 @@ async def run_post_turn_compaction(
     try:
         return (
             await run_compaction(
-                chat_id, phase=C.CompactionPhase.POST_TURN,
-                budget_inputs=budget_inputs, token_limit=token_limit, run_id=run_id,
+                chat_id,
+                phase=rules.CompactionPhase.POST_TURN,
+                budget_inputs=budget_inputs,
+                token_limit=token_limit,
+                run_id=run_id,
             )
         ) is not None
     except Exception as exc:  # noqa: BLE001
@@ -204,22 +235,30 @@ async def maybe_run_pre_turn_compaction(
         if context_window is None:
             context_window = resolve_model_context_window(model_name or "")
         limit = resolve_token_limit(context_window, ratio=resolve_trigger_ratio())
-        effective_system_prompt = await run_db(_load_base_system_prompt) if system_prompt is None else system_prompt
+        effective_system_prompt = (
+            await run_db(load_base_system_prompt) if system_prompt is None else system_prompt
+        )
         budget_estimate = estimate_context_budget(
-            system_prompt=effective_system_prompt, tool_schema=tool_schema,
-            messages=history, provider_overhead_tokens=provider_overhead_tokens,
+            system_prompt=effective_system_prompt,
+            tool_schema=tool_schema,
+            messages=history,
+            provider_overhead_tokens=provider_overhead_tokens,
         )
         if not should_compact(budget_estimate["total_estimated_tokens"], limit):
             return history, False
-        logger.info("[compaction] pre-turn triggered chat=%s model=%s limit=%d", chat_id, model_name, limit)
+        logger.info(
+            "[compaction] pre-turn triggered chat=%s model=%s limit=%d", chat_id, model_name, limit
+        )
         replacement = await run_compaction(
-            chat_id, phase=C.CompactionPhase.PRE_TURN,
+            chat_id,
+            phase=rules.CompactionPhase.PRE_TURN,
             budget_inputs={
                 "system_prompt": effective_system_prompt,
                 "tool_schema": tool_schema,
                 "provider_overhead_tokens": provider_overhead_tokens,
             },
-            token_limit=limit, run_id=run_id,
+            token_limit=limit,
+            run_id=run_id,
         )
         if replacement is None:
             return history, False
@@ -230,7 +269,7 @@ async def maybe_run_pre_turn_compaction(
             if not (
                 last.get("role") in ("user", "human")
                 and last.get("content") == current.get("content")
-                and not C.is_summary_message(str(last.get("content") or ""))
+                and not rules.is_summary_message(str(last.get("content") or ""))
             ):
                 in_turn.append({"role": "user", "content": current.get("content")})
         return in_turn, True

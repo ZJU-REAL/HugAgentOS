@@ -7,11 +7,11 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
-from core.llm import factory as agent_factory
+from core.agent import assembly as agent_factory
 from features.desktop.capabilities import plugins, registry, runtime
-from core.harness.capability_errors import PermissionDenied
-from core.db.models import ChatSession, UserShadow
-from core.capabilities.plugins import runtime as plugin_loader
+from core.foundation.harness.capability_errors import PermissionDenied
+from core.foundation.db.models import ChatSession, UserShadow
+from core.capabilities.plugins import progressive_loading as plugin_loader
 from core.capabilities.manifest_protocol import entity_content_hash
 from tests.features.desktop.capabilities.test_cloud_plugin_binding_runtime import cloud_plugin, make_skill_ready
 from tests.features.desktop.capabilities._cloud_identity import install_cloud_component
@@ -148,7 +148,7 @@ async def test_actual_factory_passes_selected_full_plugin_to_prepare_and_preflig
     monkeypatch.setattr(runtime, "prepare", prepare)
     monkeypatch.setattr(runtime, "preflight", preflight)
     with pytest.raises(PreflightReached):
-        await agent_factory.create_agent_executor(
+        await agent_factory.create_agent_executor(agent_factory.AgentRequest(
             current_user_id="local-owner",
             chat_id="sticky-cloud",
             run_id="sticky-factory",
@@ -157,7 +157,7 @@ async def test_actual_factory_passes_selected_full_plugin_to_prepare_and_preflig
             enabled_kb_ids=[],
             turbo_mode=selection == "mode",
             mode_spec=mode,
-        )
+        ))
     expected = [] if selection == "unselected-mode" else [plugin.install_id]
     assert captured["prepare"] == captured["preflight"] == expected
     assert captured["report"]["ready"]

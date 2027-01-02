@@ -10,10 +10,11 @@ import time
 from fastapi.testclient import TestClient
 from features.workbench import activity
 from features.workbench.revocation_sweep import reconcile_owner
-from core.db.engine import SessionLocal
-from core.db.models import ContentBlock
-from core.db.models.plugin_resource import PluginResource
-from core.capabilities.plugins.resources import service, store
+from core.foundation.db.engine import SessionLocal
+from core.foundation.db.models import ContentBlock
+from core.foundation.db.models.plugin_resource import PluginResource
+from core.capabilities.plugin_resources.workers import service
+from core.capabilities.plugin_resources import store
 from tests.features.workbench.test_workbench_revocation_failure_http import USER, boundary, setup_workers  # noqa: F401
 
 INSTANCE_A = "closing-instance-0001"

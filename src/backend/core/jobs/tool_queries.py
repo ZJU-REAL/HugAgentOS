@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
-from core.db.models import Job
+from core.foundation.db.models import Job
+from core.jobs.constants import LIVE
 from core.jobs.store import JobService
 
 
@@ -76,7 +77,7 @@ def live_job(db, chat_id: str) -> tuple[str, str]:
     # 字段必须在 session 内取出：出了 with 块 ORM 实例就 detached，再读属性会炸
     live = (
         db.query(Job)
-        .filter(Job.chat_id == chat_id, Job.status.in_(("pending", "running")))
+        .filter(Job.chat_id == chat_id, Job.status.in_(LIVE))
         .order_by(Job.created_at.desc())
         .first()
     )

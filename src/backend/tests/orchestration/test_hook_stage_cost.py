@@ -5,11 +5,11 @@ from types import SimpleNamespace
 import pytest
 from agentscope.message import Msg, TextBlock, ToolCallBlock
 
-from core.harness.events import EventSink, thaw_value
-from core.harness.hooks import Decision, HookBus, HookSpec, HookStage
-from core.llm.context.reasoning_hooks import iteration_budget_hook
-from core.llm.context.workspace_hooks import plan_hooks, workspace_pin_hooks
-from core.llm.runtime.agentscope_hook_adapter import AgentScopeHookAdapter
+from core.foundation.harness.events import EventSink, thaw_value
+from core.foundation.harness.hooks import Decision, HookBus, HookSpec, HookStage
+from core.agent.context.additions.reasoning_hooks import iteration_budget_hook
+from core.agent.context.additions.workspace_hooks import plan_hooks, workspace_pin_hooks
+from core.agent.loop.hooks.agentscope_hook_adapter import AgentScopeHookAdapter
 
 
 def _history(n, *, plan_every=4):
@@ -72,7 +72,7 @@ async def test_context_rewrite_rebuilds_only_changed_messages():
 
 def test_job_ledger_reads_stats_with_constant_queries(memory_sessions):
     from sqlalchemy import event
-    from core.db.models import Job, JobItem, UserShadow
+    from core.foundation.db.models import Job, JobItem, UserShadow
     from core.jobs.reminder_hook import JobLedgerHook
 
     with memory_sessions() as db:

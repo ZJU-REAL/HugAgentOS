@@ -6,7 +6,7 @@ import fakeredis.aioredis
 import orchestration.loops.driver as driver
 import orchestration.loops.run as loops_run
 import pytest
-from core.db.models import AgentLoop, ChatMessage, ChatRun, ChatRunOperation
+from core.foundation.db.models import AgentLoop, ChatMessage, ChatRun, ChatRunOperation
 from features.automation.loops import LoopService
 from tests.orchestration.conftest import accept_chat_run
 from tests.orchestration.recovery_test_support import recovery_env  # noqa: F401 (fixture)

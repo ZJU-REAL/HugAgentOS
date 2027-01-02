@@ -1,7 +1,7 @@
 /**
  * 把一条 tool_result 事件归到它自己那张工具卡上。身份只有 tool_call_id：带了 id 却没找到卡片时
  * 绝不能退回按工具名找（并发跑 8 个 read_image 时会认错），返回 -1 让调用方另记一条。
- * 只有事件完全没带 id 时才按名字兜底。后端 `core/chat/tool_log.py::attach_tool_result` 同一套规矩。
+ * 只有事件完全没带 id 时才按名字兜底。后端 `core/chat/messages/tool_log.py::attach_tool_result` 同一套规矩。
  */
 
 export function normalizeToolId(value: unknown): string | undefined {
@@ -18,7 +18,7 @@ interface ToolCardLike {
 
 /**
  * 按 id 找卡片；同一个 id 有多张时认还没收口的那张：按响应重新编号的网关会让 `call_0` 既指上一轮
- * 已跑完的调用，也指这一轮的。后端 `core/chat/tool_log.py::upsert_tool_call` 同一套规矩。
+ * 已跑完的调用，也指这一轮的。后端 `core/chat/messages/tool_log.py::upsert_tool_call` 同一套规矩。
  */
 export function toolCardIndexById(cards: ToolCardLike[], toolId: string): number {
   let settled = -1;

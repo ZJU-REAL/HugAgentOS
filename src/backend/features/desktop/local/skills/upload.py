@@ -7,7 +7,7 @@ from features.desktop.capabilities import store
 from core.capabilities import archive as archive
 from core.capabilities.constants import INVENTORY_NAME, LOCAL_PROFILE, SKILL_MD_NAME
 from core.capabilities.skills.binary_files import encode_upload
-from core.capabilities.plugins.management.package import serialized
+from core.capabilities.plugins.management.package_snapshot import serialized
 from features.desktop.local.skills.service import _owned
 
 @serialized

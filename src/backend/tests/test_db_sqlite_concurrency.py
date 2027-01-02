@@ -2,7 +2,7 @@
 缺省回滚日志下，一个开着的读事务就能挡住写；WAL 下读写互不阻塞。"""
 
 import pytest
-from core.db.engine import apply_sqlite_concurrency_pragmas
+from core.foundation.db.engine import apply_sqlite_concurrency_pragmas
 from sqlalchemy import create_engine, text
 
 

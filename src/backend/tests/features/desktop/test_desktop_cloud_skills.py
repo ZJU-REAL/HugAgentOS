@@ -10,9 +10,10 @@ import pytest
 from core.capabilities.constants import KIND_SKILL
 from core.capabilities.manifest_protocol import CapabilityManifestError, skill_content_hash, token_subject, validate_skill_manifest
 from core.capabilities.reference import profile_id
-from core.capabilities.skills import config as skill_config
-from core.capabilities.skills.loader import MultiSourceSkillLoader
-from core.infra import directory_links as junction
+from core.capabilities.skills import local_folders
+from core.capabilities.skills.loading import loader as skill_loader
+from core.capabilities.skills.loading.loader import MultiSourceSkillLoader
+from core.foundation.infra.host_os import directory_links as junction
 from features.desktop.bridge import gateway as bridge_gateway
 from features.desktop.bridge import identity as bridge_identity
 from features.desktop.bridge import skills as cloud_skills
@@ -70,7 +71,7 @@ def dirs(tmp_path, monkeypatch):
     builtin = tmp_path / "builtin"
     (builtin / "ppt-design").mkdir(parents=True)
     (builtin / "ppt-design" / "SKILL.md").write_text(_skill_md("ppt-design", "old"))
-    monkeypatch.setattr(skill_config, "_builtin_skills_dir", lambda: builtin)
+    monkeypatch.setattr(skill_loader, "builtin_root", lambda: builtin)
     monkeypatch.setattr(skill_paths, "builtin_dir", lambda: builtin)
     bridge_identity.reset_for_tests()
     monkeypatch.setattr("features.desktop.auth.bridge.bridge_enabled", lambda: True)
@@ -124,13 +125,13 @@ def test_prepare_publishes_revision_and_links_view(dirs, monkeypatch):
     comp = store.get(KIND_SKILL, _PROFILE, "market-x", inst.resolved_revision)
     assert (comp.path / "scripts" / "a.py").read_text() == "print()"
 
-    view = skill_config.sync_user_skill_view("local-user")
+    view = local_folders.sync_user_skill_view("local-user")
     link = view / "market-x"
     assert junction.is_directory_link(link)
     assert junction.read_directory_link(link) == comp.path.resolve()
     assert (link / "SKILL.md").read_text().startswith("---")
     # 共享目录（设备视图）不含账号私有安装，且没有任何真实拷贝
-    shared = skill_config.get_sandbox_skills_dir()
+    shared = local_folders.get_sandbox_skills_dir()
     assert not (shared / "market-x").exists()
     assert junction.is_directory_link(shared / "ppt-design")
     assert _downloaded_ids(fake) == ["market-x"]
@@ -147,7 +148,7 @@ def test_prepare_rejects_tampered_bundle(dirs, monkeypatch):
 def test_cloud_copy_wins_over_builtin_and_builtin_returns_when_removed(dirs, monkeypatch):
     _cloud(monkeypatch, {"ppt-design": {"SKILL.md": _skill_md("ppt-design", "cloud")}})
     cloud_skills.sync_blocking(_STATE)
-    view = skill_config.sync_user_skill_view("u")
+    view = local_folders.sync_user_skill_view("u")
     assert "cloud" in (view / "ppt-design" / "SKILL.md").read_text()
     res = skills.last_resolution("u")
     assert res.reasons["ppt-design"] == "account_unique"
@@ -158,14 +159,13 @@ def test_cloud_copy_wins_over_builtin_and_builtin_returns_when_removed(dirs, mon
     assert registry.list_installations(kind=KIND_SKILL, profile_id=_PROFILE) == []
     assert len(store.revisions(KIND_SKILL, _PROFILE, "ppt-design")) == 1
     assert "cloud" in store.revisions(KIND_SKILL, _PROFILE, "ppt-design")[0].entry_file.read_text()
-    view = skill_config.sync_user_skill_view("u")
+    view = local_folders.sync_user_skill_view("u")
     assert "old" in (view / "ppt-design" / "SKILL.md").read_text()
 
 
 def test_loader_serves_the_resolved_source_and_follows_the_preference(dirs, monkeypatch):
     def load():
-        sources = [s for s in skill_config.get_default_skill_sources() if s.name != "admin"]
-        monkeypatch.setattr("core.capabilities.skills.loader.get_enabled_skill_sources", lambda: sources)
+        monkeypatch.setattr(skill_loader.DatabaseBackend, "list_skill_files", lambda self: [])
         loader = MultiSourceSkillLoader()
         return loader, loader.load_all_metadata()
 
@@ -193,7 +193,7 @@ def test_ready_skill_auto_updates_on_new_cloud_content(dirs, monkeypatch):
     assert _downloaded_ids(fake) == ["market-x"]
     assert {c.revision for c in store.revisions(KIND_SKILL, _PROFILE, "market-x")} == {r1, inst.resolved_revision}
     assert "v1" in store.get(KIND_SKILL, _PROFILE, "market-x", r1).entry_file.read_text()
-    view = skill_config.sync_user_skill_view("u")
+    view = local_folders.sync_user_skill_view("u")
     assert "v2" in (view / "market-x" / "SKILL.md").read_text()
 
 
@@ -239,7 +239,7 @@ def test_account_switch_keeps_files_isolated_per_profile(dirs, monkeypatch):
     cloud_skills.on_account_switch()
     _cloud(monkeypatch, {})
     cloud_skills.sync_blocking(other)
-    view = skill_config.sync_user_skill_view("u2-local")
+    view = local_folders.sync_user_skill_view("u2-local")
     assert not (view / "my-private").exists()
     assert store.revisions(KIND_SKILL, _PROFILE, "my-private")  # A 的文件留在 A 的 profile
     assert cloud_skills.status()["installed_count"] == 0

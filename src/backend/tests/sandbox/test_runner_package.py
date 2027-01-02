@@ -43,17 +43,17 @@ def test_packaged_runner_starts_and_executes_without_backend_dependencies(tmp_pa
     command = json.loads(
         next(line[4:] for line in dockerfile.splitlines() if line.startswith("CMD "))
     )
-    assert command[3] == "core.sandbox.runner.server:app"
+    assert command[3] == "core.workspace.sandbox.runner.server:app"
     probe = subprocess.run(
         [
             sys.executable,
             "-I",
             "-c",
             "import sys; sys.path.insert(0, sys.argv[1]); "
-            "from core.sandbox.runner import server; "
-            "assert 'core.config.settings' not in sys.modules; "
+            "from core.workspace.sandbox.runner import server; "
+            "assert 'core.foundation.config.settings' not in sys.modules; "
             "assert 'sqlalchemy' not in sys.modules; "
-            "assert 'core.sandbox.factory' not in sys.modules",
+            "assert 'core.workspace.sandbox.factory' not in sys.modules",
             str(source),
         ],
         capture_output=True,

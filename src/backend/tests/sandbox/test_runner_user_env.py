@@ -7,7 +7,7 @@ import subprocess
 
 import pytest
 
-from core.sandbox.runner import user_env
+from core.workspace.sandbox.runner import user_env
 
 
 def test_login_output_ignores_profile_noise_before_the_marker():

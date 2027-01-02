@@ -1,6 +1,6 @@
 """Take over a durable invocation without creating another run record."""
 import asyncio
-from core.db import engine as db_engine
+from core.foundation.db import engine as db_engine
 from features.automation.models import ScheduledTaskRun
 from features.automation.runs import AutomationRunRepository
 from features.automation.service import AutomationService

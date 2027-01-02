@@ -26,13 +26,14 @@ import os
 from typing import Literal, Optional
 from urllib.parse import quote
 
-from core.auth.backend import UserContext, get_current_user
-from core.auth.edition import ProjectAccess, require_project_access
-from core.config.local_mode import local_mode_enabled
-from core.db.engine import get_db
-from core.infra.responses import created_response, success_response
-from core.projects.files import ProjectFileService
-from core.projects.edition import ProjectService
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.auth.edition import ProjectAccess, require_project_access
+from core.foundation.config.local_mode import local_mode_enabled
+from core.foundation.db.engine import get_db
+from core.foundation.infra.responses import created_response, success_response
+from core.workspace.projects.capacity import capacity_limit, capacity_used
+from core.workspace.projects.files import ProjectFileService
+from core.workspace.projects.edition import ProjectService
 from fastapi import (
     APIRouter,
     BackgroundTasks,
@@ -73,7 +74,7 @@ def create_project(
     """创建项目（kind=personal|local）。可指定已有挂钩文件夹，否则后端在根目录新建同名文件夹。"""
     svc = ProjectService(db)
     user_id = str(user.user_id)
-    from core.projects.environment.service import ProjectEnvironmentService
+    from core.workspace.projects.environment.service import ProjectEnvironmentService
 
     environment_service = ProjectEnvironmentService(db)
     environment = environment_service.validate(
@@ -121,7 +122,7 @@ def resolve_local_project(
     """
     if not local_mode_enabled():
         raise HTTPException(status_code=404, detail="Not Found")
-    from core.projects.local_resolve import resolve_local_project as operation
+    from core.workspace.projects.local_resolve import resolve_local_project as operation
 
     data = operation(
         db, ProjectService(db), str(user.user_id), body.path, create=body.create, name=body.name
@@ -217,13 +218,13 @@ def list_project_files(
     给出 ``limit`` 时只返回一页（见 ``page_project_files``），资料栏边滚动边加载；
     不给时保持原来的全量列表。
     """
-    from core.projects.files import page_project_files
+    from core.workspace.projects.files import page_project_files
 
     def paged(items: list[dict], extra: dict) -> dict:
         return {**page_project_files(items, folder=folder, query=q, offset=offset, limit=limit), **extra}
 
     if access.project.kind == "local":
-        from core.sandbox.workspace.mounts import list_local_files
+        from core.workspace.sandbox.path_rules.local_projects import list_local_files
 
         local = (access.project.extra_data or {}).get("local") or {}
         pid = access.project.project_id
@@ -256,8 +257,8 @@ def list_project_files(
         data=paged(
             listing.items,
             {
-                "capacity_used": pf_svc.capacity_used(access.project, listing.items),
-                "capacity_limit": pf_svc.capacity_limit(),
+                "capacity_used": capacity_used(db, access.project, listing.items),
+                "capacity_limit": capacity_limit(),
             },
         )
     )
@@ -323,7 +324,7 @@ def read_project_source(
     access: ProjectAccess = Depends(require_project_access("view")),
     db: Session = Depends(get_db),
 ):
-    from core.projects.source import ProjectSourceService
+    from core.workspace.projects.source import ProjectSourceService
 
     return success_response(
         data=ProjectSourceService(db).read(access.project.project_id, access.user_id, path)
@@ -335,7 +336,7 @@ def write_project_source(
     access: ProjectAccess = Depends(require_project_access("edit")),
     db: Session = Depends(get_db),
 ):
-    from core.projects.source import ProjectSourceService
+    from core.workspace.projects.source import ProjectSourceService
 
     data = ProjectSourceService(db).write_files(
         access.project.project_id,
@@ -358,7 +359,7 @@ def upload_project_file(
     if not contents:
         raise HTTPException(status_code=400, detail="文件内容为空")
     # Same per-file cap as the user's other uploads; unset = none.
-    from core.auth.capabilities import enforce_upload_limit
+    from core.foundation.auth.capabilities import enforce_upload_limit
     enforce_upload_limit(db, access.user_id, "my_space_upload_limit_mb", len(contents), "项目")
     data = ProjectFileService(db).upload(
         access.project,

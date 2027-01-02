@@ -8,9 +8,9 @@ Trigger; see ReplyStream.groups.
 """
 from sqlalchemy import select
 
-from core.db.engine import SessionLocal
-from core.db.models import ChatMessage
-from core.db.repository.chat import ChatMessageRepository
+from core.foundation.db.engine import SessionLocal
+from core.foundation.db.models import ChatMessage
+from core.foundation.db.repository.chat import ChatMessageRepository
 from personal_agent.conversation.router import kinds
 from personal_agent.conversation.service import count_messages
 from personal_agent.tasks.task_threads import StreamRecord

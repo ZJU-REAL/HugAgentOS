@@ -6,9 +6,9 @@ from dataclasses import dataclass, field
 from typing import Any, Iterator, Optional
 
 import requests
-from core.db import engine as db_engine
-from core.infra.exceptions import StorageError
-from core.models import embedding
+from core.foundation.db import engine as db_engine
+from core.foundation.infra.exceptions import StorageError
+from core.models.retrieval import embedding
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from features.knowledge import enrichment, index_queue, kb_assets, kb_parser, kb_vector, vector_client, vector_indexing

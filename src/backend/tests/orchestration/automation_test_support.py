@@ -1,6 +1,6 @@
 """Exercise the scheduler through durable acceptance, not a private executor."""
 import asyncio
-from core.db import engine
+from core.foundation.db import engine
 from features.automation.service import AutomationService
 
 

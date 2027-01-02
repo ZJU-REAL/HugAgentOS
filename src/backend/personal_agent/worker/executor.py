@@ -7,7 +7,7 @@ Worker session (``activation``). While the Assignment runs, every step:
   steering hook takes them as one batch at the next reasoning boundary), or wakes an
   idle session with all of them merged into one activation;
 * waits while core still has work for the session: a live run, or a background
-  command whose completion core delivers itself (``commands/delivery``);
+  command whose completion core delivers itself (``chat/worker/command_wakeup``);
 * retries a transient failure with backoff (§6.5), and stops background commands
   that outlive ``BACKGROUND_LIMIT_S`` (§6.3);
 * otherwise settles the task from the Worker's last Report (``settle``).
@@ -26,11 +26,11 @@ from dataclasses import dataclass, field
 from sqlalchemy import or_, select
 from sqlalchemy.orm import defer
 
-from core.db.engine import SessionLocal
-from core.db.models import ChatMessage, ChatRun
-from core.db.models.command import CommandTask
-from core.db.threads import run_db, run_in_session
-from core.infra import change_signal
+from core.foundation.db.engine import SessionLocal
+from core.foundation.db.models import ChatMessage, ChatRun
+from core.foundation.db.models.command import CommandTask
+from core.foundation.db.threads import run_db, run_in_session
+from core.foundation.infra import change_signal
 from core.runs.constants import LIVE_STATUSES
 from personal_agent import access
 from personal_agent.computer import computer_wait
@@ -39,7 +39,7 @@ from personal_agent.models import PersonalAgent, PersonalAssignment, PersonalWor
 from personal_agent.conversation.router.scheduler import owner_lock
 from personal_agent.scheduling import proactive_guard, proactive_tasks
 from personal_agent.worker import activation, inputs, settle
-from core.sandbox.constants import COMMAND_LIVE_STATUSES
+from core.workspace.sandbox.constants import COMMAND_LIVE_STATUSES
 from personal_agent.constants import (
     ACTIVATION_RETRY_NOTE, BACKGROUND_LIMIT_S, COMPUTER_APPROVAL_KINDS, HANDOVER_STATUSES, INPUTS_BATCH,
     PROACTIVE_INTERRUPTED_NOTE, PROACTIVE_REVOKED_NOTE, TASK_TERMINAL_STATUSES, TASKS_SIGNAL,
@@ -329,7 +329,7 @@ class Executor:
 
     async def activate(self, asg_id, note=None):
         """Admit and start one activation; a run that became live meanwhile gets the input as a steer."""
-        from core.chat.sequencer import ChatBusyError
+        from core.chat.admission.sequencer import ChatBusyError
         from personal_agent.tasks.attachments import stage_inputs
         act = await run_in_session(activation.plan, asg_id, self.identity, note)
         if act is None: return
@@ -417,7 +417,7 @@ class Executor:
             return found("wake")
         commands = commands_of(db, asg.chat_id)
         if any(c["notice"] in _NOTICE_OPEN for c in commands):
-            # Core wakes the session with the completion (commands/delivery.prepare).
+            # Core wakes the session with the completion (chat/worker/command_wakeup.prepare).
             return found("wait")
         running = [c for c in commands if c["status"] in COMMAND_LIVE_STATUSES]
         if running and not settle.hands_over(task, asg):
@@ -537,8 +537,8 @@ class Executor:
 
     async def steer(self, s):
         """``steer`` delivery: every unread update goes into the live run, consumed together at its next boundary."""
-        from core.chat.steer import put_pending_steer
-        from core.chat.steer_queue import SteerQueueConflict
+        from core.chat.steering.service import put_pending_steer
+        from core.chat.steering.queue import SteerQueueConflict
         from personal_agent.tasks.attachments import stage_inputs
         attachments = await stage_inputs(s.task_id, s.user_id, s.box, s.artifact_ids) if s.artifact_ids else ""
         delivered = []
@@ -566,16 +566,16 @@ class Executor:
     async def halt(self, s):
         """The task was stopped by the user: cancel its live run and its commands."""
         if s.run_id:
-            from core.runs.runtime import cancel_run
+            from core.runs.control import cancel_run
             with suppress(Exception):
                 await cancel_run(s.run_id, user_id=s.user_id)
         await self.cancel_commands(s)
 
     async def cancel_commands(self, s):
-        from core.llm.ports import command_execution
+        from core.workspace.sandbox.commands import runtime as commands
         for command in s.commands:
             try:
-                await command_execution().cancel(command["task_id"], s.user_id, s.box)
+                await commands.runtime.cancel(command["task_id"], s.user_id, s.box)
             except Exception as exc:
                 log.warning("Personal task command stop failed (%s)", type(exc).__name__)
 

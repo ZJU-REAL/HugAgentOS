@@ -1,6 +1,6 @@
 """A stand-in user center for the browser fixtures that run a real server with AUTH_MODE=remote."""
 
-import core.auth.backend as backend
+import core.foundation.auth.login.account_identity as account_identity
 
 
 def install_user_center_stub(app, *, anonymous_as: str | None = None) -> None:
@@ -15,7 +15,7 @@ def install_user_center_stub(app, *, anonymous_as: str | None = None) -> None:
             "user_center_id": token, "username": token, "email": None, "avatar_url": None,
         }, False
 
-    backend.verify_bearer = verify
+    account_identity.verify_bearer = verify
     if anonymous_as:
         app.add_middleware(_DefaultBearer, token=anonymous_as)
 

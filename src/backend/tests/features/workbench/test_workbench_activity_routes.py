@@ -14,7 +14,7 @@ from tests.features.workbench.workbench_plugin_support import (
 
 def install(client, db_session, declare):
     from api.routes.v1.plugins import router
-    from core.db.models import UserShadow
+    from core.foundation.db.models import UserShadow
 
     client.app.include_router(router)
     db_session.add(
@@ -112,7 +112,9 @@ def test_module_scope_cannot_be_forged(client, plugin):
     assert client.post(path, json={"binding": binding, "moduleId": "another"}).status_code == 403
 
 
-def test_concurrent_badge_storm_has_a_durable_shared_budget(client, plugin, db_session, monkeypatch):
+def test_concurrent_badge_storm_has_a_durable_shared_budget(
+    client, plugin, db_session, monkeypatch
+):
     from concurrent.futures import ThreadPoolExecutor
 
     path, _, _ = plugin
@@ -148,8 +150,8 @@ def test_dismissal_does_not_reset_user_notification_budget(client, plugin):
 def test_subpage_background_uses_owned_server_module_and_rejects_forgery(
     client, db_session, monkeypatch
 ):
-    from core.capabilities.plugins.resources.crypto import encrypt_secret
-    from core.db.models.plugin_resource import PluginResource
+    from core.capabilities.plugin_resources.crypto import encrypt_secret
+    from core.foundation.db.models.plugin_resource import PluginResource
 
     monkeypatch.setenv("PLUGIN_RESOURCE_SECRET_KEY", "isolated-subpage-test-key")
 

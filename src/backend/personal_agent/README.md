@@ -33,7 +33,7 @@ authenticated users; EE additionally applies its account capability policy.
   both also look every 5 s for what no commit announces (an expired lease, a restored permission).
 - models.py: the shared tables, registered even with the runtime module off.
 - constants.py: every constant read by more than one module (stdlib imports only). The
-  PERSONAL_AGENT_* environment variables are read in core/config/personal_agent_settings.py.
+  PERSONAL_AGENT_* environment variables are read in core/foundation/config/personal_agent_settings.py.
 
 HTTP routers call the domain services. Model tools use the same services. Session
 operations reuse core/chat/operations; neither path calls HTTP route
@@ -121,7 +121,7 @@ locked FOR NO KEY UPDATE, so adding a row that references them never waits. No
 upload or model call runs while a row is locked. Reading and writing workspace
 files does (Dreaming, the memory migration, the proactive guard); the claim
 loops pass over an owner whose row is held.
-Coroutines reach the database only through `core.db.threads`.
+Coroutines reach the database only through `core.foundation.db.threads`.
 `tests/personal_agent/test_lock_order_postgres.py` checks the order on a
 throwaway PostgreSQL named by PA_LOCKS_TEST_DATABASE_URL.
 

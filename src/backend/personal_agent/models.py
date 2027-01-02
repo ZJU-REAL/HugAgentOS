@@ -1,8 +1,8 @@
 """Persistent identities and work items; execution details stay in ChatRun."""
 from sqlalchemy import Column, String, Text, Integer, Float, JSON, ForeignKey, UniqueConstraint, Index, event, text
-from core.db.engine import Base
-from core.db.utc_datetime import UTCDateTime
-from core.infra.time import utc_now
+from core.foundation.db.engine import Base
+from core.foundation.db.utc_datetime import UTCDateTime
+from core.foundation.infra.time import utc_now
 from personal_agent.constants import TASK_TITLE_MAX_CHARS
 
 class PersonalAgent(Base):
@@ -182,7 +182,7 @@ class PersonalFrontTurn(Base):
     finished_at = Column(UTCDateTime(timezone=True))
     __table_args__ = (
         Index("ix_pa_front_turn_agent", "agent_id", "status"),
-        # Polled by the router; see core.db.polling_indexes.
+        # Polled by the router; see core.foundation.db.upgrades.polling_indexes.
         Index("ix_pa_front_turn_live", "agent_id",
               postgresql_where=text("status = 'running'")).ddl_if(dialect="postgresql"),
     )

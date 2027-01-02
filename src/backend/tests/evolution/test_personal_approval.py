@@ -2,9 +2,9 @@
 
 import pytest
 
-from core.db.models.evolution import EvolutionCandidate, EvolutionEpisode, EvolutionRelease
-from core.evolution.cycle import activation as activation_module
-from core.evolution.profiles import personal_review
+from core.foundation.db.models.evolution import EvolutionCandidate, EvolutionEpisode, EvolutionRelease
+from core.evolution.release import activation as activation_module
+from core.evolution.release import personal_review
 
 
 def _episodes(db, count: int, user: str = "alice", prefix: str = "e") -> list[str]:
@@ -136,7 +136,7 @@ def test_the_pending_list_is_the_authorisation_source(db, monkeypatch):
         called.update(candidate_id=candidate_id, approver=approver, owner=owner_user_id)
         return {"skill_id": "evo-x", "tools": ["a", "b"]}
 
-    monkeypatch.setattr(activation_module, "materialise_skill_candidate", fake_materialise)
+    monkeypatch.setattr(personal_review, "materialise_skill_candidate", fake_materialise)
     result = personal_review.approve_for_user("c1", "alice")
     assert (called["owner"], called["approver"], result["scope"]) == ("alice", "user:alice", "personal")
 

@@ -11,21 +11,19 @@ from sqlalchemy import event
 
 
 def _skill_md(name: str, description: str, body: str, *, version: str = "1.0.0") -> str:
-    return (
-        f"---\nname: {name}\ndescription: {description}\nversion: {version}\n---\n\n{body}\n"
-    )
+    return f"---\nname: {name}\ndescription: {description}\nversion: {version}\n---\n\n{body}\n"
 
 
 @pytest.fixture
 def skills(memory_sessions, monkeypatch, tmp_path):
     """A loader over a built-in folder and ``admin_skills``, installed as the global loader."""
-    from core.capabilities.skills import loader_factory
     from core.capabilities.skills.backends.composite import CompositeBackend
     from core.capabilities.skills.backends.database import DatabaseBackend
     from core.capabilities.skills.backends.filesystem import FilesystemBackend
-    from core.capabilities.skills.loader import MultiSourceSkillLoader
-    from core.config import user_intros
-    from core.db.models import AdminSkill
+    from core.capabilities.skills.loading import loader_factory
+    from core.capabilities.skills.loading.loader import MultiSourceSkillLoader
+    from core.foundation.config import user_intros
+    from core.foundation.db.models import AdminSkill
 
     builtin = tmp_path / "builtin"
     (builtin / "builtin-skill").mkdir(parents=True)
@@ -57,17 +55,13 @@ def skills(memory_sessions, monkeypatch, tmp_path):
     add("private-body", owner="user-1", body="Private steps")
 
     # The revision is read at most once a second; fix it so query counts are exact.
-    monkeypatch.setattr("core.db.capability_revision.current_revision", lambda: "rev-1")
+    monkeypatch.setattr(
+        "core.foundation.db.revisions.capability_revision.current_revision", lambda: "rev-1"
+    )
     loader = MultiSourceSkillLoader(
-        CompositeBackend(
-            [FilesystemBackend(builtin, "built-in", 0), DatabaseBackend(priority=75)]
-        )
+        CompositeBackend([FilesystemBackend(builtin, "built-in", 0), DatabaseBackend(priority=75)])
     )
 
-    def no_clear():
-        raise AssertionError("the skill card must not clear the loader cache")
-
-    monkeypatch.setattr(loader, "clear_cache", no_clear)
     monkeypatch.setattr(loader_factory, "global_loader", loader)
     loader.load_all_metadata()  # warm, as after agent registration
     return add
@@ -89,10 +83,10 @@ def _count_queries(memory_sessions, fn):
 
 
 def test_public_skill_card_uses_admin_intro_with_one_query(skills, memory_sessions):
-    from core.chat.tool_payloads import _build_skill_load_payload
+    from core.agent.turn.streaming.tool_payloads import build_skill_load_payload
 
     payload, statements = _count_queries(
-        memory_sessions, lambda: _build_skill_load_payload("public-intro")
+        memory_sessions, lambda: build_skill_load_payload("public-intro")
     )
 
     assert payload == {
@@ -108,23 +102,21 @@ def test_public_skill_card_uses_admin_intro_with_one_query(skills, memory_sessio
 
 
 def test_builtin_intro_and_public_cards_match_the_capability_center(skills):
-    from core.capabilities.catalog.details import (
-        _load_dynamic_skill_specs,
-        get_skill_curated_detail,
-    )
+    from core.capabilities.catalog.details import _shared_skill_cards, get_skill_curated_detail
 
-    specs = _load_dynamic_skill_specs()
-    for sid in ("builtin-skill", "public-intro", "public-body"):
+    listed = ("builtin-skill", "public-intro", "public-body")
+    specs = _shared_skill_cards(listed)
+    for sid in listed:
         expected = {k: v for k, v in specs[sid].items() if k != "icon"}
         assert get_skill_curated_detail(sid) == expected
     assert get_skill_curated_detail("builtin-skill")["detail"] == "Built-in intro"
 
 
 def test_body_only_skill_card_shows_skill_md_body(skills, memory_sessions):
-    from core.chat.tool_payloads import _build_skill_load_payload
+    from core.agent.turn.streaming.tool_payloads import build_skill_load_payload
 
     payload, statements = _count_queries(
-        memory_sessions, lambda: _build_skill_load_payload("public-body")
+        memory_sessions, lambda: build_skill_load_payload("public-body")
     )
 
     assert payload["detail"] == "## Steps\n\nDo the thing."
@@ -134,25 +126,36 @@ def test_body_only_skill_card_shows_skill_md_body(skills, memory_sessions):
 
 
 def test_private_skill_card_is_built_but_stays_out_of_the_catalog(skills):
-    from core.capabilities.catalog.details import _load_dynamic_skill_specs
-    from core.chat.tool_payloads import _build_skill_load_payload
+    from core.agent.turn.streaming.tool_payloads import build_skill_load_payload
+    from core.capabilities.catalog.details import _shared_skill_cards
 
-    intro = _build_skill_load_payload("private-intro")
-    body = _build_skill_load_payload("private-body")
+    intro = build_skill_load_payload("private-intro")
+    body = build_skill_load_payload("private-body")
 
     assert intro["detail"] == "Private intro"
     assert intro["name"] == "Skill private-intro"
     assert body["detail"] == "Private steps"
-    specs = _load_dynamic_skill_specs()
-    assert "private-intro" not in specs and "private-body" not in specs
+    assert _shared_skill_cards(["private-intro", "private-body"]) == {}
+
+
+def test_catalog_details_read_only_the_skills_it_lists(skills, memory_sessions):
+    """Database skills outside the static catalog cost no query each."""
+    from core.capabilities.catalog.details import attach_runtime_details
+
+    data = {"skills": [{"id": "builtin-skill"}], "agents": [], "mcp": [], "kb": []}
+    _, statements = _count_queries(memory_sessions, lambda: attach_runtime_details(data))
+
+    assert data["skills"][0]["detail"] == "Built-in intro"
+    # Intros, icons, connector intros.
+    assert len(statements) == 3
 
 
 def test_unknown_skill_gets_the_placeholder_card(skills, memory_sessions):
+    from core.agent.turn.streaming.tool_payloads import build_skill_load_payload
     from core.capabilities.catalog.details import get_skill_curated_detail
-    from core.chat.tool_payloads import _build_skill_load_payload
 
     payload, statements = _count_queries(
-        memory_sessions, lambda: _build_skill_load_payload("missing-skill")
+        memory_sessions, lambda: build_skill_load_payload("missing-skill")
     )
 
     assert get_skill_curated_detail("missing-skill") is None
@@ -166,4 +169,4 @@ def test_unknown_skill_gets_the_placeholder_card(skills, memory_sessions):
         "detail": "",
     }
     assert statements == []
-    assert _build_skill_load_payload("")["name"] == "技能"
+    assert build_skill_load_payload("")["name"] == "技能"

@@ -11,7 +11,7 @@ import time
 import pytest
 from core.runs.events.writer import EventOffsets
 from core.runs.constants import CANCEL_VISIBILITY_SEC, OFFSET_RESERVATION
-from core.runs.journal import RunLeaseLost
+from core.runs.journal.run_journal import RunLeaseLost
 
 
 class CountingJournal:

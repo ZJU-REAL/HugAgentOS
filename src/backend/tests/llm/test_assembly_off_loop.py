@@ -1,22 +1,24 @@
 """Assembly phases do their blocking reads in worker threads, not on the event loop."""
 
 import asyncio
-import logging
 import threading
 import time
 from dataclasses import dataclass, field
-from types import SimpleNamespace
+
 
 import pytest
 
-from core.harness.registry import execution_account, run_capabilities
-from core.llm.factory.models import RequiredCapabilities, StickyCapabilities
-from core.llm.factory.request import AgentRequest
-from core.llm.factory.selection import capabilities as factory_capabilities
-from core.llm.factory.selection import sticky_capabilities as sticky_phase
-from core.llm.factory.turn_inputs import TurnInputs
-
-LOG = logging.getLogger(__name__)
+from core.foundation.harness.registry import run_capabilities, host_identity
+from core.agent.assembly.capability_selection import (
+    CapabilitySelection,
+    ModeBindings,
+    RequiredCapabilities,
+)
+from core.agent.assembly.request import AgentRequest
+from core.agent.assembly.scope import AssemblyScope
+from core.agent.assembly.selection import capabilities as factory_capabilities
+from core.agent.assembly.selection import sticky_capabilities as sticky_phase
+from core.agent.assembly.turn_inputs import TurnInputs
 
 
 @dataclass
@@ -29,22 +31,14 @@ class _Agent:
 
 async def resolve_sticky(request, inputs=None, required=None, *, manual_invoke=True):
     """Run the sticky-capability phase; return its result and the event loop's thread."""
-    (sticky,) = await sticky_phase.sticky_capabilities(
-        request,
-        inputs or TurnInputs(),
-        _elapsed=lambda: "",
-        _eval_scope=None,
-        _log=LOG,
-        _mode_manual_invoke=manual_invoke,
-        _note_unavailable=lambda message: None,
-        required=required or RequiredCapabilities(),
-        sticky=StickyCapabilities(),
-    )
-    return sticky, threading.get_ident()
+    selection = CapabilitySelection(mode=ModeBindings(manual_invoke=manual_invoke))
+    scope = AssemblyScope(required=required or RequiredCapabilities())
+    await sticky_phase.sticky_capabilities(request, inputs or TurnInputs(), scope, selection)
+    return selection.sticky, threading.get_ident()
 
 
 def test_desktop_subagent_skill_download_does_not_stall_the_loop(monkeypatch):
-    from core.llm.factory.selection import subagent_bindings as phase
+    from core.agent.assembly.selection import subagent_bindings as phase
 
     threads = []
 
@@ -55,8 +49,7 @@ def test_desktop_subagent_skill_download_does_not_stall_the_loop(monkeypatch):
     monkeypatch.setattr(run_capabilities, "has_run_capabilities", lambda: True)
     monkeypatch.setattr(run_capabilities, "ensure_cloud_ready", slow_download)
     monkeypatch.setattr(run_capabilities, "filter_available_names", lambda names, user_id: ["kept"])
-    monkeypatch.setattr(execution_account, "current_local_user_id", lambda: "owner")
-    monkeypatch.setattr(phase.prompt_config, "load_prompt_config", lambda: SimpleNamespace())
+    monkeypatch.setattr(host_identity, "current_local_user_id", lambda: "owner")
     request = AgentRequest(
         current_user_id="owner",
         user_agent=_Agent(skill_ids=["kept", "missing"]),
@@ -64,7 +57,7 @@ def test_desktop_subagent_skill_download_does_not_stall_the_loop(monkeypatch):
 
     async def run():
         task = asyncio.create_task(
-            phase.subagent_bindings(request, _api_scope=None, _elapsed=lambda: "", _log=LOG)
+            phase.subagent_bindings(request, AssemblyScope(), CapabilitySelection())
         )
         ticks = 0
         while not task.done():
@@ -136,10 +129,10 @@ def test_ambient_defaults_for_explicit_selections_resolve_off_the_loop(monkeypat
 
 
 def test_frozen_project_settings_are_not_read_again(monkeypatch, memory_sessions):
-    from core.db.models import Project, UserShadow
-    from core.llm.runtime import project_environment
-    from core.projects.constants import ENVIRONMENT_FIELDS
-    from core.projects.environment.service import ProjectEnvironmentService
+    from core.foundation.db.models import Project, UserShadow
+    from core.agent.assembly.selection import project_environment
+    from core.workspace.projects.constants import ENVIRONMENT_FIELDS
+    from core.workspace.projects.environment.service import ProjectEnvironmentService
 
     with memory_sessions() as db:
         db.add(UserShadow(user_id="owner", username="Owner"))
@@ -149,7 +142,7 @@ def test_frozen_project_settings_are_not_read_again(monkeypatch, memory_sessions
     graph = {field: {} for field in ENVIRONMENT_FIELDS}
     graph["skill_ids"] = {"s": {}}
     monkeypatch.setattr(
-        "core.projects.environment_resources.environment_resources", lambda db, user: graph
+        "core.workspace.projects.environment.resources.environment_resources", lambda db, user: graph
     )
     reads = []
     real_read = ProjectEnvironmentService.read

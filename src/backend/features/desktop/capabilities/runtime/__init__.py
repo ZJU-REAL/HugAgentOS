@@ -7,7 +7,7 @@ from features.desktop.capabilities.runtime.state import (
     PreparedRun, frozen_loader, get, rebuild, record_tool_scope, require_root_tool_scope, save, validate,
     view_for_execution,
 )
-from core.harness.registry.capability_runtime import child_scope
+from core.foundation.harness.registry.capability_runtime import child_scope
 
 __all__ = [
     "child_scope",

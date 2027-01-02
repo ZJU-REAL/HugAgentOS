@@ -4,12 +4,13 @@ from contextlib import contextmanager
 
 import core.chat.compaction.service as compaction
 import pytest
+from core.agent.constants import CONTEXT_USAGE_SCHEMA_VERSION
 from core.chat.compaction.usage_projection import get_chat_context_state
 from core.chat.service import ChatService
-from core.db.models import ChatMessage, ChatRun, ChatSession, UserShadow
-from core.llm.constants import CONTEXT_USAGE_SCHEMA_VERSION
-from core.runs import runtime
+from core.foundation.db.models import ChatMessage, ChatRun, ChatSession, UserShadow
+from core.runs import control
 from sqlalchemy import event
+from tests.run_support import add_checkpoint
 
 
 @pytest.fixture
@@ -49,7 +50,7 @@ def test_model_history_does_not_load_the_display_cards(chat):
             db, "m", tool_calls=[{"tool_id": "t", "result": "长"}], thinking=[{"content": "想"}]
         )
         with _selected(chat) as statements:
-            history = compaction._load_history(ChatService(db), "c", repair=False)
+            history = compaction.load_history(ChatService(db), "c", repair=False)
     assert history == [{"role": "assistant", "content": [{"type": "text", "text": "a"}]}]
     messages = [s for s in statements if "chat_messages.model_steps" in s]
     assert messages and not any("tool_calls" in s or "thinking" in s for s in messages)
@@ -100,15 +101,13 @@ def test_context_usage_is_the_latest_turns_and_nothing_else_is_read(chat):
 
 @pytest.mark.parametrize("legacy_state", [False, True])
 def test_the_compaction_notice_is_shown_once(chat, legacy_state):
-    from core.db.models import ChatCompactionState
+    from core.foundation.db.models import ChatCompactionState
 
     with chat() as db:
         service = ChatService(db)
         assert compaction.pop_compaction_notice(service, "c") is False
         _answer(db, "m")
-        service.add_compaction_checkpoint(
-            "c", summary_text="s", replacement_history=[{"role": "user"}]
-        )
+        add_checkpoint(service, "c", summary_text="s", replacement_history=[{"role": "user"}])
         if legacy_state:
             db.query(ChatCompactionState).delete()
             db.commit()
@@ -138,7 +137,7 @@ def test_the_sidebar_poll_reads_the_run_kind_not_the_request(chat):
             )
         db.commit()
     with _selected(chat) as statements:
-        live, recent = runtime.list_active_runs_for_user("u", 3600)
+        live, recent = control.list_active_runs_for_user("u", 3600)
     assert [(run.run_id, run.chat_id, run.status, run.started_at) for run in live] == [
         ("live", "c", "running", None)
     ]
@@ -147,8 +146,8 @@ def test_the_sidebar_poll_reads_the_run_kind_not_the_request(chat):
 
 
 def test_a_plan_list_loads_all_steps_in_one_read(chat):
-    from core.chat.plans import PlanService
-    from core.db.models import Plan, PlanStep
+    from core.chat.plans.service import PlanService
+    from core.foundation.db.models import Plan, PlanStep
 
     with chat() as db:
         for n in range(4):
@@ -164,7 +163,7 @@ def test_a_plan_list_loads_all_steps_in_one_read(chat):
 
 def test_file_references_are_listed_without_their_extracted_text(chat, monkeypatch):
     from core.chat.context import collect_historical_attachments
-    from core.db.models import Artifact
+    from core.foundation.db.models import Artifact
 
     with chat() as db:
         db.add(

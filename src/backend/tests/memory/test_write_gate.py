@@ -8,8 +8,9 @@ quarantines it for inspection.
 """
 
 import pytest
-from core.memory.extractors import gate as G
-from core.memory.extractors.router import ExtractorType
+from core.memory.writing import gate as G
+from core.memory.writing.router import ExtractorType
+from core.memory.writing.trajectory import RecentTrajectory
 
 CANDIDATES = {ExtractorType.PROCEDURAL, ExtractorType.PREFERENCE}
 
@@ -44,7 +45,7 @@ async def test_the_gate_only_narrows_the_candidates(monkeypatch, reply, approved
     [
         (
             "你把链接下载到沙盒再交付",
-            {"recent_trajectory": "失败 → 用户改法 → 成功", "verified_correction": True},
+            {"trajectory": RecentTrajectory("失败 → 用户改法 → 成功", verified_correction=True)},
             {ExtractorType.PROCEDURAL},
         ),
         ("请记住我以后都要简洁回答", {}, CANDIDATES),

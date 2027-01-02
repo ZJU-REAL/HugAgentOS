@@ -9,8 +9,8 @@ from datetime import datetime
 
 from sqlalchemy import and_, or_, select
 
-from core.db.models import ChatMessage
-from core.infra.time import as_utc
+from core.foundation.db.models import ChatMessage
+from core.foundation.infra.time import as_utc
 from personal_agent.memory import snapshots, state as memory_state
 from personal_agent.memory.dreaming import render, runs
 from personal_agent.workspace import files

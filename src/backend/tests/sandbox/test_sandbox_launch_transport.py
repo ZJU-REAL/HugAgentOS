@@ -12,20 +12,20 @@ import os
 import sys
 
 import pytest
-from core.sandbox.oslayer import SandboxLaunch
-from core.sandbox.permissions.os_gate import (
+from core.workspace.sandbox.oslayer import SandboxLaunch
+from core.workspace.sandbox.permissions.os_gate import (
     LocalAccessDecision,
     build_context,
     build_policy,
     confine,
     protected_read_paths,
 )
-from core.sandbox.runner import server
+from core.workspace.sandbox.runner import process_api, server
 from tests.sandbox.confinement_support import needs_confinement
 from tests.sandbox.runner_client import run_spawn
 
 
-def _wire(writable, readable=(), denied=()) -> server.SandboxLaunch:
+def _wire(writable, readable=(), denied=()) -> process_api.SandboxLaunch:
     """What the sidecar receives for a policy decided in the backend."""
     decision = LocalAccessDecision(
         approval_mode="ask",
@@ -33,7 +33,7 @@ def _wire(writable, readable=(), denied=()) -> server.SandboxLaunch:
         readable_roots=tuple(map(str, readable)),
         denied_paths=denied,
     )
-    return server.SandboxLaunch(**confine(build_policy(decision), build_context()).to_json())
+    return process_api.SandboxLaunch(**confine(build_policy(decision), build_context()).to_json())
 
 
 def _spawn(cmd: list[str], cwd, wire) -> dict:
@@ -53,8 +53,8 @@ def test_a_launch_round_trips_through_the_wire_model():
     launch = SandboxLaunch(
         backend="bwrap", argv_prefix=("bwrap", "--unshare-net", "--"), env={"TMPDIR": "/scratch"}
     )
-    assert set(launch.to_json()) == set(server.SandboxLaunch.model_fields)
-    wire = server.SandboxLaunch(**launch.to_json())
+    assert set(launch.to_json()) == set(process_api.SandboxLaunch.model_fields)
+    wire = process_api.SandboxLaunch(**launch.to_json())
     assert (wire.backend, tuple(wire.argv_prefix)) == (launch.backend, launch.argv_prefix)
     assert (wire.env, wire.spawn_plan) == (dict(launch.env), None)
 
@@ -63,7 +63,7 @@ def test_a_launch_round_trips_through_the_wire_model():
 @pytest.mark.parametrize("confined", [False, True])
 def test_the_runner_spawns_with_the_prefix_and_env_it_was_given(tmp_path, confined):
     script = _script(tmp_path / "probe.sh", 'echo "$PREFIX:$OVERLAY:${PATH:+safe-env-kept}"')
-    launch = server.SandboxLaunch(
+    launch = process_api.SandboxLaunch(
         backend="test", argv_prefix=["env", "PREFIX=prefix"], env={"OVERLAY": "overlay"}
     )
     result = _spawn(["bash", script], tmp_path, launch if confined else None)
@@ -102,7 +102,7 @@ def test_the_runner_really_confines_a_command_end_to_end(monkeypatch, tmp_path):
 
 @pytest.fixture
 def git_bash(monkeypatch):
-    from core.sandbox.runner.runtime_tools import windows_tool_path_entries
+    from core.workspace.sandbox.runner.runtime_tools import windows_tool_path_entries
 
     if sys.platform != "win32" or server._BASH_EXECUTABLE is None:
         pytest.skip("真机验证需要 Windows 与 Git Bash")

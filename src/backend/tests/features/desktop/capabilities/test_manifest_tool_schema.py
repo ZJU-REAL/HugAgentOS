@@ -7,8 +7,8 @@ a site retried the same parameterless call until the run was cancelled.
 from __future__ import annotations
 
 
-from core.capabilities.mcp.tool_schema import has_usable_schema
-from core.llm.tools.cloud_manifest import manifest_tools
+from core.capabilities.mcp.tool_metadata import has_usable_schema
+from core.agent.mcp.gateway.cloud_manifest import manifest_tools
 from core.capabilities.plugins.management.components import merge_tool_metadata as _merge_tool_metadata
 
 REAL_SCHEMA = {

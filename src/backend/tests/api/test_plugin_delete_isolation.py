@@ -2,7 +2,7 @@
 
 from fastapi.testclient import TestClient
 from api.routes.v1 import plugins
-from core.infra.exceptions import ResourceNotFoundError
+from core.foundation.infra.exceptions import ResourceNotFoundError
 from fastapi.responses import JSONResponse
 from tests.http_support import make_api_app, make_user
 

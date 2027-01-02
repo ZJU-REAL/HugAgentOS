@@ -2,11 +2,11 @@
 
 from types import SimpleNamespace
 
-import core.runs.runtime as runtime
 import pytest
 from api.routes.v1 import chat_runs
 from core.chat.operations import commands
-from core.auth.backend import UserContext
+from core.foundation.auth.backend import UserContext
+from core.runs import control
 from fastapi import HTTPException
 
 
@@ -35,7 +35,7 @@ async def test_followup_request_reaches_durable_adapter(monkeypatch):
             "status": "accepted",
         }
 
-    monkeypatch.setattr(runtime, "get_run", lambda _run_id: run)
+    monkeypatch.setattr(control, "get_run", lambda _run_id: run)
     monkeypatch.setattr(commands, "put_pending_steer", accept)
 
     result = await chat_runs.steer_chat_run(
@@ -66,7 +66,7 @@ async def test_followup_request_reaches_durable_adapter(monkeypatch):
 async def test_queue_status_query_is_owner_scoped(monkeypatch):
     items = [{"queue_id": "queue-1", "status": "claimed"}]
     run = SimpleNamespace(run_id="run-1", user_id="user-1")
-    monkeypatch.setattr(runtime, "get_run", lambda _run_id: run)
+    monkeypatch.setattr(control, "get_run", lambda _run_id: run)
     monkeypatch.setattr(chat_runs, "list_run_steers", lambda _run_id: items)
 
     result = await chat_runs.list_chat_run_steers("run-1", _user())

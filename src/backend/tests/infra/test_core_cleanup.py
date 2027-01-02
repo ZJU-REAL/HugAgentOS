@@ -1,9 +1,8 @@
 """Behavioral contracts for shared lifecycle operations."""
 
 import pytest
-
-from core.db.models import Artifact, UserShadow
-from core.db.repository.artifact import ArtifactRepository
+from core.foundation.db.models import Artifact, UserShadow
+from core.foundation.db.repository.artifact import ArtifactRepository
 
 
 def test_owned_deletion_retains_other_users_files_and_is_idempotent(db_session):
@@ -35,7 +34,10 @@ def test_owned_deletion_retains_other_users_files_and_is_idempotent(db_session):
 
 
 def test_circuit_snapshot_reports_only_supplied_live_breakers():
-    from core.infra.circuit_breaker import CircuitBreaker, snapshot_circuit_breakers
+    from core.foundation.infra.concurrency.circuit_breaker import (
+        CircuitBreaker,
+        snapshot_circuit_breakers,
+    )
 
     breaker = CircuitBreaker("actual-store", failure_threshold=1, timeout=60)
 
@@ -72,7 +74,10 @@ def test_runtime_operation_modules_import_without_order_dependency(module):
 
 @pytest.mark.asyncio
 async def test_decorated_async_callable_counts_failure():
-    from core.infra.circuit_breaker import CircuitBreaker, CircuitBreakerOpenError
+    from core.foundation.infra.concurrency.circuit_breaker import (
+        CircuitBreaker,
+        CircuitBreakerOpenError,
+    )
 
     class Store:
         async def __call__(self):

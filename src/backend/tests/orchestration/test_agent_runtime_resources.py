@@ -2,7 +2,7 @@
 import asyncio
 from types import SimpleNamespace
 import pytest
-from core.llm.runtime.streaming import StreamingAgent
+from core.agent.loop.streaming.streaming_agent import StreamingAgent
 
 @pytest.mark.asyncio
 async def test_shutdown_releases_all_resources_when_producer_cancelled():

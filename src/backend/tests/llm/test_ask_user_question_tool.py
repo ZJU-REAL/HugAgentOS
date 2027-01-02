@@ -2,8 +2,8 @@
 
 import pytest
 from agentscope.tool import Toolkit
-from core.llm.factory.tools.definitions import ToolAssembly
-from core.llm.tools import ask_user_question_tool as tool_module
+from core.agent.assembly.tools.definitions import ToolAssembly
+from core.agent.tools import ask_user_question_tool as tool_module
 from tests.llm.conftest import FakeToolkit, tool_payload
 
 

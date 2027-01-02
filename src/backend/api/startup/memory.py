@@ -1,7 +1,7 @@
 """Application lifecycle operations."""
 
-from core.config.settings import settings
-from core.infra.logging import get_logger
+from core.foundation.config.settings import settings
+from core.foundation.infra.logging import get_logger
 
 logger = get_logger(__name__)
 
@@ -40,9 +40,9 @@ async def _startup_memory_outbox_worker():
         global _memory_outbox_worker
         _memory_outbox_worker = MemoryOutboxWorker()
         await _memory_outbox_worker.start()
-        from core.infra import runtime_state
+        from core.foundation.infra.concurrency import background
 
-        runtime_state.register("memory_outbox_worker", _memory_outbox_worker)
+        background.register_worker("memory_outbox_worker", _memory_outbox_worker)
         logger.info("[startup] memory outbox worker started")
     except Exception as exc:
         logger.warning("[startup] memory outbox worker failed to start: %s", exc)
@@ -87,11 +87,11 @@ async def _startup_warmup_memory():
         return
     import asyncio
 
-    from core.infra.background import spawn
+    from core.foundation.infra.concurrency.background import spawn
 
     async def _warmup() -> None:
         try:
-            from core.memory.service import get_memory  # type: ignore[attr-defined]
+            from core.memory.vector.client import get_memory
 
             # Thread-safe lazy loading: the first call opens the Milvus + Neo4j connections.
             instance = await asyncio.to_thread(get_memory)

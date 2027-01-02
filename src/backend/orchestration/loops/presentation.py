@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from core.infra.logging import get_logger
+from core.foundation.infra.logging import get_logger
 from orchestration.loops.constants import LOOP_STATUS_ZH
 
 logger = get_logger(__name__)

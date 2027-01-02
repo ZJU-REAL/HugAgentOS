@@ -9,7 +9,7 @@ OpenSandbox 基础执行、会话文件、个人空间与快照属于 CE 和 EE 
 沙箱遵循一个统一边界：**`session_id`（对话中即 `chat_id`）是唯一隔离键**。不同会话使用不同沙箱；同一会话的主智能体、内置子智能体、用户自建子智能体和批量项共享同一个 `/workspace`。智能体的模型上下文、工具权限和执行线程仍可独立，但不会再在会话内部创建第二个文件沙箱。
 
 
-## Provider 协议（core/sandbox/protocol.py）
+## Provider 协议（core/workspace/sandbox/protocol.py）
 
 所有 provider 实现 `SandboxProvider` 执行协议，并显式声明 `runs_on_host`（True 表示直接在用户宿主机上起进程，命令必须带 `ProcessRequest.sandbox_launch`）。`SANDBOX_PROVIDER` 选中的 provider 还要实现只读的 `SandboxAdmin` 管理视图，两者合起来是 `OrdinarySandboxProvider`；会话路由分发的 provider 只需实现执行部分。内部完成入口封装底层进程协议；script-runner 通过 sidecar HTTP 接口执行进程操作：
 
@@ -47,7 +47,7 @@ Cube 的设计取舍（远端节点版的代价）：所有语言统一走"写�
 
 ## Agent 侧工具
 
-`core/llm/tools/sandbox_tool.py` 向智能体注册命令与产物工具（`factory/tools/native.py` 调用各 `register_*`）：
+`core/agent/tools/sandbox/bash_tool.py` 向智能体注册命令与产物工具（`factory/tools/native.py` 调用各 `register_*`）：
 
 | 工具 | 作用 |
 |---|---|
@@ -67,7 +67,7 @@ Cube 的设计取舍（远端节点版的代价）：所有语言统一走"写�
 
 沙箱会话标识由 `resolve_sandbox_session(sandbox_session_id, chat_id)` 解析：非空显式 ID 优先，未传或传空值时统一回落到 `chat_id`。主智能体、计划执行、批量项和所有子智能体因此使用同一个会话沙箱；子智能体结束时不会销毁它。
 
-**MySpace 实时登记**：写在 `/myspace` 下的文件**就是**用户「我的空间」里的文件，两侧任何时刻看到的都应是同一份状态。登记由**文件系统本身**驱动（`core/files/spaces/`）：镜像目录 `myspace_cache/{uid}/` 里发生任何写入或删除，都被登记回 artifact 账本，**不区分是谁写的**。
+**MySpace 实时登记**：写在 `/myspace` 下的文件**就是**用户「我的空间」里的文件，两侧任何时刻看到的都应是同一份状态。登记由**文件系统本身**驱动（`core/workspace/files/spaces/`）：镜像目录 `myspace_cache/{uid}/` 里发生任何写入或删除，都被登记回 artifact 账本，**不区分是谁写的**。
 
 早先的做法是让会写文件的工具各自登记（write / edit / 文件增删改 / `Bash` 前后拍目录快照）。这套写法的前提是"改动只可能从这几个口子进来"，而这个前提不成立：`nohup` 起的后台进程在命令返回之后才写文件，子智能体和批量任务在另一条协程里写，技能里的 CLI 直接写，MCP 服务端也写。每多一个入口就要多补一处登记，漏掉的那一处的表现是——文件躺在用户网盘的磁盘上，界面上看不见也删不掉，而每个新建沙箱都会把这份目录挂进来，成了"上个会话的残留中间文件"。
 
@@ -84,12 +84,12 @@ Cube 的设计取舍（远端节点版的代价）：所有语言统一走"写�
 
 其它要点：
 
-- **登记不挂会话、也不挂产物卡片**：「我的空间」是用户级的一份目录，每个会话的沙箱都挂着它，文件事件里只有路径、没有会话身份——谁写的，这里无从得知。所以登记只记到用户名下（`Artifact.chat_id` 为空），产物区的文件卡片则完全不由登记器挂：卡片只能由**写文件的那一轮自己**挂（模型调 `pin_to_workspace`，或那一轮里的 Write/交付兜底，都走 `core.llm.runtime.workspace` 的 ContextVar），那里"哪个会话、哪个文件"都是确定的。曾经拿"这个用户当下随便哪个在跑的会话"顶上，结果是另一个会话写的文件被记到了这个会话名下，还在它的产物区里多出一张卡片。
-- **交付的文件只有一份，就在空间里**：云端 `pin_to_workspace` 把新文件放进空间目录（普通会话是「我的空间」根目录，项目会话是项目绑定的文件夹），artifact 行直接保存这个空间文件的存储键（`core/files/artifacts/space_files.py`），对话里的卡片、网页文件管理、在线编辑和沙箱挂载打开的都是它。沙箱里的原路径换成指向它的链接（`core/llm/tools/deliveries.py`），所以改哪个路径都是改这一份，不需要重新登记或再次 pin。`sed -i`、`mv` 这类“替换文件”的命令会把链接变回普通文件，本轮正常结束时的收尾会把内容写回并重新建立链接。在空间里移动或改名，卡片跟着走；删除后卡片打不开。重名时保留两份，新文件命名为 `name (1).ext`；团队项目里已有同名交付时会报错，由智能体改名。空间配额已满时交付失败并说明原因。公开分享链接保留分享时的内容。没有空间的身份（如智能体 API）仍交付登记时保存的文件。桌面本机模式只交付原文件引用，不复制。
+- **登记不挂会话、也不挂产物卡片**：「我的空间」是用户级的一份目录，每个会话的沙箱都挂着它，文件事件里只有路径、没有会话身份——谁写的，这里无从得知。所以登记只记到用户名下（`Artifact.chat_id` 为空），产物区的文件卡片则完全不由登记器挂：卡片只能由**写文件的那一轮自己**挂（模型调 `pin_to_workspace`，或那一轮里的 Write/交付兜底，都走 `core.agent.loop.pinned_files` 的 ContextVar），那里"哪个会话、哪个文件"都是确定的。曾经拿"这个用户当下随便哪个在跑的会话"顶上，结果是另一个会话写的文件被记到了这个会话名下，还在它的产物区里多出一张卡片。
+- **交付的文件只有一份，就在空间里**：云端 `pin_to_workspace` 把新文件放进空间目录（普通会话是「我的空间」根目录，项目会话是项目绑定的文件夹），artifact 行直接保存这个空间文件的存储键（`core/workspace/files/artifacts/space_files.py`），对话里的卡片、网页文件管理、在线编辑和沙箱挂载打开的都是它。沙箱里的原路径换成指向它的链接（`core/agent/tools/sandbox/deliveries.py`），所以改哪个路径都是改这一份，不需要重新登记或再次 pin。`sed -i`、`mv` 这类“替换文件”的命令会把链接变回普通文件，本轮正常结束时的收尾会把内容写回并重新建立链接。在空间里移动或改名，卡片跟着走；删除后卡片打不开。重名时保留两份，新文件命名为 `name (1).ext`；团队项目里已有同名交付时会报错，由智能体改名。空间配额已满时交付失败并说明原因。公开分享链接保留分享时的内容。没有空间的身份（如智能体 API）仍交付登记时保存的文件。桌面本机模式只交付原文件引用，不复制。
 - **判定基准是 artifact 记录，不是镜像缓存**：开了 bind mount 后沙箱的 `/workspace/myspace/{uid}` 就是后端 `myspace_cache/{uid}` 本身，"沙箱文件与镜像缓存一致"恒真、不能再当作"已登记"。这条拓扑差异曾让回写恒为空转。
 - **"磁盘比账本新"是唯一依据**：后端自己往镜像目录写文件（界面上传的物化、否决后的还原）时会把 mtime 对齐到登记时间，于是监听器不会把后端自己的写入当成沙箱的新改动转头再登记一次——不必另外维护一张"这是我自己写的"的表。
-- **每个 worker 都监听，认领去重**：确认条活在跑这个会话的那个进程里，所以监听器必须每个 worker 都跑（代价是 inotify watch 按「worker 数 × 目录数」占内核配额 `fs.inotify.max_user_watches`，目录极多的部署要相应调大，超限会**静默丢事件**）；同一次改动由 `core.infra.ephemeral` 的认领保证只处理一次，且优先交给托管着该用户会话的进程（它才弹得出确认条）。
-- **沙箱目录不在本机时**（`script_runner` / `cube`：会话工作区在容器内、或整个沙箱在远端）由 `core/files/spaces/sandbox.py` 在命令结束后把沙箱现状搬进镜像目录，之后的判定与登记完全同路。
+- **每个 worker 都监听，认领去重**：确认条活在跑这个会话的那个进程里，所以监听器必须每个 worker 都跑（代价是 inotify watch 按「worker 数 × 目录数」占内核配额 `fs.inotify.max_user_watches`，目录极多的部署要相应调大，超限会**静默丢事件**）；同一次改动由 `core.foundation.infra.ephemeral` 的认领保证只处理一次，且优先交给托管着该用户会话的进程（它才弹得出确认条）。
+- **沙箱目录不在本机时**（`script_runner` / `cube`：会话工作区在容器内、或整个沙箱在远端）由 `core/workspace/sandbox/spaces/grant_check.py` 在命令结束后把沙箱现状搬进镜像目录，之后的判定与登记完全同路。
 
 ### 大文件产物交付
 
@@ -123,7 +123,7 @@ artifact 送入沙盒、`Bash` 执行后 `/myspace` 写回同步；backend 与 s
 - 一个会话复用同一容器中的文件。Python/JS 每次启动独立进程，不保留内存变量。
 - 每个容器创建时都设置 `EXECD_API_GRACE_SHUTDOWN=0s`。execd 默认会在前台命令结束后让流再挂 1 秒，导致每次写文件（其后的 `chown`）和每条初始化命令都多等 1 秒；事件本来就是逐条写出并刷新的，不会丢输出。后台命令启动后 2 秒内查状态遇到 `command not found` 时按"尚未登记"处理：v1.0.22 之前的 execd 会先回复、后登记命令。
 - 用户绑定的容器仅能交给同一用户，复用前清理上一会话的工作区。
-- **属主只由一处决定**（`core/sandbox/ownership.py`）：用户代码以 ubuntu（uid 1000，与后端 appuser 相同）运行，execd 文件接口、初始化与重置命令、Docker 补建的挂载点父目录以及旧快照都会留下 root 属主的目录。沙箱每次交给会话（新建、快照恢复、接管、复用重置后）在第一条命令之前经 execd 以 root 跑一次整理：建好目录约定（`scratch`、HOME 骨架、`/myspace`、EE 的团队空间入口），并把 `/workspace` 与 `$HOME` 下挂载点、个人空间与团队空间的父目录（保持 root，误写立刻报错）以及 `/workspace/.skills`、同步基线目录之外所有 root 属主的条目交给沙箱用户；修过的条目数写进日志。不在 entrypoint 里做，是因为 execd 先于 entrypoint 启动，第一条命令可能抢在前面。实测新建约 20–35 ms、复用重置连同整理约 30 ms、5 万个文件的恢复约 0.1–0.2 s，每条命令本身无额外开销。`tests/sandbox/test_sandbox_ownership.py` 阻止在这个模块之外写 chown 或指定 uid。
+- **属主只由一处决定**（`core/workspace/sandbox/ownership.py`）：用户代码以 ubuntu（uid 1000，与后端 appuser 相同）运行，execd 文件接口、初始化与重置命令、Docker 补建的挂载点父目录以及旧快照都会留下 root 属主的目录。沙箱每次交给会话（新建、快照恢复、接管、复用重置后）在第一条命令之前经 execd 以 root 跑一次整理：建好目录约定（`scratch`、HOME 骨架、`/myspace`、EE 的团队空间入口），并把 `/workspace` 与 `$HOME` 下挂载点、个人空间与团队空间的父目录（保持 root，误写立刻报错）以及 `/workspace/.skills`、同步基线目录之外所有 root 属主的条目交给沙箱用户；修过的条目数写进日志。不在 entrypoint 里做，是因为 execd 先于 entrypoint 启动，第一条命令可能抢在前面。实测新建约 20–35 ms、复用重置连同整理约 30 ms、5 万个文件的恢复约 0.1–0.2 s，每条命令本身无额外开销。`tests/sandbox/test_sandbox_ownership.py` 阻止在这个模块之外写 chown 或指定 uid。
 - 基础实现保留个人空间和技能挂载。EE 扩展额外保留团队挂载并复核权限。
 - 不预热空闲容器。用户的容器在第一次需要它的工具调用时创建，之后重置干净再给这个用户的后续会话复用。历史配置名中的 jupyter 表示用户会话池，不会启动 Jupyter。
 - SANDBOX_IDLE_TTL_S 控制空闲快照阈值，默认 3600 秒。服务端硬到期时间另加回收排队、续期限频、快照请求和等待的宽限。每轮扫描先为排队会话续期，再公平分批创建快照。
@@ -131,7 +131,7 @@ artifact 送入沙盒、`Bash` 执行后 `/myspace` 写回同步；backend 与 s
 
 ## 快照持久化（CE / EE）
 
-实现位于 core/sandbox/providers/opensandbox/snapshots.py。目标：会话空闲时不白白占着 Docker 资源，又能在用户回来时**带着文件系统**满血复活。
+实现位于 core/workspace/sandbox/providers/opensandbox/instances/snapshots.py。目标：会话空闲时不白白占着 Docker 资源，又能在用户回来时**带着文件系统**满血复活。
 
 - **park（雪藏）**：后台 worker 每 60s 扫描，对 idle 超过 `SANDBOX_IDLE_TTL_S`（默认 3600s）的会话发起 snapshot（控制器里是 docker commit，异步执行，自带 180s 上限），并在 `chat_sandbox_snapshot_jobs` 登记任务后立即返回，不在后端计时等待。之后每轮扫描读一次控制器状态：Ready 且会话自发起后没被用过，才在同一事务里写入 `chat_sandbox_snapshots`（chat_id 为主键）并删除任务、把容器重置干净（杀掉沙箱用户残留进程；删除 `/workspace`、`$HOME`、`/tmp`、`/var/tmp`、`/dev/shm` 中挂载点以外的全部内容，含 execd 旧命令输出；按 `/proc/self/mountinfo` 跳过网盘、团队空间、技能和 `$HOME` 下的账号凭据挂载；重置失败则直接销毁）再还回 idle 池；Ready 但会话期间被用过则作废；Failed 或已消失则按 5 分钟起倍增（上限 1 小时）退避，会话保留并持续续期；控制器 30 分钟仍未了结的任务按失败处理，释放名额。作废、失败和被替换的旧快照在同一事务里记入 `sandbox_snapshot_deletions`，每轮重试删除直到控制器确认，删除失败不会阻塞会话的下一次快照。全局同时在创建的快照不超过 2 个，与控制器的快照工作线程数一致。任务落库，重启或换维护进程后接着处理。**这是回收会话沙箱的唯一路径**——旧版另有一条 600s 的「直接擦、不快照」回收比 park 先跑，结果文件没了也没备份，现已合并成这一条；
 - **restore（恢复）**：`_create_session_for` **优先查 DB snapshot**（~15–20s restore，仍快于全新创建）；本会话没有快照时才走 Q2 user idle 池（~7s 暖路径），都没有才全新建。顺序不能反——idle 池里的容器是擦干净的，端给有快照的会话等于把它的文件悄悄丢掉。从 snapshot 启动时 volumes 必须**重新声明**——docker commit 不保存 mount 配置，否则 `/workspace/skills/` 等 bind-mount 会丢；
@@ -150,7 +150,7 @@ artifact 送入沙盒、`Bash` 执行后 `/myspace` 写回同步；backend 与 s
 
 ## 技能目录只读挂载
 
-技能文件在写入时就发布到对象存储（见[技能系统](agent-skills.md)），沙箱复用“我的空间”的挂载授权（`core/files/spaces/mounts.py::skill_grants`）：公共技能前缀只读挂到 `/workspace/.skills/shared`，该用户自己的私有技能前缀只读挂到 `/workspace/.skills/own`。`/workspace/skills` 是沙箱内的普通目录，里面是指向这两个挂载的链接 `<id> -> /workspace/.skills/{shared|own}/<id>`；每条命令前只在可见技能集合变化时重建链接（`opensandbox/skills.py::link_skill_view`），内容更新经挂载实时可见，不传输文件。别人安装的私有技能（含其 `secrets.json`）不在挂载范围内；只读挂载保证沙箱内不可篡改技能。K8s `sync` 模式和 API Key 沙箱没有挂载，仍在执行前把本地技能目录（`store/local.py`）复制进沙箱。
+技能文件在写入时就发布到对象存储（见[技能系统](agent-skills.md)），沙箱复用“我的空间”的挂载授权（`core/workspace/sandbox/spaces/mounts.py::skill_grants`）：公共技能前缀只读挂到 `/workspace/.skills/shared`，该用户自己的私有技能前缀只读挂到 `/workspace/.skills/own`。`/workspace/skills` 是沙箱内的普通目录，里面是指向这两个挂载的链接 `<id> -> /workspace/.skills/{shared|own}/<id>`；每条命令前只在可见技能集合变化时重建链接（`opensandbox/skills.py::link_skill_view`），内容更新经挂载实时可见，不传输文件。别人安装的私有技能（含其 `secrets.json`）不在挂载范围内；只读挂载保证沙箱内不可篡改技能。K8s `sync` 模式和 API Key 沙箱没有挂载，仍在执行前把本地技能目录（`store/local.py`）复制进沙箱。
 
 ## 超长工具结果落盘
 
@@ -178,7 +178,7 @@ artifact 送入沙盒、`Bash` 执行后 `/myspace` 写回同步；backend 与 s
 ## 管理员沙箱管理
 
 - **只读监控（安全管理台）**：`features/security_console/api/config_security.py` 暴露 `/v1/config/security/sandbox/*`——总览、实例列表、单实例详情、快照列表、重建历史、生效配置；底层走 provider 的 `admin_*` 接口，按 `admin_capabilities()` 声明裁剪 UI（script_runner 无法枚举实例即置灰对应列）。
-- **依赖重建（商业版 EE）**：`features/sandbox_ops/api/admin_sandbox.py`（`/v1/admin/sandbox/*`）聚合所有技能声明的 pip/apt 依赖（`core/capabilities/skills/deps/aggregator.py`），管理员一键触发沙箱镜像重建：`script-runner` / `opensandbox` 目标走本地 `docker compose build`，`cube` 目标走 SSH 到远端节点重建模板并热切（`features/sandbox_ops/rebuild.py` + `cube_template_builder`），可查看每次 run 的状态与日志。技能新依赖从此"烤入"镜像，无需手工改 Dockerfile。
+- **依赖重建（商业版 EE）**：`features/sandbox_ops/api/admin_sandbox.py`（`/v1/admin/sandbox/*`）聚合所有技能声明的 pip/apt 依赖（`core/capabilities/skills/deps/aggregator.py`），管理员一键触发沙箱镜像重建：`script-runner` / `opensandbox` 目标走本地 `docker compose build`，`cube` 目标走 SSH 到远端节点重建模板并热切（`features/sandbox_ops/rebuild.py` + `features/sandbox_ops/cube_template.py`），可查看每次 run 的状态与日志。技能新依赖从此"烤入"镜像，无需手工改 Dockerfile。
 
 ## 关键环境变量
 
@@ -207,17 +207,16 @@ artifact 送入沙盒、`Bash` 执行后 `/myspace` 写回同步；backend 与 s
 
 | 路径 | 说明 |
 |---|---|
-| `src/backend/core/sandbox/protocol.py` | Provider 协议与数据契约 |
-| `src/backend/core/sandbox/factory.py` | provider 显式选择；初始化错误直接上报 |
-| `src/backend/core/sandbox/providers/script_runner/provider.py` | 轻量沙箱（CE） |
-| `src/backend/core/sandbox/providers/opensandbox/provider.py` | OpenSandbox 共享 provider 主体 |
-| `src/backend/core/sandbox/providers/opensandbox/` | 会话/快照/park-restore worker（EE） |
-| `src/backend/core/sandbox/providers/opensandbox/execution.py` | 执行路径 + idle reaper（EE） |
-| `src/backend/core/sandbox/providers/opensandbox/` | volume 构造、metadata、user pool（EE） |
-| `src/backend/core/sandbox/providers/opensandbox/pool.py` | 无用户会话的预热池（用户会话走 `user_pool.py`） |
-| `src/backend/core/sandbox/providers/cube/provider.py` | Cube 远端 MicroVM provider（EE） |
-| `src/backend/core/llm/tools/sandbox_tool.py` | Bash / write_stdin / sandbox_put_artifact / sandbox_get_artifact |
-| `src/backend/core/llm/context/offloader.py` | 超长结果落盘 /workspace/.offload |
+| `src/backend/core/workspace/sandbox/protocol.py` | Provider 协议与数据契约 |
+| `src/backend/core/workspace/sandbox/factory.py` | provider 显式选择；初始化错误直接上报 |
+| `src/backend/core/workspace/sandbox/providers/script_runner.py` | 轻量沙箱（CE） |
+| `src/backend/core/workspace/sandbox/providers/opensandbox/provider.py` | OpenSandbox 共享 provider 主体 |
+| `src/backend/core/workspace/sandbox/providers/opensandbox/` | 会话/快照/park-restore worker（EE） |
+| `src/backend/core/workspace/sandbox/providers/opensandbox/execution.py` | 执行路径 + idle reaper（EE） |
+| `src/backend/core/workspace/sandbox/providers/opensandbox/` | volume 构造、metadata、user pool（EE） |
+| `src/backend/core/workspace/sandbox/providers/cube/provider.py` | Cube 远端 MicroVM provider（EE） |
+| `src/backend/core/agent/tools/sandbox/bash_tool.py` | Bash / write_stdin / sandbox_put_artifact / sandbox_get_artifact |
+| `src/backend/core/agent/context/offloader.py` | 超长结果落盘 /workspace/.offload |
 | `src/backend/features/sandbox_ops/api/admin_sandbox.py` | 依赖重建管理 API（EE） |
 | `src/backend/features/security_console/api/config_security.py` | 安全管理台沙箱只读视图 |
 | `src/backend/features/sandbox_ops/rebuild.py` | 镜像/模板重建编排（EE） |
@@ -231,7 +230,7 @@ Docker OpenSandbox 的实例共用控制器配置的容器网络。沙箱里的�
 
 ### 对象挂载恢复的用户归属校验
 
-后端创建沙盒与控制器恢复挂载共用 `core/sandbox/sessions/metadata.py` 的用户标签定义。
+后端创建沙盒与控制器恢复挂载共用 `core/workspace/sandbox/sessions/metadata.py` 的用户标签定义。
 控制器镜像在构建时复制该模块。移植产品时保留该产品现有的标签值，并重新构建控制器；
 不要单独改动一端，也不要通过接受其它产品标签绕过归属校验。
 恢复时继续校验当前用户、权限版本、挂载范围、凭据和只读属性。
@@ -257,8 +256,7 @@ OPENSANDBOX_POOL_MAX_TOTAL 个名额中的一个，再占用 OPENSANDBOX_CREATE_
 然后才调用控制器。每个名额用原子的“不存在才写入”占用，不存在全局锁，也不可能超发。
 控制器只执行 Docker 操作。
 
-- 不会因为别的会话正在创建而失败。交互式创建在事件循环上最多等待 OPENSANDBOX_ADMISSION_WAIT_S；
-  预热从不等待，也不占用最后 OPENSANDBOX_USER_HEADROOM 个名额。
+- 不会因为别的会话正在创建而失败。交互式创建在事件循环上最多等待 OPENSANDBOX_ADMISSION_WAIT_S。
 - 账本只在刚与控制器清单对账后才被信任：首次准入前、池维护至少每分钟一次、
   以及报告“已满”之前（须在该请求开始后完成）。对账释放已消失沙箱的名额，补登记无人持有名额的沙箱
   （控制器已应答但创建方崩溃），并按准入 token 处理结果未知的创建（超时、取消）。

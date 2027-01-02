@@ -10,15 +10,15 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, R
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
-from core.auth.backend import UserContext, get_current_user
-from core.files.content.archive_browser import ArchiveError, inspect_archive, read_archive_member
-from core.files.constants import MAX_ARCHIVE_BYTES
-from core.db.engine import get_db
-from core.infra.byte_range import byte_range_response, is_continuation_range
-from core.infra.exceptions import StorageError
-from core.infra.responses import success_response
-from core.files.storage import get_storage
-from core.files.storage.local import LocalStorageBackend
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.workspace.files.content.archive_browser import ArchiveError, inspect_archive, read_archive_member
+from core.workspace.files.constants import MAX_ARCHIVE_BYTES
+from core.foundation.db.engine import get_db
+from core.foundation.infra.network.byte_range import byte_range_response, is_continuation_range
+from core.foundation.infra.exceptions import StorageError
+from core.foundation.infra.responses import success_response
+from core.workspace.files.storage import get_storage
+from core.workspace.files.storage.local import LocalStorageBackend
 
 router = APIRouter()
 

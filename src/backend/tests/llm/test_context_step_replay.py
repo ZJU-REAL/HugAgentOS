@@ -11,12 +11,12 @@ from types import SimpleNamespace
 
 import pytest
 from agentscope.message import Msg, TextBlock, ThinkingBlock, ToolCallBlock, ToolResultBlock
+from core.agent.context.messages.history import session_to_msgs
+from core.agent.context.model_steps import record_assistant_step, record_tool_result_step
+from core.agent.context.tool_media_store import hydrate_rows
+from core.agent.loop.hooks.context_hook_adapter import append_hook_context, record_hook_context
 from core.chat.compaction.history import normalize_rows
-from core.llm.runtime.context_hook_adapter import append_hook_context, record_hook_context
-from core.llm.runtime.message_compat import session_to_msgs
-from core.llm.runtime.model_steps import record_assistant_step, record_tool_result_step
-from core.llm.runtime.tool_media_store import hydrate_rows
-from core.models.chat_models import ReasoningEchoChatFormatter
+from core.models.chat.factory import ReasoningEchoChatFormatter
 from tests.llm.context_test_support import media_db, request_message  # noqa: F401
 
 

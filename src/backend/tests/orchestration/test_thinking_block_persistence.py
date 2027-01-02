@@ -5,14 +5,14 @@ from __future__ import annotations
 import asyncio
 import contextlib
 
-import core.agent_runtime.runner as runner
-import core.chat.runtime.admission as admission
+import core.agent.turn.main_turn as runner
+import core.chat.worker.launch as admission
 import core.runs.tasks as tasks
 import pytest
 from core.chat.constants import MESSAGE_CONTENT_MAX
-from core.chat.limits import THINKING_MAX as _THINKING_MAX
-from core.chat.limits import TRUNC_NOTE, clamp_message_content, clamp_thinking
-from core.db.models import ChatMessage
+from core.chat.messages.limits import THINKING_MAX as _THINKING_MAX
+from core.chat.messages.limits import TRUNC_NOTE, clamp_message_content, clamp_thinking
+from core.foundation.db.models import ChatMessage
 from tests.orchestration.conftest import start_test_run
 
 

@@ -1,7 +1,7 @@
 """Retention keeps what is read later; recovery and commits survive repeated trouble."""
 
 import sqlalchemy as sa
-from core.db.models import ChatRun, ToolEffectLease
+from core.foundation.db.models import ChatRun, ToolEffectLease
 from core.runs.tool_effects import recovery_claims, result_transactions
 from sqlalchemy.exc import OperationalError
 from tests.orchestration.tool_effect_support import (  # noqa: F401

@@ -3,27 +3,19 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import time
-import typing as _typing
 from typing import Any, Dict
 
 import core.runs.events.store as store
 import core.runs.ownership as ownership
-from core.llm.constants import HUMAN_INTERACTION_STREAM_TTL_SECONDS
+from core.agent.constants import HUMAN_INTERACTION_STREAM_TTL_SECONDS
 from core.runs import constants as run_constants
-import core.runs.journal as run_journal
-from core.db.threads import run_db
-from core.infra.logging import get_logger
-from core.runs.events.store import RunEventStream
-from core.runs.journal import RunJournal
+import core.runs.journal.run_journal as run_journal
+from core.foundation.db.threads import run_db
+from core.foundation.infra.logging import get_logger
+from core.runs.journal.run_journal import RunJournal
 
 logger = get_logger(__name__)
-
-
-def _events() -> RunEventStream:
-    """This deployment's run event log (Redis Streams, or in-process)."""
-    return store.get_run_event_stream()
 
 
 class EventOffsets:
@@ -120,11 +112,7 @@ class EventOffsets:
         )
 
 
-def _json_safe(value: Any) -> Any:
-    return json.loads(json.dumps(value, ensure_ascii=False, default=str))
-
-
-async def _write_terminal_to_stream(
+async def write_terminal_to_stream(
     run_id: str,
     *,
     chat_id: str,
@@ -136,13 +124,13 @@ async def _write_terminal_to_stream(
     Used when the worker isn't around to emit them itself (cross-process cancel,
     orphan recovery). Failure is logged but not raised.
     """
-    err_event: _typing.Dict[str, _typing.Any] = {
+    err_event: Dict[str, Any] = {
         "type": "error",
         "error": error_text,
         "delta": error_text,
         "chat_id": chat_id,
     }
-    term_event: _typing.Dict[str, _typing.Any] = {
+    term_event: Dict[str, Any] = {
         "type": run_constants.TERMINAL_TYPE,
         "chat_id": chat_id,
     }
@@ -173,21 +161,21 @@ async def xadd_event(run_id: str, offset: int, event: Dict[str, Any]) -> None:
     """
     payload = {**event, "_offset": offset, "server_ts": int(time.time() * 1000)}
     try:
-        await _events().append(run_id, payload)
+        await store.get_run_event_stream().append(run_id, payload)
     except Exception as exc:
         logger.warning("chat_run_xadd_failed", run_id=run_id, error=str(exc))
 
 
 async def expire_stream(run_id: str) -> None:
     try:
-        await _events().expire(run_id, HUMAN_INTERACTION_STREAM_TTL_SECONDS)
+        await store.get_run_event_stream().expire(run_id, HUMAN_INTERACTION_STREAM_TTL_SECONDS)
     except Exception as exc:
         logger.warning("chat_run_expire_failed", run_id=run_id, error=str(exc))
 
 
-async def _reset_stream_projection(run_id: str) -> None:
+async def reset_stream_projection(run_id: str) -> None:
     """Drop a crashed worker's partial projection before replaying its run."""
     try:
-        await _events().clear(run_id)
+        await store.get_run_event_stream().clear(run_id)
     except Exception as exc:
         logger.warning("chat_run_projection_reset_failed", run_id=run_id, error=str(exc))

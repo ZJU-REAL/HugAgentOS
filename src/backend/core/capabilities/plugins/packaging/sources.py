@@ -9,9 +9,15 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from extensions.paths import PLUGINS_DIR
-from core.capabilities.plugins.packaging.importer import _find_mcp_map, ext_or_top as _ext_or_top, manifest_extensions, skill_dirs
+from core.capabilities.plugins.packaging.importer import (
+    ext_or_top,
+    find_mcp_map,
+    manifest_extensions,
+    skill_dirs,
+)
 from core.capabilities.skills.installation import compute_install_id
+from core.foundation.infra.failures import record_best_effort_failure
+from extensions.paths import PLUGINS_DIR
 
 PLUGIN_SOURCE_DIRS = (PLUGINS_DIR / "default", PLUGINS_DIR / "marketplace")
 
@@ -91,9 +97,8 @@ def _bundled_component_ids(_source_dirs: Tuple[Path, ...]) -> Tuple[frozenset, f
         except Exception:  # noqa: BLE001
             m = {}
         try:
-            mcp_ids.update(_find_mcp_map(child, m if isinstance(m, dict) else {}).keys())
+            mcp_ids.update(find_mcp_map(child, m if isinstance(m, dict) else {}).keys())
         except Exception as fallback_error:  # noqa: BLE001
-            from core.infra.failures import record_best_effort_failure
             record_best_effort_failure('core.capabilities.plugins.packaging.sources:builtin_plugin_component_ids', fallback_error)
     return frozenset(skill_ids), frozenset(mcp_ids)
 
@@ -112,7 +117,7 @@ def scan_native_manifest(plugin_dir: Path) -> Optional[Dict[str, Any]]:
     if not isinstance(m, dict) or not m.get("name"):
         return None
     ext = manifest_extensions(m)
-    admin_config = _ext_or_top(m, ext, "admin_config")
+    admin_config = ext_or_top(m, ext, "admin_config")
     return {
         "slug": _sanitize_id(str(m["name"]))[:100],
         "name": str(m.get("display_name") or m.get("name")),
@@ -121,7 +126,7 @@ def scan_native_manifest(plugin_dir: Path) -> Optional[Dict[str, Any]]:
         "category": str(m.get("category") or ""),
         "icon": m.get("icon"),
         "skills_count": len(skill_dirs(plugin_dir)),
-        "required_secrets": list(_ext_or_top(m, ext, "required_secrets") or []),
+        "required_secrets": list(ext_or_top(m, ext, "required_secrets") or []),
         "has_admin_config": isinstance(admin_config, dict) and bool(admin_config.get("fields")),
     }
 

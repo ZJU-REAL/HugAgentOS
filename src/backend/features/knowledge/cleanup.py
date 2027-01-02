@@ -6,7 +6,7 @@ import threading
 from typing import Iterable
 
 import sqlalchemy as sa
-from core.db.models import Artifact
+from core.foundation.db.models import Artifact
 from features.knowledge.kb_assets import delete_stored_files
 from features.knowledge.models import (
     KBAsset, KBChunk, KBDocument, KBSpace, KBWikiFolder, KBWikiJob, KBWikiPage,

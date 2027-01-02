@@ -8,9 +8,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-import core.sandbox.providers.opensandbox.lifecycle as runtime
-import core.sandbox.sessions.registry as session_registry
-from core.capabilities.plugins.resources import prewarm
+import core.workspace.sandbox.providers.opensandbox.instances.lifecycle as runtime
+import core.workspace.sandbox.sessions.registry as session_registry
+from core.capabilities.plugin_resources.workers import prewarm
 from tests.clock_support import FakeClock
 from tests.sandbox.test_session_affinity import (  # noqa: F401
     _fake_opensandbox,
@@ -72,7 +72,7 @@ async def test_queued_snapshot_renewal_keeps_binding_without_resetting_idle(
     monkeypatch, sandbox_session_store
 ):
     monkeypatch.setattr(runtime.settings.sandbox, "idle_ttl_s", 60)
-    clock = FakeClock().install(monkeypatch, "core.infra.ephemeral")
+    clock = FakeClock().install(monkeypatch, "core.foundation.infra.ephemeral")
     a = _worker("a")
     sess = await a._get_or_create_session("chat", "user")
     sess.last_active_ts = time.monotonic() - 120
@@ -115,7 +115,7 @@ async def test_shutdown_does_not_destroy_a_shared_session():
     a._snapshot_idle_task = a._snapshot_gc_task = None
     a._pool = SimpleNamespace(shutdown=AsyncMock())
     a._jupyter_user_pool = SimpleNamespace(release=AsyncMock(), shutdown=AsyncMock())
-    a._http_client = None
+    a._controller = SimpleNamespace(aclose=AsyncMock())
     a._destroy_sandbox = AsyncMock()
     sess = await a._get_or_create_session("chat", "user")
     await a.shutdown()

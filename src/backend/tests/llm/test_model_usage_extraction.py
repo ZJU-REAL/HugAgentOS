@@ -13,9 +13,9 @@ from types import SimpleNamespace
 import pytest
 from core.models.usage import (
     CURRENT_MODEL_USAGE,
-    _usage_from_response,
     instrument_model_usage,
     model_usage_scope,
+    usage_from_response,
 )
 
 
@@ -56,7 +56,7 @@ _OPENAI = SimpleNamespace(
     ids=["agentscope", "openai", "no-response", "no-usage"],
 )
 def test_usage_is_read_from_every_vendor_shape(response, expected) -> None:
-    usage = _usage_from_response(response)
+    usage = usage_from_response(response)
 
     assert (
         usage.prompt_tokens,

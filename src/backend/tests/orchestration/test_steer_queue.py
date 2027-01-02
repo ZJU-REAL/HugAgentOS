@@ -7,9 +7,9 @@ from datetime import datetime, timezone
 from threading import Barrier
 
 import pytest
-from core.chat.steer_queue import SteerClaimLost, SteerQueue, SteerQueueConflict
-from core.db.models import ChatSession, ChatSteerQueueItem
-from core.runs.journal import RunJournal
+from core.chat.steering.queue import SteerClaimLost, SteerQueue, SteerQueueConflict
+from core.foundation.db.models import ChatSession, ChatSteerQueueItem
+from core.runs.journal.run_journal import RunJournal
 from tests.db_support import file_engine, session_factory
 from tests.orchestration.conftest import UtcClock
 

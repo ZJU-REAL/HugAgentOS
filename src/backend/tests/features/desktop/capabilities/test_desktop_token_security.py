@@ -11,8 +11,8 @@ from datetime import datetime, timedelta, timezone
 import fakeredis.aioredis
 import pytest
 from api.deps import require_config
-from core.auth import session
-from core.config.settings import settings
+from core.foundation.auth.login import session
+from core.foundation.config.settings import settings
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from features.desktop.api import desktop_capability
@@ -44,7 +44,7 @@ def _session(uid="user-a"):
 
 
 def _issue(cookie, uid="user-a", **kwargs):
-    session_hash = session._hash_token(cookie)
+    session_hash = session.hash_token(cookie)
     payload = session.process_state().MEMORY_SESSIONS[session_hash]["payload"]
     return cap.issue_capability_token(
         uid,
@@ -76,7 +76,7 @@ def test_short_token_roundtrip_has_device_session_epoch():
     assert data["expires_in"] == 600
     assert data["device_id"] == DEVICE
     assert data["authorization_epoch"] > 0
-    entry = session.process_state().MEMORY_SESSIONS[session._hash_token(cookie)]
+    entry = session.process_state().MEMORY_SESSIONS[session.hash_token(cookie)]
     expiry = entry["expires_at"]
     assert _verify(data["token"]) == "user-a"
     assert entry["expires_at"] == expiry
@@ -133,7 +133,7 @@ def test_token_expiry_and_long_ttl_capped(monkeypatch):
 def test_expired_session_and_changed_epoch_are_rejected():
     cookie = _session()
     token = _issue(cookie)["token"]
-    entry = session.process_state().MEMORY_SESSIONS[session._hash_token(cookie)]
+    entry = session.process_state().MEMORY_SESSIONS[session.hash_token(cookie)]
     entry["payload"]["created_at"] = datetime(2020, 1, 1, tzinfo=timezone.utc).isoformat()
     assert _verify(token) is None
     entry["expires_at"] = datetime.now(timezone.utc) - timedelta(seconds=1)
@@ -203,7 +203,7 @@ async def test_redis_session_online_revocation_and_no_renewal(monkeypatch):
     cookie = await session.create_session(
         {"user_id": "redis-user", "user_center_id": "redis-center"}, ttl_seconds=300
     )
-    digest = session._hash_token(cookie)
+    digest = session.hash_token(cookie)
     payload = await session.find_session_by_hash(digest)
     token = cap.issue_capability_token(
         "redis-user",

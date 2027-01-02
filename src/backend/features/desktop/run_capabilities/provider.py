@@ -25,9 +25,9 @@ class DesktopRunCapabilityProvider:
         from features.desktop.capabilities.plugins import cloud_binding_ids
         return cloud_binding_ids(plugin_ids, user_id=user_id)
 
-    async def prepare(self, request, **selection):
+    async def prepare(self, request, scope, selection):
         from features.desktop.run_capabilities.preparation import device_preparation
-        return await device_preparation(request, **selection)
+        return await device_preparation(request, scope, selection)
 
 class PreparedCapabilityOperations:
     def skill_loader(self):
@@ -48,7 +48,7 @@ class PreparedCapabilityOperations:
         return run.validate_tool_call
 
     def validate_selected_skills(self, skill_ids):
-        from core.harness.capability_errors import PackageMissing
+        from core.foundation.harness.capability_errors import PackageMissing
         missing = set(skill_ids or []) - set(self.bindings)
         if missing:
             raise PackageMissing("selected skills are absent from this prepared run", details={"skills": sorted(missing)})
@@ -62,12 +62,12 @@ class PreparedCapabilityOperations:
         return record_tool_scope(self, tool_call_id, tool_name)
 
     def child_scope(self, kind, *identities):
-        from core.harness.registry.capability_runtime import child_scope
+        from core.foundation.harness.registry.capability_runtime import child_scope
         return child_scope(self.scope_id, kind, *identities)
 
     def validate_tool_call(self, server_id):
         from features.desktop.capabilities import runtime
-        from core.harness.capability_errors import CapabilityError
+        from core.foundation.harness.capability_errors import CapabilityError
         from core.capabilities.constants import LOCAL_PROFILE
         try:
             runtime.validate(self)
@@ -96,7 +96,7 @@ class PreparedCapabilityOperations:
                 from features.desktop.capabilities.mcp_json import local_server_configs
                 return key in local_server_configs()
             if profile == LOCAL_PROFILE:
-                from core.capabilities.mcp.service import McpServerConfigService
+                from core.capabilities.mcp.configured_servers import McpServerConfigService
                 service = McpServerConfigService.get_instance()
                 return key in {
                     **service.get_all_servers(enabled_only=True),

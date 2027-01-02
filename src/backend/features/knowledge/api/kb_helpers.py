@@ -1,7 +1,7 @@
 from __future__ import annotations
-from core.infra.exceptions import AccessDeniedError
-from core.models.chat_models import get_summarize_model
-from core.llm.runtime.message_compat import extract_text_from_chat_response
+from core.foundation.infra.exceptions import AccessDeniedError
+from core.models.chat.factory import get_summarize_model
+from core.agent.one_shot import response_text
 import logging
 logger = logging.getLogger(__name__)
 
@@ -45,7 +45,7 @@ async def generate_kb_description(name: str, description: str) -> str:
         # AgentScope 2.0: model.__call__ takes list[Msg] (not list[dict])
         from agentscope.message import Msg, TextBlock
         result = await model(messages=[Msg(name="user", role="user", content=[TextBlock(type="text", text=prompt)])])
-        polished = extract_text_from_chat_response(result).strip()
+        polished = response_text(result)[0].strip()
         polished = " ".join(polished.split())
         return polished or fallback_kb_description(name, description)
     except Exception as exc:

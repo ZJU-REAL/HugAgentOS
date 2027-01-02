@@ -1,10 +1,10 @@
-from core.db.artifact_scope import is_personal_artifact
+from core.foundation.db.personal.file_names import is_personal_artifact
 """Owner-scoped tasks operations."""
 from sqlalchemy import select, update, case
 from sqlalchemy.exc import IntegrityError
 import uuid
 import time
-from core.db.models import ChatMessage, Artifact
+from core.foundation.db.models import ChatMessage, Artifact
 
 from personal_agent.models import PersonalAgent, PersonalWorkItem, PersonalDeviceCommand
 from personal_agent.scheduling import proactive_tasks

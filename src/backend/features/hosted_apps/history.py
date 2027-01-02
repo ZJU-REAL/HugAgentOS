@@ -1,7 +1,7 @@
 """Bounded, owner-readable recovery snapshots for public collection replacement."""
 import json
 from uuid import uuid4
-from core.infra.time import utc_now
+from core.foundation.infra.time import utc_now
 from features.hosted_apps.store import metadata, owned_application
 from fastapi import HTTPException
 from sqlalchemy import Boolean, Column, DateTime, JSON, String, Table, delete, insert, select

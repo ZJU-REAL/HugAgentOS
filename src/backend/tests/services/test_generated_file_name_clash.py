@@ -1,8 +1,8 @@
 """A generated file whose name is taken in My Space is renamed; it used to fail the run with 409."""
 
 import pytest
-from core.db.models import Artifact, UserShadow
-from core.files.artifacts.service import persist_artifacts
+from core.foundation.db.models import Artifact, UserShadow
+from core.workspace.files.artifacts.service import persist_artifacts
 from tests.db_support import memory_engine, session_factory
 
 
@@ -49,7 +49,7 @@ def test_already_saved_file_is_not_renamed_again(db):
 
 
 def test_folder_with_that_name_is_also_avoided(db):
-    from core.db.models import UserFolder
+    from core.foundation.db.models import UserFolder
 
     db.add(UserFolder(folder_id="f", user_id="alice", parent_folder_id=None, name="数据"))
     db.commit()

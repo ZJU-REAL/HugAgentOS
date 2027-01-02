@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from api.routes.v1.me_logs import router
-from core.db.models import ChatMessage, ChatSession, SkillCallLog, SubAgentCallLog, ToolCallLog
+from core.foundation.db.models import ChatMessage, ChatSession, SkillCallLog, SubAgentCallLog, ToolCallLog
 from tests.http_support import make_api_client, make_user
 
 

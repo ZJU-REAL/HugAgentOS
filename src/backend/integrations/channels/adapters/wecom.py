@@ -10,6 +10,7 @@ import xml.etree.ElementTree as ET
 from typing import Any, Dict, Optional
 
 import httpx
+from core.foundation.infra.network.outbound_http import tls_context
 from integrations.channels.adapters._common import (
     aes_cbc_pkcs7_decrypt,
     cached_token,
@@ -18,7 +19,6 @@ from integrations.channels.adapters._common import (
     push_chunked,
 )
 from integrations.channels.protocol import ChannelCaps, InboundMsg, SendResult
-from integrations.http_client import tls_context
 
 logger = logging.getLogger(__name__)
 

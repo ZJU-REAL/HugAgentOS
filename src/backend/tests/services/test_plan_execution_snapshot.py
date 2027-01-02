@@ -2,7 +2,7 @@
 
 from types import SimpleNamespace
 
-from core.chat.plans import PlanService
+from core.chat.plans.service import PlanService
 
 
 def _plan(status: str):

@@ -6,9 +6,9 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
-from core.db.models import ModelProvider, ModelRoleAssignment
+from core.foundation.db.models import ModelProvider, ModelRoleAssignment
 from core.models.config import ModelConfigService
-from core.models.reasoning_effort import reasoning_capabilities
+from core.models.thinking.reasoning_effort import reasoning_capabilities
 
 
 def resolve_effective_chat_model_name(

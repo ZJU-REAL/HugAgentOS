@@ -10,8 +10,8 @@ import uuid
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
 
-from core.infra.ephemeral import get_ephemeral_state
-from core.sandbox.errors import SandboxError
+from core.foundation.infra.ephemeral import get_ephemeral_state
+from core.workspace.sandbox.errors import SandboxError
 
 PREFIX = "jx:sandbox:evaluation:"
 PHASES = {"ready", "active", "freezing", "frozen", "closed"}

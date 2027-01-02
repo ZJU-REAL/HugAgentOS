@@ -4,10 +4,10 @@
 from sqlalchemy import update
 from sqlalchemy.orm import sessionmaker
 
-import core.db.models  # noqa: F401
-from core.db import config_revision
-from core.db.constants import MODEL_CONFIG_REVISION_KEY
-from core.db.models import ModelProvider
+import core.foundation.db.models  # noqa: F401
+from core.foundation.db.revisions import config_revision
+from core.foundation.db.constants import MODEL_CONFIG_REVISION_KEY
+from core.foundation.db.models import ModelProvider
 from core.models import config as model_config
 from core.models.config import ModelConfigService
 from core.models.repository import assign_role, create_provider, unassign_role, update_provider

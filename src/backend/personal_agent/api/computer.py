@@ -2,8 +2,8 @@
 
 from typing import Literal, Optional
 
-from core.db.engine import get_db
-from core.infra.responses import success_response
+from core.foundation.db.engine import get_db
+from core.foundation.infra.responses import success_response
 from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket
 from personal_agent.api.dependencies import device_token, perform, perform_async, service
 from personal_agent.api.schemas import DevicePair, DeviceReceipt, HumanControl, LocalConsent, StreamTicket
@@ -92,7 +92,7 @@ def device_poll(ident: str, token=Depends(device_token), db: Session = Depends(g
 
 @router.post("/device-link/{ident}/commands/{command_id}")
 async def device_receipt(ident: str, command_id: str, body: DeviceReceipt, token=Depends(device_token)):
-    from core.db.threads import run_db, run_in_session
+    from core.foundation.db.threads import run_db, run_in_session
     from personal_agent.computer import devices, receipts
 
     async def _ack():

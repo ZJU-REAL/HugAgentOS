@@ -3,8 +3,8 @@
 from fastapi import APIRouter, Depends
 
 from api.deps import require_config
-from core.db.threads import run_in_session
-from core.infra.responses import success_response
+from core.foundation.db.threads import run_in_session
+from core.foundation.infra.responses import success_response
 
 router = APIRouter(dependencies=[Depends(require_config)])
 

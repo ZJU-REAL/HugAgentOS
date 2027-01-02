@@ -9,7 +9,7 @@ from __future__ import annotations
 import pytest
 from agentscope.message import Msg, TextBlock, ThinkingBlock, ToolCallBlock, ToolResultBlock
 
-from core.models.responses import REASONING_ITEMS_ATTR, WIRE_PROTOCOL, ResponsesReplayFormatter
+from core.models.chat.responses import REASONING_ITEMS_ATTR, WIRE_PROTOCOL, ResponsesReplayFormatter
 
 PROVIDER = "openai_compatible"
 MODEL = "test-model"

@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from core.infra.time import utc_now
+from core.foundation.infra.time import utc_now
 
 import pytest
 from sqlalchemy import event
 
-from core.db.models import Artifact, Project, UserFolder
-from core.projects.base import BaseProjectService
+from core.foundation.db.models import Artifact, Project, UserFolder
+from core.workspace.projects.base import BaseProjectService
 
 
 def _folder(db, folder_id, user_id, parent=None, *, deleted=False):

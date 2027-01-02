@@ -4,7 +4,7 @@ from tests.sandbox.runner_client import run_runner
 
 
 def test_portable_archive_enforces_contents_and_limits(tmp_path):
-    from core.sandbox.workspace.archive import pack_directory
+    from core.workspace.sandbox.directory_archive import pack_directory
     from features.sites.packaging import safe_extract_tar
     source=tmp_path/"source"
     source.mkdir()
@@ -21,7 +21,7 @@ def test_portable_archive_enforces_contents_and_limits(tmp_path):
     assert not target.exists()
 
 def test_portable_archive_rejects_links(tmp_path):
-    from core.sandbox.workspace.archive import pack_directory
+    from core.workspace.sandbox.directory_archive import pack_directory
     source=tmp_path/"source"
     source.mkdir()
     (tmp_path/"outside").write_text("private")
@@ -30,21 +30,22 @@ def test_portable_archive_rejects_links(tmp_path):
         pack_directory(source,tmp_path/"bundle.tgz",[],10,1024,1024,2048)
 
 async def test_write_permission_and_bash_share_the_same_file(tmp_path, monkeypatch):
-    from core.config import local_mode
-    from core.sandbox.runner import server
-    from core.llm.tools.write_tool import register_write
-    from core.sandbox.permissions.dispatch_models import CURRENT_PERMISSION_TICKET
-    from core.sandbox.permissions.models import Grant, Policy
+    from core.foundation.config import local_mode
+    from core.workspace.sandbox.runner import server
+    from core.agent.tools.workspace_access import WorkspaceAccess
+    from core.agent.tools.files.write_tool import register_write
+    from core.workspace.sandbox.permissions.tickets import CURRENT_PERMISSION_TICKET
+    from core.workspace.sandbox.permissions.models import Grant, Policy
     from tests.llm.test_local_file_permission import _Toolkit, _service, _call, _payload
     monkeypatch.setattr(local_mode,"local_mode_enabled",lambda:True)
-    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path))
+    monkeypatch.setattr("core.workspace.sandbox.path_rules.paths.WORKSPACE", str(tmp_path))
     monkeypatch.setattr('features.desktop.local.grants.grants_for_gate',lambda *args:[Grant(str(tmp_path),"readwrite")])
     monkeypatch.setattr('features.desktop.local.grants.policy_for_gate',lambda *args:Policy())
     monkeypatch.setattr('features.desktop.local.snapshots.maybe_snapshot_local',lambda path:None)
-    from core.sandbox.providers.script_runner.provider import ScriptRunnerProvider
-    monkeypatch.setattr("core.sandbox.get_sandbox_provider",lambda:ScriptRunnerProvider())
+    from core.workspace.sandbox.providers.script_runner import ScriptRunnerProvider
+    monkeypatch.setattr("core.workspace.sandbox.get_sandbox_provider",lambda:ScriptRunnerProvider())
     toolkit=_Toolkit()
-    register_write(toolkit,chat_id="chat-1",user_id="user-1")
+    register_write(toolkit, WorkspaceAccess(chat_id="chat-1", user_id="user-1"))
     real_path=str(server._session_workspace("chat-1",create=True)/"site"/"index.html")
     outcome=await _service("Write",interactive=False).authorize(_call("Write",{"file_path":real_path,"content":"same-file"}))
     assert outcome.proceed

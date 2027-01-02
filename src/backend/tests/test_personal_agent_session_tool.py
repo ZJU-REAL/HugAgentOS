@@ -5,7 +5,7 @@ import json
 import time
 import pytest
 from sqlalchemy import select
-from core.db.models import ChatMessage, ChatRun, ChatSession, Project, UserShadow
+from core.foundation.db.models import ChatMessage, ChatRun, ChatSession, Project, UserShadow
 from hugagent_cli.contract import READS, ROUTES
 from personal_agent.tasks import approvals
 from personal_agent.sessions import session_cloud, session_tool, session_watch

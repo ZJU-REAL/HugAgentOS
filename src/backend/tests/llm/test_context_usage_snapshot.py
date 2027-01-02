@@ -7,14 +7,18 @@ from types import SimpleNamespace
 import pytest
 from agentscope.message import Msg, TextBlock
 from api.routes.v1.chats.history import get_context_usage
-from core.agent_runtime.budget import _compaction_budget_inputs
+from core.agent.context.budget.usage import (
+    build_compaction_context_usage,
+    build_context_usage_snapshot,
+)
+from core.agent.loop.streaming.streaming_agent import StreamingAgent
+from core.agent.turn.preparation.budget import compaction_budget_inputs
 from core.chat.service import ChatService
-from core.db.models import ChatSession
-from core.llm.context.usage import build_compaction_context_usage, build_context_usage_snapshot
-from core.llm.runtime.streaming import StreamingAgent
+from core.foundation.db.models import ChatSession
 from sqlalchemy.orm import sessionmaker
 from tests.db_support import share_factory
 from tests.llm.context_test_support import bare_compacting_agent, set_compaction
+from tests.run_support import add_checkpoint
 
 CHAT = "usage-audit"
 
@@ -72,7 +76,7 @@ def test_usage_belongs_to_the_endpoint_that_answered():
         agent, prompt_tokens=40_000, completion_tokens=2, model_call_index=1
     )
     assert usage["context_window"] == 128_000
-    inputs = _compaction_budget_inputs(agent, 128_000)
+    inputs = compaction_budget_inputs(agent, 128_000)
     assert usage["model_provider_id"] == inputs["model_provider_id"] == "fallback-provider"
 
 
@@ -80,10 +84,8 @@ def test_model_call_end_emits_live_usage_that_an_auxiliary_call_can_restore():
     ModelCallEndEvent = type("ModelCallEndEvent", (), {"input_tokens": 120, "output_tokens": 30})
     streaming = StreamingAgent(_agent(), mcp_clients=[])
 
-    async def collect():
-        return [item async for item in streaming._map_event(ModelCallEndEvent())]
-
-    [usage] = [payload for kind, payload in asyncio.run(collect()) if kind == "context_usage"]
+    events = asyncio.run(streaming.map_event(ModelCallEndEvent()))
+    [usage] = [payload for kind, payload in events if kind == "context_usage"]
     assert (usage["source"], usage["used_tokens"]) == ("provider", 150)
     assert streaming.get_usage()["context_tokens"] == 150
 
@@ -124,7 +126,8 @@ def compacted_chat(db_session):
     replacement = build_compaction_context_usage(
         estimate, context_window=1000, model_name="demo", model_provider_id="p1"
     )
-    checkpoint = svc.add_compaction_checkpoint(
+    checkpoint = add_checkpoint(
+        svc,
         CHAT,
         summary_text="summary",
         replacement_history=[{"role": "user", "content": "summary"}],
@@ -179,7 +182,7 @@ def test_midturn_checkpoint_counts_the_active_system_and_tool_surface(
     async def summarize(history, **kwargs):
         return "short summary"
 
-    monkeypatch.setattr("core.chat.compaction.summary._summarize", summarize)
+    monkeypatch.setattr("core.chat.compaction.summary.summarize", summarize)
     agent = bare_compacting_agent(
         [
             Msg(name="user", role="user", content=[TextBlock(text="old " * 200)]),

@@ -1,5 +1,5 @@
 """Versioned desktop templates. Facts and selection stay in runtime code."""
-from core.llm import prompt_rendering as prompt_rendering_module
+from core.agent.prompt_pool import rendering as prompt_rendering_module
 from contextlib import contextmanager
 from contextvars import ContextVar
 from prompts.provider import render_template

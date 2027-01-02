@@ -1,10 +1,10 @@
 """Desktop channel registration and leased execution; device capabilities only."""
 
 from features.desktop.api.capability_dependencies import require_capability_user as _require_capability_user
-from core.auth.backend import UserContext, get_current_user
-from core.db.engine import get_db
-from core.db.threads import run_in_session
-from core.infra.responses import success_response
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.db.engine import get_db
+from core.foundation.db.threads import run_in_session
+from core.foundation.infra.responses import success_response
 from integrations.channels.relay import ChannelRelayService
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field

@@ -8,12 +8,12 @@ import threading
 import time
 
 import pytest
-from core.db.engine import Base
-from core.harness.events import Event, EventSink
-from core.harness.hooks import Decision, HookBus, HookSpec, HookStage, Invocation
-from core.harness.ledger import DurableEventStore
-from core.harness.observation_writer import ObservationWriter, flush_observations
-from core.harness.usage import AttemptUsage, MemoryUsageRecorder
+from core.foundation.db.engine import Base
+from core.foundation.harness.events import Event, EventSink
+from core.foundation.harness.hooks import Decision, HookBus, HookSpec, HookStage, Invocation
+from core.foundation.harness.observation_writer import ObservationWriter, flush_observations
+from core.foundation.harness.usage import AttemptUsage, MemoryUsageRecorder
+from core.foundation.observability.ledger import DurableEventStore
 from sqlalchemy import create_engine
 from tests.db_support import session_factory
 
@@ -62,8 +62,10 @@ async def test_failing_writes_do_not_change_the_outcome(caplog):
         raise RuntimeError("database down")
 
     bus = HookBus(event_sink=EventSink(broken_store), usage_recorder=BrokenRecorder())
-    bus.register(HookSpec("policy", HookStage.BEFORE_MODEL, lambda invocation: Decision.reject("no")))
-    with caplog.at_level(logging.WARNING, logger="core.harness.observation_writer"):
+    bus.register(
+        HookSpec("policy", HookStage.BEFORE_MODEL, lambda invocation: Decision.reject("no"))
+    )
+    with caplog.at_level(logging.WARNING, logger="core.foundation.harness.observation_writer"):
         outcome = await bus.run(_stage("run-broken"))
         assert flush_observations()
     assert outcome.decision.reason == "no"
@@ -79,7 +81,7 @@ def test_full_queue_drops_without_blocking(caplog):
         gate.wait(5)
         written.extend(records)
 
-    with caplog.at_level(logging.WARNING, logger="core.harness.observation_writer"):
+    with caplog.at_level(logging.WARNING, logger="core.foundation.harness.observation_writer"):
         assert writer.submit("sink", write, "run", ["first"])
         time.sleep(0.05)  # the writer thread is now holding "first"
         started = time.monotonic()
@@ -111,12 +113,16 @@ async def test_published_events_reach_the_durable_store_in_order(tmp_path):
         [Event.create(run_id="run-events", event_type="late", phase="before_run")]
     )
     assert batch[0].event_seq == 5
-    from core.db.models import HarnessEventLog
+    from core.foundation.db.models import HarnessEventLog
 
     with sessions() as db:
         rows = db.query(HarnessEventLog).order_by(HarnessEventLog.event_seq).all()
         assert [(row.event_seq, row.event_type) for row in rows] == [
-            (1, "e0"), (2, "e1"), (3, "e2"), (4, "e3"), (5, "late"),
+            (1, "e0"),
+            (2, "e1"),
+            (3, "e2"),
+            (4, "e3"),
+            (5, "late"),
         ]
     engine.dispose()
     await asyncio.sleep(0)

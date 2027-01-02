@@ -2,13 +2,13 @@
 from __future__ import annotations
 import re
 from typing import Any, Dict, List
-from core.db.engine import SessionLocal
+from core.foundation.db.engine import SessionLocal
 from features.knowledge.models import KBChunk, KBDocument, KBWikiPage
 from features.knowledge.constants import INDEX_SLUG, WIKI_KNOWLEDGE_PAGE_TYPES, WIKI_PAGE_TYPE_INDEX, WIKI_PAGE_TYPE_LABELS, WIKI_PAGE_TYPE_SUMMARY
 from features.knowledge.wiki.store import children_index, clean_category_path, descendant_folder_ids, get_page, load_folder_tree, page_counts_by_folder, subtree_counts, walk_folder_path
 from sqlalchemy import func, or_
 from features.knowledge.wiki import local_graph, local_projection
-from core.db.paging import apply_page
+from core.foundation.db.paging import apply_page
 
 MAX_SEARCH_LIMIT = 50
 

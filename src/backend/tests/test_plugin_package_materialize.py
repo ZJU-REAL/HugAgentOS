@@ -2,7 +2,7 @@
 
 import pytest
 from core.capabilities.plugins.packaging import runtime_assets
-from core.db.models.plugin_resource import PluginResourcePackage
+from core.foundation.db.models.plugin_resource import PluginResourcePackage
 from sqlalchemy import event
 
 

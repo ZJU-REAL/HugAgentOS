@@ -77,12 +77,12 @@ exclude = ["tests*", "alembic*", "uploads*", "scripts*"]
 [tool.setuptools.package-data]
 extensions = ["README.md", "skills/**/*", "agents/**/*", "plugins/**/*", "mcp_servers/**/*.md"]
 "features.workbench" = ["schemas/*.json"]
-"core.config" = ["*.json"]
+"core.foundation.config" = ["*.json"]
 prompts = ["config/*.json", "prompt_text/**/*.md"]
 "personal_agent.workspace" = ["prompts/*.md"]
 "personal_agent.memory" = ["templates/*.md", "prompts/*.md"]
 "personal_agent.skills" = ["*/**/*"]
-"core.sandbox.oslayer" = ["profiles/*"]
+"core.workspace.sandbox.oslayer" = ["profiles/*"]
 "integrations.yida" = ["*.cjs"]
 
 [tool.setuptools.exclude-package-data]
@@ -121,6 +121,8 @@ ignore_missing_imports = true
 [tool.pytest.ini_options]
 # 缓存放树外，避免在仓库根堆出 .pytest_cache/
 cache_dir = "/tmp/hugagent-pytest-cache"
+# 通过的测试立即删掉自己的临时目录：全量运行时每个用例一份 SQLite，全留着会写满容器的 /tmp。
+tmp_path_retention_policy = "failed"
 testpaths = ["src/backend/tests"]
 python_files = ["test_*.py"]
 python_classes = ["Test*"]

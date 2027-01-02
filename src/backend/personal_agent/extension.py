@@ -1,4 +1,4 @@
-"""Personal Agent module registration (see ``core.harness.registry``).
+"""Personal Agent module registration (see ``core.foundation.harness.registry``).
 
 Everything Personal Agent adds to the running system is registered here. With
 ``PERSONAL_AGENT_ENABLED`` off nothing is registered: no routes, no background
@@ -7,12 +7,12 @@ worker, no channel routing, no dedicated agent profile and no prompt kind.
 
 import asyncio
 
-from core.config.personal_agent_settings import personal_agent_settings
-from core.harness.registry import AgentProfile, register_agent_profile, register_channel_route, register_lifecycle, register_router, register_sandbox_route
+from core.foundation.config.personal_agent_settings import personal_agent_settings
+from core.foundation.harness.registry import AgentProfile, register_account_capability, register_agent_profile, register_channel_route, register_lifecycle, register_router, register_sandbox_route
 
-from personal_agent.constants import FRONT_PROFILE, MODULE_NAME, PROMPT_KIND
+from personal_agent.constants import CAPABILITY, FRONT_PROFILE, MODULE_NAME, PROMPT_KIND
 
-# The extension registry reads module.NAME (core.harness.registry.load_extensions).
+# The extension registry reads module.NAME (core.foundation.harness.registry.load_extensions).
 NAME = MODULE_NAME
 
 def env_enabled() -> bool:
@@ -42,7 +42,7 @@ def _register_tools(toolkit, request, loader=None) -> None:
 
 def _hooks(request) -> list:
     from personal_agent.computer.screenshot_pruning import screenshot_pruning_hook
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
     from personal_agent.models import PersonalWorkItem
     from personal_agent.telemetry import hooks as telemetry_hooks
     with SessionLocal() as db:
@@ -55,7 +55,7 @@ def _hooks(request) -> list:
 def _steering(request):
     # A task's Worker: issued tool calls (a long Bash) finish; every update that arrived
     # meanwhile enters together at the next reasoning boundary.
-    from core.chat.steer_hook import SteeringHook
+    from core.chat.steering.hook import SteeringHook
     return SteeringHook(interrupt_tools=False, take_batch=True)
 
 
@@ -95,15 +95,7 @@ async def _stop() -> None:
 
     await stop_worker()
 
-def setup() -> bool:
-    if not env_enabled():
-        return False
-    from core.llm.prompt_kinds import register_kind
-    from personal_agent.api.agent import router as agent_router
-    from personal_agent.api.sessions import router as sessions_router
-
-    from personal_agent.workspace.prompting import prompt_spec
-
+def register_profiles() -> None:
     register_agent_profile(
         MODULE_NAME,
         AgentProfile(
@@ -113,6 +105,7 @@ def setup() -> bool:
             steering=_steering,
             tool_filter=lambda name: name.startswith("pa_") or name in WORKER_TOOLS,
             inherit_default_mcps=False,
+            unbounded_turns=True,
             # Skills are workspace files: listed in the task prompt, read with pa_read_file or Bash.
             native_skill_prompt=False,
         ),
@@ -126,8 +119,22 @@ def setup() -> bool:
             steering=_front_steering,
             tool_filter=lambda name: name.startswith("pa_"),
             inherit_default_mcps=False,
+            unbounded_turns=True,
         ),
     )
+
+def setup() -> bool:
+    if not env_enabled():
+        return False
+    from core.agent.prompt_pool.kinds import register_kind
+    from personal_agent import access
+    from personal_agent.api.agent import router as agent_router
+    from personal_agent.api.sessions import router as sessions_router
+
+    from personal_agent.workspace.prompting import prompt_spec
+
+    register_account_capability(CAPABILITY, access.visible)
+    register_profiles()
     # Platform rules and workspace templates are edited in Config -> prompt management.
     register_kind(PROMPT_KIND, prompt_spec())
     register_sandbox_route("pa_box_", _sandbox_provider)

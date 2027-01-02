@@ -1,0 +1,68 @@
+"""Authorized sandbox file search with stateless continuation."""
+
+from __future__ import annotations
+
+import json
+import logging
+import shlex
+from pathlib import Path
+from typing import Any
+
+from agentscope.tool import Toolkit
+from agentscope.tool._response import ToolChunk
+from core.agent.assembly.tools.definitions import function_tool
+from core.agent.tools.results import ToolFailure, answered
+from core.agent.tools.workspace_access import WorkspaceAccess
+from core.foundation.db.paging import normalize_page, normalize_page_size
+
+logger = logging.getLogger(__name__)
+
+_GLOB_SCAN_SOURCE = Path(__file__).with_name("glob_scan.py").read_text()
+
+DEFAULT_GLOB_PAGE_SIZE = 100
+
+_DESCRIPTION = (
+    "按路径顺序查找文件。每次调用均检查当前沙盒权限。\n"
+    "path 默认会话工作目录；查找我的空间请用 /myspace 或其子目录。\n"
+    "*.py 只查当前目录；**/*.py 递归查找。不会进入符号链接目录。\n"
+    "结果含 next_cursor；翻页时保持 path、pattern 不变，并传入该 cursor。\n"
+    "不要使用 page+1 或并行请求同一个游标。重新搜索请省略 cursor。\n"
+    "遍历读取当前目录内容，不创建文件副本或结果快照；文件变动可能影响后续页。\n"
+    "limit 默认 100；0 或负数返回全部。page 仅兼容第一页。"
+)
+
+
+async def find_files(
+    access: WorkspaceAccess, pattern: str, path: str, limit: int, page: int, cursor: str
+) -> dict[str, Any]:
+    if not pattern or not isinstance(pattern, str):
+        raise ToolFailure("pattern 必须为非空字符串")
+    page_size = normalize_page_size(limit)
+    if normalize_page(page) > 1 and not cursor:
+        raise ToolFailure("翻页请传入上一页的 next_cursor，不支持按页码重新扫描")
+
+    physical = await access.resolve(path)
+    args = json.dumps({"root": physical, "pattern": pattern, "limit": page_size, "cursor": cursor})
+    script = f"python3 -c {shlex.quote(_GLOB_SCAN_SOURCE)} {shlex.quote(args)}"
+    exit_code, stdout, stderr = await access.run_script(script, timeout=20)
+    if exit_code != 0:
+        raise ToolFailure(f"查找文件失败: {stderr or stdout or 'unknown'}")
+    try:
+        return json.loads(stdout)
+    except ValueError:
+        raise ToolFailure("查找文件返回了无效结果") from None
+
+
+def register_glob(toolkit: Toolkit, access: WorkspaceAccess) -> None:
+    async def Glob(
+        pattern: str,
+        path: str = ".",
+        limit: int = DEFAULT_GLOB_PAGE_SIZE,
+        page: int = 1,
+        cursor: str = "",
+    ) -> ToolChunk:
+        return await answered(find_files(access, pattern, path, limit, page, cursor))
+
+    Glob.__doc__ = _DESCRIPTION
+    toolkit.append(function_tool(Glob))
+    logger.info("[factory] Registered Glob tool (chat_id=%s)", access.chat_id)

@@ -3,11 +3,25 @@
 from __future__ import annotations
 
 import json
+from functools import lru_cache
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from core.infra.exceptions import BadRequestError, ResourceNotFoundError
 from core.capabilities.plugins.packaging import sources as plugin_sources
-from core.capabilities.plugins.packaging.importer import ext_or_top as _ext_or_top, manifest_extensions, normalize_admin_config
+from core.capabilities.plugins.packaging.importer import (
+    ext_or_top,
+    manifest_extensions,
+    normalize_admin_config,
+)
+from core.foundation.config.store.system_config import SystemConfigService
+from core.foundation.infra.exceptions import BadRequestError, ResourceNotFoundError
+
+
+@lru_cache(maxsize=256)
+def _parsed_manifest(path: Path, _mtime_ns: int, _size: int) -> Dict[str, Any]:
+    """Parsed once per version of the file. Callers share the result and only read it."""
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    return manifest if isinstance(manifest, dict) else {}
 
 
 def _bundle_manifest(slug: str) -> Dict[str, Any]:
@@ -18,14 +32,15 @@ def _bundle_manifest(slug: str) -> Dict[str, Any]:
     plugin_dir = plugin_sources.resolve_plugin_dir(slug)
     if plugin_dir is None:
         return {}
+    path = plugin_dir / "plugin.json"
     try:
-        manifest = json.loads((plugin_dir / "plugin.json").read_text(encoding="utf-8"))
+        stat = path.stat()
+        return _parsed_manifest(path, stat.st_mtime_ns, stat.st_size)
     except (OSError, ValueError):
         return {}
-    return manifest if isinstance(manifest, dict) else {}
 
 
-def _admin_config_for_slug(slug: str) -> Optional[Dict[str, Any]]:
+def admin_config_for_slug(slug: str) -> Optional[Dict[str, Any]]:
     """The admin_config declaration of a bundled plugin; None if absent."""
     manifest = _bundle_manifest(slug)
     return normalize_admin_config(manifest, manifest_extensions(manifest))
@@ -34,7 +49,7 @@ def _admin_config_for_slug(slug: str) -> Optional[Dict[str, Any]]:
 def _bundle_manifest_value(slug: str, key: str) -> Any:
     """One platform field of the bundled manifest."""
     manifest = _bundle_manifest(slug)
-    return _ext_or_top(manifest, manifest_extensions(manifest), key)
+    return ext_or_top(manifest, manifest_extensions(manifest), key)
 
 
 def connection_for_slug(slug: str) -> Optional[str]:
@@ -43,12 +58,12 @@ def connection_for_slug(slug: str) -> Optional[str]:
     return str(conn).strip() if conn else None
 
 
-def _has_admin_config_for_slug(slug: str) -> bool:
+def declares_admin_config(slug: str) -> bool:
     ac = _bundle_manifest_value(slug, "admin_config")
     return isinstance(ac, dict) and bool(ac.get("fields"))
 
 
-def _admin_config_view(
+def admin_config_view(
     admin_config: Optional[Dict[str, Any]], *, with_values: bool
 ) -> Optional[Dict[str, Any]]:
     """Compute the current admin_config state.
@@ -58,7 +73,6 @@ def _admin_config_view(
     """
     if not admin_config:
         return None
-    from core.config.store.system_config import SystemConfigService
 
     svc = SystemConfigService.get_instance()
     fields: List[Dict[str, Any]] = []
@@ -91,16 +105,16 @@ def admin_config_configured(slug: str) -> Optional[bool]:
 
     Lets the admin plugin list flag plugins that still need credentials without one
     ``/config`` request per plugin."""
-    view = _admin_config_view(_admin_config_for_slug(slug), with_values=False)
+    view = admin_config_view(admin_config_for_slug(slug), with_values=False)
     return None if view is None else bool(view["configured"])
 
 
 def get_plugin_admin_config(slug: str) -> Dict[str, Any]:
     """Admin side: get a plugin's admin config (schema + current values, secrets masked)."""
-    ac = _admin_config_for_slug(slug)
+    ac = admin_config_for_slug(slug)
     if not ac:
         raise ResourceNotFoundError("plugin_admin_config", slug)
-    return _admin_config_view(ac, with_values=True)
+    return admin_config_view(ac, with_values=True)
 
 
 def set_plugin_admin_config(
@@ -110,14 +124,13 @@ def set_plugin_admin_config(
     declared may be written (prevents privilege escalation into writing
     arbitrary SystemConfig); masked secret values (containing ``****``) are
     skipped by bulk_set and never overwrite the real value."""
-    ac = _admin_config_for_slug(slug)
+    ac = admin_config_for_slug(slug)
     if not ac:
         raise ResourceNotFoundError("plugin_admin_config", slug)
     allowed = {f["key"] for f in (ac.get("fields") or [])}
     items = [{"key": str(k), "value": v} for k, v in (values or {}).items() if k in allowed]
     if not items:
         raise BadRequestError(message="没有可写入的配置项（key 不属于该插件）")
-    from core.config.store.system_config import SystemConfigService
 
     SystemConfigService.get_instance().bulk_set(items, updated_by=updated_by)
-    return _admin_config_view(ac, with_values=True)
+    return admin_config_view(ac, with_values=True)

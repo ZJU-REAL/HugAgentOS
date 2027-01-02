@@ -57,7 +57,7 @@ def plugin_ui_contributions(user_id=None) -> List[Dict[str, Any]]:
     """云端投影插件的界面贡献（只给本机启用着的那些）。"""
     if not capabilities_enabled():
         return []
-    from core.harness.registry.package_views import public_package_view
+    from core.foundation.harness.registry.packages import public_package_view
     from features.desktop.capabilities import plugins as caps_plugins, store
     out: List[Dict[str, Any]] = []
     for inst in catalog.installations(KIND_PLUGIN, user_id=user_id):
@@ -84,7 +84,7 @@ def _projected_plugin(install_id_or_slug: str, user_id=None):
     return None
 
 def _component_skill(profile: str, skill_id: str) -> Optional[Dict[str, Any]]:
-    from core.capabilities.catalog.details import skill_body_from_raw
+    from core.capabilities.skills.installation import strip_frontmatter
     from features.desktop.capabilities import registry
     inst = registry.get(registry.install_id(KIND_SKILL, profile, skill_id))
     if inst is None or inst.state == "removed":
@@ -97,7 +97,7 @@ def _component_skill(profile: str, skill_id: str) -> Optional[Dict[str, Any]]:
         "version": inst.version or "",
         "tags": [],
         "enabled": bool(inst.enabled),
-        "instructions": skill_body_from_raw(body[0]) if body else "",
+        "instructions": strip_frontmatter(body[0]) if body else "",
         "files": list(body[1]) if body else [],
         "has_secrets": False,
     }
@@ -131,7 +131,7 @@ def plugin_detail(install_id_or_slug: str, user_id=None, db=None) -> Optional[Di
     inst = _projected_plugin(install_id_or_slug, user_id)
     if inst is None:
         return None
-    from core.capabilities.plugins.connections import manifest_connection
+    from core.capabilities.plugins.packaging.importer import manifest_connection
     from features.desktop.capabilities import plugins, store
     # 包还没下载好（同步中、失败或已移除）时没有修订号，详情照样给登记表那份。
     comp = (
@@ -172,7 +172,7 @@ def plugin_detail(install_id_or_slug: str, user_id=None, db=None) -> Optional[Di
     }
 
 def resolve_resource_plugin(slug, user_id, *, install_id=None):
-    from core.capabilities.plugins.resources.installation import Installation
+    from core.capabilities.plugin_resources.installation import Installation
     from fastapi import HTTPException
     from features.desktop.capabilities import store
     from features.desktop.capabilities.plugins import load_manifest

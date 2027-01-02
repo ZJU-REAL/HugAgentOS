@@ -4,12 +4,12 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from core.infra.ephemeral import LocalEphemeralState
+from core.foundation.infra.ephemeral import LocalEphemeralState
 import features.evaluation.sandbox_provider.binding as binding
-from core.sandbox.errors import SandboxError, SandboxConnectError
+from core.workspace.sandbox.errors import SandboxError, SandboxConnectError
 from features.evaluation.sandbox_provider.provider import EvaluationSandboxProvider
-from core.sandbox.protocol import ProcessRequest
-from core.sandbox.sessions.router import SessionSandboxRouter
+from core.workspace.sandbox.protocol import ProcessRequest
+from core.workspace.sandbox.sessions.router import SessionSandboxRouter
 
 
 SESSION = "eval_" + "a" * 32
@@ -38,9 +38,9 @@ def arguments(method, session):
 
 @pytest.fixture
 def providers(monkeypatch):
-    import core.config.settings as config
+    import core.foundation.config.settings as config
     import features.evaluation.sandbox_provider.provider as evaluation
-    ordinary = SimpleNamespace(name="opensandbox", runs_on_host=False)
+    ordinary = SimpleNamespace(name="opensandbox", runs_on_host=False, mounts_file_spaces=True, prewarms_resources=True)
     strict = SimpleNamespace()
     for method in METHODS:
         setattr(ordinary, method, AsyncMock(return_value=("ordinary", method)))
@@ -66,7 +66,7 @@ async def test_routes_every_operation_without_changing_arguments(providers, meth
 @pytest.mark.parametrize("method", METHODS)
 @pytest.mark.parametrize("configured", ["script_runner", "cube"])
 async def test_evaluation_never_falls_back_to_other_provider(providers, monkeypatch, method, configured):
-    import core.config.settings as config
+    import core.foundation.config.settings as config
     router, ordinary, strict = providers
     monkeypatch.setattr(config.settings.sandbox, "provider", configured)
     args, kwargs = arguments(method, SESSION)
@@ -114,9 +114,9 @@ async def test_attach_failure_does_not_create_replacement(providers, monkeypatch
 
 
 def test_missing_extension_fails_closed(monkeypatch):
-    import core.harness.registry
-    monkeypatch.setattr(core.harness.registry, "sandbox_route", lambda session_id: None)
-    ordinary = SimpleNamespace(name="opensandbox")
+    import core.foundation.harness.registry
+    monkeypatch.setattr(core.foundation.harness.registry, "sandbox_route", lambda session_id: None)
+    ordinary = SimpleNamespace(name="opensandbox", mounts_file_spaces=True)
     router = SessionSandboxRouter(ordinary)
     with pytest.raises(SandboxError, match="not registered; fallback is forbidden"):
         router._for(SESSION)

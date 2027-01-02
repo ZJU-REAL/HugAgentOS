@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 
 from core.capabilities.constants import KIND_AGENT
-from core.infra.exceptions import ResourceNotFoundError
+from core.foundation.infra.exceptions import ResourceNotFoundError
 from features.marketplace import agent_metadata, constants, edition as ml, submission_workflow as wf
 from features.marketplace.constants import AGENT_MARKETPLACE_CATEGORIES
 from features.marketplace.models import AgentMarketSubmission

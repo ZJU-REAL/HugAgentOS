@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import httpx
-from core.infra.time import utc_now
+from core.foundation.infra.time import utc_now
 from features.hosted_apps.schema import ColumnDefinition, IndustryImport, RecordBatch, TableDefinition
 from features.hosted_apps.relational import table_definition
 from features.hosted_apps.sql_policy import application_role
@@ -50,7 +50,7 @@ def _imported(service, app_id: str, owner: str, company_ids: list[str]) -> set[s
 
 
 def import_enterprises(service, db, app_id: str, owner: str, payload: dict) -> dict:
-    from core.config.settings import settings
+    from core.foundation.config.settings import settings
     from core.capabilities.plugins.management.queries import list_installed
 
     if settings.edition.edition != "ee":

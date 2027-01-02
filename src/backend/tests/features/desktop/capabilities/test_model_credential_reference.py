@@ -6,7 +6,7 @@ import pytest
 import httpx
 from features.desktop.bridge import model_credentials as credentials
 from core.capabilities.reference import profile_id
-from core.harness.capability_errors import CloudUnavailable
+from core.foundation.harness.capability_errors import CloudUnavailable
 from tests.features.desktop.capabilities._cloud_identity import signed_token
 
 

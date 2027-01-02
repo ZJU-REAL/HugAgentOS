@@ -8,7 +8,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from core.config.personal_agent_settings import personal_agent_settings
+from core.foundation.config.personal_agent_settings import personal_agent_settings
 from personal_agent.memory import layout
 from personal_agent.constants import (
     CONTEXT_FILES, DREAMS_FILE, EDIT_MAX_BYTES, FILE_ROLES, HEARTBEAT_FILE, JOURNAL_DIR, MEMORY_SCHEMA_FILE,

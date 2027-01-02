@@ -26,7 +26,7 @@ def install(kind, key):
 
 def test_disabled_cloud_mcp_remains_visible_and_cannot_win(client, monkeypatch):
     from features.desktop.capabilities import mcp_json
-    from core.capabilities.mcp.service import McpServerConfigService
+    from core.capabilities.mcp.configured_servers import McpServerConfigService
 
     manifest = {
         "revision": "r1",
@@ -50,7 +50,7 @@ def test_disabled_cloud_mcp_remains_visible_and_cannot_win(client, monkeypatch):
 
 @pytest.mark.parametrize("kind", ["skill", "agent", "plugin", "mcp"])
 async def test_management_lists_cannot_expose_another_bridged_account(client, monkeypatch, kind):
-    from core.capabilities.mcp.service import McpServerConfigService
+    from core.capabilities.mcp.configured_servers import McpServerConfigService
     from core.capabilities.agents.edition import UserAgentService
 
     if kind != "mcp":

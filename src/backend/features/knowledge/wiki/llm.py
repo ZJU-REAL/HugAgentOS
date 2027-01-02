@@ -9,8 +9,8 @@ import time
 from typing import Any, Dict, Optional
 
 import requests
-from core.infra.model_output import parse_strict_json
-from core.models.completions.single_turn import Endpoint, build_request, parse_response, turns
+from core.foundation.infra.text.json_output import parse_strict_json
+from core.models.completions.endpoint import Endpoint, build_request, parse_response, turns
 
 logger = logging.getLogger(__name__)
 

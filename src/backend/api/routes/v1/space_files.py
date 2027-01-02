@@ -7,14 +7,14 @@ from pydantic import BaseModel, ConfigDict
 from api.routes.v1.file_text import TextSaveRequest
 from sqlalchemy.orm import Session
 
-from core.auth.backend import UserContext, get_current_user
-from core.db.engine import get_db
-from core.infra.responses import success_response
-from core.files.spaces.access import resolve_grants
-from core.files.spaces.mounts import mount_revision
-from core.files.spaces.files import SpaceFiles
-from core.files.storage import get_storage
-from core.files.storage.ranged import stored_file_response
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.db.engine import get_db
+from core.foundation.infra.responses import success_response
+from core.workspace.files.spaces.access import resolve_grants
+from core.workspace.sandbox.spaces.mounts import mount_revision
+from core.workspace.files.spaces.files import SpaceFiles
+from core.workspace.files.storage import get_storage
+from core.workspace.files.storage.ranged import stored_file_response
 
 router = APIRouter(prefix="/v1/myspace", tags=["Space Files"])
 
@@ -59,7 +59,7 @@ def download(request: Request, space: str, path: str, inline: bool = False,
 @router.put("/content")
 async def upload(request: Request, space: str, path: str, files: SpaceFiles = Depends(service)):
     from starlette.concurrency import run_in_threadpool
-    from core.auth.capabilities import enforce_upload_limit, resolve_storage_limits
+    from core.foundation.auth.capabilities import enforce_upload_limit, resolve_storage_limits
 
     grant = await run_in_threadpool(files.grant, space, write=True)
     # No fixed transfer cap: My Space uploads follow the configured "my_space_upload_limit_mb"
@@ -85,8 +85,8 @@ async def upload(request: Request, space: str, path: str, files: SpaceFiles = De
 @router.get("/usage")
 def usage(user: UserContext = Depends(get_current_user), db: Session = Depends(get_db)):
     """My Space storage: the account's per-file cap, total quota and (when a quota applies) bytes used."""
-    from core.auth.capabilities import resolve_storage_limits
-    from core.files.spaces.quota import personal_usage_bytes
+    from core.foundation.auth.capabilities import resolve_storage_limits
+    from core.workspace.files.spaces.quota import personal_usage_bytes
     user_id = str(user.user_id)
     if not any(g.kind == "personal" for g in resolve_grants(db, user_id)):
         raise HTTPException(404, "Space is not available")
@@ -119,7 +119,7 @@ def delete(space: str, path: str, directory: bool = False, recursive: bool = Fal
 
 @router.post("/references")
 def reference(body: PathBody, files: SpaceFiles = Depends(service)):
-    from core.files.artifacts.store import save_artifact_bytes
+    from core.workspace.files.artifacts.store import save_artifact_bytes
     data, info = files.read(body.space, body.path)
     mime = mimetypes.guess_type(info.name)[0] or "application/octet-stream"
     extension = info.name.rpartition(".")[2] if "." in info.name else ""
@@ -134,12 +134,12 @@ def reference(body: PathBody, files: SpaceFiles = Depends(service)):
 
 @router.get("/text")
 def read_text(space: str, path: str, response: Response, files: SpaceFiles = Depends(service)):
-    from core.files.spaces.text import SpaceText
+    from core.workspace.files.spaces.text import SpaceText
     response.headers["Cache-Control"] = "no-store"
     return success_response(data=SpaceText(files).read(space, path))
 
 
 @router.put("/text")
 def save_text(body: TextSaveRequest, space: str, path: str, files: SpaceFiles = Depends(service)):
-    from core.files.spaces.text import SpaceText
+    from core.workspace.files.spaces.text import SpaceText
     return success_response(data=SpaceText(files).save(space, path, body.content, body.revision))

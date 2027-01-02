@@ -1,6 +1,6 @@
 """A tool card's clock comes from the stored log, so a reload does not restart it."""
 
-from core.chat.tool_log import (
+from core.chat.messages.tool_log import (
     attach_tool_result,
     build_tool_call_event,
     upsert_tool_call,

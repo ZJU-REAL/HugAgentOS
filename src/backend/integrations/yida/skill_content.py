@@ -1,7 +1,7 @@
 """Resolve the Yida workspace example for the authenticated local account."""
 import shlex
-from core.config.local_mode import local_mode_enabled
-from core.sandbox.workspace.identity import safe_user_id
+from core.foundation.config.local_mode import local_mode_enabled
+from core.workspace.sandbox.path_rules.paths import safe_user_id
 from integrations.yida.execution import workspace_dir
 from integrations.yida.constants import YIDA_WORKSPACE_MOUNT
 

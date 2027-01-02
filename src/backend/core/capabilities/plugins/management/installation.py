@@ -9,21 +9,29 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from core.capabilities.constants import DEFAULT_BOOTSTRAP_MARKER_ID, DEFAULT_BOOTSTRAP_PLUGIN_SLUGS
-from core.capabilities.mcp import user_grants
+from core.capabilities.mcp.oauth import user_grants
+from core.capabilities.plugins.management import change_effects
 from core.capabilities.plugins.management import components as plugin_components
 from core.capabilities.plugins.management import details as plugin_details
-from core.capabilities.plugins.management import packages as plugin_packages
-from core.capabilities.plugins.management import projection as plugin_projection
+from core.capabilities.plugins.management import market_packages
 from core.capabilities.plugins.packaging import sources as plugin_sources
 from core.capabilities.plugins.packaging.archive import extract_plugin_zip
 from core.capabilities.plugins.packaging.importer import normalize_plugin_dir
 from core.capabilities.plugins.packaging.models import NormalizedPlugin
+from core.capabilities.plugins.packaging.runtime_assets import retain
 from core.capabilities.skills.store import write as skill_store
-from core.db.models import AdminMcpServer, AdminSkill, ContentBlock, InstalledPlugin
-from core.harness.registry.build_governance import resolve_plugin_import_ontology_validation
-from core.harness.registry.marketplace_catalog import marketplace_catalog
-from core.infra.exceptions import ResourceNotFoundError
-from core.infra.time import utc_now
+from core.foundation.db.models import AdminMcpServer, AdminSkill, ContentBlock, InstalledPlugin
+from core.foundation.harness.registry.build_governance import (
+    resolve_plugin_import_ontology_validation,
+)
+from core.foundation.harness.registry.host_runtime import provision_plugin_assets as provision_for
+from core.foundation.harness.registry.packages import (
+    marketplace_catalog,
+    package_source,
+    package_upgrade_policy,
+)
+from core.foundation.infra.exceptions import ResourceNotFoundError
+from core.foundation.infra.time import utc_now
 from sqlalchemy.orm import Session, load_only
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -54,34 +62,24 @@ def _apply_components(
     default_mcp = set(np.default_enabled.get("mcp") or [])
     excluded = plugin_details.get_market_skill_exclusions(db, np.slug)
     skills = [sk for sk in np.skills if sk.name not in excluded]
-    # Sibling skill name → final skill_id mapping (used to rewrite inter-skill ../<name> relative references)
-    sibling_ids = {
-        sk.name: plugin_sources.make_skill_id(np.slug, sk.name, owner_user_id) for sk in skills
-    }
+    target = plugin_components.InstallTarget(
+        slug=np.slug,
+        owner_user_id=owner_user_id,
+        secrets=secrets,
+        required_secrets=np.required_secrets,
+        sibling_ids={
+            sk.name: plugin_sources.make_skill_id(np.slug, sk.name, owner_user_id) for sk in skills
+        },
+        validate_ontology_build=validate_ontology_build,
+    )
     for sk in skills:
-        sid = plugin_components.apply_skill(
-            db,
-            sk,
-            slug=np.slug,
-            owner_user_id=owner_user_id,
-            secrets=secrets,
-            required_secrets=np.required_secrets,
-            enabled=(sk.name in default_skills) or not default_skills,
-            validate_ontology_build=validate_ontology_build,
-            sibling_ids=sibling_ids,
-        )
+        enabled = sk.name in default_skills or not default_skills
+        sid = plugin_components.apply_skill(db, sk, target, enabled=enabled)
         out.skill_ids.append(sid)
         out.imported.append({"type": "skill", "id": sid, "name": sk.name})
 
     for mc in np.mcp:
-        sid = plugin_components._apply_mcp(
-            db,
-            mc,
-            slug=np.slug,
-            owner_user_id=owner_user_id,
-            enabled=(mc.name in default_mcp),
-            validate_ontology_build=validate_ontology_build,
-        )
+        sid = plugin_components.apply_mcp(db, mc, target, enabled=mc.name in default_mcp)
         out.server_ids.append(sid)
         entry = {"type": "mcp", "id": sid, "name": mc.name}
         if mc.needs_runtime:
@@ -156,6 +154,53 @@ def _save_installation(
     return "updated"
 
 
+def _record_fields(
+    db: Session,
+    np: NormalizedPlugin,
+    owner_user_id: Optional[str],
+    source: str,
+    component_ids: Dict[str, List[str]],
+    import_report: Dict[str, Any],
+) -> Dict[str, Any]:
+    # Display metadata configured in the market (DB override → builtin seed) wins over
+    # whatever the manifest carried.
+    market_meta = marketplace_catalog().plugin_metadata(db, np.slug)
+    return dict(
+        slug=np.slug,
+        name=market_meta.get("display_name") or np.name,
+        version=np.version,
+        description=np.description,
+        category=market_meta.get("category") or np.category,
+        icon=market_meta.get("icon") or np.icon,
+        owner_user_id=owner_user_id,
+        source=source,
+        component_ids=component_ids,
+        import_report=import_report,
+        # Reinstall/upgrade re-reads the manifest, so a plugin that dropped its
+        # ``ui`` block correctly ends up with NULL here and loses its interface.
+        ui_contributions=np.ui,
+    )
+
+
+def _publish_to_device(install_id: str, np: NormalizedPlugin, fields: Dict[str, Any]) -> None:
+    """On a desktop: the plugin in the local store, and the assets it needs on this machine."""
+    shown = ("slug", "name", "version", "description", "category", "icon")
+    change_effects.project_plugin_to_store(
+        {
+            "install_id": install_id,
+            **{key: fields[key] for key in shown},
+            "components": fields["component_ids"],
+            "ui_contributions": np.ui,
+            "connection": np.connection,
+            "import_report": fields["import_report"],
+        },
+        owner_user_id=fields["owner_user_id"],
+    )
+    # 插件在本机需要的资产（如站点插件的建站模板）跟着插件走：装到哪台机器上，就在
+    # 哪台机器上铺。云端同步装的那条走 features.desktop.bridge.bundles 的发布钩子，同一张表。
+    provision_for(np.slug)
+
+
 def apply_normalized(
     db: Session,
     np: NormalizedPlugin,
@@ -171,8 +216,6 @@ def apply_normalized(
 
     ``before_commit`` changes the installed rows further in the same transaction.
     """
-    from core.harness.registry.package_sources import package_upgrade_policy
-
     policy = package_upgrade_policy()
     policy.lock_configuration(db)
     db.expire_all()
@@ -200,59 +243,20 @@ def apply_normalized(
         "dropped": np.dropped,
     }
     if np.package_dir and np.ui:
-        from core.capabilities.plugins.packaging.runtime_assets import retain
-
         import_report["package_revision"] = retain(db, Path(np.package_dir))
     removed_skill_ids = _remove_stale_components(
         db, np.slug, owner_user_id, previous_component_ids, components
     )
 
-    # Display metadata for the installed record: UI-configured market metadata
-    # (DB override → builtin seed) wins over whatever the manifest carried.
-    market_meta = marketplace_catalog().plugin_metadata(db, np.slug)
     component_ids = {"skills": components.skill_ids, "mcp": components.server_ids, "prompts": []}
-    fields = dict(
-        slug=np.slug,
-        name=market_meta.get("display_name") or np.name,
-        version=np.version,
-        description=np.description,
-        category=market_meta.get("category") or np.category,
-        icon=market_meta.get("icon") or np.icon,
-        owner_user_id=owner_user_id,
-        source=source,
-        component_ids=component_ids,
-        import_report=import_report,
-        # Reinstall/upgrade re-reads the manifest, so a plugin that dropped its
-        # ``ui`` block correctly ends up with NULL here and loses its interface.
-        ui_contributions=np.ui,
-    )
+    fields = _record_fields(db, np, owner_user_id, source, component_ids, import_report)
     action = _save_installation(db, existing, install_id, fields, created_by)
     if before_commit is not None:
         db.flush()
         before_commit()
     db.commit()
-    plugin_projection.refresh_after_change(owner_user_id, removed_skill_ids)
-    plugin_projection._project_plugin_to_store(
-        {
-            "install_id": install_id,
-            "slug": np.slug,
-            "name": fields["name"],
-            "version": np.version,
-            "description": np.description,
-            "category": fields["category"],
-            "icon": fields["icon"],
-            "components": component_ids,
-            "ui_contributions": np.ui,
-            "connection": np.connection,
-            "import_report": import_report,
-        },
-        owner_user_id=owner_user_id,
-    )
-    # 插件在本机需要的资产（如站点插件的建站模板）跟着插件走：装到哪台机器上，就在
-    # 哪台机器上铺。云端同步装的那条走 desktop_cloud_bundles 的发布钩子，同一张表。
-    from core.harness.registry.local_publication import provision_plugin_assets as provision_for
-
-    provision_for(np.slug)
+    change_effects.refresh_after_change(owner_user_id, removed_skill_ids)
+    _publish_to_device(install_id, np, fields)
     logger.info(
         "plugin_%s: slug=%s kind=%s owner=%s skills=%d mcp=%d dropped=%d "
         "ontology_validation=%s forced=%s",
@@ -285,10 +289,8 @@ def install_plugin(
     created_by: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Install a marketplace plugin package (filesystem default / marketplace, or a DB-published marketplace package)."""
-    from core.harness.registry.package_sources import package_source
-
     plugin_dir = plugin_sources.resolve_plugin_dir(slug)
-    row = plugin_packages.market_row(db, slug) if plugin_dir is None else None
+    row = market_packages.market_row(db, slug) if plugin_dir is None else None
     if plugin_dir is None and row is None:
         raise ResourceNotFoundError("plugin", slug)
     raw = package_source("marketplace").archive(db, slug)

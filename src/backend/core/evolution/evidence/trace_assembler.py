@@ -6,15 +6,17 @@ import hashlib
 import logging
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, Dict, Optional, Sequence
 
-from core.db.engine import SessionLocal
-from core.db.models.evolution import EvolutionEpisode, EvolutionTraceEvent
-from core.evolution.constants import PRIVACY_PRIVATE
+from core.evolution.constants import EV_SKILL_OPENED, EV_TOOL_CALLED, PRIVACY_PRIVATE
 from core.evolution.contract import AssetBundle
-from core.evolution.evidence.trace_store import attach_episode
-from core.memory.preview import sanitized_preview
+from core.evolution.evidence.events import TraceEvent, TraceSink, event_rows, split_stored
+from core.foundation.db.engine import SessionLocal
+from core.foundation.db.models import ChatMessage, SkillCallLog, SubAgentCallLog, ToolCallLog
+from core.foundation.db.models.evolution import EvolutionEpisode, EvolutionTraceEvent
+from core.foundation.infra.time import utc_now
+from core.memory.sanitizer import sanitized_preview
 from sqlalchemy import case, func, select
 
 logger = logging.getLogger(__name__)
@@ -31,8 +33,6 @@ def _objective_hash(text: str) -> str:
 def _count_existing_logs(db, message_id: str) -> Dict[str, int]:
     counts = {"tool_calls": 0, "skill_calls": 0, "subagent_calls": 0, "ontology_events": 0}
     try:
-        from core.db.models import SkillCallLog, SubAgentCallLog, ToolCallLog
-
         logs = (("tool_calls", ToolCallLog), ("skill_calls", SkillCallLog), ("subagent_calls", SubAgentCallLog))
         counts.update(db.query(*(
             select(func.count()).select_from(model).where(model.message_id == message_id).scalar_subquery().label(key)
@@ -45,8 +45,6 @@ def _count_existing_logs(db, message_id: str) -> Dict[str, int]:
 
 def tool_rows_for(db, message_id: str, chat_id: str = ""):
     """The run's tool calls in order, without their results (which can be megabytes per turn)."""
-    from core.db.models import ChatMessage, ToolCallLog
-
     # Only the path of a file-reading call is ever looked at.
     args = case((ToolCallLog.tool_name.in_(_FILE_READING_TOOLS), ToolCallLog.tool_args)).label("tool_args")
     calls = db.query(
@@ -79,33 +77,46 @@ def _opened_skill_id(row) -> str:
     return ""
 
 
-def emit_tool_events(sink, message_id: str, chat_id: str = "", *, rows: Optional[Sequence[Any]] = None) -> int:
+def emit_tool_events(sink: TraceSink, rows: Optional[Sequence[Any]] = None) -> int:
     """Bridge already-recorded tool calls and skill-open signals into the trace stream.
 
     ``rows`` are the calls when the caller has already read them (:func:`tool_rows_for`).
     """
-    if not message_id:
+    if not sink.message_id:
         return 0
     try:
-        from core.evolution.constants import EV_SKILL_OPENED, EV_TOOL_CALLED
-
         if rows is None:
             with SessionLocal() as db:
-                rows = tool_rows_for(db, message_id, chat_id)
+                rows = tool_rows_for(db, sink.message_id, sink.chat_id)
         opened: Dict[str, int] = {}
         for position, row in enumerate(rows):
             if not row.tool_name:
                 continue
             sink.append(
                 EV_TOOL_CALLED,
-                {"tool_name": row.tool_name, "status": row.status, "duration_ms": row.duration_ms, "tool_call_id": row.tool_call_id or ""},
-                actor_type="tool", actor_id=row.tool_name,
+                {
+                    "tool_name": row.tool_name,
+                    "status": row.status,
+                    "duration_ms": row.duration_ms,
+                    "tool_call_id": row.tool_call_id or "",
+                },
+                actor_type="tool",
+                actor_id=row.tool_name,
             )
-            if (sid := _opened_skill_id(row)) and sid not in opened:
-                opened[sid] = position
+            if sid := _opened_skill_id(row):
+                opened.setdefault(sid, position)
         for sid, position in opened.items():
-            following = [str(r.tool_name) for r in rows[position + 1 :] if r.tool_name and str(r.tool_name) not in _FILE_READING_TOOLS]
-            sink.append(EV_SKILL_OPENED, {"skill_id": sid, "position": position, "tools_after_open": following[:30]}, asset_kind="skill", actor_id=sid)
+            following = [
+                str(row.tool_name)
+                for row in rows[position + 1 :]
+                if row.tool_name and str(row.tool_name) not in _FILE_READING_TOOLS
+            ]
+            sink.append(
+                EV_SKILL_OPENED,
+                {"skill_id": sid, "position": position, "tools_after_open": following[:30]},
+                asset_kind="skill",
+                actor_id=sid,
+            )
         return len(rows)
     except Exception as exc:
         logger.debug("[assembler] tool event bridging skipped: %s", exc)
@@ -113,53 +124,88 @@ def emit_tool_events(sink, message_id: str, chat_id: str = "", *, rows: Optional
 
 
 def assemble_episode(
+    sink: TraceSink,
     *,
-    message_id: str,
-    run_id: str = "",
-    chat_id: str = "",
-    user_id: str = "",
-    tenant_id: str = "default",
     objective: str = "",
-    task_type: str = "chat",
     bundle: Optional[AssetBundle] = None,
     outcome: Optional[Dict[str, Any]] = None,
-    started_at: Optional[datetime] = None,
     completed_at: Optional[datetime] = None,
-    latency_ms: Optional[int] = None,
     privacy_class: str = PRIVACY_PRIVATE,
     backfilled: bool = False,
 ) -> Optional[str]:
-    """Build or return the existing Episode for a run; never raises.
+    """Store the run ``sink`` observed as one Episode with its events; returns the existing Episode
+    when the run already has one. Never raises.
 
     It stays out of cross-user mining unless the caller says its user agreed.
     """
+    message_id = sink.message_id
     if not message_id:
         return None
+    outcome = outcome or {}
     try:
         with SessionLocal() as db:
-            if (existing := db.query(EvolutionEpisode).filter(EvolutionEpisode.message_id == message_id).first()) is not None:
-                return existing.episode_id
-            counts = _count_existing_logs(db, message_id)
-            event_count = db.query(EvolutionTraceEvent).filter(EvolutionTraceEvent.message_id == message_id).count()
-            episode_id = f"ep_{uuid.uuid4().hex[:20]}"
-            db.add(EvolutionEpisode(
-                episode_id=episode_id, run_id=run_id or None, message_id=message_id,
-                chat_id=chat_id or None, user_id=user_id or None, tenant_id=tenant_id or "default",
-                task_type=task_type or "chat", objective_hash=_objective_hash(objective),
+            existing = (
+                db.query(EvolutionEpisode.episode_id)
+                .filter(EvolutionEpisode.message_id == message_id)
+                .scalar()
+            )
+            if existing is not None:
+                sink.flush()
+                return existing
+            stored, new_events = split_stored(db, message_id, sink.events)
+            episode = EvolutionEpisode(
+                episode_id=f"ep_{uuid.uuid4().hex[:20]}",
+                run_id=sink.run_id or None,
+                message_id=message_id,
+                chat_id=sink.chat_id or None,
+                user_id=sink.user_id or None,
+                tenant_id="default",
+                task_type="chat",
+                objective_hash=_objective_hash(objective),
                 objective_preview=sanitized_preview(objective, max_chars=_PREVIEW_MAX),
                 asset_bundle_id=bundle.bundle_id if bundle is not None else None,
                 asset_bundle=bundle.to_dict() if bundle is not None else None,
                 bundle_partial=bool(bundle.partial) if bundle is not None else True,
-                backfilled=backfilled, outcome={**(outcome or {}), "log_counts": counts},
-                quality_score=(outcome or {}).get("quality_score"), cost_usd=(outcome or {}).get("cost_usd"),
-                latency_ms=latency_ms, risk_result=(outcome or {}).get("risk_result"),
-                privacy_class=privacy_class, event_count=event_count,
-                started_at=started_at, completed_at=completed_at or datetime.now(timezone.utc),
-            ))
+                backfilled=backfilled,
+                outcome={**outcome, "log_counts": _count_existing_logs(db, message_id)},
+                quality_score=outcome.get("quality_score"),
+                cost_usd=outcome.get("cost_usd"),
+                risk_result=outcome.get("risk_result"),
+                privacy_class=privacy_class,
+                event_count=stored + len(new_events),
+                completed_at=completed_at or utc_now(),
+            )
+            db.add(episode)
+            db.flush()
+            episode_id = episode.episode_id
+            if not _attach_events(db, episode_id, message_id, new_events, claim_stored=stored > 0):
+                episode.event_count = stored
+            event_count = episode.event_count
             db.commit()
     except Exception as exc:
         logger.warning("[assembler] episode assembly failed for %s: %s", message_id, exc)
+        sink.flush()  # the observations are worth keeping without it
         return None
-    attach_episode(message_id, episode_id)
-    logger.info("[assembler] episode %s assembled (run=%s events=%d)", episode_id, run_id, event_count)
+    logger.info(
+        "[assembler] episode %s assembled (run=%s events=%d)", episode_id, sink.run_id, event_count
+    )
     return episode_id
+
+
+def _attach_events(
+    db, episode_id: str, message_id: str, new_events: Sequence[TraceEvent], *, claim_stored: bool
+) -> bool:
+    """Write the run's events with their episode, in its transaction. A failure keeps the episode
+    and loses only the events."""
+    try:
+        with db.begin_nested():
+            db.add_all(event_rows(new_events, episode_id=episode_id))
+            if claim_stored:
+                db.query(EvolutionTraceEvent).filter(
+                    EvolutionTraceEvent.message_id == message_id,
+                    EvolutionTraceEvent.episode_id.is_(None),
+                ).update({EvolutionTraceEvent.episode_id: episode_id}, synchronize_session=False)
+        return True
+    except Exception as exc:
+        logger.warning("[assembler] events of episode %s not stored: %s", episode_id, exc)
+        return False

@@ -3,9 +3,9 @@
 from types import SimpleNamespace
 
 import pytest
-from core.capabilities.mcp import service as mcp_service
-from core.llm.factory.tools import mcp_config
-from core.llm.factory.tools.tool_surface import unique_mcp_tools
+from core.agent.assembly.tools import mcp_config
+from core.agent.assembly.tools.assembled import unique_mcp_tools
+from core.capabilities.mcp import configured_servers
 
 _COPY = {"transport": "streamable_http", "market_item": "products"}
 _BOTH = ["sys_products", "mine_products"]
@@ -31,17 +31,15 @@ def test_one_copy_of_a_market_item_is_loaded(
         )
     )
     monkeypatch.setattr(
-        mcp_service.McpServerConfigService, "get_instance", classmethod(lambda _cls: service)
+        configured_servers.McpServerConfigService, "get_instance", classmethod(lambda _cls: service)
     )
     mine = {**_COPY, "owner_user_id": "u1", "credential_source": credentials}
     owned = {"mine_products": {k: v for k, v in mine.items() if v}}
-    keys = mcp_config.effective_mcp_server_keys(
-        None, None, enabled_mcp_ids=selected, owned_servers=owned
-    )
+    keys = mcp_config.effective_mcp_server_keys(enabled_mcp_ids=selected, owned_servers=owned)
     assert keys == [winner]
     if winner == "sys_products":
         aliases = mcp_config.market_copy_aliases(keys, owned_servers=owned)
-        required = mcp_config._required_mcp_server_keys(["mine_products"], keys, aliases)
+        required = mcp_config.required_mcp_server_keys(["mine_products"], keys, aliases)
         assert required == ["sys_products"]
 
 

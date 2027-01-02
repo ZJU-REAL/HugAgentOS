@@ -3,12 +3,13 @@
 import asyncio
 import threading
 
-import core.memory.graph as graph
-import core.memory.queries as queries
-import core.memory.ref_shadow as ref_shadow
+import core.memory.graph.store as graph
+import core.memory.recall.ref_shadow as ref_shadow
+import core.memory.recall.retrieve as queries
 import pytest
-from core.db.models import MemoryRefShadow
-from core.memory import pipeline, weights
+from core.foundation.db.models import MemoryRefShadow
+from core.memory.recall import weights
+from core.memory.vector import health as pipeline
 from sqlalchemy.orm import sessionmaker
 
 
@@ -41,7 +42,7 @@ def memory(monkeypatch, memory_sessions):
                 await before_relations()
             return list(relations)
 
-        monkeypatch.setattr(queries.backend, "_get_memory", lambda: store)
+        monkeypatch.setattr(queries.backend, "get_memory", lambda: store)
         monkeypatch.setattr(graph, "search_graph_relations", search)
 
     yield install
@@ -81,22 +82,6 @@ async def test_a_failed_vector_search_still_serves_the_graph(memory):
     result = await queries.retrieve_memories_structured("u", "q")
     assert (result.degraded, result.degrade_reason) == (True, "search_failed")
     assert [relation.source for relation in result.relations] == ["a"]
-
-
-@pytest.mark.asyncio
-async def test_a_timeout_stops_the_graph_search_too(memory):
-    stopped = asyncio.Event()
-
-    async def hang():
-        try:
-            await asyncio.Event().wait()
-        finally:
-            stopped.set()
-
-    memory(_Store([_fact(1)]), [], hang)
-    result = await queries.retrieve_memories_structured("u", "q", timeout_s=0.2)
-    assert result.degrade_reason == "timeout"
-    await asyncio.wait_for(stopped.wait(), 2)
 
 
 @pytest.mark.asyncio

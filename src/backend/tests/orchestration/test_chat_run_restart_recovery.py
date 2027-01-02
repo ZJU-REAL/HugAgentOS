@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
-import core.agent_runtime.runner as runner
-import core.chat.runtime.recovery as recovery
-import core.chat.runtime.worker as worker
+import core.agent.turn.main_turn as runner
+import core.chat.worker.lifecycle as worker
+import core.chat.worker.recovery.orphan_runs as recovery
 import core.runs.events.writer as writer
-import core.runs.runtime as runtime
+import core.runs.tasks as tasks
 import pytest
-from core.chat.steer_queue import SteerQueue
-from core.db.models import ChatMessage, ChatRun, ChatRunOperation, ChatSteerQueueItem
+from core.chat.steering.queue import SteerQueue
+from core.chat.worker.turn_state import TurnInput, TurnTarget
+from core.foundation.db.models import ChatMessage, ChatRun, ChatRunOperation, ChatSteerQueueItem
 from core.runs import constants as run_constants
-from core.runs.journal import RunJournal
+from core.runs.journal.run_journal import RunJournal
 from tests.orchestration.conftest import (
     accept_chat_run,
     async_noop,
@@ -38,15 +39,20 @@ def _capture_registrations(monkeypatch) -> list[tuple[str, str]]:
         registered.append((run_id, name))
         coro.close()
 
-    monkeypatch.setattr(runtime, "register_run_task", register)
+    monkeypatch.setattr(tasks, "register_run_task", register)
     return registered
 
 
 @pytest.mark.asyncio
-async def test_startup_recovery_re_registers_accepted_chat_without_failing_it(recovery_env, monkeypatch):
+async def test_startup_recovery_re_registers_accepted_chat_without_failing_it(
+    recovery_env, monkeypatch
+):
     sessions = recovery_env
     row = accept_chat_run(
-        sessions, "run-accepted", request_payload={"kind": "chat", "message": "hello"}, worker_args=_worker_args()
+        sessions,
+        "run-accepted",
+        request_payload={"kind": "chat", "message": "hello"},
+        worker_args=_worker_args(),
     )
     registered = _capture_registrations(monkeypatch)
 
@@ -58,13 +64,20 @@ async def test_startup_recovery_re_registers_accepted_chat_without_failing_it(re
 
 
 @pytest.mark.asyncio
-async def test_startup_recovery_commits_saved_model_output_without_second_model_call(recovery_env, monkeypatch):
+async def test_startup_recovery_commits_saved_model_output_without_second_model_call(
+    recovery_env, monkeypatch
+):
     sessions = recovery_env
     journal = RunJournal(sessions)
-    row = accept_chat_run(sessions, "run-model-done", request_payload={"kind": "chat", "message": "hello"})
+    row = accept_chat_run(
+        sessions, "run-model-done", request_payload={"kind": "chat", "message": "hello"}
+    )
     assert journal.claim(row.run_id, owner="dead-worker", lease_seconds=60)
     journal.save_snapshot(
-        row.run_id, owner="dead-worker", phase="model_completed", safety="replayable",
+        row.run_id,
+        owner="dead-worker",
+        phase="model_completed",
+        safety="replayable",
         snapshot={
             "assistant_content": "durable answer",
             "message_id": row.message_id,
@@ -92,19 +105,32 @@ async def test_model_snapshot_recovery_also_commits_queued_handoff(recovery_env,
     sessions = recovery_env
     journal = RunJournal(sessions)
     row = accept_chat_run(
-        sessions, "run-model-handoff", request_payload={"kind": "chat", "message": "hello"},
+        sessions,
+        "run-model-handoff",
+        request_payload={"kind": "chat", "message": "hello"},
         worker_args=_worker_args({"chat_id": "chat-1", "user_id": "user-1"}),
     )
     assert journal.claim(row.run_id, owner="dead-worker", lease_seconds=60)
     queued = SteerQueue(sessions).accept(
-        target_run_id=row.run_id, chat_id="chat-1", user_id="user-1",
-        steer_id="follow-after-recovery", message="恢复后继续执行", delivery_mode="follow_up", replace_latest=False,
+        target_run_id=row.run_id,
+        chat_id="chat-1",
+        user_id="user-1",
+        steer_id="follow-after-recovery",
+        message="恢复后继续执行",
+        delivery_mode="follow_up",
+        replace_latest=False,
     )
     journal.save_snapshot(
-        row.run_id, owner="dead-worker", phase="model_completed", safety="replayable",
+        row.run_id,
+        owner="dead-worker",
+        phase="model_completed",
+        safety="replayable",
         snapshot={
-            "assistant_content": "durable answer", "message_id": row.message_id,
-            "model_name": "test-model", "usage": {}, "context": {"chat_id": "chat-1", "user_id": "user-1"},
+            "assistant_content": "durable answer",
+            "message_id": row.message_id,
+            "model_name": "test-model",
+            "usage": {},
+            "context": {"chat_id": "chat-1", "user_id": "user-1"},
         },
     )
     expire_run_lease(sessions, row.run_id)
@@ -123,8 +149,14 @@ async def test_model_snapshot_recovery_also_commits_queued_handoff(recovery_env,
     assert len(registered) == 1
     assert registered[0][1].startswith("chat_run_handoff_recovery:")
     next_run_id = registered[0][0]
-    assert [event["type"] for event in projected_events] == ["queued_run_started", run_constants.TERMINAL_TYPE]
-    assert (projected_events[0]["run_id"], projected_events[0]["message"]) == (next_run_id, "恢复后继续执行")
+    assert [event["type"] for event in projected_events] == [
+        "queued_run_started",
+        run_constants.TERMINAL_TYPE,
+    ]
+    assert (projected_events[0]["run_id"], projected_events[0]["message"]) == (
+        next_run_id,
+        "恢复后继续执行",
+    )
     with sessions() as db:
         assert db.get(ChatRun, row.run_id).status == "completed"
         assert db.get(ChatRun, next_run_id).status == "pending"
@@ -139,14 +171,19 @@ async def test_model_snapshot_recovery_also_commits_queued_handoff(recovery_env,
 
 
 @pytest.mark.asyncio
-async def test_unknown_tool_result_pauses_and_emits_compatible_terminal_projection(recovery_env, monkeypatch):
+async def test_unknown_tool_result_pauses_and_emits_compatible_terminal_projection(
+    recovery_env, monkeypatch
+):
     sessions = recovery_env
     journal = RunJournal(sessions)
     row = accept_chat_run(sessions, "run-unknown-tool")
     assert journal.claim(row.run_id, owner="dead-worker", lease_seconds=60)
     journal.append_operation(
-        row.run_id, owner="dead-worker", operation_type="tool_result_observed",
-        phase="tool_result_unknown", safety="unknown_side_effect",
+        row.run_id,
+        owner="dead-worker",
+        operation_type="tool_result_observed",
+        phase="tool_result_unknown",
+        safety="unknown_side_effect",
     )
     expire_run_lease(sessions, row.run_id)
     projected = []
@@ -154,21 +191,26 @@ async def test_unknown_tool_result_pauses_and_emits_compatible_terminal_projecti
     async def terminal(run_id, *, chat_id, error_text, cancelled=False):
         projected.append((run_id, chat_id, error_text, cancelled))
 
-    monkeypatch.setattr(writer, "_write_terminal_to_stream", terminal)
+    monkeypatch.setattr(writer, "write_terminal_to_stream", terminal)
 
     assert await recovery.recover_orphan_runs() == 1
     with sessions() as db:
         recovered = db.get(ChatRun, row.run_id)
         assert recovered.status == "needs_attention"
         assert recovered.failure_reason == "unknown tool result requires recovery decision"
-    assert projected == [(row.run_id, "chat-1", "任务在工具结果不确定的安全边界暂停，等待恢复决策", False)]
+    assert projected == [
+        (row.run_id, "chat-1", "任务在工具结果不确定的安全边界暂停，等待恢复决策", False)
+    ]
 
 
 @pytest.mark.asyncio
 async def test_real_worker_journals_model_and_message_safe_points(recovery_env, monkeypatch):
     sessions = recovery_env
     row = accept_chat_run(
-        sessions, "run-worker", request_payload={"kind": "chat", "message": "hello"}, worker_args=_worker_args()
+        sessions,
+        "run-worker",
+        request_payload={"kind": "chat", "message": "hello"},
+        worker_args=_worker_args(),
     )
     emitted = []
 
@@ -176,7 +218,12 @@ async def test_real_worker_journals_model_and_message_safe_points(recovery_env, 
         yield {"type": "model_dispatch"}
         yield {"type": "content", "delta": "durable "}
         yield {"type": "content", "delta": "answer"}
-        yield {"type": "meta", "route": "main", "is_markdown": False, "usage": {"input_tokens": 4, "output_tokens": 2}}
+        yield {
+            "type": "meta",
+            "route": "main",
+            "is_markdown": False,
+            "usage": {"input_tokens": 4, "output_tokens": 2},
+        }
 
     async def emit(_run_id, offset, event):
         emitted.append((offset, dict(event)))
@@ -186,11 +233,17 @@ async def test_real_worker_journals_model_and_message_safe_points(recovery_env, 
     monkeypatch.setattr(writer, "expire_stream", async_noop)
     stub_post_run_side_effects(monkeypatch)
 
-    await worker._run_workflow(
-        run_id=row.run_id, chat_id=row.chat_id, user_id=row.user_id, message_id=row.message_id,
-        session_messages=[{"role": "user", "content": "hello"}],
-        effective_user_message="hello", raw_user_message="hello",
-        context={"user_id": "user-1"}, model_name="test-model", journal_owner="worker:test",
+    await worker._run_turn(
+        TurnTarget(
+            run_id=row.run_id, chat_id=row.chat_id, user_id=row.user_id, message_id=row.message_id
+        ),
+        TurnInput(
+            session_messages=[{"role": "user", "content": "hello"}],
+            effective_user_message="hello",
+            raw_user_message="hello",
+            context={"user_id": "user-1"},
+            model_name="test-model",
+        ),
     )
 
     with sessions() as db:
@@ -202,10 +255,18 @@ async def test_real_worker_journals_model_and_message_safe_points(recovery_env, 
             .order_by(ChatRunOperation.operation_seq)
             .all()
         )
-        assert (completed.status, completed.run_phase, completed.lease_owner) == ("completed", "completed", None)
+        assert (completed.status, completed.run_phase, completed.lease_owner) == (
+            "completed",
+            "completed",
+            None,
+        )
         assert message.content == "durable answer"
         assert [item.operation_type for item in operations] == [
-            "worker_started", "model_dispatch", "snapshot_saved", "message_committed", "run_completed",
+            "worker_started",
+            "model_dispatch",
+            "snapshot_saved",
+            "message_committed",
+            "run_completed",
         ]
         assert [item.operation_seq for item in operations] == [1, 2, 3, 4, 5]
     assert emitted[-1][1]["type"] == run_constants.TERMINAL_TYPE

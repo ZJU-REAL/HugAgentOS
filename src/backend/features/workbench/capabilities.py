@@ -8,8 +8,8 @@ from hashlib import sha256
 from secrets import token_urlsafe
 
 from features.workbench import catalog, external
-from core.db.models import ContentBlock
-from core.infra.time import as_utc, utc_now
+from core.foundation.db.models import ContentBlock
+from core.foundation.infra.time import as_utc, utc_now
 from features.workbench.installation_binding import exact as resolve
 
 SUPPORTED = {"data.query", "file.pick", "file.save", "chat.compose", "navigation.open", "platform.openExternal"}
@@ -188,9 +188,9 @@ def select_file(db, user_id, key, revision, token, file_id, capability="file.pic
     return artifact
 
 def readable_file(db, user_id, file_id):
-    from core.auth.edition import resolve_artifact_access
-    from core.db.models import Artifact
-    from core.files.edition import artifact_access_metadata
+    from core.foundation.auth.edition import resolve_artifact_access
+    from core.foundation.db.models import Artifact
+    from core.workspace.files.edition import artifact_access_metadata
     artifact = (
         db.query(Artifact)
         .filter(Artifact.artifact_id == file_id, Artifact.deleted_at.is_(None))

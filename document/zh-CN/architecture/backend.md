@@ -1,227 +1,122 @@
 # 后端架构详解
 
-> 最后更新：2026-07-22
+> 最后更新：2026-12-31
 
-后端位于 `src/backend/`，是一个分层清晰的 FastAPI 单体：API 层只做协议与鉴权，编排层负责把一次对话变成可断线续播的流式 Run，`core/` 承载全部领域逻辑，MCP 工具与脚本执行 sidecar 则以独立进程运行。本文自顶向下逐层拆解。
+后端位于 `src/backend/`，是一个分层的 FastAPI 应用：接口层处理协议与登录，内核 `core/` 承载会话、智能体与执行，产品功能是装在内核上的模块，MCP 工具与脚本执行以独立进程运行。本文先讲布局，再讲一次对话经过哪些包。
 
 ## 顶层布局
 
 ```
 src/backend/
-├── api/             # FastAPI 应用、中间件与 CE 路由
-├── edition_ee/      # 商业版路由、License、Team/RBAC、ORM、Dify 与服务实现
-├── orchestration/   # 对话编排：Run 执行器、工作流、策略、引用、调度器
-├── core/            # 领域核心：17 个子模块（auth/llm/db/services/...）
-├── prompts/         # 提示词装配运行时 + 文件兜底文本
-├── extensions/       # 随包扩展能力
-│   ├── skills/       # default / marketplace
-│   ├── agents/       # default / marketplace
-│   ├── plugins/      # default / marketplace
-│   └── mcp_servers/  # MCP process implementations
-├── scripts/         # 运维脚本：内容导入导出、入口脚本、初始化 SQL
-├── alembic/         # 数据库迁移链（EE 主链；CE 用独立基线，见数据模型篇）
-└── tests/           # pytest 测试套件
+├── api/             # FastAPI 应用、中间件、通用路由、启动步骤
+├── core/            # 内核：会话、智能体、执行、能力、文件和基础设施
+├── orchestration/   # 普通对话之外的执行方式：计划模式、自主循环、自动化、周期任务
+├── features/        # 可安装的产品功能模块：知识库、市场、工作台、站点、自动化、桌面端等
+├── integrations/    # 外部系统：IM 渠道、钉钉、飞书、邮箱等
+├── personal_agent/  # Personal Agent 模块
+├── edition_ee/      # 商业版实现：路由、License、团队与角色、专属数据表
+├── extensions/      # 随包资源：技能、智能体、插件、MCP 服务
+├── prompts/         # 提示词装配与文件兜底文本
+├── hugagent_cli/    # 命令行客户端
+├── alembic/         # 数据库迁移
+└── tests/
 ```
 
-依赖方向单向：`api → orchestration → core`；`extensions/mcp_servers` 与 `core/sandbox/runner` 提供独立进程入口。runner 只共享进程管理基础模块，不加载后端配置或数据库；后端通过 HTTP 调用它。
+依赖方向是单向的：`api → orchestration → core`，`features`、`integrations`、`personal_agent` 也只向下依赖 `core`。`core` 不导入它们；模块启动时在自己的 `extension.py` 里把能力注册到 `core/foundation/harness/registry`，关闭时什么都不注册。
 
-## core/ 子模块逐个说明
+## core/ 的 11 个文件夹
 
-### core/auth — 认证与权限
+下表从低到高排列。模块级导入只能指向更低的行，由 `scripts/check_layers.py` 检查。
 
-| 文件 | 职责 |
+| 文件夹 | 职责 |
 |---|---|
-| `backend.py` | 认证后端抽象：`AUTH_MODE=session/remote` 分流 |
-| `password.py` | 本地账号密码哈希（Argon2id） |
-| `roles.py` | 团队角色常量单一真源 |
-| `permissions_iface.py` | 权限接口层——CE/EE 拆分接缝 C3，CE 树用 overlay 替换为单租户实现 |
-| `session.py`（商业版 EE） | Redis 会话管理 |
-| `sso.py`（商业版 EE） | 企业 SSO ticket 交换客户端 |
-| `invite.py`（商业版 EE） | 注册码生成与原子消费 |
-| `team_permissions.py` / `project_permissions.py` / `chat_share_permissions.py`（商业版 EE） | 团队文件夹 / 项目 / 团队内会话共享的权限解析 |
-| `login_ticket_store.py` | 本地账号登录的一次性票据存储 |
+| `foundation/` | 地基，见下一节 |
+| `models/` | 模型的供应商、选择与调用，向量、重排与图片理解 |
+| `workspace/` | `files/` 产物、我的空间文件与对象存储；`projects/` 项目；`sandbox/` 沙箱；`site_content/` 品牌与页面配置 |
+| `memory/` | 分层记忆：画像、向量、图谱，以及召回与写入 |
+| `capabilities/` | 技能、MCP、插件与子智能体的安装、目录和版本；`plugin_resources/` 管理插件自带的运行进程 |
+| `evolution/` | 从使用中改进技能与提示词的共享契约与证据 |
+| `agent/` | 智能体：装配、模型与工具循环、上下文、内置工具、引用、子智能体 |
+| `runs/` · `jobs/` | 一次执行的租约、事件日志、恢复与工具副作用账本；沙箱里的后台作业 |
+| `chat/` | 会话、消息、准入、模式、压缩，以及在后台执行一轮的 worker |
+| `agent/turn/` | 一轮对话的总流程。它驱动上面所有部分，所以单独在最上层 |
 
-### core/llm — 智能体与模型
+代码旁有两页导读：[`core/README.md`](../../../src/backend/core/README.md) 和 `core/agent/README.md`。
 
-| 文件 | 职责 |
+### foundation — 地基
+
+| 文件夹 | 职责与入口 |
 |---|---|
-| `factory/build.py` | 核心工厂 `create_agent_executor`：装配提示词、筛选 MCP、注册工具与技能，产出 AgentScope 2.0 Agent |
-| `chat_models.py` | 模型工厂（按 DB 模型配置构造 AgentScope ChatModel） |
-| `mcp_manager.py` / `mcp_pool.py` | MCP 客户端池：stable 连接复用、transient 连接随请求关闭 |
-| `tool_collector.py` | 把增量 `register_*` 风格适配到 2.0 一次性 Toolkit |
-| `middlewares.py` | AgentScope 2.0 中间件（取代 1.x hooks）：pre_reply / post_acting / post_reasoning |
-| `hooks.py` | 纯逻辑 helper：文件上下文构建、per-turn 状态、模型解析 |
-| `tools/` | 自研工具注册：`read/write/edit/glob/grep_tool.py`（通用文件读写检索工具）、`sandbox_tool.py`（bash + 产物搬运）、`skill_tool.py`（技能加载）、`pin_tool.py`、`read_artifact_tool.py`、`_tool_confirmation/`（共享工具审批与交互） |
-| `context_manager.py` / `history_summarizer.py` / `summarizer.py` | 上下文窗口预算、历史结构化摘要、会话摘要 |
-| `offloader.py` | 超长工具结果落盘沙箱 `/workspace/.offload` 回读 |
-| `subagent_tool.py` | `call_subagent` 工具：主智能体向子智能体派发任务 |
-| `classifier.py` / `finish_guard.py` / `system_reminder.py` / `message_compat.py` / `workspace.py` | 会话分类、哑退出补救、带外系统提醒、消息格式互转、pin 工作区状态 |
-| `skill_distiller.py`（商业版 EE） | 把对话轨迹蒸馏为技能草稿 |
+| `config/` | `settings.py` 启动时读一次环境变量；`store/` 读管理台保存的系统配置（缓存 30 秒）；`catalog.json` 是能力目录的种子；`mcp_config.py` 生成 MCP 服务地址 |
+| `infra/` | 响应信封 `responses.py`、异常 `exceptions.py`、日志 `logging.py`、`redis.py`、短期共享键 `ephemeral.py`、跨进程唤醒 `change_signal.py`；`concurrency/` 后台任务与主节点选举；`local_runtime/` 桌面形态的旁路进程 |
+| `db/` | `engine.py` 引擎与会话、`threads.py` 在线程里执行数据库工作、`models/`、`repository/`、`revisions/` 跨进程修订号、`upgrades/` 升级代码。见 [数据模型](./data-model.md) |
+| `harness/` | 与智能体框架无关的钩子、事件、用量与执行清单；`registry/` 是模块接入的入口 |
+| `auth/` | `backend.py` 解析当前用户、`capabilities.py` 能力位；`accounts/` 本地账号、`login/` 会话、Bearer 与一次性票据、`scoped_access/` API Key 与公开对话 |
+| `observability/` | 写入数据库的调用日志、沙箱审计、事件与用量台账 |
 
-### core/db — 数据访问
+### 沙箱
 
-| 文件/包 | 职责 |
-|---|---|
-| `engine.py` | 引擎、SessionLocal、`init_db` 启动兜底建表 |
-| `models/` | ORM 模型包，按领域拆 14 个文件（见 [数据模型](./data-model.md)） |
-| `repository/` | 仓储层：`agent/artifact/audit/catalog/chat/kb/team/user.py` |
-| `model_repository.py` | 模型供应商 / 角色指派的仓储 |
-| `edition_tables.py` | `EE_ONLY_TABLES` + `ce_create_all()`——CE/EE 建表边界单一真源 |
+`core/workspace/sandbox/` 按职责分组：`protocol.py`、`factory.py` 定义接口并选择驱动；`providers/` 是各驱动（`script_runner`、`opensandbox`，CubeSandbox 属商业版 EE）；`runner/` 是独立的执行服务，Docker 与桌面共用入口 `core.workspace.sandbox.runner.server:app`；其余为进程、会话、挂载、权限与操作系统隔离。`runner` 不加载后端配置，也不连数据库，后端只经 HTTP 调用它。
 
-### core/config — 配置与能力目录
+## 一次对话经过哪些包
 
-| 文件 | 职责 |
-|---|---|
-| `settings.py` | 集中式应用配置（env 驱动，含 `JX_EDITION` 版本位） |
-| `catalog.json` + `catalog.py` | 能力目录单一真源 + `is_enabled` / `get_enabled_ids` 门控 API |
-| `catalog_loader.py` / `catalog_migration.py` / `catalog_common.py` | 目录加载、缓存、DB override 合并、形状迁移 |
-| `catalog_resolver.py` | 统一能力解析：请求 → 生效的 skill/mcp/kb id 集合 |
-| `mcp_config.py` | MCP 服务器连接定义（streamable-http URL 由 `_ports.py` 推导） |
-| `display_names.py` / `user_intros.py` | 工具与 MCP 的展示名 / 用户引导文案 |
-| `runtime_env.py` | mcp 容器内服务的 DB 化 env 查询 |
-| `distillation.py`（商业版 EE） | 技能蒸馏阈值 / 关键词 / cron 默认值 |
+```
+POST /v1/agents/responses                 api/routes/v1/agent_responses.py
+  → core/chat/admission                   检查请求与权限，保存用户消息，登记这次执行
+  → core/chat/worker                      在后台领取执行（core/runs 的租约），边生成边保存
+    → core/agent/turn                     一轮的总流程，入口 main_turn.py
+      → preparation                       解析模式与目标，组装输入
+        → core/agent/assembly             造出智能体：能力 → 工具与 MCP → 提示词 → 模型
+      → memory                            取回记忆
+      → streaming                         驱动 core/agent/loop：调用模型，执行工具，再调用模型
+      → wrap_up                           交给记忆与进化
+  → core/runs/events                      事件日志
+  → SSE 输出                              api/transports/run_sse.py
+```
 
-### core/services — 业务服务层（59 个服务）
+HTTP 连接只是跟随者。刷新或断网后，前端用 `GET /v1/chats/stream/{run_id}` 从事件日志续读；进程中断后，由其他 worker 按租约接管。事件类型与续播细节见 [对话与智能体编排](../modules/chat.md)。
 
-会话域：`chat_service`（会话与消息）、`plan_service`（计划模式）、`automation_service`（定时任务）、`user_agent_service`（自定义子智能体）。
+不走普通对话的执行方式在 `orchestration/`：`plans/` 计划模式、`loops/` 自主循环、`automations/` 定时任务、`workers/` 周期任务与恢复。它们复用同一套执行登记与租约。
 
-内容域：`artifact_service`（产物 / 我的空间资源）、`kb_service`（知识库）、`catalog_service`（目录 override）、`prompt_version_service`（提示词版本池）、`marketplace_service`（技能市场）、`skill_icon_service`、`skill_deps_aggregator`（技能依赖聚合为沙箱构建清单）。
+## api/ — 接口层
 
-用户域：`user_service`、`local_user_service`（注册 / 登录 / 改密）、`api_key_service`（个人 API-Key）、`user_folder_service`、`project_service` + `project_file_service` + `project_scope`（项目工作空间）。
+`api/app.py` 组装应用：登记宿主能力，按注册表挂载路由，再加载功能模块。启动步骤是 `api/lifecycle.py` 里的一张表：一部分必须在开放端口前完成（建表、种子数据、恢复中断的执行），其余在后台继续；多进程部署时，只能有一份的步骤由主节点执行。
 
-配置域：`model_config`（DB 化模型配置，带缓存）、`system_config`（服务配置）、`mcp_service`（MCP 服务器配置）、`log_service`（可观测性日志异步落库）。
+- **中间件**在 `api/middleware/`：跨域、请求日志、错误信封、资源级 API Key 的范围检查、版本检查。
+- **依赖**在 `api/deps.py`：管理台授权等；当前用户由 `core/foundation/auth/backend.py` 解析。
+- **路由注册表**：通用路由在 `api/routes/v1/__init__.py` 的 `CE_ROUTERS`，商业版路由在 `edition_ee/routes/registry.py` 的 `EE_ROUTERS`，后者带 License 能力位。表内顺序就是注册顺序。功能模块自带的路由放在各自的 `api/` 目录，同样登记在这两张表里，可关闭的模块则在 `extension.py` 注册。
 
-商业版 EE：`team_service` / `team_folder_service` / `sso_sync`（团队与 SSO 同步）、`distillation_service`（技能蒸馏）、`sandbox_rebuild_service` + `cube_template_builder`（持久沙箱模板重建）、`security_service`（安全管理台只读聚合）。
+## extensions/mcp_servers/ 与旁路进程
 
-### core/memory — 三层记忆系统
+每个 MCP 服务是 `extensions/mcp_servers/` 下的一个包，以 streamable-http 常驻监听。`registry.py` 记录安装位置与暴露方式，`_ports.py` 是端口表，`_launcher.py` 负责启动。空间文件接口在 `space_files_mcp/`，混合模式下经桌面能力网关访问，修改操作接入统一审批，详见[空间文件挂载](../deployment/space-files.md)。
 
-| 文件 | 职责 |
-|---|---|
-| `profile.py` | L1 画像记忆：有界 markdown 档案，会话启动冻结注入 |
-| `service.py` / `graph.py` | L2：mem0 + Milvus 做法向量；L3：本地 Neo4j 图谱关系（配置组装 + 异步包装） |
-| `pipeline.py` | 写入后置流水线——全部记忆写操作剥离出 SSE 主链路 |
-| `extractors/` | 4 个 LLM 抽取器（identity/preference/fact/task）+ `router.py` 分类调度 + `writers.py` 落盘分发 |
-| `sanitizer.py` | 敏感数据脱敏闸门（规则存 `memory_sanitizer_rules` 表） |
-| `context.py` | `MemoryContext` 统一上下文载体 |
-| `audit.py`（商业版 EE） | 记忆操作审计留痕（CE 为 overlay stub，不落表） |
-
-### core/sandbox — 沙箱驱动
-
-根目录仅保留协议、异常、工厂和包初始化；按驱动类型与共享职责组织实现。
-
-| 文件/包 | 职责 |
-|---|---|
-| `protocol.py` / `errors.py` / `factory.py` | 统一接口、数据契约、异常与 `SANDBOX_PROVIDER` 驱动选择 |
-| `providers/script_runner/` | script-runner 的 HTTP 客户端与认证 |
-| `providers/opensandbox/` | OpenSandbox 驱动、会话创建与生命周期、快照、卷、传输、预热池及恢复（CE/EE 共用） |
-| `providers/cube/`（商业版 EE） | 腾讯 CubeSandbox（E2B 兼容 MicroVM）驱动 |
-| `providers/evaluation/` | 评测沙箱绑定与进程限制 |
-| `providers/edition.py` / `providers/account_env.py` | 版本适配入口与账号环境装配 |
-| `runner/` | 独立执行服务；Docker 与桌面统一入口 `core.sandbox.runner.server:app` |
-| `processes/` | 前后台进程、输出、截止时间、云端适配及线程/事件循环调度 |
-| `sessions/` | 会话注册、路由、绑定、保活与元数据 |
-| `workspace/` | 本地/容器/桌面路径、挂载、归档、流式写入与临时凭据清理 |
-| `permissions/` | 本地路径和命令权限评估，以及 OS 沙箱准入 |
-| `oslayer/` | OS 隔离策略模型、路径规范、策略构建及平台执行实现 |
-
-`runner` 仅依赖不加载后端配置或数据库的进程和路径基础模块。OpenSandbox 专属组件留在自己的驱动目录；Cube 与 OpenSandbox 共用的进程、路径和账号环境能力由共享包提供。
-
-### core/capabilities/skills — 技能引擎
-
-| 文件 | 职责 |
-|---|---|
-| `loader.py` + `registry.py` | 多源技能加载与注册（skill-creator 对齐的 SKILL.md 规范） |
-| `backends/` | 存储后端抽象：`filesystem`（extensions/skills）、`database`（admin_skills 表）、`composite` 合并 |
-| `selector.py` | 按用户意图动态挑选技能 |
-| `skill_archive.py` | 技能目录 tar.gz 构建缓存，加速沙箱投递 |
-| `deps_detector.py` | 从技能附带文件探测 pip/npm/apt 运行时依赖 |
-| `binary_files.py` / `cache_refresh.py` / `config.py` | 二进制附件支持、管理操作后缓存失效、多源配置 |
-
-### 其余 core 子模块
-
-| 子模块 | 职责与关键文件 |
-|---|---|
-| `core/chat` | workflow 上下文组装（`context.py`）、SSE 工具日志事件构造（`tool_log.py`） |
-| `core/files/content` | 附件解析（`file_parser.py`）、KB 文档分块/关键词/向量化（`kb_processing.py`）、上传校验（`file_validation.py`）、产物读取与摘要（`artifact_reader/refs/summary.py`）、内容块导入导出（`content_blocks.py`）、`svg_fit.py` |
-| `features/knowledge` / `edition_ee/kb` | 自建知识库解析与 Milvus 向量库保留在 `features/knowledge`；Dify 客户端与外部检索适配器只存在于 `edition_ee/kb`（商业版 EE） |
-| `core/files/artifacts` | 产物存储 `store.py`：本地 / OSS 双模式 |
-| `core/infra` | 统一响应（`responses.py`）、异常（`exceptions.py`）、结构化日志（`logging.py`）、Redis 单例（`redis.py`）、指标（`metrics.py`）、后台任务注册表（`runtime_state.py`）、脱敏（`data_masking.py`）、蒸馏预算闸门（`distillation_budget.py`，商业版 EE） |
-| `edition_ee/licensing` | 能力枚举、验签、时钟回拨防护、席位策略、中间件和 manager 全部只存在于商业版 EE；CE 树物理不含 License 包，由 `api/middleware/edition.py` 的 CE overlay 提供固定版本探针 |
-| `core/files/storage` | 存储协议 `protocol.py` + 工厂 `factory.py`；`local.py`（CE）、`s3.py` / `oss.py`（商业版 EE） |
-
-## orchestration/ — 编排层
-
-| 文件 | 职责 |
-|---|---|
-| `chat_run_executor.py` | 把 AI 工作流从 HTTP 连接解耦为后台 Run：启动、SSE 跟随、按偏移续播、崩溃恢复 |
-| `workflow.py` | 单轮流式编排主体：记忆注入 → 建 agent → 流式消费 → 引用提取 → meta 收尾 |
-| `streaming.py` | AgentScope 2.0 流式包装 `StreamingAgent`，产出标准化事件块 |
-| `citations.py` | 工具结果 → `[ref:tool_name-N]` 引用项提取 |
-| `memory_integration.py` | SSE 主链路外的非阻塞记忆读写整合 |
-| `followups.py` | 独立追问问题生成器 |
-| `message_parser.py` | 消息内容提取与解析 |
-| `registry.py` | Agent 注册表 |
-| `tool_payloads.py` | SSE tool_result 载荷构建（产物卡片、技能加载等专用形状） |
-| `tool_callbacks.py` | 工具调用软告警（仅观测，不阻断） |
-| `subagents/plan_mode.py` | 计划模式子智能体：生成并执行结构化计划 |
-| `schedulers/automation_scheduler.py` | 自动化调度器：轮询 DB 到期任务并触发 |
-| `schedulers/distillation_cron_scheduler.py`（商业版 EE） | 技能蒸馏每日 cron |
-
-## api/ — API 层
-
-### 应用与中间件
-
-`api/app.py` 创建 FastAPI 应用并以 lifespan 串行执行启动钩子：建表兜底 → Run 恢复 → 过期 Run 收割 → 沙箱池预热 → 页面配置 / 提示词版本 seed → MCP 目录同步 → 预加载 → 自动化与蒸馏调度器 → 记忆预热。中间件在 `api/middleware/`：`cors.py`、`logging.py`（结构化请求日志 + trace_id）、`error_handler.py`（异常 → 统一错误信封）。`api/deps.py` 提供鉴权与用户解析依赖，`api/health.py` 提供健康检查，`core/chat/schemas.py` 收口公共 Pydantic 模型。
-
-### 路由注册表（CE/EE 接缝 C1）
-
-全量仓库由 `api/routes/v1/__init__.py` 的 `CE_ROUTERS` 与 `edition_ee/routes/registry.py` 的 `EE_ROUTERS` 组合注册（当前各 36 项）。EE 表项携带 License 能力位，由 `edition_ee/licensing/deps.py` 做第二道防线（第一道是 CE 派生树物理删除 EE 文件）；CE overlay 把 `EE_ROUTERS` 固定为空。`config_verify` / `config_license` / `auth` 三项显式豁免，保证 License 失效时仍能登录和换证。
-
-### 路由文件分组
-
-CE 路由位于 `api/routes/v1/`；已物理拆分的商业路由位于 `edition_ee/routes/`，其余历史管理路由由 EE 注册表按能力位挂载。
-
-| 分组 | 文件 |
-|---|---|
-| 会话与流式 | `chats.py`（流式 SSE 主入口）、`chat_runs.py`、`chat_shares.py`、`summary.py`、`classify.py`、`memories.py` |
-| 内容与文件 | `content.py`、`file_upload.py`、`file_parse.py`、`artifacts.py`、`myspace_folders.py`、`kb.py`（+ `kb_models.py` 纯 Pydantic 模型）、`projects.py` |
-| 能力与配置 | `catalog.py`、`models.py`、`config.py`、`marketplace.py`、`me_capabilities.py`（能力中心自助）、`agents.py`、`plans.py`、`automations.py`、`meta.py`（版本 / 能力位探针，无鉴权） |
-| 用户与认证 | `users.py`、`me.py`、`api_keys.py`、`login.py`（登录 / 注册页） |
-| 后台内容管理（商业版 EE，`/config` 管理台后端） | `admin_skills.py`、`admin_kb.py`、`admin_agents.py`、`admin_mcp_servers.py`、`admin_marketplace.py`、`admin_skill_drafts.py`、`admin_sandbox.py`、`admin_logs.py`、`admin_usage_logs.py`、`admin_billing.py`、`admin_chat_history.py` |
-| 后台系统配置（商业版 EE，`/config` 管理台后端） | `config_users.py`、`config_teams.py`、`config_invites.py`、`config_security.py`、`config_verify.py`、`config_license.py`、`service_configs.py` |
-| 其他商业版 EE | `auth.py`（SSO ticket 交换）、`audit.py`、`team_files.py`、`data_sources.py`、`db_metadata.py`、`gateway_admin.py`、`gateway_anthropic.py` |
-
-## extensions/mcp_servers/ 与 sidecar
-
-`extensions/mcp_servers/` 下的服务器：`internet_search_mcp`、`web_fetch_mcp`、`automation_task_mcp`、`skill_manager_mcp`、`retrieve_dataset_content_mcp`，以及依赖内网数据源的 `ai_chain_information_mcp` 和为每个数据源提供一个连接器的 `database_mcp`（均为商业版 EE）。公共设施：`_launcher.py`（按注册表的安装位置和端口启动服务进程）、`_serve.py`、`_common.py`、`_retrieve_cleaning.py`。Word / Excel 等文档导出统一由沙箱中的 Agent 技能负责。
-
-`core/sandbox/runner/server.py` 是技能脚本执行 sidecar：独立容器、受限子进程（resource 限额）、无数据库 / Redis / API-Key 访问权。
+脚本执行服务是独立容器里的 `runner`：子进程受资源限制，没有数据库、Redis 与 API Key 的访问权。
 
 ## prompts/ — 提示词装配
 
-`prompt_runtime.py` 是装配入口：DB 激活版本（`prompt_pool_active` / `prompt_pool_versions` 表）→ `prompt_text/default/system/*.md` 文件兜底 → 最小硬编码兜底。`prompt_config.py` / `provider.py` 提供可插拔配置与加载；`project_section.py`、`kb_lite_section.py` 渲染项目模式段与轻量 KB 目录段；`prompt_text/` 下另有 `code_exec` / `distillation` / `plan_mode` 场景提示词。
+`prompt_runtime.py` 依次取：数据库里激活的版本、`prompt_text/` 下的文件、最小的内置文本，保证提示词不为空。版本的增删与激活在 `core/agent/prompt_pool/`。详见 [提示词系统](../modules/prompts.md)。
 
-## 分层原则小结
+## 分层原则
 
-1. **api 只做协议**：参数校验、鉴权、信封包装，不写业务逻辑；
-2. **orchestration 只做编排**：把领域服务串成流式工作流，不直接操作 ORM；
-3. **core/services 是唯一业务入口**：路由不得绕过服务层直查 `core/db/models`（少量只读快路径除外）；
-4. **进程边界即故障边界**：MCP、script-runner、沙箱均独立进程 / 容器，与后端只过协议层；
-5. **CE/EE 接缝集中**：路由注册表、`edition_tables`、`permissions_iface` 与版本中间件集中收口，商业实现进入 `edition_ee`，业务代码不散落 `if edition` 判断。
+1. 接口层只处理协议：校验参数、检查权限、包装响应，不写业务规则。
+2. 服务和它所属的领域放在一起，路由不直接查询 ORM。
+3. 异步代码不持有数据库会话：每段数据库工作写成同步函数，用 `run_in_session` 放到线程里执行。
+4. MCP、脚本执行与沙箱是独立进程，与后端只通过协议往来，崩溃互不影响。
+5. 版本差异集中在接缝文件（`edition.py`、路由注册表、`edition_ee/db/edition_tables.py`），业务代码里不写版本判断。
 
 ## 相关源码
 
 | 主题 | 路径 |
 |---|---|
-| 应用入口与启动钩子 | `src/backend/api/app.py` |
-| 路由注册表 | `src/backend/api/routes/v1/__init__.py` |
-| 智能体工厂 | `src/backend/core/llm/factory/build.py` |
-| Run 执行器 / 工作流 | `src/backend/core/chat/runtime/`、`workflow.py` |
+| 应用入口与启动步骤 | `src/backend/api/app.py`、`src/backend/api/lifecycle.py` |
+| 路由注册表 | `src/backend/api/routes/v1/__init__.py`、`src/backend/edition_ee/routes/registry.py` |
+| 内核导读 | `src/backend/core/README.md` |
+| 一轮对话 | `src/backend/core/agent/turn/main_turn.py` |
+| 智能体装配 | `src/backend/core/agent/assembly/build.py` |
+| 后台执行与续播 | `src/backend/core/chat/worker/`、`src/backend/core/runs/` |
 | 能力目录 | `src/backend/core/capabilities/catalog/` |
-| 沙箱协议 | `src/backend/core/sandbox/protocol.py` |
-| 记忆流水线 | `src/backend/core/memory/pipeline.py` |
-| EE License 实现 / CE 版本中间件 | `src/backend/edition_ee/licensing/`、`src/backend/api/middleware/edition.py` |
-| 技能引擎 | `src/backend/core/capabilities/skills/loader.py` |
-| MCP 注册表与端口 | `src/backend/extensions/mcp_servers/registry.py`、`_ports.py` |
-
-空间 MCP 接口位于 `extensions/mcp_servers/space_files_mcp/`。注册表分别管理安装位置和暴露方式；混合模式通过桌面能力网关访问空间，修改操作接入统一审批。详见[空间文件挂载](../deployment/space-files.md)。
+| 沙箱协议 | `src/backend/core/workspace/sandbox/protocol.py` |
+| 记忆写入 | `src/backend/core/memory/writing/pipeline.py` |
+| 功能模块清单 | `src/backend/features/installed.py` |
+| MCP 注册表与端口 | `src/backend/extensions/mcp_servers/registry.py`、`src/backend/extensions/mcp_servers/_ports.py` |
+| 版本与 License | `src/backend/api/middleware/edition.py`、`src/backend/edition_ee/licensing/` |

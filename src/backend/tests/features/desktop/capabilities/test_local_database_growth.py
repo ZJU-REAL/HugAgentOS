@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from core.db.models import AdminSkill, ContentBlock
+from core.foundation.db.models import AdminSkill, ContentBlock
 from features.desktop.capabilities import change_sync, registry, runtime
 from features.desktop.capabilities.agents import AgentDefinition
 from features.desktop.capabilities.local_projection import sync_local_skills

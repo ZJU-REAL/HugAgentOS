@@ -9,7 +9,7 @@ depends_on = None
 
 
 def upgrade():
-    from core.db.desktop_delivery_repair import upgrade_desktop_delivery_prompts
+    from core.foundation.db.upgrades.desktop_delivery_repair import upgrade_desktop_delivery_prompts
 
     upgrade_desktop_delivery_prompts(op.get_bind())
 

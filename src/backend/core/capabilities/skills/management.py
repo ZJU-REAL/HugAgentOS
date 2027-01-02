@@ -5,24 +5,20 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional
 
-from core.capabilities.skills.registry import split_frontmatter
-from core.db.models import AdminMcpServer
-from core.infra.exceptions import BadRequestError
-from core.harness.registry.build_governance import ensure_ontology_build_valid
+from core.capabilities.skills.skill_spec import split_frontmatter
+from core.capabilities.skills.store import write as skill_store
+from core.capabilities.skills.store.files import normalize_file_path
+from core.capabilities.skills.zip_reader import parse_skill_zip
+from core.foundation.db.models import AdminMcpServer
+from core.foundation.harness.registry.build_governance import (
+    ensure_ontology_build_valid,
+    list_asset_tag_options,
+)
+from core.foundation.infra.exceptions import BadRequestError
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
-
-
-def refresh_skill_caches() -> None:
-    """Refresh skill caches without turning a committed mutation into an HTTP 500."""
-    try:
-        from core.capabilities.skills.cache_refresh import refresh_skill_caches as refresh
-
-        refresh()
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Skill cache refresh failed after a committed mutation: %s", exc)
 
 
 def _sanitize_frontmatter_value(value: str) -> str:
@@ -87,7 +83,6 @@ def resolve_ontology_workflows(db: Session, tags: List[str]) -> List[str]:
     selected = {tag for tag in tags if isinstance(tag, str) and tag.startswith("ontology:")}
     if not selected:
         return []
-    from core.harness.registry.build_governance import list_asset_tag_options
 
     workflow_refs: List[str] = []
     for option in list_asset_tag_options(db, "skill"):
@@ -135,8 +130,6 @@ def build_skill_content(
 
 def validate_skill_file_path(filename: str) -> str:
     """Validate and normalize a relative skill-file path."""
-    from core.capabilities.skills.store.files import normalize_file_path
-
     # Keep the established leading-slash UI convention; ZIP paths are strict.
     name = (filename or "").strip().strip("/")
     try:
@@ -161,8 +154,6 @@ def parse_and_upsert_skill_zip(
     owner_user_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Parse a skill zip and upsert a global or owner-isolated DB skill."""
-    from core.capabilities.skills.zip_reader import parse_skill_zip
-
     parsed = parse_skill_zip(data)
     skill_id = parsed["skill_id"]
     raw = parsed["skill_content"]
@@ -180,8 +171,6 @@ def parse_and_upsert_skill_zip(
         tool_names=list(meta.allowed_tools or []),
         ontology_tags=list(meta.tags or []),
     )
-
-    from core.capabilities.skills.store import write as skill_store
 
     fields = {
         "skill_content": raw,

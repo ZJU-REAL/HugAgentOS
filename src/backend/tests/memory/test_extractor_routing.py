@@ -18,7 +18,7 @@ Two rules this file exists to hold:
 import pytest
 
 from core.memory.context import MemoryContext
-from core.memory.extractors.router import (
+from core.memory.writing.router import (
     ExtractorType,
     classify_conversation,
     run_extractors_with_timeout,
@@ -62,7 +62,7 @@ def test_which_turns_are_examined(question, answer, nominated, skipped):
 def test_graph_extraction_is_deployment_gated(monkeypatch):
     from types import SimpleNamespace
 
-    from core.memory.extractors import router
+    from core.memory.writing import router
 
     monkeypatch.setattr(
         router,
@@ -78,7 +78,7 @@ def test_graph_extraction_is_deployment_gated(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_durable_strict_extraction_retries_an_undecided_result(monkeypatch):
-    from core.memory.extractors import identity
+    from core.memory.writing.extractors import identity
 
     async def timed_out(*_args, **_kwargs):
         return None
@@ -89,7 +89,5 @@ async def test_durable_strict_extraction_retries_an_undecided_result(monkeypatch
             {ExtractorType.IDENTITY},
             "请记住我叫小明",
             "好的，我会记住。",
-            MemoryContext(user_id="u1", write_enabled=True),
             timeout_s=1,
-            strict=True,
         )

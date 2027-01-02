@@ -1,21 +1,16 @@
-"""UTC timestamps shared by run records and emitted events."""
+"""When a run began, as the wall-clock milliseconds its events carry."""
 
 from __future__ import annotations
 
-import datetime as _datetime
 from datetime import datetime
 from typing import Optional
 
-import core.db.engine as engine
-import core.db.models as models
-from core.infra.time import as_utc
+import core.foundation.db.engine as engine
+import core.foundation.db.models as models
+from core.foundation.infra.time import as_utc
 
 
-def _utcnow() -> datetime:
-    return _datetime.datetime.now(_datetime.timezone.utc)
-
-
-def _epoch_ms(value: Optional[datetime]) -> Optional[int]:
+def epoch_ms(value: Optional[datetime]) -> Optional[int]:
     """Wall-clock milliseconds for a stored timestamp.
 
     SQLite hands back naive datetimes; everything written here is UTC, so an
@@ -24,7 +19,7 @@ def _epoch_ms(value: Optional[datetime]) -> Optional[int]:
     return None if value is None else int(as_utc(value).timestamp() * 1000)
 
 
-def _run_started_at_ms(run_id: str) -> Optional[int]:
+def run_started_at_ms(run_id: str) -> Optional[int]:
     """When this run actually began, in wall-clock milliseconds.
 
     Read from ``chat_runs.started_at``, which is written once when the run is
@@ -46,4 +41,4 @@ def _run_started_at_ms(run_id: str) -> Optional[int]:
         )
     if row is None:
         return None
-    return _epoch_ms(row.started_at or row.created_at)
+    return epoch_ms(row.started_at or row.created_at)

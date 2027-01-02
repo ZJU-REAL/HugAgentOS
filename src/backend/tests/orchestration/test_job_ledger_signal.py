@@ -1,10 +1,10 @@
 """The job-ledger reminder re-reads a settled ledger only after a job lifecycle commit."""
 import pytest
 
-from core.infra import change_signal
-from core.harness.hooks import HookStage, Invocation
+from core.foundation.infra import change_signal
+from core.foundation.harness.hooks import HookStage, Invocation
 from core.jobs.reminder_hook import JobLedgerHook
-from core.jobs.store import JobService
+from core.jobs.store import JobService, JobSubmission
 
 
 def _reasoning(iteration):
@@ -39,12 +39,12 @@ async def test_settled_ledger_is_read_again_only_after_a_lifecycle_signal(monkey
 
 
 def _create(svc):
-    return svc.create(user_id="u", chat_id="c-life", name="j", script_path="/s.py",
-                      script_text="", sandbox_session_id=None)
+    return svc.create(JobSubmission(user_id="u", chat_id="c-life", name="j", script_path="/s.py",
+                                    script_text="", sandbox_session_id=None))
 
 
 def test_lifecycle_commits_move_the_ledger_signal(memory_sessions):
-    from core.db.models import UserShadow
+    from core.foundation.db.models import UserShadow
 
     with memory_sessions() as db:
         db.add(UserShadow(user_id="u", username="u"))
@@ -63,7 +63,7 @@ def test_lifecycle_commits_move_the_ledger_signal(memory_sessions):
 
 
 def _seeded_job(memory_sessions, status):
-    from core.db.models import UserShadow
+    from core.foundation.db.models import UserShadow
 
     with memory_sessions() as db:
         db.add(UserShadow(user_id="u", username="u"))

@@ -1,7 +1,7 @@
 """Both run-event-log backends must resume and wake followers identically."""
 
 from __future__ import annotations
-from core.chat.projection.codec import chat_projection_codec
+from core.chat.projection.storage import chat_projection_codec
 
 import asyncio
 import threading

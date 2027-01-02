@@ -5,11 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
-from core.config import settings as config_settings
-from core.db.threads import run_in_session
-from core.llm.context import compaction as C
+from core.foundation.config import settings as config_settings
+from core.foundation.db.threads import run_in_session
+from core.agent.context import compaction as rules
 from core.chat.compaction.coordinator import CompactionCoordinator
 from core.chat.compaction.usage_projection import get_chat_context_state
+from core.chat.service import ChatService
 
 _ATTRIBUTION_KEYS = ("context_window", "model_name", "model_provider_id")
 
@@ -35,8 +36,6 @@ def manual_budget_inputs(chat_service: Any, chat_id: str) -> Dict[str, Any]:
 
 
 def _load_budget_inputs(db: Any, chat_id: str) -> Dict[str, Any]:
-    from core.chat.service import ChatService
-
     return manual_budget_inputs(ChatService(db), chat_id)
 
 
@@ -62,7 +61,7 @@ async def compact_chat_now(
         budget_inputs = await run_in_session(_load_budget_inputs, chat_id)
     coordinator = CompactionCoordinator(chat_id, run_id=run_id)
     await coordinator.compact(
-        phase=C.CompactionPhase.POST_TURN, budget_inputs=dict(budget_inputs), manual=True
+        phase=rules.CompactionPhase.POST_TURN, budget_inputs=dict(budget_inputs), manual=True
     )
     return ManualCompaction(
         outcome=coordinator.outcome,

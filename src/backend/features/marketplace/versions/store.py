@@ -8,8 +8,8 @@ import re
 import uuid
 import zipfile
 
-from core.db.models import ContentBlock
-from core.infra.time import utc_now
+from core.foundation.db.models import ContentBlock
+from core.foundation.infra.time import utc_now
 from fastapi import HTTPException
 import features.marketplace.agent_catalog as market_owner_agent_catalog
 import features.marketplace.skill_catalog as market_owner_skill_catalog
@@ -36,7 +36,7 @@ def _native_row(db, kind, slug):
 
     The last two are None for entries shipped with the code.
     """
-    from core.infra.exceptions import ResourceNotFoundError
+    from core.foundation.infra.exceptions import ResourceNotFoundError
     from features.marketplace import constants, skill_metadata, submission_workflow
     from features.marketplace.models import AgentMarketSubmission, MarketplaceSubmission, PluginMarketPackage
 
@@ -182,7 +182,7 @@ def revision_token(db, kind, slug, current):
 
 
 def native_plugin_source(db, slug):
-    from core.capabilities.plugins.management.packages import market_row
+    from core.capabilities.plugins.management.market_packages import market_row
     from core.capabilities.plugins.packaging import sources
 
     if (root := sources.resolve_plugin_dir(slug)) is not None:
@@ -193,7 +193,7 @@ def native_plugin_source(db, slug):
         return meta.get("version") or "1.0.0", None
     row = market_row(db, slug)
     if row is None:
-        from core.infra.exceptions import ResourceNotFoundError
+        from core.foundation.infra.exceptions import ResourceNotFoundError
         raise ResourceNotFoundError("plugin", slug)
     return row.version or "1.0.0", hashlib.sha256(row.package_b64.encode()).hexdigest()
 

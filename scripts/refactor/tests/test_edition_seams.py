@@ -11,12 +11,14 @@ _RETIRED_ONTOLOGY_STUBS = {
     *(
         f"core/ontology/{name}.py"
         for name in (
-            "__init__", "build_validator", "host", "output_review_state",
-            "policy", "runtime_pack", "runtime_policy", "tool_hook",
+            "__init__", "build_validator", "host", "policy",
+            "review/__init__", "review/output_review_state",
+            "enforcement/__init__", "enforcement/runtime_pack",
+            "enforcement/runtime_policy", "enforcement/tool_hook",
         )
     ),
-    "core/db/ontology_retirement.py",
-    "core/agent_runtime/integrations/ontology_repair.py",
+    "core/foundation/db/upgrades/ontology_retirement.py",
+    "core/agent/turn/answer_review/repair.py",
 }
 
 

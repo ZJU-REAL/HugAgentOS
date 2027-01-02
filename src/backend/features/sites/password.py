@@ -14,9 +14,9 @@ import hmac
 import time
 from typing import Optional
 
-from core.auth.password import hash_password, verify_password
-from core.config.settings import settings
-from core.infra.exceptions import BadRequestError
+from core.foundation.auth.accounts.password import hash_password, verify_password
+from core.foundation.config.settings import settings
+from core.foundation.infra.exceptions import BadRequestError
 from features.sites.constants import ACCESS_COOKIE_NAME, MAX_PASSWORD_LENGTH
 
 # 访问凭据有效期：过期后访客需重新输入密码。

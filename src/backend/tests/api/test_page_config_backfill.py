@@ -14,7 +14,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from core.files.content.branding import backfill_navigation_entries
+from core.workspace.site_content.branding import backfill_navigation_entries
 
 
 def _make_row(payload: dict) -> MagicMock:

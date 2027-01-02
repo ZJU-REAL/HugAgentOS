@@ -6,16 +6,15 @@ import json
 from datetime import datetime
 
 import pytest
+from core.chat.admission.project_init import resolve_project_init
 from core.chat.schemas import ChatRequest
-from core.db.models import Artifact, Project, UserFolder, UserShadow
-from core.projects.files import ProjectFileService
-from core.chat.project_init import resolve_project_init
-from core.projects.instructions import ProjectInstructionsService
-from core.projects.edition import build_project_ctx
-from core.projects.edition import ProjectService
+from core.foundation.db.models import Artifact, Project, UserFolder, UserShadow
+from core.workspace.projects.edition import ProjectService, build_project_ctx
+from core.workspace.projects.files import ProjectFileService
+from core.workspace.projects.instructions import ProjectInstructionsService
 from fastapi import HTTPException
-from tests.services.project_instructions_support import env, local, update
 from tests.http_support import make_api_app
+from tests.services.project_instructions_support import env, local, update
 
 
 def test_local_file_and_editor_and_next_turn_share_one_source(env):
@@ -192,8 +191,10 @@ def test_init_requires_unadorned_project_chat(env, mode):
 @pytest.mark.asyncio
 async def test_registered_tools_save_real_cloud_content_with_revision_and_permissions(env):
     from agentscope.tool import Toolkit
-    from core.llm.factory.tools.definitions import ToolAssembly
-    from core.llm.tools.project_instructions_tool import register_project_instruction_tools
+    from core.agent.assembly.tools.definitions import ToolAssembly
+    from core.agent.tools.reading.project_instructions_tool import (
+        register_project_instruction_tools,
+    )
 
     db, _ = env
     p = ProjectService(db).create_personal("alice", "Tools")
@@ -244,7 +245,7 @@ def test_saved_chat_binding_controls_initialization(env):
 
 def test_instructions_http_api_reads_writes_and_rejects_stale_or_unauthorized(env, monkeypatch):
     from api.routes.v1.projects import router
-    from core.auth.backend import UserContext, get_current_user
+    from core.foundation.auth.backend import UserContext, get_current_user
     from fastapi.testclient import TestClient
 
     db, _ = env
@@ -285,18 +286,18 @@ def test_instructions_http_api_reads_writes_and_rejects_stale_or_unauthorized(en
 @pytest.mark.asyncio
 async def test_team_initialization_tool_and_viewer_denial(env, monkeypatch):
     # EE-only scenario; the common tests above also run in the derived CE tree.
-    import core.db.models as models
+    import core.foundation.db.models as models
 
     if not hasattr(models, "Team"):
         pytest.skip("EE organization project")
-    from core.db.models import Team, TeamMember
-    from core.llm.factory.tools.definitions import ToolAssembly
-    from core.sandbox.permissions.dispatch_models import PermissionRuntime
-    from core.llm.tools.project_instructions_tool import (
+    from core.agent.assembly.tools.definitions import ToolAssembly
+    from core.agent.tools.reading.project_instructions_tool import (
         project_instruction_path,
         register_project_instruction_tools,
     )
-    from core.projects.edition import project_scope_from_context
+    from core.foundation.db.models import Team, TeamMember
+    from core.workspace.projects.edition import project_scope_from_context
+    from core.workspace.sandbox.permissions.tickets import PermissionRuntime
 
     db, _ = env
     db.add(Team(team_id="team", name="Team", owner_user_id="alice", source="manual"))
@@ -315,7 +316,7 @@ async def test_team_initialization_tool_and_viewer_denial(env, monkeypatch):
     ctx = build_project_ctx(db, p.project_id)
     target = project_instruction_path(ctx)
     assert target.startswith("/teamspace/team/")
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: False)
+    monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: False)
     collector = ToolAssembly()
     register_project_instruction_tools(
         collector,

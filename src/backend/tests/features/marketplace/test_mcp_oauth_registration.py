@@ -8,7 +8,9 @@ from unittest.mock import AsyncMock
 import httpx2
 import pytest
 from api.middleware.error_handler import setup_error_handlers
-from core.capabilities.mcp import oauth, oauth_client, oauth_storage
+from core.capabilities.mcp.oauth import client_identity as oauth_client
+from core.capabilities.mcp.oauth import install_flow as oauth
+from core.capabilities.mcp.oauth import token_storage as oauth_storage
 from features.marketplace import mcp_administration, mcp_curated, mcp_listing
 from features.marketplace.api import mcp_marketplace
 from features.marketplace.core_catalog import MarketplaceCatalogProvider
@@ -178,7 +180,7 @@ async def test_callback_without_flow_id_resolves_through_state(monkeypatch):
     await state.put(oauth.state_key("random-state"), "mcpoauth_x")
     assert await oauth.resolve_callback_flow(None, "random-state") == "mcpoauth_x"
     assert await oauth.resolve_callback_flow("legacy", "random-state") == "legacy"
-    from core.infra.exceptions import ResourceNotFoundError
+    from core.foundation.infra.exceptions import ResourceNotFoundError
 
     with pytest.raises(ResourceNotFoundError):
         await oauth.resolve_callback_flow(None, "unknown")

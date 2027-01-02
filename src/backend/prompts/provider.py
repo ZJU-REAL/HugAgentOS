@@ -69,7 +69,7 @@ def render_template(template: str, vars: Dict[str, Any] | None, strict: bool) ->
 def hardcoded_minimal_system_prompt() -> str:
     # Seam C7: the fallback prompt's branding comes from settings.branding (neutral by default in code;
     # the concrete brand is injected via env / the prompt_versions DB).
-    from core.config.settings import settings
+    from core.foundation.config.settings import settings
 
     brand = settings.branding
     if brand.org_name:

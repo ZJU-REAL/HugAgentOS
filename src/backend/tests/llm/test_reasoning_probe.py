@@ -1,7 +1,7 @@
 """Effort discovery must distinguish declarations, rejection and unknown transport errors."""
 import httpx
 import pytest
-from core.models.providers.reasoning_probe import discover_reasoning_efforts
+from core.models.probing.reasoning_probe import discover_reasoning_efforts
 
 
 async def _discover():

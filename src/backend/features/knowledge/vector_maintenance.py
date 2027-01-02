@@ -207,7 +207,7 @@ def main(argv: list[str] | None = None) -> int:
     p_mig.add_argument("--drop-legacy", action="store_true", help="Drop the legacy collection afterwards")
     p_mig.add_argument("--keep-orphans", action="store_true", help="Copy orphan rows too")
     args = parser.parse_args(argv)
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
     client = vector_client.get_client()
     classifier = OrphanClassifier(SessionLocal)
     if args.command == "stats":

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import create_engine
 
-import core.db.engine as dbe
+import core.foundation.db.engine as dbe
 from tests.db_support import session_factory, share_factory
 
 OWNER = "pm_test_user"
@@ -24,13 +24,13 @@ def pm_env(tmp_path, monkeypatch):
     TestSession = session_factory(engine)
     share_factory(monkeypatch, TestSession)
 
-    from core.files.artifacts import store
+    from core.workspace.files.artifacts import store
 
     art_dir = tmp_path / "artifacts"
     art_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(store, "_STORE_DIR", art_dir)
 
-    import core.auth.capabilities as caps
+    import core.foundation.auth.capabilities as caps
 
     monkeypatch.setattr(
         caps,

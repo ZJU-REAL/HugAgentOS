@@ -9,7 +9,7 @@ import logging
 
 import sqlalchemy as sa
 from alembic import op
-from core.db.concurrent_indexes import unhurried
+from core.foundation.db.upgrades.concurrent_indexes import unhurried
 
 revision = "ce_identity01"
 down_revision = "ce_fixschema01"

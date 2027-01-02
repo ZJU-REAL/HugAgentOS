@@ -13,7 +13,8 @@ from typing import Dict, List, Optional
 from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
-from core.db.models import ChatMessage, ModelProvider
+from core.foundation.db import engine
+from core.foundation.db.models import ChatMessage, ModelProvider
 
 
 @dataclass(frozen=True)
@@ -30,29 +31,33 @@ class ModelLabels:
         names = [name for name, shown in self.by_name.items() if shown == label]
         return names if label in self.by_name else [*names, label]
 
-    def message_label(self):
-        """SQL expression naming the model of a ``ChatMessage``: its exact provider when recorded."""
+    def name_label(self, name):
+        """SQL expression naming the model whose recorded name is ``name``."""
+        name = func.nullif(name, "")
+        return func.coalesce(case(self.by_name, value=name), name) if self.by_name else name
+
+    @staticmethod
+    def _default_model(field):
         # Runs on the default model leave ``model`` empty and only keep it in the context usage.
         # That JSON is large, so it is read for those rows alone.
         context = ChatMessage.extra_data["context_usage"]
-        unnamed = ChatMessage.model.is_(None)
+        return case((ChatMessage.model.is_(None), context[field].as_string()))
+
+    def message_name(self):
+        """SQL expression: the recorded model name of a ``ChatMessage``."""
+        return func.coalesce(ChatMessage.model, self._default_model("model_name"))
+
+    def message_label(self):
+        """SQL expression naming the model of a ``ChatMessage``: its exact provider when recorded."""
         provider = func.coalesce(
-            ChatMessage.usage_provider_id,
-            case((unnamed, context["model_provider_id"].as_string())),
+            ChatMessage.usage_provider_id, self._default_model("model_provider_id")
         )
-        name = func.nullif(
-            func.coalesce(ChatMessage.model, case((unnamed, context["model_name"].as_string()))), "")
-        choices = [
-            case(names, value=value)
-            for names, value in ((self.by_provider, provider), (self.by_name, name)) if names
-        ]
-        return func.coalesce(*choices, name) if choices else name
+        name = self.name_label(self.message_name())
+        return func.coalesce(case(self.by_provider, value=provider), name) if self.by_provider else name
 
 
 def shown_model_name(model: str) -> str:
     """``model`` as an error message should name it; opens its own session, so only for failures."""
-    from core.db import engine
-
     try:
         with engine.SessionLocal() as db:
             return load_model_labels(db).label(model) or model

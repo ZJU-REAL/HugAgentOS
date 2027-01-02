@@ -29,11 +29,11 @@ Download integrity, path containment and account ownership checks remain enforce
 └── _scripts.json     # optional: script whitelist (auto-detected by extension when absent)
 ```
 
-Parsing and data structures live in `core/capabilities/skills/registry.py`: `AgentSkillMetadata` (lightweight, for listings) and `AgentSkillSpec` (full instructions, for execution). When `_scripts.json` is missing, `loader._auto_detect_scripts` builds the whitelist from file extensions automatically.
+Parsing and data structures live in `core/capabilities/skills/skill_spec.py`: `AgentSkillMetadata` (lightweight, for listings) and `AgentSkillSpec` (full instructions, for execution). When `_scripts.json` is missing, `loading/script_discovery.py` builds the whitelist from file extensions automatically.
 
 ## Skill sources and storage
 
-Skills have two sources; on an id clash the database wins (`core/capabilities/skills/config.py`):
+Skills have two sources; on an id clash the database wins (`core/capabilities/skills/loading/loader.py`):
 
 | Source | Location | Priority | Notes |
 |---|---|---|---|
@@ -100,9 +100,9 @@ With `STORAGE_TYPE=local` the keys are directories under `STORAGE_PATH`. No new 
 
 ## Injection: how skills enter the prompt
 
-Skills are registered when `core/llm/factory/build.py` builds the agent. The enabled set comes from the [catalog](catalog.md) `skills` section and the user/sub-agent configuration (private skills are filtered by `owner_user_id`). On the server, `store/index.py` builds one metadata-only loader per skill: the name, description and directory `/workspace/skills/<id>` in the prompt list come from the database's small columns and SKILL.md text, so **registering a skill reads no attachment, no disk and no object storage**. The desktop app still registers from its capability-store folders; local mode and draft runs register from local skill folders through `loader.register_skills_to_toolkit`.
+Skills are registered when `core/agent/assembly/build.py` builds the agent. The enabled set comes from the [catalog](catalog.md) `skills` section and the user/sub-agent configuration (private skills are filtered by `owner_user_id`). On the server, `store/index.py` builds one metadata-only loader per skill: the name, description and directory `/workspace/skills/<id>` in the prompt list come from the database's small columns and SKILL.md text, so **registering a skill reads no attachment, no disk and no object storage**. The desktop app still registers from its capability-store folders; local mode and draft runs register from local skill folders through `loader.register_skills_to_toolkit`.
 
-The model reads SKILL.md through the restricted `view_text_file` tool (`core/llm/tools/skill_tool.py::register_sandboxed_view_text_file`). On the server it parses `/workspace/skills/<id>/<path>` and fetches that one file from the copy the user may read (a shared skill or their own private one); another user's private skill is refused. An ordinary chat may read every skill its user can see; API, evaluation and project-environment runs may read only the skills registered or activated in that run. When SKILL.md is read the system:
+The model reads SKILL.md through the restricted `view_text_file` tool (`core/agent/tools/reading/skill_tool.py::register_view_text_file`). On the server it parses `/workspace/skills/<id>/<path>` and fetches that one file from the copy the user may read (a shared skill or their own private one); another user's private skill is refused. An ordinary chat may read every skill its user can see; API, evaluation and project-environment runs may read only the skills registered or activated in that run. When SKILL.md is read the system:
 
 1. Replaces `{baseDir}` placeholders in the body with the actual directory;
 2. Appends a Runtime Hint telling the model the skill files are at `/workspace/skills/<id>/`, how to run scripts with `bash`, and how to exchange input/output files via `sandbox_put_artifact` / `sandbox_get_artifact`.
@@ -127,7 +127,7 @@ User request ──▶ System prompt (skill name + description + /workspace/skil
 Skills are published to object storage when they are written; sandboxes have no loading step.
 
 - **OpenSandbox (Docker, K8s CSI, K8s sidecar):** skills use the same mount grants as spaces
-  (`core/files/spaces/mounts.py::skill_grants`): the shared prefix is mounted read-only at `/workspace/.skills/shared`
+  (`core/workspace/sandbox/spaces/mounts.py::skill_grants`): the shared prefix is mounted read-only at `/workspace/.skills/shared`
   and the user's private prefix at `/workspace/.skills/own`. `/workspace/skills` is a plain directory of links
   `<id> -> /workspace/.skills/{shared|own}/<id>`. Before each command the digest of the visible skill set
   (cached per capability revision, plus one Redis read) is compared; only an added or removed skill, or an
@@ -161,7 +161,7 @@ Key points:
 - **Scope**: main-chat assembly and sub-agents. A sub-agent's bound plugins are deferred the same way, but activation lives only within that run and is never persisted (sub-agent runs are short-lived and isolated; writing under the parent chat's key would leak the activation into the main agent's assembly). Plugins pinned by a restricted chat mode stay eagerly loaded (a deliberate admin narrowing); plugins with stdio-transport MCP components are not deferred.
 - **Kill switch**: set `PLUGIN_PROGRESSIVE_LOADING=false` to revert to eager assembly.
 
-Implementation: `core/capabilities/plugins/runtime/__init__.py` (deferral resolution / directory rendering / activation tool) plus the assembly hook in `core/llm/factory/build.py`.
+Implementation: `core/capabilities/plugins/progressive_loading/__init__.py` (deferral resolution / directory rendering / activation tool) plus the assembly hook in `core/agent/assembly/build.py`.
 
 ## The Skill Marketplace
 
@@ -233,7 +233,7 @@ The platform can **auto-distill candidate skills from past conversations**:
 
 ```
 daily cron (default 02:30, DISTILL_CRON_EXPRESSION)
-  → orchestration/schedulers/distillation_cron_scheduler.py
+  → orchestration/workers/distillation_cron_scheduler.py
      scans yesterday's active chats (Redis day-lock against duplicate instances)
      → inserts distillation_runs
   → features/distillation/llm/skill.py
@@ -294,13 +294,13 @@ only submission, never conversation or continued local editing.
 
 | Path | Description |
 |---|---|
-| `src/backend/core/capabilities/skills/registry.py` | SKILL.md parsing, metadata / full-spec dataclasses |
+| `src/backend/core/capabilities/skills/skill_spec.py` | SKILL.md parsing, metadata / full-spec dataclasses |
 | `src/backend/core/capabilities/skills/store/` | Skill publication, reads, metadata registration, unified writes, local folder sync |
-| `src/backend/core/capabilities/skills/loader.py` | Skill metadata and specs (plus capability-store publication on the desktop) |
-| `src/backend/core/capabilities/skills/config.py` | Skill sources, local skill folders and user views |
+| `src/backend/core/capabilities/skills/loading/loader.py` | Skill metadata and specs (plus capability-store publication on the desktop) |
+| `src/backend/core/capabilities/skills/local_folders.py` | Local skill folders and user views |
 | `src/backend/core/capabilities/skills/deps/detector.py` | Static pip/apt dependency detection for scripts |
 | `src/backend/core/capabilities/skills/backends/` | filesystem / database / composite loading backends |
-| `src/backend/core/llm/tools/skill_tool.py` | Restricted view_text_file + {baseDir} substitution + Runtime Hint |
+| `src/backend/core/agent/tools/reading/skill_tool.py` | Restricted view_text_file + {baseDir} substitution + Runtime Hint |
 | `src/backend/extensions/skills/default/` | The 12 built-in skills (incl. the 10 OfficeCLI ones) |
 | `src/backend/extensions/skills/marketplace/` | The 54 installable marketplace packages |
 | `src/backend/features/marketplace/` | Marketplace listing / install / secret injection / submission review |

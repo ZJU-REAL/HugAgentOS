@@ -1,8 +1,8 @@
 """A listing resolves its installations together, with the outcome of the exact resolver."""
 
 import pytest
-from core.db.models import InstalledPlugin
-from core.db.models.plugin_resource import PluginResourcePackage
+from core.foundation.db.models import InstalledPlugin
+from core.foundation.db.models.plugin_resource import PluginResourcePackage
 from fastapi import HTTPException
 from features.workbench import installation_binding
 from features.workbench.ui.workspace_enabled import set_enabled

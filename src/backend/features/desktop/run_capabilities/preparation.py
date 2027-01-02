@@ -1,105 +1,117 @@
-"""Agent assembly phase: device preparation."""
+"""Freeze the capabilities of one agent run on this device."""
 
 from __future__ import annotations
-from core.capabilities.skills import loader_factory as loader_factory_module
-from core.capabilities.plugins.runtime.models import progressive_plugin_loading_enabled
 
 import asyncio
+from typing import Optional
 
+from core.capabilities.plugins.progressive_loading.models import ProgressiveResolution, progressive_plugin_loading_enabled
+from core.capabilities.skills.loading import loader_factory
+from core.foundation.harness.capability_errors import CapabilityError
+from core.agent.assembly.capability_selection import CapabilitySelection, DeviceCapabilities, merged
+from core.agent.assembly.request import AgentRequest
+from core.agent.assembly.scope import AssemblyScope
+from core.agent.assembly.selection import capabilities as factory_capabilities
 from features.desktop.capabilities.paths import capabilities_enabled
-from core.llm.factory.models import RequiredCapabilities, StickyCapabilities
-from core.llm.factory.request import AgentRequest
-from core.llm.factory.selection import capabilities as factory_capabilities
+
+
+
+def _selected_skills(request: AgentRequest) -> list[str]:
+    if request.enabled_skill_ids is not None:
+        return request.enabled_skill_ids
+    return factory_capabilities.effective_main_available_skills()
+
 
 async def device_preparation(
-    request: AgentRequest,
-    *,
-    _api_scope,
-    _capability_run_key,
-    _caps_skill_ids,
-    _elapsed,
-    _eval_scope,
-    _log,
-    _mode_plugin_ids,
-    _note_unavailable,
-    required: RequiredCapabilities,
-    sticky: StickyCapabilities,
-    enabled_mcp_keys,
-):
-    if request.project_environment is not None:
-        _mode_plugin_ids = [p for p in _mode_plugin_ids if p in request.project_environment.plugin_ids]
-
-    def _selected_skills():
-        if request.enabled_skill_ids is not None:
-            return request.enabled_skill_ids
-        return factory_capabilities.effective_main_available_skills()
-    _desktop_progressive = None
-    if (capabilities_enabled() and not request.disable_tools and _api_scope is None and _eval_scope is None):
-        from features.desktop import plugin_resolution as _desktop_plugins
-        _desktop_progressive = await asyncio.to_thread(
-            _desktop_plugins.resolve_desktop_progressive_plugins,
-            user_id=str(request.current_user_id or ""),
-            enabled_skill_ids=_selected_skills(),
-            enabled_mcp_ids=[
-                key
-                for key in enabled_mcp_keys
-                if request.enabled_mcp_ids is None or key in request.enabled_mcp_ids
-            ],
-            plugin_ids=list(request.user_agent.plugin_ids or []) if request.user_agent else None,
-            activated_ids=[*sticky.plugin_ids, *_mode_plugin_ids, required.plugin_id],
-            invoked_skill_ids=[
-                *(request.invoked_skill_ids or []),
-                *sticky.direct_skill_ids,
-                required.skill_id,
-            ],
-            invoked_mcp_ids=[
-                *(request.invoked_mcp_ids or []),
-                *sticky.direct_mcp_ids,
-                *required.connector_ids,
-            ],
-        )
-        if _desktop_progressive.unavailable_skill_ids:
-            request.enabled_skill_ids = [
-                sid
-                for sid in _selected_skills()
-                if sid not in _desktop_progressive.unavailable_skill_ids
-            ]
-        if (not _desktop_progressive.directory or request.turbo_mode or not progressive_plugin_loading_enabled()):
-            _desktop_progressive = None
+    request: AgentRequest, scope: AssemblyScope, selection: CapabilitySelection
+) -> DeviceCapabilities:
     from features.desktop.capabilities import runtime as capability_runtime
-    _log.info("[factory] +%s progressive definitions resolved", _elapsed())
-    _prepared_capabilities = None
-    if capabilities_enabled() and not request.disable_tools:
-        _caps_loader = loader_factory_module.get_skill_loader()
-        _caps_skill_ids = _selected_skills()
-        def _materialize_selected_skills():
-            for _sid in _caps_skill_ids or []:
-                from core.harness.capability_errors import CapabilityError
-                try:
-                    _caps_loader.get_skill_dir(_sid)
-                except (CapabilityError, OSError, ValueError):
-                    _note_unavailable(f"技能「{_sid}」的本机文件暂不可用。")
-        await asyncio.to_thread(_materialize_selected_skills)
-        _log.info("[factory] +%s selected skill files ready", _elapsed())
-        _dependency_plugins = [
-            *list(getattr(request.user_agent, "plugin_ids", None) or []),
-            *sticky.plugin_ids,
-            *_mode_plugin_ids,
+
+    environment = request.project_environment
+    mode_plugin_ids = [
+        p for p in selection.mode.plugin_ids if environment is None or p in environment.plugin_ids
+    ]
+    plugins = None
+    if capabilities_enabled() and not request.disable_tools and scope.for_account:
+        plugins = await _resolve_plugins(request, scope, selection, mode_plugin_ids)
+    scope.log_step("progressive definitions resolved")
+    if not capabilities_enabled() or request.disable_tools:
+        return DeviceCapabilities(plugins=plugins)
+
+    loader = loader_factory.get_skill_loader()
+    skill_ids = _selected_skills(request)
+
+    def materialize():
+        for skill_id in skill_ids or []:
+            try:
+                loader.get_skill_dir(skill_id)
+            except (CapabilityError, OSError, ValueError):
+                scope.notice(f"技能「{skill_id}」的本机文件暂不可用。")
+
+    await asyncio.to_thread(materialize)
+    scope.log_step("selected skill files ready")
+    required = scope.required
+    plugin_ids = merged(
+        getattr(request.user_agent, "plugin_ids", None) or [],
+        selection.sticky.plugin_ids,
+        mode_plugin_ids,
+        [required.plugin_id] if required.plugin_id else [],
+    )
+    if environment is not None:
+        plugin_ids = [p for p in plugin_ids if p in environment.plugin_ids]
+    prepared = await asyncio.to_thread(
+        capability_runtime.prepare,
+        scope.capability_run_key,
+        str(request.current_user_id or ""),
+        skill_ids=skill_ids,
+        scope_id=request.capability_scope,
+        agent_definition=request.user_agent,
+        plugin_ids=plugin_ids,
+        explicit_skill_ids=[s for s in [required.skill_id, *required.plugin_skill_ids] if s],
+    )
+    return DeviceCapabilities(skill_ids=skill_ids, plugins=plugins, prepared=prepared)
+
+
+async def _resolve_plugins(
+    request: AgentRequest,
+    scope: AssemblyScope,
+    selection: CapabilitySelection,
+    mode_plugin_ids: list[str],
+) -> Optional[ProgressiveResolution]:
+    """The installed plugins the run loads on demand; None loads them all now."""
+    from features.desktop import plugin_resolution
+
+    required, sticky = scope.required, selection.sticky
+    resolution = await asyncio.to_thread(
+        plugin_resolution.resolve_desktop_progressive_plugins,
+        user_id=str(request.current_user_id or ""),
+        enabled_skill_ids=_selected_skills(request),
+        enabled_mcp_ids=[
+            key
+            for key in selection.servers.keys
+            if request.enabled_mcp_ids is None or key in request.enabled_mcp_ids
+        ],
+        plugin_ids=list(request.user_agent.plugin_ids or []) if request.user_agent else None,
+        activated_ids=[*sticky.plugin_ids, *mode_plugin_ids, required.plugin_id],
+        invoked_skill_ids=[
+            *(request.invoked_skill_ids or []),
+            *sticky.direct_skill_ids,
+            required.skill_id,
+        ],
+        invoked_mcp_ids=[
+            *(request.invoked_mcp_ids or []),
+            *sticky.direct_mcp_ids,
+            *required.connector_ids,
+        ],
+    )
+    if resolution.unavailable_skill_ids:
+        request.enabled_skill_ids = [
+            sid for sid in _selected_skills(request) if sid not in resolution.unavailable_skill_ids
         ]
-        if required.plugin_id:
-            _dependency_plugins.append(required.plugin_id)
-        if request.project_environment is not None:
-            _dependency_plugins = [p for p in _dependency_plugins if p in request.project_environment.plugin_ids]
-        _prepared_capabilities = await asyncio.to_thread(
-            capability_runtime.prepare,
-            _capability_run_key,
-            str(request.current_user_id or ""),
-            skill_ids=_caps_skill_ids,
-            scope_id=request.capability_scope,
-            agent_definition=request.user_agent,
-            plugin_ids=list(dict.fromkeys(_dependency_plugins)),
-            explicit_skill_ids=[
-                sid for sid in [required.skill_id, *required.plugin_skill_ids] if sid
-            ],
-        )
-    return (_caps_skill_ids, _desktop_progressive, _prepared_capabilities,)
+    if (
+        not resolution.directory
+        or request.turbo_mode
+        or not progressive_plugin_loading_enabled()
+    ):
+        return None
+    return resolution

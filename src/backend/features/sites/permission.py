@@ -4,11 +4,11 @@ callbacks. Public site hosting (``/site/{slug}``) stays open to visitors.
 
 from __future__ import annotations
 
-from core.auth.backend import UserContext, get_current_user
-from core.auth.capabilities import resolve_user_capabilities
-from core.db import engine
-from core.db.engine import get_db
-from core.infra.exceptions import AccessDeniedError
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.auth.capabilities import resolve_user_capabilities
+from core.foundation.db import engine
+from core.foundation.db.engine import get_db
+from core.foundation.infra.exceptions import AccessDeniedError
 from fastapi import Depends
 from sqlalchemy.orm import Session
 from features.sites.constants import DENIED_MESSAGE

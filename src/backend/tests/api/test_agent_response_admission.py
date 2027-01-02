@@ -9,18 +9,17 @@ from types import SimpleNamespace
 
 import api.routes.v1.agent_responses as agent_responses
 import api.transports.run_sse as run_sse
-import core.chat.operations.admission as admission
-import core.chat.operations.session_context as chat_session_context
-import core.chat.plan_progress as plan_progress
-import core.chat.public as chat_public
-import core.chat.runtime.admission as runtime_admission
-import core.db.engine as db_engine
-import core.runs.runtime as runtime
+import core.chat.admission.session_context as chat_session_context
+import core.chat.plans.progress as plan_progress
+import core.chat.sharing.public_links as chat_public
+import core.chat.worker.launch as runtime_admission
+import core.foundation.db.engine as db_engine
+from core.runs import control
 import pytest
 from api.routes.v1.agent_responses import agent_response
 from core.chat.schemas import ChatRequest, ChatResponse
-from core.chat.sequencer import ChatSequencer
-from core.db.models import ChatMessage, ChatRun, ChatSession
+from core.chat.admission.sequencer import ChatSequencer
+from core.foundation.db.models import ChatMessage, ChatRun, ChatSession
 from fastapi import HTTPException
 from tests.api.conftest import (
     patch_common_chat_route as _patch_common_chat_route,
@@ -29,22 +28,20 @@ from tests.api.conftest import (
 )
 
 
-def _setup_route(monkeypatch, tmp_path, db_name: str, *, clear_plan: bool = False):
+def _setup_route(monkeypatch, tmp_path, db_name: str):
     engine, Session = _route_database(tmp_path, db_name)
     _patch_common_chat_route(monkeypatch)
     monkeypatch.setattr(db_engine, "SessionLocal", Session)
-    monkeypatch.setattr(chat_session_context, "load_session_messages", lambda *_args: [])
-    if clear_plan:
-        monkeypatch.setattr(plan_progress, "clear_plan_progress", lambda _chat_id: None)
+    monkeypatch.setattr(chat_session_context, "load_accepted_messages", lambda *_args: [])
     return engine, Session
 
 
 @pytest.mark.parametrize("transports", [(True, True), (False, False), (True, False)])
 def test_concurrent_requests_have_one_durable_winner(monkeypatch, tmp_path, transports):
-    engine, Session = _setup_route(monkeypatch, tmp_path, "stream.db", clear_plan=True)
+    engine, Session = _setup_route(monkeypatch, tmp_path, "stream.db")
 
-    async def fake_start_run(**kwargs):
-        return kwargs["accepted_run"]
+    async def fake_start_run(run, turn_input):
+        return run
 
     async def empty_follow(_run_id, *, chat_id):
         if False:  # pragma: no cover - makes this an async generator
@@ -96,50 +93,45 @@ def test_concurrent_requests_have_one_durable_winner(monkeypatch, tmp_path, tran
     engine.dispose()
 
 
-def test_a_visitors_first_message_does_not_wait_for_its_own_transaction(monkeypatch, tmp_path):
+def test_a_visitors_first_message_names_the_chat_and_drops_the_old_plan(monkeypatch, tmp_path):
     engine, Session = _setup_route(monkeypatch, tmp_path, "visitor.db")
+    with Session() as db:
+        db.get(ChatSession, "chat-1").extra_data = {plan_progress.PLAN_KEY: {"steps": []}}
+        db.commit()
     monkeypatch.setattr(chat_public, "visitor_approval_mode", lambda _db, _user, mode: mode)
     monkeypatch.setattr(chat_public, "validate_visitor_attachments", lambda *_args: None)
-    monkeypatch.setattr(chat_session_context, "_ensure_chat_session", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(chat_session_context, "ensure_chat_session", lambda *_args, **_kwargs: None)
 
-    def clear_on_another_connection(chat_id):
-        with Session() as other:
-            other.connection().exec_driver_sql("PRAGMA busy_timeout = 200")
-            other.query(ChatSession).filter_by(chat_id=chat_id).update({"pinned": False})
-            other.commit()
-
-    async def fake_start_run(**kwargs):
-        return kwargs["accepted_run"]
+    async def fake_start_run(run, turn_input):
+        return run
 
     async def accepted_json(_run_id, *, chat_id, message_id):
         return ChatResponse(chat_id=chat_id, response="accepted", timestamp="now")
 
-    monkeypatch.setattr(plan_progress, "clear_plan_progress", clear_on_another_connection)
     monkeypatch.setattr(runtime_admission, "start_run", fake_start_run)
     monkeypatch.setattr(agent_responses, "_wait_response", accepted_json)
     visitor = _user().model_copy(update={"public_chat_visitor": "v1"})
     asyncio.run(agent_response(ChatRequest(chat_id="chat-1", message="first words"), user=visitor))
     with Session() as db:
-        assert db.get(ChatSession, "chat-1").title == "first words"
+        chat = db.get(ChatSession, "chat-1")
+        assert (chat.title, chat.extra_data) == ("first words", {"public_chat_title_set": True})
     engine.dispose()
 
 
 def test_non_stream_send_uses_reserved_sequences_and_releases_writer(monkeypatch, tmp_path):
     engine, Session = _setup_route(monkeypatch, tmp_path, "send-success.db")
 
-    def load_after_accept(service, _chat_id, _user_id):
+    def load_after_accept(service, _run):
         stored = service.db.query(ChatMessage).filter_by(role="user").one()
         assert (stored.role, stored.chat_seq, stored.content) == ("user", 1, "hello")
         return [{"role": "user", "content": stored.content}]
 
-    monkeypatch.setattr(chat_session_context, "load_session_messages", load_after_accept)
+    monkeypatch.setattr(chat_session_context, "load_accepted_messages", load_after_accept)
     launched: dict = {}
 
-    async def fake_start_run(**kwargs):
-        launched.update(kwargs)
-        launched["run_id"] = kwargs["accepted_run"].run_id
-        launched["message_id"] = kwargs["accepted_run"].message_id
-        return kwargs["accepted_run"]
+    async def fake_start_run(run, turn_input):
+        launched.update(vars(turn_input), run_id=run.run_id, message_id=run.message_id)
+        return run
 
     async def fake_wait_run(_run_id):
         with Session() as worker_db:
@@ -159,7 +151,7 @@ def test_non_stream_send_uses_reserved_sequences_and_releases_writer(monkeypatch
         return SimpleNamespace(status="completed", error_message=None)
 
     monkeypatch.setattr(runtime_admission, "start_run", fake_start_run)
-    monkeypatch.setattr(runtime, "wait_run", fake_wait_run, raising=False)
+    monkeypatch.setattr(control, "wait_run", fake_wait_run, raising=False)
 
     response = asyncio.run(agent_response(ChatRequest(chat_id="chat-1", message="hello"), user=_user()))
 
@@ -190,7 +182,7 @@ def test_json_wait_preserves_non_success_terminal_state(monkeypatch, terminal, c
     async def wait(_run_id):
         return record
 
-    monkeypatch.setattr(runtime, "wait_run", wait)
+    monkeypatch.setattr(control, "wait_run", wait)
     with pytest.raises(HTTPException) as raised:
         asyncio.run(agent_responses._wait_response("run-1", chat_id="chat-1", message_id="message-1"))
     assert raised.value.status_code == 409

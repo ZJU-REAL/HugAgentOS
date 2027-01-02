@@ -7,15 +7,16 @@ import logging
 from typing import Dict, List, Optional
 
 from api.deps import require_system_settings
-from core.auth.backend import UserContext, get_current_user
-from core.auth.capabilities import can_manage_owned, require_capability, resolve_user_capabilities
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.auth.capabilities import can_manage_owned, require_capability, resolve_user_capabilities
 from core.capabilities.constants import KIND_PLUGIN
-from core.capabilities.mcp import oauth_client, plugin_oauth
+from core.capabilities.mcp.oauth import client_identity
+from core.capabilities.mcp.oauth import plugin_sign_in
 from core.capabilities.plugins import management as ps
-from core.db.engine import get_db
-from core.harness.registry.run_capabilities import has_run_capabilities
-from core.infra.exceptions import AccessDeniedError, BadRequestError, ResourceNotFoundError
-from core.infra.responses import created_response, success_response
+from core.foundation.db.engine import get_db
+from core.foundation.harness.registry.run_capabilities import has_run_capabilities
+from core.foundation.infra.exceptions import AccessDeniedError, BadRequestError, ResourceNotFoundError
+from core.foundation.infra.responses import created_response, success_response
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from features.marketplace import edition as ml, plugin_market
 from pydantic import BaseModel, Field
@@ -94,7 +95,7 @@ def get_installed_detail(install_id: str, user: UserContext = Depends(get_curren
 
 @router.get("/installed/{install_id}/mcp-auth", summary="插件连接器的登录状态")
 async def get_mcp_authorization(install_id: str, user: UserContext = Depends(get_current_user)):
-    return success_response(data={"items": await plugin_oauth.authorization_status(install_id, str(user.user_id))})
+    return success_response(data={"items": await plugin_sign_in.authorization_status(install_id, str(user.user_id))})
 
 
 @router.post("/installed/{install_id}/mcp/{server_id}/oauth/start", summary="登录插件连接器")
@@ -102,9 +103,9 @@ async def start_mcp_oauth(
     install_id: str, server_id: str, body: StartMcpOAuthRequest,
     request: Request, user: UserContext = Depends(get_current_user),
 ):
-    target = plugin_oauth.PluginGrantTarget(install_id, server_id, str(user.user_id), [s.strip() for s in body.scopes if s.strip()])
-    return success_response(data=await plugin_oauth.start(
-        target, api_base=oauth_client.public_api_base(request), client_id=body.client_id, client_secret=body.client_secret,
+    target = plugin_sign_in.PluginGrantTarget(install_id, server_id, str(user.user_id), [s.strip() for s in body.scopes if s.strip()])
+    return success_response(data=await plugin_sign_in.start(
+        target, api_base=client_identity.public_api_base(request), client_id=body.client_id, client_secret=body.client_secret,
     ))
 
 
@@ -112,7 +113,7 @@ async def start_mcp_oauth(
 def revoke_mcp_oauth(
     install_id: str, server_id: str, user: UserContext = Depends(get_current_user), db: Session = Depends(get_db),
 ):
-    plugin_oauth.revoke(db, install_id, server_id, str(user.user_id))
+    plugin_sign_in.revoke(db, install_id, server_id, str(user.user_id))
     return success_response(data={"server_id": server_id, "authorized": False})
 
 

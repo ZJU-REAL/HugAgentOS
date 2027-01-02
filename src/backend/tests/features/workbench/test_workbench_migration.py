@@ -7,8 +7,8 @@ import pytest
 
 from api.deps import require_config
 from api.routes.v1.content import router as content_router
-from core.auth.capabilities import resolve_user_capabilities
-from core.db.models import ContentBlock, InstalledPlugin, Role, RoleAssignment, Team, TeamMember, UserShadow
+from core.foundation.auth.capabilities import resolve_user_capabilities
+from core.foundation.db.models import ContentBlock, InstalledPlugin, Role, RoleAssignment, Team, TeamMember, UserShadow
 from features.workbench.api.workbench import router as workbench_router
 from features.workbench.migration import apply, clone_origin, inventory, rollback
 from features.workbench.migration_snapshot import read_snapshot

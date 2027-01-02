@@ -3,21 +3,19 @@
 import asyncio
 from types import SimpleNamespace
 
+import core.agent.turn.wrap_up.evolution as evolution
 import pytest
-
-import core.agent_runtime.integrations.evolution as evolution
-from core.agent_runtime.integrations import memory as memory_module
-from core.db.models.evolution import EvolutionEpisode, EvolutionTraceEvent
+from core.agent.turn.memory import retrieval as memory_module
+from core.evolution import prefs as user_settings
 from core.evolution.constants import ASSET_SKILL, EV_TOOL_CALLED
 from core.evolution.contract import AssetRef, build_bundle
 from core.evolution.cycle import trigger
 from core.evolution.evidence import events as EV
 from core.evolution.evidence import trace_assembler as TA
-from core.evolution.evidence import trace_store as TS
-from core.evolution.profiles import user_settings
-from core.evolution.profiles.console_view import episode_to_dict
+from core.evolution.release.console_view import episode_to_dict
 from core.evolution.settlement import settlement_runner
-from core.harness.execution_manifest import PromptManifestBuilder
+from core.foundation.db.models.evolution import EvolutionEpisode, EvolutionTraceEvent
+from core.foundation.harness.execution_manifest import PromptManifestBuilder
 
 
 def _boom(*_args, **_kwargs):
@@ -70,15 +68,15 @@ def test_flush_stores_events_in_order_and_ignores_retries(events):
     assert sink.flush() == 2
     assert sink.flush() == 0
     # Another sink replaying the same (message_id, seq) is a duplicate as well.
-    assert TS.persist_events(_sink({"i": 9}).events) == 0
+    assert EV.persist_events(_sink({"i": 9}).events) == 0
     assert [(e.seq, e.payload["i"]) for e in events()] == [(1, 0), (2, 1)]
 
 
 def test_database_failures_never_reach_the_user(monkeypatch):
-    monkeypatch.setattr(TS, "persist_events", _boom)
+    monkeypatch.setattr(EV, "SessionLocal", _boom)
     assert _sink({}).flush() == 0
     monkeypatch.setattr(TA, "SessionLocal", _boom)
-    assert TA.assemble_episode(message_id="m1", run_id="r1") is None
+    assert TA.assemble_episode(EV.TraceSink(message_id="m1", run_id="r1")) is None
 
 
 # Episode assembly
@@ -86,19 +84,36 @@ def test_database_failures_never_reach_the_user(monkeypatch):
 
 def test_assembly_is_idempotent_and_claims_earlier_events(db, events):
     _sink({}).flush()
-    first = TA.assemble_episode(message_id="m1", run_id="r1", bundle=_bundle())
-    second = TA.assemble_episode(message_id="m1", run_id="r1", bundle=_bundle())
+    first = TA.assemble_episode(EV.TraceSink(message_id="m1", run_id="r1"), bundle=_bundle())
+    second = TA.assemble_episode(EV.TraceSink(message_id="m1", run_id="r1"), bundle=_bundle())
     assert first and first == second
     assert db.query(EvolutionEpisode).count() == 1
     assert {e.episode_id for e in events()} == {first}
-    assert TA.assemble_episode(message_id="") is None
+    assert TA.assemble_episode(EV.TraceSink()) is None
+
+
+def test_events_are_stored_with_their_episode(db, events):
+    episode_id = TA.assemble_episode(_sink({"i": 0}, {"i": 1}))
+    assert [(e.seq, e.episode_id) for e in events()] == [(1, episode_id), (2, episode_id)]
+    assert db.query(EvolutionEpisode.event_count).scalar() == 2
+
+
+def test_events_that_cannot_be_stored_do_not_cost_the_episode(db, events, monkeypatch):
+    monkeypatch.setattr(TA, "event_rows", _boom)
+    assert TA.assemble_episode(_sink({}))
+    assert db.query(EvolutionEpisode.event_count).scalar() == 0
+    assert events() == []
 
 
 def test_objective_is_bounded_and_hashed_regardless_of_formatting(db, events):
-    TA.assemble_episode(message_id="m0", objective="x" * 5000, bundle=_bundle())
+    TA.assemble_episode(EV.TraceSink(message_id="m0"), objective="x" * 5000, bundle=_bundle())
     assert len(db.query(EvolutionEpisode).one().objective_preview) <= 400
-    TA.assemble_episode(message_id="m1", objective="分析  产业链\n风险", bundle=_bundle())
-    TA.assemble_episode(message_id="m2", objective="分析 产业链 风险", bundle=_bundle())
+    TA.assemble_episode(
+        EV.TraceSink(message_id="m1"), objective="分析  产业链\n风险", bundle=_bundle()
+    )
+    TA.assemble_episode(
+        EV.TraceSink(message_id="m2"), objective="分析 产业链 风险", bundle=_bundle()
+    )
     assert len({e.objective_hash for e in db.query(EvolutionEpisode)}) == 2
 
 
@@ -159,5 +174,5 @@ def test_streaming_wrapper_persists_sanitized_execution_manifest(db, events, mon
     ],
 )
 def test_replay_eligibility(db, events, assembly, eligible):
-    TA.assemble_episode(message_id="m1", **assembly)
+    TA.assemble_episode(EV.TraceSink(message_id="m1"), **assembly)
     assert episode_to_dict(db.query(EvolutionEpisode).one())["replay_eligible"] is eligible

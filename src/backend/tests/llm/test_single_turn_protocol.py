@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from core.models.completions.single_turn import Endpoint, build_request, parse_response, turns
+from core.models.completions.endpoint import Endpoint, build_request, parse_response, turns
 
 RESPONSES = Endpoint(
     base_url="https://gw.example/api/v1/desktop/capability/gateway/models/p1",

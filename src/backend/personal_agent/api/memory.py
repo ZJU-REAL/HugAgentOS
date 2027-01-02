@@ -6,8 +6,8 @@ and saved through /workspace/file; these routes only describe, revert and restor
 
 from fastapi import APIRouter, Depends, Query
 
-from core.infra.exceptions import BadRequestError, ResourceNotFoundError
-from core.infra.responses import success_response
+from core.foundation.infra.exceptions import BadRequestError, ResourceNotFoundError
+from core.foundation.infra.responses import success_response
 from personal_agent.api.dependencies import service
 from personal_agent.memory import inject, layout, lint, page, seed, snapshots, sources, state, store, versions
 from personal_agent.memory.dreaming.runs import locked as locked_agent

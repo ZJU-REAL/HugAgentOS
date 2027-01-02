@@ -2,6 +2,9 @@
 
 import json
 
+from core.chat.projection.reducer import fold_projection, new_projection
+from core.runs.events.store import ProjectionCodec
+
 
 def encode_checkpoint(state, dirty_tools, *, history_dirty):
     metadata = {k: v for k, v in state.items() if k not in {"tools", "history"}}
@@ -34,3 +37,10 @@ def affected_tools(state, event):
         for index, tool in enumerate(state["tools"])
         if identity and tool.get("id") == str(identity)
     }
+
+
+def chat_projection_codec() -> ProjectionCodec:
+    """How a chat run's event log folds into the state a reloaded page starts from."""
+    return ProjectionCodec(
+        new_projection, fold_projection, affected_tools, encode_checkpoint, decode_checkpoint
+    )

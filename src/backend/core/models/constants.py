@@ -7,9 +7,6 @@ from __future__ import annotations
 
 # ── 取值词表 ────────────────────────────────────────────────────────
 
-# Metadata key carrying a harness context item through provider conversion (core/llm/context/provider_conversion).
-PROVIDER_CONTEXT_META_KEY = "_harness_context_item"
-
 # The two values ``extra_config.api_protocol`` may hold.
 PROTOCOL_RESPONSES = "responses"
 
@@ -19,6 +16,26 @@ PROTOCOL_CHAT = "chat_completions"
 # startup backfill knows which recorded answers predate the stricter test and re-runs
 # them. Version 1 only proved the route existed.
 PROBE_VERSION = 2
+
+# The closed set of values ``extra_config.thinking_off`` may hold: how an endpoint turns
+# thinking off (core/models/thinking/thinking_off).
+THINKING_OFF_NOT_THINKING = "not_thinking"  # does not think by default; nothing to send
+THINKING_OFF_TEMPLATE_KWARGS = "chat_template_kwargs"  # chat_template_kwargs.enable_thinking=false
+THINKING_OFF_TOP_LEVEL = "enable_thinking"  # enable_thinking=false at the request root
+THINKING_OFF_EFFORT_NONE = "reasoning_effort_none"  # reasoning_effort / reasoning.effort = "none"
+THINKING_OFF_EFFORT_MINIMAL = "reasoning_effort_minimal"  # ... = "minimal"
+THINKING_OFF_PROMPT = "no_think_prompt"  # "/no_think" ahead of the latest user message
+THINKING_OFF_UNAVAILABLE = "unavailable"  # the model thinks and no candidate turns it off
+
+# Probe order. The template switch goes first: it is what unsettled endpoints are sent, so
+# an endpoint it works for keeps the exact request it had.
+THINKING_OFF_CANDIDATES = (
+    THINKING_OFF_TEMPLATE_KWARGS,
+    THINKING_OFF_TOP_LEVEL,
+    THINKING_OFF_EFFORT_NONE,
+    THINKING_OFF_EFFORT_MINIMAL,
+    THINKING_OFF_PROMPT,
+)
 
 EFFORT_KEYS = ("low", "medium", "high", "xhigh", "max")
 
@@ -65,7 +82,10 @@ ROLE_DEFINITIONS: dict[str, dict] = {
 
 # ── 限制与超时 ───────────────────────────────────────────────────────
 
-# Token reserve per image when estimating context use (core/llm/context/content, providers/_image_tokens).
+# Longest silence tolerated on a model stream; one-shot calls pass their own timeout.
+MODEL_TIMEOUT_SECONDS = 600.0
+
+# Token reserve per image when estimating context use (core/agent/context/content, providers/_image_tokens).
 IMAGE_TOKEN_RESERVE = 1_844
 
 # Ceiling for the auto-compaction trigger. Whatever ratio or explicit token
@@ -78,3 +98,8 @@ FALLBACK_CONTEXT_WINDOW = 32_768
 
 # Seconds a failed dimension probe is remembered before the endpoint is tried again.
 DIM_PROBE_RETRY_SECONDS = 30.0
+
+# Longest audio clip accepted for transcription, and its byte bound for
+# 16 kHz 16-bit mono plus header (models/audio_transcription, api/routes/v1/audio).
+AUDIO_MAX_SECONDS = 120
+AUDIO_MAX_BYTES = 16000 * 2 * AUDIO_MAX_SECONDS + 4096

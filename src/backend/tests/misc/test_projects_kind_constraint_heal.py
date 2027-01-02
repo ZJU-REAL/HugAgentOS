@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.exc import IntegrityError
 
-from core.db.schema_reconcile import _patch_projects_kind_constraint_sqlite
+from core.foundation.db.upgrades.schema_reconcile import _patch_projects_kind_constraint_sqlite
 
 
 def test_legacy_constraint_is_relaxed_once_to_allow_local(tmp_path):

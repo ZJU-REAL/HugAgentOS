@@ -10,15 +10,15 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-import core.sandbox.sessions.registry as session_registry
-from core.sandbox.providers.opensandbox.user_pool import _JupyterUserPool
+import core.workspace.sandbox.sessions.registry as session_registry
+from core.workspace.sandbox.providers.opensandbox.capacity.user_pool import JupyterUserPool
 
 
-async def _pool_holding(sandbox_id: str, *, bound: bool) -> _JupyterUserPool:
+async def _pool_holding(sandbox_id: str, *, bound: bool) -> JupyterUserPool:
     async def owner(sbx):
         return await session_registry.bound_session(sbx.id)
 
-    pool = _JupyterUserPool(
+    pool = JupyterUserPool(
         factory=AsyncMock(return_value=SimpleNamespace(id="fresh")),
         destroy_fn=AsyncMock(),
         owner_fn=owner,

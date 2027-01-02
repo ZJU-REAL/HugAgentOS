@@ -14,7 +14,7 @@ depends_on = None
 
 
 def upgrade() -> None:
-    from core.db.edition import ce_reconcile_schema_midway
+    from core.foundation.db.edition import ce_reconcile_schema_midway
 
     ce_reconcile_schema_midway(op.get_bind())
 

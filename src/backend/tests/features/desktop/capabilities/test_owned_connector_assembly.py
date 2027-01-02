@@ -22,7 +22,7 @@ def installed(client, index_db, monkeypatch):
 def test_modern_owned_connector_reaches_default_and_explicit_bindings(installed):
     result, factory = installed
     sid = result["components"]["mcp"][0]
-    from core.db.models import AdminMcpServer
+    from core.foundation.db.models import AdminMcpServer
     with factory() as db:
         assert db.query(AdminMcpServer).filter_by(server_id=sid).first() is None
         _, ambient = catalog_resolver._owned_enabled_ids(db, "local-u1", {})
@@ -65,10 +65,11 @@ def test_modern_connector_cannot_revive_revoked_installation(installed, revocati
 
 def test_packaged_compose_host_reaches_the_local_plane(client, index_db, monkeypatch):
     from dataclasses import replace
-    from core.config.settings import settings
+    from core.foundation.config.settings import settings
     from extensions.mcp_servers._ports import PORTS
-    monkeypatch.setattr("core.config.settings.settings",
-                        replace(settings, server=replace(settings.server, mcp_host="127.0.0.1")))
+    local = replace(settings, server=replace(settings.server, mcp_host="127.0.0.1"))
+    monkeypatch.setattr("core.foundation.config.settings.settings", local)
+    monkeypatch.setattr("core.capabilities.mcp.server_config.settings", local)
     root = Path(__file__).resolve().parents[4] / "extensions/plugins/marketplace/automation"
     sid = service.install("local-u1", str(root))["components"]["mcp"][0]
     # The manifest names the compose service ``mcp``; a local plane listens on loopback.
@@ -79,9 +80,9 @@ def test_packaged_connector_follows_the_personal_switch(installed):
     """The connector has no database row, yet its switch saves, reads back and reaches assembly."""
     from api.middleware.error_handler import setup_error_handlers
     from api.routes.v1 import catalog_mutations, plugins
-    from core.auth.backend import UserContext, get_current_user
-    from core.db.engine import get_db
-    from core.db.models.identity import UserShadow
+    from core.foundation.auth.backend import UserContext, get_current_user
+    from core.foundation.db.engine import get_db
+    from core.foundation.db.models.identity import UserShadow
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 

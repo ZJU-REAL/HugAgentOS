@@ -1,11 +1,11 @@
 """Site hosting table."""
 
-from core.db.engine import Base
+from core.foundation.db.engine import Base
 from features.sites.edition import SiteScopeMixin, site_scope_table_args
-from core.db.utc_datetime import UTCDateTime
-from core.infra.time import utc_now
+from core.foundation.db.utc_datetime import UTCDateTime
+from core.foundation.infra.time import utc_now
 from sqlalchemy import BigInteger, CheckConstraint, Column, ForeignKey, Index, Integer, String, Text
-from core.db.models.column_types import JSONType
+from core.foundation.db.models.column_types import JSONType
 
 
 class Site(SiteScopeMixin, Base):

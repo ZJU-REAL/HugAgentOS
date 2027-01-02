@@ -10,7 +10,7 @@ from tests.db_support import share_factory
 def test_directory_requires_explicit_install_and_uninstall_never_resurrects(
     client, index_db, monkeypatch
 ):
-    from core.db.engine import Base
+    from core.foundation.db.engine import Base
 
     Base.metadata.create_all(index_db.kw["bind"])
     share_factory(monkeypatch, index_db)

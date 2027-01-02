@@ -5,10 +5,10 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
-import core.harness.log_records as log_records
-from core.harness import constants as harness_constants
+import core.foundation.observability.log_records as log_records
+from core.foundation.harness import constants as harness_constants
 import pytest
-from core.db.models import ChatRun, ChatSession, SubAgentCallLog, TaskNumberCounter
+from core.foundation.db.models import ChatRun, ChatSession, SubAgentCallLog, TaskNumberCounter
 from tests.db_support import file_engine, session_factory
 
 NOON = datetime(2026, 10, 8, 4, 0, tzinfo=timezone.utc)

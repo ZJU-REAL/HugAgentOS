@@ -5,11 +5,11 @@ import logging
 import uuid
 from typing import Any, Dict, List, Optional
 
-from core.db.models import UserShadow
-from core.db.repository import ArtifactRepository, AuditLogRepository
-from core.files.edition import can_access_artifact
-from core.infra.exceptions import BadRequestError
-from core.infra.time import utc_now
+from core.foundation.db.models import UserShadow
+from core.foundation.db.repository import ArtifactRepository, AuditLogRepository
+from core.foundation.infra.exceptions import BadRequestError
+from core.foundation.infra.time import utc_now
+from core.workspace.files.edition import can_access_artifact
 from features.knowledge import index_queue
 from features.knowledge.cleanup import delete_document_files
 from features.knowledge.constants import SYSTEM_KB_OWNER_ID

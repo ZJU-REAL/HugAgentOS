@@ -1,11 +1,11 @@
 """Chat Run management API — cancel and durable queued input."""
 
-import core.runs.runtime as runtime
-from core.auth.backend import UserContext, get_current_user
-from core.infra.responses import success_response
-from core.chat.steer import list_run_steers, remove_pending_steer
+from core.runs import control
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.infra.responses import success_response
+from core.chat.steering.service import list_run_steers, remove_pending_steer
 from core.chat.operations.schemas import SteerChatRunRequest
-from core.db.threads import run_db
+from core.foundation.db.threads import run_db
 from fastapi import APIRouter, Depends, HTTPException
 
 router = APIRouter(prefix="/v1/chat-runs", tags=["ChatRuns"])
@@ -39,7 +39,7 @@ async def list_chat_run_steers(
     run_id: str,
     user: UserContext = Depends(get_current_user),
 ):
-    run = await run_db(runtime.get_run, run_id)
+    run = await run_db(control.get_run, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
     if run.user_id != user.user_id:
@@ -53,7 +53,7 @@ async def withdraw_chat_run_steer(
     steer_id: str,
     user: UserContext = Depends(get_current_user),
 ):
-    run = await run_db(runtime.get_run, run_id)
+    run = await run_db(control.get_run, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
     if run.user_id != user.user_id:
@@ -64,7 +64,7 @@ async def withdraw_chat_run_steer(
 
 @router.get("/{run_id}", summary="获取后台运行状态")
 async def get_chat_run(run_id: str, user: UserContext = Depends(get_current_user)):
-    run = await run_db(runtime.get_run, run_id)
+    run = await run_db(control.get_run, run_id)
     if run is None or run.user_id != user.user_id:
         raise HTTPException(404, "Run not found")
     return success_response(

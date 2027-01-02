@@ -7,7 +7,7 @@ import uuid
 
 import pytest
 
-from core.db.models import ChatMessage, ChatSession
+from core.foundation.db.models import ChatMessage, ChatSession
 from personal_agent.computer import devices
 from personal_agent.conversation import live
 from personal_agent.models import PersonalAgent, PersonalDevice, PersonalWorkItem

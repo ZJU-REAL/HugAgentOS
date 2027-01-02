@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from core.infra.exceptions import BadRequestError
+from core.foundation.infra.exceptions import BadRequestError
 from features.workbench.constants import VIEW_KINDS
 from features.workbench.protocol import UI_VERSION
 from features.workbench.ui import data_proxy as proxy

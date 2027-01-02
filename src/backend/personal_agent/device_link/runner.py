@@ -20,8 +20,8 @@ from typing import Optional, Tuple
 
 import httpx
 
-from core.infra.background import stop_task
-from core.infra.logging import get_logger
+from core.foundation.infra.concurrency.background import stop_task
+from core.foundation.infra.logging import get_logger
 from hugagent_cli import contract
 from hugagent_cli.contract import validate
 
@@ -82,8 +82,8 @@ def current_link(owner: Optional[Tuple[str, str]]) -> Optional[store.Link]:
 
 def _bridge_headers(account: str) -> dict:
     from features.desktop.auth.bridge import bridge_headers
-    from core.db.engine import SessionLocal
-    from core.db.models import UserShadow
+    from core.foundation.db.engine import SessionLocal
+    from core.foundation.db.models import UserShadow
 
     with SessionLocal() as db:
         shadow = db.query(UserShadow).filter(UserShadow.user_center_id == account).one_or_none()

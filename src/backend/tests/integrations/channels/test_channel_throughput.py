@@ -44,7 +44,6 @@ def steps(monkeypatch):
         ),
         "module_route": None,
         "_session_for": "chat",
-        "_abandon": None,
     }
 
     async def in_session(fn, *args):
@@ -55,7 +54,7 @@ def steps(monkeypatch):
             raise answer
         return answer
 
-    async def start_run(**kwargs):
+    async def start_run(run, turn_input):
         adapter.log.append("started")
         return SimpleNamespace(run_id="run")
 
@@ -64,7 +63,7 @@ def steps(monkeypatch):
 
     monkeypatch.setattr(inbound, "run_in_session", in_session)
     monkeypatch.setattr(inbound, "get_adapter", lambda kind: adapter)
-    monkeypatch.setattr(inbound.admission, "start_run", start_run)
+    monkeypatch.setattr(inbound.launch, "start_run", start_run)
     monkeypatch.setattr(inbound.inbound_delivery, "collect_reply", collect)
     return SimpleNamespace(adapter=adapter, answers=answers)
 
@@ -153,7 +152,7 @@ async def test_a_cancelled_cli_call_kills_the_cli(tmp_path):
 
 
 def test_clients_share_one_tls_context():
-    from integrations.http_client import tls_context
+    from core.foundation.infra.network.outbound_http import tls_context
 
     assert (
         tls_context() is tls_context()
@@ -162,7 +161,7 @@ def test_clients_share_one_tls_context():
 
 
 async def test_a_desktop_run_survives_a_lost_renewal(monkeypatch):
-    from core.infra.exceptions import AccessDeniedError, BadRequestError
+    from core.foundation.infra.exceptions import AccessDeniedError, BadRequestError
     from integrations.channels import desktop_worker as worker
 
     finished, failures = [], [BadRequestError("offline"), None]

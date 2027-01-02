@@ -24,10 +24,21 @@ import logging
 import re
 from collections import deque
 
-from core.evolution.constants import SIGNAL_NO_PROGRESS, SIGNAL_REPEATED_ACTIONS, SIGNAL_TOOL_ERROR_STREAK
-from core.harness.context_items import reminder_item
-from core.harness.events import thaw_value
-from core.harness.hooks import Decision, FailureMode, HookSpec, HookStage
+from core.evolution.constants import (
+    ACTION_CHANGE_STRATEGY,
+    ACTION_DELEGATE,
+    ACTION_ESCALATE,
+    ACTION_NARROW_SCOPE,
+    ACTION_RETRY,
+    ACTION_ROLLBACK_AND_FORK,
+    ACTION_STOP,
+    SIGNAL_NO_PROGRESS,
+    SIGNAL_REPEATED_ACTIONS,
+    SIGNAL_TOOL_ERROR_STREAK,
+)
+from core.foundation.harness.context_items import reminder_item
+from core.foundation.harness.events import thaw_value
+from core.foundation.harness.hooks import Decision, FailureMode, HookSpec, HookStage
 
 logger = logging.getLogger(__name__)
 
@@ -36,15 +47,25 @@ PREVIEW_CHARS = 120
 FAILED_STATES = {"error", "denied", "interrupted"}
 # Keys whose values change on every call without saying anything about the outcome.
 _VOLATILE_KEY = re.compile(r"(^id$|_id$|_ms$|_at$|^timestamp$|^lifetime_note$|cursor)")
+# What identifiers and times look like, each with a part every match has. That part starts with a fixed
+# character, so finding none costs a fraction of trying the pattern at every position of a large result.
 _VOLATILE_TEXT = (
-    re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I),
-    re.compile(r"\b(?:[a-z]+_)?[0-9a-f]{16,}\b", re.I),
-    re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?"),
+    (
+        re.compile(r"-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"),
+        re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I),
+    ),
+    (None, re.compile(r"\b(?:[a-z]+_)?[0-9a-f]{16,}\b", re.I)),
+    (
+        re.compile(r":\d{2}:\d{2}"),
+        re.compile(
+            r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?"
+        ),
+    ),
 )
 
 
 def _result_text(response):
-    from core.llm.runtime.message_compat import flatten_tool_output
+    from core.agent.context.messages.history import flatten_tool_output
     return flatten_tool_output(response.get("content")) if isinstance(response, dict) else ""
 
 
@@ -61,8 +82,9 @@ def _normalized(text):
         text = json.dumps(_strip_volatile(json.loads(text)), sort_keys=True, ensure_ascii=False)
     except (TypeError, ValueError):
         pass
-    for pattern in _VOLATILE_TEXT:
-        text = pattern.sub("#", text)
+    for part, pattern in _VOLATILE_TEXT:
+        if part is None or part.search(text):
+            text = pattern.sub("#", text)
     return " ".join(text.split())
 
 
@@ -143,16 +165,6 @@ class StallHook:
                 del self._next_fire[key]
 
     def intervene(self, invocation):
-        from core.evolution.constants import (
-            ACTION_CHANGE_STRATEGY,
-            ACTION_DELEGATE,
-            ACTION_ESCALATE,
-            ACTION_NARROW_SCOPE,
-            ACTION_RETRY,
-            ACTION_ROLLBACK_AND_FORK,
-            ACTION_STOP,
-        )
-
         applicable = [
             rule
             for rule in self._rules

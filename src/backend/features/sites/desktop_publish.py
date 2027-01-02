@@ -22,14 +22,14 @@ class SiteUploadOptions(SitePublishScopeFields):
 def _session_workspace_root(chat_id: str | None) -> str | None:
     if not chat_id:
         return None
-    from core.sandbox.workspace.paths import WORKSPACE, session_root
+    from core.workspace.sandbox.path_rules.paths import WORKSPACE, session_root
     return session_root(WORKSPACE, str(chat_id))
 
 
 async def package_local_site(arguments, headers):
-    from core.config.local_mode import local_mode_enabled
-    from core.llm.tools._tool_helpers import validate_workspace_path as _validate_workspace_path
-    from core.sandbox.workspace.resolution import to_physical_path
+    from core.foundation.config.local_mode import local_mode_enabled
+    from core.workspace.sandbox.path_rules.containment import containment_error
+    from core.workspace.sandbox.path_rules.resolution import to_physical_path
     from features.sites.packaging import pack_and_fetch_dir, resolve_project_context
     from features.sites.service import SiteService
 
@@ -55,7 +55,7 @@ async def package_local_site(arguments, headers):
         src = os.path.join(project_dir, src)
     src = to_physical_path(src, user_id, session_id=chat_id)
     roots = (project_dir,) if local_mode_enabled() and project_dir else ()
-    if error := _validate_workspace_path(src + "/", root=_session_workspace_root(chat_id), additional_roots=roots):
+    if error := containment_error(src + "/", root=_session_workspace_root(chat_id), additional_roots=roots):
         raise ValueError(f"站点目录必须位于 {project_dir} 内，当前传入的是 {src}。" if project_dir else error)
     source = str(arguments.get("source_dir") or "").strip().rstrip("/")
     if source and not os.path.isabs(source) and local_mode_enabled() and project_dir:
@@ -112,7 +112,7 @@ def localize_site_result(data, cloud_base, arguments=None, headers=None):
 
 
 def publish_uploaded_site(user_id, data, options):
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
     from features.sites.packaging import safe_extract_tar
     from features.sites.service import SiteService, site_publish_payload
 
@@ -132,9 +132,11 @@ def publish_uploaded_site(user_id, data, options):
 
 
 async def forward_local_site_tool(tool_name, arguments, *, user_id, chat_id=""):
-    from core.harness.registry.transfer_channels import endpoint_plugin
-    from core.llm.factory.tools.mcp_config import inject_runtime_headers as _inject_runtime_headers
-    from core.llm.tools.cloud_manifest import manifest_tools
+    from core.agent.assembly.tools.mcp_config import (
+        inject_runtime_headers as _inject_runtime_headers,
+    )
+    from core.agent.mcp.gateway.cloud_manifest import manifest_tools
+    from core.foundation.harness.registry.gateway_tools import endpoint_plugin
     from features.desktop.bridge.gateway import cloud_gateway_mcp_configs
     from features.desktop.bridge.identity import get_state, require_current_account
 

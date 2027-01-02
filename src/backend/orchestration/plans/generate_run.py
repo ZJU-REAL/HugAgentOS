@@ -10,8 +10,8 @@ from typing import Any, Dict, List, Optional
 import core.chat.service as services_ChatService_module
 import core.runs.events.writer as writer  # noqa: F401 - monkeypatched by tests
 import core.runs.ownership as ownership  # noqa: F401 - monkeypatched by tests
-import core.runs.runtime as runtime  # noqa: F401 - monkeypatched by tests
-from core.infra.logging import get_logger
+from core.foundation.infra.logging import get_logger
+from core.runs import control  # noqa: F401 - monkeypatched by tests
 from orchestration._run_lifecycle import WorkflowRunLifecycle
 
 logger = get_logger(__name__)
@@ -114,7 +114,7 @@ async def _run_plan_generate_workflow(
         def _commit_plan_preview(persist_db) -> None:  # noqa: ANN001
             if not assistant_content or not plan_id_out or plan_record is None:
                 return
-            from core.chat.plans import PlanService
+            from core.chat.plans.service import PlanService
 
             extra_data: _typing.Dict[str, _typing.Any] = {}
             if uploaded_files:

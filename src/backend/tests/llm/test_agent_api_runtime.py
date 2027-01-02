@@ -7,14 +7,14 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from core.llm.api_runtime import agent_tools
-from core.llm.api_runtime.agent import (
+from core.agent.api_access import tools as agent_tools
+from core.agent.api_access.scope import (
     apply_api_scope,
     artifact_in_scope,
     parse_api_scope,
     scope_mcp_servers,
 )
-from core.llm.api_runtime.agent_skills import ApiSkillStager, _skill_files
+from core.agent.api_access.skills import ApiSkillStager, read_skill_files
 from fastapi import HTTPException
 from tests.db_support import file_engine, session_factory, share_factory
 from tests.llm.conftest import FakeToolkit, tool_payload
@@ -113,7 +113,7 @@ def tools(monkeypatch):
     provider = SimpleNamespace(
         name="opensandbox", runs_on_host=False, requests=requests, start_process=start_process
     )
-    monkeypatch.setattr("core.sandbox.get_sandbox_provider", lambda: provider)
+    monkeypatch.setattr("core.workspace.sandbox.get_sandbox_provider", lambda: provider)
     toolkit = FakeToolkit()
     agent_tools.register_agent_api_tools(toolkit, parsed())
     return toolkit.tools, provider
@@ -132,7 +132,7 @@ async def test_api_bash_never_uses_account_identity_or_shared_process_runner(too
 
 @pytest.fixture
 def artifact_db(tmp_path, monkeypatch):
-    from core.db.models import Artifact, ChatSession, UserFolder, UserShadow
+    from core.foundation.db.models import Artifact, ChatSession, UserFolder, UserShadow
 
     models = (Artifact, ChatSession, UserShadow, UserFolder)
     engine = file_engine(tmp_path / "runtime.db", tables=[model.__table__ for model in models])
@@ -167,7 +167,7 @@ def artifact_db(tmp_path, monkeypatch):
 
 
 def test_artifacts_require_the_same_session_provenance_and_respect_deletion(artifact_db):
-    from core.db.models import Artifact, ChatSession
+    from core.foundation.db.models import Artifact, ChatSession
 
     assert artifact_in_scope("output", parsed())
     with artifact_db() as db:
@@ -187,7 +187,9 @@ async def test_pending_output_requires_trusted_metadata(artifact_db, monkeypatch
         "chat_id": "api_chat",
         "agent_api_key_id": "ak_123",
     }
-    monkeypatch.setattr("core.files.artifacts.store._read_record", lambda _: {"metadata": metadata})
+    monkeypatch.setattr(
+        "core.workspace.files.artifacts.store.read_local_record", lambda _: {"metadata": metadata}
+    )
     assert artifact_in_scope("pending", parsed())
     assert not artifact_in_scope("../private", parsed())
     metadata["agent_api_key_id"] = "another_key"
@@ -213,16 +215,16 @@ async def test_selected_skills_are_staged_once_without_other_owner_packages(tmp_
     (selected / "leak").symlink_to(tmp_path / "private.txt")
     for name, reason in (("selected", "软链接"), ("../private", "标识")):
         with pytest.raises(ValueError, match=reason):
-            _skill_files({name: str(selected)})
+            read_skill_files({name: str(selected)})
 
 
 async def test_api_sandbox_never_uses_general_pool_or_host_mounts(monkeypatch):
-    import core.sandbox.providers.opensandbox.creation as sessions
+    import core.workspace.sandbox.providers.opensandbox.instances.creation as sessions
 
     user_pool = SimpleNamespace(acquire=AsyncMock(return_value=SimpleNamespace(id="api")))
     general_pool = SimpleNamespace(acquire=AsyncMock())
     host = SimpleNamespace(_jupyter_user_pool=user_pool, _pool=general_pool)
-    result = await sessions._OpenSandboxCreationMixin._create_session(host, "api_ak_123")
+    result = await sessions.CreationMixin._create_session(host, "api_ak_123")
     assert result.user_id == "api_ak_123"
     user_pool.acquire.assert_awaited_once_with("api_ak_123")
     general_pool.acquire.assert_not_awaited()
@@ -234,7 +236,7 @@ async def test_api_sandbox_never_uses_general_pool_or_host_mounts(monkeypatch):
     create = AsyncMock(return_value=SimpleNamespace(id="new-container"))
     sdk = SimpleNamespace(Sandbox=SimpleNamespace(create=create))
     monkeypatch.setitem(sys.modules, "opensandbox", sdk)
-    host = sessions._OpenSandboxCreationMixin()
+    host = sessions.CreationMixin()
     host._make_config = lambda: None
     host._create_owned_sandbox = create
     host._session_expiry_s = lambda: 60
@@ -249,9 +251,9 @@ async def test_api_sandbox_never_uses_general_pool_or_host_mounts(monkeypatch):
 async def test_generated_output_is_pinned_and_downloadable_only_with_its_key(
     artifact_db, monkeypatch, tools
 ):
-    from core.auth.agent_api_scope import enforce_agent_api_route
-    from core.db.models import Artifact
-    from core.llm.runtime import workspace
+    from core.agent.loop import pinned_files as workspace
+    from core.foundation.auth.scoped_access.scoped_routes import enforce_scoped_route
+    from core.foundation.db.models import Artifact
     from starlette.requests import Request
 
     registered, provider = tools
@@ -276,10 +278,10 @@ async def test_generated_output_is_pinned_and_downloadable_only_with_its_key(
         return item
 
     provider.get_file_to_path = get_file_to_path
-    artifacts = "core.files.artifacts."
+    artifacts = "core.workspace.files.artifacts."
     monkeypatch.setattr(artifacts + "generated.store_generated_file_path", save)
-    monkeypatch.setattr(artifacts + "store._read_record", records.get)
-    monkeypatch.setattr(artifacts + "store.get_artifact", records.get)
+    monkeypatch.setattr(artifacts + "store.read_local_record", records.get)
+    monkeypatch.setattr(artifacts + "lookup.get_artifact", records.get)
     monkeypatch.setattr(artifacts + "service.require_artifact_storage_key", lambda fid, key: key)
     saved = await registered["sandbox_get_artifact"]("/workspace/new-output.txt")
     assert tool_payload(saved)["file_id"] == "new_output"
@@ -300,7 +302,7 @@ async def test_generated_output_is_pinned_and_downloadable_only_with_its_key(
     user = SimpleNamespace(user_id="owner", api_key_id="ak_123", api_key_agent_id="agent_123")
     with artifact_db() as db:
         assert db.get(Artifact, "new_output").extra_data["agent_api_key_id"] == "ak_123"
-        enforce_agent_api_route(request, db, user)
+        enforce_scoped_route(request, db, user)
         user.api_key_id = "other_key"
         with pytest.raises(HTTPException):
-            enforce_agent_api_route(request, db, user)
+            enforce_scoped_route(request, db, user)

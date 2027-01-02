@@ -6,14 +6,16 @@ import time
 
 from fastapi import HTTPException
 
-from core.capabilities.plugins.resources import service, store
-from core.capabilities.plugins.resources.owners import application_binding
-from core.capabilities.plugins.resources.reservation import lock_owner
-from core.db.threads import run_in_session
+from core.capabilities.plugin_resources import store
+from core.capabilities.plugin_resources.workers import admission
+from core.capabilities.plugin_resources.workers import service
+from core.capabilities.plugin_resources.owners import application_binding
+from core.capabilities.plugin_resources.workers.reservation import ApplicationBinding, WorkerRequest, lock_owner
+from core.foundation.db.threads import run_in_session
 
 
 def reserve(db, selected, module_id, user_id, binding):
-    """One idempotent admission attempt under the owner lock (see ``service._admit``)."""
+    """One idempotent admission attempt under the owner lock (see ``core.capabilities.plugin_resources.workers.admission``)."""
     lock_owner(db, user_id)
     row = db.get(store.PluginResource, binding["resource_id"])
     if row is None:
@@ -41,7 +43,7 @@ def reserve(db, selected, module_id, user_id, binding):
 
 
 def _record_quota_denied(db, user_id, item, instance_id):
-    from core.harness.registry.resource_owners import resource_owner
+    from core.foundation.harness.registry.resource_owners import resource_owner
 
     resource_owner().record(db, user_id, "resource", "quota_denied", item=item, instance_id=instance_id)
 
@@ -60,20 +62,21 @@ async def create(
         json.dumps([user_id, key, instance_id, idempotency_key]).encode()
     ).hexdigest()
     try:
-        return await service.create(
-            module_id=module_id,
-            user_id=user_id,
-            chat_id=None,
-            slug=item["binding"]["slug"],
-            install_id=install_id,
-            _application={
-                "application_key": key,
-                "instance_id": instance_id,
-                "revision": revision,
-                "scope": execution_scope,
-                "request_digest": digest,
-                "resource_id": resource_id,
-            },
+        return await admission.create(
+            WorkerRequest(
+                slug=item["binding"]["slug"],
+                module_id=module_id,
+                user_id=user_id,
+                install_id=install_id,
+                application=ApplicationBinding(
+                    application_key=key,
+                    instance_id=instance_id,
+                    revision=revision,
+                    scope=execution_scope,
+                    request_digest=digest,
+                    resource_id=resource_id,
+                ),
+            )
         )
     except HTTPException as error:
         if error.status_code == 429:
@@ -96,7 +99,7 @@ def owned(db, user_id, key, instance_id, resource_id, *, allow_closed=False):
 
 def _extend_lease(db, user_id, key, instance_id, resource_id):
     """Extend a foreground lease; returns True when the background lease owns it instead."""
-    from core.harness.registry.resource_owners import resource_owner
+    from core.foundation.harness.registry.resource_owners import resource_owner
 
     row = owned(db, user_id, key, instance_id, resource_id)
     if resource_owner().authorize(db, row):
@@ -118,8 +121,8 @@ def _public(db, user_id, resource_id):
 
 
 async def renew(user_id, key, instance_id, resource_id):
-    from core.capabilities.plugins.resources.deadlines import arm
-    from core.harness.registry.resource_owners import resource_owner
+    from core.capabilities.plugin_resources.workers.deadlines import arm
+    from core.foundation.harness.registry.resource_owners import resource_owner
 
     if await run_in_session(_extend_lease, user_id, key, instance_id, resource_id):
         await resource_owner().renew(user_id, key, instance_id, resource_id)

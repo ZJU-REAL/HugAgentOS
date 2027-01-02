@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from core.infra.time import utc_now
+from core.foundation.infra.time import utc_now
 from features.knowledge.api import kb_operations as ops
 from features.knowledge.models import KBChunk, KBDocument, KBSpace, KBWikiJob, KBWikiPage
 from features.knowledge.wiki import jobs as job_queue
@@ -17,7 +17,7 @@ from tests.features.knowledge.kb_wiki_support import DOC_ID, KB_ID, run_test_ing
 @pytest.fixture
 def run_worker(wiki_db, monkeypatch):
     session, factory = wiki_db
-    monkeypatch.setattr("core.db.engine.SessionLocal", factory)
+    monkeypatch.setattr("core.foundation.db.engine.SessionLocal", factory)
     monkeypatch.setattr(wiki_worker, "wiki_model_configured", lambda: True)
 
     def run(ingest):

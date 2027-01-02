@@ -5,9 +5,9 @@ from __future__ import annotations
 import asyncio
 from typing import Any, Callable, Dict, List, Optional
 
-from core.auth.backend import UserContext, get_current_user
-from core.infra.logging import quiet_access_log
-from core.infra.responses import success_response
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.infra.logging import quiet_access_log
+from core.foundation.infra.responses import success_response
 from fastapi import APIRouter, Depends, HTTPException
 from features.desktop.capabilities import skill_candidates, skill_views, skills
 from features.desktop.capabilities.management_context import (
@@ -27,7 +27,7 @@ class ChangeCommitBody(BaseModel):
     fork_key: Optional[str] = Field(default=None, pattern=r"^[a-z0-9_-]{1,63}$")
 
 def _require_desktop_store() -> None:
-    from core.harness.registry.run_capabilities import has_run_capabilities
+    from core.foundation.harness.registry.run_capabilities import has_run_capabilities
     from features.desktop.auth.bridge import bridge_enabled
     if not bridge_enabled():
         raise HTTPException(status_code=403, detail="仅桌面双端本机后端可用")
@@ -49,7 +49,7 @@ def _require_bridge(user: UserContext) -> tuple[str, Dict[str, Any]]:
     return uid, _bridge_state(uid)
 
 async def _run_change_op(user: UserContext, detail: str, fn: Callable[..., Any], *args: Any, **kwargs: Any):
-    from core.harness.capability_errors import CapabilityError
+    from core.foundation.harness.capability_errors import CapabilityError
     from features.desktop.capabilities.mcp_json import McpJsonError
     uid, state = _require_bridge(user)
     try:
@@ -103,7 +103,7 @@ def _preferences(kind: str, user_id: str) -> Dict[str, str]:
 def _agents_view(user_id: str) -> Dict[str, Any]:
     from core.capabilities.agents.edition import UserAgentService
     from core.capabilities.constants import KIND_AGENT
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
     from features.desktop.capabilities import agents as caps_agents, registry
     from features.desktop.capabilities.readiness import apply_to_item, file_readiness, files_ready
     with SessionLocal() as db:
@@ -200,7 +200,7 @@ async def list_installations(kind: str = "skill", user: UserContext = Depends(ge
 @router.get("/sync-check", summary="只读比较当前账号云端与本机能力清单")
 async def check_sync(user: UserContext = Depends(get_current_user)):
     _, st = _require_bridge(user)
-    from core.harness.capability_errors import CloudUnavailable
+    from core.foundation.harness.capability_errors import CloudUnavailable
     from features.desktop.capability.sync_check import check
     try:
         return success_response(data=await asyncio.to_thread(check, st))

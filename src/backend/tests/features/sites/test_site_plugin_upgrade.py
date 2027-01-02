@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 from core.capabilities.plugins import management as plugin_service
-from core.capabilities.plugins.management import projection as plugin_projection
-from core.db.models import AdminMcpServer, AdminSkill, InstalledPlugin
+from core.capabilities.plugins.management import change_effects
+from core.foundation.db.models import AdminMcpServer, AdminSkill, InstalledPlugin
 from features.sites.builtin_upgrade import upgrade_builtin_sites
 from tests.features.sites.test_local_project_site_publish import local_project
 
@@ -19,8 +19,8 @@ BUNDLE_VERSION = json.loads(_MANIFEST.read_text())["version"]
 @pytest.fixture
 def database_only(monkeypatch):
     """Installs and upgrades stay in the database: no cache refresh, no desktop projection."""
-    monkeypatch.setattr(plugin_projection, 'refresh_after_change', lambda *_: None)
-    monkeypatch.setattr(plugin_projection, "_project_plugin_to_store", lambda *a, **k: None)
+    monkeypatch.setattr(change_effects, 'refresh_after_change', lambda *_: None)
+    monkeypatch.setattr(change_effects, "project_plugin_to_store", lambda *a, **k: None)
 
 
 def installed(db, owner=None, version="1.0.0"):
@@ -109,7 +109,7 @@ def test_site_upgrade_refreshes_only_matching_local_projection(local_project, mo
     root, factory = local_project
     monkeypatch.setenv("HUGAGENT_CAPS_ROOT", str(root.parent / "caps"))
     monkeypatch.setattr(registry, "SessionLocal", factory)
-    monkeypatch.setattr(plugin_projection, 'refresh_after_change', lambda *_: None)
+    monkeypatch.setattr(change_effects, 'refresh_after_change', lambda *_: None)
     with factory() as db:
         row = installed(db)
         # The existing projection starts disabled and at the older bundle version.
@@ -133,7 +133,7 @@ def test_site_upgrade_refreshes_only_matching_local_projection(local_project, mo
         )
         assert manifest["version"] == BUNDLE_VERSION
         # A same-slug private row must not overwrite the global projection.
-        monkeypatch.setattr(plugin_projection, "_project_plugin_to_store", lambda *a, **k: None)
+        monkeypatch.setattr(change_effects, "project_plugin_to_store", lambda *a, **k: None)
         installed(db, "owner")
         assert upgrade_builtin_sites(db) == 1
         assert registry.get(after.install_id).payload["db_install_id"] == row.install_id

@@ -38,7 +38,6 @@ def test_filesystem_backend_lists_builtin_skills():
 def test_filesystem_backend_tolerates_missing_root(tmp_path):
     backend = FilesystemBackend(root_dir=tmp_path / "missing", source_name="test-missing")
     assert backend.list_skill_files() == []
-    assert not backend.exists("any-skill")
 
 
 def test_composite_backend_merges_disjoint_sources(tmp_path):

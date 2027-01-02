@@ -3,8 +3,8 @@ from copy import deepcopy
 from types import SimpleNamespace
 
 import pytest
-from core.llm.runtime.streaming import StreamingAgent
-from core.llm.constants import SESSION_CONTEXT_META_KEY
+from core.agent.loop.streaming.streaming_agent import StreamingAgent
+from core.agent.constants import SESSION_CONTEXT_META_KEY
 
 
 @pytest.mark.asyncio

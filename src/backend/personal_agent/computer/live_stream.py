@@ -10,8 +10,8 @@ import json
 import secrets
 import struct
 
-from core.db.threads import run_db, run_in_session
-from core.infra.ephemeral import get_ephemeral_state
+from core.foundation.db.threads import run_db, run_in_session
+from core.foundation.infra.ephemeral import get_ephemeral_state
 from personal_agent.computer.human_control import keys, owner, refresh
 from personal_agent.computer.sandbox import controller
 from personal_agent.constants import STREAM_PORT
@@ -88,7 +88,7 @@ def upstream(sandbox_id, execd_secret):
 
 def _computer_target(db, grant):
     """``(sandbox_id, secret, agent_id)`` for a ready computer the grant names, else None."""
-    from core.infra.crypto import decrypt_secret
+    from core.foundation.infra.crypto import decrypt_secret
     from personal_agent.models import PersonalAgent
 
     agent = db.get(PersonalAgent, grant["agent_id"])

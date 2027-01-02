@@ -5,8 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 from api.routes.v1.internal_jobs import AgentBody
-from core.chat.tool_log import _payload_carries_error
-from core.jobs.sdk import SDK_SOURCE
+from core.foundation.observability.result_status import payload_carries_error
+from core.jobs.execution.sdk import SDK_SOURCE
 
 # ── ② 主键类型：int 必须能进门 ──────────────────────────────────────
 
@@ -126,7 +126,7 @@ def test_runner_persists_receipt_even_when_callback_fails(tmp_path, script, star
     import subprocess
     import sys
 
-    from core.jobs.runner import RUNNER_SOURCE
+    from core.jobs.execution.runner import RUNNER_SOURCE
 
     (tmp_path / "_runner.py").write_text(RUNNER_SOURCE)
     (tmp_path / "execution.json").write_text(json.dumps({"JOB_ATTEMPT_ID": "attempt"}))
@@ -166,7 +166,7 @@ def test_runner_persists_receipt_even_when_callback_fails(tmp_path, script, star
     ],
 )
 def test_error_payload_detection(payload, expected):
-    assert _payload_carries_error(payload) is expected
+    assert payload_carries_error(payload) is expected
 
 
 # ── SDK 说明必须跟着代码走（模型只看得到这一份）────────────────────

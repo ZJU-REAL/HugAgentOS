@@ -16,8 +16,8 @@ from agentscope.message import DataBlock, TextBlock
 from agentscope.tool._response import ToolChunk
 from opensandbox.models.execd import RunCommandOpts
 
-from core.db.threads import run_db
-from core.llm.factory.tools.definitions import function_tool
+from core.foundation.db.threads import run_db
+from core.agent.assembly.tools.definitions import function_tool
 from personal_agent.computer import steps as step_rules
 from personal_agent.computer.sandbox import get_personal_sandbox_provider
 from personal_agent.tasks.approvals import authorize, fingerprint, receipt, wait_for_user
@@ -43,7 +43,7 @@ def desktop_lease(target):
 
 
 def _state():
-    from core.infra.ephemeral import get_ephemeral_state
+    from core.foundation.infra.ephemeral import get_ephemeral_state
     return get_ephemeral_state()
 
 

@@ -17,7 +17,7 @@ from typing import Iterable, Optional, Tuple
 
 from integrations.channels.protocol import InboundMsg
 from integrations.channels.registry import get_adapter
-from core.db.threads import run_in_session
+from core.foundation.db.threads import run_in_session
 from integrations.channels.repository import ChannelConnectionRepository
 
 logger = logging.getLogger(__name__)

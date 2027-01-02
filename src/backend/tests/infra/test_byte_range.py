@@ -1,7 +1,7 @@
 """Single-range responses for in-memory bodies (audio/video seeking)."""
 import pytest
 
-from core.infra.byte_range import byte_range_response, is_continuation_range
+from core.foundation.infra.network.byte_range import byte_range_response, is_continuation_range
 
 DATA = b"0123456789"
 

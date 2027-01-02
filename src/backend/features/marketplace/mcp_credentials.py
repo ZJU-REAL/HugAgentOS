@@ -2,10 +2,10 @@ from __future__ import annotations
 import json
 from typing import Any, Dict, List, Optional
 from urllib.parse import parse_qsl, urlparse
-from core.db.models import AdminMcpServer
+from core.foundation.db.models import AdminMcpServer
 from features.marketplace.models import McpMarketItem, McpMarketVersion
-from core.infra.exceptions import BadRequestError
-from core.capabilities.mcp.management import decrypt_mcp_headers, mcp_oauth_bundle_storage_key, mcp_query_secret_storage_key, mcp_url_override_storage_key
+from core.foundation.infra.exceptions import BadRequestError
+from core.capabilities.mcp.connection import decrypt_mcp_headers, mcp_oauth_bundle_storage_key, mcp_query_secret_storage_key, mcp_url_override_storage_key
 from sqlalchemy.orm import Session
 from features.marketplace import mcp_validation
 

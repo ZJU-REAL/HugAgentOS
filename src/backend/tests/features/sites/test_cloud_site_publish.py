@@ -1,6 +1,6 @@
 """The desktop sends file bytes; the cloud owns hosted sites."""
 from features.desktop.bridge import identity as bridge_identity
-from core.harness.constants import UPLOAD_OPTIONS_HEADER, UPLOAD_SCHEMA_HEADER
+from core.foundation.harness.constants import UPLOAD_OPTIONS_HEADER, UPLOAD_SCHEMA_HEADER
 from features.desktop.api import capability_dependencies
 
 import io
@@ -8,7 +8,7 @@ import json
 import tarfile
 
 from features.desktop.api import desktop_capability as route
-from core.sandbox.processes.completion import CompletionMixin
+from core.workspace.sandbox.processes.completion import CompletionMixin
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from tests.db_support import share_factory
@@ -44,9 +44,9 @@ def test_site_upload_requires_current_tool_grant(monkeypatch):
 
 def test_uploaded_bytes_are_hosted_and_versioned_for_cloud_user(tmp_path, monkeypatch):
     import pytest
-    from core.db.engine import Base
-    from core.db.models import UserShadow
-    from core.infra.exceptions import ResourceNotFoundError
+    from core.foundation.db.engine import Base
+    from core.foundation.db.models import UserShadow
+    from core.foundation.infra.exceptions import ResourceNotFoundError
     from features.desktop.capability import service as desktop_capability
     from features.sites.service import SiteService
     from sqlalchemy import create_engine
@@ -135,7 +135,7 @@ def test_gateway_transfers_local_build_bytes_and_returns_cloud_url(caps_root, mo
     import asyncio
 
     import httpx
-    from core.llm.tools.cloud_gateway import GatewayMCPTool
+    from core.agent.mcp.gateway.cloud_gateway import GatewayEndpoint, GatewayMCPTool
     from features.sites.packaging import safe_extract_tar
     from tests.features.desktop.capabilities.test_runtime_recovery import state
 
@@ -154,7 +154,7 @@ def test_gateway_transfers_local_build_bytes_and_returns_cloud_url(caps_root, mo
         async def get_file(self, *args, **kwargs):
             return archive
 
-    monkeypatch.setattr("core.sandbox.get_sandbox_provider", lambda: Sandbox())
+    monkeypatch.setattr("core.workspace.sandbox.get_sandbox_provider", lambda: Sandbox())
     received = []
 
     def cloud(request):
@@ -166,16 +166,7 @@ def test_gateway_transfers_local_build_bytes_and_returns_cloud_url(caps_root, mo
         content = [{"type": "text", "text": json.dumps(published)}]
         return httpx.Response(200, json={"data": {"content": content}})
 
-    tool = GatewayMCPTool(
-        mcp_name="sites-site_publish",
-        source_plugin="sites",
-        tool={"name": "publish_site", "inputSchema": {"type": "object"}},
-        invoke_url=st["cloud_base"] + "/api/v1/desktop/capability/gateway/sites-site_publish/call",
-        schema_hash="a" * 64,
-        timeout=120,
-        headers={"Authorization": "Bearer " + st["token"], "X-Current-User-Id": "local-user"},
-        transport=httpx.MockTransport(cloud),
-    )
+    tool = GatewayMCPTool({"name": "publish_site", "inputSchema": {"type": "object"}}, GatewayEndpoint(server="sites-site_publish", plugin="sites", invoke_url=st["cloud_base"] + "/api/v1/desktop/capability/gateway/sites-site_publish/call", schema_hash="a" * 64, timeout=120, headers={"Authorization": "Bearer " + st["token"], "X-Current-User-Id": "local-user"}, transport=httpx.MockTransport(cloud)))
     result = asyncio.run(tool(src_dir="/workspace/site", title="中文站点"))
     assert received == [("index.html", b"<html>Built on the desktop</html>")]
     published = json.loads(result.content[0].text)

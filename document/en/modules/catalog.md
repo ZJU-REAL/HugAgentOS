@@ -7,10 +7,10 @@ The capability catalog is the **single source of truth** for hard availability a
 ## Architecture
 
 ```
-core/config/catalog.json            system-level single source of truth (admin toggles + display order)
+core/foundation/config/catalog.json            system-level single source of truth (admin toggles + display order)
         │  load_catalog(): source-keyed cache + dynamic-source sync (skill/MCP discovery, stale-item removal)
         ▼
-core/capabilities/catalog/api.py    public API: get_catalog / is_enabled / get_enabled_ids
+core/capabilities/catalog/switches.py    public API: is_enabled / get_enabled_ids
         │                                       set_enabled / reorder_items
         ▼
 core/capabilities/catalog/resolver.py     merge layer: catalog.json defaults ∩ per-user DB overrides
@@ -19,13 +19,13 @@ core/capabilities/catalog/resolver.py     merge layer: catalog.json defaults ∩
         ▼
 Consumed along the request path:
   api/routes/v1/chats/__init__.py → core/chat/context.py   written into the workflow context
-  core/llm/factory/build.py                       decides which MCP servers to connect / skills to register
+  core/agent/assembly/build.py                       decides which MCP servers to connect / skills to register
   api/routes/v1/catalog.py                        /v1/catalog for the frontend Capability Center
 ```
 
 ### catalog.json: the single source of truth
 
-The file lives at `src/backend/core/config/catalog.json` (path overridable via the `CATALOG_PATH` env var). The minimal auditable schema per item:
+The file lives at `src/backend/core/foundation/config/catalog.json` (path overridable via the `CATALOG_PATH` env var). The minimal auditable schema per item:
 
 ```json
 {
@@ -39,12 +39,12 @@ The file lives at `src/backend/core/config/catalog.json` (path overridable via t
 }
 ```
 
-`catalog_loader.py` performs **dynamic-source synchronization** at load time: new ids discovered from the skill loader (`core/capabilities/skills/`) and the MCP config service (`core/capabilities/mcp/service.py`, DB table `admin_mcp_servers`) are added automatically; names/descriptions/versions refresh from the source; stale entries whose id no longer exists in any source are removed. Display details (Capability Center intro markdown, icons) are runtime-only fields and never persisted. Results are cached in memory without a time limit: the cache is rebuilt when catalog.json changes or the capability revision moves (any worker's capability configuration write, including the administrator choices persisted here). The repository built-in defaults depend only on code and are built once per process. Writes also call `invalidate_catalog_cache()` to drop the cache at once.
+`catalog/loader.py` performs **dynamic-source synchronization** at load time: new ids discovered from the skill loader (`core/capabilities/skills/`) and the MCP config service (`core/capabilities/mcp/configured_servers.py`, DB table `admin_mcp_servers`) are added automatically; names/descriptions/versions refresh from the source; stale entries whose id no longer exists in any source are removed. Display details (Capability Center intro markdown, icons) are runtime-only fields and never persisted. Results are cached in memory without a time limit: the cache is rebuilt when catalog.json changes or the capability revision moves (any worker's capability configuration write, including the administrator choices persisted here). The repository built-in defaults depend only on code and are built once per process. Writes also call `invalidate_catalog_cache()` to drop the cache at once.
 
 ### Gating API
 
 ```python
-from core.config.catalog import is_enabled, get_enabled_ids
+from core.capabilities.catalog.switches import is_enabled, get_enabled_ids
 
 is_enabled("mcp", "internet_search")   # single-item check
 get_enabled_ids("mcp")                 # all enabled ids of a kind
@@ -56,7 +56,7 @@ These two functions are the system-wide read path for capability switches: `fact
 
 When a user toggles a capability in the Capability Center, the change is written to the `catalog_overrides` DB table (`core/capabilities/catalog/overrides.py`), per-user and isolated:
 
-- **Merge algorithm** (`catalog_resolver.py::_merge_kind`): overrides can only flip the enabled flag of items that *exist* in the base catalog; they can never resurrect deleted items.
+- **Merge algorithm** (`catalog/resolver.py::_merge_kind`): overrides can only flip the enabled flag of items that *exist* in the base catalog; they can never resurrect deleted items.
 - **Admin lock**: items disabled in the base catalog (`enabled=false`) **cannot** be re-enabled by user overrides, and are completely hidden from the user-facing `/v1/catalog` response.
 - Resolution results are cached per user_id for 30 seconds (`resolve_all_runtime_enabled`).
 - **Meaning of personal off**: the item is removed from default assembly, automatic discovery, and autonomous routing. It remains selectable through `/`, `+`, or `@` without changing the saved switch. Sub-agent delegation applies only to that turn. Successfully assembled skills and connectors are retained by exact capability id, while plugins are retained by exact installation id; all remain expanded on later turns in that chat.
@@ -66,7 +66,7 @@ When a user toggles a capability in the Capability Center, the change is written
 - **Explicit plugin guidance**: selecting a plugin loads its skills and MCP tools and recommends using them when relevant, without restricting the first tool call or requiring a call before the answer.
 - **Chat-sticky capability restoration**: later turns restore activated skills, connectors, and plugin components before personal-switch filtering, keeping the skill list and tool names/prefixes stable in that chat. Installation, global admin state, dependency readiness, and ownership are revalidated each turn, so hard-gate changes take effect immediately.
 
-On every chat, `core/chat/context.py::resolve_enabled_capabilities()` writes the default merged result into the workflow context. `api/routes/v1/chats/__init__.py::_resolve_explicit_capability_invocation()` then verifies plugin installations and capability ownership, resolves components from the server-side installation record, and merges hard-gate-approved explicit selections into that turn. On later turns, `core/llm/runtime/session_capabilities.py` and `core/capabilities/plugins/runtime/__init__.py::resolve_sticky_plugin_capabilities()` restore chat-activated capabilities.
+On every chat, `core/chat/context.py::resolve_enabled_capabilities()` writes the default merged result into the workflow context. `api/routes/v1/chats/__init__.py::_resolve_explicit_capability_invocation()` then verifies plugin installations and capability ownership, resolves components from the server-side installation record, and merges hard-gate-approved explicit selections into that turn. On later turns, `core/agent/assembly/selection/session_capabilities.py` and `core/capabilities/plugins/progressive_loading/__init__.py::resolve_sticky_plugin_capabilities()` restore chat-activated capabilities.
 
 ## The /v1/catalog route and KB injection
 
@@ -99,7 +99,7 @@ See [Knowledge Base](knowledge-base.md).
 
 **Permission flags**: creating and uploading check a boolean in `users_shadow.metadata` — `can_add_mcp`, `can_add_skill`. Deleting or re-iconing something you already own accepts either that flag or the matching market-install flag (`can_install_market_mcp` / `can_install_market_skill`), so a user who may only install from the market can still remove what they installed (personal API keys use the same mechanism with `can_use_api_key`, see [Model Providers](model-providers.md)). These flags are granted per user from the Config console's user management. In the single-tenant Community Edition they are simply switched on for full self-service; **per-user governance of these flags and skill review/approval belong to the Enterprise Edition (EE)**.
 
-Runtime isolation: `factory/build.py` merges the current user's private MCP servers into the connectable set (`get_owned_servers`) and strips other users' private skill ids via `_filter_skill_ids_for_user()` to prevent privilege escalation; `/v1/catalog` injects private items into the owner's response with `owner: "self"` and `deletable: true`.
+Runtime isolation: `core/agent/assembly/` merges the current user's private MCP servers into the connectable set (`get_owned_servers`) and strips other users' private skill ids via `_filter_skill_ids_for_user()` to prevent privilege escalation; `/v1/catalog` injects private items into the owner's response with `owner: "self"` and `deletable: true`.
 
 ## Frontend Capability Center (components/catalog/)
 
@@ -121,14 +121,14 @@ State is centralized in `src/frontend/src/stores/catalogStore.ts`; local default
 
 | Topic | Path |
 |---|---|
-| Public API (is_enabled, etc.) | `src/backend/core/capabilities/catalog/` |
-| Single-source file | `src/backend/core/config/catalog.json` (overridable via `CATALOG_PATH`) |
-| Loading / dynamic sync / caching | `src/backend/core/capabilities/catalog/loader.py`, `catalog_common.py`, `catalog_migration.py` |
+| Public API (is_enabled, etc.) | `src/backend/core/capabilities/catalog/switches.py` |
+| Single-source file | `src/backend/core/foundation/config/catalog.json` (overridable via `CATALOG_PATH`) |
+| Loading / dynamic sync / caching | `src/backend/core/capabilities/catalog/loader.py`, `items.py`, `migration.py` |
 | User-override merging | `src/backend/core/capabilities/catalog/resolver.py`, `core/capabilities/catalog/overrides.py` |
 | Catalog route | `src/backend/api/routes/v1/catalog.py` |
 | User self-service capabilities | `src/backend/api/routes/v1/me_capabilities.py` |
-| MCP server config (DB) | `src/backend/core/capabilities/mcp/service.py`, `api/routes/v1/admin_mcp_servers.py` |
+| MCP server config (DB) | `src/backend/core/capabilities/mcp/configured_servers.py`, `api/routes/v1/admin_mcp_servers.py` |
 | Skill management | `src/backend/api/routes/v1/admin_skills.py`, `core/capabilities/skills/` |
 | Dify KB injection (EE) | `src/backend/edition_ee/kb/dify.py`, via the shared `features/knowledge/extension.py` seam |
 | Frontend Capability Center | `src/frontend/src/components/catalog/`, `stores/catalogStore.ts` |
-| Factory consumption | `src/backend/core/llm/factory/build.py::_effective_mcp_server_keys` |
+| Factory consumption | `src/backend/core/agent/assembly/build.py::_effective_mcp_server_keys` |

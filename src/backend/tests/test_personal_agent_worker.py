@@ -4,6 +4,7 @@ Runs are real core ChatRuns on a SQLite database: accepted by ChatSequencer and
 launched by ``admission.start_run``, with only the asyncio worker left out. A test
 plays the run's part by moving it through running to a terminal status.
 """
+import json
 import time
 from types import SimpleNamespace
 
@@ -12,15 +13,16 @@ from agentscope.message import TextBlock, ToolCallBlock, ToolResultState
 from agentscope.tool._response import ToolChunk
 from sqlalchemy import select
 
-from core.chat.sequencer import ChatSequencer
-from core.db.models import ChatMessage, ChatRun, ChatSteerQueueItem
-from core.db.models.command import CommandTask
+from core.foundation.db.models import ChatMessage, ChatRun, ChatSteerQueueItem
+from core.foundation.db.models.command import CommandTask
 from personal_agent.context import AgentContext
 from personal_agent.models import PersonalAssignment, PersonalWorkItem
 from tests.orchestration.hook_support import make_adapter
 from tests.personal_agent_db_support import patch_pa_db
 from tests.test_personal_agent import sessions, personal_agent_on  # noqa: F401
+import core.runs.tasks as tasks
 import personal_agent.telemetry  # noqa: F401  (its table is created with the others)
+from tests.run_support import end_live_run, start_accepted_run
 
 
 @pytest.fixture
@@ -30,20 +32,19 @@ def world(sessions, monkeypatch):  # noqa: F811
 
 def make_world(sessions, monkeypatch):  # noqa: F811
     """An executor whose runs are admitted and launched for real, on the test database."""
-    import core.runs.runtime as runtime
     from personal_agent.worker import executor as module
     from personal_agent.worker import activation
     patch_pa_db(
         monkeypatch, sessions,
         "personal_agent.worker.executor", "personal_agent.worker.tools",
-        "core.chat.steer", "core.sandbox.commands.store", "personal_agent.computer.computer_wait",
+        "core.chat.steering.service", "core.workspace.sandbox.commands.store", "personal_agent.computer.computer_wait",
     )
 
     async def quiet(*args, **kwargs):
         return None
-    monkeypatch.setattr("core.chat.steer.link_request", quiet)
+    monkeypatch.setattr("core.chat.steering.service.link_request", quiet)
     # The run is admitted and launched for real; only the asyncio worker that would stream it is left out.
-    monkeypatch.setattr(runtime, "register_run_task", lambda run_id, coro, name: coro.close())
+    monkeypatch.setattr(tasks, "register_run_task", lambda run_id, coro, name: coro.close())
     started = []
 
     async def start(accepted):
@@ -77,12 +78,12 @@ async def launched(world, goal="Prepare the weekly report", key="one"):
 
 def running(world, run_id):
     with world.sessions() as db:
-        assert ChatSequencer(db).mark_running(run_id)
+        start_accepted_run(db, run_id)
 
 
 def end_run(world, run_id, status="completed", reason=None):
     with world.sessions() as db:
-        assert ChatSequencer(db).release_writer(run_id, terminal_status=status)
+        end_live_run(db, run_id, status)
     if reason:
         change(world, ChatRun, run_id, failure_reason=reason)
 
@@ -96,7 +97,7 @@ def patch_commands(monkeypatch, stopped):
     class Commands:
         async def cancel(self, tid, user_id, session_id):
             stopped.append(tid)
-    monkeypatch.setattr("core.llm.ports.command_execution", lambda: Commands())
+    monkeypatch.setattr("core.workspace.sandbox.commands.runtime.runtime", Commands())
 
 
 def empty_chunk():
@@ -217,7 +218,8 @@ async def test_a_blocked_report_waits_for_the_answer_which_resumes_the_same_sess
 
 async def test_three_messages_during_a_long_bash_arrive_at_one_boundary_and_its_end_wakes_the_worker(world):
     from personal_agent.extension import _steering
-    from core.sandbox.commands import delivery, store
+    from core.chat.worker import command_wakeup
+    from core.workspace.sandbox.commands import delivery, store
     task_id, asg_id, run_id = await launched(world)
     chat_id = get(world, PersonalWorkItem, task_id).chat_id
     middleware = make_adapter(*_steering(None).specs())
@@ -256,7 +258,9 @@ async def test_three_messages_during_a_long_bash_arrive_at_one_boundary_and_its_
     # The command finishes: core wakes the Worker session with the Worker profile.
     command(world, chat_id, run_id, status="completed", notice="pending")
     await world.executor.step(asg_id)
-    wake = delivery.prepare(store.pending_notices(chat_id), "commands")
+    wake = command_wakeup.prepare(
+        [row for row in store.pending_notices() if row["chat_id"] == chat_id], "commands"
+    )
     woken = get(world, ChatRun, wake)
     assert woken.chat_id == chat_id and woken.request_payload["wake_reason"] == "command_finish"
     assert run_context(world, run_id)["profile"] == "personal_agent"
@@ -380,7 +384,7 @@ async def test_a_stopped_task_cancels_its_run_and_commands(world, monkeypatch):
     async def cancel_run(run_id, *, user_id):
         cancelled.append(run_id)
 
-    monkeypatch.setattr("core.runs.runtime.cancel_run", cancel_run)
+    monkeypatch.setattr("core.runs.control.cancel_run", cancel_run)
     patch_commands(monkeypatch, stopped)
     task_id, asg_id, run_id = await launched(world)
     command(world, get(world, PersonalWorkItem, task_id).chat_id, run_id)
@@ -414,22 +418,25 @@ async def test_recovery_takes_live_runs_over_and_restarts_dead_ones_with_a_note(
 @pytest.fixture
 def shell(monkeypatch):
     """Core Bash and the secret files of the personal computer, as recorders; answer() is the text Bash returns."""
-    from core.llm.factory.tools.definitions import function_tool
+    from core.agent.assembly.tools.definitions import function_tool
     seen = SimpleNamespace(calls=[], secrets=[], minted=[], answer=lambda: '{"status": "exited", "exit_code": 0}')
 
-    def core_bash(toolkit, **options):
-        async def Bash(command: str, timeout: int | None = None, yield_time_ms: int = 60000, run_in_background: bool = False) -> ToolChunk:
-            """默认 60000"""
-            seen.calls.append((command, yield_time_ms, options))
-            return ToolChunk(content=[TextBlock(type="text", text=seen.answer())])
+    class Shell:
+        def __init__(self, access, loader, source_run_id):
+            self.options = {"source_run_id": source_run_id, "sandbox_session_id": access.sandbox_session_id}
 
-        async def write_stdin(session_id: str, chars: str = "", yield_time_ms: int = 0) -> ToolChunk:
-            return empty_chunk()
+        async def run(self, command, timeout, yield_time_ms, run_in_background):
+            seen.calls.append((command, yield_time_ms, self.options))
+            return json.loads(seen.answer())
 
-        async def list_processes() -> ToolChunk:
-            return empty_chunk()
-        for fn in (Bash, write_stdin, list_processes):
-            toolkit.append(function_tool(fn))
+        async def write_stdin(self, session_id, chars, yield_time_ms):
+            return {}
+
+        def bash_description(self):
+            return "默认 60000"
+
+        def write_stdin_description(self):
+            return ""
 
     async def nothing(*args, **kwargs):
         return None
@@ -443,7 +450,7 @@ def shell(monkeypatch):
             seen.secrets.append((box, content, user_id))
             return "/tmp/pa-secret-1"
     monkeypatch.setattr("personal_agent.sessions.session_auth.mint", mint)
-    monkeypatch.setattr("core.llm.tools.register_bash", core_bash)
+    monkeypatch.setattr("core.agent.tools.sandbox.bash_tool.ShellSession", Shell)
     monkeypatch.setattr("personal_agent.sessions.session_cli_install.ensure_cli", nothing)
     monkeypatch.setattr("personal_agent.computer.sandbox.get_personal_sandbox_provider", Provider)
     return seen
@@ -507,7 +514,7 @@ async def test_a_sleep_that_only_waits_for_a_running_command_is_refused(world, s
 
     async def nothing(*args, **kwargs):
         return None
-    monkeypatch.setattr("core.infra.ephemeral.get_ephemeral_state", lambda: SimpleNamespace(drop=nothing))
+    monkeypatch.setattr("core.foundation.infra.ephemeral.get_ephemeral_state", lambda: SimpleNamespace(drop=nothing))
     task_id, asg_id, run_id = await launched(world)
     chat_id = "pa_chat_task_" + task_id.removeprefix("pa_task_")
     tools = bash_tools(task_id, run_id, chat_id, "b")
@@ -530,7 +537,7 @@ async def test_a_sleep_that_only_waits_for_a_running_command_is_refused(world, s
 
 
 async def test_telemetry_follows_the_assignment_across_its_core_runs(world):
-    from core.harness.hooks import HookStage, Invocation
+    from core.foundation.harness.hooks import HookStage, Invocation
     from personal_agent.telemetry import PersonalAssignmentTelemetry, hooks
     task_id, asg_id, _ = await launched(world)
     for run in range(2):

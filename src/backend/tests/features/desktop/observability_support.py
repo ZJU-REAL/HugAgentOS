@@ -15,7 +15,7 @@ def store(tmp_path):
     from features.desktop.models import DesktopOutbox, DesktopRecord, DesktopSyncDevice
 
     engine = create_engine("sqlite:///" + str(tmp_path / "cloud.db"))
-    from core.db.models import UserShadow
+    from core.foundation.db.models import UserShadow
 
     for model in (DesktopRecord, DesktopSyncDevice, DesktopOutbox, UserShadow):
         model.__table__.create(engine)
@@ -23,7 +23,7 @@ def store(tmp_path):
 
 @pytest.fixture
 def local_store(tmp_path):
-    from core.db.models import ContentBlock, UserShadow
+    from core.foundation.db.models import ContentBlock, UserShadow
     from features.desktop.models import DesktopOutbox
     from features.desktop.observability.sync import SOURCES
 
@@ -40,7 +40,7 @@ def desktop_token(user="alice", nonce="initial"):
 @contextmanager
 def signed_in_desktop(monkeypatch, engine, *, chat_id, title):
     """Alice's captured local database with one chat, bridged to http://cloud."""
-    from core.db.models import ChatSession, UserShadow
+    from core.foundation.db.models import ChatSession, UserShadow
     from features.desktop.bridge import client_state
     from features.desktop.models import DesktopOutbox
     from features.desktop.observability.sync import SOURCES, install_capture

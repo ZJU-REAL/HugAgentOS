@@ -4,7 +4,7 @@ NAME = "automation"
 
 
 def register_schema():
-    from core.harness.registry.schema_lifecycle import register_schema_lifecycle
+    from core.foundation.harness.registry.extension_points import register_schema_lifecycle
     from features.automation.schema import initialize_schema
     register_schema_lifecycle(NAME, initialize_schema)
 
@@ -15,13 +15,13 @@ def setup():
 
 
 def register_tools():
-    from core.harness.registry.task_history import register_task_history
+    from core.foundation.harness.registry.reading import register_task_history
     from features.automation.task_history import list_task_history
     register_task_history(list_task_history)
 
 
 def register_gateway_contributions():
-    from core.harness.registry.tool_operations import ToolOperations, register_tool_operations
+    from core.foundation.harness.registry.gateway_tools import ToolOperations, register_tool_operations
     from features.automation import remote_effect, tool_routing
     register_tool_operations("automation", ToolOperations(
         receipt_tools=RECEIPT_TOOLS,

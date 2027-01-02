@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 import httpx
 import openai
 import pytest
-from core.llm.context.safety import ContextBudgetExceeded, request_admission_scope
+from core.agent.context.budget.admission import ContextBudgetExceeded, request_admission_scope
 from core.models.providers import stream_retry as chat_models
 from tests.llm.conftest import api_status_error as _status
 
@@ -39,7 +39,7 @@ async def _collect(model, client, kwargs=None):
     payload = kwargs or {"messages": []}
     return [
         item
-        async for item in chat_models._stream_with_bounded_retry(
+        async for item in chat_models.stream_with_bounded_retry(
             model,
             reissue=lambda: client.chat.completions.create(**payload),
             parse=lambda started, raw: model._parse_stream_response(started, raw, "wav"),
@@ -54,8 +54,8 @@ async def _collect(model, client, kwargs=None):
 @pytest.fixture(autouse=True)
 def _quiet_usage(monkeypatch):
     calls = []
-    monkeypatch.setattr("core.models.usage.record_provider_failure", AsyncMock(side_effect=lambda *a, **k: calls.append(("failure", k.get("metadata")))))
-    monkeypatch.setattr("core.models.usage.note_provider_retry_started", lambda *a, **k: calls.append(("retry_started", None)))
+    monkeypatch.setattr("core.models.providers.stream_retry.record_provider_failure", AsyncMock(side_effect=lambda *a, **k: calls.append(("failure", k.get("metadata")))))
+    monkeypatch.setattr("core.models.providers.stream_retry.note_provider_retry_started", lambda *a, **k: calls.append(("retry_started", None)))
     return calls
 
 

@@ -1,6 +1,6 @@
 """DingTalk connection metadata; secrets remain in per-user storage."""
 
-from core.db.engine import Base
+from core.foundation.db.engine import Base
 from integrations.cli_connection.models import DeviceFlowConnectionMixin, connection_table_args
 from sqlalchemy import Column, String
 

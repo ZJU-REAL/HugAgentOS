@@ -7,8 +7,8 @@ from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
-from core.db.models import ChatMessage, ChatSession
-from core.infra.time import utc_now
+from core.foundation.db.models import ChatMessage, ChatSession
+from core.foundation.infra.time import utc_now
 from personal_agent import health
 from personal_agent.capability_sync import plan, runner
 from personal_agent.channels import channel_bridge
@@ -305,7 +305,7 @@ def test_a_file_is_uploaded_before_anything_is_locked(world, monkeypatch):
         return "url"
 
     kept = SimpleNamespace(upload_bytes=upload, delete=lambda key: steered.remove(key))
-    monkeypatch.setattr("core.files.storage.get_storage", lambda: kept)
+    monkeypatch.setattr("core.workspace.files.storage.get_storage", lambda: kept)
     send = lambda: delivery._publish(ident, "owner", state, "pa_delivery_1", "pa_file_1", "hash", b"x", "a.txt", "text/plain", "")
     assert send()["delivered"] and len(steered) == 1
     kept.upload_bytes = lambda _content, key: steered.append(key) or "url"

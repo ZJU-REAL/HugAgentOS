@@ -1,5 +1,5 @@
 """Conditional ownership writes for scheduled execution records."""
-from core.infra.time import utc_now
+from core.foundation.infra.time import utc_now
 from features.automation.models import ScheduledTaskRun
 
 

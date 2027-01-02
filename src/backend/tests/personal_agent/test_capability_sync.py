@@ -40,7 +40,7 @@ def catalog(monkeypatch, tmp_path):
         def get_skill_dir(self, ident):
             path = root / ident
             return str(path) if path.is_dir() else None
-    monkeypatch.setattr("core.capabilities.skills.loader_factory.get_skill_loader", lambda reset=False: Loader())
+    monkeypatch.setattr("core.capabilities.skills.loading.loader_factory.get_skill_loader", lambda reset=False: Loader())
     monkeypatch.setattr("core.capabilities.catalog.resolver.resolve_all_runtime_enabled",
                         lambda db, uid: (state["skills"], [], state["mcps"]))
     monkeypatch.setattr("core.capabilities.plugins.management.list_installed", lambda db, **kw: state["plugins"])
@@ -189,9 +189,10 @@ def test_background_queue_admin_event_and_builtin_check(sessions, volume, catalo
     assert capability_sync.request_all() is False  # not started: nothing runs in the background
     queue.start()
     # An admin upgrade: the core skill refresh stage reaches the registered listener.
-    from core.harness.registry.cache_invalidation import cache_invalidators
+    from core.foundation.harness.registry.cache_invalidation import cache_invalidators
     monkeypatch.setattr(cache_invalidators(), "callbacks", {})
-    monkeypatch.setattr("core.harness.registry.registry.registration_state", lambda: type("S", (), {"lifecycle": []})())
+    from core.foundation.harness.registry import extension_points
+    monkeypatch.setattr(extension_points.registration_state(), "lifecycle", [])
     capability_sync.install()
     catalog["skill"]("custom-skill", "custom-skill v3")
     cache_invalidators().run("after_skill_refresh")

@@ -14,7 +14,10 @@ from __future__ import annotations
 import json
 import logging
 from typing import Any, Optional
+
 from core.capabilities.constants import DEP_KINDS
+from core.workspace.sandbox import factory as sandbox_factory
+from core.workspace.sandbox.protocol import ProcessRequest
 
 logger = logging.getLogger(__name__)
 
@@ -122,10 +125,7 @@ async def probe_still_missing(
 
     script = _build_script(names)
     try:
-        from core.sandbox.factory import get_sandbox_provider
-        from core.sandbox.protocol import ProcessRequest
-
-        provider = get_sandbox_provider()
+        provider = sandbox_factory.get_sandbox_provider()
         result = await provider.run_to_completion(
             ProcessRequest(
                 script_content=script,

@@ -1,20 +1,20 @@
 """Delta coalescing and model_progress liveness signals."""
-from core.llm import constants as llm_constants
+from core.agent import constants as llm_constants
 
 import asyncio
 from types import SimpleNamespace
 
 import pytest
-from core.llm.runtime.streaming import StreamingAgent
+from core.agent.loop.streaming.streaming_agent import StreamingAgent
 
 
-class ToolCallStartEvent:  # noqa: D101 - name-dispatched by _map_event
+class ToolCallStartEvent:  # noqa: D101 - name-dispatched by map_event
     def __init__(self, tid="t1", name="bash"):
         self.tool_call_id = tid
         self.tool_call_name = name
 
 
-class ModelCallStartEvent:  # noqa: D101 - name-dispatched by _map_event
+class ModelCallStartEvent:  # noqa: D101 - name-dispatched by map_event
     pass
 
 
@@ -131,7 +131,7 @@ async def test_silence_without_inflight_model_call_stays_heartbeat(monkeypatch):
 async def test_user_question_resolved_is_drained_before_immediate_stream_done(monkeypatch):
     """A fast terminal event must not overtake the server-owned resolution."""
 
-    from core.llm.tools import user_questions
+    from core.agent.interaction import user_questions
 
     signal_q = asyncio.Queue()
 

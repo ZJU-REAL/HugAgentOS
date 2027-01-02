@@ -8,14 +8,14 @@ from unittest import mock
 import pytest
 from sqlalchemy.orm import sessionmaker
 
-from core.chat import inflight
-from core.db.models import ChatMessage, ChatSession, UserShadow
-from core.infra.time import utc_now
-from core.chat.sequencer import ChatSequencer
+from core.chat.messages import inflight
+from core.foundation.db.models import ChatMessage, ChatSession, UserShadow
+from core.foundation.infra.time import utc_now
+from core.chat.admission.sequencer import ChatSequencer
 from core.chat.service import ChatService
-from core.runs.journal import RunJournal
-import core.chat.runtime.inflight_draft as inflight_draft
-import core.db.engine as db_engine
+from core.runs.journal.run_journal import RunJournal
+import core.chat.worker.reply.inflight_draft as inflight_draft
+import core.foundation.db.engine as db_engine
 
 
 def verify_finalization_serializes_refresh(sessions, user_id):

@@ -3,14 +3,14 @@ import hashlib
 import json
 from sqlalchemy.exc import IntegrityError
 
-from core.harness.registry.tool_operations import RemoteOperationConflict
+from core.foundation.harness.registry.gateway_tools import RemoteOperationConflict
 from features.automation.constants import RECEIPT_TOOLS
 
 
 def bind_remote_effect(user_id, server_id, tool_name, operation_id, arguments):
     # Called only after capability authentication and current tool authorization.
-    from core.db.engine import SessionLocal
-    from core.db.models import RemoteToolEffect
+    from core.foundation.db.engine import SessionLocal
+    from core.foundation.db.models import RemoteToolEffect
 
     if not user_id or tool_name not in RECEIPT_TOOLS:
         raise ValueError("unsupported remote operation")
@@ -41,8 +41,8 @@ def remote_effect_id(user_id, server_id, operation_id):
 
 
 def remember_remote_call(effect, server_id, gateway_url, schema_hash):
-    from core.db.engine import SessionLocal
-    from core.db.models import ChatRun, RemoteToolEffect, ToolEffectLedger
+    from core.foundation.db.engine import SessionLocal
+    from core.foundation.db.models import ChatRun, RemoteToolEffect, ToolEffectLedger
 
     with SessionLocal() as db:
         intent = db.query(ToolEffectLedger).filter_by(effect_id=effect.effect_id, event_type="intent").first()
@@ -68,8 +68,8 @@ def remember_remote_call(effect, server_id, gateway_url, schema_hash):
 
 
 def lookup_remote_receipt(user_id, server_id, tool_name, operation_id):
-    from core.db.engine import SessionLocal
-    from core.db.models import RemoteToolEffect, ToolEffectReceipt
+    from core.foundation.db.engine import SessionLocal
+    from core.foundation.db.models import RemoteToolEffect, ToolEffectReceipt
 
     effect_id = remote_effect_id(user_id, server_id, operation_id)
     with SessionLocal() as db:

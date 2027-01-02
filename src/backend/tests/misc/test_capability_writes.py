@@ -6,17 +6,16 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
-from core.capabilities.catalog import persistence
-from core.capabilities.catalog import runtime as catalog_runtime
+from core.capabilities.catalog import persistence, public_catalog
 from core.capabilities.catalog.overrides import CatalogService
-from core.capabilities.mcp.oauth_storage import OAuthBundleStorage
+from core.capabilities.mcp.oauth.token_storage import OAuthBundleStorage
 from core.capabilities.plugins.management import bundle_upgrade, cloud
 from core.capabilities.plugins.packaging import runtime_assets
-from core.capabilities.plugins.runtime.activation_history import record_plugin_activation
+from core.capabilities.plugins.progressive_loading.activation_history import record_plugin_activation
 from core.capabilities.skills import icons
-from core.db.json_merge import merge_json
-from core.db.models import AdminMcpServer, CatalogOverride, ChatSession, ContentBlock, InstalledPlugin, UserShadow
-from core.db.models.plugin_resource import PluginResourcePackage
+from core.foundation.db.json_merge import merge_json
+from core.foundation.db.models import AdminMcpServer, CatalogOverride, ChatSession, ContentBlock, InstalledPlugin, UserShadow
+from core.foundation.db.models.plugin_resource import PluginResourcePackage
 from sqlalchemy import event
 from tests.db_support import file_engine, session_factory, share_factory
 
@@ -101,7 +100,7 @@ def test_two_administrators_switch_different_items(sessions):
 
 
 def test_a_failed_read_is_not_shown_to_everybody_else(sessions, monkeypatch):
-    catalog_runtime.invalidate_runtime_catalog_cache()
+    public_catalog.invalidate_runtime_catalog_cache()
     calls = []
 
     def skills(db, **_):
@@ -110,10 +109,10 @@ def test_a_failed_read_is_not_shown_to_everybody_else(sessions, monkeypatch):
             raise RuntimeError("database unavailable")
         return [{"id": "s1"}]
 
-    monkeypatch.setattr(catalog_runtime, "_public_db_skill_items", skills)
+    monkeypatch.setattr(public_catalog, "_public_db_skill_items", skills)
     with sessions() as db:
-        read = [catalog_runtime._public_db_overlay(db, include_runtime_details=False)[0] for _ in range(3)]
-    catalog_runtime.invalidate_runtime_catalog_cache()
+        read = [public_catalog._public_db_overlay(db, include_runtime_details=False)[0] for _ in range(3)]
+    public_catalog.invalidate_runtime_catalog_cache()
     assert read == [[], [{"id": "s1"}], [{"id": "s1"}]]
     assert len(calls) == 2
 
@@ -176,12 +175,12 @@ def test_only_a_change_locks_a_plugins_components(sessions, lock):
 def test_an_interrupted_upgrade_does_not_forget_what_was_switched_off(db_session, monkeypatch):
     """The new version number and the switches are one commit: a later start skips the number."""
     from core.capabilities.plugins import management
-    from core.config.settings import settings
+    from core.foundation.config.settings import settings
     from extensions.mcp_servers._ports import PORTS
     from extensions.paths import PLUGINS_DIR
 
     db, slug = db_session, "skill-manager"
-    monkeypatch.setattr("core.harness.registry.run_capabilities.has_run_capabilities", lambda: False)
+    monkeypatch.setattr("core.foundation.harness.registry.run_capabilities.has_run_capabilities", lambda: False)
     management.import_plugin(db, PLUGINS_DIR / "marketplace" / slug, owner_user_id=None)
     row = db.query(InstalledPlugin).filter_by(slug=slug).one()
     server = db.query(AdminMcpServer).filter_by(source_plugin=slug).one()
@@ -194,7 +193,7 @@ def test_an_interrupted_upgrade_does_not_forget_what_was_switched_off(db_session
         raise KeyboardInterrupt
 
     with monkeypatch.context() as patch:
-        patch.setattr("core.capabilities.plugins.management.projection.refresh_after_change", interrupted)
+        patch.setattr("core.capabilities.plugins.management.change_effects.refresh_after_change", interrupted)
         with pytest.raises(KeyboardInterrupt):
             bundle_upgrade.refresh(db)
     db.rollback()
@@ -206,11 +205,11 @@ def test_an_interrupted_upgrade_does_not_forget_what_was_switched_off(db_session
 def test_two_requests_cannot_both_take_the_last_agent_place(db_session, monkeypatch):
     if db_session.get_bind().dialect.name != "postgresql":
         pytest.skip("needs row locks (TEST_DATABASE_URL on PostgreSQL)")
-    from core.capabilities.agents import base
+    from core.capabilities.agents import service
     from core.capabilities.agents.edition import UserAgentService
-    from core.db.models import UserAgent
+    from core.foundation.db.models import UserAgent
 
-    monkeypatch.setattr(base, "MAX_USER_AGENTS", 1)
+    monkeypatch.setattr(service, "MAX_USER_AGENTS", 1)
     db_session.add(UserShadow(user_id="u1", username="u1"))
     db_session.commit()
     factory, barrier, outcomes = session_factory(db_session.get_bind()), threading.Barrier(2), []

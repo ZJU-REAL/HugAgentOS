@@ -1,7 +1,7 @@
 """Serving a hosted file: revalidation, views and what a request holds while it reads storage."""
 
 import pytest
-from core.db.models import UserShadow
+from core.foundation.db.models import UserShadow
 from features.sites import service
 from features.sites.api.sites_serve import router
 from features.sites.models import Site

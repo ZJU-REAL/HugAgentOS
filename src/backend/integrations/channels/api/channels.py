@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Literal, Optional
 
-from core.auth.backend import UserContext, get_current_user
-from core.db.engine import get_db
-from core.db.threads import run_in_session
-from core.infra.exceptions import BadRequestError
-from core.infra.responses import created_response, success_response
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.db.engine import get_db
+from core.foundation.db.threads import run_in_session
+from core.foundation.infra.exceptions import BadRequestError
+from core.foundation.infra.responses import created_response, success_response
 from fastapi import APIRouter, Depends, Request, status
 from fastapi.responses import JSONResponse, PlainTextResponse
 from integrations.channels.protocol import ChannelCaps
@@ -202,7 +202,7 @@ async def channel_webhook(channel_id: str, request: Request):
     headers.update({k.lower(): v for k, v in request.query_params.items()})
     result, inbound = await run_in_session(lambda db: ChannelService(db).handle_webhook(channel_id, headers, body))
     if inbound is not None:
-        from core.infra.background import spawn
+        from core.foundation.infra.concurrency.background import spawn
         from integrations.channels.inbound import handle_inbound
 
         spawn(handle_inbound(inbound), name="channel.handle_inbound")

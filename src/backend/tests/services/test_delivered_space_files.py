@@ -9,23 +9,25 @@ from types import SimpleNamespace
 import pytest
 from api.routes.files import _load_artifact_item, _prepare_local_file
 from api.routes.v1.file_upload import overwrite_file
-from core.db.models import Artifact, ChatSession, UserShadow
-from core.files.artifacts import store
-from core.files.artifacts.lookup import find_artifact_item
-from core.files.artifacts.reader import fetch_parsed_text
-from core.files.artifacts.text import ArtifactTextService
-from core.files.spaces.files import SpaceFiles
-from core.files.storage import get_storage
-from core.infra.logging import chat_id_var, user_id_var
-from core.llm.runtime import workspace
-from core.llm.runtime.finish_guard import finish_deliveries
-from core.llm.tools import _common, deliveries
-from core.llm.tools.deliveries import Deliveries
-from core.llm.tools.pin_tool import register_pin_to_workspace
-from core.llm.tools.sandbox_artifact_tools import register_sandbox_get_artifact
-from core.llm.tools.write_tool import register_write
-from core.projects.edition import ProjectScope
-from core.sandbox import SandboxError
+from core.agent.loop import pinned_files as workspace
+from core.agent.loop.hooks.finish_guard import finish_deliveries
+from core.agent.tools import workspace_access
+from core.agent.tools.files.write_tool import register_write
+from core.agent.tools.sandbox import deliveries
+from core.agent.tools.sandbox.artifact_tools import register_sandbox_get_artifact
+from core.agent.tools.sandbox.deliveries import Deliveries
+from core.agent.tools.sandbox.pin_tool import register_pin_to_workspace
+from core.agent.tools.workspace_access import WorkspaceAccess
+from core.foundation.db.models import Artifact, ChatSession, UserShadow
+from core.foundation.infra.logging import chat_id_var, user_id_var
+from core.workspace.files.artifacts import store
+from core.workspace.files.artifacts.lookup import find_artifact_item
+from core.workspace.files.artifacts.reader import fetch_parsed_text
+from core.workspace.files.artifacts.text import ArtifactTextService
+from core.workspace.files.spaces.files import SpaceFiles
+from core.workspace.files.storage import get_storage
+from core.workspace.projects.edition import ProjectScope
+from core.workspace.sandbox import SandboxError
 from fastapi import BackgroundTasks, HTTPException, UploadFile
 from tests.storage.project_fixtures import team  # noqa: F401 (fixture)
 
@@ -48,8 +50,11 @@ class Chat:
         self.db, self.root, self.scope = db, root, scope
         (root / "scratch").mkdir(parents=True)
         for kind, mount, owner in (("users", "myspace", "alice"), ("teams", "teamspace", "t")):
-            files = storage_root / os.path.dirname(SpaceFiles(db, "alice", None).grant(
-                "personal" if kind == "users" else "team:t").key("x"))
+            files = storage_root / os.path.dirname(
+                SpaceFiles(db, "alice", None)
+                .grant("personal" if kind == "users" else "team:t")
+                .key("x")
+            )
             files.mkdir(parents=True, exist_ok=True)
             (root / mount).mkdir()
             (root / mount / owner).symlink_to(files)
@@ -59,7 +64,11 @@ class Chat:
 
     def sh(self, script):
         done = subprocess.run(
-            ["bash", "-c", script.replace("/workspace/", f"{self.root}/")], capture_output=True, text=True, check=False)
+            ["bash", "-c", script.replace("/workspace/", f"{self.root}/")],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
         return done.returncode, done.stdout, done.stderr
 
     def write(self, content, path=SCRATCH):
@@ -77,14 +86,24 @@ class Chat:
 
     async def register(self, path=SCRATCH, name=""):
         return await self._tool(
-            lambda t: register_sandbox_get_artifact(t, chat_id="alice", user_id="alice", scope=self.scope),
-            "sandbox_get_artifact", path, name)
+            lambda t: register_sandbox_get_artifact(
+                t, WorkspaceAccess(chat_id="alice", user_id="alice", scope=self.scope)
+            ),
+            "sandbox_get_artifact",
+            path,
+            name,
+        )
 
     async def pin(self, *file_ids, paths=()):
         with workspace.scope():
             return await self._tool(
-                lambda t: register_pin_to_workspace(t, scope=self.scope, sandbox_session_id="alice"),
-                "pin_to_workspace", file_ids=list(file_ids), file_paths=list(paths))
+                lambda t: register_pin_to_workspace(
+                    t, scope=self.scope, sandbox_session_id="alice"
+                ),
+                "pin_to_workspace",
+                file_ids=list(file_ids),
+                file_paths=list(paths),
+            )
 
     async def deliver(self, content, path=SCRATCH, name=""):
         self.write(content, path)
@@ -103,8 +122,11 @@ class Chat:
 
     def space(self, space="personal", path=""):
         files = SpaceFiles(self.db, "alice", get_storage())
-        return {e["name"]: files.read(space, e["path"])[0].decode()
-                for e in files.list(space, path)["entries"] if not e["is_directory"]}
+        return {
+            e["name"]: files.read(space, e["path"])[0].decode()
+            for e in files.list(space, path)["entries"]
+            if not e["is_directory"]
+        }
 
 
 @pytest.fixture
@@ -118,6 +140,7 @@ def make_chat(team, tmp_path, monkeypatch):  # noqa: F811
 
     class Provider:
         name = "opensandbox"
+        mounts_file_spaces = True
 
         async def get_file_to_path(self, _session, path, destination, **_kwargs):
             try:
@@ -131,8 +154,9 @@ def make_chat(team, tmp_path, monkeypatch):  # noqa: F811
 
     monkeypatch.setattr(store, "_STORE_DIR", tmp_path / "storage" / "artifacts")
     monkeypatch.setattr(store.process_state(), "known_buckets", set())
-    monkeypatch.setattr("core.sandbox.get_sandbox_provider", lambda: Provider())
-    monkeypatch.setattr(_common, "sandbox_exec_bash", bash)
+    monkeypatch.setattr("core.workspace.sandbox.get_sandbox_provider", lambda: Provider())
+    for module in (deliveries, workspace_access):
+        monkeypatch.setattr(module, "sandbox_exec_bash", bash)
     make.project = project
     return make
 
@@ -157,10 +181,13 @@ async def test_every_way_of_editing_a_delivered_file_shows_in_its_card(chat):
     assert chat.space() == {"报告.txt": "edited on the web"}
 
 
-@pytest.mark.parametrize("command", [
-    f"sleep 1.1; python3 -c \"import os; open('{SCRATCH}.n','w').write('v2'); os.replace('{SCRATCH}.n','{SCRATCH}')\"",
-    f"sleep 1.1; printf v2 > /workspace/x; mv /workspace/x {SCRATCH}",
-])
+@pytest.mark.parametrize(
+    "command",
+    [
+        f"sleep 1.1; python3 -c \"import os; open('{SCRATCH}.n','w').write('v2'); os.replace('{SCRATCH}.n','{SCRATCH}')\"",
+        f"sleep 1.1; printf v2 > /workspace/x; mv /workspace/x {SCRATCH}",
+    ],
+)
 async def test_commands_that_replace_the_link_are_put_through_when_the_run_ends(chat, command):
     file_id = await chat.deliver("v1")
     assert chat.sh(command)[0] == 0
@@ -233,16 +260,20 @@ async def test_write_reports_the_name_the_file_got_in_the_space(chat, monkeypatc
     async def put_file(_session, path, data, **_kwargs):
         chat.write(data.decode(), path)
 
-    import core.sandbox
+    import core.workspace.sandbox
 
-    provider = core.sandbox.get_sandbox_provider()
+    provider = core.workspace.sandbox.get_sandbox_provider()
     provider.get_file, provider.put_file = get_file, put_file
-    monkeypatch.setattr("core.sandbox.get_sandbox_provider", lambda: provider)
-    monkeypatch.setattr("core.llm.tools.write_tool.sandbox_exec_bash", _common.sandbox_exec_bash)
+    monkeypatch.setattr("core.workspace.sandbox.get_sandbox_provider", lambda: provider)
     chat.write("the user's own", MOUNTED)
     with workspace.scope():
         result = await chat._tool(
-            lambda t: register_write(t, chat_id="alice", user_id="alice"), "Write", SCRATCH, "generated", True)
+            lambda t: register_write(t, WorkspaceAccess(chat_id="alice", user_id="alice")),
+            "Write",
+            SCRATCH,
+            "generated",
+            True,
+        )
         assert workspace.get_pinned()[0]["name"] == "报告 (1).txt"
     assert result["artifact"]["name"] == "报告 (1).txt"
     assert "不要覆盖" in result["note"] and "报告 (1).txt" in result["note"]
@@ -253,7 +284,9 @@ async def test_card_follows_moves_and_ends_with_the_file(chat):
     file_id = await chat.deliver("v1")
     files = SpaceFiles(chat.db, "alice", get_storage())
     files.move("personal", "报告.txt", "归档/年报.txt")
-    assert chat.opens(file_id) == "v1" and find_artifact_item(file_id, chat.db)["name"] == "年报.txt"
+    assert (
+        chat.opens(file_id) == "v1" and find_artifact_item(file_id, chat.db)["name"] == "年报.txt"
+    )
     files.move("personal", "归档", "旧档")
     assert chat.opens(file_id) == "v1"
     # The sandbox path is linked to where the file is now.
@@ -285,7 +318,9 @@ async def test_online_edits_change_the_file_itself(chat):
     document = service.read(file_id, "alice")
     assert document["file_id"] == file_id and document["content"] == "v1"
     service.save(file_id, "alice", "typed online", document["revision"])
-    assert chat.sh(f"cat {SCRATCH}")[1] == "typed online" and chat.space() == {"报告.txt": "typed online"}
+    assert chat.sh(f"cat {SCRATCH}")[1] == "typed online" and chat.space() == {
+        "报告.txt": "typed online"
+    }
     # The agent changed it meanwhile: the draft may not silently win.
     chat.write("by the agent")
     with pytest.raises(HTTPException) as stale:
@@ -308,7 +343,7 @@ async def test_full_space_fails_the_delivery_and_says_so(chat, monkeypatch):
     def full(*_args, **_kwargs):
         raise HTTPException(413, "空间已满")
 
-    monkeypatch.setattr("core.files.spaces.quota.ensure_space_quota", full)
+    monkeypatch.setattr("core.workspace.files.spaces.quota.ensure_space_quota", full)
     chat.write("v1")
     result = await chat.pin((await chat.register())["file_id"])
     assert result["ok"] is False and result["failed"][0]["error"] == "空间已满"
@@ -316,8 +351,13 @@ async def test_full_space_fails_the_delivery_and_says_so(chat, monkeypatch):
 
 async def test_team_project_file_is_the_projects_file(make_chat):
     project = make_chat.project
-    scope = ProjectScope(project_id=project.project_id, kind="team",
-                         root_folder_id=project.linked_team_folder_id, folder_name="Shared", team_id="t")
+    scope = ProjectScope(
+        project_id=project.project_id,
+        kind="team",
+        root_folder_id=project.linked_team_folder_id,
+        folder_name="Shared",
+        team_id="t",
+    )
     chat = make_chat(scope)
     file_id = await chat.deliver("minutes")
     assert chat.space() == {} and chat.space("team:t", "Shared")["报告.txt"] == "minutes"
@@ -336,14 +376,27 @@ async def test_another_account_cannot_deliver_or_edit_the_file(chat):
 
 
 async def test_account_without_a_space_still_gets_the_registered_file(chat, monkeypatch):
-    chat.db.add_all([UserShadow(user_id="api_ak_1", username="api"),
-                     ChatSession(chat_id="api_chat", user_id="api_ak_1")])
+    chat.db.add_all(
+        [
+            UserShadow(user_id="api_ak_1", username="api"),
+            ChatSession(chat_id="api_chat", user_id="api_ak_1"),
+        ]
+    )
     chat.db.commit()
-    item = store.save_artifact_bytes(content=b"result", name="r.txt", extension="txt", metadata={"user_id": "api_ak_1"})
+    item = store.save_artifact_bytes(
+        content=b"result", name="r.txt", extension="txt", metadata={"user_id": "api_ak_1"}
+    )
     with workspace.scope():
-        delivered, failed = await Deliveries("api_ak_1", "api_chat", "api_chat").deliver([item["file_id"]])
+        delivered, failed = await Deliveries("api_ak_1", "api_chat", "api_chat").deliver(
+            [item["file_id"]]
+        )
     assert failed == [] and chat.opens(item["file_id"]) == "result"
 
 
 def test_link_script_is_valid_shell():
-    assert subprocess.run(["bash", "-n", "-c", deliveries._script("link", [("a b", "c'd")])], check=False).returncode == 0
+    assert (
+        subprocess.run(
+            ["bash", "-n", "-c", deliveries._script("link", [("a b", "c'd")])], check=False
+        ).returncode
+        == 0
+    )

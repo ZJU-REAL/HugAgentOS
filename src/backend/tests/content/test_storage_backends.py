@@ -4,16 +4,15 @@ from unittest.mock import MagicMock
 
 import boto3
 import pytest
-from core.files.storage import (
+from core.foundation.infra.exceptions import StorageError
+from core.workspace.files.storage import (
     LocalStorageBackend,
-    S3StorageBackend,
     generate_storage_key,
     get_storage,
     get_storage_backend,
-    get_storage_category_for_resource,
 )
-from core.files.storage.factory import process_state
-from core.infra.exceptions import StorageError
+from core.workspace.files.storage.factory import process_state
+from core.workspace.files.storage.s3 import S3StorageBackend
 
 
 @pytest.fixture
@@ -76,12 +75,6 @@ def test_storage_key_layout_and_filename(filename):
     ).split("/")
     assert parts[:-1] == ["prod", "artifacts", "u", "chat"]
     assert ".." not in parts[-1] and not set("()[] ") & set(parts[-1])
-
-
-def test_category_mapping():
-    kinds = ("artifact", "kb_document", "upload", "unknown")
-    categories = [get_storage_category_for_resource(kind) for kind in kinds]
-    assert categories == ["artifacts", "kb_documents", "uploads", "uploads"]
 
 
 def test_factory_selects_backend_by_storage_type(local, monkeypatch, s3_client):

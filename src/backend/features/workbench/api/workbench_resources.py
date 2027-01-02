@@ -1,10 +1,10 @@
 """Authenticated application resource routes; shared tickets/stream remain reusable."""
 
-from core.auth.backend import UserContext, require_auth
-from core.db.threads import run_in_session
-from core.infra.responses import success_response
-from core.harness.registry.resource_owners import resource_owner
-from core.capabilities.plugins.resources import service
+from core.foundation.auth.backend import UserContext, require_auth
+from core.foundation.db.threads import run_in_session
+from core.foundation.infra.responses import success_response
+from core.foundation.harness.registry.resource_owners import resource_owner
+from core.capabilities.plugin_resources.workers import service
 from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -26,7 +26,7 @@ def _owned(db, user_id, key, instance_id, resource_id, *, allow_closed=False):
     return service.detached(db, row)
 
 def _commandable(db, user_id, key, instance_id, resource_id):
-    from core.capabilities.plugins.resources.owners import resolve_installation
+    from core.capabilities.plugin_resources.owners import resolve_installation
     from features.workbench.ui.contract import find_module
     row = resource_owner().owned(db, user_id, key, instance_id, resource_id)
     selected = resolve_installation(db, row, row.user_id)

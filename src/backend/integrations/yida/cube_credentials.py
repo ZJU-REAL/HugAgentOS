@@ -12,9 +12,9 @@ from pathlib import Path, PurePosixPath
 from tempfile import NamedTemporaryFile
 from uuid import uuid4
 
-from core.infra.file_lock import LockTimeout, locked
-from core.sandbox.errors import SandboxError
-from core.sandbox.workspace.identity import safe_user_id
+from core.foundation.infra.host_os.file_lock import LockTimeout, locked
+from core.workspace.sandbox.errors import SandboxError
+from core.workspace.sandbox.path_rules.paths import safe_user_id
 from integrations.cli_connection.cube_credentials import BaseCubeCredentials, pack_tar_b64
 from integrations.yida.constants import YIDA_AUTH_SUBDIR, YIDA_WORKSPACE_MOUNT
 from integrations.yida.storage import yida_workspace_dir

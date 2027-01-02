@@ -6,8 +6,8 @@ import asyncio
 import logging
 from contextlib import suppress
 
-from core.config.settings import settings
-from core.db.threads import run_in_session
+from core.foundation.config.settings import settings
+from core.foundation.db.threads import run_in_session
 from features.marketplace.models import McpMarketItem, McpMarketVersion
 from features.marketplace.mcp_revalidation import revalidate_market_item, suspended_by_check
 from sqlalchemy import or_

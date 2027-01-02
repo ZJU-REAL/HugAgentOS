@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from core.infra.time import utc_now
+from core.foundation.infra.time import utc_now
 from features.marketplace.models import MarketplaceListingState
 from sqlalchemy.orm import Session
 

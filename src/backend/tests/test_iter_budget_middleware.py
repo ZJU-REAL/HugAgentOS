@@ -3,11 +3,11 @@
 from types import SimpleNamespace
 
 import pytest
+from core.agent.context.additions.reasoning_hooks import IterationBudgetHook
+from core.agent.loop.hooks.context_hook_adapter import append_hook_context
 from core.evolution.profiles import agent_profile
 from core.evolution.profiles.agent_profile import UNBOUNDED_REACT_TURNS
-from core.harness.hooks import HookStage, Invocation
-from core.llm.context.reasoning_hooks import IterationBudgetHook
-from core.llm.runtime.context_hook_adapter import append_hook_context
+from core.foundation.harness.hooks import HookStage, Invocation
 
 
 def _patch(policy, max_iters, cur_iter, reply_id="r1", tool_choice=None):

@@ -11,9 +11,9 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 import features.knowledge.edition as kb_edition
-from core.db.prompt_pool_upgrade import create_prompt_pool_tables
-from core.db.models import AdminPromptPart, ContentBlock
-from core.llm import prompt_storage as pvs
+from core.foundation.db.upgrades.prompt_pool_upgrade import create_prompt_pool_tables
+from core.foundation.db.models import AdminPromptPart, ContentBlock
+from core.agent.prompt_pool import storage as pvs
 from features.knowledge.models import KBSpace
 from prompts import kb_lite_section, prompt_runtime
 from prompts.prompt_config import PromptConfig, SystemPromptConfig
@@ -107,7 +107,7 @@ def test_prompt_cache_is_keyed_by_the_rendered_section(local_db, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_factory_renders_the_section_off_the_event_loop(monkeypatch):
-    from core.llm.factory import assembly
+    from core.agent.assembly import build as assembly
 
     loop_thread = threading.get_ident()
     seen = {}
@@ -134,7 +134,7 @@ async def test_factory_renders_the_section_off_the_event_loop(monkeypatch):
 async def test_factory_section_failure_is_consumed_when_assembly_aborts(monkeypatch):
     import gc
 
-    from core.llm.factory import assembly
+    from core.agent.assembly import build as assembly
 
     def build(_ids):
         raise RuntimeError("boom")

@@ -5,9 +5,9 @@ from __future__ import annotations
 import httpx
 import pytest
 
-import core.sandbox.providers.edition as edition
-from core.sandbox import ProcessRequest, SandboxConnectError, SandboxError, get_sandbox_provider
-from core.sandbox.oslayer import SandboxLaunch
+import core.workspace.sandbox.providers.edition as edition
+from core.workspace.sandbox import ProcessRequest, SandboxConnectError, SandboxError, get_sandbox_provider
+from core.workspace.sandbox.oslayer import SandboxLaunch
 from tests.sandbox.provider_test_support import _reload_settings_and_factory
 
 pytestmark = pytest.mark.usefixtures("provider_database")
@@ -19,7 +19,7 @@ class _RunnerApi:
     def __init__(self, monkeypatch, answer):
         self.calls, self.answer = [], answer
         monkeypatch.setattr(
-            "core.sandbox.providers.script_runner.provider.httpx.AsyncClient", lambda **_: self
+            "core.workspace.sandbox.providers.script_runner.httpx.AsyncClient", lambda **_: self
         )
 
     async def __aenter__(self):
@@ -132,7 +132,7 @@ def test_explicit_opensandbox_does_not_fall_back_on_missing_dependency(monkeypat
 
 async def test_cloud_file_operations_require_direct_mount_provider(monkeypatch):
     factory = _reload_settings_and_factory(monkeypatch, SANDBOX_PROVIDER="script_runner", DEPLOY_PROFILE="team")
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: False)
+    monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: False)
     provider = factory.get_sandbox_provider()
     with pytest.raises(SandboxError, match="OpenSandbox"):
         await provider.put_file("chat-1", "/workspace/report.txt", b"data", user_id="user-1")

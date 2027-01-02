@@ -77,7 +77,7 @@ def test_inbound_gate_routes_bystander_messages(db_session, monkeypatch):
         raise AssertionError("旁听消息不得触发 agent run")
 
     monkeypatch.setattr(inbound, "get_adapter", lambda ct: _FakeAdapter())
-    monkeypatch.setattr("core.chat.runtime.admission.start_run", _boom, raising=False)
+    monkeypatch.setattr("core.chat.worker.launch.start_run", _boom, raising=False)
 
     msg = _inbound("oc_g1", "group", text="今天几点开会", mid="mo1", sender_name="张三")
     repo.update(chan_id, {"group_listen_mode": "observe_all"})
@@ -166,7 +166,7 @@ def test_dingtalk_download_resource_two_hop(monkeypatch):
 
 def test_channel_read_attachment_fetches_and_stores(db_session, monkeypatch):
     _, session = _observe_file_session(db_session, raw={"lark_message_id": "om_f"})
-    monkeypatch.setattr("core.db.engine.SessionLocal", lambda: db_session)
+    monkeypatch.setattr("core.foundation.db.engine.SessionLocal", lambda: db_session)
     seen = {}
 
     class _Ad:
@@ -183,7 +183,7 @@ def test_channel_read_attachment_fetches_and_stores(db_session, monkeypatch):
 
 def test_channel_read_attachment_rejects_unknown_and_foreign(db_session, monkeypatch):
     _, session = _observe_file_session(db_session, name="a.xlsx")
-    monkeypatch.setattr("core.db.engine.SessionLocal", lambda: db_session)
+    monkeypatch.setattr("core.foundation.db.engine.SessionLocal", lambda: db_session)
 
     tool = _reg_channel_tool(str(session.user_id), session.chat_id)
     assert "不能为空" in _tool_json(asyncio.run(tool("  ")))["error"]
@@ -203,13 +203,13 @@ def test_inbound_channel_origin_carries_channel_type(db_session, monkeypatch):
         async def send_text(self, *a, **k): return SendResult.ok("x")
         async def send_placeholder(self, *a, **k): return SendResult.ok("ph")
 
-    async def _fake_start_run(**kwargs):
-        captured.update(kwargs.get("context") or {})
+    async def _fake_start_run(_run, turn_input):
+        captured.update(turn_input.context)
         raise RuntimeError("stop here — 只验证 context 组装")
 
     monkeypatch.setattr(inbound, "get_adapter", lambda ct: _Ad())
     monkeypatch.setattr("core.chat.context.collect_historical_attachments", lambda *a, **k: [])
-    monkeypatch.setattr("core.chat.runtime.admission.start_run", _fake_start_run)
+    monkeypatch.setattr("core.chat.worker.launch.start_run", _fake_start_run)
 
     asyncio.run(inbound.process_inbound(_inbound("oc_g1", "group", text="帮我看看群里发的文件", mid="mco1")))
     origin = captured.get("channel_origin") or {}

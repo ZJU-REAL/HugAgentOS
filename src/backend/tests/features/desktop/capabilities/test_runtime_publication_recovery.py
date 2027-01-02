@@ -8,9 +8,9 @@ import pytest
 
 from core.capabilities.manifest_protocol import skill_content_hash
 from core.capabilities.reference import profile_id
-from core.db.models import UserShadow
-from core.harness.capability_errors import IntegrityFailed, PackageMissing
-from core.sandbox.runner import server
+from core.foundation.db.models import UserShadow
+from core.foundation.harness.capability_errors import IntegrityFailed, PackageMissing
+from core.workspace.sandbox.runner import server
 from features.desktop.bridge import client as bridge_client, gateway as bridge_gateway, identity as bridge_identity, skills as cloud_skills
 from features.desktop.capabilities import (
     connectors,
@@ -42,7 +42,7 @@ async def test_concurrent_runs_in_same_chat_cannot_repoint_running_script(
     durable_index, caps_root, tmp_path, monkeypatch, isolated_local_skills
 ):
     monkeypatch.setenv("DEPLOY_PROFILE", "local")
-    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path / "workspace"))
+    monkeypatch.setattr("core.workspace.sandbox.path_rules.paths.WORKSPACE", str(tmp_path / "workspace"))
     publish_local_skill("example", body="v1", owner=None)
     old = runtime.prepare("concurrent-old", "u", skill_ids=["example"])
     publish_local_skill("example", body="v2", owner=None)

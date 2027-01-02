@@ -5,23 +5,28 @@ from __future__ import annotations
 import logging
 from typing import Dict, List, Optional
 
-from core.auth.backend import UserContext, get_current_user
-from core.auth.capabilities import can_manage_owned, resolve_user_capabilities
-from core.auth.constants import OWN_FLAG
-from core.capabilities.mcp import oauth as mcp_oauth, oauth_client, private_servers
-from core.capabilities.mcp.management import probe_mcp_connectivity, refresh_mcp_caches, validate_remote_mcp_url
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.auth.capabilities import can_manage_owned, resolve_user_capabilities
+from core.foundation.auth.constants import OWN_FLAG
+from core.capabilities.mcp import private_servers
+from core.capabilities.mcp.oauth import install_flow as mcp_oauth
+from core.capabilities.mcp.oauth import client_identity
+from core.capabilities.mcp.cache_refresh import refresh_mcp_caches
+from core.capabilities.mcp.probe import probe_mcp_connectivity
+from core.capabilities.mcp.network import validate_remote_mcp_url
+from core.capabilities.skills.cache_refresh import refresh_after_commit
 from core.capabilities.skills.management import (
     build_skill_content, extract_instructions, extract_mcp_server_ids,
-    parse_and_upsert_skill_zip, refresh_skill_caches, resolve_mcp_bindings, resolve_ontology_workflows,
+    parse_and_upsert_skill_zip, resolve_mcp_bindings, resolve_ontology_workflows,
 )
 from core.capabilities.skills.store import write as skill_store
-from core.config.settings import settings
-from core.db.engine import get_db
-from core.db.models import AdminMcpServer, AdminSkill
-from core.db.threads import run_in_session
-from core.harness.registry.run_capabilities import has_run_capabilities
-from core.infra.exceptions import AccessDeniedError, BadRequestError, ResourceNotFoundError
-from core.infra.responses import created_response, success_response
+from core.foundation.config.settings import settings
+from core.foundation.db.engine import get_db
+from core.foundation.db.models import AdminMcpServer, AdminSkill
+from core.foundation.db.threads import run_in_session
+from core.foundation.harness.registry.run_capabilities import has_run_capabilities
+from core.foundation.infra.exceptions import AccessDeniedError, BadRequestError, ResourceNotFoundError
+from core.foundation.infra.responses import created_response, success_response
 from fastapi import APIRouter, Depends, File, Request, UploadFile
 from features.desktop.local.skills import editor as local_editor
 from pydantic import BaseModel, Field, field_validator
@@ -106,7 +111,7 @@ async def start_my_mcp_oauth(
             "headers": dict(body.headers or {}), "icon": body.icon,
             "scopes": [s.strip() for s in body.scopes if s.strip()],
         },
-        api_base=oauth_client.public_api_base(request),
+        api_base=client_identity.public_api_base(request),
         client_id=body.client_id, client_secret=body.client_secret,
     ))
 
@@ -277,7 +282,7 @@ def set_my_skill_icon(
     from core.capabilities.skills.icons import set_skill_icon
 
     icon = set_skill_icon(db, skill_id, body.icon)
-    refresh_skill_caches()
+    refresh_after_commit()
     return success_response(data={"id": skill_id, "icon": icon})
 
 

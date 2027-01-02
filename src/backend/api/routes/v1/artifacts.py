@@ -6,16 +6,16 @@ import re
 import threading
 from typing import Dict, List, Optional
 
-from core.auth.backend import UserContext, get_current_user
-from core.db.constants import DEFAULT_PAGE_SIZE
-from core.db.engine import SessionLocal, get_db
-from core.db.models import ChatMessage, ChatSession, UserShadow
-from core.db.repository import ArtifactRepository
-from core.db.threads import run_in_session
-from core.files.artifacts.backfill import backfill_artifacts_from_messages as _backfill_artifacts_from_messages
-from core.files.edition import artifact_list_scope, extend_artifact_item
-from core.infra.responses import error_response, success_response
-from core.infra.time import utc_now
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.db.constants import DEFAULT_PAGE_SIZE
+from core.foundation.db.engine import SessionLocal, get_db
+from core.foundation.db.models import ChatMessage, ChatSession, UserShadow
+from core.foundation.db.repository.artifact import ArtifactFilter, ArtifactRepository
+from core.foundation.db.threads import run_in_session
+from core.workspace.files.artifacts.backfill import backfill_artifacts_from_messages as _backfill_artifacts_from_messages
+from core.workspace.files.edition import artifact_list_scope, extend_artifact_item
+from core.foundation.infra.responses import error_response, success_response
+from core.foundation.infra.time import utc_now
 from fastapi import APIRouter, Depends, Query
 from features.knowledge.models import KBDocument, KBSpace
 from features.knowledge.service import KBService
@@ -39,7 +39,7 @@ def _backfill_already_done(db: Session, user_id: str) -> bool:
 
 
 def _mark_backfill_done(db: Session, user_id: str) -> None:
-    from core.auth.users import UserService
+    from core.foundation.auth.accounts.users import UserService
 
     UserService(db).update_user_metadata(user_id, {_BACKFILL_MARKER: utc_now().isoformat()})
 
@@ -154,10 +154,13 @@ def _artifact_page(
     mime_prefix = "image/" if type == "image" else ("document" if type == "document" else None)
     personal_only = scope != "all"
     rows, total = ArtifactRepository(db).list_by_user_with_chat(
-        user_id=uid, mime_prefix=mime_prefix, keyword=keyword,
-        source_kind=source_kind if source_kind in ("user_upload", "ai_generated") else None,
-        page=page, page_size=page_size, personal_only=personal_only,
-        folder_id=folder_id if personal_only else None,
+        uid,
+        ArtifactFilter(
+            mime_prefix=mime_prefix, keyword=keyword,
+            source_kind=source_kind if source_kind in ("user_upload", "ai_generated") else None,
+            personal_only=personal_only, folder_id=folder_id if personal_only else None,
+        ),
+        page=page, page_size=page_size,
     )
     kb_usage = _collect_artifact_kb_usage(db, uid, [r["artifact"].artifact_id for r in rows])
     items = []

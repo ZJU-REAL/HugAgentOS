@@ -2,7 +2,7 @@
 
 import base64
 
-from core.llm.runtime import tool_media_store
+from core.agent.context import tool_media_store
 
 
 def test_every_stored_image_is_restored_when_together_they_exceed_the_cache(monkeypatch):

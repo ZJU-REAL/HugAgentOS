@@ -12,7 +12,7 @@ import json
 
 from sqlalchemy import select
 
-from core.db.engine import SessionLocal
+from core.foundation.db.engine import SessionLocal
 from personal_agent.conversation.router import context, scheduler
 from personal_agent.conversation.router.kinds import Grants
 from personal_agent.conversation.router.triggers import Trigger
@@ -24,7 +24,7 @@ MAX_ABSORBED = 20
 
 
 def render(messages, *, interrupted):
-    """The injected text for the inputs one boundary took (see core.chat.steer_hook.render_steer)."""
+    """The injected text for the inputs one boundary took (see core.chat.steering.hook.render_steer)."""
     return ("[回复前，同一会话又收到了新的输入（按到达顺序编号，编号接着本轮之前的输入）]\n" + "\n\n".join(messages)
         + "\n请把这些输入和本轮之前的输入一起考虑：已经发出的工具调用照常完成；接下来写的内容会作为新的一段回复显示在这些输入之后。")
 
@@ -38,7 +38,7 @@ class FrontSteering:
         self.absorbed = 0
 
     def hook(self):
-        from core.chat.steer_hook import SteeringHook
+        from core.chat.steering.hook import SteeringHook
         return SteeringHook(self.take, self.acknowledge, interrupt_tools=False, take_batch=True, render=render)
 
     async def take(self, run_id=None):
@@ -93,7 +93,7 @@ class FrontSteering:
         return added
 
     def claim_in(self, db, idents):
-        from core.db.models import ChatMessage
+        from core.foundation.db.models import ChatMessage
         from personal_agent.conversation.router.turn import owned
         turn = self.turn
         owned(db, turn, lock=True)

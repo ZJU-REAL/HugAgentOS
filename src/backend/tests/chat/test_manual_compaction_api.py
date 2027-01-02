@@ -8,12 +8,12 @@ import httpx
 import pytest
 from api.middleware.error_handler import setup_error_handlers
 from api.routes.v1 import chats
-from core.auth.backend import UserContext, get_current_user
+from core.agent.context import compaction as C
 from core.chat.compaction import service as S
 from core.chat.service import ChatService
-from core.config import settings as config_settings
-from core.db.models import ChatRun, ChatSession
-from core.llm.context import compaction as C
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.config import settings as config_settings
+from core.foundation.db.models import ChatRun, ChatSession
 from fastapi import FastAPI
 from sqlalchemy.orm import sessionmaker
 from tests.db_support import share_factory
@@ -57,7 +57,7 @@ def _summary(monkeypatch, text: str = "the summary"):
         calls.append(history)
         return text
 
-    monkeypatch.setattr("core.chat.compaction.summary._summarize", fake_summarize)
+    monkeypatch.setattr("core.chat.compaction.summary.summarize", fake_summarize)
     return calls
 
 
@@ -92,7 +92,7 @@ async def test_compact_publishes_checkpoint_used_by_next_turn(svc, monkeypatch):
     assert checkpoint is not None
     assert checkpoint.extra_data["notice_pending"] is True
     # The next turn loads the replacement history, not the raw rows.
-    history = S._load_history(svc, CHAT_ID, repair=False)
+    history = S.load_history(svc, CHAT_ID, repair=False)
     assert C.is_summary_message(str(history[0]["content"]))
     assert "the summary" in str(history[0]["content"])
     assert "second answer" in str(history[-1]["content"])
@@ -126,7 +126,7 @@ async def test_compact_command_turns_are_not_conversation(svc, monkeypatch):
     assert again.json()["data"]["compacted"] is False
     assert len(calls) == 1
     svc.db.expire_all()
-    history = S._load_history(svc, CHAT_ID, repair=False)
+    history = S.load_history(svc, CHAT_ID, repair=False)
     assert len(history) == 1 and C.is_summary_message(str(history[0]["content"]))
 
     # A real turn after the summary is new conversation: summary and turn go in.
@@ -184,12 +184,12 @@ async def test_other_users_chat_is_not_found(svc, monkeypatch):
 async def test_compact_conflicts_with_a_running_compactor(svc, monkeypatch):
     from datetime import timedelta
 
-    from core.infra.time import utc_now
+    from core.foundation.infra.time import utc_now
 
     _conversation(svc)
     _keep_recent(monkeypatch, 10)
     calls = _summary(monkeypatch)
-    state = svc._ensure_compaction_state(CHAT_ID)
+    state = svc.ensure_compaction_state(CHAT_ID)
     state.lease_owner = "compactor:other"
     state.lease_expires_at = utc_now() + timedelta(minutes=5)
     svc.db.commit()

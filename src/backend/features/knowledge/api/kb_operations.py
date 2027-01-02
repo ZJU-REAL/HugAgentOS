@@ -7,12 +7,12 @@ import json
 import logging
 from typing import Optional
 
-from core.config.environment import deployment_environment
-from core.db.paging import apply_page
-from core.files.content.file_validation import validate_kb_file
-from core.files.storage import generate_storage_key, get_storage
-from core.infra.exceptions import AccessDeniedError, BadRequestError, FileTooLargeError, ResourceNotFoundError, ServiceUnavailableError, StorageError
-from core.infra.responses import created_response, paginated_response, success_response
+from core.foundation.config.environment import deployment_environment
+from core.foundation.db.paging import apply_page
+from core.workspace.files.content.file_validation import validate_kb_file
+from core.workspace.files.storage import generate_storage_key, get_storage
+from core.foundation.infra.exceptions import AccessDeniedError, BadRequestError, FileTooLargeError, ResourceNotFoundError, ServiceUnavailableError, StorageError
+from core.foundation.infra.responses import created_response, paginated_response, success_response
 from fastapi import UploadFile
 from fastapi.concurrency import run_in_threadpool
 from features.knowledge import index_queue
@@ -118,7 +118,7 @@ async def preview_chunks_response(
     from features.knowledge.parser_tokens import count_tokens as _count_tokens
     embed_fn = None
     if chunk_method == "embedding_semantic":
-        from core.models.embedding import embed_batch
+        from core.models.retrieval.embedding import embed_batch
         embed_fn = embed_batch
     parent_chunks, _ = await run_in_threadpool(
         parse_and_chunk_rich,

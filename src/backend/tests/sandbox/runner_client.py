@@ -3,7 +3,7 @@
 import asyncio
 from types import SimpleNamespace
 import httpx
-from core.sandbox.runner import server
+from core.workspace.sandbox.runner import server
 
 
 async def run_runner(request):
@@ -38,8 +38,8 @@ async def run_spawn(cmd, stdin_data, timeout, cwd, sandbox_launch=None):
     """Exercise the native spawn boundary with the managed lifetime controller."""
     import tempfile
     from pathlib import Path
-    from core.sandbox.runner.process_api import LocalHandle
-    from core.sandbox.processes.sessions import ProcessSessions
+    from core.workspace.sandbox.runner.process_api import LocalHandle
+    from core.workspace.sandbox.processes.sessions import ProcessSessions
 
     sessions = ProcessSessions()
 

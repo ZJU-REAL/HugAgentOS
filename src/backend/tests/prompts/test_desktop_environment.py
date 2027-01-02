@@ -1,5 +1,5 @@
 """Desktop environment facts must match the runner and stay out of cloud prompts."""
-from core.llm import prompt_versions as prompt_versions_module
+from core.agent.prompt_pool import versions as prompt_versions_module
 
 import xml.etree.ElementTree as ET
 import pytest
@@ -34,8 +34,8 @@ def isolated_prompt_sources(monkeypatch, tmp_path):
 
 def test_environment_uses_bound_project_cwd(monkeypatch, tmp_path):
     root = str(tmp_path.resolve() / "A & B")
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: True)
-    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path))
+    monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: True)
+    monkeypatch.setattr("core.workspace.sandbox.path_rules.paths.WORKSPACE", str(tmp_path))
     ctx = {
         "chat_id": "display",
         "sandbox_session_id": "actual",
@@ -67,9 +67,9 @@ def test_environment_refreshes_date_permissions_and_workspace_without_stale_cach
 ):
     from features.desktop.local import grants as grants
 
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: True)
+    monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: True)
     monkeypatch.setattr(grants, "_data_dir", lambda: tmp_path)
-    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path / "work"))
+    monkeypatch.setattr("core.workspace.sandbox.path_rules.paths.WORKSPACE", str(tmp_path / "work"))
     ctx = {"chat_id": "same", "approval_mode": "ask", "now": "2030-01-02"}
     first = build_system_prompt(PromptConfig(), ctx)
     grants.add_grant(str(tmp_path / "read & only"), "read")
@@ -81,12 +81,12 @@ def test_environment_refreshes_date_permissions_and_workspace_without_stale_cach
     assert "<current_date>2030-01-03</current_date>" in second
     assert 'mode="read"' in second and "read &amp; only" in second
     assert "desktop_environment" not in ctx
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: False)
+    monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: False)
     assert "<environment_context>" not in build_system_prompt(PromptConfig(), ctx)
 
 
 def test_cloud_delivery_rules_are_preserved(monkeypatch):
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: False)
+    monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: False)
     prompt = build_system_prompt(PromptConfig(), {"chat_id": "cloud-delivery"})
     assert "没 pin = 用户看不到" in prompt
     assert "可直接在对话区下载" in prompt
@@ -101,14 +101,14 @@ def test_real_factory_modes_and_subagents_receive_environment(tmp_path):
     script = r"""
 import asyncio
 from types import SimpleNamespace
-import core.db.models
-from core.db.engine import Base, engine
-from core.llm import factory as agent_factory
-from core.harness.registry import load_models
+import core.foundation.db.models
+from core.foundation.db.engine import Base, engine
+from core.agent import assembly as agent_factory
+from core.foundation.harness.registry import load_models
 from features import register_product_tools, register_run_capabilities
 from features.installed import INSTALLED_FEATURES
-import core.capabilities.skills.loader as skill_loader
-from core.config import local_mode
+import core.capabilities.skills.loading.loader as skill_loader
+from core.foundation.config import local_mode
 register_product_tools()
 register_run_capabilities()
 load_models(INSTALLED_FEATURES)
@@ -124,8 +124,8 @@ async def main():
         agent_id="test-agent", system_prompt="Answer clearly", name="Test", description="Test",
         tools=[], skills=[], model_config={}, extra_data={},
     )}):
-        agent, clients = await agent_factory.create_agent_executor(
-            disable_tools=True, max_iters=1, chat_id="test-context", approval_mode="full", **extra)
+        agent, clients = await agent_factory.create_agent_executor(agent_factory.AgentRequest(
+            disable_tools=True, max_iters=1, chat_id="test-context", approval_mode="full", **extra))
         text = agent._jx_compaction_system_prompt
         assert text.count("<environment_context>") == 1, text
         assert '<permission_profile type="full">' in text
@@ -133,8 +133,8 @@ async def main():
         for client in clients: await client.close()
     from prompts.desktop_templates import desktop_version
     with desktop_version({"parts": [{"part_id": "guidance", "content": "UNIQUE_GUIDANCE"}]}):
-        agent, clients = await agent_factory.create_agent_executor(
-            disable_tools=True, max_iters=1, chat_id="disabled-env", approval_mode="full")
+        agent, clients = await agent_factory.create_agent_executor(agent_factory.AgentRequest(
+            disable_tools=True, max_iters=1, chat_id="disabled-env", approval_mode="full"))
         assert agent._jx_compaction_system_prompt.count("UNIQUE_GUIDANCE") == 1
         for client in clients: await client.close()
 asyncio.run(main())
@@ -158,7 +158,7 @@ asyncio.run(main())
 
 @pytest.mark.parametrize("system", ["Darwin", "Linux", "Windows"])
 def test_windows_guidance_is_only_shown_on_windows(monkeypatch, system):
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: True)
+    monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: True)
     monkeypatch.setattr("prompts.desktop_workspace.platform.system", lambda: system)
     prompt = build_system_prompt(PromptConfig(), {"chat_id": "platform-guidance"})
     assert f"<os>{system}</os>" in prompt and "<shell>bash</shell>" in prompt

@@ -7,9 +7,9 @@ import logging
 import re
 from typing import Any, Dict, List, Optional
 import httpx
-from integrations.http_client import tls_context
+from core.foundation.infra.network.outbound_http import tls_context
 from integrations.channels.protocol import HistoryItem, InboundMsg
-from core.config.settings import settings
+from core.foundation.config.settings import settings
 logger = logging.getLogger(__name__)
 _MENTION_RE = re.compile(r"@_user_\d+")
 

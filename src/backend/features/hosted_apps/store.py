@@ -51,8 +51,8 @@ application_sources = Table(
 
 @lru_cache(maxsize=1)
 def application_engine() -> Engine:
-    from core.config.settings import settings
-    from core.db.engine import DATABASE_URL, apply_sqlite_concurrency_pragmas, thread_budget
+    from core.foundation.config.settings import settings
+    from core.foundation.db.engine import DATABASE_URL, apply_sqlite_concurrency_pragmas, thread_budget
     from features.hosted_apps.config import application_hosting_settings
     from sqlalchemy.engine import make_url
 
@@ -71,7 +71,7 @@ def application_engine() -> Engine:
     options = {}
     if target.get_backend_name() == "postgresql":
         # Bounded waits and room for every request thread, as for the platform database (see
-        # core.db.engine). Few connections are kept: they are extra ones on the same server.
+        # core.foundation.db.engine). Few connections are kept: they are extra ones on the same server.
         budget = thread_budget()
         options = {
             "pool_size": 5,
@@ -102,7 +102,7 @@ def initialize_store(engine: Engine) -> None:
 
 
 def initialize_local_store() -> None:
-    from core.config.settings import settings
+    from core.foundation.config.settings import settings
     from features.desktop.auth.bridge import bridge_enabled
     from features.hosted_apps.config import application_hosting_settings
     if not settings.deploy.is_local or bridge_enabled() or application_hosting_settings.database_url:

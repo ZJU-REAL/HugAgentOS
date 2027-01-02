@@ -12,7 +12,10 @@ import json
 import logging
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from core.evolution.evidence.evidence_contract import CapabilityEvidencePackV2
+from core.foundation.db import engine as db_engine
+from core.foundation.db.models.evolution import EvolutionCreditDecision, EvolutionEvidencePack, EvolutionPromotionLink
+from sqlalchemy import inspect
+from core.evolution.evidence.pack import EvidencePack
 from core.evolution.constants import (
     REL_ASSEMBLED_INTO,
     REL_COMPILED_FROM,
@@ -24,7 +27,9 @@ from core.evolution.constants import (
 
 logger = logging.getLogger(__name__)
 
-LINK_RELATIONS = frozenset(
+Edge = Tuple[str, str, str, str, str]
+
+_LINK_RELATIONS = frozenset(
     {
         REL_COMPILED_FROM,
         REL_CONSTRAINED_BY,
@@ -40,43 +45,44 @@ def _digest(*parts: str) -> str:
     return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()
 
 
-def persist_evidence_pack(pack: CapabilityEvidencePackV2) -> str:
-    """Store an immutable pack, one row per content; returns its ``pack_id``."""
-    pack_id = pack.pack_id
+def _insert_once(rows: Sequence[Any], what: str) -> bool:
+    """Store the rows whose content-derived key is new. The ledger must never fail the flow it
+    records, so an error only answers False."""
     try:
-        from core.db.engine import SessionLocal
-        from core.db.models.evolution import EvolutionEvidencePack
-
-        with SessionLocal() as db:
-            if db.get(EvolutionEvidencePack, pack_id) is None:
-                db.add(
-                    EvolutionEvidencePack(
-                        pack_id=pack_id,
-                        schema_version=pack.schema_version,
-                        pack_hash=pack.content_hash(),
-                        scope=pack.candidate_scope,
-                        pack=pack.to_dict(),
-                        support=pack.support,
-                    )
-                )
-                db.commit()
-    except Exception as exc:  # noqa: BLE001 - the ledger must never fail the flow
-        logger.debug("[lineage] evidence pack persist skipped: %s", exc)
-    return pack_id
+        with db_engine.SessionLocal() as db:
+            for row in rows:
+                if db.get(type(row), tuple(inspect(row).mapper.primary_key_from_instance(row))) is None:
+                    db.add(row)
+            db.commit()
+        return True
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("[lineage] %s persist skipped: %s", what, exc)
+        return False
 
 
-def load_evidence_pack(pack_id: str) -> Optional[CapabilityEvidencePackV2]:
+def persist_evidence_pack(pack: EvidencePack) -> str:
+    """Store an immutable pack, one row per content; returns its ``pack_id``."""
+    row = EvolutionEvidencePack(
+        pack_id=pack.pack_id,
+        schema_version=pack.schema_version,
+        pack_hash=pack.content_hash(),
+        scope=pack.candidate_scope,
+        pack=pack.to_dict(),
+        support=pack.support,
+    )
+    _insert_once([row], "evidence pack")
+    return pack.pack_id
+
+
+def load_evidence_pack(pack_id: str) -> Optional[EvidencePack]:
     if not pack_id:
         return None
     try:
-        from core.db.engine import SessionLocal
-        from core.db.models.evolution import EvolutionEvidencePack
-
-        with SessionLocal() as db:
+        with db_engine.SessionLocal() as db:
             row = db.get(EvolutionEvidencePack, pack_id)
             if row is None:
                 return None
-            return CapabilityEvidencePackV2.from_dict(row.pack or {})
+            return EvidencePack.from_dict(row.pack or {})
     except Exception as exc:  # noqa: BLE001
         logger.debug("[lineage] evidence pack load failed: %s", exc)
         return None
@@ -87,95 +93,62 @@ def record_credit_decision(credit: Dict[str, Any], *, episode_id: str = "") -> s
 
     The id is content-derived, so the same verdict recorded twice is one row.
     """
+    identity = ("selected", "verdict", "scores", "features", "assigner_version")
     canonical = json.dumps(
-        {
-            "selected": credit.get("selected"),
-            "verdict": credit.get("verdict"),
-            "scores": credit.get("scores"),
-            "features": credit.get("features"),
-            "assigner_version": credit.get("assigner_version"),
-            "episode_id": episode_id,
-        },
+        {**{key: credit.get(key) for key in identity}, "episode_id": episode_id},
         sort_keys=True,
         ensure_ascii=False,
     )
     decision_id = "cred_" + _digest(canonical)[:24]
-    try:
-        from core.db.engine import SessionLocal
-        from core.db.models.evolution import EvolutionCreditDecision
-
-        with SessionLocal() as db:
-            if db.get(EvolutionCreditDecision, decision_id) is None:
-                db.add(
-                    EvolutionCreditDecision(
-                        decision_id=decision_id,
-                        episode_id=episode_id or None,
-                        selected=str(credit.get("selected") or "no_update"),
-                        verdict=str(credit.get("verdict") or ""),
-                        confidence=float(credit.get("confidence") or 0.0),
-                        scores=credit.get("scores") or {},
-                        features=credit.get("features") or {},
-                        explanation=str(credit.get("explanation") or "")[:2000],
-                        assigner_version=str(credit.get("assigner_version") or ""),
-                    )
-                )
-                db.commit()
-    except Exception as exc:  # noqa: BLE001
-        logger.debug("[lineage] credit decision persist skipped: %s", exc)
+    row = EvolutionCreditDecision(
+        decision_id=decision_id,
+        episode_id=episode_id or None,
+        selected=str(credit.get("selected") or "no_update"),
+        verdict=str(credit.get("verdict") or ""),
+        confidence=float(credit.get("confidence") or 0.0),
+        scores=credit.get("scores") or {},
+        features=credit.get("features") or {},
+        explanation=str(credit.get("explanation") or "")[:2000],
+        assigner_version=str(credit.get("assigner_version") or ""),
+    )
+    _insert_once([row], "credit decision")
     return decision_id
 
 
-def record_links(
-    edges: Sequence[Tuple[str, str, str, str, str]],
-    *,
-    candidate_id: str = "",
-) -> List[str]:
+def record_links(edges: Sequence[Edge], *, candidate_id: str = "") -> List[str]:
     """Write lineage edges ``(source_kind, source_id, relation, target_kind, target_id)``.
 
     Idempotent per edge; unknown relations are refused loudly rather than
     stored, because a lineage graph with free-text edge labels answers nothing.
     """
-    written: List[str] = []
-    try:
-        from core.db.engine import SessionLocal
-        from core.db.models.evolution import EvolutionPromotionLink
-
-        with SessionLocal() as db:
-            for source_kind, source_id, relation, target_kind, target_id in edges:
-                if relation not in LINK_RELATIONS:
-                    logger.warning("[lineage] unknown link relation refused: %s", relation)
-                    continue
-                if not source_id or not target_id:
-                    continue
-                link_id = "plink_" + _digest(
-                    source_kind, source_id, relation, target_kind, target_id
-                )[:24]
-                if db.get(EvolutionPromotionLink, link_id) is None:
-                    db.add(
-                        EvolutionPromotionLink(
-                            link_id=link_id,
-                            source_kind=source_kind,
-                            source_id=source_id,
-                            relation=relation,
-                            target_kind=target_kind,
-                            target_id=target_id,
-                            candidate_id=candidate_id or None,
-                        )
-                    )
-                written.append(link_id)
-            db.commit()
-    except Exception as exc:  # noqa: BLE001
-        logger.debug("[lineage] link persist skipped: %s", exc)
-        return []
-    return written
+    links: Dict[str, EvolutionPromotionLink] = {}
+    for source_kind, source_id, relation, target_kind, target_id in edges:
+        if relation not in _LINK_RELATIONS:
+            logger.warning("[lineage] unknown link relation refused: %s", relation)
+            continue
+        if not source_id or not target_id:
+            continue
+        link_id = (
+            "plink_" + _digest(source_kind, source_id, relation, target_kind, target_id)[:24]
+        )
+        links[link_id] = EvolutionPromotionLink(
+            link_id=link_id,
+            source_kind=source_kind,
+            source_id=source_id,
+            relation=relation,
+            target_kind=target_kind,
+            target_id=target_id,
+            candidate_id=candidate_id or None,
+        )
+    return list(links) if _insert_once(list(links.values()), "link") else []
 
 
 def links_for_skill(
-    pack: CapabilityEvidencePackV2, *, skill_id: str, skill_version: str
-) -> List[Tuple[str, str, str, str, str]]:
+    pack: EvidencePack, *, skill_id: str, skill_version: str
+) -> List[Edge]:
     """The full lineage a materialised skill owes its evidence pack."""
     target = f"{skill_id}@{skill_version}" if skill_version else skill_id
-    edges: List[Tuple[str, str, str, str, str]] = []
+    edges: List[Edge] = []
     for procedure in pack.procedures:
         ref = procedure.get("ref") or {}
         source_id = str(ref.get("external_id") or ref.get("content_hash") or "")

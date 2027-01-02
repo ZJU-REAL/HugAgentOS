@@ -1,6 +1,6 @@
 import pytest
 from api.personal_agents import AgentCreateRequest, AgentUpdateRequest
-from core.auth.users import UserService
+from core.agent.subagents.prompts import build_subagent_prompt_section
 from core.capabilities.agents.builtin import (
     BUILTIN_SUBAGENTS,
     build_builtin_runtime_profile,
@@ -11,8 +11,8 @@ from core.capabilities.agents.builtin import (
     refresh_builtin_subagents,
 )
 from core.capabilities.constants import AGENT_DESCRIPTION_MAX_LENGTH
-from core.db.models import UserShadow
-from core.llm.subagents.tool import build_subagent_prompt_section
+from core.foundation.auth.accounts.users import UserService
+from core.foundation.db.models import UserShadow
 from pydantic import ValidationError
 
 _BUILTIN = ["builtin.explorer", "builtin.worker", "builtin.reviewer"]
@@ -77,7 +77,7 @@ def test_builtin_switch_is_persisted_per_user_and_defaults_to_enabled(db_session
 
 def test_admin_agent_switch_is_per_user_and_leaves_admin_state_alone(db_session):
     from core.capabilities.agents.edition import UserAgentService
-    from core.db.models import UserAgent
+    from core.foundation.db.models import UserAgent
 
     for uid in ("a", "b"):
         db_session.add(UserShadow(user_id=uid, username=uid, extra_data={}))

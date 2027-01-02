@@ -1,5 +1,5 @@
 from features.knowledge.models import KBSpace
-from core.db.models import UserShadow
+from core.foundation.db.models import UserShadow
 from features.knowledge.repository import KBRepository
 from features.knowledge.document_status import summarize_document_statuses
 from tests.features.knowledge.kb_vector_support import kb_document

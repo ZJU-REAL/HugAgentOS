@@ -5,6 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional
 
+from core.models.constants import PROTOCOL_CHAT
+from core.models.thinking.reasoning_effort import validate_reasoning_config
+
 
 @dataclass(frozen=True)
 class ProviderField:
@@ -140,6 +143,20 @@ def serves(provider_id: Optional[str], provider_type: str) -> bool:
     return is_known(provider_id) and provider_type in get_spec(provider_id).supports_types
 
 
+def wants_responses(spec: ProviderSpec, api_protocol: Optional[str]) -> bool:
+    """Whether this endpoint should be driven over ``/responses``.
+
+    The desktop model gateway routes by this too: when the two disagreed, every
+    Responses-protocol model was proxied to ``/chat/completions`` and came back 404.
+
+    Responses is the default: it carries reasoning as a first-class item, so a thinking
+    model's own reasoning can be handed back verbatim. Chat Completions is used only where
+    ``protocol_probe`` found at configuration time that the endpoint does not route
+    ``/responses`` (``extra_config.api_protocol``), never guessed from the vendor name.
+    """
+    return spec.speaks_responses and (api_protocol or "").strip().lower() != PROTOCOL_CHAT
+
+
 def split_provider_extra(spec: ProviderSpec, extra_config: dict) -> dict:
     """Extract this provider's vendor credential fields from extra_config."""
     keys = set(spec.extra_field_keys)
@@ -154,8 +171,6 @@ def validate_payload(provider_id: str, provider_type: str, extra_config: dict) -
     if provider_type not in spec.supports_types:
         return f"{spec.label} 不支持用途 '{provider_type}'（支持：{', '.join(spec.supports_types)}）"
     extra = extra_config or {}
-    from core.models.reasoning_effort import validate_reasoning_config
-
     if error := validate_reasoning_config(extra):
         return error
     if extra.get("reasoning_effort_levels") and spec.engine != "openai":

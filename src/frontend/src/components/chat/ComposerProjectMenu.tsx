@@ -123,7 +123,7 @@ export function ComposerProjectMenu({ state }: { state: ComposerState }) {
     </Dropdown>
     <CreateProjectModal onCreated={(projectId) => {
       const created = useProjectStore.getState().list.find((p) => p.project_id === projectId);
-      state.bindChatProject(currentChatId, projectId, created?.name || t('项目'));
+      state.onPickProject(projectId, created?.name || t('项目'));
     }} />
   </>;
 }

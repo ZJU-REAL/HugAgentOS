@@ -6,7 +6,7 @@ import asyncio
 
 import httpx
 import pytest
-from core.llm.mcp import client as mcp_pool
+from core.agent.mcp import client as mcp_pool
 from mcp.types import CallToolResult, TextContent
 
 from features.desktop.api import desktop_capability_state

@@ -2,7 +2,7 @@
 
 Rendered from the database, not from the journal file: a conversation receipt sits on the
 assistant reply, so the source is the user message(s) it answers and the reply with its
-tool calls and results (core.llm.runtime.model_steps); a task receipt is the task's goal,
+tool calls and results (core.agent.context.model_steps); a task receipt is the task's goal,
 its private conversation and its result. Thinking is never included, each tool result is
 cut to TOOL_RESULT_MAX bytes and the whole text is redacted. The online changes the write
 log recorded for the source are appended so the analyzer can verify them.
@@ -12,7 +12,7 @@ import json
 
 from sqlalchemy import select
 
-from core.db.models import ChatMessage
+from core.foundation.db.models import ChatMessage
 from personal_agent.memory import sources, versions
 from personal_agent.memory.redact import redact
 from personal_agent.constants import FILE_MEMORY_KEY, WRITER_ONLINE
@@ -55,7 +55,7 @@ def _call_input(value):
 
 def assistant_blocks(row, label):
     """The reply as labelled blocks: text, tool calls and tool results in order, no thinking."""
-    from core.llm.runtime.model_steps import assistant_row_replay
+    from core.agent.context.model_steps import assistant_row_replay
     out, names = [], {}
     rows = assistant_row_replay(content=row.content or "", model_steps=row.model_steps, include_context=False)
     for item in rows:

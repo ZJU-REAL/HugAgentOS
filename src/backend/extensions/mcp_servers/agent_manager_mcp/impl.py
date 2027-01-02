@@ -4,21 +4,19 @@
 所有写操作强制 ``owner_type="user"`` + 按 ``user_id`` 归属，绝不落成 admin/team 智能体——
 与 skill-manager 强制 ``make_private=True`` 是同一条原则：自助入口只能产出仅自己可见的资产。
 
-子智能体建好后**下一轮对话即可用**：每轮构建智能体时（``core/llm/factory/``）重新解析可见子智能体
-交给 ``register_subagent_tool``，
+子智能体建好后**下一轮对话即可用**：每轮构建智能体时（``core/agent/assembly/``）重新解析可见子智能体
+交给 ``register_call_subagent``，
 无需重启也无需额外注册。
 """
 
 from __future__ import annotations
-from features.marketplace import agent_catalog
-from features.marketplace import agent_installation
-from features.marketplace import agent_submissions
 
 import logging
 from typing import Any, Dict, List, Optional, Tuple
 
-from extensions.mcp_servers._manager_common import invalidate_user_cache, no_user, require_cap
 from core.capabilities.constants import BUILTIN_AGENT_PREFIX, KIND_AGENT
+from extensions.mcp_servers._manager_common import invalidate_user_cache, no_user, require_cap
+from features.marketplace import agent_catalog, agent_installation, agent_submissions
 
 logger = logging.getLogger(__name__)
 
@@ -29,10 +27,12 @@ _MAX_PROMPT_BYTES = 200 * 1024
 # 绑定类字段一次最多绑多少项，防止模型把整库 id 一股脑塞进来。
 _MAX_BINDINGS = 100
 
+
 def _svc(db):
     from core.capabilities.agents.edition import UserAgentService
 
     return UserAgentService(db)
+
 
 def valid_categories() -> List[str]:
     """子智能体市场的固定分类（**与技能市场的 8 类不同**）。
@@ -43,6 +43,7 @@ def valid_categories() -> List[str]:
     from features.marketplace.constants import AGENT_MARKETPLACE_CATEGORIES
 
     return list(AGENT_MARKETPLACE_CATEGORIES)
+
 
 def _clean_ids(raw: Optional[List[str]], field: str) -> Tuple[Optional[List[str]], Optional[str]]:
     """绑定 id 数组归一化：去空白/去重/保序/限量。返回 (清洗后, 错误信息)。"""
@@ -59,6 +60,7 @@ def _clean_ids(raw: Optional[List[str]], field: str) -> Tuple[Optional[List[str]
     if len(out) > _MAX_BINDINGS:
         return None, f"❌ {field} 一次最多绑 {_MAX_BINDINGS} 项（收到 {len(out)} 项）。"
     return out, None
+
 
 def _binding_updates(
     raw: Dict[str, Optional[List[str]]], *, fill_missing: bool
@@ -78,6 +80,7 @@ def _binding_updates(
         data[field] = cleaned or []
     return data, None
 
+
 def _clean_max_iters(value: Optional[int]) -> Tuple[Optional[int], Optional[str]]:
     """max_iters 校验。None 表示"没传"，返回 (None, None) 让调用方跳过。"""
     if value is None:
@@ -89,6 +92,7 @@ def _clean_max_iters(value: Optional[int]) -> Tuple[Optional[int], Optional[str]
     if not 1 <= mi <= 100:
         return None, "❌ max_iters 取值范围 1–100。"
     return mi, None
+
 
 def _slim(a: Dict[str, Any]) -> Dict[str, Any]:
     """把 service 的完整序列化裁成智能体读得动的摘要（别把 change_history 等整包回吐）。"""
@@ -109,6 +113,7 @@ def _slim(a: Dict[str, Any]) -> Dict[str, Any]:
         "updated_at": a.get("updated_at"),
     }
 
+
 def _my_agents(db, user_id: str) -> List[Dict[str, Any]]:
     """只取"我自己建的/装的"子智能体。
 
@@ -124,7 +129,10 @@ def _my_agents(db, user_id: str) -> List[Dict[str, Any]]:
         and not str(a.get("agent_id") or "").startswith(BUILTIN_AGENT_PREFIX)
     ]
 
-def _resolve_agent(db, user_id: str, ref: str) -> Tuple[Optional[Dict[str, Any]], List[Dict[str, Any]]]:
+
+def _resolve_agent(
+    db, user_id: str, ref: str
+) -> Tuple[Optional[Dict[str, Any]], List[Dict[str, Any]]]:
     """agent_ref → (唯一命中, 候选)。先精确 agent_id，再按名称模糊匹配。仅本人的子智能体。"""
     ref = (ref or "").strip()
     mine = _my_agents(db, user_id)
@@ -137,6 +145,7 @@ def _resolve_agent(db, user_id: str, ref: str) -> Tuple[Optional[Dict[str, Any]]
         return cands[0], []
     return None, cands[:10]
 
+
 def _need_clarify(cands: List[Dict[str, Any]]) -> Dict[str, Any]:
     return {
         "ok": False,
@@ -145,12 +154,12 @@ def _need_clarify(cands: List[Dict[str, Any]]) -> Dict[str, Any]:
         "candidates": [{"agent_id": c.get("agent_id"), "name": c.get("name")} for c in cands],
     }
 
+
 # ── ① 搜索子智能体市场（只读）──────────────────────────────────────────
 def search_agent_market(*, user_id: str, query: str = "", category: str = "") -> Dict[str, Any]:
     if not user_id:
         return no_user()
-    from core.db.engine import SessionLocal
-
+    from core.foundation.db.engine import SessionLocal
 
     q = (query or "").strip().lower()
     cat = (category or "").strip()
@@ -192,6 +201,7 @@ def search_agent_market(*, user_id: str, query: str = "", category: str = "") ->
     )
     return {"ok": True, "count": len(slim), "agents": slim, "message": msg}
 
+
 # ── ② 从市场安装（私有，写）────────────────────────────────────────────
 def install_market_agent(*, user_id: str, slug: str) -> Dict[str, Any]:
     if not user_id:
@@ -199,8 +209,7 @@ def install_market_agent(*, user_id: str, slug: str) -> Dict[str, Any]:
     slug = (slug or "").strip()
     if not slug:
         return {"ok": False, "message": "❌ 请提供要安装的子智能体 slug。"}
-    from core.db.engine import SessionLocal
-
+    from core.foundation.db.engine import SessionLocal
 
     with SessionLocal() as db:
         cap_err = require_cap(db, user_id, "can_install_market_agent", source="agent_manager")
@@ -240,11 +249,12 @@ def install_market_agent(*, user_id: str, slug: str) -> Dict[str, Any]:
         ),
     }
 
+
 # ── ③ 列出可绑能力（只读，创建/修改前必调）──────────────────────────────
 def list_bindable_capabilities(*, user_id: str) -> Dict[str, Any]:
     if not user_id:
         return no_user()
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
 
     with SessionLocal() as db:
         try:
@@ -283,6 +293,7 @@ def list_bindable_capabilities(*, user_id: str) -> Dict[str, Any]:
         ),
     }
 
+
 # ── ④ 从零创建（写）────────────────────────────────────────────────────
 def create_agent(
     *,
@@ -312,7 +323,10 @@ def create_agent(
             "message": "❌ 请提供 system_prompt（这个智能体的行事准则，是它的主体）。写法见 agent-designer 技能。",
         }
     if len(system_prompt.encode("utf-8")) > _MAX_PROMPT_BYTES:
-        return {"ok": False, "message": f"❌ system_prompt 过长（上限 {_MAX_PROMPT_BYTES // 1024}KB）。"}
+        return {
+            "ok": False,
+            "message": f"❌ system_prompt 过长（上限 {_MAX_PROMPT_BYTES // 1024}KB）。",
+        }
 
     data: Dict[str, Any] = {
         "name": name,
@@ -339,7 +353,7 @@ def create_agent(
     if mi is not None:
         data["max_iters"] = mi
 
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
 
     with SessionLocal() as db:
         cap_err = require_cap(db, user_id, "can_add_agent", source="agent_manager")
@@ -365,6 +379,7 @@ def create_agent(
         ),
     }
 
+
 def _friendly_error(action: str, exc: Exception) -> str:
     """把 service 层异常转成人话。"""
     text = str(exc) or exc.__class__.__name__
@@ -375,11 +390,12 @@ def _friendly_error(action: str, exc: Exception) -> str:
         return f"❌ {action}失败：找不到该子智能体（可能已被删除）。"
     return f"❌ {action}失败：{text}"
 
+
 # ── ⑤ 列出我的子智能体（只读）──────────────────────────────────────────
 def list_my_agents(*, user_id: str) -> Dict[str, Any]:
     if not user_id:
         return no_user()
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
 
     with SessionLocal() as db:
         mine = _my_agents(db, user_id)
@@ -390,6 +406,7 @@ def list_my_agents(*, user_id: str) -> Dict[str, Any]:
         else "你还没有自己的子智能体（可用 create_agent 新建，或用 search_agent_market 从市场装一个）。"
     )
     return {"ok": True, "count": len(agents), "agents": agents, "message": msg}
+
 
 # ── ⑥ 修改（字段级部分更新，写）────────────────────────────────────────
 def edit_agent(
@@ -423,13 +440,19 @@ def edit_agent(
     if description is not None:
         v = description.strip()
         if not v:
-            return {"ok": False, "message": "❌ description 不能改成空（它是这个智能体的职责说明）。"}
+            return {
+                "ok": False,
+                "message": "❌ description 不能改成空（它是这个智能体的职责说明）。",
+            }
         data["description"] = v
     if system_prompt is not None:
         if not system_prompt.strip():
             return {"ok": False, "message": "❌ system_prompt 不能改成空（它是这个智能体的主体）。"}
         if len(system_prompt.encode("utf-8")) > _MAX_PROMPT_BYTES:
-            return {"ok": False, "message": f"❌ system_prompt 过长（上限 {_MAX_PROMPT_BYTES // 1024}KB）。"}
+            return {
+                "ok": False,
+                "message": f"❌ system_prompt 过长（上限 {_MAX_PROMPT_BYTES // 1024}KB）。",
+            }
         data["system_prompt"] = system_prompt
     if welcome_message is not None:
         data["welcome_message"] = welcome_message.strip()
@@ -460,11 +483,11 @@ def edit_agent(
             "message": "❌ 没有要改的内容。请至少传一个字段（name/description/system_prompt/skill_ids/mcp_server_ids/plugin_ids/kb_ids/max_iters/is_enabled）。",
         }
 
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
 
     with SessionLocal() as db:
         # 与网页端一致：没有 can_add_agent 也能开关、改名自己的子智能体（如从市场装来的），其余字段要自建权限。
-        from core.capabilities.agents.base import edit_needs_build_permission
+        from core.capabilities.agents.service import edit_needs_build_permission
 
         if edit_needs_build_permission(db, user_id, data):
             return {
@@ -497,6 +520,7 @@ def edit_agent(
         ),
     }
 
+
 # ── ⑦ 删除（写）────────────────────────────────────────────────────────
 def delete_agent(*, user_id: str, agent_ref: str) -> Dict[str, Any]:
     if not user_id:
@@ -504,11 +528,11 @@ def delete_agent(*, user_id: str, agent_ref: str) -> Dict[str, Any]:
     agent_ref = (agent_ref or "").strip()
     if not agent_ref:
         return {"ok": False, "message": "❌ 请提供要删除的子智能体 agent_id 或名字。"}
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
 
     with SessionLocal() as db:
         # 删除自己的子智能体：从市场装过也够，与网页端删除一致（网页端删除不校验能力位）。
-        from core.auth.capabilities import can_manage_owned, resolve_user_capabilities
+        from core.foundation.auth.capabilities import can_manage_owned, resolve_user_capabilities
 
         if not can_manage_owned(resolve_user_capabilities(db, user_id), "agent"):
             return {
@@ -533,6 +557,7 @@ def delete_agent(*, user_id: str, agent_ref: str) -> Dict[str, Any]:
         "message": f"✅ 已删除子智能体「{display}」（agent_id={deleted_id}）。",
     }
 
+
 # ── ⑧ 申请上架市场（写）────────────────────────────────────────────────
 def submit_agent_to_market(
     *, user_id: str, agent_id: str, category: str = "", summary: str = "", note: str = ""
@@ -542,8 +567,7 @@ def submit_agent_to_market(
     agent_id = (agent_id or "").strip()
     if not agent_id:
         return {"ok": False, "message": "❌ 请提供要上架的 agent_id（取自 list_my_agents）。"}
-    from core.db.engine import SessionLocal
-
+    from core.foundation.db.engine import SessionLocal
 
     with SessionLocal() as db:
         cap_err = require_cap(db, user_id, "can_add_agent", source="agent_manager")

@@ -4,9 +4,10 @@ An Input is a task update (``PersonalMessageTask(relation="update")``). It is ha
 the Worker once: steered into its live run, or written as the user message of its next
 activation. ``checkpoint.consumed_message_ids`` lists the updates already handed over.
 """
-from core.llm.context.items import make_text_context_item, session_context_metadata
+from core.agent.context.items import make_text_context_item, session_context_metadata
 from personal_agent.conversation.associations import instruction_messages
-from core.llm.constants import KIND_REMINDER, POLICY_NEVER, SESSION_CONTEXT_META_KEY
+from core.agent.constants import SESSION_CONTEXT_META_KEY
+from core.foundation.harness.constants import KIND_REMINDER, POLICY_NEVER
 
 
 def unread(db, task, consumed=None):

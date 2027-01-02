@@ -12,9 +12,9 @@ import openpyxl
 import pytest
 from pptx import Presentation
 
-from core.files.content.presentation_parser import parse_pptx
-from core.llm.factory.tools.definitions import ToolAssembly
-from core.llm.tools.read_artifact_tool import register_read_artifact
+from core.workspace.files.content.parsers.presentation_parser import parse_pptx
+from core.agent.assembly.tools.definitions import ToolAssembly
+from core.agent.tools.reading.read_artifact_tool import register_read_artifact
 
 
 def _make_two_sheet_xlsx() -> bytes:
@@ -50,11 +50,11 @@ def registered_tool():
 async def _call(func, *, meta=None, patch_meta=False, file_bytes=None, parsed_text=None, **kwargs) -> Dict[str, Any]:
     with ExitStack() as stack:
         if patch_meta or meta is not None:
-            stack.enter_context(patch("core.files.artifacts.reader.load_artifact_meta", return_value=meta))
+            stack.enter_context(patch("core.workspace.files.artifacts.reader.load_artifact_meta", return_value=meta))
         if parsed_text is not None:
-            stack.enter_context(patch("core.files.artifacts.reader.fetch_parsed_text", return_value=parsed_text))
+            stack.enter_context(patch("core.workspace.files.artifacts.reader.fetch_parsed_text", return_value=parsed_text))
         if file_bytes is not None:
-            stack.enter_context(patch("core.files.artifact_bytes.download_artifact_bytes", return_value=file_bytes))
+            stack.enter_context(patch("core.workspace.files.artifact_bytes.download_artifact_bytes", return_value=file_bytes))
         resp = await func(**kwargs)
     block = resp.content[0]
     return json.loads(block["text"] if isinstance(block, dict) else block.text)
@@ -100,3 +100,48 @@ async def test_pptx_default_returns_full_deck_with_slide_count(registered_tool):
 async def test_pptx_with_slide_index_extracts_only_that_slide(registered_tool):
     out = await _call(registered_tool, meta={"filename": "deck.pptx", "mime_type": ""}, file_bytes=_make_three_slide_pptx(), file_id="ua_pptx", slide_index=1, limit=2000)
     assert "World" in out["content"] and "Hello" not in out["content"] and (out["slide_count"], out["slide_index"]) == (3, 1)
+
+
+@pytest.fixture
+def stored(monkeypatch):
+    """A workbook in storage whose downloads are counted; ``stored["key"]`` names its version."""
+    from core.agent.loop.artifact_reads import reset_artifact_read_state
+
+    state = {"key": "k1", "bytes": _make_two_sheet_xlsx(), "downloads": 0}
+
+    def download(*_args, **_kwargs):
+        state["downloads"] += 1
+        return state["bytes"]
+
+    monkeypatch.setattr("core.workspace.files.artifacts.reader.content_identity", lambda _fid: state["key"] and (state["key"], None))
+    monkeypatch.setattr("core.workspace.files.artifact_bytes.download_artifact_bytes", download)
+    reset_artifact_read_state()
+    yield state
+    reset_artifact_read_state()
+
+
+_XLSX = {"filename": "two.xlsx", "mime_type": ""}
+
+
+async def _beta(tool, offset=0):
+    return await _call(tool, meta=_XLSX, file_id="ua_xlsx", sheet_name="Beta", offset=offset, limit=10)
+
+
+async def test_paging_through_a_sheet_downloads_the_file_once(registered_tool, stored):
+    pages = [await _beta(registered_tool, offset) for offset in (0, 10, 20)]
+    assert stored["downloads"] == 1 and all(p["sheet_names"] == ["Alpha", "Beta"] for p in pages)
+    stored["key"] = None  # a file whose version cannot be told is read again every time
+    assert [(await _beta(registered_tool, offset))["content"] for offset in (0, 10, 20)] == [p["content"] for p in pages]
+    assert stored["downloads"] == 4
+
+
+async def test_a_changed_file_is_read_again_within_the_turn(registered_tool, stored):
+    await _beta(registered_tool)
+    workbook = openpyxl.Workbook()
+    workbook.active.title = "Beta"
+    workbook.active.append(["rewritten"])
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    stored.update(key="k2", bytes=buffer.getvalue())
+    out = await _call(registered_tool, meta=_XLSX, file_id="ua_xlsx", sheet_name="Beta", limit=2000)
+    assert "rewritten" in out["content"] and out["sheet_names"] == ["Beta"]

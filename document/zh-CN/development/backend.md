@@ -68,7 +68,7 @@ PYTHONPATH=src/backend python -m pytest src/backend/tests/memory -q
 
 ## Alembic 迁移流程
 
-1. 在 `src/backend/core/db/models/` 改 ORM 模型；
+1. 在 `src/backend/core/foundation/db/models/` 改 ORM 模型；
 2. `make migrate-new msg="add xxx table"` 自动生成迁移（**人工审阅生成结果**，autogenerate 不可全信）；
 3. `make migrate`（或容器内 `alembic upgrade head`）应用；
 4. 若是 **EE 专属表**：把表名加进 `edition_ee/db/edition_tables.py::EE_ONLY_TABLES`（CE 不建 EE 空表，集合内表名有存在性断言）。
@@ -81,19 +81,19 @@ PYTHONPATH=src/backend python -m pytest src/backend/tests/memory -q
 
 ```
 api/routes/v1/*.py   路由层：参数校验、依赖注入、ORM→dict 转换、信封包装
-core/services/*.py   服务层：业务逻辑、权限校验
-core/db/repository/   仓库层：CRUD、软删除过滤（deleted_at IS NULL）
-core/db/models/      ORM 模型
+core/<领域>/、features/<模块>/   服务层：业务逻辑、权限校验
+core/foundation/db/repository/   仓库层：CRUD、软删除过滤（deleted_at IS NULL）
+core/foundation/db/models/      ORM 模型
 ```
 
 **禁止跨层调用**（路由直接摸 ORM 查询属于违例）。Service 构造函数接收 `Session`，内部创建 Repository。
 
 ### 统一响应信封
 
-所有 v1 端点返回 `{ code, message, data, trace_id, timestamp }`，必须用 `core/infra/responses.py` 的工具函数：
+所有 v1 端点返回 `{ code, message, data, trace_id, timestamp }`，必须用 `core/foundation/infra/responses.py` 的工具函数：
 
 ```python
-from core.infra.responses import success_response, created_response, paginated_response
+from core.foundation.infra.responses import success_response, created_response, paginated_response
 
 return success_response(data={"id": item.id})
 return created_response(data=_item_to_dict(item))          # POST 创建配 201
@@ -102,10 +102,10 @@ return paginated_response(items=[...], page=page, page_size=page_size, total_ite
 
 ### 错误处理
 
-**不要在路由里手搓错误响应 / HTTPException**——统一抛 `core/infra/exceptions.py` 的异常，由全局 error_handler 渲染信封：
+**不要在路由里手搓错误响应 / HTTPException**——统一抛 `core/foundation/infra/exceptions.py` 的异常，由全局 error_handler 渲染信封：
 
 ```python
-from core.infra.exceptions import BadRequestError, ResourceNotFoundError
+from core.foundation.infra.exceptions import BadRequestError, ResourceNotFoundError
 
 raise ResourceNotFoundError("chat_session", chat_id)
 raise BadRequestError("参数 name 不能为空")
@@ -159,9 +159,9 @@ EE_ROUTERS: tuple[tuple[str, str, str | None], ...] = (
 每个 MCP 工具是 `mcp` 容器内一个长驻 streamable-http 进程，backend 经 `HttpStatefulClient` 连接：
 
 1. 新建 `src/backend/extensions/mcp_servers/<name>_mcp/`（参考 `internet_search_mcp/`：`server.py` + `_selftest.py`）；
-2. 在 `src/backend/extensions/mcp_servers/_ports.py::PORTS` 分配端口（端口分配是稳定契约，不要复用 / 重排）；`core/config/mcp_config.py::MCP_SERVERS` 会自动据此生成连接配置；
-3. 在 `src/backend/core/config/display_names.py` 补 server / tool 展示名与描述；
-4. 在 `src/backend/core/config/catalog.json` 的 `mcp` 数组加种子条目（`id` / `kind: "mcp_server"` / `name` / `desc` / `enabled` / `config.server`）——catalog 是能力开关的单一真源；
+2. 在 `src/backend/extensions/mcp_servers/_ports.py::PORTS` 分配端口（端口分配是稳定契约，不要复用 / 重排）；`core/foundation/config/mcp_config.py::MCP_SERVERS` 会自动据此生成连接配置；
+3. 在 `src/backend/core/foundation/config/display_names.py` 补 server / tool 展示名与描述；
+4. 在 `src/backend/core/foundation/config/catalog.json` 的 `mcp` 数组加种子条目（`id` / `kind: "mcp_server"` / `name` / `desc` / `enabled` / `config.server`）——catalog 是能力开关的单一真源；
 5. 本地调试：
 
 ```bash
@@ -174,7 +174,7 @@ PYTHONPATH=src/backend python -m extensions.mcp_servers.<name>_mcp._selftest
 
 ## 新增技能（Agent Skill）步骤
 
-技能加载是多源架构（`core/capabilities/skills/config.py`）：内置（`extensions/skills/default/`，always-on）、admin（DB / `/app/storage/admin_skills/`）、用户、项目四个加载源按优先级合并；`extensions/skills/marketplace/` 是安装制技能市场种子，由 marketplace 服务单独扫描，**不在默认加载源内**。
+技能加载是多源架构（`core/capabilities/skills/loading/loader.py`）：内置（`extensions/skills/default/`，always-on）、admin（DB / `/app/storage/admin_skills/`）、用户、项目四个加载源按优先级合并；`extensions/skills/marketplace/` 是安装制技能市场种子，由 marketplace 服务单独扫描，**不在默认加载源内**。
 
 新增**内置技能**：
 
@@ -187,9 +187,9 @@ PYTHONPATH=src/backend python -m extensions.mcp_servers.<name>_mcp._selftest
 
 ## 新功能检查清单
 
-- [ ] ORM 模型 + 索引 + 时间戳（`core/db/models/`），EE 表已加 `EE_ONLY_TABLES`
+- [ ] ORM 模型 + 索引 + 时间戳（`core/foundation/db/models/`），EE 表已加 `EE_ONLY_TABLES`
 - [ ] Repository 过滤软删除；Service 承载业务与权限
-- [ ] 路由用信封响应、异常走 `core/infra/exceptions`
+- [ ] 路由用信封响应、异常走 `core/foundation/infra/exceptions`
 - [ ] 路由已登记 `CE_ROUTERS` / `EE_ROUTERS`（EE 配能力位 + manifest 排除）
 - [ ] alembic 迁移已生成并人工审阅
 - [ ] 测试已写，`make selftest` 通过
@@ -201,13 +201,13 @@ PYTHONPATH=src/backend python -m extensions.mcp_servers.<name>_mcp._selftest
 |---|---|
 | FastAPI 入口 / 注册循环 | `src/backend/api/app.py` |
 | 路由注册表 | `src/backend/api/routes/v1/__init__.py` |
-| 响应信封 | `src/backend/core/infra/responses.py` |
-| 异常体系 | `src/backend/core/infra/exceptions.py` |
+| 响应信封 | `src/backend/core/foundation/infra/responses.py` |
+| 异常体系 | `src/backend/core/foundation/infra/exceptions.py` |
 | 依赖注入 | `src/backend/api/deps.py` |
-| ORM / 建表边界 | `src/backend/core/db/models/`、`src/backend/edition_ee/db/edition_tables.py` |
-| MCP 端口表 / 连接配置 | `src/backend/extensions/mcp_servers/_ports.py`、`src/backend/core/config/mcp_config.py` |
-| 能力目录 | `src/backend/core/config/catalog.json` |
-| 技能加载 | `src/backend/core/capabilities/skills/`（`config.py` / `loader.py` / `registry.py`） |
-| 工作流编排 | `src/backend/core/agent_runtime/runner.py` |
+| ORM / 建表边界 | `src/backend/core/foundation/db/models/`、`src/backend/edition_ee/db/edition_tables.py` |
+| MCP 端口表 / 连接配置 | `src/backend/extensions/mcp_servers/_ports.py`、`src/backend/core/foundation/config/mcp_config.py` |
+| 能力目录 | `src/backend/core/foundation/config/catalog.json` |
+| 技能加载 | `src/backend/core/capabilities/skills/`（`skill_spec.py` / `loading/` / `store/`） |
+| 工作流编排 | `src/backend/core/agent/turn/main_turn.py` |
 
 相关阅读：[前端开发指南](frontend.md) · [API 总览](../api/overview.md) · [MCP 工具](../modules/mcp-tools.md) · [技能系统](../modules/agent-skills.md)

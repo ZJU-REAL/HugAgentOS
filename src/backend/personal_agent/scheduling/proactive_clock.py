@@ -7,7 +7,7 @@ for a while after its time, and idle checks between them."""
 import hashlib
 from datetime import datetime, timedelta
 
-from core.config.personal_agent_settings import personal_agent_settings
+from core.foundation.config.personal_agent_settings import personal_agent_settings
 from personal_agent.scheduling.proactive_state import minutes_of_day
 
 _MAX_IDLE_MINUTES = 720

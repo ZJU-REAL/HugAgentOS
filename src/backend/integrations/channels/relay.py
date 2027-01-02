@@ -14,7 +14,7 @@ from integrations.channels.models import (
     ChannelRelayDelivery,
     DesktopChannelBinding,
 )
-from core.infra.exceptions import AccessDeniedError, BadRequestError
+from core.foundation.infra.exceptions import AccessDeniedError, BadRequestError
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 

@@ -22,7 +22,7 @@ def extract_text_with_assets(
     # Standalone image upload. Without this branch an image falls through to
     # ``_extract_plain_text``, which latin-1 decodes the binary into garbage
     # paragraphs and indexes them — the upload allowlist accepts png/jpg/webp/gif
-    # (``core/files/content/file_validation.py``) so this path is reachable in production.
+    # (``core/workspace/files/content/file_validation.py``) so this path is reachable in production.
     if mt.startswith("image/"):
         return extract_standalone_image(file_bytes, mt, with_assets=with_assets)
     # XLSX — keep built-in handler (file_parser doesn't support spreadsheets)
@@ -35,7 +35,7 @@ def extract_text_with_assets(
     suffix = MIME_TO_SUFFIX.get(mt)
     if suffix:
         try:
-            from core.files.content.file_parser import parse_file
+            from core.workspace.files.content.parsers.file_parser import parse_file
             content = parse_file(file_bytes, f"upload{suffix}")
             if content:
                 return markdown_to_paragraphs(content), []
@@ -67,7 +67,7 @@ def extract_standalone_image(
 def extract_pdf_rich(file_bytes: bytes) -> Optional[tuple[list[dict], list[parser_types.RawAsset]]]:
     """Parse a PDF keeping its figures. Returns None to signal "fall back to text-only"."""
     try:
-        from core.files.content.pdf_parser import parse_pdf_rich
+        from core.workspace.files.content.parsers.pdf_parser import parse_pdf_rich
         result = parse_pdf_rich(file_bytes, "upload.pdf")
     except Exception as exc:
         logger.warning("PDF 富解析失败，退回纯文本解析: %s", exc)

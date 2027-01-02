@@ -5,7 +5,7 @@ id 就被并成一条；结果找不到自己的调用时，补录的那条会�
 而不是伪装成一次正常的零参调用。
 """
 
-from core.chat.tool_log import attach_subagent_step, attach_tool_result, upsert_tool_call
+from core.chat.messages.tool_log import attach_subagent_step, attach_tool_result, upsert_tool_call
 
 
 def test_two_id_less_sub_tools_stay_two_steps():
@@ -75,7 +75,7 @@ def test_arguments_still_backfill_into_the_open_call():
 
 
 def test_attach_subagent_step_reports_whether_it_changed_the_card():
-    from core.chat import tool_log
+    from core.chat.messages import tool_log
 
     log: list = [{"tool_name": "call_subagent", "tool_id": "parent"}]
     assert attach_subagent_step(log, "parent", {"sub_type": "content", "delta": "x"}) is True  # sub_steps opened

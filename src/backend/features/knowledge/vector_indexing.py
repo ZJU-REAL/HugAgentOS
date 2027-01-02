@@ -5,7 +5,7 @@ import json
 import logging
 from typing import Any
 
-from core.models import embedding as vector_embedding
+from core.models.retrieval import embedding as vector_embedding
 from features.knowledge import kb_vector, kb_vector_state, vector_client, vector_fields
 from features.knowledge.constants import TAGS_FIELD_MAX_BYTES, TITLE_FIELD_MAX_BYTES
 

@@ -1,7 +1,7 @@
 """Saved prompts must be visible to already-warm backend workers."""
 
 from __future__ import annotations
-from core.llm import prompt_versions as prompt_versions_module
+from core.agent.prompt_pool import versions as prompt_versions_module
 
 import os
 import subprocess
@@ -11,9 +11,9 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from core.db.prompt_pool_upgrade import create_prompt_pool_tables
-from core.db.models import AdminPromptPart, ContentBlock, SystemConfig
-from core.llm import prompt_storage as pvs
+from core.foundation.db.upgrades.prompt_pool_upgrade import create_prompt_pool_tables
+from core.foundation.db.models import AdminPromptPart, ContentBlock, SystemConfig
+from core.agent.prompt_pool import storage as pvs
 from tests.db_support import share_factory
 
 
@@ -29,9 +29,9 @@ def prompt_db(tmp_path, monkeypatch):
     monkeypatch.setattr(pvs, "SessionLocal", sessions)
     share_factory(monkeypatch, sessions)
     from prompts import prompt_runtime
-    from core.config.store import system_config
+    from core.foundation.config.store import system_config
 
-    monkeypatch.setattr("core.db.system_configuration.SessionLocal", sessions)
+    monkeypatch.setattr("core.foundation.db.repository.system_configuration.SessionLocal", sessions)
     monkeypatch.setattr(system_config.SystemConfigService, "_instance", None)
     prompt_runtime.invalidate_prompt_cache()
     yield url, sessions
@@ -44,8 +44,8 @@ def save_in_other_worker(url, kind, version_id, content):
 import sys
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from core.db import engine as db_engine
-from core.llm import prompt_storage as pvs
+from core.foundation.db import engine as db_engine
+from core.agent.prompt_pool import storage as pvs
 sessions = sessionmaker(bind=create_engine(sys.argv[1]))
 pvs.SessionLocal = sessions
 db_engine.SessionLocal = sessions
@@ -75,7 +75,7 @@ async def test_preview_and_runtime_use_saved_prompts_without_local_invalidation(
     prompt_db, monkeypatch
 ):
     from api.routes.v1.prompt_management import desktop_preview, DesktopPreviewRequest
-    from core.config import local_mode
+    from core.foundation.config import local_mode
     from prompts.prompt_config import PromptConfig
     from prompts.prompt_runtime import build_system_prompt
 

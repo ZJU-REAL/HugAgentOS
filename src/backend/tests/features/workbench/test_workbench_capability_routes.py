@@ -114,7 +114,7 @@ def check(client, endpoint, data, capability="file.save"):
 
 
 def test_per_operation_check_detects_policy_revocation(client, db_session):
-    from core.db.models import UserShadow
+    from core.foundation.db.models import UserShadow
 
     endpoint, data = approved(client, ["file.save"])
     assert check(client, endpoint, data) == 200

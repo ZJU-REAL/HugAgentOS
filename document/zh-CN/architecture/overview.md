@@ -1,6 +1,6 @@
 # 系统整体架构
 
-> 最后更新：2026-10-23
+> 最后更新：2026-12-31
 
 HugAgentOS 是一个开源、可自托管的 Agent Harness，提供 HugAgentOS Cloud（全容器化服务端）与 HugAgentOS Local（桌面本机）两种运行形态。前端为 React 单页应用，后端为 FastAPI 异步服务，智能体底座为 AgentScope 2.0 的 ReActAgent，工具生态通过 MCP（Model Context Protocol）以独立进程提供，代码执行落在可插拔的沙箱驱动上。平台以「开源社区版（CE）+ 商业版（EE）」双形态发行，两版共用一套代码，通过路由注册表、建表边界与 license 能力位三道接缝裁剪（详见 [版本与授权](../editions/overview.md)）。
 
@@ -34,14 +34,14 @@ HugAgentOS 是一个开源、可自托管的 Agent Harness，提供 HugAgentOS C
 ┌──────────────────────────────▼─────────────────────────────────────┐
 │  Run 层                                                             │
 │  core/runs：持久 Run、数据库租约、启动对账、工具副作用意图与回执     │
-│  core/chat/runtime：Run 准入、聊天 worker、续播、steer、压缩         │
+│  core/chat：Run 准入（admission）、聊天 worker、续播、steer、压缩    │
 └──────────────────────────────┬─────────────────────────────────────┘
                                │
 ┌──────────────────────────────▼─────────────────────────────────────┐
 │  智能体执行                                                          │
-│  core/agent_runtime：runner.astream_chat_workflow、路由策略、         │
+│  core/agent/turn：一轮对话的总流程（main_turn）、路由策略、          │
 │    记忆 / 进化集成                                                   │
-│  core/llm：factory/build → AgentScope ReActAgent、工具、上下文、引用 │
+│  core/agent：assembly 装配、loop 循环、工具、上下文、引用             │
 │  orchestration/：plans 计划模式 · loops 自主循环 · automations 自动化 │
 │  personal_agent/：身份、任务队列、调度、渠道、设备连接、工作区        │
 └───────┬──────────────────────┬──────────────────────┬──────────────┘
@@ -69,21 +69,21 @@ HugAgentOS 是一个开源、可自托管的 Agent Harness，提供 HugAgentOS C
 
 ### 2. 启动 Run（与 HTTP 连接解耦）
 
-`core/chat/runtime/admission.py::start_run` 把本轮注册为后台 Run（落 `chat_runs` 表），由持有数据库租约的聊天 worker 执行；HTTP 响应只是「跟随」这个 Run：
+`core/chat/worker/launch.py::start_run` 把本轮注册为后台 Run（落 `chat_runs` 表），由持有数据库租约的聊天 worker 执行；HTTP 响应只是「跟随」这个 Run：
 
 - 浏览器断线、刷新页面后可调 `GET /v1/chats/stream/{run_id}?from=N` 从指定偏移续播；
 - 运行中可通过 `POST /v1/chat-runs/{run_id}/steer` 追加指令，在下一个安全 ReAct 边界生效；
-- 后端启动时 `core/chat/runtime/recovery.py::recover_orphan_runs` 依据最后提交的安全点对账租约过期的 Run：可恢复的继续，不可恢复的明确收尾。
+- 后端启动时 `core/chat/worker/recovery/orphan_runs.py::recover_orphan_runs` 依据最后提交的安全点对账租约过期的 Run：可恢复的继续，不可恢复的明确收尾。
 
 ### 3. 编排与智能体执行
 
-`core/agent_runtime/runner.py::astream_chat_workflow` 驱动单轮执行：
+`core/agent/turn/main_turn.py::astream_chat_workflow` 驱动单轮执行：
 
-1. **记忆检索**——`core/agent_runtime/integrations/memory.py` 读取 L1 画像 / L2 向量记忆（开启时），注入系统消息；
-2. **构建智能体**——`core/llm/factory/build.py::create_agent_executor`：装配提示词（`prompts/prompt_runtime.py`，DB 版本池优先）、按 catalog 与用户能力位筛选 MCP 服务器、注册自研工具（Read/Write/Edit/Glob/Grep/bash/技能加载等，见 `core/llm/tools/`）、最终一次性构造 AgentScope Toolkit；
-3. **流式执行**——`core/llm/runtime/streaming.py::StreamingAgent` 包装 ReActAgent，把推理增量、工具调用、工具结果逐条产出；
-4. **引用提取**——`core/llm/citations/` 从工具结果中解析 `[ref:tool_name-N]` 标记生成引用项；
-5. **收尾**——落库助手消息与工具调用日志，`core/memory/pipeline.py` 在后台异步抽取记忆（不阻塞 SSE 主链路），独立接口生成追问问题（`core/chat/followups.py`）。
+1. **记忆检索**——`core/agent/turn/memory/retrieval.py` 读取 L1 画像 / L2 向量记忆（开启时），注入系统消息；
+2. **构建智能体**——`core/agent/assembly/build.py::create_agent_executor`：装配提示词（`prompts/prompt_runtime.py`，DB 版本池优先）、按 catalog 与用户能力位筛选 MCP 服务器、注册自研工具（Read/Write/Edit/Glob/Grep/bash/技能加载等，见 `core/agent/tools/`）、最终一次性构造 AgentScope Toolkit；
+3. **流式执行**——`core/agent/loop/streaming/streaming_agent.py::StreamingAgent` 包装 ReActAgent，把推理增量、工具调用、工具结果逐条产出；
+4. **引用提取**——`core/agent/citations/` 从工具结果中解析 `[ref:tool_name-N]` 标记生成引用项；
+5. **收尾**——落库助手消息与工具调用日志，`core/memory/writing/pipeline.py` 在后台异步抽取记忆（不阻塞 SSE 主链路），独立接口生成追问问题（`core/chat/suggestions/followups.py`）。
 
 ### 4. SSE 事件流
 
@@ -92,13 +92,13 @@ HugAgentOS 是一个开源、可自托管的 Agent Harness，提供 HugAgentOS C
 | 事件 `type` | 含义 | 产出处 |
 |---|---|---|
 | `content`（`event: ai_message`） | 正文文本增量 | `chats.py::_stream_sse_response` |
-| `thinking` | 深度思考增量 | `core/chat/tool_log.py::build_thinking_event` |
-| `tool_call_start` | 工具调用开始（稳定 ID + 名称） | `core/chat/tool_log.py` |
-| `tool_call_delta` | 合批后的工具参数 JSON 增量 | `core/chat/tool_log.py` |
-| `tool_call` | 工具参数完整、即将执行 | `core/chat/tool_log.py` |
-| `tool_result` | 工具执行结果（含引用、产物卡片载荷） | `core/chat/tool_log.py` + `core/chat/tool_payloads.py` |
+| `thinking` | 深度思考增量 | `core/chat/messages/tool_log.py::build_thinking_event` |
+| `tool_call_start` | 工具调用开始（稳定 ID + 名称） | `core/chat/messages/tool_log.py` |
+| `tool_call_delta` | 合批后的工具参数 JSON 增量 | `core/chat/messages/tool_log.py` |
+| `tool_call` | 工具参数完整、即将执行 | `core/chat/messages/tool_log.py` |
+| `tool_result` | 工具执行结果（含引用、产物卡片载荷） | `core/chat/messages/tool_log.py` + `core/agent/turn/streaming/tool_payloads.py` |
 | `tool_progress` | 长工具的进度上报 | `chats.py` |
-| `meta` | 末尾元信息：路由、引用源、产物列表等 | `core/agent_runtime/runner.py` |
+| `meta` | 末尾元信息：路由、引用源、产物列表等 | `core/agent/turn/main_turn.py` |
 | `error` | 错误事件（随后立即 `[DONE]`） | `chats.py` |
 
 前端 `src/frontend/src/hooks/useStreaming.ts` 按 `type` 分发，并按 `tool_id` 把 start、delta、最终调用与结果原位合并为一张工具卡片。
@@ -126,19 +126,19 @@ HugAgentOS 是一个开源、可自托管的 Agent Harness，提供 HugAgentOS C
 
 ### Catalog 单一真源
 
-`src/backend/core/config/catalog.json` 是能力开关的唯一权威，四类条目：`skills` / `agents` / `mcp` / `kb`。`core/capabilities/catalog/` 暴露 `is_enabled(kind, id)` / `get_enabled_ids(kind)`，从 MCP 工具装载、技能注册到路由决策全部经此门控；管理台的启停操作写 `catalog_overrides` 表叠加在文件之上（`core/capabilities/catalog/loader.py`）。新能力只要进 catalog 即可被前端能力中心与智能体工厂同时感知，无需改编排代码。详见 [能力目录](../modules/catalog.md)。
+`src/backend/core/foundation/config/catalog.json` 是能力开关的唯一权威，四类条目：`skills` / `agents` / `mcp` / `kb`。`core/capabilities/catalog/` 暴露 `is_enabled(kind, id)` / `get_enabled_ids(kind)`，从 MCP 工具装载、技能注册到路由决策全部经此门控；管理台的启停操作写 `catalog_overrides` 表叠加在文件之上（`core/capabilities/catalog/loader.py`）。新能力只要进 catalog 即可被前端能力中心与智能体工厂同时感知，无需改编排代码。详见 [能力目录](../modules/catalog.md)。
 
 ### 统一响应信封
 
-全部 v1 接口返回 `{ code, message, data, trace_id, timestamp }`，由 `core/infra/responses.py` 的 `success_response` / `error_response` / `paginated_response` 统一生产；SSE 端点统一经 `sse_response` 包装（携带禁用代理缓冲的标准头）。前端 `api.ts::unwrapData` 对应解包，错误码体系见 [错误码](../api/error-codes.md)。
+全部 v1 接口返回 `{ code, message, data, trace_id, timestamp }`，由 `core/foundation/infra/responses.py` 的 `success_response` / `error_response` / `paginated_response` 统一生产；SSE 端点统一经 `sse_response` 包装（携带禁用代理缓冲的标准头）。前端 `api.ts::unwrapData` 对应解包，错误码体系见 [错误码](../api/error-codes.md)。
 
 ### 提示词 DB 化
 
-系统提示词不再硬编码：版本池按行存于 `prompt_pool_versions` / `prompt_pool_active` / `prompt_pool_kinds` 三张表（每次保存只写自己的版本行，过期保存按分段、逐行自动合并），由 `core/llm/prompt_versions.py` 管理 CRUD、激活与首启 seed；`prompts/prompt_runtime.py` 装配时按「DB 激活版本 → `prompts/prompt_text/default/system/` 文件兜底 → 最小硬编码兜底」三级降级，保证永不为空。运营可在管理台灰度切换提示词版本而无需发版。详见 [提示词系统](../modules/prompts.md)。
+系统提示词不再硬编码：版本池按行存于 `prompt_pool_versions` / `prompt_pool_active` / `prompt_pool_kinds` 三张表（每次保存只写自己的版本行，过期保存按分段、逐行自动合并），由 `core/agent/prompt_pool/versions.py` 管理 CRUD、激活与首启 seed；`prompts/prompt_runtime.py` 装配时按「DB 激活版本 → `prompts/prompt_text/default/system/` 文件兜底 → 最小硬编码兜底」三级降级，保证永不为空。运营可在管理台灰度切换提示词版本而无需发版。详见 [提示词系统](../modules/prompts.md)。
 
 ### MCP 工具独立进程
 
-每个工具是 `src/backend/extensions/mcp_servers/<name>/` 下的独立 MCP 服务器，统一运行在专用 `mcp` 容器内，以 streamable-http 常驻监听（端口表 `extensions/mcp_servers/_ports.py` 为单一真源），后端经 `core/llm/mcp/manager.py` 的 HTTP 客户端连接池复用连接。好处：工具崩溃不影响主进程、依赖隔离（文档编辑与导出已迁入沙箱技能）、可独立扩缩。行业工具 `ai_chain_information_mcp` 依赖内网数据源，归商业版 EE。详见 [MCP 工具](../modules/mcp-tools.md)。
+每个工具是 `src/backend/extensions/mcp_servers/<name>/` 下的独立 MCP 服务器，统一运行在专用 `mcp` 容器内，以 streamable-http 常驻监听（端口表 `extensions/mcp_servers/_ports.py` 为单一真源），后端经 `core/agent/mcp/cleanup.py` 的 HTTP 客户端连接池复用连接。好处：工具崩溃不影响主进程、依赖隔离（文档编辑与导出已迁入沙箱技能）、可独立扩缩。行业工具 `ai_chain_information_mcp` 依赖内网数据源，归商业版 EE。详见 [MCP 工具](../modules/mcp-tools.md)。
 
 ### Run 与连接、进程解耦
 
@@ -154,13 +154,13 @@ HugAgentOS 是一个开源、可自托管的 Agent Harness，提供 HugAgentOS C
 |---|---|
 | FastAPI 应用与启动钩子 | `src/backend/api/app.py` |
 | 流式对话入口 | `src/backend/api/routes/v1/chats/__init__.py` |
-| Run 执行器 | `src/backend/core/chat/runtime/` |
-| 流式编排 | `src/backend/core/agent_runtime/runner.py` |
-| 智能体工厂 | `src/backend/core/llm/factory/build.py` |
-| MCP 配置与端口 | `src/backend/core/config/mcp_config.py`、`src/backend/extensions/mcp_servers/_ports.py` |
-| 能力目录 | `src/backend/core/config/catalog.json`、`src/backend/core/capabilities/catalog/` |
-| Run、租约与恢复 | `src/backend/core/runs/`、`src/backend/core/chat/runtime/recovery.py` |
-| 响应信封 | `src/backend/core/infra/responses.py` |
+| Run 执行器 | `src/backend/core/chat/worker/` |
+| 流式编排 | `src/backend/core/agent/turn/main_turn.py` |
+| 智能体工厂 | `src/backend/core/agent/assembly/build.py` |
+| MCP 配置与端口 | `src/backend/core/foundation/config/mcp_config.py`、`src/backend/extensions/mcp_servers/_ports.py` |
+| 能力目录 | `src/backend/core/foundation/config/catalog.json`、`src/backend/core/capabilities/catalog/` |
+| Run、租约与恢复 | `src/backend/core/runs/`、`src/backend/core/chat/worker/recovery/orphan_runs.py` |
+| 响应信封 | `src/backend/core/foundation/infra/responses.py` |
 | 提示词装配 | `src/backend/prompts/prompt_runtime.py` |
 | CE/EE 接缝 | `src/backend/api/routes/v1/__init__.py`、`src/backend/edition_ee/db/edition_tables.py`、`src/backend/api/middleware/edition.py`、`src/backend/edition_ee/licensing/` |
 | 容器编排 | `docker-compose.yml` |

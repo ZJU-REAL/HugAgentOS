@@ -1,20 +1,20 @@
 """Acceptance tests for the no-Docker local/quick-install profile."""
-from core.files.content import branding
+from core.workspace.site_content import branding
 
 import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from core.chat.projection.codec import chat_projection_codec
+from core.chat.projection.storage import chat_projection_codec
 import time
 
 _IS_CE_TREE = not (Path(__file__).resolve().parents[1] / "edition_ee").exists()
 
 
 def _local_redis_settings(monkeypatch):
-    """Point core.infra.redis at an unconfigured (local-profile) deployment."""
-    import core.infra.redis as rmod
+    """Point core.foundation.infra.redis at an unconfigured (local-profile) deployment."""
+    import core.foundation.infra.redis as rmod
 
     monkeypatch.setattr(
         rmod, "settings", SimpleNamespace(redis=SimpleNamespace(url="", socket_timeout=30))
@@ -37,8 +37,9 @@ async def _open_client(rmod):
 
 
 def test_seed_builtin_mcp_is_idempotent_and_templates_url(db_session):
-    from core.db.models import AdminMcpServer
-    from core.capabilities.mcp.service import BUILTIN_MCP_SERVERS, seed_builtin_mcp_servers_if_empty
+    from core.foundation.db.models import AdminMcpServer
+    from core.capabilities.mcp.builtin_specs import BUILTIN_MCP_SERVERS
+    from core.capabilities.mcp.builtin_servers import seed_builtin_mcp_servers_if_empty
     from extensions.mcp_servers._ports import PORTS
 
     seeded = seed_builtin_mcp_servers_if_empty(db_session)
@@ -56,8 +57,9 @@ def test_seed_builtin_mcp_is_idempotent_and_templates_url(db_session):
 
 
 def test_retired_report_export_mcp_is_not_seeded_and_legacy_row_is_pruned(db_session):
-    from core.db.models import AdminMcpServer
-    from core.capabilities.mcp.service import BUILTIN_MCP_SERVERS, prune_removed_builtin_mcp_servers
+    from core.foundation.db.models import AdminMcpServer
+    from core.capabilities.mcp.builtin_specs import BUILTIN_MCP_SERVERS
+    from core.capabilities.mcp.builtin_servers import prune_removed_builtin_mcp_servers
     from extensions.mcp_servers._ports import PORTS
 
     assert "report_export_mcp" not in PORTS
@@ -79,7 +81,7 @@ def test_retired_report_export_mcp_is_not_seeded_and_legacy_row_is_pruned(db_ses
 
 
 def test_ce_branding_repairs_persistent_page_config(db_session, monkeypatch):
-    from core.db.models import ContentBlock
+    from core.foundation.db.models import ContentBlock
 
     monkeypatch.setattr(
         branding,
@@ -151,7 +153,7 @@ async def test_login_page_renders_configured_branding_escaped(monkeypatch):
 
 
 def test_resolve_login_branding_follows_config():
-    from core.files.content.branding import resolve_login_branding
+    from core.workspace.site_content.branding import resolve_login_branding
 
     stock = resolve_login_branding({})
     assert stock["login_logo_url"] == "/home/hugagentos-logo.png"
@@ -166,11 +168,11 @@ def test_resolve_login_branding_follows_config():
 def test_ce_has_no_optional_organization_permission_layers():
     import importlib.util
 
-    from core.auth.edition import default_capability_layers_for_user
+    from core.foundation.auth.edition import default_capability_layers_for_user
 
-    # core.auth.edition is the seam itself; what CE must not have is the package behind it.
+    # core.foundation.auth.edition is the seam itself; what CE must not have is the package behind it.
     assert importlib.util.find_spec("edition_ee") is None
-    assert importlib.util.find_spec("core.auth.team_permissions") is None
+    assert importlib.util.find_spec("core.foundation.auth.team_permissions") is None
     assert default_capability_layers_for_user(None, "user_ce_admin") == ()
 
 

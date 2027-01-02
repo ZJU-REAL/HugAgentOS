@@ -1,8 +1,8 @@
 """Revision retention is bounded and tied to an authenticated running instance."""
 
-from core.auth.backend import UserContext, require_auth
-from core.db.engine import get_db
-from core.infra.responses import success_response
+from core.foundation.auth.backend import UserContext, require_auth
+from core.foundation.db.engine import get_db
+from core.foundation.infra.responses import success_response
 from fastapi import APIRouter, Depends, Response
 from features.workbench import plugin_revisions
 from pydantic import BaseModel, ConfigDict, Field

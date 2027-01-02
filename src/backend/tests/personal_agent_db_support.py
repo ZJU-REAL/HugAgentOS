@@ -11,7 +11,7 @@ PA_GUARDS_MODULE = "personal_agent.tasks.guards"
 
 
 def patch_pa_db(monkeypatch, factory, *extra_modules):
-    """Patch ``core.db.engine.SessionLocal``, ``personal_agent.tasks.guards.SessionLocal``, and extra modules."""
+    """Patch ``core.foundation.db.engine.SessionLocal``, ``personal_agent.tasks.guards.SessionLocal``, and extra modules."""
     return patch_session_local(monkeypatch, factory, PA_GUARDS_MODULE, *extra_modules)
 
 

@@ -6,8 +6,8 @@ from types import SimpleNamespace
 from fastapi import HTTPException
 import pytest
 
-from core.capabilities.plugins.resources import service
-from core.capabilities.plugins.resources.transport import RuntimeTransport
+from core.capabilities.plugin_resources.workers import service
+from core.capabilities.plugin_resources.transport import RuntimeTransport
 from tests.db_support import share_factory
 
 
@@ -19,7 +19,7 @@ async def test_viewers_cannot_export_browser_state_as_a_command():
 
 async def test_websocket_revocation_stops_commands_and_closes_transport(monkeypatch):
     from starlette.websockets import WebSocketDisconnect
-    from core.capabilities.plugins.resources import stream
+    from core.capabilities.plugin_resources import stream
     from contextlib import nullcontext
 
     bodies, writers, handlers, transports = [], [], set(), []

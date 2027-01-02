@@ -12,12 +12,12 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 
-from core.auth.backend import require_api_key_context
-from core.db.engine import SessionLocal
-from core.db.threads import run_in_session
-from core.infra.responses import error_response
-from core.auth.api_keys import api_key_token_from_header
-from core.auth.agent_api import begin_agent_api_call, call_log_tracking, fail_agent_api_call, make_agent_api_scope
+from core.foundation.auth.backend import require_api_key_context
+from core.foundation.db.engine import SessionLocal
+from core.foundation.db.threads import run_in_session
+from core.foundation.infra.responses import error_response
+from core.foundation.auth.scoped_access.api_keys import api_key_token_from_header
+from core.foundation.auth.scoped_access.agent_api import begin_agent_api_call, call_log_tracking, fail_agent_api_call, make_agent_api_scope
 
 
 class AgentApiScopeMiddleware:
@@ -35,7 +35,7 @@ class AgentApiScopeMiddleware:
 
         try:
             if public:
-                from core.auth.public_chat import authenticate_public_request
+                from core.foundation.auth.scoped_access.public_chat import authenticate_public_request
 
                 context = await authenticate_public_request(request)
             else:
@@ -69,7 +69,7 @@ class AgentApiScopeMiddleware:
                 status_code=503,
             )
             return await response(scope, receive, send)
-        from core.auth.api_key_runs import request_api_key
+        from core.foundation.auth.scoped_access.api_key_runs import request_api_key
 
         credential_token = request_api_key.set((context.user_id, context.api_key_id))
         try:

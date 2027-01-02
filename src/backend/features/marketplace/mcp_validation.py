@@ -2,10 +2,10 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
-from core.db.models import AdminMcpServer
+from core.foundation.db.models import AdminMcpServer
 from features.marketplace.models import McpMarketItem, McpMarketSubmission, McpMarketVersion
-from core.infra.exceptions import BadRequestError
-from core.capabilities.mcp.management import auth_schema_from_headers
+from core.foundation.infra.exceptions import BadRequestError
+from core.capabilities.mcp.connection import auth_schema_from_headers
 from sqlalchemy.orm import Session
 from features.marketplace import mcp_oauth_clients
 from features.marketplace.constants import MCP_MARKET_CATEGORIES
@@ -76,7 +76,7 @@ def self_service_private_network_allowed() -> bool:
     marketplace submission, review, installs and revalidation; otherwise an
     intranet MCP can be connected but never listed.
     """
-    from core.config.settings import settings
+    from core.foundation.config.settings import settings
 
     return settings.server.mcp_self_service_allow_private_network
 

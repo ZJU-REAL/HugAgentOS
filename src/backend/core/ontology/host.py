@@ -10,7 +10,7 @@ def _no_import_policy(*_args, **_kwargs):
 
 
 def register():
-    from core.harness.registry.build_governance import register_build_governance
+    from core.foundation.harness.registry.build_governance import register_build_governance
 
     register_build_governance(
         ensure=lambda *_args, **_kwargs: BuildValidationReport(valid=True),

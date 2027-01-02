@@ -17,14 +17,14 @@ _DESCRIPTIONS = {
 
 
 def scoped_tool(tool, scope):
-    from core.llm.factory.tools.definitions import function_tool
+    from core.agent.assembly.tools.definitions import function_tool
     func = tool._func
     original_signature = signature(func)
 
     @wraps(func)
     async def scoped(*args, **kwargs):
-        from core.config.local_mode import local_mode_enabled
-        from core.llm.tools._common import resp_json
+        from core.foundation.config.local_mode import local_mode_enabled
+        from core.agent.tools.results import resp_json
         if local_mode_enabled():
             return resp_json({"error": "Evaluation requires container execution, not local mode"})
         bound = original_signature.bind(*args, **kwargs)
@@ -43,15 +43,17 @@ def scoped_tool(tool, scope):
 
 
 def register_evaluation_tools(toolkit, scope, *, read_only=False, allow_bash=True, vision_mode="none"):
-    from core.config.local_mode import local_mode_enabled
-    from core.llm.tools import (
-        register_read, register_write,
-        register_edit, register_glob, register_grep,
-    )
+    from core.foundation.config.local_mode import local_mode_enabled
+    from core.agent.tools.files.edit_tool import register_edit
+    from core.agent.tools.files.glob_tool import register_glob
+    from core.agent.tools.files.grep_tool import register_grep
+    from core.agent.tools.files.read_tool import register_read
+    from core.agent.tools.files.write_tool import register_write
+    from core.agent.tools.workspace_access import WorkspaceAccess
     if local_mode_enabled():
         raise ValueError("Evaluation requires container execution, not local mode")
     collector = []
-    common = dict(
+    access = WorkspaceAccess(
         chat_id=scope.session_id, sandbox_session_id=scope.session_id,
         user_id=scope.owner_user_id,
     )
@@ -60,12 +62,12 @@ def register_evaluation_tools(toolkit, scope, *, read_only=False, allow_bash=Tru
         if not read_only and allow_bash:
             from features.evaluation.runtime.process_tools import register_evaluation_process_tools
             register_evaluation_process_tools(collector, scope)
-        register_read(collector, **common, vision_mode=vision_mode)
-        register_glob(collector, **common)
-        register_grep(collector, **common)
+        register_read(collector, access, vision_mode=vision_mode)
+        register_glob(collector, access)
+        register_grep(collector, access)
         if not read_only:
-            register_write(collector, **common)
-            register_edit(collector, **common)
+            register_write(collector, access)
+            register_edit(collector, access)
     finally:
         CURRENT_EVALUATION_SCOPE.reset(token)
 

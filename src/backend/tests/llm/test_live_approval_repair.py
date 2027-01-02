@@ -4,9 +4,9 @@ from dataclasses import replace
 from unittest.mock import AsyncMock
 
 import pytest
-from core.llm.tool_permissions.pending import approve_current_policy
-from core.sandbox.permissions.account import AccountPolicy, read_account_mode
-from core.sandbox.permissions.authority import (
+from core.agent.interaction.confirmation.pending import approve_current_policy
+from core.workspace.sandbox.permissions.account import AccountPolicy, read_account_mode
+from core.workspace.sandbox.permissions.authority import (
     CREDENTIAL_SCOPE_KEYS,
     ApprovalAuthority,
     credential_scoped,
@@ -41,9 +41,9 @@ async def test_running_dispatch_rechecks_account_mode(
         if isinstance(account, str)
         else _unavailable
     )
-    monkeypatch.setattr("core.sandbox.permissions.account.account_policy", policy)
+    monkeypatch.setattr("core.workspace.sandbox.permissions.account.account_policy", policy)
     gate = AsyncMock(return_value={"error": "not approved"})
-    monkeypatch.setattr("core.llm.tools.confirmation.gate", gate)
+    monkeypatch.setattr("core.agent.interaction.confirmation.gate", gate)
 
     async def execute(**kwargs):
         yield "executed"
@@ -55,8 +55,8 @@ async def test_running_dispatch_rechecks_account_mode(
 
 
 def test_api_visitor_and_other_owner_cannot_use_account_policy(team):
-    from core.auth.users import UserService
-    from core.db.models import ChatSession
+    from core.foundation.auth.accounts.users import UserService
+    from core.foundation.db.models import ChatSession
 
     db, _ = team
     UserService(db).update_user_metadata("alice", {"tool_approval_mode": "full"})
@@ -73,7 +73,9 @@ def test_api_visitor_and_other_owner_cannot_use_account_policy(team):
 
 
 async def test_pending_policy_never_answers_untrusted_or_design_prompts(monkeypatch):
-    monkeypatch.setattr("core.llm.tool_permissions.pending.read_account_mode", _unavailable)
+    monkeypatch.setattr(
+        "core.agent.interaction.confirmation.pending.read_account_mode", _unavailable
+    )
     for prompt in ({"kind": "myspace"}, {"kind": "design_pick", "_approval_user_id": "alice"}):
         assert not await approve_current_policy("chat", "one", prompt)
 

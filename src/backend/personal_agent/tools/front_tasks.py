@@ -3,8 +3,8 @@
 from typing import Literal
 
 from agentscope.tool._response import ToolChunk
-from core.db.models import ChatMessage
-from core.db.threads import off_loop
+from core.foundation.db.models import ChatMessage
+from core.foundation.db.threads import off_loop
 from personal_agent.constants import HEARTBEAT_KEY_PREFIX, PROACTIVE_DRAFTS
 from personal_agent.context import AgentContext
 from personal_agent.tasks import task_ops

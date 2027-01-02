@@ -19,6 +19,9 @@ from dataclasses import asdict, dataclass, field
 from functools import partial
 from typing import Any, Dict, List, Optional, Tuple
 
+from core.memory.llm import resolve_memory_model
+from core.models.retrieval import embedding
+
 # Without this, two of the three engines lose their primary path.
 REQUIREMENT_EMBEDDING = "embedding"
 # Without this, nothing can be written, so nothing can be materialised.
@@ -62,9 +65,7 @@ def _check_embedding() -> Requirement:
     """
     requirement = partial(Requirement, key=REQUIREMENT_EMBEDDING, label="向量模型（embedding）")
     try:
-        from core.models.embedding import embed_text
-
-        vector = embed_text("能力进化就绪检查", timeout=8.0)
+        vector = embedding.embed_text("能力进化就绪检查", timeout=8.0)
     except Exception as exc:  # noqa: BLE001
         return requirement(
             ok=False,
@@ -89,26 +90,19 @@ def _check_generator() -> Requirement:
     requirement = partial(Requirement, key=REQUIREMENT_GENERATOR, label="生成模型（技能 / 提示词撰写）")
     impact = "无法撰写技能正文与提示词片段，候选会积压但无法物化。"
     try:
-        from core.memory.extractors._base import _resolve_memory_model_config
-
-        base_url, api_key, model_name = _resolve_memory_model_config()
+        endpoint, _extra = resolve_memory_model()
     except Exception as exc:  # noqa: BLE001
         return requirement(ok=False, detail=str(exc)[:200], impact=impact)
 
-    resolved = {"base_url": base_url, "api_key": api_key, "model_name": model_name}
-    if missing := [name for name, value in resolved.items() if not value]:
+    required = ("base_url", "api_key", "model_name")
+    if missing := [name for name in required if not getattr(endpoint, name)]:
         return requirement(ok=False, detail=f"配置不完整，缺少: {missing}", impact=impact)
-    return requirement(ok=True, detail=model_name)
+    return requirement(ok=True, detail=endpoint.model_name)
 
 
 # The embedding probe is a network call and personal cycles run often. Short enough
 # that fixing a misconfiguration shows up promptly.
 _CACHE_TTL_S = 300.0
-
-
-def reset_cache() -> None:
-    """Drop the cached probe, so a configuration fix is picked up immediately."""
-    process_state().cached = None
 
 
 def check_readiness() -> Readiness:

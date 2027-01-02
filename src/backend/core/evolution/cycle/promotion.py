@@ -3,19 +3,32 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from core.evolution.assessment.similarity import cluster_intents
 from core.evolution.constants import (
+    METHOD_NONE,
     MIN_SUPPORT,
     PATTERN_SUCCESS_SUBSEQUENCE,
     SKILL_MIN_SUCCESS_RATE,
 )
-from core.evolution.cycle import patterns, promotion_types
+from core.evolution.cycle import patterns
 
 MIN_TOOL_SEQUENCE_LEN = 3
 INTENT_COHESION_RATIO = 0.6
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class PromotionProposal:
+    """A promotion the chain wants to make, before it becomes an IR candidate."""
+
+    signature: str
+    support: int
+    rationale: str
+    payload: Dict[str, Any] = field(default_factory=dict)
 
 
 def dominant_shared_intent(
@@ -31,9 +44,6 @@ def dominant_shared_intent(
     supporting = [e for e in episodes if str(e.get("episode_id") or "") in wanted]
     if len(supporting) < support_floor:
         return None
-
-    from core.evolution.assessment.similarity import cluster_intents
-    from core.evolution.constants import METHOD_NONE
 
     clusters, method = cluster_intents(supporting, min_support=2)
     if method == METHOD_NONE or not clusters:
@@ -55,7 +65,7 @@ def promote_tool_sequence_to_skill(
     min_support: Optional[int] = None,
     skill_credit: float = 0.0,
     workflow_credit: float = 0.0,
-) -> Optional[promotion_types.PromotionProposal]:
+) -> Optional[PromotionProposal]:
     """Compile a recurring successful tool sequence with shared intent into a skill proposal."""
     if pattern.kind != PATTERN_SUCCESS_SUBSEQUENCE or not pattern.tool_sequence:
         return None
@@ -84,7 +94,7 @@ def promote_tool_sequence_to_skill(
         return None
     intent_ids = set(intent.episode_ids)
     covered = [e for e in pattern.episode_ids if e in intent_ids]
-    return promotion_types.PromotionProposal(
+    return PromotionProposal(
         signature=pattern.signature,
         support=len(covered),
         rationale=(

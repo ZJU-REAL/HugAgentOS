@@ -11,8 +11,8 @@ from datetime import timedelta
 
 from sqlalchemy import select
 
-from core.db.models import ChatMessage
-from core.infra.time import as_utc, utc_now
+from core.foundation.db.models import ChatMessage
+from core.foundation.infra.time import as_utc, utc_now
 from personal_agent.conversation.conversations import light_messages
 from personal_agent.models import PersonalAgent, PersonalMessageInbox, PersonalMessageTask, PersonalWorkItem
 from personal_agent.constants import (

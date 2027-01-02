@@ -1,4 +1,5 @@
 """多模态主模型直接看图：``Read`` 返回图片块、原生版 ``read_image``、看图方式判定。"""
+
 from __future__ import annotations
 
 import asyncio
@@ -8,14 +9,16 @@ from types import SimpleNamespace
 
 import pytest
 from agentscope.message import DataBlock
-from core.files import artifact_bytes as shared_artifact_bytes
-from core.llm.context.attachment_hook import supports_native_images
-from core.llm.tools import read_image_tool, read_tool
-from core.llm.tools.read_image_tool import register_read_image
+from core.agent.context.additions.attachment_hook import supports_native_images
+from core.agent.tools import workspace_access
+from core.agent.tools.files import read_image_tool, read_tool
+from core.agent.tools.files.read_image_tool import register_read_image
+from core.agent.tools.workspace_access import WorkspaceAccess
 from core.models.config import ModelConfigService
 from core.models.vision import resolve_vision_mode
 from core.models.vision import service as svc
-from core.sandbox.permissions.tool_specs import builtin_tool_permission
+from core.workspace.files import artifact_bytes as shared_artifact_bytes
+from core.workspace.sandbox.permissions.tool_specs import builtin_tool_permission
 from tests.llm.conftest import PNG_1X1, FakeToolkit, stub_model_service, tool_payload
 
 
@@ -30,7 +33,7 @@ def _error(response):
 
 def _native_read_image():
     tk = FakeToolkit()
-    register_read_image(tk, chat_id="c1", user_id="u1", vision_mode="native")
+    register_read_image(tk, WorkspaceAccess(chat_id="c1", user_id="u1"), vision_mode="native")
     return tk.fns["read_image"]
 
 
@@ -39,13 +42,15 @@ def _sandbox_with_image(monkeypatch):
         async def get_file(self, session, physical, user_id=None):
             return PNG_1X1
 
-    monkeypatch.setattr("core.sandbox.get_sandbox_provider", lambda: _Provider())
+    monkeypatch.setattr("core.workspace.sandbox.get_sandbox_provider", lambda: _Provider())
 
 
 def _register_read(vision_mode, monkeypatch):
     _sandbox_with_image(monkeypatch)
     tk = FakeToolkit()
-    read_tool.register_read(tk, chat_id="c1", user_id="u1", vision_mode=vision_mode)
+    read_tool.register_read(
+        tk, WorkspaceAccess(chat_id="c1", user_id="u1"), vision_mode=vision_mode
+    )
     return tk.fns["Read"]
 
 
@@ -55,7 +60,12 @@ def test_read_image_returns_pixels(monkeypatch, target):
     _sandbox_with_image(monkeypatch)
     meta, block = _image_response_parts(asyncio.run(_native_read_image()(**target)))
     (source,) = target.values()
-    assert meta == {"type": "image", "source": source, "mime_type": "image/png", "size": len(PNG_1X1)}
+    assert meta == {
+        "type": "image",
+        "source": source,
+        "mime_type": "image/png",
+        "size": len(PNG_1X1),
+    }
     assert isinstance(block, DataBlock) and block.source.media_type == "image/png"
     assert base64.b64decode(block.source.data) == PNG_1X1
 
@@ -70,9 +80,13 @@ def test_read_image_returns_pixels(monkeypatch, target):
     ],
     ids=["requires-target", "rejects-non-image", "rejects-outside-workspace", "refuses-oversized"],
 )
-def test_read_image_validation_errors(monkeypatch, kwargs, payload_bytes, max_bytes, expected_substr):
+def test_read_image_validation_errors(
+    monkeypatch, kwargs, payload_bytes, max_bytes, expected_substr
+):
     if payload_bytes is not None:
-        monkeypatch.setattr(shared_artifact_bytes, "download_artifact_bytes", lambda *a, **kw: payload_bytes)
+        monkeypatch.setattr(
+            shared_artifact_bytes, "download_artifact_bytes", lambda *a, **kw: payload_bytes
+        )
     if max_bytes is not None:
         monkeypatch.setattr(svc, "MAX_IMAGE_BYTES", max_bytes)
     err = _error(asyncio.run(_native_read_image()(**kwargs)))
@@ -81,7 +95,7 @@ def test_read_image_validation_errors(monkeypatch, kwargs, payload_bytes, max_by
 
 def test_read_image_not_registered_without_any_vision():
     tk = FakeToolkit()
-    register_read_image(tk, chat_id="c1", user_id="u1", vision_mode="none")
+    register_read_image(tk, WorkspaceAccess(chat_id="c1", user_id="u1"), vision_mode="none")
     assert tk.fns == {}
 
 
@@ -93,10 +107,10 @@ def test_read_returns_pixels_for_native_vision_model(monkeypatch):
 
 
 def test_read_transcribes_for_bridge_mode(monkeypatch):
-    async def _fake_evidence(content_bytes, file_path):
+    async def _fake_evidence(content, file_path):
         return {"type": "image_evidence", "file_path": file_path, "evidence": "一张图"}
 
-    monkeypatch.setattr(read_tool, "_read_image_as_evidence", _fake_evidence)
+    monkeypatch.setattr(read_tool, "_image_evidence", _fake_evidence)
     Read = _register_read("bridge", monkeypatch)
     resp = asyncio.run(Read(file_path="/workspace/shot.png"))
     assert len(resp.content) == 1 and tool_payload(resp)["type"] == "image_evidence"
@@ -129,7 +143,7 @@ def test_read_image_is_governed_by_local_path_permission():
     assert spec is not None and "file_path:read" in spec.key
 
 
-def test_scoped_path_resolution_runs_off_the_event_loop(monkeypatch):
+def test_scoped_image_path_is_resolved_off_the_event_loop(monkeypatch):
     """A project scope can make to_physical_path read team_folders: never on the loop."""
     seen = []
 
@@ -137,12 +151,14 @@ def test_scoped_path_resolution_runs_off_the_event_loop(monkeypatch):
         seen.append((threading.current_thread() is threading.main_thread(), scope))
         return "/physical/" + path
 
-    monkeypatch.setattr(read_image_tool, "to_physical_path", _physical)
-    monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: False)
+    monkeypatch.setattr(workspace_access, "to_physical_path", _physical)
+    monkeypatch.setattr(workspace_access, "current_scope_error", lambda *args, **kwargs: None)
+    monkeypatch.setattr("core.foundation.config.local_mode.local_mode_enabled", lambda: False)
     _sandbox_with_image(monkeypatch)
     scope = SimpleNamespace(project_id="p")
 
-    assert asyncio.run(read_image_tool._read_path_bytes("a.png", "s", "u", scope)) == PNG_1X1
-    assert asyncio.run(read_image_tool._read_path_bytes("a.png", "s", "u")) == PNG_1X1
+    for project in (scope, None):
+        access = WorkspaceAccess(user_id="u", chat_id="s", scope=project)
+        assert asyncio.run(read_image_tool._image_at(access, "a.png")) == PNG_1X1
     # Scoped: resolved in a worker thread. Unscoped: pure, stays inline.
     assert seen == [(False, scope), (True, None)]

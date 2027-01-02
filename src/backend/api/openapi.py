@@ -1,7 +1,7 @@
 """OpenAPI schema and documentation metadata.
 
 By project convention every /v1/* endpoint returns
-{ code, message, data, trace_id, timestamp } (see core/infra/responses.py), but most
+{ code, message, data, trace_id, timestamp } (see core/foundation/infra/responses.py), but most
 routes declare no response_model, so FastAPI's generated openapi.json leaves those
 response schemas empty. ``_build_custom_openapi`` post-processes the schema: a /v1/*
 2xx response with no explicit schema is replaced by a reference to the
@@ -158,7 +158,7 @@ def _docs_title() -> str:
     from api.app import app
 
     try:
-        from core.files.content.branding import get_admin_platform_info
+        from core.workspace.site_content.branding import get_admin_platform_info
 
         info = get_admin_platform_info()
         name = (info.get("product_name") or "").strip()

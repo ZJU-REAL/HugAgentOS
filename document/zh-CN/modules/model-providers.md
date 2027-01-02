@@ -9,7 +9,7 @@ HugAgentOS 通过 **OpenAI 兼容协议**接入任意大模型端点（vLLM、Ol
 
 ## 配置模型：供应商 + 角色
 
-两张表（`core/db/models/`）：`model_providers`（base_url / api_key / model_name / extra_config / is_active）与 `model_role_assignments`（role_key → provider_id）。角色定义在 `core/models/repository.py::ROLE_DEFINITIONS`：
+两张表（`core/foundation/db/models/`）：`model_providers`（base_url / api_key / model_name / extra_config / is_active）与 `model_role_assignments`（role_key → provider_id）。角色定义在 `core/models/repository.py::ROLE_DEFINITIONS`：
 
 | role_key | 用途 | 类型 |
 |---|---|---|
@@ -53,7 +53,7 @@ OpenAI 兼容上游有两套接口：较老的 `POST /chat/completions` 和较�
 
 走 Chat Completions 的端点，保存时还会探测思考放在哪个字段上（`reasoning_content` 或 `reasoning`），写入 `extra_config.reasoning_field`：用默认的思考开关发一句话，读到第一帧思考就断开。调用过工具的那一轮要把模型自己的思考回传给它，字段名必须用它自己的；模型加载时带上这个值，对话中不再判断。先出现正文说明该开关下不思考，记为空串；请求失败不写，升级前已存在的模型由启动时补齐。未探测到字段时回传沿用 `reasoning_content`。
 
-保存对话模型时还会确定「怎么关掉它的思考」，写入 `extra_config.thinking_off`（`core/models/thinking_off.py`）。各端点认的开关不同，所以靠观察而不是按模型名猜：先在端点自己那条线上发一句不带任何开关的短请求（`max_tokens` 32），回复里没有思考（没有 `reasoning_content` / `reasoning` 正文、没有非空的 `<think>` 块、没有计入的思考 token）就记 `not_thinking`；否则按顺序逐个试候选开关，第一个让回复不再思考的就记下：`chat_template_kwargs`（`{"enable_thinking": false}`，也是以前对所有端点都发的那个）、`enable_thinking`（请求顶层的 `false`）、`reasoning_effort_none` / `reasoning_effort_minimal`（`reasoning_effort`，Responses 线上是 `reasoning.effort`）、`no_think_prompt`（在最新一条用户消息前加 `/no_think`）。400/422 表示端点拒收这个候选；都不管用记 `unavailable`。鉴权、网络、5xx 失败什么都不写。只探 OpenAI 线路的端点（Azure 的传输层会剥掉附加字段）。修改端点、模型名、供应商或接口协议会清掉这个值，下次保存重新探。
+保存对话模型时还会确定「怎么关掉它的思考」，写入 `extra_config.thinking_off`（`core/models/thinking/thinking_off.py`）。各端点认的开关不同，所以靠观察而不是按模型名猜：先在端点自己那条线上发一句不带任何开关的短请求（`max_tokens` 32），回复里没有思考（没有 `reasoning_content` / `reasoning` 正文、没有非空的 `<think>` 块、没有计入的思考 token）就记 `not_thinking`；否则按顺序逐个试候选开关，第一个让回复不再思考的就记下：`chat_template_kwargs`（`{"enable_thinking": false}`，也是以前对所有端点都发的那个）、`enable_thinking`（请求顶层的 `false`）、`reasoning_effort_none` / `reasoning_effort_minimal`（`reasoning_effort`，Responses 线上是 `reasoning.effort`）、`no_think_prompt`（在最新一条用户消息前加 `/no_think`）。400/422 表示端点拒收这个候选；都不管用记 `unavailable`。鉴权、网络、5xx 失败什么都不写。只探 OpenAI 线路的端点（Azure 的传输层会剥掉附加字段）。修改端点、模型名、供应商或接口协议会清掉这个值，下次保存重新探。
 
 升级前已存在的对话模型由启动时在协议和思考字段之后补齐。首次使用时仍未探明的模型当场探一次（辅助调用最多等自己的超时；构造模型从不等待，在后台探）并写回该行；在此之前请求照旧发（Chat Completions 发 `chat_template_kwargs`；Responses 线上的辅助调用什么都不发）。凡是调用方要关思考的地方都读这个值：「快速」/「极速」模式以及在其中运行的循环与计划、标题摘要、追问、上下文压缩摘要、知识库简介和其他单轮辅助调用。关思考仍是调用方的意图，只是它落到线上的方式取自这个值。记忆抽取同样读它所用模型的事实：思考正文按记录的 `reasoning_field` 读取，3000 token 的思考余量只在事实表明该模型会思考（或尚未探测）时才加。
 
@@ -78,7 +78,7 @@ OpenAI 兼容上游有两套接口：较老的 `POST /chat/completions` 和较�
 
 ### 向量模型的维度
 
-向量模型有两件事必须是记录下来的事实，而不是猜测：模型原生输出多少维，以及端点是否接受 OpenAI 的 `dimensions` 参数（matryoshka 截断；qwen3 系列会直接拒绝，有的端点收下但忽略）。保存或测试向量模型时，后端发两次很小的 `/embeddings` 请求：第一次不带参数，量出原生维度；第二次带上 `dimensions`（配置了目标维度就用它，否则用原生维度的一半），只有返回长度恰好等于所请求的维度才算支持。结论写进 `extra_config`（`embedding_native_dim`、`embedding_accepts_dimensions`、`embedding_probed_for`），读取与写入都集中在 `core/models/embedding_facts.py`。
+向量模型有两件事必须是记录下来的事实，而不是猜测：模型原生输出多少维，以及端点是否接受 OpenAI 的 `dimensions` 参数（matryoshka 截断；qwen3 系列会直接拒绝，有的端点收下但忽略）。保存或测试向量模型时，后端发两次很小的 `/embeddings` 请求：第一次不带参数，量出原生维度；第二次带上 `dimensions`（配置了目标维度就用它，否则用原生维度的一半），只有返回长度恰好等于所请求的维度才算支持。结论写进 `extra_config`（`embedding_native_dim`、`embedding_accepts_dimensions`、`embedding_probed_for`），读取与写入都集中在 `core/models/retrieval/embedding_facts.py`。
 
 - 表单里的「维度」（`extra_config.dimensions`）是可选的目标维度。只有端点支持时才随请求发送，向量与集合都按它建；不支持时不发送，向量保持原生维度，并在日志里给出警告。留空即用原生维度。
 - 结论绑定「端点 + 模型名 + 目标维度」，三者任一变化即视为过期并重新探测；只改名称等其他字段不会重复探测。探不出结论（上游不可达、鉴权失败、5xx）时什么都不写。
@@ -129,7 +129,7 @@ DeepSeek、GLM、Qwen 文本版这类主力模型看不见图片。视觉桥的�
 
 所有模型配置写操作与数据库版本号在同一事务提交。各进程每秒最多读一次版本号，版本变化时重新装载同一快照中的角色、供应商与故障切换候选：本进程提交的修改下一次解析即生效，其他进程的修改最多 1 秒后生效，无需重启。模型实例按事件循环隔离，已运行任务继续使用启动时的模型。
 
-## 模型工厂（core/models/chat_models.py）
+## 模型工厂（core/models/chat/factory.py）
 
 运行时模型实例统一由 `make_chat_model()` 构造，按供应商规格（`get_spec(provider)`）分派：`native` 引擎走原生供应商实现，`litellm` 引擎走 LiteLLM，其余（含 azure_openai 与各 OpenAI 兼容预设）走 `OpenAICompatChatModel`，需要时改用 Responses 协议。返回值统一为 AgentScope 2.0 `ChatModelBase`。
 
@@ -141,7 +141,7 @@ DeepSeek、GLM、Qwen 文本版这类主力模型看不见图片。视觉桥的�
 
 ## 动态模型切换（chat_mode）
 
-前端每条消息可带 `chat_mode`（`turbo / fast / medium / high / max`），在 reply 开始前由 `core/llm/runtime/`（`on_reply`）热切 `agent.model`：
+前端每条消息可带 `chat_mode`（`turbo / fast / medium / high / max`），在 reply 开始前由 `core/agent/loop/hooks/`（`on_reply`）热切 `agent.model`：
 
 ```
 chat_mode → hooks._resolve_chat_mode(agent.state)
@@ -151,32 +151,32 @@ chat_mode → hooks._resolve_chat_mode(agent.state)
    high/max → reasoning_effort=high/max（端点须声明支持）
 ```
 
-旧客户端只传 `enable_thinking` 时回退映射为 medium / fast。这就是 1.x「pre_reply 动态模型 hook」在 AgentScope 2.0 下的形态——hook 工厂已重构为中间件，`core/harness/hooks.py` 仅保留纯函数 helper。
+旧客户端只传 `enable_thinking` 时回退映射为 medium / fast。这就是 1.x「pre_reply 动态模型 hook」在 AgentScope 2.0 下的形态——hook 工厂已重构为中间件，`core/foundation/harness/hooks.py` 仅保留纯函数 helper。
 
 ## 环境变量与 MCP 子进程注入
 
 | 变量 | 现状 |
 |---|---|
-| `MODEL_URL` / `API_KEY` / `BASE_MODEL_NAME` | 不再被主链路直接读取；保留在 `core/config/settings.py` 与个别旧路径（如 `kb_processing.py`）作兜底 |
-| MCP 子进程 | `ModelConfigService.get_mcp_env_overlay()` 把 `main_agent` / `embedding` / `reranker` 角色映射回 `MODEL_URL`、`OPENAI_API_KEY`、`MEM0_EMBED_*`、`RERANKER_*` 等旧变量名注入；常驻 MCP 容器内则用 `core/config/runtime_env.py::get_runtime_value()` 先查 DB 再回退 env，保证后台改模型对 MCP 即时生效 |
+| `MODEL_URL` / `API_KEY` / `BASE_MODEL_NAME` | 不再被主链路直接读取；保留在 `core/foundation/config/settings.py` 与个别旧路径（如 `features/knowledge/enrichment.py`）作兜底 |
+| MCP 子进程 | `core.models.mcp_env.mcp_env_overlay()` 把 `main_agent` / `embedding` / `reranker` 角色映射回 `MODEL_URL`、`OPENAI_API_KEY`、`MEM0_EMBED_*`、`RERANKER_*` 等旧变量名注入；常驻 MCP 容器内则用 `core/foundation/config/store/mcp_server_env.py::get_runtime_value()` 先查 DB 再回退 env，保证后台改模型对 MCP 即时生效 |
 
 完整变量清单见 [环境变量](../deployment/environment-variables.md)。
 
 ## 个人 API-Key
 
-用户可签发个人密钥以编程方式调用平台 API（`api/routes/v1/api_keys.py` + `core/auth/api_keys.py`）：
+用户可签发个人密钥以编程方式调用平台 API（`api/routes/v1/api_keys.py` + `core/foundation/auth/scoped_access/api_keys.py`）：
 
 - 明文形如 `sk-jx-<random>`，**仅创建时返回一次**，DB 只存 SHA256 哈希 + 前缀；支持 7/30/90/180/365 天有效期或永不过期、启停与撤销。
-- 调用方式 `Authorization: Bearer sk-jx-...`，鉴权层（`core/auth/backend.py`）识别 key 前缀后经 `resolve_api_key` 解析为用户上下文，校验启用/未撤销/未过期。
+- 调用方式 `Authorization: Bearer sk-jx-...`，鉴权层（`core/foundation/auth/backend.py`）识别 key 前缀后经 `resolve_api_key` 解析为用户上下文，校验启用/未撤销/未过期。
 - 受权限位 `can_use_api_key` 门控（`users_shadow.metadata`）。社区版默认放开即可用；**由组织管理员按用户授权位统一管控为商业版（EE）**。
 
 端点：`GET/POST /v1/me/api-keys`、`PATCH /v1/me/api-keys/{id}`（启停）、`DELETE /v1/me/api-keys/{id}`（撤销）。
 
 ## 计费与用量
 
-token 用量在流式收尾的 `meta.usage` 中统计（`core/llm/runtime/streaming.py` 从 `ModelCallEndEvent` 累计）并随消息持久化，之上有两组管理台报表（`CONFIG_TOKEN`）：
+token 用量在流式收尾的 `meta.usage` 中统计（`core/agent/loop/streaming/streaming_agent.py` 从 `ModelCallEndEvent` 累计）并随消息持久化，之上有两组管理台报表（`CONFIG_TOKEN`）：
 
-- **用量日志** `api/routes/v1/admin_usage_logs.py`：`GET /v1/admin/usage-logs`（明细）、`/summary`（汇总）、`/models`（去重模型名）。
+- **用量日志** `api/routes/v1/admin_usage_logs.py`：`GET /v1/admin/usage-logs`（明细）、`/counts`（运行次数与 Token 合计）、`/models`（去重模型名）。
 - **计费报表** `api/routes/v1/admin_billing.py`（**商业版 EE**——完整管理台能力）：`GET /v1/admin/billing/summary`（按用户/模型聚合成本）、模型定价 CRUD（`/pricing`，输入/输出单价、币种）、`GET /v1/admin/billing/export`（CSV 成本导出）。
 
 社区版用户可查看自己的 token 用量；组织级计费汇总、定价管理与成本导出归商业版，配额管控在商业版规划中。
@@ -185,13 +185,13 @@ token 用量在流式收尾的 `meta.usage` 中统计（`core/llm/runtime/stream
 
 | 主题 | 路径 |
 |---|---|
-| 模型工厂 | `src/backend/core/models/chat_models.py` |
+| 模型工厂 | `src/backend/core/models/chat/factory.py` |
 | 角色解析服务（DB + 缓存） | `src/backend/core/models/config.py` |
 | 角色定义 / 供应商仓储 | `src/backend/core/models/repository.py` |
 | 管理 API | `src/backend/api/routes/v1/models.py` |
-| 动态模型中间件 | `src/backend/core/llm/runtime/`，helper 在 `core/harness/hooks.py` |
-| MCP env 注入 | `src/backend/core/models/config.py::get_mcp_env_overlay`，`core/config/runtime_env.py` |
-| 个人 API-Key | `src/backend/api/routes/v1/api_keys.py`，`core/auth/api_keys.py`，`core/auth/backend.py` |
+| 按对话模式选模型 | `src/backend/core/models/selection_hook.py`，钩子契约在 `core/foundation/harness/hooks.py` |
+| MCP env 注入 | `src/backend/core/models/mcp_env.py::mcp_env_overlay`，`core/foundation/config/store/mcp_server_env.py` |
+| 个人 API-Key | `src/backend/api/routes/v1/api_keys.py`，`core/foundation/auth/scoped_access/api_keys.py`，`core/foundation/auth/backend.py` |
 | 用量日志 / 计费 | `src/backend/api/routes/v1/admin_usage_logs.py`，`api/routes/v1/admin_billing.py` |
 | 主模型缺失快速失败 | `src/backend/api/routes/v1/chats/__init__.py::_ensure_main_model_configured` |
 

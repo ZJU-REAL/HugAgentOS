@@ -1,32 +1,33 @@
 # Data Model Overview
 
-> Last updated: 2026-07-28
+> Last updated: 2026-12-31
 
-The data-access layer lives in `src/backend/core/db/`: ORM models are split by domain into the `models/` package (14 domain files, all re-exported verbatim from `models/__init__.py`, so the legacy `from core.db.models import X` style still works), the repository layer sits in `repository/`, and the engine and sessions in `engine.py`. Development uses SQLite, production PostgreSQL — `models/__init__.py` defines two dialect-aware types shared by all models: `JSONType` (automatically upgraded to JSONB on PostgreSQL) and `INETType` (INET on PostgreSQL).
+The data-access layer lives in `src/backend/core/foundation/db/`: ORM models are split by domain into the `models/` package and can all be imported with `from core.foundation.db.models import X`; the tables of a feature module are in its own `features/<module>/models.py`, the repository layer sits in `repository/`, and the engine and sessions in `engine.py`. Development uses SQLite, production PostgreSQL — `models/column_types.py` defines two dialect-aware types shared by all models: `JSONType` (automatically upgraded to JSONB on PostgreSQL) and `INETType` (INET on PostgreSQL).
 
 ```
-core/db/
-├── engine.py            # Engine, SessionLocal, init_db startup table fallback
-├── models/              # ORM model package (14 domain files)
-│   ├── identity.py      # Users, teams, folders, API keys
-│   ├── chat.py          # Sessions, messages, runs, feedback, sandbox snapshots
+core/foundation/db/
+├── engine.py            # Engine, sessions, thread budget
+├── bootstrap.py         # Creates and reconciles tables at startup (SQLite and Community Edition)
+├── threads.py           # Runs database work in threads
+├── models/              # ORM models, one file per domain
+│   ├── identity.py      # Users, local accounts, folders, API keys
+│   ├── chat.py          # Conversations, messages, compaction checkpoints
+│   ├── chat_runs.py     # Runs, task numbers, steering
 │   ├── project.py       # Project workspaces
-│   ├── knowledge.py     # Knowledge base, catalog overrides
 │   ├── artifact.py      # Artifacts, content blocks
-│   ├── config.py        # Model providers, system config, pricing
-│   ├── admin.py         # Console assets: skills, prompts, MCP, marketplace
+│   ├── config.py        # Model providers, system configuration
+│   ├── admin.py         # Skills, MCP, plugins
 │   ├── agent.py         # Sub-agents, plan mode
-│   ├── automation.py    # Scheduled tasks, distillation, batch plans
-│   ├── logs.py          # Tool/sub-agent/skill call logs, audit
-│   ├── memory.py        # Profile memory, memory audit, sanitizer rules
-│   ├── datasource.py    # Data sources, metadata governance, golden SQL
-│   └── site.py          # Sites, connectors, and channel configuration
-├── repository/          # Repository layer: agent/artifact/audit/catalog/chat/kb/team/user
-├── model_repository.py  # Repository for model providers / role assignments
-└── edition_tables.py    # Single source of truth for the CE/EE table boundary
+│   ├── logs.py          # Tool, sub-agent and skill call logs, execution ledgers
+│   ├── memory.py        # Profile memory, write queue, sanitizer rules
+│   └── evolution.py     # Evolution evidence, candidates and releases
+├── repository/          # Queries shared by several packages
+├── personal/            # File-name rules of My Space
+├── revisions/           # Cross-process change counters: a write moves one, processes refresh their caches by it
+└── upgrades/            # Upgrade code that runs once, frozen
 ```
 
-Enterprise-only models live under `src/backend/edition_ee/db/models/` and are re-exported by `core.db.models` in the full build. The CE-derived tree physically removes that directory and replaces the export facade with an overlay. The feedback model is `feedback.py` in that package.
+Enterprise-only models live under `src/backend/edition_ee/db/models/` and are re-exported by `core.foundation.db.models` in the full build. The CE-derived tree physically removes that directory and replaces the export facade with an overlay. The feedback model is `feedback.py` in that package.
 
 ## Table Groups
 
@@ -141,8 +142,8 @@ The prompt version pool used to live in the single `content_blocks` row `id=prom
 
 ## Alembic Migrations
 
-- **EE main chain**: 93 migrations under `src/backend/alembic/versions/`, evolving from the initial schema (including structural moves such as MCP-to-streamable-http and the retirement of the office MCPs in favor of skills). Common commands: `alembic upgrade head`, `make migrate-new msg="..."` (autogenerate is driven by `core/db/models` metadata);
-- **Startup fallback**: the lifespan hook `_startup_ensure_tables` in `api/app.py` calls `core/db/engine.py::init_db`, which idempotently fills in missing tables for the SQLite dev database;
+- **EE main chain**: 93 migrations under `src/backend/alembic/versions/`, evolving from the initial schema (including structural moves such as MCP-to-streamable-http and the retirement of the office MCPs in favor of skills). Common commands: `alembic upgrade head`, `make migrate-new msg="..."` (autogenerate is driven by `core/foundation/db/models` metadata);
+- **Startup fallback**: the lifespan hook `_startup_ensure_tables` in `api/app.py` calls `core/foundation/db/engine.py::init_db`, which idempotently fills in missing tables for the SQLite dev database;
 - **Independent CE chain**: the CE derived tree excludes the entire main chain; the overlay supplies a single baseline, `ce/overlay/src/backend/alembic/versions/ce_0001_initial.py` — `create_all` directly from CE-only SQLAlchemy metadata, dialect-aware on SQLite and PostgreSQL. Subsequent CE schema evolution appends regular migrations on that chain.
 
 ## The CE/EE Table Boundary (edition_ee/db/edition_tables.py)
@@ -171,12 +172,12 @@ A few tables that *look* EE but are required by CE are deliberately excluded fro
 
 | Topic | Path |
 |---|---|
-| Shared ORM / EE ORM | `src/backend/core/db/models/`, `src/backend/edition_ee/db/models/` |
+| Shared ORM / EE ORM | `src/backend/core/foundation/db/models/`, `src/backend/edition_ee/db/models/` |
 | Feedback model / repository | `src/backend/edition_ee/db/models/feedback.py`, `edition_ee/db/repository/feedback.py` |
-| Engine and startup table creation | `src/backend/core/db/engine.py` |
-| Repository layer | `src/backend/core/db/repository/` |
+| Engine and startup table creation | `src/backend/core/foundation/db/engine.py` |
+| Repository layer | `src/backend/core/foundation/db/repository/` |
 | CE/EE table boundary | `src/backend/edition_ee/db/edition_tables.py` |
 | EE migration chain | `src/backend/alembic/versions/` |
 | CE migration baseline | `ce/overlay/src/backend/alembic/versions/ce_0001_initial.py` |
-| Prompt version pool service | `src/backend/core/llm/prompt_versions.py` |
+| Prompt version pool service | `src/backend/core/agent/prompt_pool/versions.py` |
 | Authoritative edition boundary | [Editions](../editions/overview.md) |

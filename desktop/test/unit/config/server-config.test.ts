@@ -1,7 +1,6 @@
 // server.json and install-mode resolution.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { createConfigStore } from '../../../src/main/config/index.ts';
@@ -108,13 +107,11 @@ test('a failed write keeps the previous server.json', (t) => {
   const { configDir, store: s } = store(t);
   s.saveServerBase('https://one.example.test');
   const before = fs.readFileSync(path.join(configDir, 'server.json'), 'utf8');
-  const rename = t.mock.method(fs, 'renameSync', () => { throw new Error('simulated rename failure'); });
-  syncBuiltinESMExports();
+  fs.chmodSync(configDir, 0o500);
   try {
     assert.throws(() => s.saveServerBase('https://two.example.test'), /写入 server.json 失败/);
   } finally {
-    rename.mock.restore();
-    syncBuiltinESMExports();
+    fs.chmodSync(configDir, 0o700);
   }
   assert.equal(fs.readFileSync(path.join(configDir, 'server.json'), 'utf8'), before);
   assert.deepEqual(fs.readdirSync(configDir), ['server.json']);

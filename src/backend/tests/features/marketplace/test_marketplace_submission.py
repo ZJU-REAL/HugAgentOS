@@ -9,9 +9,9 @@ from core.capabilities.skills import installation as package_installation
 import pytest
 from fastapi import HTTPException
 
-from core.db.models import AdminSkill
+from core.foundation.db.models import AdminSkill
 from features.marketplace.models import MarketplaceSubmission
-from core.infra.exceptions import BadRequestError, ResourceNotFoundError
+from core.foundation.infra.exceptions import BadRequestError, ResourceNotFoundError
 from tests.features.marketplace.test_marketplace_service import _no_cache_refresh, db  # noqa: F401
 
 

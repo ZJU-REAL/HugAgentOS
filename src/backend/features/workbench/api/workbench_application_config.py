@@ -4,9 +4,9 @@ from features.workbench.api.workbench_capabilities import CapabilityRoute
 from features.workbench import application_config as config
 from features.workbench.application_config_bindings import selections, resolve_admin
 from features.workbench.external import fail
-from core.db.engine import get_db
-from core.auth.backend import UserContext, require_auth
-from core.infra.responses import success_response
+from core.foundation.db.engine import get_db
+from core.foundation.auth.backend import UserContext, require_auth
+from core.foundation.infra.responses import success_response
 from fastapi import APIRouter, Depends, Query, Request, Response, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session

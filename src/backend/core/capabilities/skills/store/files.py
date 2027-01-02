@@ -4,7 +4,9 @@ from __future__ import annotations
 import hashlib
 import shutil
 from pathlib import Path, PurePosixPath
+
 from core.capabilities.constants import SKILL_MD_NAME
+from core.capabilities.skills.binary_files import decode_binary, is_binary_value
 
 _IGNORED_PARTS = {".git", "__pycache__", ".svn", ".hg"}
 
@@ -36,8 +38,6 @@ def safe_skill_id(skill_id: str) -> str:
 
 def decode_files(content: str, extra: dict) -> dict[str, bytes]:
     """SKILL.md plus ``extra_files`` (text, or base64-flagged binary) as bytes."""
-    from core.capabilities.skills.binary_files import decode_binary, is_binary_value
-
     files = {SKILL_MD_NAME: (content or "").encode("utf-8")}
     for name, value in (extra or {}).items():
         name = normalize_file_path(name)

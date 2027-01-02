@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from core.harness.capability_errors import CloudUnavailable
+from core.foundation.harness.capability_errors import CloudUnavailable
 from fastapi import HTTPException
 from features.desktop.api import desktop_capabilities as api
 from features.desktop.bridge import identity as bridge_identity

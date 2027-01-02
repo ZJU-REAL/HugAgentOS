@@ -3,10 +3,10 @@ from __future__ import annotations
 import os
 from typing import Optional
 
-from core.auth.backend import UserContext, get_current_user
-from core.db.engine import get_db
-from core.infra.exceptions import AccessDeniedError, ResourceNotFoundError
-from core.infra.responses import paginated_response, success_response
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.db.engine import get_db
+from core.foundation.infra.exceptions import AccessDeniedError, ResourceNotFoundError
+from core.foundation.infra.responses import paginated_response, success_response
 from fastapi import APIRouter, Depends, File, Form, Path, Query, UploadFile, status
 from features.knowledge.api import kb_helpers
 from features.knowledge.api.kb_operations import get_local_document_detail_response, upload_kb_document_response

@@ -6,11 +6,11 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
-from core.db.models import ChatSession, Project, UserShadow
-from core.llm.factory.tools.definitions import ToolAssembly
-from core.llm.runtime import workspace
-from core.llm.tools.pin_tool import register_pin_to_workspace
-from core.projects.edition import ProjectScope
+from core.agent.assembly.tools.definitions import ToolAssembly
+from core.agent.loop import pinned_files as workspace
+from core.agent.tools.sandbox.pin_tool import register_pin_to_workspace
+from core.foundation.db.models import ChatSession, Project, UserShadow
+from core.workspace.projects.edition import ProjectScope
 from sqlalchemy.orm import sessionmaker
 from tests.db_support import share_factory
 from tests.http_support import make_api_client
@@ -22,9 +22,9 @@ PIN_USER = SimpleNamespace(user_id="pin-user")
 @pytest.fixture
 def local_project(tmp_path, db_session, monkeypatch):
     from api.routes import files
-    from core.config import local_mode
-    from core.files.artifacts import store
-    from core.infra.logging import chat_id_var, user_id_var
+    from core.foundation.config import local_mode
+    from core.foundation.infra.logging import chat_id_var, user_id_var
+    from core.workspace.files.artifacts import store
     from features.desktop.local.grants import add_grant
 
     monkeypatch.setenv("HUGAGENT_LOCAL_MODE", "1")
@@ -101,10 +101,10 @@ def bridge_headers(user_center_id: str) -> dict[str, str]:
 def bridge_client(db_session, monkeypatch):
     """The files API behind session auth, and the desktop bridge headers of the project's owner."""
     from api.routes import files
-    from core.config.settings import settings
+    from core.foundation.config.settings import settings
 
     session_auth = replace(settings, auth=replace(settings.auth, mode="session"))
-    monkeypatch.setattr("core.auth.backend.settings", session_auth)
+    monkeypatch.setattr("core.foundation.auth.login.account_identity.settings", session_auth)
     monkeypatch.setenv("HUGAGENT_DESKTOP_BRIDGE_SECRET", "fixture-only-bridge")
     monkeypatch.delenv("HUGAGENT_CAPS_ROOT", raising=False)
     owner = db_session.query(UserShadow).filter_by(user_id="pin-user").one()

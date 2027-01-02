@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from core.sandbox.constants import (
+from core.workspace.sandbox.constants import (
     APPROVAL_ASK,
     APPROVAL_AUTO,
     APPROVAL_FULL,
@@ -13,9 +13,9 @@ from core.sandbox.constants import (
     READ,
     WRITE,
 )
-from core.sandbox.permissions.approval import normalize_approval_mode
-from core.sandbox.permissions.tool_specs import local_path_tool
-from core.sandbox.providers.opensandbox.runtime import _join_logs
+from core.workspace.sandbox.permissions.approval import normalize_approval_mode
+from core.workspace.sandbox.permissions.tool_specs import local_path_tool
+from core.workspace.sandbox.providers.opensandbox.execd import joined_output
 from tests.llm.conftest import make_permission_service, make_tool_call
 
 _tool_call = make_tool_call
@@ -57,7 +57,7 @@ def test_unknown_and_legacy_presets_fall_back_to_asking():
 )
 async def test_preset_decides_which_operations_ask(monkeypatch, mode, runtime, call, asks):
     gate = AsyncMock(return_value={"status": "blocked", "error": "等确认"})
-    monkeypatch.setattr("core.llm.tools.confirmation.gate", gate)
+    monkeypatch.setattr("core.agent.interaction.confirmation.gate", gate)
     outcome = await _service(mode, **runtime).authorize(make_tool_call(*call))
     assert outcome.proceed is (asks is None) and (outcome.ticket is None) is bool(asks)
     assert [asked.kwargs["op"] for asked in gate.await_args_list] == ([asks] if asks else [])
@@ -73,4 +73,12 @@ async def test_preset_decides_which_operations_ask(monkeypatch, mode, runtime, c
     ],
 )
 def test_sandbox_stdout_keeps_its_line_breaks(chunks, joined):
-    assert _join_logs([SimpleNamespace(text=text) for text in chunks]) == joined
+    assert (
+        joined_output(
+            SimpleNamespace(
+                logs=SimpleNamespace(stdout=[SimpleNamespace(text=text) for text in chunks])
+            ),
+            "stdout",
+        )
+        == joined
+    )

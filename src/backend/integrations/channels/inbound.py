@@ -3,15 +3,16 @@ from __future__ import annotations
 import asyncio
 import time
 from typing import Optional
-import core.chat.runtime.admission as admission
+from core.chat.worker import launch
+from core.chat.worker.turn_state import TurnInput
 from integrations.channels.constants import BUSY_POLL_S, BUSY_WAIT_S
 from integrations.channels.protocol import InboundMsg
 from integrations.channels.registry import current_relay_adapter, get_adapter
-from core.db.engine import SessionLocal
+from core.foundation.db.engine import SessionLocal
 from integrations.channels.models import ChannelConnection
 from integrations.channels.repository import ChannelConnectionRepository
 import logging
-from core.db.threads import run_db, run_in_session
+from core.foundation.db.threads import run_db, run_in_session
 logger = logging.getLogger(__name__)
 from integrations.channels import inbound_attachments
 from integrations.channels import inbound_delivery
@@ -22,7 +23,7 @@ from integrations.channels import inbound_state
 
 def module_route(db, conn: ChannelConnection):
     """The admit hook of the first enabled module that claims this bot, if any."""
-    from core.harness.registry import channel_routes
+    from core.foundation.harness.registry import channel_routes
 
     for handles, admit in channel_routes():
         if handles(db, conn):
@@ -91,7 +92,7 @@ def _session_for(db, channel_id: str, msg: InboundMsg) -> str:
 
 
 def _drain_observed(db, chat_id: str):
-    from core.db.models import ChatSession
+    from core.foundation.db.models import ChatSession
 
     return inbound_observation.drain_observed(db, db.get(ChatSession, chat_id))
 
@@ -99,8 +100,8 @@ def _drain_observed(db, chat_id: str):
 def _admit_run(db, msg: InboundMsg, chat_id: str, user_text: str, uploaded_files):
     """Build the run context and accept the run; returns everything the launch needs, detached."""
     from core.chat.context import build_runtime_context, collect_historical_attachments
-    from core.chat.sequencer import ChatSequencer
-    from core.ontology.runtime_policy import build_user_ontology_runtime
+    from core.chat.admission.sequencer import ChatSequencer
+    from core.ontology.enforcement.runtime_policy import build_user_ontology_runtime
 
     repo = ChannelConnectionRepository(db)
     conn = repo.get_by_id(msg.channel_id)
@@ -172,24 +173,16 @@ def _admit_run(db, msg: InboundMsg, chat_id: str, user_text: str, uploaded_files
         },
     )
     run_id = accepted.run.run_id
+    # The commits below would expire it; the launch reads it without a session.
+    db.expunge(accepted.run)
     try:
         session_messages = inbound_sessions.load_history(db, chat_id, owner_id)
         repo.touch_event(conn.channel_id)
-        # The commits above expire the rows' columns; refresh before detaching so the
-        # launch reads them without a session.
-        db.refresh(accepted.run)
-        db.expunge(accepted.run)
     except Exception:
         db.rollback()
         ChatSequencer(db).abandon_pending_run(run_id, reason="channel preparation failed")
         raise
     return accepted.run, context, session_messages
-
-
-def _abandon(db, run_id: str, reason: str) -> None:
-    from core.chat.sequencer import ChatSequencer
-
-    ChatSequencer(db).abandon_pending_run(run_id, reason=reason)
 
 
 async def process_inbound(msg: InboundMsg) -> None:
@@ -258,7 +251,7 @@ async def process_inbound(msg: InboundMsg) -> None:
 
 
 def _is_busy(db, chat_id: str) -> bool:
-    from core.chat.sequencer import ChatSequencer
+    from core.chat.admission.sequencer import ChatSequencer
 
     return ChatSequencer(db).get_active_run(chat_id) is not None
 
@@ -268,7 +261,7 @@ async def _admit_in_turn(msg: InboundMsg, chat_id: str, user_text: str, uploaded
 
     ``conv_locks`` queues messages of this process only; another process (or the web page) may be
     answering in the same conversation."""
-    from core.chat.sequencer import ChatBusyError
+    from core.chat.admission.sequencer import ChatBusyError
 
     deadline = time.monotonic() + BUSY_WAIT_S
     while True:
@@ -342,25 +335,17 @@ async def _answer(conn, adapter, msg: InboundMsg, chat_id: str, placeholder: asy
     # so pre-mark this session as allowed — equivalent to the owner approving their own write.
     # (Sub-agents remain non-interactive; their /myspace writes are still rejected.)
     try:
-        from core.llm.tools import confirmation as _mc
+        from core.agent.interaction import confirmation as _mc
         if not (conn.config or {}).get("desktop_relay"):
             _mc.allow_session(chat_id)
     except Exception:  # noqa: BLE001 — a pre-authorization failure must not take down the whole run
         logger.debug("[channels] myspace 写预授权失败 chat_id=%s", chat_id, exc_info=True)
 
     try:
-        run = await admission.start_run(
-            accepted_run=accepted_run,
-            chat_id=chat_id,
-            user_id=owner_id,
-            session_messages=session_messages,
-            effective_user_message=user_text,
-            raw_user_message=user_text,
-            context=context,
-            model_name=None,
+        run = await launch.start_run(
+            accepted_run, TurnInput(session_messages, user_text, user_text, context)
         )
-    except Exception as exc:
-        await run_in_session(_abandon, accepted_run.run_id, str(exc))
+    except Exception:
         logger.exception("[channels] inbound run 启动失败 channel_id=%s", msg.channel_id)
         _set_relay_error("本机机器人启动失败")
         await _notify_failure(adapter, conn, msg, await placeholder, "处理出错了，请稍后重试。")

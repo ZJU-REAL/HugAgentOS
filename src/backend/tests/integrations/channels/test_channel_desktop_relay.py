@@ -2,9 +2,9 @@
 
 import pytest
 from integrations.channels.protocol import InboundMsg
-from core.db.engine import Base
+from core.foundation.db.engine import Base
 from integrations.channels.models import ChannelConnection
-from core.db.models import UserShadow
+from core.foundation.db.models import UserShadow
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -56,7 +56,7 @@ def test_only_bound_device_can_claim_and_delivery_is_not_replayed(db):
 
 
 def test_binding_is_owner_scoped_and_single_use(db):
-    from core.infra.exceptions import BadRequestError
+    from core.foundation.infra.exceptions import BadRequestError
     from integrations.channels.relay import ChannelRelayService
 
     svc = ChannelRelayService(db)

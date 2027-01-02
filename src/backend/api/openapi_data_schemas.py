@@ -11,7 +11,7 @@ Consumed by `_build_custom_openapi()` in `api/openapi.py`.
 from typing import Any, Dict, Tuple
 
 # Boolean permission flags serialized by GET /v1/me (and /v1/auth/session/check).
-# Mirrors core.auth.constants.BOOL_CAPABILITY_DEFAULTS; kept literal so this module
+# Mirrors core.foundation.auth.constants.BOOL_CAPABILITY_DEFAULTS; kept literal so this module
 # stays import-light (a test asserts the two stay in sync).
 _CAPABILITY_FLAGS: Tuple[str, ...] = (
     "lab_enabled",

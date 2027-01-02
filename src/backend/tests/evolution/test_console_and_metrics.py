@@ -4,14 +4,14 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from core.db.models.evolution import (
+from core.foundation.db.models.evolution import (
     EvolutionCandidate,
     EvolutionEpisode,
     EvolutionRelease,
     EvolutionTraceEvent,
 )
 from core.evolution.assessment import metrics as M
-from core.evolution.profiles.console_view import (
+from core.evolution.release.console_view import (
     candidate_to_dict,
     episode_to_dict,
     release_to_dict,

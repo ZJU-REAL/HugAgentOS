@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { clientDownloadTarget, latestClientDownloadUrl } from '../src/desktop/clientDownload';
 
-globalThis.window = { location: { href: 'https://hugagent.quant-chi.com/' } } as unknown as Window & typeof globalThis;
+globalThis.window = { location: { href: 'https://desktop.example.test/' } } as unknown as Window & typeof globalThis;
 
 const targets: [string, string, string | null, number?][] = [
   ['Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'Win32', 'windows-x86_64'],
@@ -13,9 +13,9 @@ const targets: [string, string, string | null, number?][] = [
 for (const [agent, platform, expected, touch] of targets) assert.equal(clientDownloadTarget(agent, platform, touch), expected);
 
 const target = 'windows-x86_64';
-const expected = 'https://hugagent.quant-chi.com/api/v1/desktop/download/client.exe';
+const expected = 'https://desktop.example.test/api/v1/desktop/download/client.exe';
 const success = async (input: RequestInfo | URL) => {
-  assert.equal(String(input), 'https://hugagent.quant-chi.com/api/v1/desktop/latest.json?target=windows&arch=x86_64');
+  assert.equal(String(input), 'https://desktop.example.test/api/v1/desktop/latest.json?target=windows&arch=x86_64');
   return Response.json({ platforms: { [target]: { url: expected } } });
 };
 assert.equal(await latestClientDownloadUrl(target, '/api', success as typeof fetch), expected);

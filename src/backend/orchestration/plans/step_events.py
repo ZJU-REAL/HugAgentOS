@@ -6,7 +6,7 @@ import json
 import logging
 from typing import Any, Dict, List, Optional
 
-from core.harness import log_writer
+from core.foundation.observability import log_writer
 
 logger = logging.getLogger(__name__)
 

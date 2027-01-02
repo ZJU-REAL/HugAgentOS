@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-import core.chat.tool_log as tool_log
+from core.foundation.observability.result_status import payload_carries_error
 from core.runs.tool_effects.arguments import canonical_tool_args, redact_tool_args
 
 
@@ -25,20 +25,20 @@ from core.runs.tool_effects.arguments import canonical_tool_args, redact_tool_ar
     ],
 )
 def test_payload_error_matches_a_full_parse(text, expected):
-    assert tool_log._payload_carries_error(text) is expected
-    assert tool_log._payload_carries_error([{"type": "text", "text": text}]) is expected
+    assert payload_carries_error(text) is expected
+    assert payload_carries_error([{"type": "text", "text": text}]) is expected
 
 
 def test_escaped_non_ascii_result_without_an_error_key_is_not_parsed(monkeypatch):
     """json.dumps escapes every Chinese character by default; that alone must not force a parse."""
     parsed = []
     real_loads = json.loads
-    monkeypatch.setattr(tool_log.json, "loads", lambda s, *a, **k: parsed.append(1) or real_loads(s, *a, **k))
+    monkeypatch.setattr("core.foundation.observability.result_status.json.loads", lambda s, *a, **k: parsed.append(1) or real_loads(s, *a, **k))
     chinese = json.dumps({"result": "查询成功" * 1000})
     assert "\\u" in chinese
-    assert tool_log._payload_carries_error(chinese) is False
+    assert payload_carries_error(chinese) is False
     assert parsed == []
-    assert tool_log._payload_carries_error(json.dumps({"error": "上游限流"})) is True
+    assert payload_carries_error(json.dumps({"error": "上游限流"})) is True
 
 
 def test_redaction_alone_matches_the_canonical_redaction():

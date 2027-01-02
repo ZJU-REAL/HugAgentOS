@@ -1,9 +1,9 @@
 """Authorize an evaluation lease before normal chat admission touches user data."""
 from fastapi import HTTPException
 
-from core.config.settings import settings
+from core.foundation.config.settings import settings
 import features.evaluation.sandbox_provider.binding as evaluation_binding
-from core.sandbox.errors import SandboxError
+from core.workspace.sandbox.errors import SandboxError
 
 
 async def authorize(request, user_id, *, agent_scoped=False):

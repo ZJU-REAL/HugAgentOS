@@ -1,10 +1,10 @@
 """Application lifecycle operations."""
 import os
-from core.config.settings import settings
-from core.infra.logging import get_logger
+from core.foundation.config.settings import settings
+from core.foundation.infra.logging import get_logger
 logger = get_logger(__name__)
 
-from core.db.threads import run_db, run_in_session
+from core.foundation.db.threads import run_db, run_in_session
 
 def _seed_mcp_servers():
     """Seed the built-in global MCP catalog if the DB has none (idempotent).
@@ -14,11 +14,11 @@ def _seed_mcp_servers():
     exists, so it never touches alembic-seeded DBs or resurrects admin-deleted rows.
     """
     try:
-        from core.db.engine import SessionLocal
-        from core.capabilities.mcp.management import encrypt_legacy_mcp_headers
+        from core.foundation.db.engine import SessionLocal
+        from core.capabilities.mcp.connection import encrypt_legacy_mcp_headers
         from features.marketplace.mcp_copies import reconcile_market_copies
         from features.marketplace.mcp_curated import ensure_curated_market_items
-        from core.capabilities.mcp.service import prune_removed_builtin_mcp_servers, seed_builtin_mcp_servers_if_empty
+        from core.capabilities.mcp.builtin_servers import prune_removed_builtin_mcp_servers, seed_builtin_mcp_servers_if_empty
 
         with SessionLocal() as db:
             if pruned := prune_removed_builtin_mcp_servers(db):
@@ -64,10 +64,10 @@ async def _startup_upgrade_sites_plugin():
 
 async def _startup_migrate_local_capabilities():
     """Finish capability identity migration before requests freeze allowlists."""
-    from core.config.local_mode import local_mode_enabled
+    from core.foundation.config.local_mode import local_mode_enabled
     if not local_mode_enabled():
         return
-    from core.harness.registry.local_publication import migrate_local_plugins, migrate_local_skills
+    from core.foundation.harness.registry.host_runtime import migrate_local_plugins, migrate_local_skills
     await run_db(migrate_local_plugins)
     await run_db(migrate_local_skills)
 
@@ -78,7 +78,7 @@ async def _startup_plugin_device_assets():
     资产随安装包发布：插件本身没变时既不会重新安装、也不会重新同步，升级带来的修复
     就落不到位。这一步只覆盖"能力已经在这台机器上"的插件，不会凭空铺没人用的东西。
     """
-    from core.config.local_mode import local_mode_enabled
+    from core.foundation.config.local_mode import local_mode_enabled
 
     if not local_mode_enabled():
         return
@@ -98,7 +98,7 @@ async def _startup_backfill_tool_schemas():
 
 async def _startup_backfill_api_protocol():
     """Record each pre-existing endpoint's wire protocol, then its thinking facts."""
-    from core.models.api_protocol_backfill import (
+    from core.models.probing.backfill import (
         backfill_missing_api_protocol,
         backfill_missing_reasoning_field,
         backfill_missing_thinking_off,
@@ -116,7 +116,7 @@ async def _startup_backfill_api_protocol():
 
 async def _startup_backfill_embedding_facts():
     """Record native width and ``dimensions`` support for pre-existing embedding models."""
-    from core.models.embedding_facts import backfill_missing_embedding_facts
+    from core.models.retrieval.embedding_facts import backfill_missing_embedding_facts
 
     count = await backfill_missing_embedding_facts()
     if count:
@@ -141,7 +141,7 @@ def _seed_default_plugins():
         if os.getenv("HUGAGENT_BOOTSTRAP_DEFAULT_PLUGINS") != "1" or device_catalog.active():
             return
 
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
     from orchestration.workers.edition_startup import bootstrap_edition_plugins
     from core.capabilities.plugins.management import ensure_default_plugins_bootstrapped
     from core.capabilities.constants import DEFAULT_BOOTSTRAP_PLUGIN_SLUGS

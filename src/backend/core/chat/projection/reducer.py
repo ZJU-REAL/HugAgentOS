@@ -122,6 +122,127 @@ def _signal(state, event):
     state["signals"][key] = value
 
 
+def _run_started(state, event):
+    fresh = new_projection(state["run_id"])
+    fresh.update(message_id=event.get("message_id", ""), started_at=event.get("started_at"))
+    return fresh
+
+
+def _steer_applied(state, event):
+    """Close the message so far into the history; what follows is a new message."""
+    history = state["history"]
+    if event.get("had_assistant_output"):
+        previous_message = {k: v for k, v in state.items() if k != "history"}
+        previous_message["terminal"] = True
+        history.append({"role": "assistant", "state": previous_message})
+    if event.get("message"):
+        history.append(
+            {
+                "role": "user",
+                "message_id": event.get("message_id"),
+                "content": event["message"],
+                "timestamp": event.get("server_ts"),
+            }
+        )
+    fresh = new_projection(state["run_id"])
+    fresh["history"] = history
+    fresh.update(
+        message_id=event.get("next_assistant_message_id") or "",
+        started_at=event.get("server_ts"),
+    )
+    return fresh
+
+
+def _answer_text(state, event):
+    _text(state, "text", str(event.get("delta") or event.get("content") or event.get("text") or ""))
+
+
+def _thinking(state, event):
+    _text(state, "thinking", str(event.get("delta") or event.get("message") or ""))
+
+
+def _answer_replaced(state, event):
+    state["blocks"].append(
+        {"kind": "answer", "content": str(event.get("content") or event.get("text") or "")}
+    )
+
+
+def _compaction(state, event):
+    block = {"kind": "compaction", "progress": dict(event)}
+    for index, existing in enumerate(state["blocks"]):
+        if existing["kind"] == "compaction" and existing.get("progress", {}).get("id") == event.get(
+            "id"
+        ):
+            state["blocks"][index] = block
+            return
+    state["blocks"].append(block)
+
+
+def _tool_event(state, event):
+    if event.get("scope") == "ontology_revision":
+        _signal(state, event)
+        return
+    kind = event["type"]
+    tool = _tool(state, event)
+    if kind == "tool_call":
+        tool["input"] = event.get("tool_args", {})
+        tool.pop("inputText", None)
+    elif kind == "tool_call_delta":
+        tool["inputText"] = tool.get("inputText", "") + str(event.get("arguments_delta") or "")
+    elif kind == "tool_result":
+        tool.update(
+            output=event.get("result"),
+            status=event.get("status") or "success",
+            durationMs=event.get("duration_ms"),
+        )
+        if tool["name"] == "choose_design":
+            state["signals"] = {
+                k: v for k, v in state["signals"].items() if v.get("type") != "design_pick"
+            }
+
+
+def _subagent_event(state, event):
+    if event.get("scope") == "ontology_revision" or event.get("sub_type") == "job_progress":
+        _signal(state, event)
+        return
+    for index, tool in enumerate(state["tools"]):
+        if tool.get("id") == event.get("parent_tool_id"):
+            parent = dict(tool)
+            parent["subSteps"] = [dict(step) for step in parent.get("subSteps", [])]
+            state["tools"][index] = parent
+            _child(parent, event)
+            return
+
+
+def _ended(state, event):
+    if event.get("scope") == "ontology_revision":
+        _signal(state, event)
+        return
+    state["terminal"] = True
+
+
+# Any other event is run-level state (:func:`_signal`): its latest value, not a replay.
+# Controls consume it once when a fresh subscription installs the snapshot. A handler may
+# return the state that replaces the current one.
+_REDUCERS = {
+    "run_started": _run_started,
+    "steer_applied": _steer_applied,
+    "content": _answer_text,
+    "ai_message": _answer_text,
+    "text": _answer_text,
+    "delta": _answer_text,
+    "compaction_progress": _compaction,
+    "thinking": _thinking,
+    "content_replace": _answer_replaced,
+    "tool_call_start": _tool_event,
+    "tool_call_delta": _tool_event,
+    "tool_call": _tool_event,
+    "tool_result": _tool_event,
+    "subagent_event": _subagent_event,
+    "__terminal__": _ended,
+}
+
+
 def fold_projection(previous, event):
     """Copy-on-write: concurrent appenders never mutate a published base.
 
@@ -136,94 +257,7 @@ def fold_projection(previous, event):
         "history": list(previous["history"]),
         "citations": list(previous.get("citations", [])),
     }
-    kind = event.get("type")
-    if kind == "run_started":
-        state = new_projection(state["run_id"])
-        state.update(message_id=event.get("message_id", ""), started_at=event.get("started_at"))
-    elif kind == "steer_applied":
-        history = state["history"]
-        if event.get("had_assistant_output"):
-            previous_message = {k: v for k, v in state.items() if k != "history"}
-            previous_message["terminal"] = True
-            history.append({"role": "assistant", "state": previous_message})
-        if event.get("message"):
-            history.append(
-                {
-                    "role": "user",
-                    "message_id": event.get("message_id"),
-                    "content": event["message"],
-                    "timestamp": event.get("server_ts"),
-                }
-            )
-        state = new_projection(state["run_id"])
-        state["history"] = history
-        state.update(
-            message_id=event.get("next_assistant_message_id") or "",
-            started_at=event.get("server_ts"),
-        )
-    elif kind in {"content", "ai_message", "text", "delta"}:
-        _text(
-            state,
-            "text",
-            str(event.get("delta") or event.get("content") or event.get("text") or ""),
-        )
-    elif kind == "compaction_progress":
-        block = {"kind": "compaction", "progress": dict(event)}
-        index = next(
-            (
-                i
-                for i, b in enumerate(state["blocks"])
-                if b["kind"] == "compaction" and b.get("progress", {}).get("id") == event.get("id")
-            ),
-            -1,
-        )
-        if index >= 0:
-            state["blocks"][index] = block
-        else:
-            state["blocks"].append(block)
-    elif kind == "thinking":
-        _text(state, "thinking", str(event.get("delta") or event.get("message") or ""))
-    elif kind == "content_replace":
-        state["blocks"].append(
-            {"kind": "answer", "content": str(event.get("content") or event.get("text") or "")}
-        )
-    elif event.get("scope") == "ontology_revision":
-        _signal(state, event)
-    elif kind in {"tool_call_start", "tool_call_delta", "tool_call", "tool_result"}:
-        tool = _tool(state, event)
-        if kind == "tool_call":
-            tool["input"] = event.get("tool_args", {})
-            tool.pop("inputText", None)
-        elif kind == "tool_call_delta":
-            tool["inputText"] = tool.get("inputText", "") + str(event.get("arguments_delta") or "")
-        elif kind == "tool_result":
-            tool.update(
-                output=event.get("result"),
-                status=event.get("status") or "success",
-                durationMs=event.get("duration_ms"),
-            )
-            if tool["name"] == "choose_design":
-                state["signals"] = {
-                    k: v for k, v in state["signals"].items() if v.get("type") != "design_pick"
-                }
-    elif kind == "subagent_event" and event.get("sub_type") == "job_progress":
-        _signal(state, event)
-    elif kind == "subagent_event":
-        index = next(
-            (i for i, t in enumerate(state["tools"]) if t.get("id") == event.get("parent_tool_id")),
-            None,
-        )
-        if index is not None:
-            parent = dict(state["tools"][index])
-            parent["subSteps"] = [dict(step) for step in parent.get("subSteps", [])]
-            state["tools"][index] = parent
-            _child(parent, event)
-    elif kind == "__terminal__":
-        state["terminal"] = True
-    else:
-        # Latest run-level state, not an event replay: controls consume it once
-        # when a fresh subscription installs the snapshot.
-        _signal(state, event)
+    state = _REDUCERS.get(event.get("type"), _signal)(state, event) or state
     for citation in event.get("citations") or []:
         if citation not in state["citations"]:
             state["citations"].append(citation)

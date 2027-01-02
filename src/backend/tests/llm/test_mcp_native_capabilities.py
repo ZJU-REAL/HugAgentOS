@@ -3,8 +3,8 @@
 import asyncio
 
 import pytest
-from core.llm.mcp import chat_sessions
-from core.llm.mcp.lifetime import discover
+from core.agent.mcp import chat_sessions
+from core.agent.mcp.lifetime import discover
 from mcp import types
 from mcp.server.mcpserver import Context, MCPServer
 from tests.llm.conftest import pending_on, running
@@ -71,7 +71,7 @@ def _modern_server():
 
 @pytest.mark.usefixtures("local_interactions")
 async def test_modern_sampling_elicitation_resources_and_prompts():
-    from core.llm.tools import user_questions as uq
+    from core.agent.interaction import user_questions as uq
 
     async with probe_server(_modern_server(), json_response=False) as (url, _):
         async with connected("modern", http_cfg(url), interactions=run_binding()) as resource:

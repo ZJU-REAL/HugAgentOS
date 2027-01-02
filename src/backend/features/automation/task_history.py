@@ -4,8 +4,8 @@ from typing import Any, Optional
 import pytz
 from sqlalchemy import or_
 
-from core.db import engine as db_engine
-from core.db.models import ChatSession
+from core.foundation.db import engine as db_engine
+from core.foundation.db.models import ChatSession
 from features.automation.constants import SUMMARY_LIMIT_BRIEF
 from features.automation.models import ScheduledTask, ScheduledTaskRun
 from features.automation.service import AutomationService, truncate_summary

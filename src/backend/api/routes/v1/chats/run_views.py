@@ -3,15 +3,15 @@
 from typing import Annotated
 
 import api.transports.run_sse as run_sse
-import core.auth.backend as auth_backend
+import core.foundation.auth.backend as auth_backend
 import core.chat.context as chat_context
-import core.db.engine as db_engine
-import core.infra.responses as responses
-import core.runs.runtime as runtime
-import core.chat.operations.session_context as chat_session_context
-from core.auth.backend import UserContext
-from core.db.reserved_chats import reserved_chat_owner
-from core.infra.logging import quiet_access_log
+import core.foundation.db.engine as db_engine
+import core.foundation.infra.responses as responses
+from core.runs import control
+import core.chat.admission.session_context as chat_session_context
+from core.foundation.auth.backend import UserContext
+from core.foundation.db.reserved_chats import reserved_chat_owner
+from core.foundation.infra.logging import quiet_access_log
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
@@ -24,7 +24,7 @@ def _owned_run(run_id: str, user: UserContext, *, include_reserved: bool):
         db_user_id = chat_context.resolve_db_user_id(
             db, chat_session_context.authenticated_user_id(user)
         )
-    run = runtime.get_run(run_id)
+    run = control.get_run(run_id)
     if run is None or (not include_reserved and reserved_chat_owner(run.chat_id)):
         raise HTTPException(status_code=404, detail="run not found")
     if run.user_id != db_user_id:

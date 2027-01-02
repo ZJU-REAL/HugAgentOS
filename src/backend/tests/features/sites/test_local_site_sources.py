@@ -8,7 +8,7 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
-from core.db.models import ChatSession, Project
+from core.foundation.db.models import ChatSession, Project
 from features.sites import local_sources as sources
 from features.sites.desktop_publish import localize_site_result, package_local_site
 from features.sites.listing import list_sites
@@ -36,10 +36,10 @@ def save_receipt(source, chat="chat", project="project", **published):
 def test_prepare_site_creates_real_local_project_before_generation(local_project, monkeypatch):
     root, factory = local_project
     from features.sites.api import local_site_sources as route
-    from core.auth.backend import get_current_user
+    from core.foundation.auth.backend import get_current_user
     from types import SimpleNamespace
 
-    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(root.parent / "managed"))
+    monkeypatch.setattr("core.workspace.sandbox.path_rules.paths.WORKSPACE", str(root.parent / "managed"))
     app = FastAPI()
     app.include_router(route.router)
     app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(user_id="owner")
@@ -47,7 +47,7 @@ def test_prepare_site_creates_real_local_project_before_generation(local_project
     assert response.status_code == 200, response.text
     prepared = response.json()["data"]
     assert Path(prepared["source_dir"]).is_dir()
-    from core.projects.edition import ProjectService
+    from core.workspace.projects.edition import ProjectService
 
     with factory() as db:
         project = ProjectService(db).get(prepared["project_id"], "owner")
@@ -169,11 +169,11 @@ def test_project_query_reports_account_switch_as_error(local_project, monkeypatc
 
 
 def test_unbound_site_can_publish_open_edit_and_republish(local_project, monkeypatch, tmp_path):
-    from core.sandbox.workspace.paths import session_root
+    from core.workspace.sandbox.path_rules.paths import session_root
 
     _, factory = local_project
     workspace = str(tmp_path / "workspace 中文")
-    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", workspace)
+    monkeypatch.setattr("core.workspace.sandbox.path_rules.paths.WORKSPACE", workspace)
     sign_in(monkeypatch)
     unbind_chat(factory)
     page = Path(session_root(workspace, "chat")) / "sites" / "demo"

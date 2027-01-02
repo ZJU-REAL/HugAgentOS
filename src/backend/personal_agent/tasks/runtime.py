@@ -39,7 +39,7 @@ async def finalize(goal, text, provider_id=None):
     from dataclasses import replace
     try:
         from agentscope.message import Msg, TextBlock
-        from core.models.chat_models import build_model_for_mode
+        from core.models.chat.factory import build_model_for_mode
         from core.models.config import ModelConfigService
         service = ModelConfigService.get_instance()
         cfg = (service.resolve_provider(provider_id) if provider_id else None) or service.resolve("main_agent")

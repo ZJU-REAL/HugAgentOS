@@ -7,8 +7,8 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from core.db.engine import Base
-from core.db.models import UserShadow
+from core.foundation.db.engine import Base
+from core.foundation.db.models import UserShadow
 from features.knowledge.models import KBChunk, KBDocument, KBSpace
 from features.knowledge.wiki import pipeline
 from features.knowledge.wiki.config import WikiConfig

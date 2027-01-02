@@ -6,7 +6,7 @@ from features.desktop.capabilities import registry
 from features.desktop.capabilities import store
 from features.desktop.local.skills import service as lifecycle
 from core.capabilities.skills.binary_files import encode_upload, is_binary_value
-from core.capabilities.skills.registry import split_frontmatter
+from core.capabilities.skills.skill_spec import split_frontmatter
 from core.capabilities.skills.management import build_skill_content, validate_skill_file_path
 from core.capabilities.constants import INVENTORY_NAME, SKILL_MD_NAME
 
@@ -15,7 +15,7 @@ def frontend_errors(function):
     @wraps(function)
     def call(*args, **kwargs):
         from fastapi import HTTPException
-        from core.harness.capability_errors import CapabilityError
+        from core.foundation.harness.capability_errors import CapabilityError
         try:
             return function(*args, **kwargs)
         except PermissionError as exc:

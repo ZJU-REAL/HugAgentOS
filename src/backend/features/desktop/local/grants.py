@@ -8,14 +8,14 @@ import threading
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
-from core.sandbox.constants import DANGER_CATEGORIES
+from core.workspace.sandbox.constants import DANGER_CATEGORIES
 
 _LOCK = threading.Lock()
 _VALID_MODES = ("read", "readwrite")
 _VALID_DISPOSITIONS = ("block", "confirm", "allow")
 
 def _data_dir() -> Path:
-    from core.config.runtime_env import local_data_dir
+    from core.foundation.config.data_dir import local_data_dir
     return local_data_dir()
 
 def _store_path() -> Path:
@@ -110,7 +110,7 @@ def set_policy(policy: Dict[str, str]) -> Dict[str, str]:
 
 def grants_for_gate(state: Dict[str, Any] | None = None) -> List[Any]:
     """``state`` is an already loaded store (see :func:`security_for_gate`)."""
-    from core.sandbox.permissions.models import Grant
+    from core.workspace.sandbox.permissions.models import Grant
 
     stored = (state if state is not None else _load()).get("grants", [])
     return [
@@ -132,7 +132,7 @@ def policy_for_gate(approval_mode: str, state: Dict[str, Any] | None = None) -> 
     ``full`` 全部放行（仅记审计）。``ask`` 与 ``auto`` 在这里一致：都走用户配置的分类处置 /
     内置默认，区别是"要不要停下来问"，那由权限网关按危险类别决定。
     """
-    from core.sandbox.permissions.models import Policy
+    from core.workspace.sandbox.permissions.models import Policy
     if approval_mode == "full":
         return Policy(
             out_of_scope="allow",

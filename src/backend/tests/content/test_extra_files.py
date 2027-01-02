@@ -2,7 +2,8 @@
 
 from core.capabilities.skills.backends.database import DatabaseBackend
 from core.capabilities.skills.backends.filesystem import FilesystemBackend
-from core.db.models import AdminSkill
+from core.foundation.db.models import AdminSkill
+from tests.db_support import share_session
 
 
 def test_skill_folder_exposes_text_files_only(tmp_path):
@@ -26,6 +27,6 @@ def test_database_skill_exposes_its_stored_files(db_session, monkeypatch):
         db_session.add(AdminSkill(skill_id=skill_id, extra_files=files, **fields))
     db_session.commit()
     backend = DatabaseBackend()
-    monkeypatch.setattr(backend, "_get_session_and_model", lambda: (lambda: db_session, AdminSkill))
+    share_session(monkeypatch, db_session)
     assert backend.get_extra_files("with-files") == {"data.csv": "a,b"}
     assert backend.get_extra_files("without") == backend.get_extra_files("missing") == {}

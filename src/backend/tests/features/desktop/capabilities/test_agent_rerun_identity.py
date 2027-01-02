@@ -7,19 +7,19 @@ from types import SimpleNamespace
 import api.routes.v1.chats.reruns as chat_reruns
 import api.transports.run_sse as run_sse
 import core.chat.context as chat_context
-import core.chat.runtime.admission as admission
-import core.infra.responses as responses
-import core.chat.operations.agent_targets as chat_agent_targets
-import core.chat.operations.request_context as chat_request_context
+import core.chat.worker.launch as admission
+import core.foundation.infra.responses as responses
+import core.chat.admission.agent_targets as chat_agent_targets
+import core.chat.admission.request_context as chat_request_context
 import core.chat.operations.schemas as chat_models
-import core.chat.operations.session_context as chat_session_context
+import core.chat.admission.session_context as chat_session_context
 import pytest
-from core.auth.backend import UserContext
+from core.foundation.auth.backend import UserContext
 from features.desktop.capabilities import agents, registry, runtime
 from core.capabilities.reference import profile_id
 from core.chat.schemas import ChatRequest
-from core.harness.capability_errors import PermissionDenied
-from core.db.models import ChatMessage, ChatRun, ChatSession
+from core.foundation.harness.capability_errors import PermissionDenied
+from core.foundation.db.models import ChatMessage, ChatRun, ChatSession
 from core.chat.service import ChatService
 from fastapi import HTTPException
 from tests.features.desktop.capabilities._cloud_identity import install_cloud_component
@@ -35,7 +35,7 @@ def rerun(durable_index, caps_root, monkeypatch):
     monkeypatch.setattr(bridge_identity, 'get_state', lambda: current[0])
     monkeypatch.setattr(bridge_identity, 'ensure_current_authorization', lambda: None)
     monkeypatch.setattr(skill_account, 'current_local_user_id', lambda: "owner")
-    monkeypatch.setattr("core.db.engine.SessionLocal", index_db)
+    monkeypatch.setattr("core.foundation.db.engine.SessionLocal", index_db)
 
     definition = agents.AgentDefinition(
         agent_id="saved-agent",
@@ -83,7 +83,7 @@ def rerun(durable_index, caps_root, monkeypatch):
         def get_by_id(self, agent_id, user_id=None):
             return next(row for row in self.list_for_user(user_id) if row["agent_id"] == agent_id)
 
-    monkeypatch.setattr('core.capabilities.agents.edition.UserAgentService', AgentService)
+    monkeypatch.setattr(chat_agent_targets, 'UserAgentService', AgentService)
     monkeypatch.setattr(chat_session_context, 'ensure_main_model_configured', lambda: None)
     monkeypatch.setattr(
         chat_session_context, 'resolve_selected_model_provider_id', lambda *a: None
@@ -104,9 +104,9 @@ def rerun(durable_index, caps_root, monkeypatch):
 
     monkeypatch.setattr(chat_request_context, 'build_ctx', context)
 
-    async def start(**kw):
-        captured.update(kw)
-        return kw["accepted_run"]
+    async def start(run, turn_input):
+        captured.update(vars(turn_input))
+        return run
 
     monkeypatch.setattr(admission, "start_run", start)
 
@@ -228,10 +228,10 @@ async def test_rerun_rejects_unproven_or_changed_cloud_identity_before_history_m
 
 def test_new_user_message_saves_server_resolved_agent_profile(rerun):
     with rerun.Session() as db:
-        request, _, _, _ = chat_agent_targets._resolve_chat_agent_targets(
+        request, _, _, _ = chat_agent_targets.resolve_chat_agent_targets(
             db, ChatRequest(chat_id="rerun", message="task", agent_id="saved-agent"), "owner"
         )
-    extra = chat_request_context._build_user_extra_data(request)
+    extra = chat_request_context.build_user_extra_data(request)
     assert extra["agent_id"] == "saved-agent"
     assert extra["agent_profile"] == rerun.profile
 

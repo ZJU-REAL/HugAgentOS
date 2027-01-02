@@ -2,7 +2,7 @@
 import json
 
 import pytest
-from core.infra import ephemeral
+from core.foundation.infra import ephemeral
 from tests.personal_agent_db_support import patch_pa_db
 from tests.test_personal_agent import personal_agent_on, sessions, start_run  # noqa: F401
 from tests.test_personal_agent_worker import world  # noqa: F401
@@ -10,6 +10,7 @@ from personal_agent.computer import computer_wait
 from personal_agent.context import AgentContext
 from personal_agent.models import PersonalWorkItem
 from tests.test_personal_agent_worker import launched
+from tests.run_support import end_live_run
 
 
 @pytest.fixture
@@ -107,13 +108,12 @@ async def test_action_not_dispatched_or_marked_unknown_while_desktop_busy(sessio
 
 
 async def test_worker_preserves_unknown_tool_outcome_despite_desktop_wait(sessions, world):
-    from core.chat.sequencer import ChatSequencer
-    from core.db.models import ChatRun
+    from core.foundation.db.models import ChatRun
     task_id, asg_id, run_id = await launched(world, "Use tools", "unknown")
     with sessions() as db:
         db.get(PersonalWorkItem, task_id).checkpoint = {"computer_wait": "pa:desktop:test"}
         # Core pauses the run when a tool's external outcome is unknown.
-        ChatSequencer(db).release_writer(run_id, terminal_status="completed")
+        end_live_run(db, run_id)
         db.get(ChatRun, run_id).status = "needs_attention"
         db.commit()
     await world.executor.step(asg_id)

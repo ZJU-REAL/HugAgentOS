@@ -1,48 +1,20 @@
-"""Layered memory system — unified package entry point.
+"""Long-term memory of a user: L1 profile, L2 procedures, L3 relations, and the task of one chat.
 
-Layered by information stability and access frequency:
-- **L1 Profile** (`profile`): bounded markdown profile, frozen-injected at session start
-- **L2 Procedure** (`service`): mem0 + Milvus reusable procedures, retrieved on demand
-- **L3 Graph** (`graph` + Neo4j): stable entity relationships, retrieved on demand
-- **Session helper layer** (`chats.metadata.session_memory`): per-session task working set
-- **Audit sidechannel** (`audit`): audit trail for all reads and writes
+Writing, from the end of a turn:
 
-Main-path guarantee: remote memory I/O is never awaited on the SSE path.
-- Retrieval: a shielded background task with an observable timeout lifecycle
-- Saving: synchronous durable outbox admission, then leased background workers
-- Profile updates: revision CAS; compaction reloads and recomputes on conflict
+1. ``writing/pipeline`` admits the turn as a committed row (``outbox/enqueue``) and returns;
+2. ``outbox/worker`` claims it (``leases``) and runs it (``jobs``), after a restart too;
+3. ``writing/router`` picks extractors by keyword, ``writing/gate`` asks the model whether the turn
+   holds anything worth keeping, ``writing/extractors`` extract it;
+4. each find becomes a job of its own, which ``writing/writers`` stores in ``profile`` (L1, database),
+   ``vector/procedures`` (L2, mem0), ``graph/store`` (L3, Neo4j) or the chat row (task);
+5. once all of them ended, ``outbox/settlement`` writes what the turn card shows.
 
-Public API (downstream should import from `core.memory`):
+Recall, on the first turn of a chat: ``recall/retrieve`` searches L2 and L3, ``profile/service``
+gives L1, and ``recall/session_snapshot`` freezes the assembled block for the rest of the chat.
+``core.agent.turn.memory`` drives both lines and decides when to wait.
+
+``access`` authorizes edits by id, ``sanitizer`` guards everything stored, ``audit`` records reads
+and writes, ``llm`` is the model all of this uses. Mining memories for improvements is
+``core.evolution``.
 """
-
-from core.memory.audit import record as audit_record
-from core.memory.audit import record_batch as audit_record_batch
-from core.memory.context import MemoryContext
-from core.memory.pipeline import (
-    CircuitBreaker,
-    get_background_semaphore,
-    milvus_breaker,
-    schedule_post_response_tasks,
-)
-from core.memory.sanitizer import (
-    SanitizeResult,
-    invalidate_rules_cache,
-    sanitize,
-)
-
-__all__ = [
-    # context
-    "MemoryContext",
-    # sanitizer
-    "SanitizeResult",
-    "sanitize",
-    "invalidate_rules_cache",
-    # audit
-    "audit_record",
-    "audit_record_batch",
-    # pipeline
-    "CircuitBreaker",
-    "milvus_breaker",
-    "schedule_post_response_tasks",
-    "get_background_semaphore",
-]

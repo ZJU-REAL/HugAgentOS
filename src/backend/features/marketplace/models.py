@@ -1,8 +1,8 @@
 """Marketplace submissions, listings, versions and installations."""
-from core.db.utc_datetime import UTCDateTime
-from core.infra.time import utc_now
-from core.db.engine import Base
-from core.db.edition import MarketplaceListingEditionFields
+from core.foundation.db.utc_datetime import UTCDateTime
+from core.foundation.infra.time import utc_now
+from core.foundation.db.engine import Base
+from core.foundation.db.edition import MarketplaceListingEditionFields
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
@@ -16,7 +16,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.orm import query_expression
-from core.db.models.column_types import JSONType
+from core.foundation.db.models.column_types import JSONType
 
 class McpMarketItem(Base):
     """Installable MCP marketplace entry.

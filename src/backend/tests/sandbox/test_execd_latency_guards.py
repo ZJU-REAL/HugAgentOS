@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from core.sandbox.processes.cloud import OpenSandboxHandle
+from core.workspace.sandbox.providers.opensandbox.commands import OpenSandboxHandle
 
 
 class _Commands:

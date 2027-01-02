@@ -4,8 +4,8 @@ from __future__ import annotations
 import json
 
 import pytest
-from core.infra.immutable import thaw_json
-from core.llm.context.ir import ContextAssembler
+from core.agent.context.assembler import ContextAssembler
+from core.foundation.infra.immutable import thaw_json
 from core.models.constants import IMAGE_TOKEN_RESERVE
 from tests.llm.context_test_support import context_item, tool_call_item, tool_result_item
 

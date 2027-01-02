@@ -7,11 +7,11 @@ import json
 import math
 import re
 
-from core.db.models import UserShadow
+from core.foundation.db.models import UserShadow
 from features.desktop.models import DesktopRecord, DesktopSyncDevice, utc_now_iso
 from features.desktop.observability.fields import counterpart_identity, desktop_counterpart, gateway_counterpart
 from sqlalchemy import delete, func, or_, select, update
-from core.db.paging import apply_page
+from core.foundation.db.paging import apply_page
 from features.desktop.constants import FIELDS, MAX_BATCH_BYTES
 
 KINDS = {"session", "message", "run", "tool", "skill", "agent", "usage", "model"}

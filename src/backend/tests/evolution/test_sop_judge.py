@@ -2,8 +2,8 @@
 
 import asyncio
 
-import core.memory.extractors._base as base
 import pytest
+from core.evolution.assessment import sop_judge
 from core.evolution.assessment.sop_judge import adjudicate_sequence_sop
 
 
@@ -37,7 +37,7 @@ def test_only_a_parseable_yes_passes(monkeypatch, reply, expected):
     async def fake_llm(prompt, timeout_s, *, max_tokens=800):
         return reply
 
-    monkeypatch.setattr(base, "run_llm_with_prompt", fake_llm)
+    monkeypatch.setattr(sop_judge, "run_llm_with_prompt", fake_llm)
     verdict = asyncio.run(
         adjudicate_sequence_sop(
             representative="帮我生成本周销售周报",

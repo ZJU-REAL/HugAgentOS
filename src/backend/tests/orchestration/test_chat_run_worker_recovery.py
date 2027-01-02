@@ -13,8 +13,8 @@ import orchestration.plans.execution as execution
 import orchestration.plans.generate_run as generate_run
 import orchestration.plans.mode as mode
 import pytest
-from core.db.models import ChatMessage, ChatRun, ChatRunOperation, ChatSession, Plan
-from core.runs.journal import RunJournal
+from core.foundation.db.models import ChatMessage, ChatRun, ChatRunOperation, ChatSession, Plan
+from core.runs.journal.run_journal import RunJournal
 from core.runs.tool_effects.errors import ToolOutcomeUnknown
 from tests.orchestration.conftest import accept_chat_run
 from tests.orchestration.recovery_test_support import recovery_env
@@ -196,7 +196,7 @@ async def test_plan_generate_commits_message_and_terminal_state_atomically(
 async def test_autonomous_project_binding_is_rejected_after_lease_takeover(
     recovery_env, monkeypatch
 ):
-    from core.projects import edition as project_scope
+    from core.workspace.projects import edition as project_scope
 
     sessions = recovery_env
     _patch_redis(monkeypatch)

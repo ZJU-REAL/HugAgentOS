@@ -12,9 +12,9 @@ same channel adapter used for @-message attachments, stored as a normal Artifact
 returned ``file_id`` is then read with ``read_artifact`` — so downstream file handling has
 exactly one code path.
 
-Registered only for channel runs (see agent_factory's ``_is_channel_run``).
+Registered only for channel runs (``NativeToolContext.is_channel_run``).
 """
-from core.llm.factory.tools.definitions import function_tool
+from core.agent.assembly.tools.definitions import function_tool
 
 import json
 import logging
@@ -39,7 +39,7 @@ def _err(msg: str) -> ToolChunk:
 def _resolve(db, chat_id: str, user_id: Optional[str], file_key: str):
     """``(owner_id, detached connection, entry, inbound)`` or an error string."""
     from integrations.channels.models import ChannelConnection
-    from core.db.models import ChatSession
+    from core.foundation.db.models import ChatSession
 
     session = (
         db.query(ChatSession)
@@ -118,8 +118,8 @@ def register_channel_attachment(
         """
         from integrations.channels.protocol import ChannelResourceError
         from integrations.channels.registry import get_adapter
-        from core.db.threads import run_in_session
-        from core.files.artifacts.service import store_bytes_as_artifact
+        from core.foundation.db.threads import run_in_session
+        from core.workspace.files.artifacts.service import Upload, store_bytes_as_artifact
 
         key = (file_key or "").strip()
         if not key:
@@ -166,12 +166,10 @@ def register_channel_attachment(
         if entry.get("kind") == "doc" and not os.path.splitext(name)[1]:
             name = f"{name}.md"
         mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
+        origin = {"source": "channel_observed", "channel_id": conn.channel_id, "observed_file_key": key}
+        upload = Upload(owner_id, name, mime, chat_id, extra=origin)
         artifact_id = await run_in_session(
-            lambda db: store_bytes_as_artifact(
-                db, user_id=owner_id, content=content, filename=name,
-                mime_type=mime, chat_id=chat_id, source="channel_observed",
-                extra={"channel_id": conn.channel_id, "observed_file_key": key},
-            ).artifact_id
+            lambda db: store_bytes_as_artifact(db, upload, content).artifact_id
         )
         return ToolChunk(content=[TextBlock(type="text", text=json.dumps({
             "file_id": artifact_id,
@@ -198,6 +196,6 @@ async def install_attachment_tool(toolkit, context):
 
 
 def register_native_contribution():
-    from core.harness.registry import register_tool
+    from core.foundation.harness.registry import register_tool
     register_tool("channel_attachment", install_attachment_tool,
                   lambda context: context.is_channel_run, stage="after_image")

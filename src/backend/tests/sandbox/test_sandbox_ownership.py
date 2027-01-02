@@ -1,15 +1,18 @@
-"""Ownership inside the OpenSandbox chat sandbox is decided only by core/sandbox/ownership.py."""
+"""Ownership inside the OpenSandbox chat sandbox is decided only by core/workspace/sandbox/ownership.py."""
 
 import json
 import os
 import re
 import subprocess
 import sys
+from contextlib import asynccontextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
-from core.sandbox import ownership
-from core.sandbox.ownership import claim_command, prepare_report, workspace_layout
+from core.workspace.sandbox import ownership
+from core.workspace.sandbox.errors import SandboxError
+from core.workspace.sandbox.ownership import claim_command, prepare_report, workspace_layout
 
 _BACKEND = Path(__file__).resolve().parents[2]
 _REPO = _BACKEND.parents[1]
@@ -27,9 +30,9 @@ def test_layout_keeps_space_parents_root_and_links_the_account():
 
 
 def test_provider_layout_adds_sync_state_and_edition_spaces():
-    from core.files import edition
-    from core.files.constants import SYNC_STATE_DIR
-    from core.sandbox.providers.edition import PersistentSandboxProvider
+    from core.workspace.files import edition
+    from core.workspace.files.constants import SYNC_STATE_DIR
+    from core.workspace.sandbox.providers.edition import PersistentSandboxProvider
 
     provider = PersistentSandboxProvider.__new__(PersistentSandboxProvider)
     layout = provider._workspace_layout("alice")
@@ -64,7 +67,7 @@ def test_provider_layout_adds_sync_state_and_edition_spaces():
     ],
 )
 def test_claim_stops_at_root_kept_directories(path, expected):
-    command = claim_command(path, workspace_layout("alice"))
+    command = claim_command([path], workspace_layout("alice"))
     if expected is None:
         assert command is None
     else:
@@ -72,9 +75,54 @@ def test_claim_stops_at_root_kept_directories(path, expected):
 
 
 def test_claim_quotes_paths():
-    assert claim_command("/workspace/a b/c'd", workspace_layout()) == (
+    assert claim_command(["/workspace/a b/c'd"], workspace_layout()) == (
         "chown -h 1000:1000 -- '/workspace/a b/c'\"'\"'d' '/workspace/a b'"
     )
+
+
+def test_claiming_several_paths_names_each_directory_once():
+    assert claim_command(
+        ["/workspace/.job/a", "/tmp/x", "/workspace/.job/b"], workspace_layout()
+    ) == ("chown -h 1000:1000 -- /workspace/.job/a /workspace/.job /workspace/.job/b")
+
+
+async def test_a_batch_is_one_use_of_the_sandbox_and_one_change_of_owner():
+    from core.workspace.sandbox.providers.opensandbox.provider import OpenSandboxProvider
+
+    uses, written, commands = [], {}, []
+
+    async def write_file(path, content):
+        if content == b"refused":
+            raise OSError("no space")
+        written[path] = content
+
+    async def run(command, opts):
+        commands.append(command)
+
+    @asynccontextmanager
+    async def session_use(session_id, user_id):
+        uses.append(session_id)
+        yield SimpleNamespace(
+            user_id=user_id,
+            sandbox=SimpleNamespace(
+                files=SimpleNamespace(write_file=write_file), commands=SimpleNamespace(run=run)
+            ),
+        )
+
+    provider = OpenSandboxProvider.__new__(OpenSandboxProvider)
+    provider._session_use = session_use
+    await provider.put_files(
+        "chat", {"/workspace/.job/a": b"1", "/workspace/.job/b": b"2"}, user_id="u"
+    )
+    assert written == {"/workspace/.job/a": b"1", "/workspace/.job/b": b"2"}
+    assert uses == ["chat"] and len(commands) == 1
+
+    # A refused write is reported, and what did land still changes owner.
+    with pytest.raises(SandboxError, match="no space"):
+        await provider.put_files(
+            "chat", {"/workspace/c": b"refused", "/workspace/d": b"4"}, user_id="u"
+        )
+    assert commands[1] == "chown -h 1000:1000 -- /workspace/d"
 
 
 def test_image_precreates_the_layout_it_starts_from():

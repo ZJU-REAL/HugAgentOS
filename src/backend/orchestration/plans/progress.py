@@ -6,11 +6,11 @@ import time as _time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
-from core.chat.plans import PlanService
-from core.db.threads import run_db, run_in_session
-from core.harness import log_writer
-from core.infra.time import utc_now
-from core.runs.runtime import is_run_cancelled
+from core.chat.plans.service import PlanService
+from core.foundation.db.threads import run_db, run_in_session
+from core.foundation.infra.time import utc_now
+from core.foundation.observability import log_writer
+from core.runs.control import is_run_cancelled
 from orchestration.plans.mode import _load_visible_agents, _resolve_plugin_capabilities
 from orchestration.plans.step_prompt import extract_summary
 from sqlalchemy.orm import Session
@@ -36,7 +36,7 @@ def start_execution(
     enabled_skill_ids: Optional[List[str]],
     enabled_mcp_ids: Optional[List[str]],
 ):
-    from core.projects.edition import build_project_ctx_from_chat_id
+    from core.workspace.projects.edition import build_project_ctx_from_chat_id
 
     project_ctx = build_project_ctx_from_chat_id(db, chat_id)
     skills, mcps, _plugins = _resolve_plugin_capabilities(
@@ -47,7 +47,7 @@ def start_execution(
 
 
 def _plan_status(db: Session, plan_id: str) -> Optional[str]:
-    from core.db.models import Plan
+    from core.foundation.db.models import Plan
 
     return db.query(Plan.status).filter(Plan.plan_id == plan_id).scalar()
 
@@ -67,7 +67,7 @@ def step_inputs(
     agent_ids: Optional[List[str]],
     cached_agents: Optional[List[Dict[str, Any]]],
 ):
-    from core.ontology.runtime_policy import build_user_ontology_runtime
+    from core.ontology.enforcement.runtime_policy import build_user_ontology_runtime
 
     agents = (
         cached_agents if cached_agents is not None else _load_visible_agents(db, user_id, agent_ids)

@@ -10,8 +10,8 @@ import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
-from core.db.models import MemoryOutbox
-from core.memory import effect_lane as E
+from core.foundation.db.models import MemoryOutbox
+from core.memory.outbox import effect_lane as E
 
 
 @pytest.mark.postgres

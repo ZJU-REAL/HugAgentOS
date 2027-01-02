@@ -7,7 +7,13 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from sqlalchemy import case, func
 
-from core.evolution.evidence.exposure import asset_of
+from core.evolution.release.exposure import asset_of
+from core.foundation.db import engine as db_engine
+from core.foundation.db.models.evolution import EvolutionRelease
+from core.evolution.constants import ACTIVE
+from core.evolution.constants import CANARY
+from core.capabilities.skills.loading import loader_factory
+from core.evolution.release.stages import in_canary_bucket
 
 MIN_UPLIFT_SAMPLES = 10
 
@@ -27,11 +33,7 @@ def is_after(created_at: Any, activated_at: Any) -> bool:
 def recent_activations() -> List[Any]:
     """Return ``(asset_id, activated_at, related_task_types)`` for live releases."""
     try:
-        from core.db.engine import SessionLocal
-        from core.db.models.evolution import EvolutionRelease
-        from core.evolution.constants import ACTIVE, CANARY
-
-        with SessionLocal() as db:
+        with db_engine.SessionLocal() as db:
             rows = (
                 db.query(EvolutionRelease)
                 .filter(EvolutionRelease.stage.in_([ACTIVE, CANARY]))
@@ -52,9 +54,7 @@ def recent_activations() -> List[Any]:
 def declared_tools_for(skill_ids: Sequence[str]) -> Dict[str, List[str]]:
     """Return each skill's declared allowed_tools."""
     try:
-        from core.capabilities.skills.loader_factory import get_skill_loader
-
-        metadata = get_skill_loader().load_all_metadata()
+        metadata = loader_factory.get_skill_loader().load_all_metadata()
     except Exception as exc:  # noqa: BLE001
         logger.info("[cycle-extras] skill metadata unavailable, overlap skipped: %s", exc)
         return {}
@@ -132,13 +132,9 @@ def canary_releases() -> List[Tuple[str, str, int, Any]]:
     ``started_at`` is when the current traffic share began: who was in the trial before that was
     decided by another share, so earlier conversations say nothing about this one.
     """
-    from core.evolution.constants import CANARY
 
     try:
-        from core.db.engine import SessionLocal
-        from core.db.models.evolution import EvolutionRelease
-
-        with SessionLocal() as db:
+        with db_engine.SessionLocal() as db:
             rows = (
                 db.query(EvolutionRelease)
                 .filter(EvolutionRelease.target_kind == "skill", EvolutionRelease.stage == CANARY)
@@ -159,7 +155,6 @@ def uplift_from_canary(
     ramping: Optional[Sequence[Tuple[str, str, int, Any]]] = None,
 ) -> Dict[str, Optional[float]]:
     """Compare exposed vs withheld canary cohorts; returns ``None`` when sample size is insufficient."""
-    from core.evolution.cycle.release import in_canary_bucket
 
     if ramping is None:
         ramping = canary_releases()
@@ -192,11 +187,7 @@ def exposure_days_of(skill_ids: Sequence[str]) -> Dict[str, float]:
     if not skill_ids:
         return {}
     try:
-        from core.db.engine import SessionLocal
-        from core.db.models.evolution import EvolutionRelease
-        from core.evolution.constants import ACTIVE, CANARY
-
-        with SessionLocal() as db:
+        with db_engine.SessionLocal() as db:
             exposed_since = dict(
                 db.query(
                     EvolutionRelease.target_asset_id,

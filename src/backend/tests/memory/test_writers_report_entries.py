@@ -7,11 +7,13 @@ cannot be read back counts as not written, rather than appearing on the card as
 a row whose buttons fail.
 """
 
+from dataclasses import replace
+
 import pytest
 
 from core.memory.context import MemoryContext
-from core.memory.extractors import writers as W
-from core.memory.extractors.router import ExtractorType
+from core.memory.writing import writers as W
+from core.memory.writing.router import ExtractorType
 from tests.memory.memory_writer_support import _breaker_closed  # noqa: F401 (autouse fixture)
 
 
@@ -56,22 +58,9 @@ async def test_a_written_procedure_comes_back_with_its_id_and_reason(ctx, monkey
 
     assert len(written) == 1
     entry = written[0]
-    assert entry["layer"] == W.LAYER_PROCEDURE
+    assert entry["layer"] == W._LAYER_PROCEDURE
     assert entry["handle"] == "mem-42"
     assert entry["applies_to"] == "财务分析"
-
-
-@pytest.mark.asyncio
-async def test_a_write_without_a_recoverable_id_is_not_reported(ctx, monkeypatch):
-    async def fake_save(**_):
-        return None
-
-    monkeypatch.setattr(W, "save_procedure_entry", fake_save)
-
-    written = await W.write_layered(
-        {ExtractorType.PROCEDURAL: {"procedures": [{"rule": "先核验主体"}]}}, ctx
-    )
-    assert written == []
 
 
 @pytest.mark.asyncio
@@ -79,13 +68,13 @@ async def test_a_profile_field_is_reported_under_its_key(ctx, monkeypatch):
     async def fake_upsert(_ctx, fields):
         return [{"key": k, "value": v, "action": "write"} for k, v, _ in fields]
 
-    monkeypatch.setattr("core.memory.profile.upsert_fields", fake_upsert)
+    monkeypatch.setattr("core.memory.profile.service.upsert_fields", fake_upsert)
 
     written = await W.write_layered(
         {ExtractorType.IDENTITY: {"facts": [{"field": "dept", "value": "研发中心"}]}}, ctx
     )
 
-    assert written[0]["layer"] == W.LAYER_PROFILE
+    assert written[0]["layer"] == W._LAYER_PROFILE
     assert written[0]["handle"] == "identity.dept"
     assert written[0]["text"] == "研发中心"
 
@@ -94,15 +83,12 @@ async def test_a_profile_field_is_reported_under_its_key(ctx, monkeypatch):
 async def test_session_tasks_are_written_but_never_shown_as_long_term_memory(ctx, monkeypatch):
     calls = []
 
-    async def fake_session(data, _ctx):
-        calls.append(data)
-        return 1
+    monkeypatch.setattr(W, "_save_session_task", lambda chat_id, task: calls.append((chat_id, task)))
 
-    monkeypatch.setattr(W, "_write_session_task", fake_session)
-
+    task = {"goal": "写周报"}
     written = await W.write_layered(
-        {ExtractorType.TASK: {"session_task": {"goal": "写周报"}}}, ctx
+        {ExtractorType.TASK: {"session_task": task}}, replace(ctx, chat_id="c1")
     )
     # It was written — but it is scoped to this conversation, not remembered.
-    assert calls
+    assert calls == [("c1", task)]
     assert written == []

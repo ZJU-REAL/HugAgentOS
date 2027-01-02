@@ -5,9 +5,9 @@ import time
 from typing import Any, Dict
 
 import pytest
-from core.llm.mcp import chat_sessions
-from core.llm.mcp.lifetime import discover
-from core.llm.mcp.tools import queue_progress
+from core.agent.mcp import chat_sessions
+from core.agent.mcp.lifetime import discover
+from core.agent.mcp.tools import queue_progress
 from mcp import types
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.shared.exceptions import MCPError

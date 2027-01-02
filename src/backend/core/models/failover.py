@@ -5,14 +5,17 @@ from __future__ import annotations
 import logging
 import time
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, AsyncGenerator, Callable, Optional
 
 from agentscope.message import Msg
 from agentscope.model import ChatModelBase, ChatResponse
 from agentscope.tool._types import ToolChoice
-from core.models.providers._image_tokens import ImageTokenCountingMixin
-from core.models.tool_call_identity import ToolCallIdentityMixin
+from core.models.chat.factory import build_model_for_mode
+from core.models.chat.tool_call_identity import ToolCallIdentityMixin
+from core.models.config import ModelConfigService
+from core.models.providers.image_tokens import ImageTokenCountingMixin
+from core.models.vision import model_supports_vision
 
 logger = logging.getLogger(__name__)
 
@@ -147,14 +150,15 @@ class FailoverChatModel(ToolCallIdentityMixin, ImageTokenCountingMixin, ChatMode
     def _reads_media(self, index: int) -> bool:
         if index == 0:
             return True
-        from core.models.vision import model_supports_vision
-
         return model_supports_vision(self._fallback_specs[index - 1])
 
     def _media_readers(self, order: list[int]) -> list[int]:
         readers = [i for i in order if self._reads_media(i)]
         if len(readers) < len(order):
-            logger.info("[failover] request carries media; skipping %d text-only candidate(s)", len(order) - len(readers))
+            logger.info(
+                "[failover] request carries media; skipping %d text-only candidate(s)",
+                len(order) - len(readers),
+            )
         return readers
 
     async def _call_api(
@@ -175,7 +179,9 @@ class FailoverChatModel(ToolCallIdentityMixin, ImageTokenCountingMixin, ChatMode
                 continue
             is_last = position == len(order) - 1
             listener = self._candidate_listener.get()
-            candidate_messages = await listener(candidate, messages, tools) if listener is not None else messages
+            candidate_messages = (
+                await listener(candidate, messages, tools) if listener is not None else messages
+            )
             self._adopt(candidate)
             try:
                 result = await candidate._call_api(
@@ -201,10 +207,17 @@ class FailoverChatModel(ToolCallIdentityMixin, ImageTokenCountingMixin, ChatMode
     def _note_switch(self, failed: ChatModelBase, exc: BaseException) -> None:
         pid = str(getattr(failed, "provider_id", "") or "")
         mark_provider_down(pid)
-        logger.warning("[failover] provider %s (%s) unusable (%s); trying next candidate", pid, failed.model, type(exc).__name__)
+        logger.warning(
+            "[failover] provider %s (%s) unusable (%s); trying next candidate",
+            pid,
+            failed.model,
+            type(exc).__name__,
+        )
 
 
-async def _replay(head: list[ChatResponse], rest: AsyncGenerator[ChatResponse, None]) -> AsyncGenerator[ChatResponse, None]:
+async def _replay(
+    head: list[ChatResponse], rest: AsyncGenerator[ChatResponse, None]
+) -> AsyncGenerator[ChatResponse, None]:
     for item in head:
         yield item
     async for item in rest:
@@ -219,9 +232,6 @@ def with_failover(
     parameter_overrides: Optional[dict[str, Any]] = None,
 ):
     """Wrap *primary* in its failover chain, or return it unchanged when alone."""
-    from core.models.chat_models import build_model_for_mode
-    from core.models.config import ModelConfigService
-
     try:
         chain = ModelConfigService.get_instance().resolve_failover_chain(resolved)
     except Exception as exc:  # noqa: BLE001
@@ -230,13 +240,13 @@ def with_failover(
 
     fallbacks = [c for c in chain if not resolved or c.provider_id != resolved.provider_id]
     if parameter_overrides:
-        from dataclasses import replace
-
         fallbacks = [replace(cfg, **parameter_overrides) for cfg in fallbacks]
     if not fallbacks:
         return primary
     return FailoverChatModel(
-        primary, fallbacks, lambda cfg: build_model_for_mode(cfg, mode=mode, stream=primary.stream),
+        primary,
+        fallbacks,
+        lambda cfg: build_model_for_mode(cfg, mode=mode, stream=primary.stream),
     )
 
 

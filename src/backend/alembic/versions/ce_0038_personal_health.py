@@ -8,7 +8,7 @@ Revises: ce_0037
 from alembic import op
 import sqlalchemy as sa
 
-from core.db.utc_datetime import UTCDateTime
+from core.foundation.db.utc_datetime import UTCDateTime
 
 revision = "ce_0038"
 down_revision = "ce_0037"

@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, Depends, Query
 
-from core.infra.responses import success_response
+from core.foundation.infra.responses import success_response
 
 from personal_agent.api.schemas import Approval, Reconciliation
 from personal_agent.api.dependencies import perform, service

@@ -3,21 +3,21 @@ from __future__ import annotations
 import mimetypes
 from typing import Any, Dict, List
 from integrations.channels.protocol import InboundMsg
-from core.db.engine import SessionLocal
-from core.db.models import Artifact
-from core.db.threads import run_in_session
+from core.foundation.db.engine import SessionLocal
+from core.foundation.db.models import Artifact
+from core.foundation.db.threads import run_in_session
 from integrations.channels.models import ChannelConnection
 import logging
 from integrations.channels.constants import MAX_INBOUND_FILE_BYTES
 logger = logging.getLogger(__name__)
 
 def _store(db, owner_id, content, name, mime, chat_id, channel_id) -> str:
-    from core.files.artifacts.service import store_bytes_as_artifact
+    from core.workspace.files.artifacts.service import Upload, store_bytes_as_artifact
 
     art = store_bytes_as_artifact(
-        db, user_id=owner_id, content=content, filename=name, mime_type=mime,
-        chat_id=chat_id, source="channel_upload",
-        extra={"channel_id": channel_id},
+        db,
+        Upload(owner_id, name, mime, chat_id, extra={"source": "channel_upload", "channel_id": channel_id}),
+        content,
     )
     return art.artifact_id
 
@@ -60,7 +60,7 @@ def load_generated_files(artifacts: List[Dict[str, Any]]):
     """Read the bytes of artifact files generated this turn; returns a list of (content, name, mime) for pushing back (best-effort)."""
     if not artifacts:
         return []
-    from core.files.storage import get_storage
+    from core.workspace.files.storage import get_storage
 
     ids = [art.get("file_id") for art in artifacts if art.get("file_id")]
     if not ids:

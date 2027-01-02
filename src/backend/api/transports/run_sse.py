@@ -8,9 +8,9 @@ import json
 from typing import Any, AsyncIterator, Callable, Dict, Optional
 
 import core.runs.events.subscription as subscription
-import core.runs.runtime as runtime
+from core.runs import control
 from core.runs import constants as run_constants
-from core.infra.logging import get_logger
+from core.foundation.infra.logging import get_logger
 
 logger = get_logger(__name__)
 
@@ -42,7 +42,7 @@ async def follow_run_as_sse(
         try:
             async for event in subscription.follow_run(run_id, from_offset=from_offset):
                 await queue.put(("event", event))
-        except runtime.ChatRunNotFound:
+        except control.ChatRunNotFound:
             await queue.put(("not_found", None))
         except Exception as exc:  # noqa: BLE001
             await queue.put(("error", exc))

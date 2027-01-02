@@ -1,8 +1,8 @@
 """The memory tools of the agent's own turn: read, search and change the memory wiki and the persona files."""
 
 from agentscope.tool._response import ToolChunk
-from core.db.engine import SessionLocal
-from core.db.threads import off_loop
+from core.foundation.db.engine import SessionLocal
+from core.foundation.db.threads import off_loop
 from personal_agent.constants import JOURNAL_DIR, MEMORY_DIR, WORKSPACE, WRITER_ONLINE
 from personal_agent.context import AgentContext
 from personal_agent.memory import store

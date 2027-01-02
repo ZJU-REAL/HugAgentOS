@@ -22,7 +22,8 @@ def isolated_db(monkeypatch):
 
 
 async def test_project_memory_authorization_queries_off_the_loop(monkeypatch):
-    from core.memory import access, backend
+    from core.memory import access
+    from core.memory.vector import client as backend
 
     loop_thread = threading.get_ident()
     seen = []
@@ -30,7 +31,7 @@ async def test_project_memory_authorization_queries_off_the_loop(monkeypatch):
         get=lambda memory_id: {"user_id": "owner", "metadata": {"workspace_id": "project:p1"}}
     )
     monkeypatch.setattr(backend, "settings", SimpleNamespace(memory=SimpleNamespace(enabled=True)))
-    monkeypatch.setattr(backend, "_get_memory", lambda: memory)
+    monkeypatch.setattr(backend, "get_memory", lambda: memory)
 
     def owner(db, project_id, actor):
         seen.append((threading.get_ident(), project_id, actor))
@@ -46,7 +47,8 @@ async def test_project_memory_authorization_queries_off_the_loop(monkeypatch):
 
 
 async def test_resource_checkpoint_saves_after_the_worker_answers(monkeypatch, isolated_db):
-    from core.capabilities.plugins.resources import service, store
+    from core.capabilities.plugin_resources.workers import service
+    from core.capabilities.plugin_resources import store
 
     database, factory = isolated_db
     store.PluginResourceCheckpoint.__table__.create(database)
@@ -67,7 +69,8 @@ async def test_resource_checkpoint_saves_after_the_worker_answers(monkeypatch, i
 
 
 async def test_stopping_prewarmed_workers_closes_rows_after_shutdowns(monkeypatch, isolated_db):
-    from core.capabilities.plugins.resources import prewarm, store
+    from core.capabilities.plugin_resources.workers import prewarm
+    from core.capabilities.plugin_resources import store
 
     database, factory = isolated_db
     store.PluginResource.__table__.create(database)
@@ -87,7 +90,7 @@ async def test_stopping_prewarmed_workers_closes_rows_after_shutdowns(monkeypatc
 
 
 async def test_closing_workbench_workers_releases_each_off_the_loop_and_defers_failures(monkeypatch):
-    from core.db import threads
+    from core.foundation.db import threads
     from features.workbench import revocation
 
     released = []

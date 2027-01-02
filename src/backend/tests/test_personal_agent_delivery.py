@@ -10,8 +10,8 @@ import pytest
 from PIL import Image
 from sqlalchemy import select
 
-from core.db.models import Artifact, ChatMessage
-from core.infra.ephemeral import LocalEphemeralState
+from core.foundation.db.models import Artifact, ChatMessage
+from core.foundation.infra.ephemeral import LocalEphemeralState
 from personal_agent.tools import task_files, tools
 from personal_agent.computer import computer
 from personal_agent.conversation.service import ConversationService
@@ -54,11 +54,11 @@ def setup(sessions, monkeypatch):
         def download_bytes(self, key): return self.files[key]
         def delete(self, key): self.files.pop(key, None)
     storage = Storage()
-    monkeypatch.setattr('core.files.storage.get_storage', lambda: storage)
+    monkeypatch.setattr('core.workspace.files.storage.get_storage', lambda: storage)
     async def get_file(box, path, user_id=None): return files[path]
     monkeypatch.setattr(delivery, "get_personal_sandbox_provider", lambda: SimpleNamespace(get_file=get_file))
     cache = LocalEphemeralState()
-    monkeypatch.setattr("core.infra.ephemeral.get_ephemeral_state", lambda: cache)
+    monkeypatch.setattr("core.foundation.infra.ephemeral.get_ephemeral_state", lambda: cache)
     yield SimpleNamespace(task=task, functions=task_tools(task), files=files, storage=storage, cache=cache)
     current_execution.set(None)
 

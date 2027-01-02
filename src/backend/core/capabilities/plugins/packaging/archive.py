@@ -10,50 +10,61 @@ from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from typing import Iterator
 
-from core.infra.exceptions import BadRequestError
-
+from core.capabilities.constants import (
+    ARCHIVE_MAX_MEMBER_BYTES,
+    ARCHIVE_MAX_MEMBERS,
+    ARCHIVE_MAX_TOTAL_BYTES,
+)
+from core.capabilities.plugins.packaging.importer import find_manifest
+from core.foundation.infra.exceptions import BadRequestError
 
 MAX_ZIP_BYTES = 50 * 1024 * 1024  # pre-extraction cap for uploaded/imported plugin zips
 
 
 def _locate_plugin_root(extract_dir: Path) -> Path:
     """Locate the plugin root in the extraction dir: prefer the directory containing a manifest; zips often wrap an extra directory level."""
-
-    def _has_manifest(d: Path) -> bool:
-        return (
-            (d / "plugin.json").is_file()
-            or (d / ".claude-plugin" / "plugin.json").is_file()
-            or (d / ".codex-plugin" / "plugin.json").is_file()
-        )
-
-    if _has_manifest(extract_dir):
+    if find_manifest(extract_dir):
         return extract_dir
     subdirs = [c for c in extract_dir.iterdir() if c.is_dir()]
-    if len(subdirs) == 1 and _has_manifest(subdirs[0]):
+    if len(subdirs) == 1 and find_manifest(subdirs[0]):
         return subdirs[0]
     for d in sorted(extract_dir.rglob("*")):
-        if d.is_dir() and _has_manifest(d):
+        if d.is_dir() and find_manifest(d):
             return d
     raise BadRequestError(
         message="zip 内未找到插件清单（plugin.json / .claude-plugin / .codex-plugin）"
     )
 
 
+def _check_expanded_size(members: list[zipfile.ZipInfo]) -> None:
+    """Refuse an archive that would fill the disk; ``zipfile`` never writes past ``file_size``."""
+    if len(members) > ARCHIVE_MAX_MEMBERS:
+        raise BadRequestError(message=f"插件包文件过多（>{ARCHIVE_MAX_MEMBERS} 个）")
+    if any(member.file_size > ARCHIVE_MAX_MEMBER_BYTES for member in members):
+        raise BadRequestError(
+            message=f"插件包内单个文件过大（>{ARCHIVE_MAX_MEMBER_BYTES // (1024 * 1024)}MB）"
+        )
+    if sum(member.file_size for member in members) > ARCHIVE_MAX_TOTAL_BYTES:
+        raise BadRequestError(
+            message=f"插件包解压后过大（>{ARCHIVE_MAX_TOTAL_BYTES // (1024 * 1024)}MB）"
+        )
+
+
 @contextmanager
 def extract_plugin_zip(raw: bytes) -> Iterator[Path]:
     """Extract the plugin zip to a temp dir and locate the plugin root; yields that root dir and cleans up the temp dir on exit."""
     if len(raw) > MAX_ZIP_BYTES:
-        raise BadRequestError(
-            message=f"插件包过大（>{MAX_ZIP_BYTES // (1024 * 1024)}MB）"
-        )
+        raise BadRequestError(message=f"插件包过大（>{MAX_ZIP_BYTES // (1024 * 1024)}MB）")
     tmp_root = Path(tempfile.mkdtemp(prefix="plugin_import_"))
     try:
         extract_dir = tmp_root / "extracted"
         extract_dir.mkdir()
         try:
             with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+                members = zf.infolist()
+                _check_expanded_size(members)
                 seen_targets: set[str] = set()
-                for member in zf.infolist():
+                for member in members:
                     # Some Windows ZIP writers store backslashes literally.
                     # Normalize them before both traversal checks and extraction
                     # so skills\foo\SKILL.md remains a portable skill directory.

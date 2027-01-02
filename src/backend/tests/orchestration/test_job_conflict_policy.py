@@ -5,12 +5,11 @@ import inspect
 import json
 import re
 
-import core.db.engine as db_engine
-import core.jobs.runtime as runtime
+import core.foundation.db.engine as db_engine
+import core.jobs.lifecycle as job_lifecycle
 import pytest
-from core.db.models import Job
-from core.jobs.tool_operations import job_operations
-from core.llm.factory.defaults import _WORKFLOW_MODE_HINT
+from core.agent.assembly.prompts.workflow_mode import workflow_mode_section
+from core.foundation.db.models import Job
 from sqlalchemy.orm import sessionmaker
 from tests.db_support import memory_engine
 
@@ -35,7 +34,8 @@ class _Toolkit:
 
 
 def _make_tool(monkeypatch, db_session, cancelled: list):
-    from core.llm.tools import job_tool
+    from core.agent.tools import job_tool
+    from core.agent.tools.job_tool import job_operations
 
     # 真正启动作业的部分全部打桩：这里只验冲突策略，不碰沙箱
     async def fake_cancel(job_id, *, user_id):
@@ -52,24 +52,26 @@ def _make_tool(monkeypatch, db_session, cancelled: list):
 
         return 0, base64.b64encode(b"print(1)").decode(), ""
 
-    async def fake_start(**kw):
+    async def fake_start(submission, **kw):
         return "job_new"
 
-    monkeypatch.setattr(runtime, "cancel_job", fake_cancel)
-    import core.jobs.files as files
+    monkeypatch.setattr(job_lifecycle, "cancel_job", fake_cancel)
+    import core.jobs.execution.files as files
 
-    monkeypatch.setattr(files, "_sbx_bash", fake_sbx_bash)
-    monkeypatch.setattr(runtime, "start_job", fake_start)
+    monkeypatch.setattr(files, "run_bash", fake_sbx_bash)
+    monkeypatch.setattr(job_lifecycle, "start_job", fake_start)
 
     tk = _Toolkit()
     job_tool.register_run_job(
         tk,
-        user_id="u1",
-        chat_id="chat_1",
-        sandbox_session_id="sbx_1",
-        allowed_tools=["internet_search"],
-        model_name="m",
-        model_provider_id="p",
+        job_operations(
+            user_id="u1",
+            chat_id="chat_1",
+            sandbox_session_id="sbx_1",
+            allowed_tools=["internet_search"],
+            model_name="m",
+            model_provider_id="p",
+        ),
     )
     return tk.fn
 
@@ -138,9 +140,9 @@ def test_replace_cancels_old_then_starts(monkeypatch, db_session):
     assert cancelled == ["job_old"], "replace 必须先停掉旧作业，否则又是两份并存"
 
 
-def test_prompt_states_the_real_background_default():
+def test_prompt_states_the_real_background_default(monkeypatch, db_session):
     """事故 82febb85：默认值改成后台跑，提示词仍写「默认 wait=True」，整轮阻塞了 397 秒。"""
-    run_job = job_operations(user_id="u", chat_id=None, sandbox_session_id="s")
+    run_job = _make_tool(monkeypatch, db_session, [])
     assert inspect.signature(run_job).parameters["wait"].default is False
-    assert re.search(r"`wait`\s*默认\s*`?false`?", _WORKFLOW_MODE_HINT, re.IGNORECASE)
-    assert not re.search(r"wait\s*=\s*true`?\s*（默认", _WORKFLOW_MODE_HINT, re.IGNORECASE)
+    assert re.search(r"`wait`\s*默认\s*`?false`?", workflow_mode_section(), re.IGNORECASE)
+    assert not re.search(r"wait\s*=\s*true`?\s*（默认", workflow_mode_section(), re.IGNORECASE)

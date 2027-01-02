@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-from core.config.settings import settings
+from core.foundation.config.settings import settings
 from integrations.cli_connection.mounts import build_creds_mounts
 from integrations.dingtalk import storage as dws_storage
 

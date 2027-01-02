@@ -6,8 +6,8 @@ import sqlalchemy as sa
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 
-from core.db.edition import ce_create_all
-from core.db.models import ChatSession, UserShadow
+from core.foundation.db.edition import ce_create_all
+from core.foundation.db.models import ChatSession, UserShadow
 
 
 def test_memory_upgrade_keeps_existing_records(tmp_path):

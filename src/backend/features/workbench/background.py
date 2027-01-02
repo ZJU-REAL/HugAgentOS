@@ -5,8 +5,9 @@ from features.workbench.coordination import runtime
 import time
 import logging
 from features.workbench import activity, external
-from core.capabilities.plugins.resources import service, store
-from core.db.threads import run_in_session
+from core.capabilities.plugin_resources.workers import service
+from core.capabilities.plugin_resources import store
+from core.foundation.db.threads import run_in_session
 
 MAX_PER_USER = 2
 MAX_PER_APP = 1
@@ -44,7 +45,7 @@ def admission(db, user_id, key, instance_id, resource_id):
     return value, instance, row
 
 def _probe(db, user_id, key, instance_id, resource_id):
-    from core.capabilities.plugins.resources.deadlines import provider_for
+    from core.capabilities.plugin_resources.workers.deadlines import provider_for
     _, _, probe = admission(db, user_id, key, instance_id, resource_id)
     provider_for(probe)
 
@@ -79,7 +80,7 @@ def _reserve(db, user_id, key, instance_id, resource_id):
     return expires, True
 
 async def start(user_id, key, instance_id, resource_id):
-    from core.capabilities.plugins.resources.deadlines import arm
+    from core.capabilities.plugin_resources.workers.deadlines import arm
     # Probe the runner without holding a database write/coordination lock.
     await run_in_session(_probe, user_id, key, instance_id, resource_id)
     await arm(resource_id, require_background=True)
@@ -130,7 +131,7 @@ def _extend(db, user_id, key, instance_id, resource_id):
     return expires
 
 async def renew(user_id, key, instance_id, resource_id):
-    from core.capabilities.plugins.resources.deadlines import arm
+    from core.capabilities.plugin_resources.workers.deadlines import arm
     expires = await run_in_session(_extend, user_id, key, instance_id, resource_id)
     await arm(resource_id, require_background=True)
     return {"resourceId": resource_id, "expiresAt": expires}

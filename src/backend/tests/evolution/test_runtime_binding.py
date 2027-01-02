@@ -9,8 +9,8 @@ from core.evolution.constants import (
     ASSET_PROMPT,
     ASSET_SKILL,
 )
-from core.evolution.cycle import runtime_binding as rb
-from core.harness.execution_manifest import CanonicalDocument, PromptManifestBuilder
+from core.evolution import runtime_binding as rb
+from core.foundation.harness.execution_manifest import CanonicalDocument, PromptManifestBuilder
 
 
 @pytest.fixture(autouse=True)
@@ -26,9 +26,11 @@ def resolvers(monkeypatch):
         _ontology_refs=lambda *a, **kw: [],
         _skill_refs=lambda *a, **kw: [],
     )
-    rb.reset_for_tests()
-    yield replace
-    rb.reset_for_tests()
+    return replace
+
+
+def _of_kind(bundle, kind):
+    return [ref for ref in bundle.refs if ref.kind == kind]
 
 
 def _boom(*_args, **_kwargs):
@@ -120,9 +122,10 @@ def test_bundle_for_run_keeps_workspace_policy_and_sanitized_execution_manifest(
         "project_instructions": "do not persist this plaintext",
     }
     manifest = _manifest("private system prompt", context, sensitive=True)
-    rb.bind_runtime_assets(run_id="run-7", workspace_id="workspace-7", execution_manifest=manifest)
-    restored = rb.resolve_bundle_for_run("run-7")
-    assert restored.first_of_kind(ASSET_MEMORY).asset_id == "policy:workspace-7"
+    restored = rb.bind_runtime_assets(
+        run_id="run-7", workspace_id="workspace-7", execution_manifest=manifest
+    )
+    assert _of_kind(restored, ASSET_MEMORY)[0].asset_id == "policy:workspace-7"
     assert restored.execution_manifest["aggregate_hash"] == manifest.aggregate_hash
     assert "private system prompt" not in str(restored.to_dict())
     assert "do not persist this plaintext" not in str(restored.to_dict())
@@ -147,7 +150,7 @@ def test_binder_uses_rendered_prompt_versions_not_a_new_active_pointer(resolvers
         run_id="run-prompt-race", execution_manifest=manifest, manifest_required=True
     )
     assert bundle.partial is False
-    (prompt,) = bundle.of_kind(ASSET_PROMPT)
+    (prompt,) = _of_kind(bundle, ASSET_PROMPT)
     assert (prompt.asset_id, prompt.version) == ("system/base", "system-v1")
     assert prompt.detail["content_hash"] == manifest.prompt_sections[0].content_hash
 
@@ -160,25 +163,20 @@ def test_a_mid_run_publish_never_changes_the_bound_bundle(resolvers):
         run_id="run-4", skill_ids=["s1"], execution_manifest=base_manifest
     )
     live["version"] = "v2"
-    assert rb.resolve_bundle_for_run("run-4").bundle_id == bound.bundle_id
-    assert rb.get_bundle(bound.bundle_id) is not None
-
-    # Rebinding a later request's manifest keeps the frozen refs and moves the run index.
+    # Rebinding a later request's manifest keeps the frozen refs.
     context = CanonicalDocument.of_json_data(
         {"schema_version": "harness.context.v1", "included": [], "excluded": []}
     )
     rebound = rb.rebind_execution_manifest(
-        run_id="run-4",
         base_bundle=bound,
         execution_manifest=base_manifest.with_context_manifest(context),
     )
-    assert rebound.first_of_kind(ASSET_SKILL).version == "v1"
+    assert _of_kind(rebound, ASSET_SKILL)[0].version == "v1"
     assert rebound.execution_manifest["context_manifest_hash"]
-    assert rb.resolve_bundle_for_run("run-4").bundle_id == rebound.bundle_id
 
 
 def test_model_ref_captured_so_runs_across_providers_are_comparable():
     bundle = rb.bind_runtime_assets(
         run_id="run-5", model_name="some-model", model_provider_id="prov-1"
     )
-    assert bundle.first_of_kind(ASSET_MODEL).version == "some-model"
+    assert _of_kind(bundle, ASSET_MODEL)[0].version == "some-model"

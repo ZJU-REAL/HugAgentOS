@@ -17,10 +17,10 @@ from datetime import datetime, timedelta, timezone as utc_zone
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 
-from core.config.personal_agent_settings import personal_agent_settings
-from core.db.models import ChatMessage, ChatRun, ChatSession
-from core.db.repository.chat import ChatMessageRepository
-from core.infra.time import as_utc, utc_now
+from core.foundation.config.personal_agent_settings import personal_agent_settings
+from core.foundation.db.models import ChatMessage, ChatRun, ChatSession
+from core.foundation.db.repository.chat import ChatMessageRepository
+from core.foundation.infra.time import as_utc, utc_now
 from personal_agent import access
 from personal_agent.models import PersonalAgent, PersonalMessageInbox, PersonalWorkItem
 from personal_agent.constants import HEARTBEAT_EVENT, HEARTBEAT_KEY_PREFIX, PROACTIVE_WEB_ONLY, TRIGGER_OPEN_STATUSES

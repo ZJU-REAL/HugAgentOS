@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from core.db.site_storage_retirement import digest
+from core.foundation.db.upgrades.site_storage_retirement import digest
 from sqlalchemy import JSON, Column, DateTime, MetaData, String, Table, inspect, select
 from tests.features.hosted_apps.test_application_hosting import hosted  # noqa: F401
 

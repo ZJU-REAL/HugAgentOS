@@ -3,12 +3,12 @@
 import json
 from sqlalchemy import create_engine, event, update
 from sqlalchemy.orm import Session
-from core.db.models import ChatSession, ChatMessage
-from core.db.repository.chat import ChatMessageRepository
+from core.foundation.db.models import ChatSession, ChatMessage
+from core.foundation.db.repository.chat import ChatMessageRepository
 
 
 def test_display_page_bounds_transfer_and_cursor_is_stable(tmp_path):
-    from core.db.history_page import history_page
+    from core.foundation.db.repository.history_page import history_page
 
     engine = create_engine(f"sqlite:///{tmp_path / 'history.db'}")
     ChatSession.__table__.create(engine)
@@ -56,7 +56,7 @@ def test_display_page_bounds_transfer_and_cursor_is_stable(tmp_path):
 
 
 def test_display_projection_survives_other_updates_and_backfills_what_was_lost(tmp_path):
-    from core.db.history_projection import backfill_display
+    from core.foundation.db.upgrades.chat_state_repair import backfill_display
 
     engine = create_engine(f"sqlite:///{tmp_path / 'backfill.db'}")
     ChatSession.__table__.create(engine)

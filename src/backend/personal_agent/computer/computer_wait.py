@@ -1,7 +1,7 @@
 """Durable desktop contention waits. No action has been dispatched at this point."""
 from sqlalchemy import select, or_
-from core.db.engine import SessionLocal
-from core.infra.ephemeral import get_ephemeral_state
+from core.foundation.db.engine import SessionLocal
+from core.foundation.infra.ephemeral import get_ephemeral_state
 from personal_agent.models import PersonalWorkItem
 
 BUSY_REASON = "该电脑正在被其他任务或用户使用"

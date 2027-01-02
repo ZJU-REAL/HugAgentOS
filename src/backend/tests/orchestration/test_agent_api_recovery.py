@@ -3,19 +3,19 @@
 from copy import deepcopy
 from types import SimpleNamespace
 
-import core.chat.runtime.recovery as runtime_recovery
-import core.chat.runtime.recovery_snapshot as recovery_snapshot
-import core.db.engine as db_engine
+import core.chat.worker.recovery.orphan_runs as runtime_recovery
+import core.chat.worker.recovery.saved_answer as recovery_snapshot
+import core.foundation.db.engine as db_engine
 import core.runs.ownership as ownership
-import core.runs.runtime as runtime
 import pytest
-from core.auth.backend import UserContext
-from core.db.engine import Base
-from core.db.models import ChatRun, ChatSession, ContentBlock, TaskNumberCounter
-from core.runs.api_recovery import validate_recovery_context
-from core.auth.agent_api import make_agent_api_scope
+from core.foundation.auth.backend import UserContext
+from core.foundation.db.engine import Base
+from core.foundation.db.models import ChatRun, ChatSession, ContentBlock, TaskNumberCounter
+from core.chat.worker.recovery.scope_check import validate_recovery_context
+from core.foundation.auth.scoped_access.agent_api import make_agent_api_scope
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
+import core.runs.tasks as tasks
 
 
 @pytest.fixture
@@ -167,8 +167,7 @@ def test_worker_restore_refuses_lost_scope_before_start(recovery, monkeypatch):
     _, _, context = recovery
     context.pop("agent_api_scope")
     monkeypatch.setattr(
-        runtime,
-        'register_run_task',
+        tasks, 'register_run_task',
         lambda *a, **k: pytest.fail("damaged scope must not create a worker"),
     )
     decision = _decision(context)
@@ -187,7 +186,7 @@ async def test_completed_snapshot_lost_scope_parks_without_writing(recovery, mon
     monkeypatch.setattr(ownership, 'journal', lambda: journal)
     decision = _decision(context)
     decision.snapshot.update(assistant_content="answer", context={})
-    assert await recovery_snapshot._commit_recovered_chat_snapshot(decision) is False
+    assert await recovery_snapshot.commit_recovered_chat_snapshot(decision) is False
     assert decisions[0][0] == "run-api"
 
 
@@ -205,5 +204,5 @@ async def test_completed_snapshot_checks_worker_context_too(recovery, monkeypatc
     )
     decision = _decision({})
     decision.snapshot.update(assistant_content="answer", context=context)
-    assert await recovery_snapshot._commit_recovered_chat_snapshot(decision) is False
+    assert await recovery_snapshot.commit_recovered_chat_snapshot(decision) is False
     assert decisions

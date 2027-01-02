@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import select
 
-from core.db.models import ChatMessage, ChatSession
+from core.foundation.db.models import ChatMessage, ChatSession
 from integrations.channels.protocol import InboundMsg
 from personal_agent.channels import channel_bridge, im_actions, owner_binding
 from personal_agent.models import PersonalAgent, PersonalMessageInbox, PersonalWorkItem

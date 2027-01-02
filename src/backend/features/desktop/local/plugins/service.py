@@ -11,9 +11,9 @@ from core.capabilities.constants import LOCAL_PROFILE
 from features.desktop.capabilities.paths import require_root, revision_for_hash
 from features.desktop.capabilities.plugins import component_install_ids
 from core.capabilities.reference import local_ref
-from core.harness.registry.local_publication import local_publication
+from core.foundation.harness.registry.host_runtime import local_publication
 from features.desktop.local.skills import service as skill_service
-from core.capabilities.plugins.management.package import serialized, snapshot
+from core.capabilities.plugins.management.package_snapshot import serialized, snapshot
 
 def _owned(user_id, install_id, db=None):
     inst = registry.get(install_id, db=db)
@@ -129,7 +129,7 @@ def _prepare(user_id, root, key=None, *, skill_ids=None, server_ids=None):
     if candidate:
         if existing.payload.get("owner_user_id") != user_id:
             raise PermissionError("plugin ownership conflict")
-        from core.harness.registry.package_sources import package_upgrade_policy
+        from core.foundation.harness.registry.packages import package_upgrade_policy
         if revision_for_hash(digest) != existing.resolved_revision:
             package_upgrade_policy().reserve_local(existing, revision_for_hash(digest), files)
     comp = store.write_from_files("plugin", LOCAL_PROFILE, key, revision_for_hash(digest), files)
@@ -138,7 +138,7 @@ def _prepare(user_id, root, key=None, *, skill_ids=None, server_ids=None):
     return np, key, definition, digest, comp, children
 
 def _prepare_children(user_id, np, comp, skill_ids, server_ids):
-    from core.capabilities.skills.registry import load_skill_metadata_from_str
+    from core.capabilities.skills.skill_spec import load_skill_metadata_from_str
     for child in np.skills:
         load_skill_metadata_from_str(child.skill_content, child.name)
     children = []
@@ -214,7 +214,7 @@ def _publish(user_id, prepared, db, *, legacy_source=None):
     previous = registry.get(iid, db=db)
     if previous and previous.state == "removed":
         from datetime import timedelta
-        from core.infra.time import as_utc, utc_now
+        from core.foundation.infra.time import as_utc, utc_now
         # A retained removed row is a new installation when installed again.
         # Preserve upgrade identity; invalidate grants/keys from the old install.
         now = utc_now()
@@ -278,7 +278,7 @@ def update(user_id, install_id, source_path, expected_revision):
     with registry._session() as db:
         current = _owned(user_id, install_id, db)
         _claim(db, current, expected_revision)
-        from core.harness.registry.package_sources import package_upgrade_policy
+        from core.foundation.harness.registry.packages import package_upgrade_policy
         pending = package_upgrade_policy().prepare_local(db, current, prepared)
         if pending is not None:
             return pending

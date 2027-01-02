@@ -12,7 +12,7 @@ def test_empty_environment_blocks_registration_and_keeps_one_run_frozen(tmp_path
 
 
 def _scenario():
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
 
     with SessionLocal() as db:
         add_main_model(db)
@@ -23,7 +23,7 @@ def _scenario():
 
 
 def _connector(server_id, *, enabled):
-    from core.db.models import AdminMcpServer
+    from core.foundation.db.models import AdminMcpServer
 
     return AdminMcpServer(
         server_id=server_id,
@@ -36,7 +36,7 @@ def _connector(server_id, *, enabled):
 
 
 def _seed(db):
-    from core.db.models import ChatSession, Project, UserAgent, UserShadow
+    from core.foundation.db.models import ChatSession, Project, UserAgent, UserShadow
 
     def project(project_id, **environment):
         return Project(
@@ -63,7 +63,7 @@ def _seed(db):
 
 
 def _request(**kwargs):
-    from core.llm.factory.request import AgentRequest
+    from core.agent.assembly.request import AgentRequest
 
     return AgentRequest(current_user_id="owner", **kwargs)
 
@@ -73,11 +73,11 @@ def _tool_names(agent):
 
 
 async def _frozen_environment(SessionLocal):
-    from core.agent_runtime.targets import _extract_project_ctx
-    from core.db.models import Project
-    from core.llm.factory import create_agent_executor
-    from core.llm.runtime.project_environment import bind_project_environment
-    from core.llm.subagents.execution import run_subagent
+    from core.agent.assembly import AgentRequest, create_agent_executor
+    from core.agent.assembly.selection.project_environment import bind_project_environment
+    from core.agent.subagents.execution import SubagentTask, run_subagent
+    from core.agent.turn.preparation.targets import extract_project_ctx
+    from core.foundation.db.models import Project
 
     def turn(**kwargs):
         return _request(chat_id="scoped-chat", **kwargs)
@@ -87,14 +87,16 @@ async def _frozen_environment(SessionLocal):
     assert frozen.skill_ids == frozen.mcp_ids == frozenset()
     custom = {"project_id": "scoped", "project_environment_config": {"mode": "custom"}}
     agent, clients = await create_agent_executor(
-        current_user_id="owner",
-        chat_id="scoped-chat",
-        enabled_skill_ids=["word-editing"],
-        enabled_mcp_ids=["internet_search"],
-        visible_subagents=[{"agent_id": "builtin.worker", "name": "Worker"}],
-        top_level_chat=True,
-        max_iters=1,
-        project_ctx=_extract_project_ctx(custom),
+        AgentRequest(
+            current_user_id="owner",
+            chat_id="scoped-chat",
+            enabled_skill_ids=["word-editing"],
+            enabled_mcp_ids=["internet_search"],
+            visible_subagents=[{"agent_id": "builtin.worker", "name": "Worker"}],
+            top_level_chat=True,
+            max_iters=1,
+            project_ctx=extract_project_ctx(custom),
+        )
     )
     assert clients == [] and "word-editing" not in str(agent._system_prompt)
     assert not {"load_plugin", "call_subagent", "internet_search"} & _tool_names(agent)
@@ -119,20 +121,22 @@ async def _frozen_environment(SessionLocal):
     # The custom-child dispatch's cloud path deliberately drops chat_id, and used to
     # drop all project restrictions as well.
     parent = {"project_ctx": request.project_ctx}
-    ok, result, _, _ = await run_subagent(
-        "unbound", "Unbound", "test", "", "owner", parent_runtime=parent
+    child = await run_subagent(
+        SubagentTask("unbound", "Unbound", "test", user_id="owner", parent_runtime=parent)
     )
-    assert ok is False and "未绑定" in result, result
+    assert child.ok is False and "未绑定" in child.text, child.text
 
 
 async def _selected_connector(SessionLocal):
     """The factory exposes only the explicitly bound private MCP, its ambient switch off."""
-    from core.db.models import AdminMcpServer
-    from core.llm.factory import create_agent_executor
-    from core.llm.mcp.lifetime import discover
-    from core.llm.mcp.manager import close_clients
-    from core.llm.runtime.project_environment import bind_project_environment
-    from core.llm.runtime.project_environment_hook import project_environment_hook
+    from core.agent.assembly import AgentRequest, create_agent_executor
+    from core.agent.assembly.selection.project_environment import (
+        bind_project_environment,
+        project_environment_hook,
+    )
+    from core.agent.mcp.cleanup import close_clients
+    from core.agent.mcp.lifetime import discover
+    from core.foundation.db.models import AdminMcpServer
     from tests.orchestration.hook_support import make_adapter
 
     connected = []
@@ -150,12 +154,14 @@ async def _selected_connector(SessionLocal):
         return await discover(name, {**config, **manifest}, **kwargs)
 
     context = {"project_id": "selected"}
-    with patch("core.llm.mcp.lifetime.discover", side_effect=manifest_client):
+    with patch("core.agent.mcp.lifetime.discover", side_effect=manifest_client):
         agent, clients = await create_agent_executor(
-            current_user_id="owner",
-            project_ctx=context,
-            max_iters=1,
-            enabled_mcp_ids=["outside"],
+            AgentRequest(
+                current_user_id="owner",
+                project_ctx=context,
+                max_iters=1,
+                enabled_mcp_ids=["outside"],
+            )
         )
     assert connected == context["project_environment_effective"]["mcp_ids"] == ["allowed"]
     names = _tool_names(agent)

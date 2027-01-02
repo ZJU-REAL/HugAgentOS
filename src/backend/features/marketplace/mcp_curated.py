@@ -1,11 +1,11 @@
 from __future__ import annotations
-from core.infra.time import utc_now
+from core.foundation.infra.time import utc_now
 from typing import List
 from features.marketplace.mcp_catalog import CURATED_MCP_MARKET_ITEMS
-from core.db.models import AdminMcpServer
+from core.foundation.db.models import AdminMcpServer
 from features.marketplace.models import McpMarketInstallation, McpMarketItem, McpMarketVersion
 from features.marketplace import edition as ml
-from core.capabilities.mcp.management import tool_snapshot_hash
+from core.capabilities.mcp.tool_metadata import tool_snapshot_hash
 from sqlalchemy.orm import Session
 from features.marketplace import mcp_validation
 from core.capabilities.constants import KIND_MCP

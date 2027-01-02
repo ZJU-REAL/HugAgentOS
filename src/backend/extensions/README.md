@@ -20,7 +20,7 @@ parent's actual grants. Active database prompt parts (`subagents` kind) take
 precedence over the shipped Markdown. The files remain the seed and fallback.
 
 Lifecycle code stays in `core/capabilities/skills/`, `core/capabilities/plugins/` and
-`core/capabilities/`. Agent execution stays in `core/llm/` and `orchestration/`.
+`core/capabilities/`. Agent execution stays in `core/agent/` and `orchestration/`.
 User installations, credentials and mutable state belong to the configured
 runtime stores, never this directory.
 

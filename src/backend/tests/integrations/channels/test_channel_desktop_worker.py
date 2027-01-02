@@ -4,18 +4,18 @@ from features.desktop.bridge import identity as bridge_identity
 import asyncio
 from dataclasses import asdict
 
-import core.agent_runtime.runner as runner
-import core.chat.runtime.compaction as compaction
-import core.chat.runtime.followups as followups
-import core.chat.runtime.recovery as recovery
+import core.agent.turn.main_turn as runner
+import core.chat.compaction.post_turn as compaction
+import core.chat.suggestions.after_turn as followups
+import core.chat.worker.recovery.orphan_runs as recovery
 import core.runs.tasks as tasks
 import fakeredis.aioredis
 import pytest
 from integrations.channels.protocol import ChannelCaps, InboundMsg, SendResult
 from integrations.channels.models import ChannelConnection
-from core.db.models import ChatMessage, ChatRun, ChatSession, ContentBlock, UserShadow
+from core.foundation.db.models import ChatMessage, ChatRun, ChatSession, ContentBlock, UserShadow
 from integrations.channels import desktop_worker as worker
-from core.runs.journal import RunJournal
+from core.runs.journal.run_journal import RunJournal
 from sqlalchemy import select
 from tests.db_support import file_engine, session_factory
 
@@ -28,7 +28,7 @@ def runtime(tmp_path, monkeypatch):
         db.add(UserShadow(user_id="local-owner", username="owner", extra_data={}))
         db.commit()
     for target in (
-        "core.db.engine.SessionLocal",
+        "core.foundation.db.engine.SessionLocal",
         "integrations.channels.inbound.SessionLocal",
         "integrations.channels.inbound_attachments.SessionLocal",
     ):
@@ -36,9 +36,9 @@ def runtime(tmp_path, monkeypatch):
     redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
     monkeypatch.setattr('core.runs.events.store.get_redis', lambda **_: redis)
     monkeypatch.setattr("core.runs.events.store.redis_configured", lambda: True)
-    monkeypatch.setattr(followups, "_spawn_followup_task", lambda **_: None)
-    monkeypatch.setattr(compaction, "_spawn_compaction_task", lambda **_: None)
-    monkeypatch.setattr('core.files.artifacts.service.persist_artifacts', lambda *a, **kw: None)
+    monkeypatch.setattr(followups, "spawn_suggestions", lambda **_: None)
+    monkeypatch.setattr(compaction, "spawn_prewarm", lambda **_: None)
+    monkeypatch.setattr('core.workspace.files.artifacts.service.persist_artifacts', lambda *a, **kw: None)
     tasks.process_state().active_runs.clear()
     yield sessions
     tasks.process_state().active_runs.clear()
@@ -121,7 +121,7 @@ async def test_local_delivery_uses_default_chat_and_preserves_owner(runtime, tmp
         assert db.get(ChatMessage, run.message_id).content == "content from this machine"
         conn = db.get(ChannelConnection, chat.channel_id)
         assert "app_secret" not in conn.config
-    from core.infra.exceptions import BadRequestError
+    from core.foundation.infra.exceptions import BadRequestError
 
     with pytest.raises(BadRequestError, match="不重复执行"):
         await worker.run_delivery(sessions, captured, identity, "local-owner", item)

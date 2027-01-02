@@ -31,7 +31,7 @@ def current_local_user_id() -> Optional[str]:
     hit = skills_state.shadow_user_ids.get(center)
     if hit is not None:
         return hit
-    from core.db.models import UserShadow
+    from core.foundation.db.models import UserShadow
     with registry._session() as db:
         row = db.query(UserShadow).filter(UserShadow.user_center_id == center).first()
         if row is None:

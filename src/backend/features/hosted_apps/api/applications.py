@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import json
 
-from core.auth.backend import UserContext, get_current_user
-from core.db.engine import get_db
-from core.infra.responses import success_response
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.db.engine import get_db
+from core.foundation.infra.responses import success_response
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from features.hosted_apps.data import ApplicationDataService
@@ -22,7 +22,7 @@ router = APIRouter(prefix="/v1/applications", tags=["Applications"])
 
 @router.get("")
 def list_applications(user: UserContext = Depends(get_current_user)):
-    from core.config.settings import settings
+    from core.foundation.config.settings import settings
     from features.hosted_apps.config import application_hosting_settings
     if not application_hosting_settings.database_url and not settings.deploy.is_local:
         return success_response(data={"items": [], "available": False})

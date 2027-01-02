@@ -6,7 +6,7 @@
 
 import core.chat.operations.schemas as chat_models
 import api.routes.v1.chats.sidebar as chat_sidebar
-import core.auth.users as chat_services_UserService_module
+import core.foundation.auth.accounts.users as chat_services_UserService_module
 import pytest
 
 MAX = chat_sidebar.SIDEBAR_ORDER_MAX

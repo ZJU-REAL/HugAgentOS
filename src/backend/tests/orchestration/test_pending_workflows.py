@@ -3,8 +3,8 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from core.db import models
-from core.runs import ownership, runtime
+from core.foundation.db import models
+from core.runs import control, ownership
 from orchestration import pending
 from tests.orchestration.test_background_commands import command_db
 from tests.db_support import share_factory
@@ -45,7 +45,7 @@ async def test_pending_admission_restarts_once_but_running_never_replays(command
         accepted = db.get(models.ChatRun, run.run_id)
         assert accepted.status == "pending"
         assert accepted.recovery_snapshot["initial_args"]["model_name"] == "accepted-model"
-    accepted = runtime.get_run(run.run_id)
+    accepted = control.get_run(run.run_id)
     assert await real_dispatch(accepted)
     await real_dispatch(accepted)
     await asyncio.sleep(0.05)

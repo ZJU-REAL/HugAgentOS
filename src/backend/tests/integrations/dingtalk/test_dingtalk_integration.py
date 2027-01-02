@@ -3,11 +3,11 @@
 import json
 from dataclasses import replace
 
-import core.config.settings as runtime_settings
+import core.foundation.config.settings as runtime_settings
 import integrations.dingtalk.service as ds
 import pytest
 from core.capabilities.catalog.resolver import _owned_enabled_ids
-from core.db.models import AdminMcpServer, AdminSkill
+from core.foundation.db.models import AdminMcpServer, AdminSkill
 from integrations.dingtalk.mounts import mounts as _make_dws_creds_volumes
 from integrations.dingtalk.parsing import (
     make_qr_data_uri,
@@ -21,7 +21,7 @@ from tests.integrations.conftest import assert_plugin_installable
 from tests.sandbox.provider_test_support import patch_open_settings
 
 try:
-    from core.llm.tools.sandbox_tool import _detect_dws_pat_authorization
+    from core.agent.tools.sandbox.bash_tool import _detect_dws_pat_authorization
 
     _HAS_SANDBOX_TOOL = True
 except ModuleNotFoundError:

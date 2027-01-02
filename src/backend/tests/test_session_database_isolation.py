@@ -17,7 +17,7 @@ def test_default_databases_are_private_to_this_session(session_db_dir, test_data
 def test_application_database_defaults_into_the_session_dir(session_db_dir):
     if conftest.DATABASE_URL_PRESET:
         pytest.skip("DATABASE_URL was set explicitly")
-    from core.config.settings import settings
+    from core.foundation.config.settings import settings
 
     assert settings.db.url == f"sqlite:///{session_db_dir}/hugagent.db"
     assert settings.db.sqlite_fallback_url.startswith(f"sqlite:///{session_db_dir}/")

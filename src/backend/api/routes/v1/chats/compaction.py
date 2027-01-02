@@ -2,18 +2,22 @@
 
 from typing import Any, Dict
 
-import core.auth.backend as auth_backend
+import core.chat.admission.session_context as chat_session_context
 import core.chat.context as chat_context
-import core.chat.operations.session_context as chat_session_context
-import core.runs.runtime as runtime
-from core.auth.backend import UserContext
+import core.foundation.auth.backend as auth_backend
+from core.chat.admission.sequencer import ActiveRunRef, ChatBusyError
 from core.chat.compaction.manual import compact_chat_now, manual_budget_inputs
-from core.chat.operations.admission_errors import chat_busy_http_exception
-from core.chat.sequencer import ActiveRunRef, ChatBusyError
+from core.chat.errors import chat_busy_http_exception
 from core.chat.service import ChatService
-from core.db.threads import run_in_session
-from core.infra.exceptions import BadRequestError, ResourceNotFoundError, ServiceUnavailableError
-from core.infra.responses import success_response
+from core.foundation.auth.backend import UserContext
+from core.foundation.db.threads import run_in_session
+from core.foundation.infra.exceptions import (
+    BadRequestError,
+    ResourceNotFoundError,
+    ServiceUnavailableError,
+)
+from core.foundation.infra.responses import success_response
+from core.runs import control
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
@@ -28,7 +32,7 @@ def _prepare(db: Session, chat_id: str, auth_user_id: str) -> Dict[str, Any]:
         raise ResourceNotFoundError(resource_type="chat_session", resource_id=chat_id)
     # Same query as GET /{chat_id}/active-run: while a run writes the history,
     # its own mid-/post-turn compaction owns the checkpoint.
-    run = runtime.get_active_run_for_chat(chat_id, user_id)
+    run = control.get_active_run_for_chat(chat_id, user_id)
     if run is not None:
         raise chat_busy_http_exception(
             ChatBusyError(ActiveRunRef(run.run_id, run.message_id or "", run.status))
@@ -60,7 +64,9 @@ async def compact_chat(
             detail={"code": "compaction_busy", "message": "这段会话正在压缩，请稍后再试"},
         )
     if result.outcome == "failed":
-        raise ServiceUnavailableError("上下文压缩失败：摘要模型未返回结果或检查点写入失败，请稍后重试")
+        raise ServiceUnavailableError(
+            "上下文压缩失败：摘要模型未返回结果或检查点写入失败，请稍后重试"
+        )
     return success_response(
         data={
             "compacted": result.outcome == "compacted",

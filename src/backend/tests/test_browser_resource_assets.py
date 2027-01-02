@@ -3,17 +3,18 @@ from types import SimpleNamespace
 import httpx
 from sqlalchemy import MetaData, create_engine, text
 from sqlalchemy.orm import Session
-from core.db.models.plugin_resource import PluginResource, PluginResourceAssetTicket
-from core.capabilities.plugins.resources import store
-from core.db.schema_reconcile import reconcile_metadata_schema
+from core.foundation.db.models.plugin_resource import PluginResource, PluginResourceAssetTicket
+from core.capabilities.plugin_resources import store
+from core.foundation.db.upgrades.schema_reconcile import reconcile_metadata_schema
 from tests.db_support import memory_engine, session_factory, share_factory
 from tests.http_support import make_api_app
 
 async def test_opaque_iframe_assets_use_revocable_ticket_without_session_cookie(monkeypatch, tmp_path):
     from api.routes.v1 import plugin_resources
-    from core.auth import session
-    from core.config.settings import settings
-    from core.capabilities.plugins.resources import service, installation
+    from core.foundation.auth.login import session
+    from core.foundation.config.settings import settings
+    from core.capabilities.plugin_resources.workers import service
+    from core.capabilities.plugin_resources import installation
     monkeypatch.setenv("PLUGIN_RESOURCE_SECRET_KEY", "isolated-asset-ticket-fixture")
     monkeypatch.setattr(session, "_use_memory_store", lambda: True)
     token = await session.create_session({"user_id": "owner", "user_center_id": "owner", "username": "test"})

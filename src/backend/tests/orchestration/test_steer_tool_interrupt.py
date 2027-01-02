@@ -6,13 +6,13 @@ import pytest
 from agentscope.message import ToolCallBlock, ToolResultState
 from agentscope.tool._response import ToolChunk, ToolResponse
 
-from core.chat import steer as chat_steer_service
-from core.infra import change_signal
-from core.chat.steer_hook import SteeringHook
-from core.chat.steer_queue import SteerQueue
-from core.db.models import ToolEffectLedger
-from core.llm.runtime.state import AgentRuntimeState
-from core.llm.runtime.tool_interrupt import TOOL_INTERRUPTED_NOTICE, interruptible
+from core.chat.steering import service as chat_steer_service
+from core.foundation.infra import change_signal
+from core.chat.steering.hook import SteeringHook
+from core.chat.steering.queue import SteerQueue
+from core.foundation.db.models import ToolEffectLedger
+from core.agent.loop.state import AgentRuntimeState
+from core.agent.loop.hooks.tool_interrupt import TOOL_INTERRUPTED_NOTICE, interruptible
 from tests.orchestration.hook_support import durable_adapter, make_adapter
 from tests.orchestration.tool_effect_support import effect_env  # noqa: F401
 

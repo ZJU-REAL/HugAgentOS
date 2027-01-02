@@ -1,11 +1,11 @@
 """Loaded even when the scheduler is disabled."""
-from core.db.utc_datetime import UTCDateTime
-from core.infra.time import utc_now
-from core.db.models import Base, UserShadow
+from core.foundation.db.utc_datetime import UTCDateTime
+from core.foundation.infra.time import utc_now
+from core.foundation.db.models import Base, UserShadow
 from sqlalchemy import (
     Boolean, CheckConstraint, Column, ForeignKey, Index, Integer, String, Text, text,
 )
-from core.db.models.column_types import JSONType
+from core.foundation.db.models.column_types import JSONType
 from sqlalchemy.orm import relationship
 
 
@@ -111,7 +111,7 @@ class ScheduledTaskRun(Base):
         # The latest runs of each task; also serves lookups by task alone.
         Index("idx_scheduled_task_runs_task_recent", "task_id", text("started_at DESC"), text("run_id DESC")),
         Index("idx_scheduled_task_runs_started_at", "started_at"),
-        # Unfinished runs only; see core.db.polling_indexes.
+        # Unfinished runs only; see core.foundation.db.upgrades.polling_indexes.
         Index("ix_scheduled_task_runs_live", "started_at",
               postgresql_where=text("status IN ('pending', 'running')")).ddl_if(dialect="postgresql"),
     )

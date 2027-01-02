@@ -1,12 +1,11 @@
 """The card stays true after the user corrects a memory it reports."""
 
 import pytest
-
-from core.db.models.chat import ChatMessage, ChatSession
 from core.evolution.constants import METADATA_KEY
 from core.evolution.settlement import settlement_store as SS
 from core.evolution.settlement.settlement import settle_turn
-from core.memory.extractors.writers import LAYER_PROCEDURE
+from core.foundation.db.models.chat import ChatMessage, ChatSession
+from core.memory.writing.writers import _LAYER_PROCEDURE
 from tests.db_support import memory_engine, patch_session_local, session_factory
 
 
@@ -26,7 +25,8 @@ def card(monkeypatch):
 
     def settle(*handles):
         entries = [
-            {"layer": LAYER_PROCEDURE, "handle": handle, "text": "先核验主体"} for handle in handles
+            {"layer": _LAYER_PROCEDURE, "handle": handle, "text": "先核验主体"}
+            for handle in handles
         ]
         SS.persist_summary("m1", settle_turn(message_id="m1", memory_entries=entries))
         return read

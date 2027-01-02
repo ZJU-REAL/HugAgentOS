@@ -4,8 +4,8 @@ import hashlib
 import time
 from fastapi import HTTPException
 from redis.exceptions import RedisError
-from core.config.settings import settings
-from core.infra.redis import get_redis, redis_configured
+from core.foundation.config.settings import settings
+from core.foundation.infra.redis import get_redis, redis_configured
 
 _SCRIPT = "local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],ARGV[1]) end; return n"
 

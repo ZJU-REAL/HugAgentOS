@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-from tests.sandbox.provider_test_support import install_session_scope
-from tests.sandbox.test_cloud_process_sessions import _patch_runner_transport
-
 import json
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -14,11 +11,13 @@ from unittest.mock import Mock
 
 import httpx
 import pytest
-from core.sandbox.workspace.streams import stream_to_file
-from core.sandbox.errors import SandboxFileTooLargeError
-from core.sandbox.providers.script_runner.provider import ScriptRunnerProvider
+from core.workspace.sandbox.errors import SandboxFileTooLargeError
+from core.workspace.sandbox.providers.base import stream_to_file
+from core.workspace.sandbox.providers.script_runner import ScriptRunnerProvider
+from core.workspace.sandbox.runner import server as runner_server
 from fastapi import HTTPException
-from core.sandbox.runner import server as runner_server
+from tests.sandbox.provider_test_support import install_session_scope
+from tests.sandbox.test_cloud_process_sessions import _patch_runner_transport
 
 
 class _CaptureToolkit:
@@ -44,7 +43,7 @@ async def test_stream_to_file_enforces_the_limit_and_removes_a_partial_file(tmp_
 
 @pytest.mark.asyncio
 async def test_script_runner_raw_endpoint_enforces_limit(monkeypatch, tmp_path):
-    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path))
+    monkeypatch.setattr("core.workspace.sandbox.path_rules.paths.WORKSPACE", str(tmp_path))
     workspace = runner_server._session_workspace("chat-1", create=True)
     within = workspace / "within.pdf"
     within.write_bytes(b"12345678")
@@ -122,7 +121,7 @@ def _remote_provider(kind, size):
         return _CubeStream()
 
     files = SimpleNamespace(get_file_info=info, read_bytes_stream=read, get_info=info, read=read)
-    module = pytest.importorskip(f"core.sandbox.providers.{kind}.provider")
+    module = pytest.importorskip(f"core.workspace.sandbox.providers.{kind}.provider")
     if kind == "opensandbox":
         provider = module.OpenSandboxProvider.__new__(module.OpenSandboxProvider)
 
@@ -169,7 +168,7 @@ async def test_remote_providers_reject_known_size_before_stream(kind, tmp_path):
 
 
 def test_artifact_store_persists_from_file_without_byte_upload(monkeypatch, tmp_path):
-    from core.files.artifacts import store
+    from core.workspace.files.artifacts import store
 
     source = tmp_path / "source.pdf"
     source.write_bytes(b"streamed-pdf")
@@ -190,7 +189,7 @@ def test_artifact_store_persists_from_file_without_byte_upload(monkeypatch, tmp_
 
 
 def test_artifact_store_uses_file_upload_for_oss(monkeypatch, tmp_path):
-    from core.files.artifacts import store
+    from core.workspace.files.artifacts import store
 
     source = tmp_path / "source.pdf"
     source.write_bytes(b"streamed-pdf")
@@ -198,7 +197,7 @@ def test_artifact_store_uses_file_upload_for_oss(monkeypatch, tmp_path):
     storage.download_bytes.side_effect = FileNotFoundError
     monkeypatch.setattr(store, "_STORE_DIR", tmp_path / "artifacts")
     monkeypatch.setattr(store, "_storage_type", lambda: "oss")
-    monkeypatch.setattr(store, "_get_oss_storage", lambda: storage)
+    monkeypatch.setattr("core.workspace.files.storage.get_storage", lambda: storage)
 
     item = store.save_artifact_file(
         file_path=source, name="report.pdf", mime_type="application/pdf", extension="pdf"
@@ -216,8 +215,9 @@ async def test_sandbox_get_artifact_streams_then_removes_temp_file(monkeypatch):
     from tests.db_support import memory_engine, session_factory, share_factory
 
     share_factory(monkeypatch, session_factory(memory_engine()))
-    import core.sandbox as sandbox_package
-    from core.llm.tools import sandbox_tool
+    import core.workspace.sandbox as sandbox_package
+    from core.agent.tools.sandbox import artifact_tools as sandbox_tool
+    from core.agent.tools.workspace_access import WorkspaceAccess
 
     captured = {}
 
@@ -232,7 +232,7 @@ async def test_sandbox_get_artifact_streams_then_removes_temp_file(monkeypatch):
         assert captured["temp"].read_bytes() == b"pdf-data"
         return {**kwargs, "file_id": "fid-report", "url": "/files/fid-report", "size": 8}
 
-    from core.config import settings as settings_module
+    from core.foundation.config import settings as settings_module
 
     # One workspace per container; script_runner, the default, adds a directory per session.
     settings = settings_module.settings
@@ -241,11 +241,12 @@ async def test_sandbox_get_artifact_streams_then_removes_temp_file(monkeypatch):
         "settings",
         replace(settings, sandbox=replace(settings.sandbox, provider="opensandbox")),
     )
-    monkeypatch.setenv("SANDBOX_TOOLS_ENABLED", "true")
     monkeypatch.setattr(sandbox_package, "get_sandbox_provider", lambda: _Provider())
-    monkeypatch.setattr("core.files.artifacts.generated.store_generated_file_path", _store)
+    monkeypatch.setattr("core.agent.tools.sandbox.deliveries.store_generated_file_path", _store)
     toolkit = _CaptureToolkit()
-    sandbox_tool.register_sandbox_get_artifact(toolkit, chat_id="chat-1", user_id="user-1")
+    sandbox_tool.register_sandbox_get_artifact(
+        toolkit, WorkspaceAccess(chat_id="chat-1", user_id="user-1")
+    )
     response = await toolkit.function("/workspace/report.pdf", "报告.pdf")
 
     payload = json.loads(response.content[0].text)
@@ -256,8 +257,9 @@ async def test_sandbox_get_artifact_streams_then_removes_temp_file(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_sandbox_get_artifact_returns_structured_oversize_hint(monkeypatch):
-    import core.sandbox as sandbox_package
-    from core.llm.tools import sandbox_tool
+    import core.workspace.sandbox as sandbox_package
+    from core.agent.tools.sandbox import artifact_tools as sandbox_tool
+    from core.agent.tools.workspace_access import WorkspaceAccess
 
     class _Provider:
         async def get_file_to_path(self, *args, **kwargs):
@@ -266,10 +268,9 @@ async def test_sandbox_get_artifact_returns_structured_oversize_hint(monkeypatch
                 max_size=100 * 1024 * 1024,
             )
 
-    monkeypatch.setenv("SANDBOX_TOOLS_ENABLED", "true")
     monkeypatch.setattr(sandbox_package, "get_sandbox_provider", lambda: _Provider())
     toolkit = _CaptureToolkit()
-    sandbox_tool.register_sandbox_get_artifact(toolkit, chat_id="chat-1")
+    sandbox_tool.register_sandbox_get_artifact(toolkit, WorkspaceAccess(chat_id="chat-1"))
 
     response = await toolkit.function("/workspace/large.pdf")
     payload = json.loads(response.content[0].text)

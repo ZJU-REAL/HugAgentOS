@@ -1,7 +1,7 @@
 """Personal Agent identity routes."""
 from fastapi import APIRouter, Depends
 
-from core.infra.responses import success_response
+from core.foundation.infra.responses import success_response
 from personal_agent.api.dependencies import perform, service
 from personal_agent.api.schemas import Initialize, Settings
 

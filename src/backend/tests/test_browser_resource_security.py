@@ -3,11 +3,11 @@ import time
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
-from core.db.models.plugin_resource import PluginResource, PluginResourceTicket, PluginResourceAssetTicket
-from core.capabilities.plugins.resources import store
-from core.llm.mcp import invocation as proof
+from core.foundation.db.models.plugin_resource import PluginResource, PluginResourceTicket, PluginResourceAssetTicket
+from core.capabilities.plugin_resources import store
+from core.capabilities.mcp import invocation as proof
 from tests.db_support import share_factory
-from core.llm.constants import MCP_INVOCATION_HEADER, MCP_PLUGIN_HEADER
+from core.capabilities.constants import MCP_INVOCATION_HEADER, MCP_PLUGIN_HEADER
 
 def test_invocation_proof_rejects_impersonation_expiry_and_wrong_audience(monkeypatch):
     monkeypatch.setenv("BACKEND_INTERNAL_TOKEN", "isolated-test-signing-key")
@@ -49,9 +49,9 @@ def test_tickets_are_origin_bound_single_use_and_asset_owner_bound(monkeypatch):
             store.resolve_asset_ticket(db, asset + "invalid")
 
 async def test_viewer_authentication_is_revoked_with_real_session_store(monkeypatch):
-    from core.auth import session
-    from core.config.settings import settings
-    from core.capabilities.plugins.resources import authentication
+    from core.foundation.auth.login import session
+    from core.foundation.config.settings import settings
+    from core.capabilities.plugin_resources import authentication
     monkeypatch.setattr(session, "_use_memory_store", lambda: True)
     token = await session.create_session({"user_id": "owner", "user_center_id": "owner", "username": "test"})
     context = {"headers": {"cookie": settings.session.cookie_name + "=" + token}, "path": "/api/v1/plugin-resources/resource/attach", "method": "POST"}
@@ -65,7 +65,7 @@ async def test_viewer_authentication_is_revoked_with_real_session_store(monkeypa
 async def test_expired_starting_reservation_is_cleaned_without_endpoint(monkeypatch):
     from sqlalchemy.orm import sessionmaker
     from sqlalchemy.pool import StaticPool
-    from core.capabilities.plugins.resources import lifecycle
+    from core.capabilities.plugin_resources.workers import service
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     for model in (PluginResource, PluginResourceTicket, PluginResourceAssetTicket):
         model.__table__.create(engine)
@@ -76,7 +76,7 @@ async def test_expired_starting_reservation_is_cleaned_without_endpoint(monkeypa
             install_id="install", revision="revision", slug="fixture", module_id="module",
             scope="local", descriptor="", status="starting", created_at=0, expires_at=0)
         db.add(row); db.commit()
-        await lifecycle.reconcile("owner")
+        await service.reconcile("owner")
         db.expire_all()
         assert db.get(PluginResource, "starting").status == "closed"
 
@@ -84,7 +84,7 @@ async def test_expired_starting_reservation_is_cleaned_without_endpoint(monkeypa
 async def test_opensandbox_endpoint_auth_is_confined_to_control_plane_origin():
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
-    from core.sandbox.processes.interactive import endpoint
+    from core.workspace.sandbox.providers.opensandbox.commands import CommandsMixin
     connection = SimpleNamespace(
         get_base_url=lambda: "http://sandbox.test:8080",
         get_api_key=lambda: "gateway-secret",
@@ -95,13 +95,13 @@ async def test_opensandbox_endpoint_auth_is_confined_to_control_plane_origin():
             endpoint="sandbox.test:8080/sandboxes/id/proxy/1234", headers={})))
     provider = SimpleNamespace(name="opensandbox", _service_loop=None,
         _get_or_create_session=AsyncMock(return_value=SimpleNamespace(sandbox=sandbox)))
-    url, headers = await endpoint(provider, "chat", "owner", 1234)
+    url, headers = await CommandsMixin.service_endpoint(provider, "chat", "owner", 1234)
     assert url.startswith("http://sandbox.test:8080/")
     assert headers["OPEN-SANDBOX-API-KEY"] == "gateway-secret"
     assert headers["X-Gateway-Route"] == "route"
     sandbox.get_endpoint.return_value = SimpleNamespace(
         endpoint="external.test:1234", headers={"X-Endpoint-Route": "public"})
-    _, headers = await endpoint(provider, "chat", "owner", 1234)
+    _, headers = await CommandsMixin.service_endpoint(provider, "chat", "owner", 1234)
     assert headers == {"X-Endpoint-Route": "public"}
 
 

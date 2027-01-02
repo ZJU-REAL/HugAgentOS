@@ -13,8 +13,8 @@ from types import SimpleNamespace
 
 import pytest
 import uvicorn
-from core.llm.factory.tools.definitions import ToolAssembly
-from core.sandbox.permissions.tool_specs import builtin_tool_permission
+from core.agent.assembly.tools.definitions import ToolAssembly
+from core.workspace.sandbox.permissions.tool_specs import builtin_tool_permission
 from features.desktop.local.grants import remove_grant
 from tests.llm.command_test_support import command_tool_state  # noqa: F401
 from tests.llm.conftest import authorized_call
@@ -29,23 +29,23 @@ from tests.sandbox.confinement_support import needs_confinement
 
 @pytest.fixture
 async def local_tools(local_project, command_tool_state, tmp_path, monkeypatch):
-    from core.llm.tools.edit_tool import register_edit
-    from core.llm.tools.glob_tool import register_glob
-    from core.llm.tools.grep_tool import register_grep
-    from core.llm.tools.pin_tool import register_pin_to_workspace
-    from core.llm.tools.read_tool import register_read
-    from core.llm.tools.sandbox_tool import register_bash
-    from core.llm.tools.write_tool import register_write
-    from core.sandbox.providers.script_runner.provider import ScriptRunnerProvider
-    from core.sandbox.runner import server
+    from core.agent.tools.files.edit_tool import register_edit
+    from core.agent.tools.files.glob_tool import register_glob
+    from core.agent.tools.files.grep_tool import register_grep
+    from core.agent.tools.files.read_tool import register_read
+    from core.agent.tools.files.write_tool import register_write
+    from core.agent.tools.sandbox.bash_tool import register_bash
+    from core.agent.tools.sandbox.pin_tool import register_pin_to_workspace
+    from core.agent.tools.workspace_access import WorkspaceAccess
+    from core.workspace.sandbox.providers.script_runner import ScriptRunnerProvider
+    from core.workspace.sandbox.runner import server
 
     source, scope = local_project
     scratch = tmp_path / "session-storage"
     scratch.mkdir()
-    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(scratch))
+    monkeypatch.setattr("core.workspace.sandbox.path_rules.paths.WORKSPACE", str(scratch))
     monkeypatch.setattr(server, "_AUTH_TOKEN", "")
     monkeypatch.setenv("DEPLOY_PROFILE", "local")
-    monkeypatch.setenv("SANDBOX_TOOLS_ENABLED", "true")
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
     http_server = uvicorn.Server(uvicorn.Config(server.app, log_level="error", lifespan="off"))
@@ -58,14 +58,14 @@ async def local_tools(local_project, command_tool_state, tmp_path, monkeypatch):
     url = f"http://127.0.0.1:{sock.getsockname()[1]}"
     monkeypatch.setattr(ScriptRunnerProvider, "_base_url", property(lambda self: url))
     provider = ScriptRunnerProvider()
-    monkeypatch.setattr("core.sandbox.get_sandbox_provider", lambda: provider)
+    monkeypatch.setattr("core.workspace.sandbox.get_sandbox_provider", lambda: provider)
     tools = ToolAssembly()
     common = dict(
         chat_id="pin-chat", sandbox_session_id="cwd-child", user_id="pin-user", scope=scope
     )
     for register in (register_read, register_write, register_edit, register_glob, register_grep):
-        register(tools, **common)
-    register_bash(tools, loader=None, **common)
+        register(tools, WorkspaceAccess(**common))
+    register_bash(tools, WorkspaceAccess(**common), loader=None)
     register_pin_to_workspace(tools, scope=scope, sandbox_session_id="cwd-child")
     service = project_service(
         tools, sandbox_session_id="cwd-child", approval_mode="full", project_scope=scope
@@ -154,7 +154,7 @@ async def test_bash_files_pin_and_authenticated_preview_end_to_end(
 async def test_project_changed_during_run_blocks_tools_without_fallback(
     local_tools, db_session, change
 ):
-    from core.db.models import Project
+    from core.foundation.db.models import Project
 
     invoke, root, _ = local_tools
     if change == "removed":
@@ -226,12 +226,12 @@ async def test_real_factory_agent_uses_bound_project_for_file_and_bash(
 ):
     from agentscope.message import TextBlock, ToolCallBlock, UserMsg
     from agentscope.model import ChatResponse
-    from core.auth.users import UserService
-    from core.capabilities.skills import loader_factory
-    from core.config.store import system_config
-    from core.db.engine import SessionLocal
-    from core.llm.factory import create_agent_executor
-    from core.runs.journal import RunJournal
+    from core.agent.assembly import AgentRequest, create_agent_executor
+    from core.capabilities.skills.loading import loader_factory
+    from core.foundation.auth.accounts.users import UserService
+    from core.foundation.config.store import system_config
+    from core.foundation.db.engine import SessionLocal
+    from core.runs.journal.run_journal import RunJournal
     from tests.llm.conftest import CaptureModel
 
     _, root, provider = local_tools
@@ -258,9 +258,9 @@ async def test_real_factory_agent_uses_bound_project_for_file_and_bash(
 
     monkeypatch.setattr(loader_factory, "get_skill_loader", lambda: empty_loader)
     for module in (
-        "core.chat.steer",
-        "core.runs.tool_effects.host",
-        "core.db.system_configuration",
+        "core.chat.steering.service",
+        "core.runs.host",
+        "core.foundation.db.repository.system_configuration",
         "core.models.config",
     ):
         monkeypatch.setattr(module + ".SessionLocal", SessionLocal)
@@ -276,21 +276,23 @@ async def test_real_factory_agent_uses_bound_project_for_file_and_bash(
     )
     assert journal.claim("cwd-factory-run", owner="cwd-test-worker", lease_seconds=300)
     agent, clients = await create_agent_executor(
-        **run,
-        enabled_skill_ids=[],
-        enabled_mcp_ids=[],
-        enabled_kb_ids=[],
-        max_iters=4,
-        sandbox_session_id="factory-child",
-        current_user_id="pin-user",
-        journal_owner="cwd-test-worker",
-        approval_mode="full",
-        project_ctx={
-            "project_id": "pin-project",
-            "project_is_local": True,
-            "project_local_path": str(root),
-            "project_name": "Reports",
-        },
+        AgentRequest(
+            **run,
+            enabled_skill_ids=[],
+            enabled_mcp_ids=[],
+            enabled_kb_ids=[],
+            max_iters=4,
+            sandbox_session_id="factory-child",
+            current_user_id="pin-user",
+            journal_owner="cwd-test-worker",
+            approval_mode="full",
+            project_ctx={
+                "project_id": "pin-project",
+                "project_is_local": True,
+                "project_local_path": str(root),
+                "project_name": "Reports",
+            },
+        )
     )
     agent.model = ScriptedModel()
     agent.state.model_pinned = True

@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import event
 
-from core.db.models import UserShadow
+from core.foundation.db.models import UserShadow
 from features.desktop.auth import bridge as desktop_bridge
 from features.desktop.bridge import identity as bridge_identity
 from features.desktop.bridge.identity import shell_user_center_id
@@ -61,7 +61,7 @@ def test_bridge_seeds_cloud_user_with_admin_caps(db_session, monkeypatch):
 
 
 def test_shell_user_center_id_mirrors_the_desktop_shell_namespace():
-    assert shell_user_center_id("https://hugagent.quant-chi.com", "u-1") == "cloud:hugagent.quant-chi.com:443:u-1"
+    assert shell_user_center_id("https://desktop.example.test", "u-1") == "cloud:desktop.example.test:443:u-1"
     assert shell_user_center_id("http://203.0.113.10:8012/", "u-1") == "cloud:203.0.113.10:8012:u-1"
     assert shell_user_center_id("http://127.0.0.1", "u-1") == "cloud:127.0.0.1:80:u-1"
 
@@ -73,10 +73,10 @@ def test_bridge_user_must_match_the_namespaced_identity(db_session, monkeypatch,
     monkeypatch.setattr(bridge_identity, "get_state", lambda: None)
     monkeypatch.setattr(
         bridge_identity, "get_identity_state",
-        lambda: {"user_center_id": "u42", "shell_user_center_id": "cloud:hugagent.quant-chi.com:443:u42"},
+        lambda: {"user_center_id": "u42", "shell_user_center_id": "cloud:desktop.example.test:443:u42"},
     )
-    namespaced = _bridge_req(user_center_id="cloud:hugagent.quant-chi.com:443:u42")
-    assert desktop_bridge.resolve_bridge_user(namespaced, db_session).user_center_id == "cloud:hugagent.quant-chi.com:443:u42"
+    namespaced = _bridge_req(user_center_id="cloud:desktop.example.test:443:u42")
+    assert desktop_bridge.resolve_bridge_user(namespaced, db_session).user_center_id == "cloud:desktop.example.test:443:u42"
     assert desktop_bridge.resolve_bridge_user(_bridge_req(user_center_id="u42"), db_session) is None
     monkeypatch.setattr(bridge_identity, "get_identity_state", lambda: None)
     assert desktop_bridge.resolve_bridge_user(namespaced, db_session) is None

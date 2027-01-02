@@ -3,13 +3,13 @@
 from typing import Any, Dict, List, Optional
 
 from api.deps import require_config
-from core.auth.backend import UserContext, get_current_user
-from core.chat.mode_policy import ModePolicy, policy_for
-from core.chat.modes import ChatModeService
-from core.db.engine import get_db
-from core.db.models.chat_mode import ChatMode
-from core.infra.logging import get_logger
-from core.infra.responses import created_response, success_response
+from core.chat.modes.policy import ModePolicy, policy_for
+from core.chat.modes.service import ChatModeService
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.db.engine import get_db
+from core.foundation.db.models.chat_mode import ChatMode
+from core.foundation.infra.logging import get_logger
+from core.foundation.infra.responses import created_response, success_response
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -19,7 +19,7 @@ router = APIRouter(prefix="/v1/chat-modes", tags=["ChatModes"])
 
 
 def _require_manage_cap(db: Session, user_id: str) -> None:
-    from core.auth.capabilities import resolve_user_capabilities
+    from core.foundation.auth.capabilities import resolve_user_capabilities
 
     if not resolve_user_capabilities(db, user_id).get("can_manage_chat_modes", False):
         raise HTTPException(status_code=403, detail="无自定义模式权限（can_manage_chat_modes）")
@@ -77,8 +77,8 @@ def _router_mode_dict() -> Dict[str, Any]:
 
 
 def _router_visible(db: Session, user_id: str) -> bool:
-    from core.chat.mode_router import user_allowed
-    from core.config.store.intent_router_options import intent_router_enabled
+    from core.chat.modes.router import user_allowed
+    from core.foundation.config.store.intent_router_options import intent_router_enabled
 
     if not intent_router_enabled():
         return False

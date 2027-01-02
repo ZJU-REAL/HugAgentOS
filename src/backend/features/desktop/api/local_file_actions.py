@@ -7,8 +7,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from core.auth.backend import UserContext, require_auth
-from core.db.engine import get_db
+from core.foundation.auth.backend import UserContext, require_auth
+from core.foundation.db.engine import get_db
 
 from api.routes.file_location import router as location_router
 

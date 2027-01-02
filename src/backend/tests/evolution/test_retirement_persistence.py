@@ -6,9 +6,11 @@ import math
 import pytest
 from sqlalchemy import create_engine
 
-from core.db.engine import Base
-from core.db.models.evolution import EvolutionCandidate, EvolutionCreditDecision
-from core.evolution.cycle import candidate_records, composition_candidates, retirement
+from core.foundation.db.engine import Base
+from core.foundation.db.models.evolution import EvolutionCandidate, EvolutionCreditDecision
+from core.evolution.cycle import retirement
+from core.evolution.cycle.candidates import records as candidate_records
+from core.evolution.cycle.candidates import retirement as retirement_candidates
 from tests.db_support import patch_session_local, session_factory
 
 
@@ -39,7 +41,7 @@ def test_retirement_candidate_persists_with_strict_json(monkeypatch, exposure, s
     assert len(findings) == 1
 
     try:
-        result = composition_candidates.decremental_candidates(
+        result = retirement_candidates.decremental_candidates(
             {"decremental": {"retirements": findings}}, dry_run=False
         )
         assert len(result) == 1
@@ -54,7 +56,7 @@ def test_retirement_candidate_persists_with_strict_json(monkeypatch, exposure, s
             json.dumps(row.ir, allow_nan=False)
         # Serialisation must not change the evidence used for retirement decisions.
         assert findings[0]["exposure_days"] == exposure
-        repeated = composition_candidates.decremental_candidates(
+        repeated = retirement_candidates.decremental_candidates(
             {"decremental": {"retirements": findings}}, dry_run=False
         )
         assert repeated[0]["candidate_id"] == result[0]["candidate_id"]

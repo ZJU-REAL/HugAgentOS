@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import pytest
 
-from core.llm import prompt_storage, prompt_versions
-from core.llm.prompt_merge import merge_text, merge_version
+from core.agent.prompt_pool import storage as prompt_storage
+from core.agent.prompt_pool import versions as prompt_versions
+from core.agent.prompt_pool.merge import merge_text, merge_version
 from tests.prompts.test_prompt_pool_rows import sessions  # noqa: F401
 
 

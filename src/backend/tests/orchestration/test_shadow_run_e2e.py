@@ -21,11 +21,11 @@ from fastapi import FastAPI, Request
 from fastapi.responses import StreamingResponse
 from mcp.server.mcpserver import MCPServer
 from tests.llm.test_mcp_parallel_execution import probe_server
-from core.db.engine import Base, engine, SessionLocal
-from core.db.models import (AdminMcpServer, AdminSkill, ChatMessage, ChatRun, ChatSession,
+from core.foundation.db.engine import Base, engine, SessionLocal
+from core.foundation.db.models import (AdminMcpServer, AdminSkill, ChatMessage, ChatRun, ChatSession,
                             SkillCallLog, ToolCallLog, UserShadow)
 from core.models.repository import create_provider, assign_role
-from core.harness.registry import load_models
+from core.foundation.harness.registry import load_models
 from features.installed import INSTALLED_FEATURES
 from features import register_product_tools, register_run_capabilities, register_model_credentials
 register_product_tools()
@@ -33,7 +33,7 @@ register_run_capabilities()
 register_model_credentials()
 load_models(INSTALLED_FEATURES)
 Base.metadata.create_all(engine)
-from core.agent_runtime import shadow
+from core.agent.turn import shadow
 
 SCRIPT = [
     ("view_text_file", {"file_path": "/workspace/skills/demo/SKILL.md"}),

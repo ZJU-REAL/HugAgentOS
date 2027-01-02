@@ -8,9 +8,9 @@ from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 
 from api.routes.v1.plugins import router as plugins_router
-from core.db.models import UserShadow
-from core.infra import time as core_time
-from core.infra.exceptions import AppException
+from core.foundation.db.models import UserShadow
+from core.foundation.infra import time as core_time
+from core.foundation.infra.exceptions import AppException
 from features.workbench.api.workbench import router as workbench_router
 from tests.features.workbench.workbench_plugin_support import (
     act_as,

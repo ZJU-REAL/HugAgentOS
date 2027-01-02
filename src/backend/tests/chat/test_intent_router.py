@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import pytest
 
-from core.chat import mode_route_decision as decision
-from core.chat import mode_router
-from core.chat.modes import ChatModeService
-from core.config.store import intent_router_options as options_module
-from core.config.store.intent_router_options import IntentRouterOptions
-from core.db.models import ChatMessage, ChatSession, UserShadow
-from core.db.models.chat_mode import ChatMode
-from core.infra.exceptions import BadRequestError
+from core.chat.modes import route_decision as decision
+from core.chat.modes import router as mode_router
+from core.chat.modes.service import ChatModeService
+from core.foundation.config.store import intent_router_options as options_module
+from core.foundation.config.store.intent_router_options import IntentRouterOptions
+from core.foundation.db.models import ChatMessage, ChatSession, UserShadow
+from core.foundation.db.models.chat_mode import ChatMode
+from core.foundation.infra.exceptions import BadRequestError
 from core.chat.constants import SLUG_AUTO, SLUG_STANDARD, SLUG_TURBO
 
 
@@ -228,7 +228,7 @@ def test_options_reader_parses_values(monkeypatch):
 
 
 def test_persist_route_writes_snapshot_and_payload(db_session, monkeypatch):
-    from core.db.models import ChatRun
+    from core.foundation.db.models import ChatRun
     from core.runs import ownership
 
     db_session.add(UserShadow(user_id="u1", user_center_id="u1", username="u1"))
@@ -255,7 +255,7 @@ def test_persist_route_writes_snapshot_and_payload(db_session, monkeypatch):
 
 def test_recognition_card_persists_like_any_tool_record():
     """The worker stores the card through the normal tool log, so history reloads show it."""
-    from core.chat.tool_log import SegmentRecorder, build_tool_call_event, build_tool_result_event
+    from core.chat.messages.tool_log import SegmentRecorder, build_tool_call_event, build_tool_result_event
 
     log: list = []
     segments = SegmentRecorder()

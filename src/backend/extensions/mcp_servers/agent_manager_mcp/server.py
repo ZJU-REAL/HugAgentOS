@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """streamable-http MCP server：智能体管理（搜索/安装/创建/修改/删除/申请上架子智能体）。
 
-用户身份经 HTTP 头注入（由后端 agent_factory 设置）：
+用户身份经 HTTP 头注入（由后端 core.agent.assembly 设置）：
     X-Current-User-Id     当前用户（所有操作按它归属，缺失则拒绝）
 
 工具直连后端 DB / 复用 UserAgentService·agent_market_service，不跨用户。

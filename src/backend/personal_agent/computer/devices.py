@@ -5,8 +5,8 @@ import secrets
 import time
 import uuid
 from sqlalchemy import delete, exists, func, select, update
-from core.db.engine import SessionLocal
-from core.db.threads import run_in_session
+from core.foundation.db.engine import SessionLocal
+from core.foundation.db.threads import run_in_session
 from personal_agent.computer import receipts
 from personal_agent.computer import steps as step_rules
 from personal_agent.models import PersonalDevice, PersonalDeviceCommand, PersonalWorkItem

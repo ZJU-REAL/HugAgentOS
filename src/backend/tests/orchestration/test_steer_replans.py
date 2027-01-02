@@ -7,13 +7,13 @@ from agentscope.model import ChatResponse
 from agentscope.permission import PermissionContext, PermissionMode
 from agentscope.tool import FunctionTool, Toolkit
 from agentscope.tool._response import ToolChunk
-from core.chat import steer as chat_steer_service
-from core.chat.steer_hook import SteeringHook
-from core.chat.steer_queue import SteerQueue
-from core.infra import change_signal
-from core.llm.runtime.manifest_agent import ManifestBoundAgent
-from core.llm.runtime.state import AgentRuntimeState
-from core.llm.runtime.streaming import StreamingAgent
+from core.agent.loop.manifest_agent import ManifestBoundAgent
+from core.agent.loop.state import AgentRuntimeState
+from core.agent.loop.streaming.streaming_agent import StreamingAgent
+from core.chat.steering import service as chat_steer_service
+from core.chat.steering.hook import SteeringHook
+from core.chat.steering.queue import SteerQueue
+from core.foundation.infra import change_signal
 from tests.llm.conftest import CaptureModel
 from tests.orchestration.hook_support import durable_adapter
 from tests.orchestration.tool_effect_support import effect_env  # noqa: F401

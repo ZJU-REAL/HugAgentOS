@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 import pytest
-from core.db.models import UserShadow
+from core.foundation.db.models import UserShadow
 
 OWNER = "u-ui-routes"
 SLUG = "industry-knowledge-center"
@@ -96,7 +96,7 @@ def test_module_asset_is_locked_down_and_cannot_escape_the_package(client, db_se
 def test_startup_refresh_backfills_pre_upgrade_installs(client, db_session):
     """Incident: rows installed before the UI contract have NULL ui_contributions, so the
     chain-analysis canvas never auto-opened until the startup refresh backfilled them."""
-    from core.db.models import InstalledPlugin
+    from core.foundation.db.models import InstalledPlugin
     from features.workbench.ui.contributions import refresh_builtin_ui_contributions
 
     row = db_session.get(InstalledPlugin, _install(db_session)["install_id"])

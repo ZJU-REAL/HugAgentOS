@@ -4,9 +4,9 @@ from datetime import datetime, timezone
 
 from sqlalchemy.orm import sessionmaker
 
-from core.config import local_mode
-from core.db.models import ContentBlock
-from core.infra import time as core_time
+from core.foundation.config import local_mode
+from core.foundation.db.models import ContentBlock
+from core.foundation.infra import time as core_time
 from features.desktop.capabilities import registry
 from tests.features.workbench.test_workbench_plugin_routes import client, launched, upload  # noqa: F401
 from tests.features.workbench.workbench_plugin_support import act_as, freeze_datetime, plugin_items, ui_of

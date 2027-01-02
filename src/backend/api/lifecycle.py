@@ -3,7 +3,7 @@ from api.startup.commands import startup_commands, shutdown_commands
 import os
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
-from core.infra.logging import get_logger
+from core.foundation.infra.logging import get_logger
 logger = get_logger(__name__)
 from api.startup.workers import (
     _shutdown_automation_scheduler,
@@ -235,7 +235,7 @@ async def lifespan(app: FastAPI):
     import contextlib
     import time
 
-    from core.infra.leader import Leadership, coordination_required, run_once
+    from core.foundation.infra.concurrency.leader import Leadership, coordination_required, run_once
 
     role = _runtime_role()
     selected = [

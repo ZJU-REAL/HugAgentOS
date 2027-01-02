@@ -9,7 +9,7 @@ from tests.db_support import file_engine, share_factory
 
 @pytest.fixture
 def cloud(tmp_path, monkeypatch):
-    from core.db.models import ChatSession, Project, UserFolder, UserShadow
+    from core.foundation.db.models import ChatSession, Project, UserFolder, UserShadow
     from features.sites.models import Site
     from sqlalchemy.orm import sessionmaker
 

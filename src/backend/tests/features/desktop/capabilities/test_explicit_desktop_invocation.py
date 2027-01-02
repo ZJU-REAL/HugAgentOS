@@ -3,7 +3,7 @@ from features.desktop.bridge import gateway as bridge_gateway
 from features.desktop.capabilities import skill_publication
 
 import pytest
-from core.chat.operations.invocation import resolve_explicit_capability_invocation as _resolve_explicit_capability_invocation
+from core.chat.admission.invocation import resolve_explicit_capability_invocation as _resolve_explicit_capability_invocation
 from core.chat.schemas import ChatRequest
 from features.desktop.capabilities import registry, skills
 from core.capabilities.catalog import resolver as catalog_resolver
@@ -24,7 +24,7 @@ each_selection = pytest.mark.parametrize(
 @pytest.fixture
 def explicit_cloud(index_db, caps_root, monkeypatch):
     state, plugin, component, skill = cloud_plugin(monkeypatch, index_db)
-    from core.db.models import AdminMcpServer, AdminSkill, InstalledPlugin
+    from core.foundation.db.models import AdminMcpServer, AdminSkill, InstalledPlugin
     from features.marketplace.models import McpMarketInstallation
 
     with index_db() as db:
@@ -32,7 +32,7 @@ def explicit_cloud(index_db, caps_root, monkeypatch):
             model.__table__.create(db.get_bind(), checkfirst=True)
     make_skill_ready(skill)
     monkeypatch.setattr(
-        catalog_resolver, "get_runtime_catalog", lambda *a, **k: {"skills": [], "mcp": []}
+        catalog_resolver, "shared_runtime_catalog", lambda *a, **k: {"skills": [], "mcp": []}
     )
     monkeypatch.setattr(bridge_gateway, 'local_server_ids', lambda: set())
     monkeypatch.setattr(bridge_gateway, 'mcp_json_local_declarations', lambda: {})

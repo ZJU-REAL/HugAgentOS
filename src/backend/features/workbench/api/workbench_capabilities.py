@@ -10,10 +10,10 @@ from typing import Any
 from urllib.parse import quote, urlencode
 from uuid import uuid4
 
-from core.auth.backend import UserContext, require_auth
-from core.db.engine import get_db
-from core.db.threads import run_in_session
-from core.infra.responses import success_response
+from core.foundation.auth.backend import UserContext, require_auth
+from core.foundation.db.engine import get_db
+from core.foundation.db.threads import run_in_session
+from core.foundation.infra.responses import success_response
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, Response, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
@@ -235,7 +235,7 @@ def download(
     user: UserContext = Depends(host_identity),
     db: Session = Depends(get_db),
 ):
-    from core.files.storage import get_storage
+    from core.workspace.files.storage import get_storage
     from fastapi.responses import FileResponse
     from starlette.background import BackgroundTask
     _, value, _, effective = grants.authorized(db, user.user_id, key, revision, approvalId, instance_id=instanceId)
@@ -273,8 +273,8 @@ def _reserve_save(db, user_id, key, revision, approval_id, instance_id):
     return lease
 
 def _upload(user_id, content, filename):
-    from core.files.artifacts.service import artifact_upload_key
-    from core.files.storage import get_storage
+    from core.workspace.files.artifacts.service import artifact_upload_key
+    from core.workspace.files.storage import get_storage
     artifact_id = f"ua_{uuid4().hex[:16]}"
     storage_key = artifact_upload_key(user_id, artifact_id, filename)
     return {
@@ -285,15 +285,15 @@ def _upload(user_id, content, filename):
     }
 
 def _discard_upload(storage_key):
-    from core.files.storage import get_storage
+    from core.workspace.files.storage import get_storage
     try:
         get_storage().delete(storage_key)
     except Exception as error:
         logger.warning("Unsaved workbench file was not removed from storage: %s", type(error).__name__)
 
 def _store_saved(db, user_id, key, revision, approval_id, instance_id, stored, filename, mime_type):
-    from core.db.models import Artifact
-    from core.db.personal_file_names import check_name
+    from core.foundation.db.models import Artifact
+    from core.foundation.db.personal.file_names import check_name
     runtime(db, user_id)
     grants.authorized(db, user_id, key, revision, approval_id, "file.save", instance_id)
     check_name(db, user_id, None, filename)
@@ -306,7 +306,7 @@ def _store_saved(db, user_id, key, revision, approval_id, instance_id, stored, f
     return file_info(artifact)
 
 def _check_filename(db, user_id, filename):
-    from core.db.personal_file_names import check_name
+    from core.foundation.db.personal.file_names import check_name
     check_name(db, user_id, None, filename)
 
 @router.post("/files/save")

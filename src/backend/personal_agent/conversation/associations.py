@@ -2,8 +2,8 @@
 from datetime import timedelta
 
 from sqlalchemy import exists, select
-from core.db.models import ChatMessage
-from core.infra.time import as_utc
+from core.foundation.db.models import ChatMessage
+from core.foundation.infra.time import as_utc
 from personal_agent.models import PersonalAgent, PersonalMessageTask, PersonalWorkItem
 
 _CLOCK_SLACK = timedelta(hours=1)

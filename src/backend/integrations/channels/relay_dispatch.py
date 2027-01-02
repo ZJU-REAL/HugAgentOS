@@ -8,8 +8,8 @@ from datetime import timedelta
 from features.desktop.auth.bridge import bridge_enabled
 from integrations.channels.protocol import InboundMsg
 from integrations.channels.registry import get_adapter
-from core.db.threads import run_db
-from core.infra.time import utc_now
+from core.foundation.db.threads import run_db
+from core.foundation.infra.time import utc_now
 from integrations.channels.constants import RECEIPT_DAYS
 from integrations.channels.models import (
     ChannelConnection,

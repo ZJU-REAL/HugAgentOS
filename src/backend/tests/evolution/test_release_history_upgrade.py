@@ -8,8 +8,8 @@ from alembic.operations import Operations
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.exc import IntegrityError
 
-from core.db.models.evolution import EvolutionEpisode, EvolutionRelease
-from core.evolution import release_history_upgrade
+from core.foundation.db.models.evolution import EvolutionEpisode, EvolutionRelease
+from core.foundation.db.upgrades import release_history_upgrade
 
 
 @pytest.fixture

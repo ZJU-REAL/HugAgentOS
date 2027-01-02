@@ -65,7 +65,7 @@ def test_dingtalk_doc_read_surfaces_real_reason(monkeypatch):
 
 
 def test_channel_read_attachment_names_docs_with_md_extension(db_session, monkeypatch):
-    from core.files.content.file_parser import parse_file
+    from core.workspace.files.content.parsers.file_parser import parse_file
 
     conn = _mk_conn(db_session)
     session = find_or_create_session(db_session, conn, _inbound("oc_doc", "group", mid="m_doc"))
@@ -73,7 +73,7 @@ def test_channel_read_attachment_names_docs_with_md_extension(db_session, monkey
         "NODE1": {"name": "季度工作台账", "kind": "doc", "message_id": "m1", "raw": {}},
         "FID2": {"name": "报表.xlsx", "kind": "file", "message_id": "m2", "raw": {}},
     })
-    monkeypatch.setattr("core.db.engine.SessionLocal", lambda: db_session)
+    monkeypatch.setattr("core.foundation.db.engine.SessionLocal", lambda: db_session)
 
     class _Ad:
         async def download_resource(self, conn, inbound, att):

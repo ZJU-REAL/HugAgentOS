@@ -4,8 +4,8 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 from features.workbench.migration import inventory
 from features.workbench.migration_snapshot import read_snapshot
-from core.db.edition import ce_create_all
-from core.db.models import ContentBlock, InstalledPlugin, UserShadow, CatalogOverride
+from core.foundation.db.edition import ce_create_all
+from core.foundation.db.models import ContentBlock, InstalledPlugin, UserShadow, CatalogOverride
 
 
 def _database(tmp_path):

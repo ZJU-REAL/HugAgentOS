@@ -1,11 +1,11 @@
 """Application lifecycle operations."""
-from core.llm import prompt_versions as prompt_versions_module
-from core.config.settings import settings
-from core.infra.logging import get_logger
+from core.agent.prompt_pool import versions as prompt_versions_module
+from core.foundation.config.settings import settings
+from core.foundation.infra.logging import get_logger
 logger = get_logger(__name__)
 
 
-from core.db.threads import run_in_session
+from core.foundation.db.threads import run_in_session
 
 async def _startup_ensure_tables():
     """Ensure database tables exist for SQLite environments.
@@ -14,7 +14,8 @@ async def _startup_ensure_tables():
     script is bypassed (e.g. direct ``uvicorn`` in local development), ``create_all()`` builds the
     ORM tables with their dialect-aware types. A no-op for PostgreSQL.
     """
-    from core.db.engine import DATABASE_URL, init_db, schema_already_reconciled
+    from core.foundation.db.bootstrap import init_db, schema_already_reconciled
+    from core.foundation.db.engine import DATABASE_URL
 
     if DATABASE_URL.startswith("sqlite://"):
         if schema_already_reconciled():
@@ -29,7 +30,7 @@ async def _startup_seed_ce_admin():
     if settings.edition.edition != "ce":
         return
     try:
-        from core.auth.local_user_bootstrap import ensure_ce_default_admin
+        from core.foundation.auth.accounts.local_user_bootstrap import ensure_ce_default_admin
 
         user_id, created = await run_in_session(ensure_ce_default_admin)
         if created:
@@ -46,7 +47,7 @@ async def _startup_prepare_artifact_records():
     try:
         import asyncio
 
-        from core.files.artifacts.store import prepare_records
+        from core.workspace.files.artifacts.store import prepare_records
 
         written = await asyncio.to_thread(prepare_records)
         if written:
@@ -57,7 +58,7 @@ async def _startup_prepare_artifact_records():
 async def _startup_seed_page_config():
     """Seed default page_config content block if missing (idempotent)."""
     try:
-        from core.files.content.branding import enforce_ce_branding, seed_page_config_if_missing
+        from core.workspace.site_content.branding import enforce_ce_branding, seed_page_config_if_missing
 
         inserted, normalized = await run_in_session(
             lambda db: (seed_page_config_if_missing(db), enforce_ce_branding(db))

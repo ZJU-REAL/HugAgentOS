@@ -1,9 +1,9 @@
 """对话模式服务：私有模式不跨人可见，解析不到时回落标准模式，越权按「不存在」处理。"""
 
 import pytest
-from core.db.models.chat_mode import ChatMode
-from core.infra.exceptions import BadRequestError, ResourceNotFoundError
-from core.chat.modes import ChatModeService
+from core.foundation.db.models.chat_mode import ChatMode
+from core.foundation.infra.exceptions import BadRequestError, ResourceNotFoundError
+from core.chat.modes.service import ChatModeService
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from core.chat.constants import SLUG_STANDARD

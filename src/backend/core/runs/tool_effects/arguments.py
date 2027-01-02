@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 from typing import Any, Mapping, Optional
-from core.infra.data_masking import mask_sensitive_data
+from core.foundation.infra.text.data_masking import mask_sensitive_data
 from core.runs.tool_effects import errors
 
 REDACT_FIELDS = [

@@ -8,9 +8,9 @@ import logging
 from datetime import datetime
 from typing import Any, Dict, List, Tuple
 
-from core.db.threads import run_db
-from core.infra.proc import no_window_kwargs
-from core.infra.time import utc_now
+from core.foundation.db.threads import run_db
+from core.foundation.infra.host_os.proc import no_window_kwargs
+from core.foundation.infra.time import utc_now
 from integrations.cli_connection.repository import update_connection_in_session
 from integrations.cli_connection.service import (
     CliConnectionService,
@@ -62,7 +62,7 @@ async def _run_dws(user_id: str, args: List[str], timeout: int = 40) -> Tuple[st
 
 def may_run_dws(user_id: str) -> bool:
     """False only when the user certainly has no DingTalk login: never connected, or disconnected."""
-    from core.db.engine import SessionLocal
+    from core.foundation.db.engine import SessionLocal
 
     try:
         with SessionLocal() as db:

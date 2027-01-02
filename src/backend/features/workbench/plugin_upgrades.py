@@ -9,8 +9,8 @@ from pathlib import Path
 
 from features.workbench.external import fail
 from features.workbench.coordination import configuration
-from core.db.models import ContentBlock, InstalledPlugin
-from core.infra.time import as_utc, utc_now
+from core.foundation.db.models import ContentBlock, InstalledPlugin
+from core.foundation.infra.time import as_utc, utc_now
 from core.capabilities.plugins.packaging.runtime_assets import materialize, retain, pack
 from features.workbench.constants import PLUGIN_REVISION_PREFIX, PLUGIN_UPGRADE_PREFIX
 
@@ -69,7 +69,7 @@ def verify_package(np):
     if ui.get("version") != 3:
         return
     from features.workbench.constants import WORKSPACE_CAPABILITIES
-    from core.capabilities.plugins.resources.installation import safe_path
+    from core.capabilities.plugin_resources.installation import safe_path
     for app in ui.get("contributes", {}).get("applications", []):
         required = set(app.get("compatibility", {}).get("requiredCapabilities", []))
         if required - WORKSPACE_CAPABILITIES:

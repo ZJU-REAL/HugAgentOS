@@ -4,9 +4,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.llm import constants as llm_constants
-from core.llm.runtime.delta_coalescer import DeltaCoalescer
-from core.llm.runtime.streaming import StreamingAgent
+from core.agent import constants as llm_constants
+from core.agent.loop.streaming.delta_coalescer import DeltaCoalescer
+from core.agent.loop.streaming.streaming_agent import StreamingAgent
 
 
 def tool_delta(text, tid="t1"):

@@ -14,6 +14,8 @@ import logging
 from dataclasses import asdict, dataclass
 from typing import Any, Dict, Sequence
 
+from core.memory.llm import parse_json, run_llm_with_prompt
+
 logger = logging.getLogger(__name__)
 
 JUDGE_TIMEOUT_S = 45
@@ -77,7 +79,6 @@ async def adjudicate_sequence_sop(
     Returns a refusal on every uncertain path: unreachable model, unparseable
     output, missing fields.
     """
-    from core.memory.extractors._base import parse_json, run_llm_with_prompt
 
     stripped = (str(o).strip() for o in objectives)
     deduped = list(dict.fromkeys(o for o in stripped if o))[:MAX_OBJECTIVE_SAMPLES]
@@ -93,9 +94,7 @@ async def adjudicate_sequence_sop(
     )
     raw = await run_llm_with_prompt(prompt, timeout_s=JUDGE_TIMEOUT_S, max_tokens=400)
     if raw is None:
-        return SopVerdict(
-            worthy=False, reason="判定模型不可用，按拒绝处理", judge_unavailable=True
-        )
+        return SopVerdict(worthy=False, reason="判定模型不可用，按拒绝处理", judge_unavailable=True)
 
     data = parse_json(raw, require_key="worthy")
     if not isinstance(data, dict):

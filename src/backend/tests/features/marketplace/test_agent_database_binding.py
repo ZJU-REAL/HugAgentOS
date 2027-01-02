@@ -1,7 +1,7 @@
 """Packaged agents bind databases by the portable id ``database_query``."""
 import pytest
 
-from core.db.models import AdminMcpServer
+from core.foundation.db.models import AdminMcpServer
 from features.marketplace.agent_installation import _expand_portable_bindings
 
 

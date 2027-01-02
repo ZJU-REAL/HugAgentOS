@@ -89,7 +89,7 @@ def sync_tool_manifest_blocking(st: Dict[str, Any]) -> None:
         sync_tool_manifest(st)
 
 def sync_tool_manifest(st: Dict[str, Any]) -> None:
-    from core.harness.capability_errors import CloudUnavailable
+    from core.foundation.harness.capability_errors import CloudUnavailable
     bridge_identity.require_current_account(st)
     url = f"{st['cloud_base']}/api/v1/desktop/capability/manifest"
     from core.capabilities.manifest_protocol import validate_manifest

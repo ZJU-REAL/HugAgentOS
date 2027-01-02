@@ -11,8 +11,8 @@ from unittest.mock import patch
 import uvicorn
 from agentscope.message import TextBlock
 from agentscope.model import ChatResponse
-from core.llm.mcp.callbacks import Interactions
-from core.llm.mcp.lifetime import discover
+from core.agent.mcp.callbacks import Interactions
+from core.agent.mcp.lifetime import discover
 from mcp.client.session import ClientSession
 from mcp.server.mcpserver import MCPServer
 from tests.llm.conftest import CaptureModel

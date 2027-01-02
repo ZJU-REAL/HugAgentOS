@@ -15,7 +15,7 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
-from core.db.models import UserShadow
+from core.foundation.db.models import UserShadow
 from fastapi import HTTPException
 
 # ── Fixtures ──────────────────────────────────────────────────────────────

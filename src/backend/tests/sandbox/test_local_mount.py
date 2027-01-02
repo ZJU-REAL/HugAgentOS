@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 
 import pytest
-import core.sandbox.workspace.mounts as lm
+import core.workspace.sandbox.path_rules.local_projects as lm
 
 def _link(slug, folder, ws):
     return lm.ensure_local_project_link(slug, str(folder), workspace_root=str(ws))

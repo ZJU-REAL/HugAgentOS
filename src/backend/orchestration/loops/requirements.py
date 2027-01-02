@@ -11,9 +11,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
-from core.harness.registry.capability_runtime import child_scope
-from core.infra.json_output import parse_json_array_lenient as _parse_json_array_lenient
-from core.infra.logging import get_logger
+from core.foundation.harness.registry.capability_runtime import child_scope
+from core.foundation.infra.logging import get_logger
+from core.foundation.infra.text.json_output import (
+    parse_json_array_lenient as _parse_json_array_lenient,
+)
 
 logger = get_logger(__name__)
 
@@ -121,20 +123,22 @@ async def _judge_once(
     scope_name: str = "judge",
 ) -> str:
     """One-shot pure-text call: a tool-less agent with no sandbox access."""
-    from core.llm.factory import create_agent_executor
-    from core.llm.mcp.manager import close_clients
-    from core.llm.runtime.streaming import StreamingAgent
+    from core.agent.assembly import AgentRequest, create_agent_executor
+    from core.agent.loop.streaming.streaming_agent import StreamingAgent
+    from core.agent.mcp.cleanup import close_clients
 
     agent, clients = await create_agent_executor(
-        disable_tools=True,
-        enabled_skill_ids=[],  # Required; otherwise the all-skills fallback lets the pure-text agent run tools
-        chat_mode=chat_mode,
-        model_name=model_name,
-        # 与评审员/规划器同一个后台可配角色（模型管理 → 自主循环评审与规划）；
-        # 未配置时回落 main_agent。
-        model_role="loop_reviewer",
-        current_user_id=user_id,
-        capability_scope=child_scope(capability_scope, "loop-model", scope_name),
+        AgentRequest(
+            disable_tools=True,
+            enabled_skill_ids=[],  # Required; otherwise the all-skills fallback lets the pure-text agent run tools
+            chat_mode=chat_mode,
+            model_name=model_name,
+            # 与评审员/规划器同一个后台可配角色（模型管理 → 自主循环评审与规划）；
+            # 未配置时回落 main_agent。
+            model_role="loop_reviewer",
+            current_user_id=user_id,
+            capability_scope=child_scope(capability_scope, "loop-model", scope_name),
+        )
     )
     sa = StreamingAgent(agent, clients)
     text = ""

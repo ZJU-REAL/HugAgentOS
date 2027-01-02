@@ -3,9 +3,8 @@
 import asyncio
 
 import pytest
-
-from core.llm.tools import confirmation as mc
-from core.sandbox.constants import (
+from core.agent.interaction import confirmation as mc
+from core.workspace.sandbox.constants import (
     DECISION_ALLOW,
     DECISION_ALLOW_SESSION,
     DECISION_CHOICE,
@@ -26,7 +25,7 @@ _OPTIONS = [
 @pytest.fixture(autouse=True)
 def _in_process_store(monkeypatch):
     """The state machine is under test, not a Redis server."""
-    monkeypatch.setattr("core.infra.ephemeral.redis_configured", lambda: False)
+    monkeypatch.setattr("core.foundation.infra.ephemeral.redis_configured", lambda: False)
 
 
 def _drain(chat_id: str) -> list:
@@ -63,14 +62,14 @@ async def test_pick_rejects_invalid_decisions_then_takes_a_choice():
     assert info["kind"] == KIND_DESIGN_PICK and info["question"] == "选哪个？"
     assert [o["id"] for o in info["options"]] == ["a", "b", "c"]
 
-    def decide(decision, **choice):
-        return mc.set_decision(chat_id, info["confirm_id"], decision, **choice)
+    async def decide(decision, **choice):
+        return await mc.set_decision_shared(chat_id, info["confirm_id"], decision, **choice)
 
-    assert decide(DECISION_CHOICE, option_id="zzz")["reason"] == "bad_option"
-    assert decide(DECISION_CHOICE)["reason"] == "bad_option"
+    assert (await decide(DECISION_CHOICE, option_id="zzz"))["reason"] == "bad_option"
+    assert (await decide(DECISION_CHOICE))["reason"] == "bad_option"
     # A write authorization is not an answer to a design question.
-    assert decide(DECISION_ALLOW)["reason"] == "bad_decision"
-    assert decide(DECISION_CHOICE, option_id="b")["ok"] is True
+    assert (await decide(DECISION_ALLOW))["reason"] == "bad_decision"
+    assert (await decide(DECISION_CHOICE, option_id="b"))["ok"] is True
     assert await _finish(task) == {"status": "chosen", "option_id": "b"}
 
 
@@ -78,7 +77,7 @@ async def test_pick_skip():
     chat_id = "chat_dp_skip"
     task = await _pending(_pick(chat_id))
     (info,) = _drain(chat_id)
-    assert mc.set_decision(chat_id, info["confirm_id"], DECISION_SKIP)["ok"] is True
+    assert (await mc.set_decision_shared(chat_id, info["confirm_id"], DECISION_SKIP))["ok"] is True
     assert await _finish(task) == {"status": "skipped"}
 
 
@@ -94,8 +93,8 @@ async def test_concurrent_second_question_rejected():
     out2 = await _pick(chat_id, "问题二？")
     assert out2["status"] == "already_pending"
     # the first one is unaffected and can still be selected normally
-    info = mc.get_all_pending(chat_id)[0]
-    mc.set_decision(chat_id, info["confirm_id"], DECISION_CHOICE, option_id="a")
+    info = (await mc.get_all_pending_shared(chat_id))[0]
+    await mc.set_decision_shared(chat_id, info["confirm_id"], DECISION_CHOICE, option_id="a")
     assert (await _finish(first))["status"] == "chosen"
 
 
@@ -105,12 +104,12 @@ async def test_cancel_cleans_pending_and_signals_expire(start):
     chat_id = f"chat_cancel{start.__name__}"
     task = await _pending(start(chat_id))
     _drain(chat_id)  # consume the card-popup signal
-    assert len(mc.get_all_pending(chat_id)) == 1
+    assert len(await mc.get_all_pending_shared(chat_id)) == 1
 
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
-    assert mc.get_all_pending(chat_id) == []
+    assert await mc.get_all_pending_shared(chat_id) == []
     assert any(s.get("expired") for s in _drain(chat_id))
 
 
@@ -122,15 +121,17 @@ async def test_allow_session_cascade_skips_design_pick():
     signals = _drain(chat_id)
     gate_cid = next(s["confirm_id"] for s in signals if s.get("kind") == KIND_MYSPACE)
 
-    res = mc.set_decision(chat_id, gate_cid, DECISION_ALLOW_SESSION)
+    res = await mc.set_decision_shared(chat_id, gate_cid, DECISION_ALLOW_SESSION)
     assert res["ok"] is True
     assert res["cascaded"] == []  # design_pick not cascaded
     assert (await _finish(gate_task)) is None  # write allowed through
 
     # design_pick is still pending; a normal selection can complete it
     assert not pick_task.done()
-    pendings = mc.get_all_pending(chat_id)
+    pendings = await mc.get_all_pending_shared(chat_id)
     assert len(pendings) == 1 and pendings[0]["kind"] == KIND_DESIGN_PICK
-    res = mc.set_decision(chat_id, pendings[0]["confirm_id"], DECISION_CHOICE, option_id="c")
+    res = await mc.set_decision_shared(
+        chat_id, pendings[0]["confirm_id"], DECISION_CHOICE, option_id="c"
+    )
     assert res["ok"] is True
     assert await _finish(pick_task) == {"status": "chosen", "option_id": "c"}

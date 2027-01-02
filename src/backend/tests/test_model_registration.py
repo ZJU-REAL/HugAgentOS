@@ -40,10 +40,10 @@ def test_every_installed_table_is_registered_by_load_models():
     script = (
         "import json\n"
         "from features.installed import INSTALLED_FEATURES\n"
-        "from core.harness.registry import load_models\n"
+        "from core.foundation.harness.registry import load_models\n"
         "load_models(INSTALLED_FEATURES)\n"
-        "import core.db.models\n"
-        "from core.db.engine import Base\n"
+        "import core.foundation.db.models\n"
+        "from core.foundation.db.engine import Base\n"
         "print(json.dumps(sorted(Base.metadata.tables)))\n"
     )
     env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(BACKEND), os.environ.get("PYTHONPATH", "")])}

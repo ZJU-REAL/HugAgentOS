@@ -4,7 +4,7 @@ from datetime import datetime
 import pytest
 import sqlalchemy as sa
 
-from core.db.local_personal_file_upgrade import reconcile_local_personal_filenames
+from core.foundation.db.upgrades.local_personal_file_upgrade import reconcile_local_personal_filenames
 
 
 def legacy_database(tmp_path):
@@ -56,7 +56,7 @@ def test_utf8_limit_and_transaction_rollback(tmp_path, monkeypatch):
     with engine.begin() as conn:
         conn.execute(table.insert(),[dict(artifact_id=key,user_id='u',filename=name,title=name)
                                      for key in ['a','b']])
-    from core.db import local_personal_file_upgrade as upgrade
+    from core.foundation.db.upgrades import local_personal_file_upgrade as upgrade
     original=upgrade._create_indexes
     def fail(*args):
         raise RuntimeError('index creation failed')
@@ -76,9 +76,9 @@ def test_utf8_limit_and_transaction_rollback(tmp_path, monkeypatch):
 
 def test_real_local_startup_repairs_before_schema_reconciliation(tmp_path, monkeypatch):
     from types import SimpleNamespace
-    from core.db import engine as db_engine
+    from core.foundation.db import bootstrap as db_engine
 
-    from core.db.models import Artifact
+    from core.foundation.db.models import Artifact
     engine = sa.create_engine('sqlite:///' + str(tmp_path / 'old-desktop.db'))
     db_engine.Base.metadata.create_all(engine)
     table = Artifact.__table__

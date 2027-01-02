@@ -24,7 +24,7 @@ from typing import Dict, List, Optional
 
 from extensions.mcp_servers._ports import PORTS as _SERVER_PORTS, package_name
 from extensions.mcp_servers.registry import process_servers
-from core.config.local_mode import local_mode_enabled
+from core.foundation.config.local_mode import local_mode_enabled
 
 
 def _no_window() -> Dict[str, int]:
@@ -65,7 +65,7 @@ _CRASH_WINDOW = 60.0
 _BACKOFF_INITIAL = 1.0
 _BACKOFF_MAX = 30.0
 _POLL_INTERVAL = 2.0
-# A process's database pool is sized for this many request threads (core/db/engine.py). An MCP
+# A process's database pool is sized for this many request threads (core/foundation/db/engine.py). An MCP
 # server reads its few rows on the event loop's own thread pool, so the backend's number would
 # only reserve connections: half a dozen processes share the server with the backend.
 _WORKER_THREADS = "8"

@@ -9,7 +9,7 @@ import fnmatch
 import json
 import re
 
-from core.infra.exceptions import AppException
+from core.foundation.infra.exceptions import AppException
 from personal_agent.memory import store
 from personal_agent.memory.dreaming import runs
 from personal_agent.workspace import files

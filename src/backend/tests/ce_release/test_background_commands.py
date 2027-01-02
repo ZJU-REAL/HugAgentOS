@@ -7,7 +7,7 @@ from sqlalchemy import create_engine, inspect
 
 def test_command_routes_and_existing_database_upgrade():
     from api.routes.v1 import CE_ROUTERS
-    from core.db.models import CommandTask
+    from core.foundation.db.models import CommandTask
     assert ("commands", "router") in CE_ROUTERS
     script = Path(__file__).parents[2] / "alembic/versions/ce_0030_background_commands.py"
     spec = importlib.util.spec_from_file_location("command_migration", script)

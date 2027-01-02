@@ -4,8 +4,8 @@ from datetime import timedelta
 
 import core.runs.watchdog as watchdog
 import pytest
-from core.db.models import ChatRun, ChatSession
-from core.infra.time import utc_now
+from core.foundation.db.models import ChatRun, ChatSession
+from core.foundation.infra.time import utc_now
 
 pytest_plugins = ["tests.orchestration.test_stale_reaper"]
 

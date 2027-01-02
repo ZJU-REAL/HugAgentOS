@@ -12,7 +12,7 @@ def persisted(monkeypatch):
     """Summaries settlement persists, captured instead of written to the database."""
     summaries = []
     monkeypatch.setattr(
-        "core.evolution.settlement.settlement_store.persist_summary",
+        "core.evolution.settlement.settlement_runner.persist_summary",
         lambda message_id, summary: summaries.append(summary) or True,
     )
     R.reset_for_tests()

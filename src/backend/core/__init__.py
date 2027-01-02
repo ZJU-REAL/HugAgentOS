@@ -1,8 +1,5 @@
-"""Core package.
+"""The kernel of HugAgentOS. ``README.md`` beside this file says what each folder is for, in which
+order they may import each other, and where to start reading a chat turn.
 
-Keep package import side-effect free:
-- Do not import submodules here.
-- Import from concrete modules, e.g. `from core.chat.context import build_runtime_context`.
+Import from concrete modules; this package imports nothing.
 """
-
-__all__ = []

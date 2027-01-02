@@ -10,9 +10,9 @@ from contextlib import contextmanager
 from agentscope.tool._response import ToolChunk
 from sqlalchemy import select
 
-from core.db.models import ChatMessage
-from core.db.threads import off_loop
-from core.llm.factory.tools.definitions import function_tool
+from core.foundation.db.models import ChatMessage
+from core.foundation.db.threads import off_loop
+from core.agent.assembly.tools.definitions import function_tool
 from personal_agent.constants import EVENT_ROLE
 from personal_agent.models import PersonalAgent
 from personal_agent.tools.front_access import TurnAccess

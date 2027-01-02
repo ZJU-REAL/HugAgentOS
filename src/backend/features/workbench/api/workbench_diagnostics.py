@@ -4,10 +4,10 @@ from typing import Any, Literal
 
 from api.deps import require_config
 from features.workbench import catalog, diagnostics, external, plugin_catalog, origin
-from core.auth.backend import UserContext, require_auth
-from core.db.engine import get_db
-from core.db.models import ContentBlock, UserShadow
-from core.infra.responses import success_response
+from core.foundation.auth.backend import UserContext, require_auth
+from core.foundation.db.engine import get_db
+from core.foundation.db.models import ContentBlock, UserShadow
+from core.foundation.infra.responses import success_response
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
@@ -62,7 +62,7 @@ def routes(route_class, require_json_write):
     def administrative(response: Response, user_id: str | None = None, db: Session = Depends(get_db)):
         response.headers["Cache-Control"] = "no-store"
         items = catalog.definitions(db) + plugin_catalog.administrative_items(db)
-        from core.db.models import InstalledPlugin
+        from core.foundation.db.models import InstalledPlugin
         source = origin.current(db)
         installations = {
             plugin_catalog.application_key(row, app["id"], source): row

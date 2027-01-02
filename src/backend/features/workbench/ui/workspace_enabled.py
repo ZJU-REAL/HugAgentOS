@@ -1,8 +1,8 @@
 """Enablement for UI-only packages without altering legacy component semantics."""
 
 import hashlib
-from core.db.models import ContentBlock, UserShadow
-from core.infra.time import utc_now
+from core.foundation.db.models import ContentBlock, UserShadow
+from core.foundation.infra.time import utc_now
 from sqlalchemy.orm.attributes import flag_modified
 
 def workspace_only(row):

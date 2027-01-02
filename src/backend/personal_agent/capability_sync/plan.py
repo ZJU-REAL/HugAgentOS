@@ -60,7 +60,7 @@ def selection(db, user_id, config):
 def plugin_records(db, install_ids):
     """{install_id: {"slug", "name", "version", "description"}} from the installation records."""
     if not install_ids: return {}
-    from core.db.models import InstalledPlugin
+    from core.foundation.db.models import InstalledPlugin
     rows = db.query(InstalledPlugin).filter(InstalledPlugin.install_id.in_(list(install_ids))).all()
     return {row.install_id: {"slug": row.slug, "name": row.name, "version": row.version or "",
                              "description": row.description or ""} for row in rows}
@@ -75,7 +75,7 @@ def build(chosen, records, sources=None):
     def source(ident):
         if ident not in sources:
             try:
-                from core.capabilities.skills.loader_factory import get_skill_loader
+                from core.capabilities.skills.loading.loader_factory import get_skill_loader
                 path = get_skill_loader().get_skill_dir(ident)
                 sources[ident] = (trees.read_dir(path), "") if path else (None, "unavailable")
             except (OSError, ValueError) as exc:

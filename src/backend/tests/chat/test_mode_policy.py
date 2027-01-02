@@ -1,4 +1,4 @@
-"""Default chat mode and the mode-switching permission (``core/chat/mode_policy.py``)."""
+"""Default chat mode and the mode-switching permission (``core/chat/modes/policy.py``)."""
 
 from __future__ import annotations
 
@@ -7,12 +7,12 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from core.auth import capabilities
-from core.auth.capabilities import resolve_capabilities
-from core.chat import mode_policy
-from core.chat.modes import ChatModeService
-from core.config.store import intent_router_options
-from core.infra.exceptions import BadRequestError
+from core.foundation.auth import capabilities
+from core.foundation.auth.capabilities import resolve_capabilities
+from core.chat.modes import policy as mode_policy
+from core.chat.modes.service import ChatModeService
+from core.foundation.config.store import intent_router_options
+from core.foundation.infra.exceptions import BadRequestError
 from tests.http_support import make_api_app, make_user
 
 
@@ -69,7 +69,7 @@ def test_effective_default_degrades_to_standard(
 
 
 def test_validate_default_mode(modes_db):
-    from core.db.models.chat_mode import ChatMode
+    from core.foundation.db.models.chat_mode import ChatMode
 
     modes_db.add(ChatMode(id="mode_mine1", slug="mine1", name="我的", owner_user_id="u1", enabled=True))
     modes_db.commit()
@@ -119,20 +119,22 @@ def test_policy_lookup_failure_leaves_the_request_alone(modes_db, monkeypatch):
 
 def test_admission_applies_the_lock_before_project_init(modes_db, monkeypatch):
     """``_resolve_targets`` runs the policy first, so /init can still force 标准模式."""
-    from core.chat.operations import admission
+    from core.chat.admission import start as admission
 
     calls = []
     monkeypatch.setattr(
-        admission.chat_mode_policy, "apply_mode_policy", lambda db, req, uid: calls.append("policy")
+        admission.policy, "apply_mode_policy", lambda db, req, uid: calls.append("policy")
     )
 
     def stop(*_args, **_kwargs):
         calls.append("targets")
         raise RuntimeError("stop here")
 
-    monkeypatch.setattr(admission.chat_agent_targets, "_resolve_chat_agent_targets", stop)
+    monkeypatch.setattr(admission.agent_targets, "resolve_chat_agent_targets", stop)
     with pytest.raises(RuntimeError, match="stop here"):
-        admission._resolve_targets(modes_db, SimpleNamespace(mode_slug="turbo"), "u1", None)
+        admission._resolve_targets(
+            modes_db, admission._Turn(SimpleNamespace(mode_slug="turbo"), user=None, user_id="u1")
+        )
     assert calls == ["policy", "targets"]
 
 
@@ -140,7 +142,7 @@ def test_admission_applies_the_lock_before_project_init(modes_db, monkeypatch):
 @pytest.fixture
 def client(modes_db, monkeypatch):
     from api.routes.v1.chat_modes import router
-    from core.db.models import UserShadow
+    from core.foundation.db.models import UserShadow
 
     modes_db.add(UserShadow(user_id="u1", user_center_id="u1", username="u1"))
     modes_db.commit()

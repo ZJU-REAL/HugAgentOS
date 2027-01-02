@@ -6,9 +6,9 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from core.auth.backend import UserContext, get_current_user
-from core.config.settings import settings
-from core.infra.responses import success_response
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.foundation.config.settings import settings
+from core.foundation.infra.responses import success_response
 
 
 async def evaluation_owner(
@@ -46,7 +46,7 @@ router = APIRouter(prefix="/v1/evaluation/sandboxes", tags=["Evaluation"])
 
 async def _call(name: str, *args, **kwargs):
     from features.evaluation import sandboxes as service
-    from core.sandbox.errors import SandboxError
+    from core.workspace.sandbox.errors import SandboxError
     try:
         return await getattr(service, name)(*args, **kwargs)
     except (SandboxError, PermissionError, LookupError) as exc:

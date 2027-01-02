@@ -10,9 +10,9 @@ HugAgentOS 内置一套**分层持久记忆系统**：L2 向量层使用 [mem0](
 
 | 层 | 名称 | 存储 | 注入时机 | 实现 |
 |---|---|---|---|---|
-| L1 | Profile 用户档案 | DB（bounded markdown，默认上限 1500 字符） | 会话启动时冻结注入 | `core/memory/profile.py` |
-| L2 | Procedural 做法沉淀 | Milvus 向量库（collection `hugagent_memories`） | 会话启动时按相似度检索 Top-K 注入 | `core/memory/service.py`（mem0 封装） |
-| L3 | Graph 图谱记忆 | Neo4j（可选，`MEM0_GRAPH_ENABLED=true`） | 按实体按需检索 | `core/memory/graph.py`（本地 Neo4j 适配器） |
+| L1 | Profile 用户档案 | DB（bounded markdown，默认上限 1500 字符） | 会话启动时冻结注入 | `core/memory/profile/service.py` |
+| L2 | Procedural 做法沉淀 | Milvus 向量库（collection `hugagent_memories`） | 会话启动时按相似度检索 Top-K 注入 | `core/memory/vector/`（mem0 封装） |
+| L3 | Graph 图谱记忆 | Neo4j（可选，`MEM0_GRAPH_ENABLED=true`） | 按实体按需检索 | `core/memory/graph/store.py`（本地 Neo4j 适配器） |
 | — | Session 辅助层 | `chats.metadata.session_memory` | 单会话内 | 会话任务工作集 |
 | — | Audit 审计旁路（商业版 EE） | DB 表 `memory_audit` | 所有读写旁路记录 | `core/memory/audit.py` |
 
@@ -27,13 +27,13 @@ api/routes/v1/chats/__init__.py
   · 项目对话则改读 projects.metadata（团队项目 scope = "team:<team_id>"）
   │
   ▼
-orchestration/workflow.py
+core/agent/turn/main_turn.py
   ├─► open_session_memory()                ← 会话级：本会话已有冻结块则直接取出，
   │     │                                     **完全不发起检索**
   │     └─ 仅首轮：launch_memory_retrieval() 后台 task，立即返回（不阻塞）
-  │          └─ core/memory/service.retrieve_memories()
+  │          └─ core/memory/recall/retrieve.retrieve_memories_structured()
   │               ├─ mem0.Memory.search() → Milvus 向量检索
-  │               └─ core/memory/graph.py → Neo4j 实体关系检索（可选）
+  │               └─ core/memory/graph/store.py → Neo4j 实体关系检索（可选）
   │
   ├─► resolve_session_memory()             ← 后续轮次原样复用已存快照；
   │     │                                     首轮才调 build_frozen_memory_block()
@@ -54,7 +54,7 @@ orchestration/workflow.py
   │
   ▼  SSE 关闭后（用户不等待）
 save_memories_background()
-  └─ core/memory/pipeline.schedule_post_response_tasks()
+  └─ core/memory/writing/pipeline.schedule_post_response_tasks()
        · 返回前同步提交 MemoryOutbox pipeline 行
        · 带租约 worker 消费；重启后恢复 pending/retry，失败重试或隔离
        · 全局 Semaphore 限 worker 并发（默认 8）
@@ -64,11 +64,11 @@ save_memories_background()
        · sanitize 脱敏闸门 → 写 L1/L2/L3/Session → audit 旁路
 ```
 
-检索与注入的整合层在 `src/backend/core/agent_runtime/integrations/memory.py`；mem0 的 LLM / Embedder / Milvus / Reranker 配置在 `src/backend/core/memory/service.py`，Neo4j 图谱读写在 `src/backend/core/memory/graph.py`。模型配置优先取 DB 中 `memory` / `embedding` 角色，缺省回落到环境变量。
+检索与注入的整合层在 `src/backend/core/agent/turn/memory/retrieval.py`；mem0 的 LLM / Embedder / Milvus / Reranker 配置在 `src/backend/core/memory/vector/client.py`，Neo4j 图谱读写在 `src/backend/core/memory/graph/store.py`。模型配置优先取 DB 中 `memory` / `embedding` 角色，缺省回落到环境变量。
 
 ## 写入流水线与抽取器
 
-写入只在用户显式开启 `memory_write_enabled` 时发生（第一道门在 `save_memories_background()`，第二道门在 `schedule_post_response_tasks()` 内）。流水线（`core/memory/pipeline.py`）特性：
+写入只在用户显式开启 `memory_write_enabled` 时发生（第一道门在 `save_memories_background()`，第二道门在 `schedule_post_response_tasks()` 内）。流水线（`core/memory/writing/pipeline.py`）特性：
 
 - **持久接纳**：`schedule_post_response_tasks()` 是同步函数，返回前先提交数据库 Outbox；低延迟路径只唤醒生命周期统一管理的 worker，进程重启后由启动 worker 恢复；
 - **租约与幂等**：Outbox 状态为 `pending/processing/succeeded/retry/quarantined`，以 `message_id + layer + candidate_hash` 去重；L2/L3 把 candidate id 写成 effect receipt。L2 恢复使用 Strong 一致性的精确 JSON receipt 查询，不受 `top_k` 截断影响；同一作用域的 L2 外部写按数据库 advisory lane 排序，同一候选的多条规则在本地合并 receipt。崩溃重放不会再次新增或强化；lease 过期可接管，失败按退避时间重试；
@@ -76,15 +76,15 @@ save_memories_background()
 - **统一长期写入口**：对话后置写入、Profile 压缩以及交互式 L1/L2 修改都先提交 Outbox，再触碰长期存储；
 - **有界并发**：全局 `asyncio.Semaphore`（`MEMORY_BG_MAX_CONCURRENCY`，默认 8）；
 - **Milvus 熔断器**：连续失败 N 次（默认 3）后短路 60 秒，检索 / 写入路径共用（`milvus_breaker`）；
-- **抽取器路由**（`core/memory/extractors/router.py`）：`identity`（身份）与 `preference`（偏好）的关键词线索负责兜住过短消息，实质轮次也会进入候选；`task`（任务）仍按明确任务线索触发；**`procedural`（做法）不设关键词闸门**，只要本轮实质（用户 ≥8 字且助手 ≥30 字）就跑——一条约定用什么措辞说出来是不可预测的，正则在模型读到之前就替它决定"这轮没有做法"，漏掉的部分既无声也不可见。空集则直接跳过所有 LLM 调用。
-- **多轮纠错保留**（`core/memory/trajectory.py`）：后置流水线从当前会话读取最多 8 条近期消息；“助手明确失败 → 用户改变方法 → 后续成功”和“助手曾给出结果 → 用户明确纠正先前做法 → 后续成功”两类轨迹都会确定性保留 `procedural` 候选。门卫模型不能把这类已经由结果验证的经验清空；通用做法抽取仍返回空时，仅对该稀有信号追加一次聚焦失败恢复抽取。普通重试、助手单方面自称的“教训”和没有成功证据的建议不会触发。
+- **抽取器路由**（`core/memory/writing/router.py`）：`identity`（身份）与 `preference`（偏好）的关键词线索负责兜住过短消息，实质轮次也会进入候选；`task`（任务）仍按明确任务线索触发；**`procedural`（做法）不设关键词闸门**，只要本轮实质（用户 ≥8 字且助手 ≥30 字）就跑——一条约定用什么措辞说出来是不可预测的，正则在模型读到之前就替它决定"这轮没有做法"，漏掉的部分既无声也不可见。空集则直接跳过所有 LLM 调用。
+- **多轮纠错保留**（`core/memory/writing/trajectory.py`）：后置流水线从当前会话读取最多 8 条近期消息；“助手明确失败 → 用户改变方法 → 后续成功”和“助手曾给出结果 → 用户明确纠正先前做法 → 后续成功”两类轨迹都会确定性保留 `procedural` 候选。门卫模型不能把这类已经由结果验证的经验清空；通用做法抽取仍返回空时，仅对该稀有信号追加一次聚焦失败恢复抽取。普通重试、助手单方面自称的“教训”和没有成功证据的建议不会触发。
 - **门卫故障不等于批准**：用户明确要求“记住”和已验证纠正无需 LLM 门卫批准；其他候选遇到门卫超时或乱码时进入 Outbox 重试，达到上限后 `quarantined`，不会失败放行扩大写入。
 - **Profile CAS 与 effect receipt**：L1 每次提交递增 `revision`；普通更新和压缩都按 revision 比较后写入，压缩发生冲突时重读最新内容并重新压缩，不能覆盖并发新增字段；同一 Outbox effect 的结果随 Profile 原子保存，崩溃恢复不会再次修改或再次调用压缩模型。
 - **L2 只存做法，不存事实**：事实写下来的那一刻就开始过期，记住它等于让系统自信地复述一个陈旧数字，而不是去查当前值；能被重复使用、且能进一步编译成技能的，只有"这里怎么做事"。因此没有 fact 抽取器，也没有回退路径。
 - **L3 只存稳定关系，不存步骤**：图谱抽取器只接受用户明确陈述或确认的隶属、负责、依赖、使用、组成、别名、分类等实体关系；快速变化的数值、状态、新闻以及一次性指令均拒绝入图。相同关系再次出现时增加 `seen_count` 并刷新 `last_seen_at`，不会复制边。
 - **写入不经 mem0 二次推断**：写入统一带 `infer=False`。mem0 默认会用它自己的通用事实抽取 prompt 再判一次，把我们已经蒸馏好的规则悄悄丢掉——表现为"写入成功但什么都没写"，日志无错、卡片无内容。
 
-> mem0ai 2.x 已从开源 `Memory` 类移除 graph store。项目不再向 mem0 传入会被忽略的 `graph_store` 配置，而由 `core/memory/graph.py` 使用既有 `neo4j` 驱动完成 L3 的抽取后写入、查询、去重强化和删除。
+> mem0ai 2.x 已从开源 `Memory` 类移除 graph store。项目不再向 mem0 传入会被忽略的 `graph_store` 配置，而由 `core/memory/graph/store.py` 使用既有 `neo4j` 驱动完成 L3 的抽取后写入、查询、去重强化和删除。
 
 ## 脱敏闸门（sanitizer）
 
@@ -95,7 +95,7 @@ save_memories_background()
 | `CLASSIFIED_TERMS` 涉密词 | **拒写**（reject，整条不入库） | 机密 / 秘密 / 绝密 / 内部资料 / Confidential / NDA 等 |
 | `REDACT_PATTERNS` 脱敏正则 | 替换为 `[REDACTED:<name>]` 后仍写入 | 身份证、手机号、邮箱、银行卡、API key、JWT、红头文件号、客户编号、内网 URL |
 
-规则支持运行时扩展：DB 表 `memory_sanitizer_rules`（ORM：`core/db/models/memory.py::MemorySanitizerRule`）可追加 / 禁用规则，`rule_type` 取 `redact` / `classified` / `disable_redact` / `disable_classified`，带 5 分钟 TTL 缓存，管理端变更后调 `invalidate_rules_cache()` 立即生效。DB 不可用时静默回落到硬编码规则。
+规则支持运行时扩展：DB 表 `memory_sanitizer_rules`（ORM：`core/foundation/db/models/memory.py::MemorySanitizerRule`）可追加 / 禁用规则，`rule_type` 取 `redact` / `classified` / `disable_redact` / `disable_classified`，带 5 分钟 TTL 缓存，管理端变更后调 `invalidate_rules_cache()` 立即生效。DB 不可用时静默回落到硬编码规则。
 
 ## 记忆审计（商业版 EE）
 
@@ -136,7 +136,7 @@ save_memories_background()
 | `memory_enabled` | 永久记忆**读取**：会话启动时是否注入冻结块 | `false` |
 | `memory_write_enabled` | **写入**：对话结束后是否抽取并保存记忆 | `false` |
 
-项目对话有独立作用域：个人项目 / 默认空间用真实 `user_id`，团队项目用 `scope_user_id = "team:<team_id>"`——同团队成员写入同一个 mem0 桶实现共享，真实作者保留在 `metadata.author_user_id`（见 `core/agent_runtime/integrations/memory.py::save_memories_background` 与 `api/routes/v1/memories.py::list_memories`）。项目级开关存于 `projects.metadata`（`memory_enabled` / `memory_write_enabled`，项目内缺省 `true`），详见 [项目空间与我的空间](./projects-myspace.md)。
+项目对话有独立作用域：个人项目 / 默认空间用真实 `user_id`，团队项目用 `scope_user_id = "team:<team_id>"`——同团队成员写入同一个 mem0 桶实现共享，真实作者保留在 `metadata.author_user_id`（见 `core/agent/turn/memory/retrieval.py::save_memories_background` 与 `api/routes/v1/memories.py::list_memories`）。项目级开关存于 `projects.metadata`（`memory_enabled` / `memory_write_enabled`，项目内缺省 `true`），详见 [项目空间与我的空间](./projects-myspace.md)。
 
 ## 前端记忆中心
 
@@ -207,30 +207,30 @@ RERANKER_MODEL=...
 RERANKER_API_KEY=...
 ```
 
-完整清单见 [环境变量参考](../deployment/environment-variables.md)。设置定义在 `src/backend/core/config/settings.py::MemorySettings`。
+完整清单见 [环境变量参考](../deployment/environment-variables.md)。设置定义在 `src/backend/core/foundation/config/settings.py::MemorySettings`。
 
 ## 相关源码
 
 | 路径 | 职责 |
 |---|---|
 | `src/backend/core/memory/__init__.py` | 分层记忆包入口与公共 API |
-| `src/backend/core/memory/service.py` | mem0 配置组装与异步封装（Milvus / Reranker）+ L3 检索合流 |
-| `src/backend/core/memory/graph.py` | L3 Neo4j 图谱关系的写入、强化、查询与删除 |
-| `src/backend/core/memory/profile.py` | L1 档案：get / patch / compact / delete |
-| `src/backend/core/memory/profile_store.py` | L1 revision CAS 与 effect receipt 存储 |
+| `src/backend/core/memory/vector/client.py`、`src/backend/core/memory/recall/retrieve.py` | mem0 配置组装与异步封装（Milvus / Reranker）+ L3 检索合流 |
+| `src/backend/core/memory/graph/store.py` | L3 Neo4j 图谱关系的写入、强化、查询与删除 |
+| `src/backend/core/memory/profile/service.py` | L1 档案：get / patch / compact / delete |
+| `src/backend/core/memory/profile/store.py` | L1 revision CAS 与 effect receipt 存储 |
 | `src/backend/core/memory/outbox/__init__.py` | 持久接纳、租约、重试/隔离、抽取检查点与原子结算 |
-| `src/backend/core/memory/effect_lane.py` | PostgreSQL advisory lock / SQLite 本地锁驱动的 L2 顺序写 lane |
-| `src/backend/core/memory/executor.py` | 等待真实线程 effect 完成后再传播取消，避免提前释放租约 |
-| `src/backend/core/memory/pipeline.py` | Outbox 接纳入口、信号量、Milvus 熔断器 |
-| `src/backend/core/memory/trajectory.py` | 有界近期会话轨迹与“失败—改法—成功”纠错检测 |
-| `src/backend/core/memory/extractors/` | identity / preference / task / procedural / graph 抽取器 + 路由 |
+| `src/backend/core/memory/outbox/effect_lane.py` | PostgreSQL advisory lock / SQLite 本地锁驱动的 L2 顺序写 lane |
+| `src/backend/core/foundation/infra/concurrency/background.py` | 等待真实线程 effect 完成后再传播取消，避免提前释放租约 |
+| `src/backend/core/memory/writing/pipeline.py` | Outbox 接纳入口、信号量、Milvus 熔断器 |
+| `src/backend/core/memory/writing/trajectory.py` | 有界近期会话轨迹与“失败—改法—成功”纠错检测 |
+| `src/backend/core/memory/writing/extractors/` | identity / preference / task / procedural / graph 抽取器 + 路由 |
 | `src/backend/core/memory/sanitizer.py` | 脱敏闸门（硬编码规则 + DB 动态规则） |
 | `src/backend/core/memory/audit.py` | 审计旁路（商业版 EE） |
 | `src/backend/core/memory/context.py` | `MemoryContext` 与 workspace / 层级解析 |
-| `src/backend/core/agent_runtime/integrations/memory.py` | 检索启动、冻结块组装与注入、保存转调 |
-| `src/backend/core/agent_runtime/runner.py` | 主编排：记忆 hook 接线点 |
+| `src/backend/core/agent/turn/memory/retrieval.py` | 检索启动、冻结块组装与注入、保存转调 |
+| `src/backend/core/agent/turn/main_turn.py` | 主编排：记忆 hook 接线点 |
 | `src/backend/api/routes/v1/memories.py` | `/v1/memories` 管理 API |
-| `src/backend/core/db/models/memory.py` | `ProfileMemory`、`MemoryOutbox`、`MemorySanitizerRule` ORM |
+| `src/backend/core/foundation/db/models/memory.py` | `ProfileMemory`、`MemoryOutbox`、`MemorySanitizerRule` ORM |
 | `src/backend/edition_ee/db/models/memory.py` | `MemoryAudit` ORM（仅 EE） |
 | `src/frontend/src/components/memory/MemoryMenu.tsx` | 记忆开关与清空菜单 |
 | `src/frontend/src/components/memory/FactsList.tsx` | L2 做法列表组件（可编辑/删除） |

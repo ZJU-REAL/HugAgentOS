@@ -1,6 +1,6 @@
 """Agent-assembly benchmark and output snapshot, on a disposable database.
 
-Runs the production factory (``create_agent_executor`` → ``assemble_agent``)
+Runs the production factory (``create_agent_executor``)
 against a mock model endpoint, with MCP discovery stubbed out, and measures
 what one assembly costs the event loop:
 
@@ -64,15 +64,15 @@ def isolated_environment(database_url: str) -> dict[str, str]:
 
 def setup_database(skill_count: int = 12) -> dict[str, Any]:
     """Create tables and the fixture rows every scenario reads."""
-    from core.db.engine import Base, SessionLocal, engine
-    from core.db.models import (
+    from core.foundation.db.engine import Base, SessionLocal, engine
+    from core.foundation.db.models import (
         AdminMcpServer,
         AdminSkill,
         ChatSession,
         Project,
         UserShadow,
     )
-    from core.harness.registry import load_models
+    from core.foundation.harness.registry import load_models
     from core.models.repository import assign_role, create_provider
     from features import register_model_credentials, register_product_tools, register_run_capabilities
     from features.installed import INSTALLED_FEATURES
@@ -179,7 +179,7 @@ class LoopProbe:
     def install(self) -> None:
         from sqlalchemy import event
 
-        from core.db.engine import engine
+        from core.foundation.db.engine import engine
 
         @event.listens_for(engine, "before_cursor_execute")
         def _before(conn, cursor, statement, parameters, context, executemany):
@@ -284,9 +284,9 @@ def snapshot(result: dict[str, Any]) -> dict[str, Any]:
 
 
 async def assemble_once(kwargs: dict[str, Any], probe: LoopProbe) -> tuple[dict[str, Any], dict]:
-    from core.llm.factory import create_agent_executor
-    from core.llm.mcp import discovery
-    from core.llm.mcp.manager import close_clients
+    from core.agent.assembly import AgentRequest, create_agent_executor
+    from core.agent.mcp import discovery
+    from core.agent.mcp.cleanup import close_clients
 
     # Every run is a first assembly: without this, the failure cooldown that the
     # stubbed MCP trips in run 1 turns later runs' notice into "skipped, retry".
@@ -294,7 +294,7 @@ async def assemble_once(kwargs: dict[str, Any], probe: LoopProbe) -> tuple[dict[
     probe.active = True
     with probe.window():
         started = time.perf_counter()
-        agent, clients = await create_agent_executor(**kwargs)
+        agent, clients = await create_agent_executor(AgentRequest(**kwargs))
         wall = time.perf_counter() - started
     await asyncio.sleep(0.002)  # let the ticker observe the end of the window
     probe.active = False
@@ -325,7 +325,7 @@ async def run_benchmark(
     probe.install()
     probe.trace = trace
     result: dict[str, Any] = {}
-    with patch("core.llm.mcp.lifetime.discover", side_effect=_stub_discover):
+    with patch("core.agent.mcp.lifetime.discover", side_effect=_stub_discover):
         for name, make in scenarios(providers).items():
             if names and name not in names:
                 continue

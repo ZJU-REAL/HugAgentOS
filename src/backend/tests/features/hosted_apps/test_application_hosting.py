@@ -5,7 +5,7 @@ import hashlib
 from types import SimpleNamespace
 
 import pytest
-from core.auth.backend import get_current_user
+from core.foundation.auth.backend import get_current_user
 from fastapi import FastAPI, HTTPException
 from features.hosted_apps.api import application_transports
 from features.hosted_apps.industry import fetch_enterprises

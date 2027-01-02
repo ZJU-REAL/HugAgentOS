@@ -7,19 +7,19 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.routes.v1 import catalog
-from core.auth.backend import UserContext, get_current_user
-from core.capabilities.catalog import common as catalog_common
+from core.foundation.auth.backend import UserContext, get_current_user
+from core.capabilities.catalog import loader as catalog_loader
 from core.capabilities.catalog.loader import invalidate_catalog_cache
-from core.db.engine import get_db
+from core.foundation.db.engine import get_db
 
 
 @pytest.fixture
 def client(db_session, tmp_path, monkeypatch):
     from api.middleware.error_handler import setup_error_handlers
-    from core.db.models.identity import UserShadow
+    from core.foundation.db.models.identity import UserShadow
 
     monkeypatch.setenv("STORAGE_TYPE", "local")
-    monkeypatch.setattr(catalog_common, "CATALOG_PATH", tmp_path / "catalog.json")
+    monkeypatch.setattr(catalog_loader, "_CATALOG_PATH", tmp_path / "catalog.json")
     invalidate_catalog_cache()
 
     async def in_test_session(function, *args):

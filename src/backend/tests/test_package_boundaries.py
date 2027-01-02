@@ -25,7 +25,7 @@ def imported_modules(path):
 
 @pytest.mark.parametrize("layer", ["management", "packaging"])
 def test_plugin_lifecycle_does_not_depend_on_agent_assembly(layer):
-    forbidden = ("core.llm.factory", "core.capabilities.plugins.runtime")
+    forbidden = ("core.agent.assembly", "core.capabilities.plugins.progressive_loading")
     violations = [
         f"{path.relative_to(BACKEND)}: {name}"
         for path in (BACKEND / "core/capabilities/plugins" / layer).rglob("*.py")
@@ -36,7 +36,7 @@ def test_plugin_lifecycle_does_not_depend_on_agent_assembly(layer):
 
 
 def test_archive_and_manifest_parsing_do_not_depend_on_database_lifecycle():
-    forbidden = ("core.db", "core.capabilities.plugins.management", "sqlalchemy")
+    forbidden = ("core.foundation.db", "core.capabilities.plugins.management", "sqlalchemy")
     names = ("archive.py", "importer.py", "models.py")
     violations = [
         f"{filename}: {name}"
@@ -52,7 +52,7 @@ def test_ce_distribution_excludes_enterprise_cube_package():
     import yaml
 
     repo = BACKEND.parents[1]
-    modules = list((BACKEND / "core/sandbox/providers/cube").glob("*.py"))
+    modules = list((BACKEND / "core/workspace/sandbox/providers/cube").glob("*.py"))
     manifest_path = repo / "ce/manifest.yaml"
     if not manifest_path.exists():
         assert not modules, "A derived CE tree must not contain the Cube package"

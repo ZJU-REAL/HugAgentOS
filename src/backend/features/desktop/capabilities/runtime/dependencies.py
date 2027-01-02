@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 
 from features.desktop.capabilities import registry, store
-from core.harness.capability_errors import CapabilityError, IntegrityFailed, PermissionDenied
+from core.foundation.harness.capability_errors import CapabilityError, IntegrityFailed, PermissionDenied
 from core.capabilities.constants import BUILTIN_PROFILE, LOCAL_PROFILE
 from features.desktop.capabilities.runtime import state as runtime
 
