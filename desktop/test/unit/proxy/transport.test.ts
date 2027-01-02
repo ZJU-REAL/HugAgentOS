@@ -58,7 +58,7 @@ before(async () => {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ local: true, headers: req.headers }));
   });
-  h = await startHarness({ upstream: upstream.base, localBase: local.base, provisionMode: 'dual' }, { headerBudgetMs: 150 });
+  h = await startHarness({ upstream: upstream.base, localBase: local.base, provisionMode: 'dual' });
 });
 after(async () => {
   await h.proxy.close();
@@ -181,7 +181,9 @@ test('a session that changes while waiting for headers answers 409', async () =>
 });
 
 test('missing response headers time out with 504, an unreachable upstream is 502', async (t) => {
-  const slow = await request(`${h.base}/api/slow`, { headers: same() });
+  const deadline = await startHarness({ upstream: upstream.base }, { headerBudgetMs: 150 });
+  t.after(() => deadline.proxy.close());
+  const slow = await request(`${deadline.base}/api/slow`, { headers: { origin: deadline.origin } });
   assert.equal(slow.status, 504);
   assert.equal(slow.body.toString(), '代理上游响应超时');
   const h2 = await testHarness(t, { upstream: `http://127.0.0.1:${await freePort()}` });
@@ -190,10 +192,12 @@ test('missing response headers time out with 504, an unreachable upstream is 502
   assert.ok(response.body.toString().startsWith('代理上游失败: '));
 });
 
-test('the header deadline only starts once the upload finished', async () => {
+test('the header deadline only starts once the upload finished', async (t) => {
+  const deadline = await startHarness({ upstream: upstream.base }, { headerBudgetMs: 150 });
+  t.after(() => deadline.proxy.close());
   // Upload trickles for ~300 ms (2x the 150 ms budget) but never stalls longer than the budget.
   const response = await new Promise<number>((resolve, reject) => {
-    const req = http.request(`${h.base}/api/echo`, { method: 'POST', headers: { ...same(), 'transfer-encoding': 'chunked' }, agent: false }, (res) => {
+    const req = http.request(`${deadline.base}/api/echo`, { method: 'POST', headers: { origin: deadline.origin, 'transfer-encoding': 'chunked' }, agent: false }, (res) => {
       res.resume();
       resolve(res.statusCode ?? 0);
     });
